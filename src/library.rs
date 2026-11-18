@@ -1,5 +1,9 @@
 //! Bounded, in-memory source module preparation without initialization or I/O.
 
+mod context;
+pub(crate) use context::SourceContext;
+pub use context::{Binding, BindingError, Prepared};
+
 pub mod codec;
 pub mod csv;
 pub mod ds;
@@ -67,6 +71,12 @@ pub enum Error {
     Duplicate(String),
     Missing(String),
     Cycle(String),
+    Binding {
+        owner: String,
+        local: String,
+        target: String,
+        reason: BindingError,
+    },
     Collision(String),
     ModuleLimit,
     SourceByteLimit,
@@ -105,16 +115,43 @@ pub enum Error {
 /// Returns a typed refusal for invalid/duplicate identities, missing or cyclic
 /// dependencies, limits, source/Host collisions, dependency mismatches, syntax
 /// errors or ordinary checking diagnostics. Inputs remain unchanged on failure.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one ordered preparation pipeline whose steps share refusal state"
-)]
+/// # Panics
+/// Only if an internal checker invariant is broken.
 pub fn prepare(
     sources: &[Source<'_>],
     roots: &[&str],
     declarations: &Declarations,
     limits: Limits,
 ) -> Result<Vec<(String, Module)>, Error> {
+    let prepared = prepare_bound(sources, roots, declarations, limits, &[])?;
+    Ok(alloc::rc::Rc::try_unwrap(prepared.0)
+        .expect("preparation retains no cache")
+        .modules)
+}
+
+/// Prepare original source bodies with explicit owner-local import fallbacks.
+///
+/// Selected row text bytes count toward `limits.source_bytes`, before retention.
+/// Rows alone select no source and cause no initialization. Validation follows
+/// descriptor order, row order, closure traversal, dependency checks, then checking.
+///
+/// # Errors
+/// The same refusals as [`prepare`], plus malformed, duplicate, missing or
+/// colliding explicit bindings. Invalid routing never falls back to another file.
+///
+/// # Panics
+/// Only if an internal checker invariant is broken.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered preparation pipeline whose steps share refusal state"
+)]
+pub fn prepare_bound(
+    sources: &[Source<'_>],
+    roots: &[&str],
+    declarations: &Declarations,
+    limits: Limits,
+    bindings: &[Binding<'_>],
+) -> Result<Prepared, Error> {
     let mut names = BTreeMap::new();
     for (index, source) in sources.iter().enumerate() {
         if !valid_name(source.name) {
@@ -122,6 +159,26 @@ pub fn prepare(
         }
         if names.insert(source.name, index).is_some() {
             return Err(Error::Duplicate(source.name.into()));
+        }
+    }
+
+    let mut rows = BTreeSet::new();
+    for &row in bindings {
+        if !valid_name(row.owner)
+            || !valid_name(row.target)
+            || !valid_name(row.local)
+            || row.local.contains('.')
+        {
+            return Err(row.error(BindingError::InvalidName));
+        }
+        if !rows.insert((row.owner, row.local)) {
+            return Err(row.error(BindingError::Duplicate));
+        }
+        if !names.contains_key(row.owner) {
+            return Err(row.error(BindingError::MissingOwner));
+        }
+        if !names.contains_key(row.target) {
+            return Err(row.error(BindingError::MissingTarget));
         }
     }
 
@@ -149,14 +206,31 @@ pub fn prepare(
             if declarations.get_module(source.name).is_some() {
                 return Err(Error::Collision(source.name.into()));
             }
+            let mut row_bytes = 0_usize;
+            for &row in bindings.iter().filter(|row| row.owner == source.name) {
+                if declarations.get_module(row.local).is_some()
+                    || declarations.prelude.value(row.local).is_some()
+                    || declarations
+                        .commands
+                        .as_ref()
+                        .is_some_and(|ns| ns.value(row.local).is_some())
+                    || (names.contains_key(row.local)
+                        && row.local != row.target)
+                {
+                    return Err(row.error(BindingError::Collision));
+                }
+                row_bytes = row_bytes
+                    .checked_add(row.bytes().ok_or(Error::SourceByteLimit)?)
+                    .ok_or(Error::SourceByteLimit)?;
+            }
             count = count
                 .checked_add(1)
                 .filter(|n| *n <= limits.modules)
                 .ok_or(Error::ModuleLimit)?;
-            bytes = bytes
-                .checked_add(source.text.len())
-                .filter(|n| *n <= limits.source_bytes)
-                .ok_or(Error::SourceByteLimit)?;
+            bytes = source_bytes(bytes, source.text.len(), row_bytes)?;
+            if bytes > limits.source_bytes {
+                return Err(Error::SourceByteLimit);
+            }
             states[index] = 1;
             pending.push((index, true));
             for dependency in source.dependencies.iter().rev() {
@@ -168,7 +242,25 @@ pub fn prepare(
         }
     }
 
-    let mut modules: Vec<(String, Module)> = Vec::with_capacity(selected.len());
+    let retained = bindings
+        .iter()
+        .filter(|row| {
+            selected
+                .iter()
+                .any(|&index| sources[index].name == row.owner)
+        })
+        .map(|row| context::OwnedBinding {
+            owner: row.owner.into(),
+            local: row.local.into(),
+            target: row.target.into(),
+        })
+        .collect();
+    let mut prepared = Prepared(alloc::rc::Rc::new(context::Data {
+        modules: Vec::with_capacity(selected.len()),
+        sources: Vec::with_capacity(selected.len()),
+        bindings: retained,
+        declarations: declarations.clone(),
+    }));
     for &index in &selected {
         let source = &sources[index];
         let module =
@@ -176,18 +268,49 @@ pub fn prepare(
                 name: source.name.into(),
                 errors,
             })?;
+        let data =
+            alloc::rc::Rc::get_mut(&mut prepared.0).expect("not yet shared");
+        data.modules.push((source.name.into(), module));
+        data.sources.push(context::OwnedSource {
+            name: source.name.into(),
+            text: source.text.into(),
+            dependencies: source
+                .dependencies
+                .iter()
+                .map(|name| String::from(*name))
+                .collect(),
+        });
+        let module = &prepared.modules().last().expect("selected source").1;
         let mut actual = BTreeSet::new();
-        for (root, _) in resolve::imported_modules(&module) {
-            if let Some(key) = resolve::module_key(Some(source.name), &root) {
-                if !root.starts_with("self.")
-                    && declarations.get_module(&key).is_some()
+        if bindings.is_empty() {
+            for (root, _) in resolve::imported_modules(module) {
+                if let Some(key) = resolve::module_key(Some(source.name), &root)
                 {
-                    continue;
+                    if !root.starts_with("self.")
+                        && declarations.get_module(&key).is_some()
+                    {
+                        continue;
+                    }
+                    if !names.contains_key(key.as_str()) {
+                        return Err(Error::Missing(key));
+                    }
+                    actual.insert(key);
                 }
-                if !names.contains_key(key.as_str()) {
-                    return Err(Error::Missing(key));
+            }
+        } else {
+            for (origin, _) in resolve::source_imports(
+                module,
+                declarations,
+                prepared.context(),
+                Some(source.name),
+                None,
+            ) {
+                if let resolve::Origin::File(key) = origin {
+                    if !names.contains_key(key.as_str()) {
+                        return Err(Error::Missing(key));
+                    }
+                    actual.insert(key);
                 }
-                actual.insert(key);
             }
         }
         let mut declared: Vec<String> = source
@@ -204,10 +327,9 @@ pub fn prepare(
                 actual,
             });
         }
-        modules.push((source.name.into(), module));
     }
 
-    for (name, _) in &modules {
+    for (name, _) in prepared.modules() {
         let (home, import) = match name.rsplit_once('.') {
             Some((parent, leaf)) => (Some(parent), format!("use self.{leaf}")),
             None => (None, format!("use {name}")),
@@ -216,19 +338,28 @@ pub fn prepare(
             name: name.clone(),
             errors,
         })?;
-        check::check_at(
-            &wrapper,
-            declarations,
-            &modules,
-            check::Options::default(),
-            home,
-        )
-        .map_err(|errors| Error::Check {
+        let checked = if bindings.is_empty() {
+            check::check_at(
+                &wrapper,
+                declarations,
+                prepared.modules(),
+                check::Options::default(),
+                home,
+            )
+        } else {
+            check::check_prepared_at(
+                &wrapper,
+                &prepared,
+                check::Options::default(),
+                home,
+            )
+        };
+        checked.map_err(|errors| Error::Check {
             name: name.clone(),
             errors,
         })?;
     }
-    Ok(modules)
+    Ok(prepared)
 }
 
 fn valid_name(name: &str) -> bool {
@@ -243,4 +374,26 @@ fn valid_name(name: &str) -> bool {
             name.split('.').next(),
             Some("prelude" | "commands" | "self")
         )
+}
+
+fn source_bytes(
+    total: usize,
+    text: usize,
+    rows: usize,
+) -> Result<usize, Error> {
+    total
+        .checked_add(text)
+        .and_then(|n| n.checked_add(rows))
+        .ok_or(Error::SourceByteLimit)
+}
+
+#[cfg(test)]
+mod bound_bytes_tests {
+    use super::{source_bytes, Error};
+    #[test]
+    fn text_and_row_growth_refuse_overflow_before_allocation() {
+        assert_eq!(source_bytes(usize::MAX, 1, 0), Err(Error::SourceByteLimit));
+        assert_eq!(source_bytes(0, usize::MAX, 1), Err(Error::SourceByteLimit));
+        assert_eq!(source_bytes(usize::MAX - 2, 1, 1), Ok(usize::MAX));
+    }
 }

@@ -1960,15 +1960,16 @@ impl<'a> Infer<'a> {
         if let Some(resolved) = own {
             return (resolved, Vec::new());
         }
-        let (resolved, errors) = crate::resolve::resolve_declared_expression_in(
-            module,
-            self.declarations,
-            home,
-            value,
-            names,
-            owner_name,
-            self.files,
-        );
+        let (resolved, errors) =
+            crate::resolve::resolve_declared_expression_sources(
+                module,
+                self.declarations,
+                home,
+                value,
+                names,
+                owner_name,
+                self.file_cache.sources(self.files),
+            );
         (Rc::new(resolved), errors)
     }
 
@@ -2140,11 +2141,11 @@ impl<'a> Infer<'a> {
         use super::files::Constructor;
         let key = (home.clone(), site);
         let (resolved, resolver_groups) =
-            crate::resolve::resolve_declared_source_in(
+            crate::resolve::resolve_declared_source_sources(
                 module,
                 self.declarations,
                 home,
-                self.files,
+                self.file_cache.sources(self.files),
             );
         let resolved = Rc::new(resolved);
         let mut inner =
@@ -2425,15 +2426,16 @@ impl<'a> Infer<'a> {
             .iter()
             .filter_map(|s| Some((s.name.clone()?, s.site)))
             .collect();
-        let (extra, errors) = crate::resolve::resolve_declared_expression_in(
-            self.module,
-            self.declarations,
-            home,
-            value,
-            &names,
-            None,
-            self.files,
-        );
+        let (extra, errors) =
+            crate::resolve::resolve_declared_expression_sources(
+                self.module,
+                self.declarations,
+                home,
+                value,
+                &names,
+                None,
+                self.file_cache.sources(self.files),
+            );
         if !errors.is_empty() {
             return None;
         }

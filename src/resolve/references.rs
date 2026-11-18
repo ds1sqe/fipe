@@ -76,11 +76,16 @@ impl Resolver<'_> {
         let first = &segments[0];
         let relative = import && first == "self";
         let consumed = if relative { 2 } else { 1 };
-        let binding = if relative {
-            self.module_origin(
-                &segments[..consumed.min(segments.len())].join("."),
-            )
-            .map(|origin| Binding::direct(Target::Module(origin)))
+        let binding = if import {
+            let root = segments[..consumed.min(segments.len())].join(".");
+            let Some(selected) = self.import_origin(&root) else {
+                return;
+            };
+            self.source_binding(first, Space::Value)
+                .filter(|binding| {
+                    binding.target == Target::Module(selected.clone())
+                })
+                .or_else(|| Some(Binding::direct(Target::Module(selected))))
         } else {
             let head_space = if segments.len() > 1 {
                 if first.starts_with(char::is_uppercase) {

@@ -32,6 +32,12 @@ fn dotted_import_uses_public_exports_instead_of_matching_filenames() {
         let (resolved, errors) =
             resolve::resolve_partial(&main, &declarations, &modules);
         assert_eq!(resolved.imports[0].root, Origin::File("std".into()));
+        assert!(resolved.references.iter().any(|reference| reference
+            .span
+            .start
+            == 4
+            && reference.target
+                == resolve::Target::Module(Origin::File("std".into()))));
         match expected {
             Some(name) => {
                 assert!(errors.is_empty(), "{errors:?}");
@@ -144,4 +150,29 @@ fn raw_checked_script_and_session_cannot_use_an_owner_fallback() {
             }
         };
     }
+}
+
+#[test]
+fn raw_program_preparation_charges_are_stable() {
+    let report = Executable::check_script(
+        "answer = x => x + 1\nanswer 6",
+        "main",
+        Vec::new(),
+        &Declarations::new(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    assert!(report.diagnostics().is_empty());
+    let charges = report.executable().unwrap().preparation_charges();
+    assert_eq!(
+        charges,
+        fipe::admission::Charges {
+            nodes: 151_383,
+            edges: 151_841,
+            members: 306,
+            work: 2_359_942,
+        }
+    );
 }

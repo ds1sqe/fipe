@@ -118,7 +118,7 @@ pub fn module_key(home: Option<&str>, name: &str) -> Option<String> {
     (name != "self").then(|| String::from(name))
 }
 
-fn shadow(
+pub(super) fn shadow(
     module: &Module,
     id: crate::ast::PatternId,
     roots: &mut BTreeMap<String, Option<String>>,
@@ -138,4 +138,24 @@ fn shadow(
             roots.insert(super::last(name), None);
         }
     });
+}
+
+/// One import-only root decision; `Some(nonmodule)` blocks every fallback.
+pub(super) fn select(
+    root: &str,
+    lexical: Option<Target>,
+    home: Option<&str>,
+    owner: Option<&str>,
+    sources: crate::library::SourceContext<'_>,
+) -> Option<Origin> {
+    if root == "self" || root.starts_with("self.") {
+        return module_key(home, root).map(Origin::File);
+    }
+    match lexical {
+        Some(Target::Module(origin)) => Some(origin),
+        Some(_) => None,
+        None => sources
+            .binding(owner, root)
+            .or_else(|| module_key(home, root).map(Origin::File)),
+    }
 }

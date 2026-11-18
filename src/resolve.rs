@@ -404,7 +404,7 @@ pub fn resolve(
     files: &[(String, Module)],
 ) -> Result<Resolved, Vec<Error>> {
     let mut unit = Resolver::new(module, declarations, files);
-    unit.unit = true;
+    unit.mode = ImportMode::Unit;
     let (resolved, errors) = unit.run();
     if errors.is_empty() {
         Ok(resolved)
@@ -444,7 +444,24 @@ pub(crate) fn resolve_in_at<'a>(
     frame: Option<&'a Frame>,
     home: Option<&'a str>,
 ) -> (Resolved, Vec<Error>) {
-    let mut resolver = Resolver::new(module, declarations, files);
+    resolve_in_sources(
+        module,
+        declarations,
+        crate::library::SourceContext::raw(files),
+        frame,
+        home,
+    )
+}
+
+pub(crate) fn resolve_in_sources<'a>(
+    module: &'a Module,
+    declarations: &'a Declarations,
+    sources: crate::library::SourceContext<'a>,
+    frame: Option<&'a Frame>,
+    home: Option<&'a str>,
+) -> (Resolved, Vec<Error>) {
+    let mut resolver = Resolver::new(module, declarations, sources.files);
+    resolver.sources = sources;
     resolver.frame_in = frame;
     resolver.lookup_home = home;
     resolver.run()
@@ -457,7 +474,24 @@ pub(crate) fn resolve_context<'a>(
     stem: &'a str,
     owner: &'a Resolved,
 ) -> (Resolved, Vec<Error>) {
-    let mut resolver = Resolver::new(module, declarations, files);
+    resolve_context_sources(
+        module,
+        declarations,
+        crate::library::SourceContext::raw(files),
+        stem,
+        owner,
+    )
+}
+
+pub(crate) fn resolve_context_sources<'a>(
+    module: &'a Module,
+    declarations: &'a Declarations,
+    sources: crate::library::SourceContext<'a>,
+    stem: &'a str,
+    owner: &'a Resolved,
+) -> (Resolved, Vec<Error>) {
+    let mut resolver = Resolver::new(module, declarations, sources.files);
+    resolver.sources = sources;
     resolver.lookup_home = Some(stem);
     resolver.context = Some((stem, owner));
     resolver.resolved.context_owner = Some(String::from(stem));
@@ -484,9 +518,103 @@ pub(crate) fn resolve_used(
     files: &[(String, Module)],
     stem: &str,
 ) -> (Resolved, Vec<Error>) {
-    let mut resolver = Resolver::new(module, declarations, files);
+    resolve_used_sources(
+        module,
+        declarations,
+        crate::library::SourceContext::raw(files),
+        stem,
+    )
+}
+
+pub(crate) fn resolve_used_sources<'a>(
+    module: &'a Module,
+    declarations: &'a Declarations,
+    sources: crate::library::SourceContext<'a>,
+    stem: &'a str,
+) -> (Resolved, Vec<Error>) {
+    let mut resolver = Resolver::new(module, declarations, sources.files);
+    resolver.sources = sources;
     resolver.own = Some(stem);
     resolver.run()
+}
+
+/// Resolve one selected original file with its explicit import context.
+/// An arbitrary main body cannot acquire owner bindings through a home string.
+#[must_use]
+pub fn resolve_prepared_file(
+    prepared: &crate::library::Prepared,
+    stem: &str,
+) -> Option<(Resolved, Vec<Error>)> {
+    let (name, module) =
+        prepared.modules().iter().find(|(name, _)| name == stem)?;
+    Some(resolve_used_sources(
+        module,
+        prepared.declarations(),
+        prepared.context(),
+        name,
+    ))
+}
+
+pub(crate) fn source_imports<'a>(
+    module: &'a Module,
+    declarations: &'a Declarations,
+    sources: crate::library::SourceContext<'a>,
+    home: Option<&'a str>,
+    frame: Option<&'a Frame>,
+) -> Vec<(Origin, Span)> {
+    let mut resolver = Resolver::new(module, declarations, sources.files);
+    resolver.sources = sources;
+    resolver.own = home;
+    resolver.frame_in = frame;
+    resolver.mode = ImportMode::Scan;
+    resolver.scopes.push(Vec::new());
+    let mut found = Vec::new();
+    for entry in &module.entries {
+        match entry {
+            Entry::Item(item) => {
+                if let ItemKind::Use { names } = &item.kind {
+                    for name in names {
+                        let (root, _) = imports::import_root(name);
+                        let selected = resolver.select_import(&root);
+                        let missing = selected.as_ref().is_some_and(|origin| {
+                            matches!(origin, Origin::File(key) if resolver.file(key).is_none())
+                        });
+                        if let Some(origin) = &selected {
+                            found.push((origin.clone(), name.span));
+                        }
+                        resolver.import(name, item.public);
+                        if missing {
+                            // Discovery retains the root until its raw file reply;
+                            // no exports or checked targets are inferred here.
+                            resolver.scopes[0].push((
+                                String::from(name.local()),
+                                Target::Module(
+                                    selected.expect("missing file root"),
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+            Entry::Line(id) => {
+                if let ExprKind::Bind { pattern, .. } =
+                    module.expressions[id.0].kind
+                {
+                    let mut roots = alloc::collections::BTreeMap::new();
+                    imports::shadow(module, pattern, &mut roots);
+                    for name in roots.into_keys() {
+                        resolver.scopes[0].push((
+                            name,
+                            Target::Local {
+                                site: module.expressions[id.0].span,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    found
 }
 
 /// Resolve a declared type through the same imports and public namespaces.
@@ -497,7 +625,24 @@ pub(crate) fn imported_type(
     home: &Origin,
     name: &Name,
 ) -> Option<Target> {
-    let mut resolver = Resolver::new(module, declarations, files);
+    imported_type_sources(
+        module,
+        declarations,
+        crate::library::SourceContext::raw(files),
+        home,
+        name,
+    )
+}
+
+pub(crate) fn imported_type_sources<'a>(
+    module: &'a Module,
+    declarations: &'a Declarations,
+    sources: crate::library::SourceContext<'a>,
+    home: &'a Origin,
+    name: &Name,
+) -> Option<Target> {
+    let mut resolver = Resolver::new(module, declarations, sources.files);
+    resolver.sources = sources;
     resolver.namespace_roots =
         matches!(home, Origin::Prelude | Origin::Commands | Origin::Host(_));
     if let Origin::File(key) = home {
@@ -618,9 +763,19 @@ fn declared_resolver<'a>(
     declarations: &'a Declarations,
     home: &Origin,
     owner: Option<&str>,
-    files: &'a [(String, Module)],
+    sources: crate::library::SourceContext<'a>,
 ) -> Resolver<'a> {
-    let mut resolver = Resolver::new(module, declarations, files);
+    let mut resolver = Resolver::new(module, declarations, sources.files);
+    resolver.sources = sources;
+    if let Origin::File(stem) = home {
+        if sources.prepared.is_some() {
+            resolver.own = sources
+                .files
+                .iter()
+                .find(|(name, _)| name == stem)
+                .map(|(name, _)| name.as_str());
+        }
+    }
     resolver.namespace_roots = true;
     resolver.self_type = owner.map(String::from);
     if let Some(owner) = owner {
@@ -726,7 +881,13 @@ pub(crate) fn resolve_declared_source_in(
     home: &Origin,
     files: &[(String, Module)],
 ) -> (Resolved, Vec<(Span, Vec<Error>)>) {
-    resolve_declared_source_mode(module, declarations, home, files, false)
+    resolve_declared_source_mode(
+        module,
+        declarations,
+        home,
+        crate::library::SourceContext::raw(files),
+        false,
+    )
 }
 
 pub(crate) fn resolve_original_context_source(
@@ -739,20 +900,29 @@ pub(crate) fn resolve_original_context_source(
         module,
         declarations,
         home,
-        files,
+        crate::library::SourceContext::raw(files),
         *home == Origin::Prelude,
     )
+}
+
+pub(crate) fn resolve_declared_source_sources(
+    module: &Module,
+    declarations: &Declarations,
+    home: &Origin,
+    sources: crate::library::SourceContext<'_>,
+) -> (Resolved, Vec<(Span, Vec<Error>)>) {
+    resolve_declared_source_mode(module, declarations, home, sources, false)
 }
 
 fn resolve_declared_source_mode(
     module: &Module,
     declarations: &Declarations,
     home: &Origin,
-    files: &[(String, Module)],
+    sources: crate::library::SourceContext<'_>,
     structural: bool,
 ) -> (Resolved, Vec<(Span, Vec<Error>)>) {
     let mut resolver =
-        declared_resolver(module, declarations, home, None, files);
+        declared_resolver(module, declarations, home, None, sources);
     let mut errors = Vec::new();
     for entry in &module.entries {
         let before = resolver.errors.len();
@@ -838,8 +1008,13 @@ fn resolve_declared_catalog_mode(
     files: &[(String, Module)],
     structural: bool,
 ) -> Vec<Error> {
-    let mut resolver =
-        declared_resolver(module, declarations, home, None, files);
+    let mut resolver = declared_resolver(
+        module,
+        declarations,
+        home,
+        None,
+        crate::library::SourceContext::raw(files),
+    );
     for entry in &module.entries {
         let Entry::Item(item) = entry else { continue };
         match &item.kind {
@@ -988,8 +1163,28 @@ pub(crate) fn resolve_declared_expression_in(
     owner: Option<&str>,
     files: &[(String, Module)],
 ) -> (Resolved, Vec<Error>) {
+    resolve_declared_expression_sources(
+        module,
+        declarations,
+        home,
+        value,
+        spots,
+        owner,
+        crate::library::SourceContext::raw(files),
+    )
+}
+
+pub(crate) fn resolve_declared_expression_sources(
+    module: &Module,
+    declarations: &Declarations,
+    home: &Origin,
+    value: ExprId,
+    spots: &[(String, Span)],
+    owner: Option<&str>,
+    sources: crate::library::SourceContext<'_>,
+) -> (Resolved, Vec<Error>) {
     let mut resolver =
-        declared_resolver(module, declarations, home, owner, files);
+        declared_resolver(module, declarations, home, owner, sources);
     let scope = spots
         .iter()
         .map(|(name, site)| (name.clone(), Target::Local { site: *site }))
@@ -1048,10 +1243,18 @@ struct Defined {
     site: Span,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImportMode {
+    Partial,
+    Unit,
+    Scan,
+}
+
 struct Resolver<'a> {
     module: &'a Module,
     declarations: &'a Declarations,
     files: &'a [(String, Module)],
+    sources: crate::library::SourceContext<'a>,
     resolved: Resolved,
     /// The module frame: items and imports.
     frame: Vec<Defined>,
@@ -1066,7 +1269,7 @@ struct Resolver<'a> {
     lookup_home: Option<&'a str>,
     /// Checking a whole unit: the file modules its `use` lines reach are
     /// checked as used modules, reported at those lines.
-    unit: bool,
+    mode: ImportMode,
     /// The file modules already checked for [`Self::unit`].
     reached: Vec<String>,
     /// Lexical scopes, innermost last; a file-level binding after its
@@ -1109,6 +1312,7 @@ impl<'a> Resolver<'a> {
             module,
             declarations,
             files,
+            sources: crate::library::SourceContext::raw(files),
             resolved: Resolved {
                 context_owner: None,
                 documentation_links: Vec::new(),
@@ -1130,7 +1334,7 @@ impl<'a> Resolver<'a> {
             top: Vec::new(),
             own: None,
             lookup_home: None,
-            unit: false,
+            mode: ImportMode::Partial,
             reached: Vec::new(),
             scopes: Vec::new(),
             self_type: None,
@@ -1248,21 +1452,16 @@ impl<'a> Resolver<'a> {
             span: name.binding_span(),
         };
         let (module, mut consumed) = imports::import_root(name);
-        let origin =
-            match (name.segments[0] == "self", self.lookup_value(&module)) {
-                (false, Some(Target::Module(origin))) => Some(origin),
-                (false, Some(_)) => None,
-                (true, _) | (false, None) => self.module_origin(&module),
-            };
+        let origin = self.import_origin(&module);
         let Some(mut origin) = origin else {
             self.error(name.span, Reason::UnknownModule);
             return;
         };
         if let Origin::File(stem) = &origin {
-            if self.cycle(stem) {
+            if self.mode != ImportMode::Scan && self.cycle(stem) {
                 self.error(name.span, Reason::ImportCycle);
             }
-            if self.unit {
+            if self.mode == ImportMode::Unit {
                 self.used_faults(name.span, stem);
             }
         }
@@ -1337,6 +1536,23 @@ impl<'a> Resolver<'a> {
             self.error(name.span, Reason::NotExported);
         }
         self.resolved.imports.push(import);
+    }
+
+    fn import_origin(&self, root: &str) -> Option<Origin> {
+        self.select_import(root).filter(|origin| match origin {
+            Origin::File(key) => self.file(key).is_some(),
+            _ => true,
+        })
+    }
+
+    fn select_import(&self, root: &str) -> Option<Origin> {
+        imports::select(
+            root,
+            self.lookup_value(root),
+            self.own.or(self.lookup_home),
+            self.own.or_else(|| self.context.map(|(stem, _)| stem)),
+            self.sources,
+        )
     }
 
     /// Whether `use stem` in the used module being checked closes an
@@ -1439,6 +1655,21 @@ impl<'a> Resolver<'a> {
     }
 
     fn used(&self, module: &Module, home: &str) -> Vec<String> {
+        if self.sources.prepared.is_some() {
+            return source_imports(
+                module,
+                self.declarations,
+                self.sources,
+                Some(home),
+                None,
+            )
+            .into_iter()
+            .filter_map(|(origin, _)| match origin {
+                Origin::File(key) => Some(key),
+                _ => None,
+            })
+            .collect();
+        }
         imported_modules(module)
             .into_iter()
             .filter_map(|(root, _)| {
@@ -1576,21 +1807,52 @@ impl<'a> Resolver<'a> {
             Origin::File(key) => Some(key.as_str()),
             _ => None,
         };
-        let mut roots = alloc::collections::BTreeMap::<String, Binding>::new();
+        let mut roots =
+            alloc::collections::BTreeMap::<String, Option<Binding>>::new();
         for entry in &module.entries {
-            let Entry::Item(item) = entry else { continue };
+            let Entry::Item(item) = entry else {
+                if self.sources.prepared.is_some() {
+                    if let Entry::Line(id) = entry {
+                        if let ExprKind::Bind { pattern, .. } =
+                            module.expressions[id.0].kind
+                        {
+                            let mut shadows =
+                                alloc::collections::BTreeMap::new();
+                            imports::shadow(module, pattern, &mut shadows);
+                            for local in shadows.into_keys() {
+                                roots.insert(local, None);
+                            }
+                        }
+                    }
+                }
+                continue;
+            };
             let ItemKind::Use { names } = &item.kind else {
                 continue;
             };
             for path in names {
                 let exported = item.public && path.local() == name;
                 let (first, consumed) = imports::import_root(path);
-                let Some(binding) = roots.get(&first).cloned().or_else(|| {
-                    self.module_origin_at(&first, home)
+                let binding = if first == "self" || first.starts_with("self.") {
+                    imports::select(&first, None, home, home, self.sources)
                         .map(|origin| Binding::direct(Target::Module(origin)))
-                }) else {
-                    continue;
+                } else if let Some(binding) = roots.get(&first) {
+                    binding.clone()
+                } else {
+                    imports::select(
+                        &first,
+                        self.global_value(&first),
+                        home,
+                        home,
+                        self.sources,
+                    )
+                    .map(|origin| Binding::direct(Target::Module(origin)))
                 };
+                let Some(binding) = binding else { continue };
+                if matches!(&binding.target, Target::Module(Origin::File(key)) if self.file(key).is_none())
+                {
+                    continue;
+                }
                 let mut target = Some(binding);
                 for (index, segment) in
                     path.segments[consumed..].iter().enumerate()
@@ -1624,9 +1886,11 @@ impl<'a> Resolver<'a> {
                         site: alias.span,
                     });
                 }
-                if matches!(&target.target, Target::Module(_)) {
-                    roots.insert(String::from(path.local()), target.clone());
-                }
+                roots.insert(
+                    String::from(path.local()),
+                    matches!(&target.target, Target::Module(_))
+                        .then(|| target.clone()),
+                );
                 if exported
                     && (space == Space::Value
                         || !matches!(target.target, Target::Module(_)))
@@ -2020,6 +2284,10 @@ impl<'a> Resolver<'a> {
         if let Some(target) = self.contextual(name, false) {
             return Some(target);
         }
+        self.global_value(name)
+    }
+
+    fn global_value(&self, name: &str) -> Option<Target> {
         let declarations = self.declarations;
         namespace_value(&declarations.prelude, Origin::Prelude, name)
             .or_else(|| {

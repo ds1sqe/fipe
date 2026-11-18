@@ -1,0 +1,551 @@
+//! Prepared source routing through the original legacy checker and Session.
+use fipe::{
+    check::{self, Context},
+    compile,
+    decl::Declarations,
+    embed::Outcome,
+    lex::lex,
+    library::{self, Binding, BindingError, Error, Limits, Prepared, Source},
+    parse::parse,
+    resolve::{self, Origin, Reason, Target},
+    session::Session,
+    value::Value,
+    vm::Machine,
+};
+
+const LIMITS: Limits = Limits {
+    modules: 16,
+    source_bytes: 200_000,
+};
+const ROW: Binding<'_> = Binding {
+    owner: "std.env",
+    local: "path",
+    target: "std.path",
+};
+const SMALL: &[Source<'_>] = &[
+    Source { name: "std", text: "pub use self.path\npub use self.env", dependencies: &["std.path", "std.env"] },
+    Source { name: "std.path", text: "pub type Path { pub text: String }\npub value = 9", dependencies: &[] },
+    Source { name: "std.env", text: "use path\npub cwd: () -> path.Path = _ => path.Path \"workspace/data\"", dependencies: &["std.path"] },
+];
+
+fn prepared(
+    sources: &[Source<'_>],
+    rows: &[Binding<'_>],
+) -> Result<Prepared, Error> {
+    library::prepare_bound(
+        sources,
+        &["std"],
+        &Declarations::new(),
+        LIMITS,
+        rows,
+    )
+}
+fn fixture() -> Prepared {
+    prepared(SMALL, &[ROW]).unwrap()
+}
+fn run(input: &Prepared, source: &str) -> Value {
+    let module = parse(lex(source)).unwrap();
+    let unit = check::check_prepared_at(
+        &module,
+        input,
+        check::Options::default(),
+        None,
+    )
+    .unwrap();
+    match Machine::new(Some(1_000_000)).run(&compile::compile(&unit)) {
+        Outcome::Done(Ok(value)) => value,
+        other => panic!("{other:?}"),
+    }
+}
+fn line(session: &mut Session, source: &str) -> fipe::session::Report {
+    match session.line(source) {
+        Outcome::Done(report) => {
+            assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+            report
+        }
+        Outcome::Request(request) => {
+            panic!("unexpected source request {request:?}")
+        }
+    }
+}
+
+#[test]
+fn original_path_identity_in_script_session_alias_and_private_fragment() {
+    let mut sources = SMALL.to_vec();
+    sources[1] = library::path::PATH;
+    let input = prepared(&sources, &[ROW]).unwrap();
+    let main = "use std.[env, path]\np: path.Path = env.cwd ()\npath.text p";
+    assert_eq!(run(&input, main), Value::text("workspace/data"));
+    let mut session = Session::with_prepared(input.clone());
+    let mut machine = Machine::new(Some(1_000_000));
+    for source in [
+        "use std.[env, path]",
+        "p: path.Path = env.cwd ()",
+        "path.text p",
+    ] {
+        let report = line(&mut session, source);
+        if let Some(unit) = report.unit {
+            let result = machine.run(&compile::compile(&unit));
+            if source == "path.text p" {
+                assert_eq!(
+                    result,
+                    Outcome::Done(Ok(Value::text("workspace/data")))
+                );
+            }
+        }
+    }
+    let fragment = parse(lex("use path as p\np.text (cwd ())")).unwrap();
+    let checked = check::check_context_prepared(
+        Context::File {
+            stem: "std.env",
+            fragment: &fragment,
+        },
+        &input,
+        check::Options::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        Machine::new(Some(1_000_000)).run(&compile::compile(&checked.unit)),
+        Outcome::Done(Ok(Value::text("workspace/data")))
+    );
+    let (resolved, errors) =
+        resolve::resolve_prepared_file(&input, "std.env").unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(resolved.imports[0].root, Origin::File("std.path".into()));
+    assert!(resolved
+        .references
+        .iter()
+        .any(|reference| reference.span.start == 4
+            && reference.target
+                == Target::Module(Origin::File("std.path".into()))));
+    assert_eq!(
+        input
+            .sources()
+            .find(|(name, _)| *name == "std.path")
+            .unwrap()
+            .1,
+        library::path::PATH.text
+    );
+    assert_eq!(
+        input.dependencies("std.env").unwrap().collect::<Vec<_>>(),
+        ["std.path"]
+    );
+}
+
+#[test]
+fn home_string_and_unimported_spelling_do_not_grant_rows() {
+    let input = fixture();
+    for source in ["use path", "path.value", "p: path.Path = 0"] {
+        let module = parse(lex(source)).unwrap();
+        assert!(
+            check::check_prepared_at(
+                &module,
+                &input,
+                check::Options::default(),
+                Some("std.env")
+            )
+            .is_err(),
+            "{source}"
+        );
+    }
+    let fragment =
+        parse(lex("use path.value as selected\npath.value")).unwrap();
+    assert!(check::check_context_prepared(
+        Context::File {
+            stem: "std.env",
+            fragment: &fragment
+        },
+        &input,
+        check::Options::default()
+    )
+    .is_ok());
+    let mut sources = SMALL.to_vec();
+    sources[2].text = "pub value = path.value";
+    sources[2].dependencies = &[];
+    assert!(matches!(
+        prepared(&sources, &[ROW]),
+        Err(Error::Check { .. })
+    ));
+}
+
+#[test]
+fn removed_row_false_edges_cycles_and_missing_targets_refuse() {
+    assert_eq!(
+        prepared(SMALL, &[]).unwrap_err(),
+        Error::Missing("path".into())
+    );
+    let mut sources = SMALL.to_vec();
+    sources[2].dependencies = &[];
+    assert!(
+        matches!(prepared(&sources, &[ROW]), Err(Error::Dependencies { name, actual, .. }) if name == "std.env" && actual == ["std.path"])
+    );
+    let mut sources = SMALL.to_vec();
+    sources[2].dependencies = &["std"];
+    assert_eq!(
+        prepared(&sources, &[ROW]).unwrap_err(),
+        Error::Cycle("std".into())
+    );
+    for row in [
+        Binding {
+            target: "std.path.extra",
+            ..ROW
+        },
+        Binding {
+            owner: "missing",
+            ..ROW
+        },
+    ] {
+        assert!(matches!(
+            prepared(SMALL, &[row]),
+            Err(Error::Binding {
+                reason: BindingError::MissingTarget
+                    | BindingError::MissingOwner,
+                ..
+            })
+        ));
+    }
+    assert!(matches!(
+        prepared(SMALL, &[ROW, ROW]),
+        Err(Error::Binding {
+            reason: BindingError::Duplicate,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn validation_precedence_collision_and_inclusive_row_byte_limit() {
+    let bytes: usize = SMALL.iter().map(|s| s.text.len()).sum::<usize>()
+        + ROW.owner.len()
+        + ROW.local.len()
+        + ROW.target.len();
+    for (limit, success) in
+        [(bytes - 1, false), (bytes, true), (bytes + 1, true)]
+    {
+        let result = library::prepare_bound(
+            SMALL,
+            &["std"],
+            &Declarations::new(),
+            Limits {
+                source_bytes: limit,
+                ..LIMITS
+            },
+            &[ROW],
+        );
+        assert_eq!(result.is_ok(), success, "{result:?}");
+        if !success {
+            assert_eq!(result.unwrap_err(), Error::SourceByteLimit);
+        }
+    }
+    let mut declarations = Declarations::new();
+    declarations.module("path", "pub value: Integer").unwrap();
+    assert!(matches!(
+        library::prepare_bound(
+            SMALL,
+            &["std.env"],
+            &declarations,
+            Limits {
+                modules: 0,
+                source_bytes: 0
+            },
+            &[ROW]
+        ),
+        Err(Error::Binding {
+            reason: BindingError::Collision,
+            ..
+        })
+    ));
+    for local in ["self", "prelude", "commands", "p.q", "Path", "", "path "] {
+        assert!(
+            matches!(
+                prepared(SMALL, &[Binding { local, ..ROW }]),
+                Err(Error::Binding {
+                    reason: BindingError::InvalidName,
+                    ..
+                })
+            ),
+            "{local}"
+        );
+    }
+    let mut sources = SMALL.to_vec();
+    sources.push(Source {
+        name: "std",
+        ..SMALL[0]
+    });
+    assert_eq!(
+        prepared(&sources, &[ROW, ROW]).unwrap_err(),
+        Error::Duplicate("std".into())
+    );
+}
+
+#[test]
+fn aliases_and_nonmodules_shadow_rows_and_self_keeps_its_owner() {
+    let mut sources = SMALL.to_vec();
+    sources.push(Source {
+        name: "other",
+        text: "pub value = 42",
+        dependencies: &[],
+    });
+    sources[2] = Source {
+        text: "use other as path\npub value = path.value",
+        dependencies: &["other"],
+        ..SMALL[2]
+    };
+    assert_eq!(
+        run(
+            &prepared(&sources, &[ROW]).unwrap(),
+            "use std.env\nenv.value"
+        ),
+        Value::Int(42)
+    );
+    sources[2] = Source {
+        text: "path = 0\nuse path.value\npub value = 42",
+        dependencies: &[],
+        ..SMALL[2]
+    };
+    assert!(
+        matches!(prepared(&sources, &[ROW]), Err(Error::Check { errors, .. }) if errors.iter().any(|error| matches!(error, check::Error::FileResolve { error, .. } if error.reason == Reason::UnknownModule)))
+    );
+    sources[2] = Source {
+        text: "use self.path\npub value = path.value",
+        dependencies: &["std.env.path"],
+        ..SMALL[2]
+    };
+    sources.push(Source {
+        name: "std.env.path",
+        text: "pub value = 63",
+        dependencies: &[],
+    });
+    assert_eq!(
+        run(
+            &prepared(&sources, &[ROW]).unwrap(),
+            "use std.env\nenv.value"
+        ),
+        Value::Int(63)
+    );
+}
+
+#[test]
+fn raw_private_and_aliased_facades_do_not_gain_the_binding() {
+    let mut sources = SMALL.to_vec();
+    sources[0].text = "use self.path\npub use self.env";
+    let input = prepared(&sources, &[ROW]).unwrap();
+    assert_eq!(
+        run(&input, "use std.env\n(env.cwd ()).text"),
+        Value::text("workspace/data")
+    );
+    let main = parse(lex("use std.path")).unwrap();
+    assert!(check::check_prepared_at(
+        &main,
+        &input,
+        check::Options::default(),
+        None
+    )
+    .is_err());
+    sources.push(Source {
+        name: "other",
+        text: "pub value = 84",
+        dependencies: &[],
+    });
+    sources[0] = Source {
+        text: "pub use other as path\npub use self.env",
+        dependencies: &["other", "std.env"],
+        ..SMALL[0]
+    };
+    let input = prepared(&sources, &[ROW]).unwrap();
+    assert_eq!(run(&input, "use std.path\npath.value"), Value::Int(84));
+}
+
+#[test]
+fn withdrawn_failed_query_and_replaced_sessions_keep_coherent_contexts() {
+    let first = fixture();
+    let mut session = Session::with_prepared(first);
+    line(&mut session, "use std.env");
+    let Outcome::Done(failed) = session.line("bad = missing") else {
+        panic!("unexpected request");
+    };
+    assert!(!failed.diagnostics.is_empty());
+    let accepted = line(&mut session, "gone = env.cwd ()").accepted.unwrap();
+    assert!(session.withdraw(accepted).is_some());
+    line(&mut session, "kept = env.cwd ()");
+    let mut clone = session.clone();
+    match clone.query("env.cwd ()") {
+        Outcome::Done(report) => {
+            assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+        }
+        Outcome::Request(_) => panic!("unexpected request"),
+    }
+    let mut sources = SMALL.to_vec();
+    sources[2].text = "use path\npub cwd: () -> Integer = _ => 18";
+    let mut replacement =
+        Session::with_prepared(prepared(&sources, &[ROW]).unwrap());
+    line(&mut replacement, "use std.env\nx: Integer = env.cwd ()");
+    line(&mut session, "use std.path\nold: path.Path = kept");
+}
+
+#[test]
+fn preparation_does_not_initialize_and_diamond_routes_initialize_once() {
+    let sources = [
+        Source {
+            name: "std",
+            text: "pub use self.path\npub use self.env\npub use self.bridge",
+            dependencies: &["std.path", "std.env", "std.bridge"],
+        },
+        Source {
+            name: "std.path",
+            text: "pub value = counter.next 0",
+            dependencies: &[],
+        },
+        Source {
+            name: "std.env",
+            text: "use path as p\npub use p.value",
+            dependencies: &["std.path"],
+        },
+        Source {
+            name: "std.bridge",
+            text: "pub use leaf.value",
+            dependencies: &["std.path"],
+        },
+        Source {
+            name: "unused",
+            text: "(",
+            dependencies: &[],
+        },
+    ];
+    let mut declarations = Declarations::new();
+    declarations
+        .module("counter", "pub next: Integer -> Integer")
+        .unwrap();
+    let rows = [
+        ROW,
+        Binding {
+            owner: "std.bridge",
+            local: "leaf",
+            target: "std.path",
+        },
+        Binding {
+            owner: "unused",
+            local: "leaf",
+            target: "std.path",
+        },
+    ];
+    let input = library::prepare_bound(
+        &sources,
+        &["std"],
+        &declarations,
+        LIMITS,
+        &rows,
+    )
+    .unwrap();
+    assert!(input.sources().all(|(name, _)| name != "unused"));
+    let entry = parse(lex(
+        "use std.[path, env, bridge]\npath.value + env.value + bridge.value",
+    ))
+    .unwrap();
+    let unit = check::check_prepared_at(
+        &entry,
+        &input,
+        check::Options::default(),
+        None,
+    )
+    .unwrap();
+    let program = compile::compile(&unit);
+    let mut machine = Machine::new(Some(100_000));
+    assert!(
+        matches!(machine.run(&program), Outcome::Request(fipe::embed::Request::Call { ref arguments, .. }) if arguments == &[Value::Int(0)])
+    );
+    assert_eq!(
+        machine.reply(&program, fipe::embed::Reply::Value(Ok(Value::Int(7)))),
+        Outcome::Done(Ok(Value::Int(21)))
+    );
+}
+
+#[test]
+fn unused_rows_and_unselected_malformed_sources_do_not_add_edges() {
+    let sources = [
+        Source {
+            name: "std",
+            text: "pub value = 7",
+            dependencies: &[],
+        },
+        Source {
+            name: "std.path",
+            text: "(",
+            dependencies: &[],
+        },
+    ];
+    let row = Binding {
+        owner: "std",
+        ..ROW
+    };
+    let input = prepared(&sources, &[row]).unwrap();
+    assert_eq!(input.sources().count(), 1);
+    assert_eq!(run(&input, "use std\nstd.value"), Value::Int(7));
+    let mut false_edges = sources;
+    false_edges[0].dependencies = &["std.path"];
+    assert!(
+        matches!(prepared(&false_edges, &[row]), Err(Error::Syntax { name, .. }) if name == "std.path")
+    );
+}
+
+#[test]
+fn source_owned_defaults_annotations_and_written_constructors_recheck() {
+    let mut sources = SMALL.to_vec();
+    sources[2].text = r#"use path
+pub type Defaulted { pub p: path.Path = (path.Path "field") }
+pub type Written { pub p: path.Path }
+impl Written { s => Self { p: path.Path s } }
+pub read: path.Path -> String = p => p.text"#;
+    let input = prepared(&sources, &[ROW]).unwrap();
+    assert_eq!(
+        run(&input, "use std.env\nenv.read (env.Defaulted {}).p"),
+        Value::text("field")
+    );
+    assert_eq!(
+        run(&input, "use std.env\nenv.read (env.Written \"written\").p"),
+        Value::text("written")
+    );
+    let mut session = Session::with_prepared(input);
+    line(&mut session, "use std.env");
+    line(&mut session, "first = env.Defaulted {}");
+    line(&mut session, "second = env.Written \"written\"");
+    line(&mut session, "env.read second.p");
+}
+
+#[test]
+fn prefixes_and_reexport_shadows_never_substitute_another_file() {
+    let mut sources = SMALL.to_vec();
+    sources.push(Source {
+        name: "std.path.extra",
+        text: "pub value = 80",
+        dependencies: &[],
+    });
+    sources[2].text = "pub use path.extra";
+    assert!(matches!(
+        prepared(&sources, &[ROW]),
+        Err(Error::Check { .. })
+    ));
+    sources[2].text = "use path.value as blocked\npub use blocked.value";
+    assert!(matches!(
+        prepared(&sources, &[ROW]),
+        Err(Error::Check { .. })
+    ));
+    sources[2].text = "pub use path.Path as Original";
+    let input = prepared(&sources, &[ROW]).unwrap();
+    assert_eq!(run(&input, "use std.[env, path]\np: env.Original = path.Path \"original\"\np.text"), Value::text("original"));
+}
+
+#[test]
+fn prepared_session_missing_alias_requests_only_original_root() {
+    let mut session = Session::with_prepared(fixture());
+    assert!(
+        matches!(session.line("use missing as alias\nuse alias.Child"),
+        Outcome::Request(fipe::embed::Request::File { stem }) if stem == "missing")
+    );
+    let Outcome::Done(report) = session.reply(fipe::embed::Reply::File(None))
+    else {
+        panic!("an absent original root must not request its alias spelling");
+    };
+    assert!(!report.diagnostics.is_empty());
+    line(&mut session, "use std.env");
+}

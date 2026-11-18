@@ -15,6 +15,7 @@ type ConstructorScope =
 
 #[derive(Default)]
 pub struct FileCache {
+    prepared: Option<crate::library::Prepared>,
     pub expressions: RefCell<
         BTreeMap<
             (crate::resolve::Origin, usize),
@@ -43,6 +44,7 @@ pub struct FileCache {
 impl core::fmt::Debug for FileCache {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("FileCache")
+            .field("prepared", &self.prepared.is_some())
             .field("expressions", &self.expressions.borrow().len())
             .field("files", &self.files.borrow().len())
             .field("values", &self.values.borrow().len())
@@ -61,6 +63,7 @@ impl FileCache {
     /// A disposable query owns all mutable caches and dependency trackers.
     pub(super) fn documentation_fork(&self) -> Self {
         Self {
+            prepared: self.prepared.clone(),
             expressions: RefCell::new(self.expressions.borrow().clone()),
             files: RefCell::new(self.files.borrow().clone()),
             values: RefCell::new(self.values.borrow().clone()),
@@ -79,6 +82,7 @@ impl FileCache {
     #[must_use]
     pub const fn new() -> Self {
         Self {
+            prepared: None,
             constructors: RefCell::new(BTreeMap::new()),
             constructor_scopes: RefCell::new(Vec::new()),
             constructor_uses: RefCell::new(alloc::collections::BTreeSet::new()),
@@ -87,6 +91,23 @@ impl FileCache {
             values: RefCell::new(BTreeMap::new()),
             used: RefCell::new(alloc::collections::BTreeSet::new()),
         }
+    }
+
+    pub fn with_prepared(prepared: crate::library::Prepared) -> Self {
+        let mut cache = Self::new();
+        cache.prepared = Some(prepared);
+        cache
+    }
+
+    pub const fn sources<'a>(
+        &'a self,
+        files: &'a [(String, Module)],
+    ) -> crate::library::SourceContext<'a> {
+        crate::library::SourceContext::new(files, self.prepared.as_ref())
+    }
+
+    pub const fn has_prepared_sources(&self) -> bool {
+        self.prepared.is_some()
     }
 
     /// A declared expression recorded before, in this unit or an
@@ -203,6 +224,7 @@ impl FileCache {
             *origin != crate::resolve::Origin::This
         };
         Self {
+            prepared: self.prepared.clone(),
             constructors: RefCell::new(
                 self.constructors
                     .borrow()
@@ -287,8 +309,16 @@ pub fn check_file(
         return Some(checked.clone());
     }
     let (_, module) = files.iter().find(|(name, _)| name == stem)?;
-    let (resolved, resolve_errors) =
-        resolve::resolve_used(module, declarations, files, stem);
+    let (resolved, resolve_errors) = if cache.has_prepared_sources() {
+        resolve::resolve_used_sources(
+            module,
+            declarations,
+            cache.sources(files),
+            stem,
+        )
+    } else {
+        resolve::resolve_used(module, declarations, files, stem)
+    };
     let mut visiting = visiting.to_vec();
     visiting.push(String::from(stem));
     let (typed, type_errors) = super::run(
@@ -517,5 +547,98 @@ mod teardown_tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod prepared_cache_tests {
+    use super::*;
+    use crate::{
+        library::{self, Binding, Limits, Source},
+        resolve::Origin,
+    };
+
+    #[test]
+    fn retained_entries_keep_their_context_and_replacement_rechecks() {
+        let prepare = |text| {
+            library::prepare_bound(
+                &[
+                    Source {
+                        name: "owner",
+                        text: "use leaf\npub get = leaf.value",
+                        dependencies: &["original"],
+                    },
+                    Source {
+                        name: "original",
+                        text,
+                        dependencies: &[],
+                    },
+                ],
+                &["owner"],
+                &Declarations::new(),
+                Limits {
+                    modules: 2,
+                    source_bytes: 1024,
+                },
+                &[Binding {
+                    owner: "owner",
+                    local: "leaf",
+                    target: "original",
+                }],
+            )
+            .unwrap()
+        };
+        let old = prepare("pub value = 7");
+        let cache = FileCache::with_prepared(old.clone());
+        let checked =
+            check_file("owner", old.declarations(), old.modules(), &cache, &[])
+                .unwrap();
+        let origin = Origin::File("owner".into());
+        cache.record(
+            (origin.clone(), 0),
+            crate::typed::DeclaredExpression {
+                origin: origin.clone(),
+                value: crate::ast::ExprId(0),
+                resolved: checked.resolved.clone(),
+                typed: checked.typed.clone().into(),
+            },
+        );
+        cache
+            .values
+            .borrow_mut()
+            .insert((origin.clone(), "get".into()), DeclaredValue::Failed);
+        cache.constructors.borrow_mut().insert(
+            (origin, crate::token::Span::default()),
+            Constructor::Failed,
+        );
+        cache.end_unit();
+        assert!(cache.files.borrow().is_empty());
+        assert!(!cache.expressions.borrow().is_empty());
+        assert!(!cache.values.borrow().is_empty());
+        assert!(!cache.constructors.borrow().is_empty());
+        let inherited = cache.inherit();
+        let (_, errors) = crate::resolve::resolve_used_sources(
+            &old.modules().last().unwrap().1,
+            old.declarations(),
+            inherited.sources(old.modules()),
+            "owner",
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let replacement = prepare("pub value = \"new\"");
+        let fresh = FileCache::with_prepared(replacement.clone());
+        assert!(fresh.expressions.borrow().is_empty());
+        assert!(fresh.values.borrow().is_empty());
+        assert!(fresh.constructors.borrow().is_empty());
+        let rechecked = check_file(
+            "owner",
+            replacement.declarations(),
+            replacement.modules(),
+            &fresh,
+            &[],
+        )
+        .unwrap();
+        assert!(rechecked.resolve_errors.is_empty());
+        assert!(rechecked.type_errors.is_empty());
+        assert_ne!(checked.typed.bindings, rechecked.typed.bindings);
     }
 }

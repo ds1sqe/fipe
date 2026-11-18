@@ -267,6 +267,20 @@ impl Session {
         }
     }
 
+    /// Start an empty session with an immutable prepared source context.
+    /// Clones and queries retain it; replacing it requires a fresh session.
+    #[must_use]
+    pub fn with_prepared(prepared: crate::library::Prepared) -> Self {
+        let mut session = Self::new(prepared.declarations().clone());
+        session.files = prepared.modules().to_vec();
+        session.declared = infer::files::FileCache::with_prepared(prepared);
+        session
+    }
+
+    pub(crate) const fn has_prepared_sources(&self) -> bool {
+        self.declared.has_prepared_sources()
+    }
+
     /// Reject open implicit entries in subsequent units; explicit gates
     /// remain allowed. Accepted lines retain their earlier checks.
     pub const fn strict(&mut self, enabled: bool) {
@@ -1040,15 +1054,7 @@ impl Session {
                 .map(|(key, file)| (Some(key.as_str()), file, None)),
         );
         for (home, module, frame) in scopes {
-            for (root, _) in resolve::imported_modules_in(module, frame) {
-                if !root.starts_with("self.")
-                    && self.declarations.get_module(&root).is_some()
-                {
-                    continue;
-                }
-                let Some(key) = resolve::module_key(home, &root) else {
-                    continue;
-                };
+            for key in self.source_imports(module, home, frame) {
                 if self.files.iter().any(|(file, _)| file == &key)
                     || absent.contains(&key)
                     || (self.absent.contains(&key) && !retry.contains(&key))
@@ -1060,19 +1066,46 @@ impl Session {
         }
         None
     }
+    fn source_imports(
+        &self,
+        module: &Module,
+        home: Option<&str>,
+        frame: Option<&Frame>,
+    ) -> Vec<String> {
+        if self.has_prepared_sources() {
+            return resolve::source_imports(
+                module,
+                &self.declarations,
+                self.declared.sources(&self.files),
+                home,
+                frame,
+            )
+            .into_iter()
+            .filter_map(|(origin, _)| match origin {
+                resolve::Origin::File(key) => Some(key),
+                _ => None,
+            })
+            .collect();
+        }
+        resolve::imported_modules_in(module, frame)
+            .into_iter()
+            .filter_map(|(root, _)| {
+                if !root.starts_with("self.")
+                    && self.declarations.get_module(&root).is_some()
+                {
+                    None
+                } else {
+                    resolve::module_key(home, &root)
+                }
+            })
+            .collect()
+    }
+
     fn imports(&self, module: &Module) -> alloc::collections::BTreeSet<String> {
         let mut stems = alloc::collections::BTreeSet::new();
         let mut pending = alloc::vec![(None, module, Some(&self.frame))];
         while let Some((home, module, frame)) = pending.pop() {
-            for (root, _) in resolve::imported_modules_in(module, frame) {
-                if !root.starts_with("self.")
-                    && self.declarations.get_module(&root).is_some()
-                {
-                    continue;
-                }
-                let Some(key) = resolve::module_key(home, &root) else {
-                    continue;
-                };
+            for key in self.source_imports(module, home, frame) {
                 if !stems.insert(key.clone()) {
                     continue;
                 }

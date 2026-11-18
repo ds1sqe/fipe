@@ -16,7 +16,8 @@ pub const SOURCES: &[Source<'static>] = &[
     PATH,
 ];
 
-pub(super) const PATH: Source<'static> = Source {
+/// The original path implementation descriptor, for composing one explicit facade.
+pub const PATH: Source<'static> = Source {
     name: "std.path",
     text: include_str!("../../library/std/path.fipe"),
     dependencies: &[],

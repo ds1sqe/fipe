@@ -2,7 +2,9 @@
 mod context;
 pub(crate) mod evaluate;
 pub(crate) mod lower;
-pub use context::{check_context, Context, ContextError, ContextUnit};
+pub use context::{
+    check_context, check_context_prepared, Context, ContextError, ContextUnit,
+};
 
 use crate::{
     ast::{Entry, Module},
@@ -402,8 +404,13 @@ pub(crate) fn stages(
     options: Options,
     (query, offset, home): (usize, usize, Option<&str>),
 ) -> Checked {
-    let resolution =
-        resolve::resolve_in_at(module, declarations, files, frame, home);
+    let resolution = resolve::resolve_in_sources(
+        module,
+        declarations,
+        cache.sources(files),
+        frame,
+        home,
+    );
     resolved_stages(
         module,
         declarations,
@@ -439,7 +446,8 @@ fn resolved_stages(
                 .collect(),
         };
     }
-    for stem in lower::file_order(&resolved, declarations, files) {
+    for stem in lower::file_order(&resolved, declarations, cache.sources(files))
+    {
         infer::files::check_file(&stem, declarations, files, cache, &[]);
     }
     let (typed, errors) = infer::run(
@@ -506,13 +514,54 @@ pub fn check_at(
     options: Options,
     home: Option<&str>,
 ) -> Result<crate::ir::Unit, Vec<Error>> {
-    let cache = infer::files::FileCache::default();
+    check_with_cache(
+        module,
+        declarations,
+        files,
+        options,
+        home,
+        &infer::files::FileCache::default(),
+    )
+}
+
+/// Check an entry against one immutable prepared source context.
+/// `home` anchors explicit children only; it does not grant owner-local rows.
+///
+/// # Errors
+/// Located resolution, typing and compile-phase diagnostics.
+///
+/// # Panics
+/// Only if an internal checker invariant is broken.
+pub fn check_prepared_at(
+    module: &Module,
+    prepared: &crate::library::Prepared,
+    options: Options,
+    home: Option<&str>,
+) -> Result<crate::ir::Unit, Vec<Error>> {
+    check_with_cache(
+        module,
+        prepared.declarations(),
+        prepared.modules(),
+        options,
+        home,
+        &infer::files::FileCache::with_prepared(prepared.clone()),
+    )
+}
+
+fn check_with_cache(
+    module: &Module,
+    declarations: &Declarations,
+    files: &[(String, Module)],
+    options: Options,
+    home: Option<&str>,
+    cache: &infer::files::FileCache,
+) -> Result<crate::ir::Unit, Vec<Error>> {
     let checked = stages(
         module,
         declarations,
         files,
         None,
-        &cache,
+        cache,
         options,
         (usize::MAX, 0, home),
     );
@@ -521,7 +570,7 @@ pub fn check_at(
         declarations,
         files,
         options,
-        &cache,
+        cache,
         checked,
         None,
         None,
