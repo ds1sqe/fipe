@@ -2238,7 +2238,7 @@ mod tests {
         declarations
             .module("io", "pub echo: Integer -> Integer")
             .unwrap();
-        let code = crate::admission::Executable::check_source("use state\nuse io\nio.echo 999\nstate.f", declarations.clone(), alloc::vec![("state".into(), "use io\npub saved = io.echo 10\npub f: Integer -> Integer = n => io.echo (saved + n)".into())], crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let code = crate::admission::Executable::check_source("use state\nuse io\nio.echo 999\nstate.f", declarations.clone(), alloc::vec![("state".into(), "use io\npub make: Integer -> (Integer -> Integer) = k => (n => io.echo (k + n))\npub saved = make (io.echo 10)\npub f: Integer -> Integer = n => saved n".into())], crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
         let mut machine = CheckedMachine::new(binding(&declarations), None);
         let mut source_calls = Vec::new();
         let outcome = machine.run(&code, RunLimits::default()).unwrap();

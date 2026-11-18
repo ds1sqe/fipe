@@ -647,6 +647,17 @@ impl Machine {
         &mut self,
         program: &mir::Program,
     ) -> Outcome<Result<Value, Fault>> {
+        if self.retained_entry.is_some() {
+            let fault = Self::fault(
+                program,
+                program.bodies[program.main].node,
+                Reason::Host(
+                    "a retained entry requires the stepping driver".into(),
+                ),
+            );
+            self.end();
+            return Outcome::Done(Err(fault));
+        }
         loop {
             if self.frames.is_empty() {
                 if let Err(fault) = self.enter_next(program) {

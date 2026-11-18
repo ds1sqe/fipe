@@ -1180,6 +1180,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn retained_entry_drivers_handle_immediate_failure() {
+        let mut session = super::super::CheckedSession::new(
+            crate::decl::Declarations::new(),
+            crate::check::Options::default(),
+            super::super::Limits::default(),
+            super::super::ProducerLimits::default(),
+        )
+        .unwrap();
+        let crate::embed::Outcome::Done(Ok(report)) =
+            session.line("identity = n => n\nidentity")
+        else {
+            panic!("checked callable")
+        };
+        let profile = Rc::new(
+            Profile::<(), ()>::new(
+                super::super::Interface::check(
+                    &crate::decl::Declarations::new(),
+                    &[],
+                    super::super::Limits::default(),
+                )
+                .unwrap(),
+                Vec::new(),
+                super::super::ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut machine = CheckedMachine::new(profile, None);
+        let _ = machine
+            .run(report.executable().unwrap(), RunLimits::default())
+            .unwrap();
+        let mut root = machine.retain_result().unwrap();
+        let Value::Function(function) = &root.value else {
+            panic!("function")
+        };
+        let mut function = (**function).clone();
+        function.filled.push(Value::Int(7));
+        root.value = Value::Function(Rc::new(function));
+        // A genuine checked body with its final spot filled avoids the input
+        // validation's fuel payment, exposing a fault at retained entry itself.
+        machine.set_budget(Some(0));
+        assert!(matches!(
+            machine.run_root(&root, None, RunLimits::default()).unwrap(),
+            crate::embed::Outcome::Done(Err(_))
+        ));
+        machine.set_budget(None);
+        assert!(matches!(
+            machine.run_root(&root, None, RunLimits::default()).unwrap(),
+            crate::embed::Outcome::Done(Ok(Value::Int(7)))
+        ));
+        machine
+            .begin_root(&root, None, RunLimits::default())
+            .unwrap();
+        assert!(matches!(
+            crate::vm::admission::run_installed(&mut machine.machine),
+            crate::embed::Outcome::Done(Err(crate::vm::Fault {
+                reason: crate::value::Reason::Host(_),
+                ..
+            }))
+        ));
+        assert!(matches!(
+            machine.run_root(&root, None, RunLimits::default()).unwrap(),
+            crate::embed::Outcome::Done(Ok(Value::Int(7)))
+        ));
+    }
+
+    #[test]
     #[expect(
         clippy::too_many_lines,
         reason = "inclusive boundaries and recoverable retries cover eight independent quotas"
