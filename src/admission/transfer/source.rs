@@ -1293,6 +1293,27 @@ impl Snapshot {
     }
 }
 
+/// A view of stamps minted by this unpublished reconstruction arena.
+/// Its private constructor cannot wrap a caller-supplied catalog stamp.
+pub struct FreshStamps<'a>(&'a [Local]);
+impl FreshStamps<'_> {
+    pub(crate) fn get(&self, ordinal: usize) -> Option<&Rc<()>> {
+        match self.0.get(ordinal) {
+            Some(Local::Stamp(stamp)) => Some(stamp),
+            _ => None,
+        }
+    }
+}
+#[cfg(test)]
+pub fn test_fresh_stamps<T>(
+    count: usize,
+    visit: impl FnOnce(&FreshStamps<'_>) -> T,
+) -> T {
+    let locals: Vec<_> =
+        (0..count).map(|_| Local::Stamp(Rc::new(()))).collect();
+    visit(&FreshStamps(&locals))
+}
+
 pub struct Import<'m> {
     pub meter: &'m mut Meter,
     locals: Vec<Local>,
@@ -1912,18 +1933,14 @@ impl Product for crate::value::resource::ResourceCache {
         let mut entries =
             Owner::new(<Vec<(usize, Rc<()>)> as Product>::thaw(value, input)?);
         let mut ordinals = Vec::new();
-        let mut stamps = Vec::new();
-        input
-            .meter
-            .grow(&mut ordinals, entries.0.as_ref().expect("entries").len())?;
-        input
-            .meter
-            .grow(&mut stamps, entries.0.as_ref().expect("entries").len())?;
+        input.meter.grow(&mut ordinals, entries.get().len())?;
         input.meter.work(entries.get().len())?;
-        for (index, stamp) in entries.take() {
-            ordinals.push((index, stamps.len()));
-            stamps.push(stamp);
+        for ((index, _), (_, reference)) in
+            entries.take().into_iter().zip(value)
+        {
+            ordinals.push((index, reference.0));
         }
+        let stamps = FreshStamps(&input.locals);
         input.meter.inspect(|meter| {
             Self::transfer_reconstruct(&ordinals, &stamps, usize::MAX, meter)
         })

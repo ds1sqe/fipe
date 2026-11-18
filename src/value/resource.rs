@@ -236,7 +236,7 @@ impl ResourceCache {
     /// registry; no `ResourceRef`, domain, grant or source stamp is imported.
     pub(crate) fn transfer_reconstruct(
         entries: &[(usize, usize)],
-        stamps: &[Rc<()>],
+        stamps: &crate::admission::transfer::source::FreshStamps<'_>,
         meanings: usize,
         meter: &mut crate::admission::transfer::Meter,
     ) -> Result<Self, crate::admission::TransferError> {
@@ -328,34 +328,41 @@ mod transfer_cache_tests {
             .enumerate()
             .map(|(ordinal, (index, _))| (*index, ordinal))
             .collect();
-        let fresh: Vec<_> = entries.iter().map(|_| Rc::new(())).collect();
-        for nodes in [required, required - 1] {
-            let mut limits = TransferLimits::default();
-            limits.run.nodes = nodes;
-            let mut meter = Meter::new(limits).unwrap();
-            let rebuilt = ResourceCache::transfer_reconstruct(
-                &indexes,
-                &fresh,
-                tables.meanings.len(),
-                &mut meter,
-            );
-            if nodes == required {
-                let rebuilt = rebuilt.unwrap();
-                for ((index, old), fresh) in entries.iter().zip(&fresh) {
-                    assert!(!Rc::ptr_eq(old, fresh));
-                    assert_eq!(rebuilt.index(fresh), Some(*index));
-                    assert_eq!(source.index(old), Some(*index));
+        crate::admission::transfer::source::test_fresh_stamps(
+            entries.len(),
+            |fresh| {
+                for nodes in [required, required - 1] {
+                    let mut limits = TransferLimits::default();
+                    limits.run.nodes = nodes;
+                    let mut meter = Meter::new(limits).unwrap();
+                    let rebuilt = ResourceCache::transfer_reconstruct(
+                        &indexes,
+                        fresh,
+                        tables.meanings.len(),
+                        &mut meter,
+                    );
+                    if nodes == required {
+                        let rebuilt = rebuilt.unwrap();
+                        for (ordinal, (index, old)) in
+                            entries.iter().enumerate()
+                        {
+                            let stamp = fresh.get(ordinal).unwrap();
+                            assert!(!Rc::ptr_eq(old, stamp));
+                            assert_eq!(rebuilt.index(stamp), Some(*index));
+                            assert_eq!(source.index(old), Some(*index));
+                        }
+                    } else {
+                        assert!(matches!(
+                            rebuilt,
+                            Err(TransferError::Run(RunError::LimitExceeded {
+                                bound: RunBound::Nodes,
+                                ..
+                            }))
+                        ));
+                    }
                 }
-            } else {
-                assert!(matches!(
-                    rebuilt,
-                    Err(TransferError::Run(RunError::LimitExceeded {
-                        bound: RunBound::Nodes,
-                        ..
-                    }))
-                ));
-            }
-        }
+            },
+        );
     }
 }
 impl Clone for ResourceCache {
