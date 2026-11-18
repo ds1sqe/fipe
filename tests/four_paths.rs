@@ -1563,6 +1563,77 @@ fn session_default_chains_keep_earlier_receivers() {
 }
 
 #[test]
+fn session_field_head_keeps_written_default_receiver() {
+    assert_value(
+        &[
+            DERIVED_LEAF,
+            "impl Leaf: Default { default = Leaf 73 }",
+            "type H: Default { leaf: Leaf }",
+            "h = H (Leaf 1)",
+            "h.leaf.default.n",
+        ],
+        &int(73),
+    );
+}
+
+#[test]
+fn session_field_head_keeps_written_default_receiver_two_fields_deep() {
+    assert_value(
+        &[
+            DERIVED_LEAF,
+            "impl Leaf: Default { default = Leaf 73 }",
+            "type H: Default { leaf: Leaf }",
+            "type Outer: Default { h: H }",
+            "o = Outer (H (Leaf 1))",
+            "o.h.leaf.default.n",
+        ],
+        &int(73),
+    );
+}
+
+#[test]
+fn session_field_head_keeps_generated_default_receiver() {
+    assert_value(
+        &[
+            DERIVED_LEAF,
+            "type H: Default { leaf: Leaf }",
+            "h = H (Leaf 1)",
+            "h.leaf.default.n",
+        ],
+        &int(5),
+    );
+}
+
+#[test]
+fn session_field_head_keeps_written_show_receiver() {
+    assert_value(
+        &[
+            "type Leaf: Show { n: Integer }",
+            "impl Leaf: Show { show = self => \"written\" }",
+            "type H { leaf: Leaf }",
+            "h = H (Leaf 1)",
+            "h.leaf.show.len",
+        ],
+        &int(7),
+    );
+}
+
+#[test]
+fn session_field_head_keeps_nested_written_show_parts() {
+    assert_value(
+        &[
+            "type Part: Show { n: Integer }",
+            "impl Part: Show { show = self => \"written\" }",
+            "type Leaf: Show { part: Part }",
+            "type H { leaf: Leaf }",
+            "h = H (Leaf (Part 1))",
+            "h.leaf.show.len",
+        ],
+        &int(12),
+    );
+}
+
+#[test]
 fn session_default_chains_keep_captures_parameters_and_elements() {
     let routes = [
         ("item = Leaf 13", "get = u => item.default.n", "get ()"),
