@@ -2575,6 +2575,10 @@ impl CheckedSession {
     }
     /// Answer the file request the session is waiting on.
     ///
+    /// A valid file retained after an ordinary line diagnostic can exceed the
+    /// producer limits and refuse later lines until the session is reset by
+    /// replacement.
+    ///
     /// # Errors
     ///
     /// `InvalidState` when no file request is owed or `reply` is not a file;
@@ -2914,6 +2918,7 @@ impl CheckedSession {
             self.source
                 .admission_restore_last(self.previous_last.take());
         }
+        self.source.admission_abandon();
         let Some(original) = self.source.withdraw(accepted.original) else {
             return Err(super::PrepareError::InvalidTicket);
         };
@@ -3063,6 +3068,573 @@ mod session_tests {
         };
         report
     }
+    fn files(session: &CheckedSession) -> Vec<(String, crate::ast::Module)> {
+        session.source.admission_files().to_vec()
+    }
+
+    fn ordinary(session: &mut CheckedSession) {
+        let report = done(session.line("1")).unwrap();
+        assert!(report.diagnostics().is_empty());
+        value(session, &report, 1);
+    }
+
+    fn value(session: &CheckedSession, report: &CheckedReport, expected: i64) {
+        let interface = crate::admission::Interface::check(
+            session.source.admission_declarations(),
+            &[],
+            Limits::default(),
+        )
+        .unwrap();
+        let profile: crate::admission::Profile<'static, (), Reply> =
+            crate::admission::Profile::new(
+                interface,
+                Vec::new(),
+                crate::admission::ProfileLimits::default(),
+            )
+            .unwrap();
+        let mut machine = crate::admission::CheckedMachine::new(
+            Rc::new(profile),
+            Some(100_000),
+        );
+        assert_eq!(
+            machine.run(
+                report.executable().unwrap(),
+                super::super::RunLimits::default()
+            ),
+            Ok(Outcome::Done(Ok(crate::value::Value::Int(expected))))
+        );
+    }
+
+    fn request(
+        session: &mut CheckedSession,
+        query: bool,
+        text: &str,
+        name: &str,
+    ) {
+        let outcome = if query {
+            session.query(text)
+        } else {
+            session.line(text)
+        };
+        assert!(
+            matches!(outcome, Outcome::Request(Request::File { stem }) if stem == name)
+        );
+    }
+
+    #[test]
+    fn oversized_file_refusal_restores_files_and_allows_different_replies() {
+        let mut session = new();
+        let before = files(&session);
+        let oversized =
+            alloc::format!("pub value = 7\n{}", "# x\n".repeat(1_000_000));
+        for query in [false, true, false] {
+            request(&mut session, query, "use raw\nraw.value", "raw");
+            let result = done(
+                session.reply(Reply::File(Some(oversized.clone()))).unwrap(),
+            );
+            assert!(matches!(
+                result,
+                Err(PrepareError::LimitExceeded {
+                    bound: RunBound::Nodes
+                })
+            ));
+            assert_eq!(files(&session), before);
+            ordinary(&mut session);
+        }
+        request(&mut session, false, "use raw\nraw.value", "raw");
+        let report = done(
+            session
+                .reply(Reply::File(Some("pub value = 23".into())))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(report.diagnostics().is_empty());
+        assert!(report.executable().is_some());
+        assert_eq!(session.source.admission_files()[0].0, "raw");
+        value(&session, &report, 23);
+    }
+
+    #[test]
+    fn checked_invalid_file_replies_never_poison_a_line_or_query() {
+        for prior in [false, true] {
+            for query in [false, true] {
+                for text in [
+                    "pub type resource Fake",
+                    "pub value = (",
+                    "pub value: Integer = True",
+                ] {
+                    let mut session = new();
+                    if prior {
+                        ordinary(&mut session);
+                    }
+                    let before = files(&session);
+                    request(&mut session, query, "use raw\nraw.value", "raw");
+                    let report = done(
+                        session.reply(Reply::File(Some(text.into()))).unwrap(),
+                    )
+                    .unwrap();
+                    assert!(!report.diagnostics().is_empty(), "{text}");
+                    assert!(report.accepted().is_none());
+                    assert_eq!(files(&session), before);
+                    ordinary(&mut session);
+                    request(&mut session, query, "use raw\nraw.value", "raw");
+                    let report = done(
+                        session
+                            .reply(Reply::File(Some("pub value = 23".into())))
+                            .unwrap(),
+                    )
+                    .unwrap();
+                    assert!(
+                        report.diagnostics().is_empty(),
+                        "{text}: {:?}",
+                        report.diagnostics()
+                    );
+                    assert_eq!(report.executable().is_some(), !query);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_file_graph_undo_keeps_earlier_files_and_their_ticket() {
+        let mut session = new();
+        request(&mut session, false, "use earlier\nearlier.value", "earlier");
+        let report = done(
+            session
+                .reply(Reply::File(Some("pub value = 9".into())))
+                .unwrap(),
+        )
+        .unwrap();
+        let ticket = report.accepted().unwrap().clone();
+        let before = files(&session);
+        request(
+            &mut session,
+            false,
+            "use earlier\nuse parent\nparent.value",
+            "parent",
+        );
+        assert!(
+            matches!(session.reply(Reply::File(Some("use child\npub value = child.value".into()))).unwrap(), Outcome::Request(Request::File { stem }) if stem == "child")
+        );
+        let report = done(
+            session
+                .reply(Reply::File(Some("pub value: Integer = True".into())))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!report.diagnostics().is_empty());
+        assert_eq!(files(&session), before);
+        assert!(session.withdraw(&ticket).unwrap().is_some());
+        assert!(files(&session).is_empty());
+        ordinary(&mut session);
+    }
+
+    #[test]
+    fn terminal_context_errors_undo_the_file_graph_and_preserve_old_tickets() {
+        for error in [
+            PrepareError::InvalidDeclarations(
+                crate::admission::Error::InvalidContract {
+                    module: 0,
+                    site: crate::token::Span { start: 0, end: 0 },
+                },
+            ),
+            PrepareError::InvalidSource {
+                site: crate::token::Span { start: 0, end: 0 },
+            },
+            PrepareError::LimitExceeded {
+                bound: RunBound::Nodes,
+            },
+            PrepareError::RevisionExhausted,
+        ] {
+            let mut session = new();
+            let previous = done(session.line("saved = 9")).unwrap();
+            let ticket = previous.accepted().unwrap().clone();
+            request(&mut session, false, "use parent\nparent.value", "parent");
+            assert!(matches!(
+                session
+                    .reply(Reply::File(Some(
+                        "use child\npub value = child.value".into()
+                    )))
+                    .unwrap(),
+                Outcome::Request(_)
+            ));
+            let context = CompileContext::new(
+                Rc::clone(&session.owner),
+                Rc::new(RunMeter::new(session.limits)),
+                session.interface_limits,
+            );
+            context.failed(error.clone());
+            let result = session.source.admission_reply(
+                Reply::File(Some("pub value = 7".into())),
+                &context,
+            );
+            assert!(
+                matches!(session.finish(result, &context), Outcome::Done(Err(ref actual)) if *actual == error)
+            );
+            assert!(files(&session).is_empty());
+            assert!(session.withdraw(&ticket).unwrap().is_some());
+            ordinary(&mut session);
+        }
+    }
+
+    #[test]
+    fn producer_refusal_restores_prepared_sharing_and_earlier_owned_files() {
+        use crate::library::{self, Source};
+        let prepared = library::prepare_bound(
+            &[Source {
+                name: "prepared",
+                text: "pub value = 3",
+                dependencies: &[],
+            }],
+            &["prepared"],
+            &crate::decl::Declarations::new(),
+            library::Limits {
+                modules: 2,
+                source_bytes: 1024,
+            },
+            &[],
+        )
+        .unwrap();
+        for owned in [false, true] {
+            let mut session = new();
+            session.source = Session::with_prepared(prepared.clone());
+            if owned {
+                request(
+                    &mut session,
+                    false,
+                    "use earlier\nearlier.value",
+                    "earlier",
+                );
+                done(
+                    session
+                        .reply(Reply::File(Some("pub value = 9".into())))
+                        .unwrap(),
+                )
+                .unwrap();
+            }
+            let before = files(&session);
+            request(&mut session, false, "use raw\nraw.value", "raw");
+            let context = CompileContext::new(
+                Rc::clone(&session.owner),
+                Rc::new(RunMeter::new(session.limits)),
+                session.interface_limits,
+            );
+            context.failed(PrepareError::LimitExceeded {
+                bound: RunBound::Nodes,
+            });
+            let outcome = session.source.admission_reply(
+                Reply::File(Some("pub value = 7".into())),
+                &context,
+            );
+            assert!(matches!(
+                session.finish(outcome, &context),
+                Outcome::Done(Err(_))
+            ));
+            assert_eq!(files(&session), before);
+            if !owned {
+                assert_eq!(
+                    session.source.admission_files().as_ptr(),
+                    prepared.modules().as_ptr()
+                );
+            }
+            ordinary(&mut session);
+        }
+    }
+
+    #[test]
+    fn withdrawing_an_earlier_prepared_line_keeps_later_valid_cached_files() {
+        let prepared = crate::library::prepare_bound(
+            &[crate::library::Source {
+                name: "prepared",
+                text: "pub value = 3",
+                dependencies: &[],
+            }],
+            &["prepared"],
+            &crate::decl::Declarations::new(),
+            crate::library::Limits {
+                modules: 2,
+                source_bytes: 1024,
+            },
+            &[],
+        )
+        .unwrap();
+        let mut session = new();
+        session.source = Session::with_prepared(prepared);
+        let report = done(session.line("saved = 9")).unwrap();
+        let ticket = report.accepted().unwrap().clone();
+        request(&mut session, false, "use raw\nmissing_name", "raw");
+        let report = done(
+            session
+                .reply(Reply::File(Some("pub value = 7".into())))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!report.diagnostics().is_empty());
+        assert_eq!(files(&session).len(), 2);
+        assert!(session.withdraw(&ticket).unwrap().is_some());
+        assert_eq!(files(&session).len(), 2);
+        assert!(done(session.line("use raw\nraw.value"))
+            .unwrap()
+            .executable()
+            .is_some());
+    }
+
+    #[test]
+    fn failed_file_attempt_keeps_stored_values_and_later_written_members() {
+        let mut session = new();
+        let interface = super::super::Interface::check(
+            &crate::decl::Declarations::new(),
+            &[],
+            Limits::default(),
+        )
+        .unwrap();
+        let profile: super::super::Profile<'static, (), Reply> =
+            super::super::Profile::new(
+                interface,
+                Vec::new(),
+                super::super::ProfileLimits::default(),
+            )
+            .unwrap();
+        let mut machine =
+            super::super::CheckedMachine::new(Rc::new(profile), Some(100_000));
+        for line in [
+            "type Leaf: Default { n: Integer = 5 }",
+            "saved = 9\ng = u => (Leaf.default).n",
+            "impl Leaf: Default { default = Leaf 73 }",
+        ] {
+            let report = done(session.line(line)).unwrap();
+            assert!(
+                report.diagnostics().is_empty(),
+                "{:?}",
+                report.diagnostics()
+            );
+            assert!(matches!(
+                machine.run(
+                    report.executable().unwrap(),
+                    super::super::RunLimits::default()
+                ),
+                Ok(Outcome::Done(Ok(_)))
+            ));
+        }
+        let before = session.source.admission_tables().unwrap().clone();
+        request(&mut session, false, "use raw\nraw.value", "raw");
+        let context = CompileContext::new(
+            Rc::clone(&session.owner),
+            Rc::new(RunMeter::new(session.limits)),
+            session.interface_limits,
+        );
+        context.failed(PrepareError::LimitExceeded {
+            bound: RunBound::Nodes,
+        });
+        let outcome = session.source.admission_reply(
+            Reply::File(Some("pub value = 7".into())),
+            &context,
+        );
+        assert!(matches!(
+            session.finish(outcome, &context),
+            Outcome::Done(Err(_))
+        ));
+        assert_eq!(*session.source.admission_tables().unwrap(), before);
+        let report = done(session.line("(g ()) + saved")).unwrap();
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
+        );
+        assert_eq!(
+            machine.run(
+                report.executable().unwrap(),
+                super::super::RunLimits::default()
+            ),
+            Ok(Outcome::Done(Ok(crate::value::Value::Int(82))))
+        );
+    }
+
+    #[test]
+    fn retryable_boundary_errors_keep_the_request_and_do_not_poison_later_lines(
+    ) {
+        let mut session = new();
+        assert!(matches!(
+            session.reply(Reply::File(None)),
+            Err(PrepareError::InvalidState)
+        ));
+        ordinary(&mut session);
+        let mut other = new();
+        let foreign = done(other.line("9")).unwrap();
+        assert!(matches!(
+            session.withdraw(foreign.accepted().unwrap()),
+            Err(PrepareError::InvalidTicket)
+        ));
+        ordinary(&mut session);
+        request(&mut session, false, "use raw\nraw.value", "raw");
+        assert!(matches!(
+            session.reply(Reply::Value(Ok(crate::value::Value::Unit))),
+            Err(PrepareError::InvalidState)
+        ));
+        assert!(session.source.admission_waiting());
+        ordinary(&mut session);
+        assert!(files(&session).is_empty());
+    }
+
+    #[test]
+    fn ordinary_line_diagnostics_keep_valid_files_without_another_request() {
+        for line in [
+            "use raw\nmissing_name",
+            "use raw\n1 + True",
+            "use raw\nCompile (1.0 / 0.0)",
+        ] {
+            let mut session = new();
+            request(&mut session, false, line, "raw");
+            let report = done(
+                session
+                    .reply(Reply::File(Some("pub value = 7".into())))
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(!report.diagnostics().is_empty());
+            assert_eq!(files(&session).len(), 1);
+            ordinary(&mut session);
+            let report = done(session.line("use raw\nraw.value")).unwrap();
+            assert!(report.executable().is_some());
+        }
+    }
+
+    #[test]
+    fn abandoning_a_partial_file_graph_undoes_only_that_attempt() {
+        for query in [false, true] {
+            let mut session = new();
+            request(
+                &mut session,
+                false,
+                "use earlier\nearlier.value",
+                "earlier",
+            );
+            done(
+                session
+                    .reply(Reply::File(Some("pub value = 9".into())))
+                    .unwrap(),
+            )
+            .unwrap();
+            let before = files(&session);
+            request(&mut session, false, "use parent\nparent.value", "parent");
+            let parent = alloc::format!(
+                "use child\npub value = child.value\n{}",
+                "# x\n".repeat(1_000_000)
+            );
+            assert!(
+                matches!(session.reply(Reply::File(Some(parent))).unwrap(), Outcome::Request(Request::File { stem }) if stem == "child")
+            );
+            if query {
+                let report = done(session.query("1")).unwrap();
+                assert!(report.diagnostics().is_empty());
+                assert!(
+                    session.source.admission_waiting(),
+                    "query preserves the live request"
+                );
+                assert_eq!(files(&session).len(), before.len() + 1);
+            }
+            ordinary(&mut session);
+            assert_eq!(files(&session), before);
+            request(&mut session, false, "use parent\nparent.value", "parent");
+            assert!(done(
+                session
+                    .reply(Reply::File(Some("pub value = 23".into())))
+                    .unwrap()
+            )
+            .unwrap()
+            .executable()
+            .is_some());
+        }
+    }
+
+    #[test]
+    fn early_reply_limit_is_retryable_with_the_same_partial_graph() {
+        let mut session = new();
+        request(&mut session, false, "use parent\nparent.value", "parent");
+        assert!(matches!(
+            session
+                .reply(Reply::File(Some(
+                    "use child\npub value = child.value".into()
+                )))
+                .unwrap(),
+            Outcome::Request(_)
+        ));
+        let before = files(&session);
+        session.limits.work = 10_000_000;
+        assert!(matches!(
+            session.reply(Reply::File(Some("# x\n".repeat(2_500_001)))),
+            Err(PrepareError::LimitExceeded {
+                bound: RunBound::Work
+            })
+        ));
+        assert!(session.source.admission_waiting());
+        assert_eq!(files(&session), before);
+        let report = done(
+            session
+                .reply(Reply::File(Some("pub value = 7".into())))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(report.diagnostics().is_empty());
+        assert!(report.executable().is_some());
+        assert_eq!(files(&session).len(), 2);
+        ordinary(&mut session);
+    }
+
+    #[test]
+    fn successful_withdrawal_abandons_an_unvalidated_pending_graph() {
+        let mut session = new();
+        let report = done(session.line("saved = 9")).unwrap();
+        let ticket = report.accepted().unwrap().clone();
+        request(&mut session, false, "use parent\nparent.value", "parent");
+        let parent = alloc::format!(
+            "use child\npub value = child.value\n{}",
+            "# x\n".repeat(1_000_000)
+        );
+        assert!(matches!(
+            session.reply(Reply::File(Some(parent))).unwrap(),
+            Outcome::Request(_)
+        ));
+        assert!(session.withdraw(&ticket).unwrap().is_some());
+        assert!(files(&session).is_empty());
+        assert!(!session.source.admission_waiting());
+        ordinary(&mut session);
+    }
+
+    #[test]
+    fn known_limitation_ordinary_diagnostic_caches_an_over_budget_file() {
+        // Known limitation: ordinary line diagnostics skip producer validation.
+        // Change these refusal expectations when cached-file admission changes.
+        let mut session = new();
+        request(&mut session, false, "use raw\nmissing_name", "raw");
+        let text =
+            alloc::format!("pub value = 7\n{}", "# x\n".repeat(1_000_000));
+        let report =
+            done(session.reply(Reply::File(Some(text))).unwrap()).unwrap();
+        assert!(
+            matches!(report.diagnostics(), [check::Error::Resolve(error)] if error.reason == crate::resolve::Reason::UnknownName)
+        );
+        assert!(report.accepted().is_none());
+        let retained = files(&session);
+        assert_eq!(retained.len(), 1);
+        for _ in 0..2 {
+            assert!(matches!(
+                done(session.line("1")),
+                Err(PrepareError::LimitExceeded {
+                    bound: RunBound::Nodes
+                })
+            ));
+            assert_eq!(files(&session), retained);
+            assert_eq!(session.source.lines().count(), 0);
+            assert!(session.owner.published.borrow().latest.is_none());
+            assert_eq!(session.owner.published.borrow().next_revision, 1);
+        }
+        // Core resets its immutable source context by replacement.
+        session = new();
+        assert!(files(&session).is_empty());
+        ordinary(&mut session);
+    }
+
     #[test]
     fn source_owner_freezes_original_code_and_rejects_forged_metadata() {
         let mut session = new();

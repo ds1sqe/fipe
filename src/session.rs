@@ -57,9 +57,19 @@ impl Files {
         }
     }
 
-    fn withdraw(&mut self, loaded: &[String]) {
+    fn withdraw(
+        &mut self,
+        loaded: &[String],
+        prepared: Option<crate::library::Prepared>,
+    ) {
         if let Self::Owned(files) = self {
             files.retain(|(stem, _)| !loaded.contains(stem));
+            // A later unaccepted line may have cached other valid files.
+            if let Some(prepared) = prepared
+                .filter(|prepared| files.len() == prepared.modules().len())
+            {
+                *self = Self::Prepared(prepared);
+            }
         }
     }
 }
@@ -127,6 +137,8 @@ pub(crate) struct Last {
     journal: Option<crate::check::lower::Journal>,
     /// The files the line loaded.
     loaded: Vec<String>,
+    /// Restore sharing if this line was the first to append a raw file.
+    prepared: Option<crate::library::Prepared>,
     /// The absent stems before the line.
     absent: Vec<String>,
 }
@@ -198,6 +210,7 @@ struct Pending {
     errors: Vec<Diagnostic>,
     /// Stems of the files this line loaded, checked once it resolves.
     loaded: Vec<String>,
+    prepared: Option<crate::library::Prepared>,
     /// The session's absent stems when the line began.
     absent_before: Vec<String>,
 }
@@ -460,6 +473,14 @@ impl Session {
         self.last = last;
     }
 
+    pub(crate) fn admission_abandon(&mut self) {
+        if let Some(pending) = self.pending.take() {
+            self.withdraw_files(&pending.loaded, pending.prepared);
+            self.absent = pending.absent_before;
+            self.declared.end_unit();
+        }
+    }
+
     /// Build the exact immutable post-Journal catalog without consuming Last.
     /// The caller has already checked its private producer-bound accepted ticket.
     pub(crate) fn admission_withdraw_preview(
@@ -497,9 +518,13 @@ impl Session {
             }
         }
         .map_err(|bound| PrepareError::LimitExceeded { bound })?;
+        let mut loaded = last.loaded.clone();
+        if let Some(pending) = &self.pending {
+            loaded.extend_from_slice(&pending.loaded);
+        }
         let files = crate::infer::interface::copy_files_without(
             &self.files,
-            &last.loaded,
+            &loaded,
             limits,
             alloc::rc::Rc::clone(meter),
         )
@@ -554,14 +579,10 @@ impl Session {
             self.source.truncate(start);
         }
         self.settled.pop();
-        self.files.withdraw(&last.loaded);
+        self.withdraw_files(&last.loaded, last.prepared);
         self.absent = last.absent;
         let line = resolve::Origin::Line(self.lines.len());
-        self.declared.forget(|origin| {
-            *origin == line
-                || matches!(origin, resolve::Origin::File(stem)
-                    if last.loaded.contains(stem))
-        });
+        self.declared.forget(|origin| *origin == line);
         // A line with no unit was never emitted, so nothing ran.
         let (definitions, modules, tests) =
             match (last.journal, self.index.as_mut()) {
@@ -586,6 +607,18 @@ impl Session {
     #[must_use]
     pub fn withdrawn(&self, name: &str) -> bool {
         self.withdrawn.contains(name)
+    }
+
+    fn withdraw_files(
+        &mut self,
+        loaded: &[String],
+        prepared: Option<crate::library::Prepared>,
+    ) {
+        self.files.withdraw(loaded, prepared);
+        self.declared.forget(|origin| {
+            matches!(origin, resolve::Origin::File(stem)
+                if loaded.contains(stem))
+        });
     }
 
     /// Check a line without accepting it. An expression line is
@@ -755,7 +788,11 @@ impl Session {
         accept: bool,
         context: Option<&crate::admission::producer::CompileContext>,
     ) -> Outcome<Report> {
-        self.pending = None;
+        if context.is_some() {
+            self.admission_abandon();
+        } else {
+            self.pending = None;
+        }
         self.step(
             Pending {
                 text: String::from(text),
@@ -764,6 +801,10 @@ impl Session {
                 absent: Vec::new(),
                 errors: Vec::new(),
                 loaded: Vec::new(),
+                prepared: match &self.files {
+                    Files::Prepared(prepared) => Some(prepared.clone()),
+                    Files::Owned(_) => None,
+                },
                 absent_before: self.absent.clone(),
             },
             context,
@@ -862,12 +903,28 @@ impl Session {
             (Some(resolved), Some(typed))
                 if pending.accept
                     && diagnostics.len() == files
+                    && (context.is_none() || files == 0)
                     && context.is_none_or(|context| !context.is_failed()) =>
             {
                 let checked = (&module, resolved, typed);
                 Some(self.accept(pending, checked, settled.clone(), journal))
             }
-            _ => None,
+            _ => {
+                // InvalidDeclarations: undo; invalid loaded context.
+                // InvalidSource: undo; the attempt cannot be published.
+                // LimitExceeded: undo here; initial charges keep requests.
+                // RevisionExhausted: undo; publication cannot advance.
+                // InvalidState: keep; the reply was not consumed.
+                // InvalidTicket: keep; withdrawal has not started.
+                // File errors undo the graph; valid line errors retain it.
+                if context
+                    .is_some_and(|context| files != 0 || context.is_failed())
+                {
+                    self.withdraw_files(&pending.loaded, pending.prepared);
+                    self.absent = pending.absent_before;
+                }
+                None
+            }
         };
         self.declared.end_unit();
         Outcome::Done(Report {
@@ -978,7 +1035,9 @@ impl Session {
         let mut journal = None;
         if accept {
             let index = self.index.as_mut().expect("the session's index");
-            if judged.is_ok() {
+            if judged.is_ok()
+                && context.is_none_or(|context| !context.is_failed())
+            {
                 journal = Some(index.commit());
             } else {
                 index.rollback();
@@ -1080,6 +1139,7 @@ impl Session {
             frame,
             journal,
             loaded: pending.loaded,
+            prepared: pending.prepared,
             absent: pending.absent_before,
         });
         Accepted { serial }
