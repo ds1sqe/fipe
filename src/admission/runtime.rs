@@ -341,6 +341,114 @@ mod transfer_entry_proof_tests {
     }
 
     #[test]
+    fn imported_coverage_survives_a_join_and_is_rechecked_on_reprofile() {
+        let profile = super::test_host::profile(&[], &[], None);
+        let mut source = CheckedSession::new(
+            crate::decl::Declarations::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let crate::embed::Outcome::Done(Ok(report)) = source.line("n => n + 1")
+        else {
+            panic!("anonymous root")
+        };
+        let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+        let crate::embed::Outcome::Done(Ok(Value::Function(function))) =
+            machine
+                .run(report.executable().unwrap(), RunLimits::default())
+                .unwrap()
+        else {
+            panic!("function")
+        };
+        let body = function.body;
+        let root = machine.retain_result().unwrap();
+        let packet = machine.export(&root, TransferLimits::default()).unwrap();
+        let (mut destination, root) = CheckedMachine::import(
+            packet,
+            Rc::clone(&profile),
+            None,
+            TransferLimits::default(),
+        )
+        .unwrap_or_else(|failure| {
+            panic!("import: {:?}", failure.into_parts().1)
+        });
+        let code = destination.installed.as_ref().unwrap().code.clone();
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = destination.prepare_code(&code, &meter).unwrap();
+        let program = prepared.program();
+        let (bodies, constants) =
+            (program.bodies.len(), program.constants.len());
+        let stores: Vec<_> = program.bodies[program.main]
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|statement| match statement {
+                crate::mir::Statement::Store { definition, .. } => {
+                    Some(*definition)
+                }
+                _ => None,
+            })
+            .collect();
+        drop(prepared);
+        // Include the genuine prospective anonymous main and its stores for
+        // this successful internal join; the public API exposes no Executable.
+        let installed = destination.installed.as_mut().unwrap();
+        let coverage =
+            Rc::get_mut(installed.coverage.as_mut().unwrap()).unwrap();
+        coverage.bodies = alloc::vec![true; bodies];
+        coverage.constants = alloc::vec![true; constants];
+        for definition in stores {
+            coverage.globals[definition] = true;
+        }
+        let coverage = Rc::clone(installed.coverage.as_ref().unwrap());
+        assert!(matches!(
+            destination.run(&code, RunLimits::default()).unwrap(),
+            crate::embed::Outcome::Done(Ok(Value::Function(_)))
+        ));
+        assert!(
+            destination
+                .installed
+                .as_ref()
+                .unwrap()
+                .coverage
+                .as_ref()
+                .is_some_and(|saved| Rc::ptr_eq(saved, &coverage)),
+            "a successful same-producer join must preserve its frozen coverage"
+        );
+        drop(coverage);
+        destination
+            .begin_root(&root, Some(Value::Int(7)), RunLimits::default())
+            .unwrap();
+        let fuel = destination.charged();
+        let installed = destination.installed.as_mut().unwrap();
+        let coverage =
+            Rc::get_mut(installed.coverage.as_mut().unwrap()).unwrap();
+        coverage.bodies[body] = false;
+        // Private corruption pins the defense-in-depth check: a profile change
+        // cannot add code, but must not proceed with inconsistent coverage.
+        assert!(matches!(
+            destination
+                .replace_profile(Rc::clone(&profile), RunLimits::default()),
+            Err(RunError::InvalidReference { .. })
+        ));
+        assert_eq!(destination.charged(), fuel);
+        let installed = destination.installed.as_mut().unwrap();
+        Rc::get_mut(installed.coverage.as_mut().unwrap())
+            .unwrap()
+            .bodies[body] = true;
+        loop {
+            if let crate::vm::Stop::Done(value) =
+                destination.next_stop(RunLimits::default()).unwrap()
+            {
+                assert_eq!(value.unwrap(), Value::Int(8));
+                break;
+            }
+        }
+    }
+
+    #[test]
     fn actual_root_input_proof_supports_generics_and_checks_later_coverage() {
         let declarations = crate::decl::Declarations::new();
         let profile = Rc::new(
