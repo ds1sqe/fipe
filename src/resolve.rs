@@ -1110,9 +1110,10 @@ fn declared_resolver<'a>(
     declarations: &'a Declarations,
     home: &Origin,
     owner: Option<&str>,
-    files: &'a [(String, Module)],
+    sources: crate::library::SourceContext<'a>,
 ) -> Resolver<'a> {
-    let mut resolver = Resolver::new(module, declarations, files);
+    let mut resolver = Resolver::new(module, declarations, sources.files);
+    resolver.sources = sources;
     resolver.namespace_roots = true;
     resolver.self_type = owner.map(String::from);
     if let Some(owner) = owner {
@@ -1218,7 +1219,21 @@ pub(crate) fn resolve_declared_source_in(
     home: &Origin,
     files: &[(String, Module)],
 ) -> (Resolved, Vec<(Span, Vec<Error>)>) {
-    resolve_declared_source_mode(module, declarations, home, files, false)
+    resolve_declared_source_in_sources(
+        module,
+        declarations,
+        home,
+        crate::library::SourceContext::raw(files),
+    )
+}
+
+pub(crate) fn resolve_declared_source_in_sources<'a>(
+    module: &'a Module,
+    declarations: &'a Declarations,
+    home: &Origin,
+    sources: crate::library::SourceContext<'a>,
+) -> (Resolved, Vec<(Span, Vec<Error>)>) {
+    resolve_declared_source_mode(module, declarations, home, sources, false)
 }
 
 pub(crate) fn resolve_original_context_source(
@@ -1231,20 +1246,20 @@ pub(crate) fn resolve_original_context_source(
         module,
         declarations,
         home,
-        files,
+        crate::library::SourceContext::raw(files),
         *home == Origin::Prelude,
     )
 }
 
-fn resolve_declared_source_mode(
-    module: &Module,
-    declarations: &Declarations,
+fn resolve_declared_source_mode<'a>(
+    module: &'a Module,
+    declarations: &'a Declarations,
     home: &Origin,
-    files: &[(String, Module)],
+    sources: crate::library::SourceContext<'a>,
     structural: bool,
 ) -> (Resolved, Vec<(Span, Vec<Error>)>) {
     let mut resolver =
-        declared_resolver(module, declarations, home, None, files);
+        declared_resolver(module, declarations, home, None, sources);
     let mut errors = Vec::new();
     for entry in &module.entries {
         let before = resolver.errors.len();
@@ -1330,8 +1345,13 @@ fn resolve_declared_catalog_mode(
     files: &[(String, Module)],
     structural: bool,
 ) -> Vec<Error> {
-    let mut resolver =
-        declared_resolver(module, declarations, home, None, files);
+    let mut resolver = declared_resolver(
+        module,
+        declarations,
+        home,
+        None,
+        crate::library::SourceContext::raw(files),
+    );
     for entry in &module.entries {
         let Entry::Item(item) = entry else { continue };
         match &item.kind {
@@ -1480,8 +1500,28 @@ pub(crate) fn resolve_declared_expression_in(
     owner: Option<&str>,
     files: &[(String, Module)],
 ) -> (Resolved, Vec<Error>) {
+    resolve_declared_expression_in_sources(
+        module,
+        declarations,
+        home,
+        value,
+        spots,
+        owner,
+        crate::library::SourceContext::raw(files),
+    )
+}
+
+pub(crate) fn resolve_declared_expression_in_sources<'a>(
+    module: &'a Module,
+    declarations: &'a Declarations,
+    home: &Origin,
+    value: ExprId,
+    spots: &[(String, Span)],
+    owner: Option<&str>,
+    sources: crate::library::SourceContext<'a>,
+) -> (Resolved, Vec<Error>) {
     let mut resolver =
-        declared_resolver(module, declarations, home, owner, files);
+        declared_resolver(module, declarations, home, owner, sources);
     let scope = spots
         .iter()
         .map(|(name, site)| (name.clone(), Target::Local { site: *site }))
