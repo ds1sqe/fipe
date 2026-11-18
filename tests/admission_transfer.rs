@@ -993,3 +993,44 @@ fn retained_walk_rows_prove_destination_members_before_effects() {
         assert_eq!(destination_calls, calls, "{body}");
     }
 }
+
+#[test]
+fn host_nonfinite_values_refuse_both_captured_and_data_exports() {
+    for (ty, value) in [
+        ("F32", Value::F32(f32::NAN)),
+        ("F32", Value::F32(f32::INFINITY)),
+        ("F64", Value::F64(f64::NAN)),
+        ("F64", Value::F64(f64::NEG_INFINITY)),
+    ] {
+        let mut source = session();
+        let code = code(
+            &mut source,
+            &format!("hold: {ty} -> (Integer -> {ty}) = x => (n => x)\nhold"),
+        );
+        let mut machine = CheckedMachine::new(profile(), None);
+        let _ = machine.run(&code, RunLimits::default()).unwrap();
+        let hold = machine.retain_result().unwrap();
+        let outcome = machine
+            .run_root(&hold, Some(value), RunLimits::default())
+            .unwrap();
+        assert!(matches!(&outcome, Outcome::Done(Ok(Value::Function(_)))));
+        let captured = machine.retain_result().unwrap();
+        drop(outcome);
+        assert!(matches!(
+            machine.export(&captured, TransferLimits::default()),
+            Err(TransferError::InvalidPacket { .. })
+        ));
+        let outcome = machine
+            .run_root(&captured, Some(Value::Int(0)), RunLimits::default())
+            .unwrap();
+        assert!(
+            matches!(&outcome, Outcome::Done(Ok(Value::F32(value))) if !value.is_finite())
+                || matches!(&outcome, Outcome::Done(Ok(Value::F64(value))) if !value.is_finite())
+        );
+        let data = machine.retain_result().unwrap();
+        assert!(matches!(
+            machine.export(&data, TransferLimits::default()),
+            Err(TransferError::InvalidPacket { .. })
+        ));
+    }
+}

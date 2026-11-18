@@ -855,6 +855,12 @@ macro_rules! registry {
                 match self { $(Self::$kind(value) => <$original as Product>::remap(value, indexes),)+ Self::Witnesses(values) => <Vec<Witness> as Product>::remap(values, indexes) }
             }
             fn thaw(&self, input: &mut Import<'_>) -> Result<Local> {
+                if let Self::Big(value) = self {
+                    input.meter.work(1)?;
+                    if !super::canonical_big(value.negative, &value.magnitude) {
+                        return Err(invalid());
+                    }
+                }
                 Ok(match self {
                     $(Self::$kind(value) => {
                         input.meter.payload::<$original>(1)?;
@@ -1421,13 +1427,7 @@ impl Product for crate::value::Value {
                 FrozenValue::F64(v.to_bits().freeze(out)?)
             }
             Self::Big(v) => {
-                if v.magnitude.to_u64().is_some_and(|n| {
-                    if v.negative {
-                        n <= 1_u64 << 63
-                    } else {
-                        i64::try_from(n).is_ok()
-                    }
-                }) {
+                if !super::canonical_big(v.negative, &v.magnitude) {
                     return Err(invalid());
                 }
                 FrozenValue::Big(v.freeze(out)?)
@@ -1972,6 +1972,53 @@ mod tests {
         embed::Outcome,
         value::Value,
     };
+
+    #[test]
+    fn malformed_numeric_source_nodes_refuse_before_reconstruction() {
+        for value in [
+            FrozenValue::F32(f32::NAN.to_bits()),
+            FrozenValue::F32(f32::INFINITY.to_bits()),
+            FrozenValue::F64(f64::NAN.to_bits()),
+            FrozenValue::F64(f64::NEG_INFINITY.to_bits()),
+        ] {
+            let mut meter = Meter::new(TransferLimits::default()).unwrap();
+            let mut input = Import {
+                meter: &mut meter,
+                locals: Vec::new(),
+                depth: 0,
+            };
+            assert!(matches!(
+                Value::thaw(&value, &mut input),
+                Err(TransferError::InvalidPacket { .. })
+            ));
+        }
+        for (negative, number, valid) in [
+            (false, "0", false),
+            (true, "9223372036854775808", false),
+            (false, "9223372036854775808", true),
+            (true, "9223372036854775809", true),
+        ] {
+            let node = FrozenNode::Big(Box::new(FrozenBig {
+                negative,
+                magnitude: crate::token::Magnitude::parse(number, 10).unwrap(),
+            }));
+            let mut meter = Meter::new(TransferLimits::default()).unwrap();
+            let mut input = Import {
+                meter: &mut meter,
+                locals: Vec::new(),
+                depth: 0,
+            };
+            let result = node.thaw(&mut input);
+            if valid {
+                result.unwrap().release();
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(TransferError::InvalidPacket { .. })
+                ));
+            }
+        }
+    }
 
     #[test]
     #[expect(

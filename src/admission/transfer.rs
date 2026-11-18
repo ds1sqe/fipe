@@ -266,6 +266,16 @@ fn incomplete() -> TransferError {
     }
     .into()
 }
+
+fn canonical_big(negative: bool, magnitude: &crate::token::Magnitude) -> bool {
+    !magnitude.to_u64().is_some_and(|number| {
+        if negative {
+            number <= 1_u64 << 63
+        } else {
+            i64::try_from(number).is_ok()
+        }
+    })
+}
 fn bounded(bound: TransferBound) -> TransferError {
     TransferError::LimitExceeded {
         bound,
@@ -641,6 +651,9 @@ fn freeze_using(
                 let mut height = 1;
                 let node = match value {
                     Value::Big(v) => {
+                        if !canonical_big(v.negative, &v.magnitude) {
+                            return Err(invalid());
+                        }
                         meter.payload::<BigInt>(1)?;
                         let bytes = v
                             .magnitude
@@ -804,13 +817,7 @@ fn validate_data(
         match node {
             Node::Big(value) => {
                 meter.payload::<BigInt>(1)?;
-                if value.magnitude.to_u64().is_some_and(|number| {
-                    if value.negative {
-                        number <= 1_u64 << 63
-                    } else {
-                        i64::try_from(number).is_ok()
-                    }
-                }) {
+                if !canonical_big(value.negative, &value.magnitude) {
                     return Err(invalid());
                 }
                 let bytes = value
@@ -1125,6 +1132,52 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn numeric_data_exports_and_imports_enforce_value_invariants() {
+        let small = Value::Big(Rc::new(BigInt {
+            negative: false,
+            magnitude: crate::token::Magnitude::parse("3", 10).unwrap(),
+        }));
+        assert!(matches!(
+            freeze(&small, None, TransferLimits::default()),
+            Err(TransferError::InvalidPacket { .. })
+        ));
+        for value in [Value::F32(f32::NAN), Value::F64(f64::INFINITY)] {
+            assert!(matches!(
+                freeze(&value, None, TransferLimits::default()),
+                Err(TransferError::InvalidPacket { .. })
+            ));
+        }
+        for value in [
+            Value::F32(-0.0),
+            Value::F32(f32::MAX),
+            Value::F64(-0.0),
+            Value::F64(f64::MAX),
+        ] {
+            let packet =
+                freeze(&value, None, TransferLimits::default()).unwrap();
+            let mut meter = Meter::new(TransferLimits::default()).unwrap();
+            let restored = thaw_data(&packet, &mut meter).unwrap();
+            match (value, restored) {
+                (Value::F32(a), Value::F32(b)) => {
+                    assert_eq!(a.to_bits(), b.to_bits());
+                }
+                (Value::F64(a), Value::F64(b)) => {
+                    assert_eq!(a.to_bits(), b.to_bits());
+                }
+                _ => panic!("float width changed"),
+            }
+        }
+        let mut packet =
+            freeze(&Value::F64(1.0), None, TransferLimits::default()).unwrap();
+        packet.root = Atom::F64(f64::NAN.to_bits());
+        let mut meter = Meter::new(TransferLimits::default()).unwrap();
+        assert!(matches!(
+            thaw_data(&packet, &mut meter),
+            Err(TransferError::InvalidPacket { .. })
+        ));
+    }
+
     #[test]
     fn transfer_allocation_observer_shares_explicit_layout_charges() {
         use super::*;
