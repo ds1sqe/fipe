@@ -48,13 +48,14 @@ The forms are `type_item` in [syntax.ebnf](02-syntax.ebnf):
   defaults, `Eq` from the parts; a claim left unmet is a check error at the
   claim when its module ends; in a session it holds from the line that
   writes its block, and a use before that is the error. Defaults inside
-  earlier closure bodies and generated field expressions select the current
-  member when reached through a direct call, preserving the earlier line's
-  lexical names and types. A closure reached through a stored value and a
-  written member body are not yet covered by that selection behavior. A member
-  of a plain `impl` is the meaning's own and never a claim's, and one name in both is a
-  check error. An opaque meaning has no type line to list on: its blocks are
-  its claims. A limited type has the claims of its meaning.
+  earlier closure bodies, generated field expressions and written member
+  bodies select the current member at use, including through stored callables,
+  while preserving the earlier line's lexical names and types. The checked
+  session still refuses some retained collection, repeated-call and generic
+  written-member shapes as incomplete. A member of a plain `impl` is the
+  meaning's own and never a claim's, and one name in both is a check error.
+  An opaque meaning has no type line to list on: its blocks are its claims.
+  A limited type has the claims of its meaning.
 - `type N`, with nothing after the name, is opaque.
 
 `where` is the one word for limits ([syntax](02-syntax.md) §Definitions). A

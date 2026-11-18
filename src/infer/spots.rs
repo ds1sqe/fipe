@@ -786,6 +786,11 @@ impl Infer<'_> {
                 matches!(expression.kind, crate::ast::ExprKind::Arms(_))
                     && expression.span.start <= start
                     && end <= expression.span.end
+            }) || self.module.entries.iter().any(|entry| {
+                matches!(entry, crate::ast::Entry::Item(item)
+                    if matches!(item.kind, crate::ast::ItemKind::Impl { .. })
+                        && item.span.start <= start
+                        && end <= item.span.end)
             });
             let value = if deferred && self.has_claim(&ty, &prelude("Default"))
             {

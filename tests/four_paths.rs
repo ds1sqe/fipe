@@ -1294,6 +1294,169 @@ fn persistent_default_closures_follow_later_members() {
 }
 
 #[test]
+fn persistent_default_global_alias_follows_later_members() {
+    assert_value(
+        &[
+            DERIVED_LEAF,
+            "g = u => (Leaf.default).n",
+            "h = g",
+            "impl Leaf: Default { default = Leaf 73 }",
+            "h ()",
+        ],
+        &int(73),
+    );
+}
+
+#[test]
+fn persistent_default_captured_closure_follows_later_members() {
+    assert_value(
+        &[
+            DERIVED_LEAF,
+            "g: () -> Integer = u => (Leaf.default).n",
+            "keep: (() -> Integer) -> (() -> Integer) = h => (u => h ())",
+            "k = keep g",
+            "impl Leaf: Default { default = Leaf 73 }",
+            "k ()",
+        ],
+        &int(73),
+    );
+}
+
+#[test]
+fn persistent_default_returned_closure_follows_later_members() {
+    assert_value(
+        &[
+            DERIVED_LEAF,
+            "mkf = u => (v => (Leaf.default).n)",
+            "k = mkf ()",
+            "impl Leaf: Default { default = Leaf 73 }",
+            "k ()",
+        ],
+        &int(73),
+    );
+}
+
+#[test]
+fn persistent_default_folded_closures_follows_later_members() {
+    assert_value(
+        &[
+            DERIVED_LEAF,
+            "g: () -> Integer = u => (Leaf.default).n",
+            "fs = [g, g]",
+            "impl Leaf: Default { default = Leaf 73 }",
+            "fs.fold 0 (n f => n + (f ()))",
+        ],
+        &int(146),
+    );
+}
+
+#[test]
+fn persistent_default_aliased_generated_body_follows_later_members() {
+    assert_value(
+        &[
+            DERIVED_LEAF,
+            "type A: Default { n: Integer = (Leaf.default).n }",
+            "g = u => (A.default).n",
+            "h = g",
+            "impl Leaf: Default { default = Leaf 73 }",
+            "h ()",
+        ],
+        &int(73),
+    );
+}
+
+fn assert_written_default_uses_current_member(
+    before: &[&str],
+    written: &[&str],
+    expression: &str,
+) {
+    let callable = format!("g: () -> Integer = u => {expression}");
+    for stored in [false, true] {
+        let mut entries = before.to_vec();
+        if stored {
+            entries.extend([callable.as_str(), "h = g"]);
+        }
+        entries.extend_from_slice(written);
+        entries.push(if stored { "h ()" } else { expression });
+        assert_value(&entries, &int(73));
+    }
+}
+
+#[test]
+fn persistent_default_written_members_follow_later_members() {
+    assert_written_default_uses_current_member(
+        &[
+            DERIVED_LEAF,
+            "type B: Default { m: Integer }",
+            "impl B: Default { default = B ((Leaf.default).n) }",
+        ],
+        &["impl Leaf: Default { default = Leaf 73 }"],
+        "(B.default).m",
+    );
+}
+
+#[test]
+fn persistent_default_written_member_chains_follow_later_members() {
+    assert_written_default_uses_current_member(
+        &[
+            DERIVED_LEAF,
+            "type Mid: Default { m: Integer = (Leaf.default).n }",
+            "type B: Default { m: Integer }",
+            "impl B: Default { default = B ((Mid.default).m) }",
+        ],
+        &[
+            "impl Mid: Default { default = Mid ((Leaf.default).n) }",
+            "impl Leaf: Default { default = Leaf 73 }",
+        ],
+        "(B.default).m",
+    );
+}
+
+#[test]
+fn persistent_default_generic_written_members_follow_later_members() {
+    assert_written_default_uses_current_member(
+        &[
+            DERIVED_LEAF,
+            "type B<T>: Default { m: Integer }",
+            "impl B<a>: Default { default = B ((Leaf.default).n) }",
+        ],
+        &["impl Leaf: Default { default = Leaf 73 }"],
+        "((B<Integer> 0).default).m",
+    );
+}
+
+#[test]
+fn persistent_default_written_members_prove_the_current_host_call() {
+    let entries = [
+        "use host",
+        DERIVED_LEAF,
+        "type B: Default { m: Integer }",
+        "impl B: Default { default = B ((Leaf.default).n) }",
+        "g = u => (B.default).m",
+        "h = g",
+        "impl Leaf: Default { default = Leaf (host.good 73) }",
+        "h ()",
+    ];
+    for (end, calls) in ends_counted(&entries, None) {
+        assert_eq!(end, End::Value(int(73)));
+        assert_eq!(calls, 1);
+    }
+    let mut entries = entries;
+    entries[6] = "impl Leaf: Default { default = Leaf (host.sentinel 73) }";
+    for (end, calls) in unbound_ends(&entries[..7]) {
+        assert!(matches!(end, End::Value(_)), "{end:?}");
+        assert_eq!(calls, 0);
+    }
+    for (end, calls) in unbound_ends(&entries) {
+        assert!(
+            matches!(&end, End::Refused(text) if text.starts_with("MissingMember")),
+            "{end:?}"
+        );
+        assert_eq!(calls, 0);
+    }
+}
+
+#[test]
 fn persistent_default_dependencies_close_three_levels_deep() {
     let entries = [
         DERIVED_LEAF,

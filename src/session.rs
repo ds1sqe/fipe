@@ -2,10 +2,10 @@
 //! accepted before it.
 //!
 //! An accepted line keeps its lexical names and types; a later definition
-//! shadows a name for later lines. Defaults inside earlier closure bodies and
-//! generated field expressions select the current member when reached through
-//! a direct call. Stored callable values and written member bodies are not yet
-//! covered by that selection behavior.
+//! shadows a name for later lines. Claim uses select the current member,
+//! including in earlier closure bodies, generated field expressions and
+//! written member bodies. The checked path can still refuse some retained
+//! collection, repeated-call and generic written-member shapes.
 
 use crate::{
     ast::{Entry, Module},
