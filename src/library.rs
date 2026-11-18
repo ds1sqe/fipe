@@ -282,35 +282,23 @@ pub fn prepare_bound(
         });
         let module = &prepared.modules().last().expect("selected source").1;
         let mut actual = BTreeSet::new();
-        if prepared.context().owns_row(Some(source.name)) {
-            for (origin, _) in resolve::source_imports(
-                module,
-                declarations,
-                prepared.context(),
-                Some(source.name),
-                None,
-            ) {
-                if let resolve::Origin::File(key) = origin {
-                    if !names.contains_key(key.as_str()) {
-                        return Err(Error::Missing(key));
-                    }
-                    actual.insert(key);
-                }
-            }
-        } else {
-            for (root, _) in resolve::imported_modules(module) {
-                if let Some(key) = resolve::module_key(Some(source.name), &root)
+        for (root, _) in resolve::imported_modules_sources(
+            module,
+            declarations,
+            prepared.context(),
+            Some(source.name),
+            None,
+        ) {
+            if let Some(key) = resolve::module_key(Some(source.name), &root) {
+                if !root.starts_with("self.")
+                    && declarations.get_module(&key).is_some()
                 {
-                    if !root.starts_with("self.")
-                        && declarations.get_module(&key).is_some()
-                    {
-                        continue;
-                    }
-                    if !names.contains_key(key.as_str()) {
-                        return Err(Error::Missing(key));
-                    }
-                    actual.insert(key);
+                    continue;
                 }
+                if !names.contains_key(key.as_str()) {
+                    return Err(Error::Missing(key));
+                }
+                actual.insert(key);
             }
         }
         let mut declared: Vec<String> = source

@@ -1070,33 +1070,24 @@ impl Session {
         home: Option<&str>,
         frame: Option<&Frame>,
     ) -> Vec<String> {
-        if self.declared.sources(&self.files).owns_row(home) {
-            return resolve::source_imports(
-                module,
-                &self.declarations,
-                self.declared.sources(&self.files),
-                home,
-                frame,
-            )
-            .into_iter()
-            .filter_map(|(origin, _)| match origin {
-                resolve::Origin::File(key) => Some(key),
-                _ => None,
-            })
-            .collect();
-        }
-        resolve::imported_modules_in(module, frame)
-            .into_iter()
-            .filter_map(|(root, _)| {
-                if !root.starts_with("self.")
-                    && self.declarations.get_module(&root).is_some()
-                {
-                    None
-                } else {
-                    resolve::module_key(home, &root)
-                }
-            })
-            .collect()
+        resolve::imported_modules_sources(
+            module,
+            &self.declarations,
+            self.declared.sources(&self.files),
+            home,
+            frame,
+        )
+        .into_iter()
+        .filter_map(|(root, _)| {
+            if !root.starts_with("self.")
+                && self.declarations.get_module(&root).is_some()
+            {
+                None
+            } else {
+                resolve::module_key(home, &root)
+            }
+        })
+        .collect()
     }
 
     fn imports(&self, module: &Module) -> alloc::collections::BTreeSet<String> {
@@ -2044,6 +2035,43 @@ mod admission_copy_size_tests {
 mod nonowner_discovery {
     use super::*;
     use crate::library::{self, Binding, Limits, Source};
+
+    #[test]
+    fn owner_rows_keep_raw_file_requests() {
+        let prepared = library::prepare_bound(
+            &[
+                Source {
+                    name: "owner",
+                    text: "pub value = 1",
+                    dependencies: &[],
+                },
+                Source {
+                    name: "target",
+                    text: "pub value = 2",
+                    dependencies: &[],
+                },
+            ],
+            &["owner"],
+            &Declarations::new(),
+            Limits {
+                modules: 8,
+                source_bytes: 1024,
+            },
+            &[Binding {
+                owner: "owner",
+                local: "zq",
+                target: "target",
+            }],
+        )
+        .unwrap();
+        let session = Session::with_prepared(prepared);
+        let module =
+            crate::parse::parse(crate::lex::lex("use map.value")).unwrap();
+        assert_eq!(
+            session.source_imports(&module, Some("owner"), None),
+            ["map"]
+        );
+    }
 
     #[test]
     fn unrelated_rows_keep_raw_file_requests() {

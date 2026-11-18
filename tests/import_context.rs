@@ -919,3 +919,91 @@ fn owner_prefixes_never_grant_another_modules_row() {
         );
     }
 }
+
+#[test]
+fn unused_owner_rows_preserve_alias_dependencies_and_their_inverse() {
+    let declarations = Declarations::new();
+    let row = Binding {
+        owner: "l1",
+        local: "zq",
+        target: "target",
+    };
+    for dependencies in [&["l0"][..], &["l0", "real"][..]] {
+        let sources = [
+            Source {
+                name: "real",
+                text: "pub value = 1",
+                dependencies: &[],
+            },
+            Source {
+                name: "l0",
+                text: "pub use real as hop",
+                dependencies: &["real"],
+            },
+            Source {
+                name: "l1",
+                text: "use l0.hop as h\nuse h.value as v\npub x = v",
+                dependencies,
+            },
+            Source {
+                name: "target",
+                text: "pub value = 3",
+                dependencies: &[],
+            },
+        ];
+        let raw = library::prepare(
+            &sources,
+            &["l1", "target"],
+            &declarations,
+            LIMITS,
+        );
+        let bound = library::prepare_bound(
+            &sources,
+            &["l1", "target"],
+            &declarations,
+            LIMITS,
+            &[row],
+        );
+        if dependencies.len() == 1 {
+            assert!(raw.is_ok());
+            assert_eq!(run(&bound.unwrap(), "use l1.x\nx"), Value::Int(1));
+        } else {
+            assert_eq!(
+                format!("{:?}", raw.unwrap_err()),
+                format!("{:?}", bound.unwrap_err())
+            );
+        }
+    }
+}
+
+#[test]
+fn used_owner_row_keeps_neighbouring_alias_dependencies_raw() {
+    let declarations = Declarations::new();
+    let mut sources = [
+        Source { name: "real", text: "pub value = 1", dependencies: &[] },
+        Source { name: "l0", text: "pub use real as hop", dependencies: &["real"] },
+        Source { name: "o", text: "use target as leaf\nuse l0.hop as h\nuse h.value as v\npub x = leaf.value + v", dependencies: &["l0", "target"] },
+        Source { name: "target", text: "pub value = 3", dependencies: &[] },
+    ];
+    let raw =
+        library::prepare(&sources, &["o"], &declarations, LIMITS).unwrap();
+    let entry = parse(lex("use o.x\nx")).unwrap();
+    let raw =
+        check::check(&entry, &declarations, &raw, check::Options::default())
+            .unwrap();
+    sources[2].text = "use leaf          \nuse l0.hop as h\nuse h.value as v\npub x = leaf.value + v";
+    let input = library::prepare_bound(
+        &sources,
+        &["o"],
+        &declarations,
+        LIMITS,
+        &[Binding {
+            owner: "o",
+            local: "leaf",
+            target: "target",
+        }],
+    )
+    .unwrap();
+    let expected = Machine::new(Some(1_000_000)).run(&compile::compile(&raw));
+    assert_eq!(expected, Outcome::Done(Ok(run(&input, "use o.x\nx"))));
+}

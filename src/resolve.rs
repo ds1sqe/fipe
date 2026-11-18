@@ -522,13 +522,16 @@ pub fn resolve_prepared_file(
     ))
 }
 
-pub(crate) fn source_imports<'a>(
+pub(crate) fn imported_modules_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
     sources: crate::library::SourceContext<'a>,
     home: Option<&'a str>,
     frame: Option<&'a Frame>,
-) -> Vec<(Origin, Span)> {
+) -> Vec<(String, Span)> {
+    if !sources.owns_row(home) {
+        return imported_modules_in(module, frame);
+    }
     let mut resolver = Resolver::new(module, declarations, sources.files);
     resolver.sources = sources;
     resolver.own = home;
@@ -543,12 +546,21 @@ pub(crate) fn source_imports<'a>(
                     for name in names {
                         let (root, _) = imports::import_root(name);
                         let selected = resolver.select_import(&root);
-                        let missing = selected.as_ref().is_some_and(|origin| {
+                        let missing = selected.origin.as_ref().is_some_and(|origin| {
                             matches!(origin, Origin::File(key) if resolver.file(key).is_none())
                         });
-                        if let Some(origin) = &selected {
-                            found.push((origin.clone(), name.span));
-                        }
+                        // A row may change only an import that selects it.
+                        // Every other edge uses the original raw scanner below.
+                        found.push(if selected.bound {
+                            match &selected.origin {
+                                Some(Origin::File(target)) => {
+                                    Some(target.clone())
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        });
                         resolver.import(name, item.public);
                         if missing {
                             // Discovery retains the root until its raw file reply;
@@ -556,7 +568,7 @@ pub(crate) fn source_imports<'a>(
                             resolver.scopes[0].push((
                                 String::from(name.local()),
                                 Target::Module(
-                                    selected.expect("missing file root"),
+                                    selected.origin.expect("missing file root"),
                                 ),
                             ));
                         }
@@ -581,7 +593,7 @@ pub(crate) fn source_imports<'a>(
             }
         }
     }
-    found
+    imports::imported_modules_bound(module, frame, &found)
 }
 
 pub(crate) fn imported_type_sources<'a>(
@@ -1439,13 +1451,15 @@ impl<'a> Resolver<'a> {
     }
 
     fn import_origin(&self, root: &str) -> Option<Origin> {
-        self.select_import(root).filter(|origin| match origin {
-            Origin::File(key) => self.file(key).is_some(),
-            _ => true,
-        })
+        self.select_import(root)
+            .origin
+            .filter(|origin| match origin {
+                Origin::File(key) => self.file(key).is_some(),
+                _ => true,
+            })
     }
 
-    fn select_import(&self, root: &str) -> Option<Origin> {
+    fn select_import(&self, root: &str) -> imports::Selection {
         imports::select(
             root,
             self.lookup_value(root),
@@ -1555,30 +1569,21 @@ impl<'a> Resolver<'a> {
     }
 
     fn used(&self, module: &Module, home: &str) -> Vec<String> {
-        if self.sources.owns_row(Some(home)) {
-            return source_imports(
-                module,
-                self.declarations,
-                self.sources,
-                Some(home),
-                None,
-            )
-            .into_iter()
-            .filter_map(|(origin, _)| match origin {
-                Origin::File(key) => Some(key),
+        imported_modules_sources(
+            module,
+            self.declarations,
+            self.sources,
+            Some(home),
+            None,
+        )
+        .into_iter()
+        .filter_map(|(root, _)| {
+            match self.module_origin_at(&root, Some(home)) {
+                Some(Origin::File(key)) => Some(key),
                 _ => None,
-            })
-            .collect();
-        }
-        imported_modules(module)
-            .into_iter()
-            .filter_map(|(root, _)| {
-                match self.module_origin_at(&root, Some(home)) {
-                    Some(Origin::File(key)) => Some(key),
-                    _ => None,
-                }
-            })
-            .collect()
+            }
+        })
+        .collect()
     }
 
     fn file(&self, name: &str) -> Option<&Module> {
@@ -1746,6 +1751,7 @@ impl<'a> Resolver<'a> {
                     })
                 } else if first == "self" || first.starts_with("self.") {
                     imports::select(&first, None, home, home, self.sources)
+                        .origin
                         .map(|origin| Binding::direct(Target::Module(origin)))
                 } else if let Some(binding) = roots.get(&first) {
                     binding.clone()
@@ -1757,6 +1763,7 @@ impl<'a> Resolver<'a> {
                         home,
                         self.sources,
                     )
+                    .origin
                     .map(|origin| Binding::direct(Target::Module(origin)))
                 };
                 let Some(binding) = binding else { continue };
@@ -4082,6 +4089,80 @@ mod teardown_tests {
 mod nonowner_gates {
     use super::*;
     use crate::library::{self, Binding, Limits, Source};
+
+    #[test]
+    fn owner_rows_keep_raw_reach_and_initializer_edges() {
+        let declarations = Declarations::new();
+        let prepared = library::prepare_bound(
+            &[
+                Source {
+                    name: "client",
+                    text: "pub value = 1",
+                    dependencies: &[],
+                },
+                Source {
+                    name: "l1",
+                    text: "pub value = 1",
+                    dependencies: &[],
+                },
+                Source {
+                    name: "target",
+                    text: "pub value = 2",
+                    dependencies: &[],
+                },
+            ],
+            &["client", "l1"],
+            &declarations,
+            Limits {
+                modules: 8,
+                source_bytes: 1024,
+            },
+            &[
+                Binding {
+                    owner: "client",
+                    local: "zq",
+                    target: "target",
+                },
+                Binding {
+                    owner: "l1",
+                    local: "zq",
+                    target: "target",
+                },
+            ],
+        )
+        .unwrap();
+        let files: Vec<_> = [
+            ("client", "use map.value"),
+            ("map", "pub value = 9"),
+            ("l1", "use l0.hop as h\nuse h.value as v\npub x = v"),
+            ("l0", "pub use real as hop"),
+            ("real", "pub value = 1"),
+        ]
+        .into_iter()
+        .map(|(name, text)| {
+            (
+                String::from(name),
+                crate::parse::parse(crate::lex::lex(text)).unwrap(),
+            )
+        })
+        .collect();
+        let sources = library::SourceContext::new(&files, Some(&prepared));
+        let mut resolver = Resolver::new(&files[0].1, &declarations, &files);
+        resolver.sources = sources;
+        assert_eq!(resolver.used(&files[0].1, "client"), ["map"]);
+        assert_eq!(resolver.used(&files[2].1, "l1"), ["l0", "l0"]);
+        let entry = crate::parse::parse(crate::lex::lex("use client")).unwrap();
+        let (entry_resolution, _) =
+            resolve_partial(&entry, &declarations, &files);
+        assert_eq!(
+            crate::check::lower::file_order(
+                &entry_resolution,
+                &declarations,
+                sources
+            ),
+            ["map", "client"]
+        );
+    }
 
     #[test]
     fn unrelated_rows_keep_raw_reexport_replay() {

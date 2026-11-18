@@ -20,19 +20,7 @@ pub fn imported_modules_in(
     module: &Module,
     frame: Option<&Frame>,
 ) -> Vec<(String, Span)> {
-    let mut roots = BTreeMap::new();
-    if let Some(frame) = frame {
-        for (name, target) in &frame.values {
-            let root = match target {
-                Target::Module(Origin::File(root) | Origin::Host(root)) => {
-                    Some(root.clone())
-                }
-                _ => None,
-            };
-            roots.insert(name.clone(), root);
-        }
-    }
-    scan(module, roots)
+    imported_modules_bound(module, frame, &[])
 }
 
 /// Import roots after the owner's final lexical value bindings, including private
@@ -54,14 +42,36 @@ pub fn imported_modules_after(
             roots.insert(definition.name.clone(), root);
         }
     }
-    scan(module, roots)
+    scan(module, roots, &[])
+}
+
+pub(super) fn imported_modules_bound(
+    module: &Module,
+    frame: Option<&Frame>,
+    selected: &[Option<String>],
+) -> Vec<(String, Span)> {
+    let mut roots = BTreeMap::new();
+    if let Some(frame) = frame {
+        for (name, target) in &frame.values {
+            let root = match target {
+                Target::Module(Origin::File(root) | Origin::Host(root)) => {
+                    Some(root.clone())
+                }
+                _ => None,
+            };
+            roots.insert(name.clone(), root);
+        }
+    }
+    scan(module, roots, selected)
 }
 
 fn scan(
     module: &Module,
     mut roots: BTreeMap<String, Option<String>>,
+    selected: &[Option<String>],
 ) -> Vec<(String, Span)> {
     let mut imports = Vec::new();
+    let mut selected = selected.iter();
     for entry in &module.entries {
         match entry {
             Entry::Item(item) => {
@@ -73,7 +83,9 @@ fn scan(
                         continue;
                     };
                     let (root, _) = import_root(name);
-                    let root = if first == "self" {
+                    let root = if let Some(Some(target)) = selected.next() {
+                        Some(target.clone())
+                    } else if first == "self" {
                         Some(root)
                     } else {
                         roots.get(first).cloned().unwrap_or(Some(root))
@@ -140,22 +152,36 @@ pub(super) fn shadow(
     });
 }
 
+pub(super) struct Selection {
+    pub origin: Option<Origin>,
+    pub bound: bool,
+}
+
 /// One import-only root decision; `Some(nonmodule)` blocks every fallback.
+/// A row changes only the import selecting it; other edges keep the raw scan.
 pub(super) fn select(
     root: &str,
     lexical: Option<Target>,
     home: Option<&str>,
     owner: Option<&str>,
     sources: crate::library::SourceContext<'_>,
-) -> Option<Origin> {
+) -> Selection {
+    let raw = |origin| Selection {
+        origin,
+        bound: false,
+    };
     if root == "self" || root.starts_with("self.") {
-        return module_key(home, root).map(Origin::File);
+        return raw(module_key(home, root).map(Origin::File));
     }
     match lexical {
-        Some(Target::Module(origin)) => Some(origin),
-        Some(_) => None,
-        None => sources
-            .binding(owner, root)
-            .or_else(|| module_key(home, root).map(Origin::File)),
+        Some(Target::Module(origin)) => raw(Some(origin)),
+        Some(_) => raw(None),
+        None => sources.binding(owner, root).map_or_else(
+            || raw(module_key(home, root).map(Origin::File)),
+            |origin| Selection {
+                origin: Some(origin),
+                bound: true,
+            },
+        ),
     }
 }

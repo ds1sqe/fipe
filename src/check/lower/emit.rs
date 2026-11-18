@@ -1459,34 +1459,23 @@ pub fn file_order(
             return;
         };
         seen.push(stem.clone());
-        let dependencies = if sources.owns_row(Some(&stem)) {
-            crate::resolve::source_imports(
-                module,
-                declarations,
-                sources,
-                Some(&stem),
-                None,
-            )
-            .into_iter()
-            .filter_map(|(origin, _)| match origin {
-                Origin::File(key) => Some(key),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-        } else {
-            crate::resolve::imported_modules(module)
-                .into_iter()
-                .filter_map(|(root, _)| {
-                    if root.starts_with("self.")
-                        || declarations.get_module(&root).is_none()
-                    {
-                        crate::resolve::module_key(Some(&stem), &root)
-                    } else {
-                        None
-                    }
-                })
-                .collect()
-        };
+        let dependencies = crate::resolve::imported_modules_sources(
+            module,
+            declarations,
+            sources,
+            Some(&stem),
+            None,
+        )
+        .into_iter()
+        .filter_map(|(root, _)| {
+            if root.starts_with("self.")
+                || declarations.get_module(&root).is_none()
+            {
+                crate::resolve::module_key(Some(&stem), &root)
+            } else {
+                None
+            }
+        });
         for key in dependencies {
             visit(key, declarations, sources, seen, ordered);
         }
