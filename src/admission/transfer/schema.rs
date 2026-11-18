@@ -375,6 +375,7 @@ product_struct!(FrozenTypedFieldShape, crate::typed::FieldShape, {
 product_struct!(FrozenTypedRoot, crate::typed::Root, {
     selected: crate::typed::Selected,
     meanings: Vec<crate::types::Type>,
+    bound: Option<crate::typed::Bound>,
 });
 
 product_struct!(FrozenTypedAccess, crate::typed::Access, {
@@ -393,6 +394,7 @@ product_struct!(FrozenTypedDispatch, crate::typed::Dispatch, {
 });
 
 product_struct!(FrozenTypedDispatchRow, crate::typed::DispatchRow, {
+    default: Option<crate::typed::DefaultValue>,
     host_contract: Option<crate::admission::ContractUse>,
     receiver: crate::types::Type,
     receiver_spot: Option<usize>,
@@ -517,6 +519,7 @@ product_struct!(FrozenIrField, crate::ir::Field, {
 });
 
 product_struct!(FrozenIrDefinition, crate::ir::Definition, {
+    derived_default: bool,
     namespace: usize,
     label: String,
     span: crate::token::Span,

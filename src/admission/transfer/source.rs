@@ -1946,6 +1946,69 @@ mod tests {
     };
 
     #[test]
+    fn derived_defaults_and_bound_roots_roundtrip() {
+        fn roundtrip<T: Product + PartialEq + core::fmt::Debug>(value: T) {
+            let mut meter = Meter::new(TransferLimits::default()).unwrap();
+            let mut export = Export {
+                meter: &mut meter,
+                keys: Vec::new(),
+                nodes: Vec::new(),
+                pending: Vec::new(),
+                depth: 0,
+            };
+            let frozen = value.freeze(&mut export).unwrap();
+            assert!(export.finish().unwrap().is_empty());
+            let mut meter = Meter::new(TransferLimits::default()).unwrap();
+            let mut input = Import {
+                meter: &mut meter,
+                locals: Vec::new(),
+                depth: 0,
+            };
+            let restored = Owner::new(T::thaw(&frozen, &mut input).unwrap());
+            assert_eq!(&value, restored.get());
+            value.release();
+        }
+        let selected = crate::typed::Selected::Field {
+            head: crate::types::Type::Unit,
+            index: 3,
+        };
+        roundtrip(crate::typed::Root {
+            selected: selected.clone(),
+            meanings: Vec::new(),
+            bound: Some(crate::typed::Bound {
+                defaults: alloc::vec![(
+                    2,
+                    crate::typed::DefaultValue::Type(crate::types::Type::Unit),
+                )],
+                ..crate::typed::Bound::default()
+            }),
+        });
+        roundtrip(crate::typed::DispatchRow {
+            default: Some(crate::typed::DefaultValue::Type(
+                crate::types::Type::Unit,
+            )),
+            host_contract: None,
+            receiver: crate::types::Type::Unit,
+            receiver_spot: Some(0),
+            argument: None,
+            selected,
+            meanings: Vec::new(),
+            ty: crate::types::Type::Unit,
+        });
+        roundtrip(crate::ir::Definition {
+            derived_default: true,
+            namespace: 0,
+            label: String::from("default"),
+            span: crate::token::Span { start: 0, end: 1 },
+            parameters: Vec::new(),
+            hidden: Vec::new(),
+            ty: crate::ir::Type::Unit,
+            body: 2,
+            slot: 3,
+        });
+    }
+
+    #[test]
     #[expect(
         clippy::too_many_lines,
         reason = "genuine compiled init/main effects distinguish the pending-state fixture and two destination invocations"
