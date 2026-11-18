@@ -35,7 +35,13 @@ fn code(session: &mut CheckedSession, source: &str) -> Executable {
     let Outcome::Done(report) = session.line(source) else {
         panic!("no files")
     };
-    report.unwrap().into_executable().expect("checked source")
+    let report = report.unwrap();
+    assert!(
+        report.diagnostics().is_empty(),
+        "{source}: {:?}",
+        report.diagnostics()
+    );
+    report.into_executable().expect("checked source")
 }
 
 fn unwrap_import<T>(result: Result<T, ImportFailure>) -> T {
@@ -938,4 +944,52 @@ fn live_prefix_root_survives_a_retired_return_line_but_not_its_definition() {
         ),
         "{refusal:?}"
     );
+}
+
+#[test]
+fn retained_walk_rows_prove_destination_members_before_effects() {
+    let show = "type P: Show { x: Integer }\nimpl P: Show { show = self => show (io.echo self.x) }\n";
+    let eq = "type P: Eq { x: Integer }\nimpl P: Eq { eq = other self => (io.echo self.x) == other.x }\n";
+    let cmp = "type P: Ord { x: Integer }\nimpl P: Ord { cmp = other self => (io.echo self.x).cmp other.x }\n";
+    let read = "type P: Read { x: Integer }\nimpl P: Read { read = s => Ok (P (io.echo (len s))) }\n";
+    let sum = "type P: Add & Zero { x: Integer }\nimpl P: Add { add = self other => P ((io.echo self.x) + other.x) }\nimpl P: Zero { zero = P (io.echo 0) }\n";
+    for (prefix, body, input) in [
+        (show.to_owned(), "f: Integer -> String = n => show (P n)\nf", Value::Int(4)),
+        (format!("{show}type Outer: Show {{ inner: P }}\n"), "f: Integer -> String = n => show (Outer (P n))\nf", Value::Int(4)),
+        (show.to_owned(), "f: Integer -> String = n => show [P n]\nf", Value::Int(4)),
+        (eq.to_owned(), "f: Integer -> Bool = n => (P n) == (P n)\nf", Value::Int(4)),
+        (eq.to_owned(), "f: Integer -> Vec<Count<P>> = n => [P n, P n] | count\nf", Value::Int(4)),
+        (cmp.to_owned(), "f: Integer -> Ordering = n => (P n).cmp (P n)\nf", Value::Int(4)),
+        (read.to_owned(), "f: String -> Integer = s => read<P> s | { Ok p => p.x, Err e => 0 }\nf", Value::text("abcd")),
+        (sum.to_owned(), "f: Integer -> Integer = n => { xs: Vec<P> = [P n, P n]\n(xs | sum).x }\nf", Value::Int(4)),
+        (sum.to_owned(), "f: Integer -> Integer = n => { xs: Vec<P> = []\n(xs | sum).x }\nf", Value::Int(4)),
+    ] {
+        let mut session = CheckedSession::new(header("pub echo: Integer -> Integer"), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
+        let source = code(&mut session, &format!("use io\n{prefix}{body}"));
+        let mut machine = CheckedMachine::new(tracing_profile(), None);
+        let mut calls = Vec::new();
+        let outcome = machine.run(&source, RunLimits::default()).unwrap();
+        let _ = finish_trace(&mut machine, &mut calls, outcome);
+        let root = machine.retain_result().unwrap();
+        calls.clear();
+        let outcome = machine.run_root(&root, Some(input.clone()), RunLimits::default()).unwrap();
+        let expected = finish_trace(&mut machine, &mut calls, outcome);
+        let packet = machine.export(&root, TransferLimits::default()).unwrap();
+        let charges = packet.charges();
+        let destination_calls = Rc::new(Cell::new(0));
+        let mut packet = packet;
+        for (signature, bound) in [("pub echo: Integer -> Integer", false), ("pub echo: String -> String", true)] {
+            let Err(failure) = CheckedMachine::import(packet, counting_profile(signature, bound, Rc::clone(&destination_calls)), None, TransferLimits::default()) else { panic!("row requirements: {body}") };
+            let (returned, error) = failure.into_parts();
+            assert!(matches!(error, TransferError::Run(RunError::MissingMember { .. } | RunError::IncompatibleInterface { .. })), "{body}: {error:?}");
+            assert_eq!(returned.charges(), charges);
+            assert_eq!(destination_calls.get(), 0);
+            packet = returned;
+        }
+        let (mut destination, root) = unwrap_import(CheckedMachine::import(packet, tracing_profile(), None, TransferLimits::default()));
+        let outcome = destination.run_root(&root, Some(input), RunLimits::default()).unwrap();
+        let mut destination_calls = Vec::new();
+        assert_eq!(finish_trace(&mut destination, &mut destination_calls, outcome), expected, "{body}");
+        assert_eq!(destination_calls, calls, "{body}");
+    }
 }

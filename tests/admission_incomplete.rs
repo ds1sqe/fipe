@@ -938,3 +938,26 @@ fn sum_over_a_host_declared_add_row_is_refused_before_any_effect() {
     let module = "pub good: Integer -> Integer\npub echo: Integer -> Integer\npub type M: Add & Zero { pub n: Integer }\nimpl M: Add { add: (other: Self) -> (self: Self) -> Self }\nimpl M: Zero { zero: Self }";
     assert_refused(module, "g = methods.good 1\nm: methods.M = [methods.M 1, methods.M 2] | sum\nm.n");
 }
+
+#[test]
+fn ordinary_unentered_input_walk_stays_incomplete() {
+    let mut session = session();
+    let first = line(&mut session, "use methods\ntype P: Show { x: Integer }\nimpl P: Show { show = self => show (methods.good self.x) }\nf: Integer -> String = n => show (P n)\nf");
+    let second = line(
+        &mut session,
+        "ignore: (Integer -> String) -> Integer = _ => 0\nignore",
+    );
+    let mut machine = CheckedMachine::new(profile(ECHO), None);
+    let Outcome::Done(Ok(callback)) =
+        machine.run(&first, RunLimits::default()).unwrap()
+    else {
+        panic!("genuine callback")
+    };
+    assert!(matches!(
+        machine.begin_with_input(&second, callback, RunLimits::default()),
+        Err(RunError::Incomplete { .. })
+    ));
+    let mut host = Host::default();
+    assert!(machine.dispatch(&mut host, RunLimits::default()).is_err());
+    assert!(host.calls.is_empty());
+}

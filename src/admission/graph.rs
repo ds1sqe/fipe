@@ -8614,9 +8614,9 @@ impl<'a> Trace<'a> {
     /// The context of a written row's function `body` a native calls,
     /// with no argument sources: its data-only parameters read as `Data`.
     /// `None` for a row that admits its input by a contract, whose guards
-    /// the graph does not attach here, and for a call whose context is not
-    /// `live` (entered) yet: its walk stays incomplete, as an unmodelled one
-    /// would, and retained code gains no row it never runs.
+    /// the graph does not attach here. Ordinary runs require an entered
+    /// caller; retained prepares also collect unentered rows as evidence for
+    /// the frozen environment and its destination profile proof.
     fn enter_row(
         &mut self,
         program: &crate::mir::Program,
@@ -8626,7 +8626,10 @@ impl<'a> Trace<'a> {
         meter: &Rc<RunMeter>,
     ) -> Result<Option<usize>, RunError> {
         meter.work(1)?;
-        if !live
+        if (!live
+            && !self
+                .prepared
+                .is_some_and(crate::vm::admission::PreparedProgram::retained))
             || program
                 .receiver_contexts
                 .get(body)

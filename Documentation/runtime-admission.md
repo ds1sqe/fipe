@@ -236,8 +236,13 @@ structural `show`, `==` or `cmp` walk, derived or native (`show`, `==`,
 value of a meaning without type arguments that tag is the static type at
 the walk's position. So each such row is selected by that type, as the walk
 would select it, and its body is entered with its parameters read as
-data-only, once the code holding the walk is entered by the run; a walk in
-code reached only from an input or reply callable stays refused. Every
+data-only, once the code holding the walk is entered by an ordinary run; a
+walk in code reached only from an ordinary input or reply callable stays
+refused. A retained preparation also collects these rows before entering
+its root, so export covers their code and import proves their Host calls
+against the destination profile. This includes `eq`/`count`, `cmp`, `show`,
+written `read`, and the modeled `add`/`zero` paths of `sum`. Unmodeled rows
+keep their ordinary invocation refusals. Every
 position of the walked types is visited, also below a written row. A free `read` into a concrete meaning with a written `read` row
 enters that row the same way, called with the text. The rows' own calls are
 traced: a Host call in a row is matched to the profile like any other.
