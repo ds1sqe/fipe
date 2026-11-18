@@ -149,8 +149,6 @@ struct Control {
     status: CancelStatus,
     #[cfg(feature = "native-io")]
     timing: Timing,
-    #[cfg(feature = "native-io")]
-    clock: Option<Rc<RefCell<crate::time::Clock>>>,
     outcome: Option<WorkOutcome>,
     #[cfg(feature = "native-io")]
     physical: Option<Rc<PhysicalRead>>,
@@ -241,47 +239,40 @@ impl Host {
     /// Standard sources refuse with `ClockAdvanceError::StandardSource` without
     /// poisoning or otherwise changing the clock.
     pub fn advance_clock(&self, tick: u64) -> Result<u64, ClockAdvanceError> {
-        let state = self.state.borrow();
-        if !state.clock.borrow().source.is_custom() {
+        let mut state = self.state.borrow_mut();
+        if !state.clock.source.is_custom() {
             return Err(ClockAdvanceError::StandardSource);
         }
-        let result = state
+        state
             .clock
-            .borrow_mut()
             .source
             .advance(tick)
-            .map_err(ClockAdvanceError::Clock);
-        result
+            .map_err(ClockAdvanceError::Clock)
     }
     /// Supplier control: permanently retire the original clock domain.
     pub fn retire_clock(&self) {
-        self.state.borrow_mut().clock.borrow_mut().source.retire();
+        self.state.borrow_mut().clock.source.retire();
     }
     /// Supplier control: preserve the first detected provider failure.
     // Publishing poison is useful even when the caller does not need the reason.
     #[allow(clippy::must_use_candidate)]
     pub fn clock_provider_failed(&self) -> ClockError {
-        self.state
-            .borrow_mut()
-            .clock
-            .borrow_mut()
-            .source
-            .provider_failed()
+        self.state.borrow_mut().clock.source.provider_failed()
     }
     /// Supplier control: source loss fails required comparisons but cleanup remains possible.
     pub fn set_clock_available(&self, available: bool) {
-        self.state.borrow_mut().clock.borrow_mut().available = available;
+        self.state.borrow_mut().clock.available = available;
     }
     /// Observe the same domain used in timing reports and deadline enforcement.
     pub fn clock_now(&self) -> Result<Reading, ClockError> {
-        self.state.borrow_mut().clock.borrow_mut().now()
+        self.state.borrow_mut().clock.now()
     }
     /// Check a retained deadline, rejecting foreign domains and unusable clocks.
     pub fn deadline_reached(
         &self,
         deadline: &Deadline,
     ) -> Result<bool, ClockError> {
-        self.state.borrow_mut().clock.borrow_mut().is_due(deadline)
+        self.state.borrow_mut().clock.is_due(deadline)
     }
     pub fn accounting(&self) -> Result<Accounting, Refusal> {
         self.state
@@ -587,6 +578,7 @@ impl Context {
         Ok((execution, progress))
     }
     /// Preflight generations, invalidate observers, abandon Machines, then revoke old resources.
+    /// Rebuild the checked session without changing the Host clock or retained deadlines.
     pub fn reset(&mut self, host: &mut Host) -> Result<Vec<Status>, Refusal> {
         let generation = host
             .state
@@ -633,7 +625,6 @@ impl Context {
             #[cfg(feature = "data")]
             state.data.registry.borrow_mut().reset();
             let abandoned = state.invalidate();
-            state.replace_clock();
             state.generation = generation;
             #[cfg(feature = "native-io")]
             {

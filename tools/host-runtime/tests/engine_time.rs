@@ -160,6 +160,8 @@ fn grants_precede_liveness_and_services_are_independent() {
         Some(retained),
     );
     context.reset(&mut host).unwrap();
+    assert_error(&mut context, &mut host, "time.now ()", "Retired", None);
+    let mut host = self::host();
     host.set_clock_available(false);
     assert_error(&mut context, &mut host, "time.now ()", "Unavailable", None);
     assert_eq!(run(&mut context, &mut host, "time.wall_now () | { Ok t => time.unix_nanoseconds t, Err _ => 0 }", None), Value::Int(10_000_000_000));
@@ -236,7 +238,7 @@ fn malformed_payloads_precede_domains_and_grants() {
 }
 
 #[test]
-fn reset_refuses_old_witness_replaces_clock_and_new_readings_compare() {
+fn reset_refuses_old_witness_preserves_clock_and_new_readings_compare() {
     let mut context = context(BOTH);
     let mut host = host();
     host.advance_clock(110).unwrap();
@@ -250,7 +252,20 @@ fn reset_refuses_old_witness_replaces_clock_and_new_readings_compare() {
         Some(Refusal::Input)
     );
     assert_eq!(host.accounting().unwrap(), before);
-    assert_eq!(host.deadline_reached(&old_due), Err(Error::Domain));
+    assert_eq!(host.deadline_reached(&old_due), Ok(false));
+    assert_eq!(host.clock_now().unwrap().nanoseconds(), 10_000_000);
+    let checked = context.prepare("40 + 2").unwrap();
+    let mut scope = host.scope(Limits::default()).unwrap();
+    assert!(scope
+        .execute(
+            &mut context,
+            &mut host,
+            &checked,
+            None,
+            OperationOptions::At(old_due)
+        )
+        .is_ok());
+    drop(scope);
     assert!(host.clock_now().is_ok());
     let start = instant(&mut context, &mut host);
     host.advance_clock(135).unwrap();
@@ -371,10 +386,17 @@ fn original_witness_in_another_host_returns_domain_before_denial() {
 
 #[test]
 fn reset_preserves_preexisting_deadline_cleanup_precedence() {
-    for unavailable in [false, true] {
-        let mut context = context(BOTH);
+    for case in [
+        "due",
+        "not-due",
+        "provider",
+        "retired",
+        "unavailable",
+        "recovery",
+    ] {
+        let mut context = Context::default();
         let mut host = host();
-        let checked = context.prepare("time.now ()").unwrap();
+        let checked = context.prepare("40 + 2").unwrap();
         let mut scope = host.scope(Limits::default()).unwrap();
         let (task, _) = scope
             .execute(
@@ -382,27 +404,64 @@ fn reset_preserves_preexisting_deadline_cleanup_precedence() {
                 &mut host,
                 &checked,
                 None,
-                OperationOptions::After(Duration::from_secs(1)),
+                OperationOptions::After(Duration::from_millis(500)),
             )
             .unwrap();
-        host.set_clock_available(!unavailable);
         context.reset(&mut host).unwrap();
-        host.advance_clock(2000).unwrap();
+        match case {
+            "due" => {
+                host.advance_clock(2000).unwrap();
+            }
+            "provider" => {
+                host.clock_provider_failed();
+            }
+            "retired" => host.retire_clock(),
+            "unavailable" => host.set_clock_available(false),
+            "recovery" => {
+                host.set_clock_available(false);
+                host.set_clock_available(true);
+                host.advance_clock(130).unwrap();
+            }
+            _ => {
+                host.advance_clock(130).unwrap();
+            }
+        }
         let ScopedProgress::Done(report) =
             scope.observe(&mut host, &task).unwrap()
         else {
-            panic!("reset task")
+            panic!("reset task: {case}")
         };
-        if unavailable {
-            let TaskEnd::Fault { fault, .. } = report.end else {
-                panic!("old clock fault")
-            };
-            assert_eq!(fault.reason, Reason::Host("Unavailable".into()));
-        } else {
-            assert!(matches!(report.end, TaskEnd::Cancelled { .. }));
+        match case {
+            "due" => assert!(matches!(report.end, TaskEnd::TimedOut { .. })),
+            "not-due" | "recovery" => {
+                assert!(matches!(report.end, TaskEnd::Cancelled { .. }))
+            }
+            _ => {
+                let reason = match case {
+                    "provider" => "Provider",
+                    "retired" => "Retired",
+                    _ => "Unavailable",
+                };
+                let TaskEnd::Fault { fault, .. } = report.end else {
+                    panic!("clock fault: {case}")
+                };
+                assert_eq!(fault.reason, Reason::Host(reason.into()));
+            }
         }
         assert_eq!(report.publications, 1);
-        assert!(host.clock_now().is_ok());
+        assert_eq!(report.timing.deadline.unwrap().nanoseconds(), 500_000_000);
+        let checkpoint =
+            report.timing.checkpoint.unwrap().map(|r| r.nanoseconds());
+        assert_eq!(
+            checkpoint,
+            match case {
+                "due" => Ok(1_900_000_000),
+                "provider" => Err(Error::Provider),
+                "retired" => Err(Error::Retired),
+                "unavailable" => Err(Error::Unavailable),
+                _ => Ok(30_000_000),
+            }
+        );
     }
 }
 
@@ -561,4 +620,63 @@ fn every_prepare_refusal_preserves_existing_instants_and_imports() {
     );
     assert_eq!(run(&mut context, &mut host, "a => time.elapsed a a | { Ok d => time.nanoseconds d, Err _ => -1 }", Some(retained)), Value::Int(0));
     assert_eq!(host.accounting().unwrap(), before);
+}
+
+#[test]
+fn reset_preserves_supplier_state_and_custom_origin() {
+    for case in [
+        "healthy",
+        "unavailable",
+        "retired",
+        "provider",
+        "rollback",
+        "overflow",
+    ] {
+        let mut context = Context::default();
+        let mut host = host();
+        host.advance_clock(135).unwrap();
+        let due = host.deadline_after(Duration::from_millis(5)).unwrap();
+        let error = match case {
+            "unavailable" => {
+                host.set_clock_available(false);
+                Some(Error::Unavailable)
+            }
+            "retired" => {
+                host.retire_clock();
+                Some(Error::Retired)
+            }
+            "provider" => Some(host.clock_provider_failed()),
+            "rollback" => {
+                assert!(host.advance_clock(120).is_err());
+                Some(Error::ClockRollback)
+            }
+            "overflow" => {
+                assert!(host.advance_clock(u64::MAX).is_err());
+                Some(Error::Overflow)
+            }
+            _ => None,
+        };
+        context.reset(&mut host).unwrap();
+        assert_eq!(
+            host.clock_now().map(|r| r.nanoseconds()),
+            error.map_or(Ok(35_000_000), Err),
+            "{case}"
+        );
+        assert_eq!(
+            host.deadline_after(Duration::from_millis(5))
+                .map(|d| d.nanoseconds()),
+            error.map_or(Ok(40_000_000), |_| Err(Refusal::Clock)),
+            "{case}"
+        );
+        assert_eq!(
+            host.deadline_reached(&due),
+            error.map_or(Ok(false), Err),
+            "{case}"
+        );
+        if case == "unavailable" {
+            host.set_clock_available(true);
+            assert_eq!(host.clock_now().unwrap().nanoseconds(), 35_000_000);
+            assert_eq!(host.deadline_reached(&due), Ok(false));
+        }
+    }
 }

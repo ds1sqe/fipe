@@ -172,15 +172,6 @@ impl ClockSource {
         Ok(offset)
     }
 
-    pub(crate) fn replacement(&self) -> Self {
-        match self.mode {
-            Mode::Custom {
-                tick, frequency, ..
-            } => Self::custom(tick, frequency).expect("fixed frequency"),
-            Mode::Standard { .. } => Self::standard(),
-        }
-    }
-
     // This is pure range validation, even when the source is retired/poisoned.
     fn representable(&self, offset: u64) -> Result<(), Error> {
         match self.mode {

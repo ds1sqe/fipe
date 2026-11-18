@@ -79,7 +79,6 @@ struct Entry {
 /// Owner-thread scope; native ownership remains retained by Work/Retirement after wrapper loss.
 pub struct Scope {
     state: Rc<RefCell<State>>,
-    clock: Rc<RefCell<crate::time::Clock>>,
     issuer: ResourceDomain,
     id: u64,
     generation: u64,
@@ -108,7 +107,6 @@ impl Host {
         state.next_scope = id;
         Ok(Scope {
             state: self.state.clone(),
-            clock: state.clock.clone(),
             issuer: ResourceDomain::new(),
             id,
             generation: state.generation,
@@ -157,7 +155,7 @@ impl Scope {
         if identity != checked.context {
             return Err(Refusal::Context);
         }
-        let state = self.state.borrow();
+        let mut state = self.state.borrow_mut();
         if state.context.as_ref().is_some_and(|c| c != &identity)
             || state.generation != self.generation
         {
@@ -167,7 +165,7 @@ impl Scope {
             state.scoped_input(input)?;
         }
         let (admitted, deadline) = match options {
-            OperationOptions::None => (state.clock.borrow_mut().now(), None),
+            OperationOptions::None => (state.clock.now(), None),
             OperationOptions::After(duration) => {
                 let (admitted, deadline) = state.deadline_after(duration)?;
                 (Ok(admitted), Some(deadline))
@@ -175,10 +173,9 @@ impl Scope {
             OperationOptions::At(deadline) => {
                 state
                     .clock
-                    .borrow()
                     .validate(&deadline)
                     .map_err(|_| Refusal::Clock)?;
-                (state.clock.borrow_mut().now(), Some(deadline))
+                (state.clock.now(), Some(deadline))
             }
         };
         if self.closed {
@@ -310,7 +307,7 @@ impl Scope {
         }
         if end.is_none() {
             if let Some(deadline) = &entry.deadline {
-                match self.clock.borrow_mut().is_due(deadline) {
+                match self.state.borrow_mut().clock.is_due(deadline) {
                     Ok(false) => {}
                     Ok(true) => {
                         entry.requested = Some(Cause::Deadline);
@@ -353,7 +350,7 @@ impl Scope {
         // Both callers checkpoint first; publication precedes sibling cancellation.
         assert!(entry.end.is_none(), "task outcome already published");
         let fault = matches!(end, TaskEnd::Fault { .. });
-        entry.timing.checkpoint = Some(self.clock.borrow_mut().now());
+        entry.timing.checkpoint = Some(self.state.borrow_mut().clock.now());
         entry.end = Some(end);
         if fault {
             self.failures

@@ -131,8 +131,8 @@ impl Running {
         };
         #[cfg(test)]
         CALLS.with(|calls| calls.set(calls.get() + 1));
-        let state = host.state.borrow();
-        let mut clock = state.clock.borrow_mut();
+        let state = &mut *host.state.borrow_mut();
+        let clock = &mut state.clock;
         let outcome = match op {
             TimeOp::MonotonicNow => {
                 call.witness.as_ref().ok_or(Failure::Fault).and_then(
@@ -299,8 +299,13 @@ mod tests {
         let retained = result.fields[0].clone();
         let checked = context.prepare("a => time.elapsed a a").unwrap();
         let mut scope = host.scope(Limits::default()).unwrap();
-        let clock = host.state.borrow().clock.clone();
-        let last = clock.borrow().source.last_standard_sample().unwrap();
+        let last = host
+            .state
+            .borrow()
+            .clock
+            .source
+            .last_standard_sample()
+            .unwrap();
         let global = host.accounting().unwrap();
         let local = scope.accounting();
         CALLS.with(|calls| calls.set(0));
@@ -320,60 +325,9 @@ mod tests {
         assert_eq!(CALLS.with(std::cell::Cell::get), 0);
         assert_eq!(host.accounting().unwrap(), global);
         assert_eq!(scope.accounting(), local);
-        assert_eq!(clock.borrow().source.last_standard_sample(), Some(last));
-        assert!(Rc::ptr_eq(&clock, &host.state.borrow().clock));
-    }
-
-    #[cfg(all(unix, feature = "native-io"))]
-    #[test]
-    fn ten_thousand_work_resets_release_every_old_clock_binding() {
-        use std::os::unix::net::UnixStream;
-        let mut host = Host::with_clock_source(
-            Limits::default()
-                .with(super::super::Dimension::HandoffBytes, 30_000),
-            ClockSource::custom(0, 1000).unwrap(),
-        )
-        .unwrap();
-        let mut context = Context::default();
-        let checked = context
-            .prepare("work.start_stream_read (work.stream \"s\")")
-            .unwrap();
-        let binding = |host: &Host| Rc::downgrade(&host.state.borrow().clock);
-        let mut previous = Vec::new();
-        for _ in 0..10_000 {
-            let (stream, _peer) = UnixStream::pair().unwrap();
-            host.register_stream("s", stream).unwrap();
-            host.grant_start("s", true).unwrap();
-            let scope = host.scope(Limits::default()).unwrap();
-            assert!(matches!(
-                context.execute(&mut host, &checked, None).unwrap().1,
-                Progress::Done(Ok(_))
-            ));
-            let old = binding(&host);
-            let control = host.state.borrow().native.works[0].control.clone();
-            {
-                let mut state = host.state.borrow_mut();
-                state.invalidate();
-                state.replace_clock();
-                state.generation += 1;
-            }
-            assert_eq!(
-                old.strong_count(),
-                1,
-                "only the old Scope still needs its binding"
-            );
-            drop(scope);
-            assert!(old.upgrade().is_none(), "cleaned Work must release its clock even with retained control");
-            drop(control);
-            previous.push(old);
-        }
         assert_eq!(
-            previous
-                .iter()
-                .filter(|clock| clock.strong_count() > 0)
-                .count(),
-            0
+            host.state.borrow().clock.source.last_standard_sample(),
+            Some(last)
         );
-        assert_eq!(binding(&host).strong_count(), 1);
     }
 }
