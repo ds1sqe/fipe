@@ -969,6 +969,156 @@ mod common_tests {
     use super::*;
 
     #[test]
+    fn scoped_input_refuses_ordinary_graphs_before_charging_tasks() {
+        let mut context = Context::default();
+        let checked = context.prepare("{ x => x }").unwrap();
+        let mut host = Host::with_limits(Limits::default()).unwrap();
+        let mut scope = host.scope(Limits::default()).unwrap();
+        for input in [
+            Value::Int(7),
+            Value::Unit,
+            Value::seq(vec![Value::Int(1)]),
+            Value::Tuple(Rc::new(vec![])),
+            Value::Tuple(Rc::new(vec![Value::Int(1)])),
+            Value::Tuple(Rc::new(vec![Value::Int(1), Value::Int(2)])),
+            Value::Tuple(Rc::new(vec![
+                Value::Tuple(Rc::new(vec![])),
+                Value::Unit,
+            ])),
+        ] {
+            assert_eq!(
+                scope
+                    .execute(
+                        &mut context,
+                        &mut host,
+                        &checked,
+                        Some(input),
+                        OperationOptions::None,
+                    )
+                    .err(),
+                Some(Refusal::Input),
+            );
+        }
+        assert_eq!(host.accounting().unwrap().live(Dimension::Tasks), 0);
+        assert_eq!(scope.status().tasks, 0);
+    }
+
+    #[test]
+    fn scoped_input_preserves_resource_identity_refusals() {
+        let mut declarations = fipe::decl::Declarations::new();
+        declarations
+            .module("test", "pub type resource Token\npub token: () -> Token")
+            .unwrap();
+        let mut session = fipe::session::Session::new(declarations);
+        let Outcome::Done(report) = session.line("test.token ()") else {
+            panic!("checked resource witness")
+        };
+        let witness = fipe::value::resource::ResourceType::registered(
+            &report.unit.unwrap().tables(),
+            "test",
+            "Token",
+        )
+        .unwrap();
+        let mut context = Context::default();
+        let checked = context.prepare("{ x => x }").unwrap();
+        let mut host = Host::with_limits(Limits::default()).unwrap();
+        let mut scope = host.scope(Limits::default()).unwrap();
+        let state = host.state.borrow();
+        let key =
+            [state.generation.to_le_bytes(), 0_u64.to_le_bytes()].concat();
+        let previous_key = [0_u64.to_le_bytes(), 0_u64.to_le_bytes()].concat();
+        let foreign =
+            ResourceDomain::new().issue(&witness, Rc::from(key.clone()));
+        let cases = [
+            (foreign.clone(), Refusal::Issuer),
+            (
+                state.domain.issue(&witness, Rc::from(&b"bad"[..])),
+                Refusal::Key,
+            ),
+            (
+                state.domain.issue(&witness, Rc::from(previous_key)),
+                Refusal::Session,
+            ),
+            (state.domain.issue(&witness, Rc::from(key)), Refusal::Type),
+            (
+                Value::Tuple(Rc::new(vec![foreign.clone(), foreign.clone()])),
+                Refusal::Issuer,
+            ),
+            (
+                Value::Tuple(Rc::new(vec![foreign.clone(), Value::Unit])),
+                Refusal::Input,
+            ),
+            (Value::Tuple(Rc::new(vec![foreign; 3])), Refusal::Input),
+        ];
+        drop(state);
+        for (input, expected) in cases {
+            assert_eq!(
+                scope
+                    .execute(
+                        &mut context,
+                        &mut host,
+                        &checked,
+                        Some(input),
+                        OperationOptions::None,
+                    )
+                    .err(),
+                Some(expected),
+            );
+        }
+        assert_eq!(host.accounting().unwrap().live(Dimension::Tasks), 0);
+        assert_eq!(scope.status().tasks, 0);
+    }
+
+    #[cfg(feature = "data")]
+    #[test]
+    fn scoped_input_refuses_data_resources_with_the_original_issuer_error() {
+        use crate::data::{DataGrants, DataLimits, SharedRecord};
+        let record = SharedRecord::new([2, 7], DataLimits::default()).unwrap();
+        let mut host = Host::with_limits(Limits::default()).unwrap();
+        host.register_data(
+            "r",
+            record
+                .attach(DataGrants {
+                    schema: true,
+                    read: true,
+                    write: true,
+                    atomic: true,
+                })
+                .unwrap()
+                .0,
+        )
+        .unwrap();
+        let mut context = Context::default();
+        let checked = context.prepare("{ x => x }").unwrap();
+        let mut scope = host.scope(Limits::default()).unwrap();
+        for source in [
+            "data.record \"r\"",
+            "data.field (data.record \"r\") \"counter\"",
+        ] {
+            let resource = context.prepare(source).unwrap();
+            let (_, Progress::Done(Ok(input))) =
+                context.execute(&mut host, &resource, None).unwrap()
+            else {
+                panic!("data resource")
+            };
+            assert_eq!(
+                scope
+                    .execute(
+                        &mut context,
+                        &mut host,
+                        &checked,
+                        Some(input),
+                        OperationOptions::None,
+                    )
+                    .err(),
+                Some(Refusal::Issuer),
+            );
+        }
+        assert_eq!(host.accounting().unwrap().live(Dimension::Tasks), 0);
+        assert_eq!(scope.status().tasks, 0);
+    }
+
+    #[test]
     fn pure_scoped_execution_releases_accounting_without_native_work() {
         let mut context = Context::default();
         let checked = context.prepare("40 + 2").unwrap();

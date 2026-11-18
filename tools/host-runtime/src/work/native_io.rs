@@ -492,25 +492,6 @@ impl State {
         key.extend(slot.to_le_bytes());
         self.domain.issue(witness, Rc::from(key))
     }
-    pub(super) fn identity(
-        &self,
-        value: &Value,
-    ) -> Result<(u64, ResourceType), Refusal> {
-        let Value::Resource(r) = value else {
-            return Err(Refusal::Type);
-        };
-        if r.domain() != &self.domain {
-            return Err(Refusal::Issuer);
-        }
-        let key: [u8; 16] = r.key().try_into().map_err(|_| Refusal::Key)?;
-        if u64::from_le_bytes(key[..8].try_into().unwrap()) != self.generation {
-            return Err(Refusal::Session);
-        }
-        Ok((
-            u64::from_le_bytes(key[8..].try_into().unwrap()),
-            r.resource_type().clone(),
-        ))
-    }
     pub(super) fn work(&self, value: &Value) -> Result<usize, Refusal> {
         let (id, witness) = self.identity(value)?;
         let i = self
@@ -523,37 +504,6 @@ impl State {
             return Err(Refusal::Type);
         }
         Ok(i)
-    }
-    pub(super) fn scoped_input(&self, value: &Value) -> Result<(), Refusal> {
-        let check = |value: &Value| {
-            let (id, ty) = self.identity(value)?;
-            if self
-                .native
-                .works
-                .iter()
-                .any(|w| w.status.id == id && w.witness == ty)
-            {
-                return Ok(());
-            }
-            let i = usize::try_from(id).map_err(|_| Refusal::Key)?;
-            match self.native.views.get(i) {
-                Some(v) if v.witness.as_ref() == Some(&ty) => Ok(()),
-                _ => Err(Refusal::Type),
-            }
-        };
-        match value {
-            Value::Resource(_) => check(value),
-            Value::Tuple(values)
-                if values.len() == 2
-                    && values
-                        .iter()
-                        .all(|v| matches!(v, Value::Resource(_))) =>
-            {
-                check(&values[0])?;
-                check(&values[1])
-            }
-            _ => Err(Refusal::Input),
-        }
     }
     pub(super) fn acquire(
         &mut self,
@@ -1031,7 +981,9 @@ impl Running {
     ) -> Result<Option<Result<Value, String>>, Refusal> {
         let association = match &self.pending {
             Some(Pending::Work(pending)) => Some(&pending.association),
-            _ => None,
+            #[cfg(feature = "data")]
+            Some(Pending::Metadata(_)) => None,
+            None => None,
         };
         if !self.valid || association != Some(&observer.0) {
             return Err(Refusal::Association);

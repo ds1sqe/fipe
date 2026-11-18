@@ -3,11 +3,14 @@
 use super::data::DataState;
 #[cfg(feature = "native-io")]
 use super::native_io::NativeState;
-use super::{Book, Drive, Host, Instant, Rc, RefCell, ResourceDomain, Status};
+use super::{
+    Book, Drive, Host, Instant, Rc, RefCell, Refusal, ResourceDomain, Status,
+    Value,
+};
+use fipe::value::resource::ResourceType;
 // Independent grant and availability flags, not a state machine.
 #[allow(clippy::struct_excessive_bools)]
 pub(super) struct State {
-    #[cfg(any(feature = "native-io", feature = "data"))]
     pub(super) domain: ResourceDomain,
     pub(super) context: Option<ResourceDomain>,
     pub(super) generation: u64,
@@ -24,6 +27,64 @@ pub(super) struct State {
     pub(super) data: DataState,
 }
 impl State {
+    pub(super) fn identity(
+        &self,
+        value: &Value,
+    ) -> Result<(u64, ResourceType), Refusal> {
+        let Value::Resource(r) = value else {
+            return Err(Refusal::Type);
+        };
+        if r.domain() != &self.domain {
+            return Err(Refusal::Issuer);
+        }
+        let key: [u8; 16] = r.key().try_into().map_err(|_| Refusal::Key)?;
+        if u64::from_le_bytes(key[..8].try_into().unwrap()) != self.generation {
+            return Err(Refusal::Session);
+        }
+        Ok((
+            u64::from_le_bytes(key[8..].try_into().unwrap()),
+            r.resource_type().clone(),
+        ))
+    }
+    pub(super) fn scoped_input(&self, value: &Value) -> Result<(), Refusal> {
+        let check = |value: &Value| {
+            let (id, ty) = self.identity(value)?;
+            #[cfg(feature = "native-io")]
+            if self
+                .native
+                .works
+                .iter()
+                .any(|w| w.status.id == id && w.witness == ty)
+            {
+                return Ok(());
+            }
+            let i = usize::try_from(id).map_err(|_| Refusal::Key)?;
+            #[cfg(feature = "native-io")]
+            if self
+                .native
+                .views
+                .get(i)
+                .is_some_and(|v| v.witness.as_ref() == Some(&ty))
+            {
+                return Ok(());
+            }
+            let _ = (i, ty);
+            Err(Refusal::Type)
+        };
+        match value {
+            Value::Resource(_) => check(value),
+            Value::Tuple(values)
+                if values.len() == 2
+                    && values
+                        .iter()
+                        .all(|v| matches!(v, Value::Resource(_))) =>
+            {
+                check(&values[0])?;
+                check(&values[1])
+            }
+            _ => Err(Refusal::Input),
+        }
+    }
     // Without native jobs the shared query has no physical occupancy to inspect.
     #[cfg_attr(
         not(feature = "native-io"),
@@ -63,7 +124,6 @@ impl Default for Host {
     fn default() -> Self {
         Self {
             state: Rc::new(RefCell::new(State {
-                #[cfg(any(feature = "native-io", feature = "data"))]
                 domain: ResourceDomain::new(),
                 context: None,
                 generation: 1,

@@ -159,7 +159,6 @@ impl Scope {
         {
             return Err(Refusal::Context);
         }
-        #[cfg(feature = "native-io")]
         if let Some(input) = &input {
             state.scoped_input(input)?;
         }
@@ -433,7 +432,9 @@ impl Scope {
                 Some(Pending::Work(pending)) => {
                     Some(Observer(pending.association.clone()))
                 }
-                _ => None,
+                #[cfg(feature = "data")]
+                Some(Pending::Metadata(_)) => None,
+                None => None,
             } {
                 if observations >= self.limits.observations
                     || deliveries >= self.limits.deliveries

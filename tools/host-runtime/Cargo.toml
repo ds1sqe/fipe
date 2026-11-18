@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Native lifecycle ownership, scoped work and physical debt"
 
 [features]
+# With default features off, consumers get only the common engine and clock.
 default = ["native-io", "data"]
 native-io = []
 data = []
