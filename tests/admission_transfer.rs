@@ -1247,8 +1247,10 @@ fn captured_allocation_allowances_stay_within_measured_envelopes() {
     reason = "keep measured fixtures beside their transactional charge assertions"
 )]
 fn allocation_allowances_pin_export_and_import_layouts() {
-    // This target forbids unsafe allocators. Pin exact charges and cumulative
-    // allocator-request floors measured externally with Rust 1.98.1 on 64-bit.
+    // This target forbids unsafe allocators. Pin exact charges and maxima of
+    // external Rust 1.98.1/64-bit allocation measurements (five runs plus the
+    // boundary search). Export::keys address order varies by a few map nodes;
+    // these observed floors are not exact allocator totals for every run.
     for (
         kind,
         values,
@@ -1280,10 +1282,10 @@ fn allocation_allowances_pin_export_and_import_layouts() {
             "Vec<Integer>",
             Value::seq((0..100_000).map(Value::Int).collect()),
             true,
-            350_901_977,
-            350_820_709,
-            204_397_611,
-            218_147_632,
+            312_519_897,
+            312_438_629,
+            180_008_595,
+            193_758_616,
         ),
         (
             "Vec<String>",
@@ -1293,10 +1295,10 @@ fn allocation_allowances_pin_export_and_import_layouts() {
                     .collect(),
             ),
             true,
-            159_942_331,
-            156_963_277,
-            83_619_997,
-            97_430_432,
+            158_040_251,
+            155_061_197,
+            82_294_925,
+            96_105_736,
         ),
         (
             "Vec<Vec<Integer>>",
@@ -1306,10 +1308,10 @@ fn allocation_allowances_pin_export_and_import_layouts() {
                     .collect(),
             ),
             true,
-            324_955_695,
-            325_906_575,
-            146_057_574,
-            161_304_863,
+            290_513_231,
+            291_464_111,
+            132_080_966,
+            147_328_159,
         ),
     ] {
         let text = if captured {

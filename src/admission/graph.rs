@@ -1,4 +1,6 @@
 //! Typed roots for the pure admission graph. Collecting roots is not admission.
+//! Memo lookup and insertion are charged, so a previously exact quota may now
+//! refuse; outcomes otherwise stay unchanged.
 use super::{Locator, RunBound, RunError, RunMeter};
 use crate::{
     ir,
@@ -2234,12 +2236,10 @@ pub(super) struct Trace<'a> {
     stored_roots: Vec<StoredRoots<'a>>,
 }
 
-/// Pure value/type validation under the trace's fixed program and body owners.
-/// Graph contexts and readiness are deliberately absent from this record.
+/// Successful value/type validation and retention under this proof's owners.
 struct StoredRoots<'a> {
     value: &'a Value,
     expected: Forest,
-    roots: Rc<InputRoots<'a>>,
 }
 /// Main's run context and the stores of one global in main: (block,
 /// statement, stored value) each.
@@ -5552,12 +5552,12 @@ impl<'a> Trace<'a> {
         }
         Ok((!jobs.is_empty()).then_some((entry, position, jobs)))
     }
-    fn stored_roots(
+    fn retain_stored_roots(
         &mut self,
         value: &'a Value,
         expected: &ir::Type,
         meter: &Rc<RunMeter>,
-    ) -> Result<Rc<InputRoots<'a>>, RunError> {
+    ) -> Result<(), RunError> {
         meter.work(1)?;
         for prior in &self.stored_roots {
             meter.work(1)?;
@@ -5568,7 +5568,7 @@ impl<'a> Trace<'a> {
                     meter,
                 )?
             {
-                return Ok(Rc::clone(&prior.roots));
+                return Ok(());
             }
         }
         let mut roots = InputRoots::collect(
@@ -5579,17 +5579,14 @@ impl<'a> Trace<'a> {
             meter,
         )?;
         roots.closure_parts(self.program, self.shapes, &self.prelude, meter)?;
+        // Retention inserts immutable contexts that this proof never removes.
+        self.retain_roots(&roots, meter)?;
         let expected = crate::vm::admission::copy_type(expected, meter)?;
-        meter.nodes(2)?;
-        meter.edges(2)?;
+        meter.nodes(1)?;
+        meter.edges(1)?;
         meter.work(1)?;
-        let roots = Rc::new(roots);
-        self.stored_roots.push(StoredRoots {
-            value,
-            expected,
-            roots: Rc::clone(&roots),
-        });
-        Ok(roots)
+        self.stored_roots.push(StoredRoots { value, expected });
+        Ok(())
     }
 
     fn preflight_stored(
@@ -8034,11 +8031,7 @@ impl<'a> Trace<'a> {
                                 }
                             }
                         } else if let ValueSource::Value(value) = source {
-                            let roots =
-                                self.stored_roots(value, expected, meter)?;
-                            // Replay graph retention: source and reachability facts
-                            // may have grown since this immutable value was checked.
-                            self.retain_roots(&roots, meter)?;
+                            self.retain_stored_roots(value, expected, meter)?;
                         }
                     }
                 }
@@ -12266,14 +12259,19 @@ mod tests {
         let invalid = array(ir::Type::Tuple(vec![ir::Type::Unit]));
         let mut trace = preflight_trace(&code.0.program, &machine);
         let fresh = || Rc::new(RunMeter::new(RunLimits::default()));
-        assert!(trace.stored_roots(&stored, &invalid, &fresh()).is_err());
+        assert!(trace
+            .retain_stored_roots(&stored, &invalid, &fresh())
+            .is_err());
         assert!(trace.stored_roots.is_empty());
-        let roots = trace.stored_roots(&stored, &valid, &fresh()).unwrap();
-        assert!(Rc::ptr_eq(
-            &roots,
-            &trace.stored_roots(&stored, &valid, &fresh()).unwrap()
-        ));
-        assert!(trace.stored_roots(&stored, &invalid, &fresh()).is_err());
+        trace
+            .retain_stored_roots(&stored, &valid, &fresh())
+            .unwrap();
+        trace
+            .retain_stored_roots(&stored, &valid, &fresh())
+            .unwrap();
+        assert!(trace
+            .retain_stored_roots(&stored, &invalid, &fresh())
+            .is_err());
         assert_eq!(trace.stored_roots.len(), 1);
     }
 
@@ -12308,7 +12306,9 @@ mod tests {
         let fresh = || Rc::new(RunMeter::new(RunLimits::default()));
         {
             let mut first = preflight_trace(&code.0.program, &machine);
-            first.stored_roots(&stored, &expected, &fresh()).unwrap();
+            first
+                .retain_stored_roots(&stored, &expected, &fresh())
+                .unwrap();
             assert!(first
                 .preflight_source(
                     ValueSource::Value(&stored),
@@ -12323,7 +12323,9 @@ mod tests {
         stored = Value::seq(parts);
         assert_eq!(core::ptr::from_ref(&stored), address);
         let mut second = preflight_trace(&code.0.program, &machine);
-        assert!(second.stored_roots(&stored, &expected, &fresh()).is_err());
+        assert!(second
+            .retain_stored_roots(&stored, &expected, &fresh())
+            .is_err());
         assert!(second.stored_roots.is_empty());
         assert!(
             second
