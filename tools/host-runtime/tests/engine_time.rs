@@ -680,3 +680,60 @@ fn reset_preserves_supplier_state_and_custom_origin() {
         }
     }
 }
+
+#[test]
+fn wall_readings_are_independent_and_obey_their_own_precedence() {
+    for monotonic in [false, true] {
+        let mut context = context(TimeGroups {
+            monotonic,
+            wall: true,
+            timer: false,
+        });
+        let checked = context.prepare("time.wall_now () | { Ok t => time.unix_nanoseconds t, Err e => if e == time_types.Denied { -1 } else if e == time_types.Unavailable { -2 } else { -3 } }").unwrap();
+        for denied in [false, true] {
+            for unavailable in [false, true] {
+                for state in [
+                    "healthy",
+                    "rollback",
+                    "overflow",
+                    "provider",
+                    "retired",
+                    "unavailable",
+                ] {
+                    let mut host = host();
+                    match state {
+                        "rollback" => {
+                            host.advance_clock(135).unwrap();
+                            assert!(host.advance_clock(134).is_err());
+                        }
+                        "overflow" => {
+                            assert!(host.advance_clock(u64::MAX).is_err());
+                        }
+                        "provider" => {
+                            host.clock_provider_failed();
+                        }
+                        "retired" => host.retire_clock(),
+                        "unavailable" => host.set_clock_available(false),
+                        _ => {}
+                    }
+                    host.grant_time(TimeGroups {
+                        monotonic: true,
+                        wall: !denied,
+                        timer: false,
+                    });
+                    host.set_wall_available(!unavailable);
+                    let expected = if denied {
+                        -1
+                    } else if unavailable {
+                        -2
+                    } else {
+                        10_000_000_000
+                    };
+                    let (_, result) =
+                        context.execute(&mut host, &checked, None).unwrap();
+                    assert!(matches!(result, Progress::Done(Ok(Value::Int(n))) if n == expected), "{monotonic}/{denied}/{unavailable}/{state}");
+                }
+            }
+        }
+    }
+}

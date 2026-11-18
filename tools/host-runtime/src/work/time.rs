@@ -124,14 +124,13 @@ impl TimeReply {
         })))
     }
 }
-impl Running {
-    pub(super) fn route_time(host: &Host, call: &Call, op: TimeOp) -> Route {
-        let Some(schema) = &call.time_reply else {
-            return Route::Encoded(Err("InvalidTimeSchema".into()));
-        };
-        #[cfg(test)]
-        CALLS.with(|calls| calls.set(calls.get() + 1));
-        let state = &mut *host.state.borrow_mut();
+impl TimeReply {
+    fn reply(
+        &self,
+        call: &Call,
+        state: &mut super::State,
+        op: TimeOp,
+    ) -> Result<Value, String> {
         let clock = &mut state.clock;
         let outcome = match op {
             TimeOp::MonotonicNow => {
@@ -160,18 +159,29 @@ impl Running {
                     .map(|nanos| Value::integer(false, nanos.into())),
                 _ => Err(Failure::Fault),
             },
-            TimeOp::WallNow => clock
-                .liveness(state.time_grants.wall)
-                .and_then(|()| {
-                    if !state.wall_available {
-                        return Err(Error::Unavailable);
-                    }
-                    state.wall.sample()
-                })
-                .map(Value::Int)
-                .map_err(Failure::from),
+            TimeOp::WallNow => (|| {
+                if !state.time_grants.wall {
+                    return Err(Error::Denied);
+                }
+                if !state.wall_available {
+                    return Err(Error::Unavailable);
+                }
+                state.wall.sample()
+            })()
+            .map(Value::Int)
+            .map_err(Failure::from),
         };
-        Route::Encoded(schema.encode(outcome))
+        self.encode(outcome)
+    }
+}
+impl Running {
+    pub(super) fn route_time(host: &Host, call: &Call, op: TimeOp) -> Route {
+        let Some(schema) = &call.time_reply else {
+            return Route::Encoded(Err("InvalidTimeSchema".into()));
+        };
+        #[cfg(test)]
+        CALLS.with(|calls| calls.set(calls.get() + 1));
+        Route::Encoded(schema.reply(call, &mut host.state.borrow_mut(), op))
     }
 }
 
