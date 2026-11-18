@@ -1189,22 +1189,24 @@ mod tests {
 
     #[test]
     fn retained_entry_drivers_handle_immediate_failure() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("io", "pub type resource File").unwrap();
         let mut session = super::super::CheckedSession::new(
-            crate::decl::Declarations::new(),
+            declarations.clone(),
             crate::check::Options::default(),
             super::super::Limits::default(),
             super::super::ProducerLimits::default(),
         )
         .unwrap();
-        let crate::embed::Outcome::Done(Ok(report)) =
-            session.line("identity = n => n\nidentity")
+        let crate::embed::Outcome::Done(Ok(report)) = session
+            .line("use io\nkeep: io.File -> io.File = x => x\nshow<Integer>")
         else {
             panic!("checked callable")
         };
         let profile = Rc::new(
             Profile::<(), ()>::new(
                 super::super::Interface::check(
-                    &crate::decl::Declarations::new(),
+                    &declarations,
                     &[],
                     super::super::Limits::default(),
                 )
@@ -1213,6 +1215,11 @@ mod tests {
                 super::super::ProfileLimits::default(),
             )
             .unwrap(),
+        );
+        assert!(
+            report.diagnostics().is_empty(),
+            "{:?}",
+            report.diagnostics()
         );
         let mut machine = CheckedMachine::new(profile, None);
         let _ = machine
@@ -1225,8 +1232,8 @@ mod tests {
         let mut function = (**function).clone();
         function.filled.push(Value::Int(7));
         root.value = Value::Function(Rc::new(function));
-        // A genuine checked body with its final spot filled avoids the input
-        // validation's fuel payment, exposing a fault at retained entry itself.
+        // Resource-bearing tables charge runtime witness-copy fuel. Filling
+        // the last spot avoids input admission and faults at entry itself.
         machine.set_budget(Some(0));
         assert!(matches!(
             machine.run_root(&root, None, RunLimits::default()).unwrap(),
@@ -1235,7 +1242,7 @@ mod tests {
         machine.set_budget(None);
         assert!(matches!(
             machine.run_root(&root, None, RunLimits::default()).unwrap(),
-            crate::embed::Outcome::Done(Ok(Value::Int(7)))
+            crate::embed::Outcome::Done(Ok(Value::Text(_)))
         ));
         machine
             .begin_root(&root, None, RunLimits::default())
@@ -1249,7 +1256,7 @@ mod tests {
         ));
         assert!(matches!(
             machine.run_root(&root, None, RunLimits::default()).unwrap(),
-            crate::embed::Outcome::Done(Ok(Value::Int(7)))
+            crate::embed::Outcome::Done(Ok(Value::Text(_)))
         ));
     }
 
