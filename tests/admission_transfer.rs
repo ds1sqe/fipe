@@ -1491,3 +1491,73 @@ fn stored_alias_transfers_later_delivered_member_bodies() {
         assert_eq!(calls, [13]);
     }
 }
+
+#[test]
+fn retained_collection_walk_keeps_its_proof_after_transfer() {
+    let mut source = CheckedSession::new(
+        header(
+            "pub echo: Integer -> Integer\npub sentinel: Integer -> Integer",
+        ),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let mut machine = CheckedMachine::new(tracing_profile(), None);
+    let mut calls = Vec::new();
+    for entry in [
+        "use io", "type P: Show { n: Integer }",
+        "g: Integer -> String = n => (P n).show", "fs = [g, g]",
+        "impl P: Show { show = self => show (if False { io.sentinel 0 } else { io.echo self.n }) }",
+        "fold: Integer -> String = n => fs.fold \"\" (s f => f n)\nfold",
+    ] {
+        let executable = code(&mut source, entry);
+        let outcome = machine.run(&executable, RunLimits::default()).unwrap();
+        let _ = finish_trace(&mut machine, &mut calls, outcome);
+    }
+    assert!(calls.is_empty());
+    let root = machine.retain_result().unwrap();
+    let outcome = machine
+        .run_root(&root, Some(Value::Int(13)), RunLimits::default())
+        .unwrap();
+    assert_eq!(
+        finish_trace(&mut machine, &mut calls, outcome),
+        Value::text("13")
+    );
+    assert_eq!(calls, [13, 13]);
+    let packet = machine.export(&root, TransferLimits::default()).unwrap();
+    let destination_calls = Rc::new(Cell::new(0));
+    let Err(failure) = CheckedMachine::import(
+        packet,
+        counting_profile(
+            "pub echo: Integer -> Integer",
+            false,
+            Rc::clone(&destination_calls),
+        ),
+        None,
+        TransferLimits::default(),
+    ) else {
+        panic!("unbound written body")
+    };
+    let (packet, error) = failure.into_parts();
+    assert!(
+        matches!(error, TransferError::Run(RunError::MissingMember { .. })),
+        "{error:?}"
+    );
+    assert_eq!(destination_calls.get(), 0);
+    let (mut destination, imported) = unwrap_import(CheckedMachine::import(
+        packet,
+        tracing_profile(),
+        None,
+        TransferLimits::default(),
+    ));
+    let outcome = destination
+        .run_root(&imported, Some(Value::Int(13)), RunLimits::default())
+        .unwrap();
+    let mut calls = Vec::new();
+    assert_eq!(
+        finish_trace(&mut destination, &mut calls, outcome),
+        Value::text("13")
+    );
+    assert_eq!(calls, [13, 13]);
+}

@@ -2753,13 +2753,7 @@ fn written_member_routes(
                 assert_eq!(end, &expected, "{claim} route {route}");
             }
         }
-        if route == 3 {
-            // Retained collection roots do not enter derived written rows yet.
-            assert!(
-                matches!(&checked_session, End::Refused(text) if text.starts_with("Incomplete")),
-                "{claim} collection root limitation: {checked_session:?}"
-            );
-        } else if ty == "String" {
+        if ty == "String" {
             assert_eq!(checked_session, expected, "{claim} route {route}");
         } else {
             assert!(
@@ -2967,6 +2961,95 @@ fn stored_len_receives_body_with_checked_walk_refusal() {
         assert!(
             matches!(&end, End::Refused(text) if text.starts_with("Incomplete")),
             "{end:?}"
+        );
+    }
+}
+
+#[test]
+fn repeated_stored_claim_calls_keep_the_global_preservation_refusal() {
+    for (tail, expected) in [
+        ("(hs (), hs ())", "ss"),
+        ("(hs (), he ())", "se"),
+        ("(hs (), hc ())", "sc"),
+        ("(he (), hc ())", "ec"),
+        ("(hs (), he (), hc ())", "sec"),
+        ("(gs (), hs ())", "ss"),
+    ] {
+        for impl_first in [false, true] {
+            let declaration = "type P: Show & Ord { n: Integer }";
+            let implementation = "impl P: Show { show = self => \"written\" }\nimpl P: Eq { eq = other self => True }\nimpl P: Ord { cmp = other self => Equal }";
+            let mut entries = vec![declaration];
+            if impl_first {
+                entries.push(implementation);
+            }
+            entries.extend([
+                "gs: () -> String = u => (P 1).show",
+                "ge: () -> Bool = u => (P 1) == (P 2)",
+                "gc: () -> Ordering = u => (P 1).cmp (P 2)",
+                "hs = gs",
+                "he = ge",
+                "hc = gc",
+            ]);
+            if !impl_first {
+                entries.push(implementation);
+            }
+            entries.push(tail);
+            for (path, (end, calls)) in
+                ends_counted(&entries, None).into_iter().enumerate()
+            {
+                assert_eq!(calls, 0);
+                if path == 3 && !impl_first {
+                    // A completed derived walk still cannot preserve the alias
+                    // global through the preceding call on this ordinary run.
+                    assert!(
+                        matches!(&end, End::Refused(text) if text.starts_with("Incomplete")),
+                        "{tail}: {end:?}"
+                    );
+                    continue;
+                }
+                let End::Value(Value::Tuple(fields)) = end else {
+                    panic!("{tail}: {end:?}")
+                };
+                assert_eq!(fields.len(), expected.len());
+                for (field, kind) in fields.iter().zip(expected.chars()) {
+                    if kind == 's' {
+                        assert_eq!(field, &Value::text("written"));
+                    } else {
+                        assert!(
+                            matches!(field, Value::Record(record) if record.constructor == usize::from(kind == 'c') && record.fields.is_empty()),
+                            "{field:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn generic_written_show_keeps_the_walk_instance_refusal() {
+    for tail in ["g1 ()", "h1 ()", "(h1 (), h2 ())"] {
+        let [script, checked_script, session, checked_session] = ends(&[
+            "type B<T>: Show { v: T }",
+            "g1: () -> String = u => (B 1).show",
+            "g2: () -> String = u => (B \"s\").show",
+            "h1 = g1",
+            "h2 = g2",
+            "impl B<a>: Show { show = self => \"b\" }",
+            tail,
+        ]);
+        let expected = if tail.starts_with('(') {
+            End::Value(Value::Tuple(Rc::new(vec![Value::text("b"); 2])))
+        } else {
+            End::Value(Value::text("b"))
+        };
+        for end in [script, checked_script, session] {
+            assert_eq!(end, expected, "{tail}");
+        }
+        // Structural written walks do not select rows at generic instances.
+        assert!(
+            matches!(&checked_session, End::Refused(text) if text.starts_with("Incomplete")),
+            "{tail}: {checked_session:?}"
         );
     }
 }

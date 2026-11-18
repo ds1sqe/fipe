@@ -2245,10 +2245,11 @@ struct StoredRoots<'a> {
 /// statement, stored value) each.
 type MainStores = (usize, Vec<(usize, usize, crate::mir::Operand)>);
 
-/// A witness of possible entry in this run. Retaining code creates no witness.
+/// A witness of possible entry in this proof. Staging code creates no witness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EnteredBy {
     Run,
+    Root,
     Global(usize),
     Call(usize),
     Predicate(usize),
@@ -4354,6 +4355,10 @@ impl<'a> Trace<'a> {
                 self.enter(context, EnteredBy::Run, meter)?;
                 meter.edges(1)?;
                 self.applied.push(context);
+            } else if self.prepared.is_some_and(|prepared| !prepared.retained())
+            {
+                // Ordinary proofs require retained roots to be complete too.
+                self.enter(context, EnteredBy::Root, meter)?;
             }
         }
         Ok(())
@@ -12340,6 +12345,281 @@ mod tests {
         );
         assert!(second.preflight_values.is_empty());
         assert_eq!(machine.charged(), 0);
+    }
+
+    #[test]
+    fn entered_root_written_rows_keep_the_input_contract_exclusion() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations.module("host", "pub type Positive: Integer where self > 0\npub type M { pub n: Integer }\nimpl M { op: ((Positive -> Integer) -> Integer) -> (self: Self) -> Integer }").unwrap();
+        let (machine, values, _) = stored_callback_fixture(
+            "use host\nget_op = m => m.op\nguarded = get_op (host.M 7)\n(guarded, 7, \"s\")",
+            &declarations,
+        );
+        let program = machine.program().unwrap();
+        let Value::Function(guarded) = &values[0] else {
+            panic!("guarded callable")
+        };
+        assert!(program.receiver_contexts[guarded.body]
+            .as_ref()
+            .is_some_and(|context| context.input_contract.is_some()));
+        assert!(!guarded.guards.is_empty());
+        let mut trace = preflight_trace(program, &machine);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let context = trace
+            .insert(
+                guarded.body,
+                Rc::new(Forest::default()),
+                None,
+                Vec::new(),
+                &meter,
+            )
+            .unwrap();
+        trace.enter(context, EnteredBy::Root, &meter).unwrap();
+        assert!(trace.enter_row(program, trace.contexts[context].entered_by.is_some(), guarded.body, Forest::default(), &meter).unwrap().is_none(),
+            "Root entry cannot manufacture the input-contract guards a written walk does not attach");
+    }
+
+    #[test]
+    fn root_entry_does_not_grant_main_store_or_input_privileges() {
+        let mut source = crate::admission::CheckedSession::new(
+            crate::decl::Declarations::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(Ok(report)) =
+            source.line("saved = 7\nf: () -> () = u => u\nf")
+        else {
+            panic!("entry")
+        };
+        let code = report.executable().unwrap();
+        let machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let prepared = crate::vm::admission::prepare_program(
+            &machine,
+            code,
+            &[],
+            None,
+            true,
+            &meter,
+        )
+        .unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog,
+            &meter,
+        )
+        .unwrap();
+        let mut trace = InputRoots {
+            callables: Vec::new(),
+        }
+        .calls_prepared(&prepared, &references, &machine, &meter)
+        .unwrap();
+        let main = trace
+            .contexts
+            .iter()
+            .position(|context| {
+                context.body == program.main
+                    && context.entered_by == Some(EnteredBy::Run)
+            })
+            .unwrap();
+        let saved = program
+            .tables
+            .borrow()
+            .definitions
+            .iter()
+            .position(|definition| definition.label == "saved")
+            .unwrap();
+        assert!(trace
+            .stored_by_main(program, saved, &meter)
+            .unwrap()
+            .is_some());
+        // Even at main's body, Root proves code without promising main ran.
+        trace.contexts[main].entered_by = Some(EnteredBy::Root);
+        assert!(trace
+            .stored_by_main(program, saved, &meter)
+            .unwrap()
+            .is_none());
+        let input = Value::Unit;
+        trace.input = Some(&input);
+        trace.input_complete = false;
+        assert!(!trace
+            .apply_input(program, &references, main, &meter)
+            .unwrap());
+        assert!(trace.applied.is_empty());
+    }
+
+    #[test]
+    fn ordinary_retained_root_enters_and_proves_its_written_walk() {
+        use crate::vm::admission::{
+            prepare_program, run_installed, ReferenceOrigins,
+        };
+        let mut source = crate::admission::CheckedSession::new(
+            crate::decl::Declarations::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut machine = Machine::new(None);
+        let meter = Rc::new(RunMeter::new(RunLimits::default()));
+        let mut owners = Vec::new();
+        let mut catalog = None;
+        for text in [
+            "type P: Show { n: Integer }",
+            "g: () -> String = u => (P 1).show",
+            "fs = [g, g]",
+            "impl P: Show { show = self => \"written\" }",
+        ] {
+            let Outcome::Done(Ok(report)) = source.line(text) else {
+                panic!("prefix")
+            };
+            let code = report.executable().unwrap();
+            let prepared = prepare_program(
+                &machine,
+                code,
+                &owners,
+                catalog.as_ref(),
+                catalog.is_none(),
+                &meter,
+            )
+            .unwrap();
+            let (_, next_owners, _lease) =
+                prepared.finish(&[], &meter).unwrap().install(&mut machine);
+            assert!(matches!(
+                run_installed(&mut machine),
+                Outcome::Done(Ok(_))
+            ));
+            owners = next_owners;
+            catalog = Some(Rc::clone(&code.0.catalog));
+        }
+        let Outcome::Done(Ok(report)) =
+            source.line("fs.fold \"\" (n f => f ())")
+        else {
+            panic!("fold")
+        };
+        let code = report.executable().unwrap();
+        let prepared = prepare_program(
+            &machine,
+            code,
+            &owners,
+            catalog.as_ref(),
+            false,
+            &meter,
+        )
+        .unwrap();
+        let program = prepared.program();
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &[program.main],
+            ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog,
+            &meter,
+        )
+        .unwrap();
+        let roots = InputRoots {
+            callables: Vec::new(),
+        };
+        let trace = roots
+            .calls_prepared(&prepared, &references, &machine, &meter)
+            .unwrap();
+        let root = *trace
+            .roots
+            .iter()
+            .find(|&&root| {
+                trace.contexts[root].entered_by == Some(EnteredBy::Root)
+            })
+            .expect("retained collection root has proof entry");
+        let walk = trace
+            .calls
+            .iter()
+            .find(|call| {
+                call.context == root
+                    && matches!(
+                        program.bodies[call.site.0].blocks[call.site.1]
+                            .terminator,
+                        crate::mir::Terminator::Call {
+                            callee: crate::mir::Callee::Derived {
+                                kind: ir::Derived::Show,
+                                ..
+                            },
+                            ..
+                        }
+                    )
+            })
+            .unwrap();
+        assert!(walk.complete && !walk.targets.is_empty());
+        for &target in &walk.targets {
+            assert!(matches!(
+                trace.contexts[target].entered_by,
+                Some(EnteredBy::Call(_))
+            ));
+            assert!(trace.contexts[target].returned_complete);
+        }
+        assert!(trace.first_incomplete(program, &meter).unwrap().is_none());
+    }
+
+    #[test]
+    fn ordinary_retained_root_cannot_hide_an_unbound_written_body() {
+        let mut declarations = crate::decl::Declarations::new();
+        declarations
+            .module("host", "pub sentinel: Integer -> Integer")
+            .unwrap();
+        let interface = crate::admission::Interface::check(
+            &declarations,
+            &[],
+            Limits::default(),
+        )
+        .unwrap();
+        let profile = Rc::new(
+            crate::admission::Profile::<(), crate::embed::Reply>::new(
+                interface,
+                Vec::new(),
+                crate::admission::ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut source = crate::admission::CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut machine = crate::admission::CheckedMachine::new(profile, None);
+        for text in [
+            "use host",
+            "type P: Show { n: Integer }",
+            "g: () -> String = u => (P 1).show",
+            "fs = [g, g]",
+            "impl P: Show { show = self => show (host.sentinel self.n) }",
+        ] {
+            let Outcome::Done(Ok(report)) = source.line(text) else {
+                panic!("prefix")
+            };
+            assert!(matches!(
+                machine.run(report.executable().unwrap(), RunLimits::default()),
+                Ok(Outcome::Done(Ok(_)))
+            ));
+        }
+        let Outcome::Done(Ok(report)) =
+            source.line("fs.fold \"\" (n f => f ())")
+        else {
+            panic!("fold")
+        };
+        let fuel = machine.charged();
+        assert!(matches!(
+            machine.run(report.executable().unwrap(), RunLimits::default()),
+            Err(RunError::MissingMember { .. })
+        ));
+        assert_eq!(machine.charged(), fuel);
+        assert!(machine.dispatch(&mut (), RunLimits::default()).is_err());
     }
 
     #[test]

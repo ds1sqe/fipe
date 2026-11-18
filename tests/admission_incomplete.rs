@@ -940,7 +940,7 @@ fn sum_over_a_host_declared_add_row_is_refused_before_any_effect() {
 }
 
 #[test]
-fn ordinary_unentered_input_walk_stays_incomplete() {
+fn ordinary_retained_input_walk_proves_its_written_row() {
     let mut session = session();
     let first = line(&mut session, "use methods\ntype P: Show { x: Integer }\nimpl P: Show { show = self => show (methods.good self.x) }\nf: Integer -> String = n => show (P n)\nf");
     let second = line(
@@ -953,9 +953,11 @@ fn ordinary_unentered_input_walk_stays_incomplete() {
     else {
         panic!("genuine callback")
     };
+    // Even an unused input root is required complete by an ordinary proof.
+    // Its written row is proved; main itself ignores the callable.
     assert!(matches!(
-        machine.begin_with_input(&second, callback, RunLimits::default()),
-        Err(RunError::Incomplete { .. })
+        machine.run_with_input(&second, callback, RunLimits::default()),
+        Ok(Outcome::Done(Ok(Value::Int(0))))
     ));
     let mut host = Host::default();
     assert!(machine.dispatch(&mut host, RunLimits::default()).is_err());
