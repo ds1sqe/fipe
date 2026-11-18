@@ -17,9 +17,9 @@ use fipe::{
         CheckedMachine, CheckedSession, Executable, Limits as InterfaceLimits,
         ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
     },
-    ast::{Entry, ExprKind},
+    ast::{Entry, ExprKind, ItemKind},
     check,
-    embed::{Outcome, Reply},
+    embed::{Outcome, Reply, Request},
     token::Span,
     value::{resource::ResourceDomain, Value},
     vm::Fault,
@@ -35,6 +35,8 @@ use std::{
 pub enum Refusal {
     Source,
     Profile,
+    /// A requested facet or member group has no compiled implementation.
+    Selection(&'static str),
     Context,
     Busy,
     Exhausted,
@@ -349,6 +351,7 @@ use self::interface::Call;
 #[cfg(any(feature = "native-io", feature = "data"))]
 use self::routing::Pending;
 use interface::{declarations, profile, Machine, WorkProfile};
+pub use interface::{Selection, TimeGroups, Withheld};
 const fn refusal(error: &RunError) -> Refusal {
     match error {
         RunError::InputArity { .. }
@@ -362,10 +365,15 @@ const fn refusal(error: &RunError) -> Refusal {
     }
 }
 
-/// One original checked session; source is a single closed expression, with
-/// local block bindings allowed. Every execution's handler table is `profile`.
+/// One original checked session over selected canonical facets and sources.
+///
+/// Prepared programs may import supplied sources and contain one closed
+/// expression, with local block bindings. Every execution uses one profile.
 pub struct Context {
     session: CheckedSession,
+    declarations: fipe::decl::Declarations,
+    sources: &'static [fipe::library::Source<'static>],
+    imports: String,
     profile: Rc<WorkProfile>,
     source: Rc<str>,
     shared: Rc<RefCell<ContextState>>,
@@ -385,42 +393,111 @@ pub struct Checked {
 }
 pub struct Execution(Rc<RefCell<Running>>);
 impl Context {
-    /// A context whose handler table lacks the members named in `withheld`.
-    /// A run that can reach one of them is refused before any effect.
+    /// Install selected canonical declarations and run `imports` in one session.
     ///
-    /// # Panics
-    /// If the fixture's own declarations do not check.
-    #[must_use]
-    pub fn withholding(withheld: &[&str]) -> Self {
+    /// Registration order is `time_types`, `time_effects`, `app.work`,
+    /// `app.data`, skipping unselected facets. Source requests are answered
+    /// only from `sources`, and Core caches each loaded source in the session.
+    /// No declaration text or host handler comes from the consumer.
+    /// Unselected facets are absent; installed members without entries are
+    /// refused at execution admission before any host call. Unsupported facets
+    /// or time groups return [`Refusal::Selection`]; bad or unknown sources
+    /// return [`Refusal::Source`].
+    pub fn new(
+        selection: &Selection<'_>,
+        sources: &'static [fipe::library::Source<'static>],
+        imports: &str,
+    ) -> Result<Self, Refusal> {
+        selection.validate()?;
+        if sources.iter().enumerate().any(|(index, source)| {
+            sources[..index]
+                .iter()
+                .any(|prior| prior.name == source.name)
+        }) {
+            return Err(Refusal::Source);
+        }
+        let declarations = declarations(selection);
+        let profile = profile(&declarations, selection);
+        Self::with_profile(declarations, sources, imports, profile)
+    }
+    fn with_profile(
+        declarations: fipe::decl::Declarations,
+        sources: &'static [fipe::library::Source<'static>],
+        imports: &str,
+        profile: Rc<WorkProfile>,
+    ) -> Result<Self, Refusal> {
         let mut session = CheckedSession::new(
-            declarations(),
+            declarations.clone(),
             check::Options::default(),
             InterfaceLimits::default(),
             ProducerLimits::default(),
         )
-        .unwrap();
-        let mut imports = String::new();
-        if cfg!(feature = "native-io") {
-            imports.push_str("use app.work\n");
-        }
-        if cfg!(feature = "data") {
-            imports.push_str("use app.data\n");
-        }
-        let Outcome::Done(report) = session.line(imports.trim_end()) else {
-            unreachable!()
-        };
-        let report = report.unwrap();
-        assert!(report.diagnostics().is_empty());
-        Self {
+        .map_err(|_| Refusal::Profile)?;
+        let report = Self::line(&mut session, sources, imports)?;
+        Ok(Self {
             source: report.source().into(),
             session,
-            profile: profile(withheld),
+            declarations,
+            sources,
+            imports: imports.into(),
+            profile,
             shared: Rc::new(RefCell::new(ContextState {
                 identity: ResourceDomain::new(),
                 executions: vec![],
             })),
             serial: 0,
+        })
+    }
+    fn line(
+        session: &mut CheckedSession,
+        sources: &[fipe::library::Source<'_>],
+        source: &str,
+    ) -> Result<fipe::admission::CheckedReport, Refusal> {
+        let mut outcome = session.line(source);
+        loop {
+            match outcome {
+                Outcome::Done(report) => {
+                    let report = report.map_err(|_| Refusal::Source)?;
+                    if !report.diagnostics().is_empty() {
+                        return Err(Refusal::Source);
+                    }
+                    return Ok(report);
+                }
+                Outcome::Request(Request::File { stem }) => {
+                    let text = sources
+                        .iter()
+                        .find(|source| source.name == stem)
+                        .map(|source| source.text.to_owned());
+                    outcome = session
+                        .reply(Reply::File(text))
+                        .map_err(|_| Refusal::Source)?;
+                }
+                Outcome::Request(Request::Call { .. }) => {
+                    return Err(Refusal::Source)
+                }
+            }
         }
+    }
+    /// Select all compiled legacy facets, omitting the named work/data labels.
+    /// A run reaching an omitted member refuses before any host call.
+    ///
+    /// # Panics
+    /// If the engine's canonical declarations or legacy imports do not check.
+    #[must_use]
+    pub fn withholding(withheld: &[&str]) -> Self {
+        let selection = Selection {
+            time: None,
+            work: cfg!(feature = "native-io").then_some(Withheld(withheld)),
+            data: cfg!(feature = "data").then_some(Withheld(withheld)),
+        };
+        let mut imports = String::new();
+        if selection.work.is_some() {
+            imports.push_str("use app.work\n");
+        }
+        if selection.data.is_some() {
+            imports.push_str("use app.data\n");
+        }
+        Self::new(&selection, &[], imports.trim_end()).unwrap()
     }
     pub fn source(&self) -> &str {
         &self.source
@@ -429,20 +506,26 @@ impl Context {
         let serial = self.serial.checked_add(1).ok_or(Refusal::Exhausted)?;
         let module = fipe::parse::parse_line(fipe::lex::lex(source))
             .map_err(|_| Refusal::Source)?;
-        let [Entry::Line(id)] = module.entries.as_slice() else {
-            return Err(Refusal::Profile);
-        };
-        if matches!(module.expr(*id).unwrap().kind, ExprKind::Bind { .. }) {
+        let mut expressions = 0;
+        for entry in &module.entries {
+            match entry {
+                Entry::Item(item)
+                    if matches!(item.kind, ItemKind::Use { .. }) => {}
+                Entry::Line(id)
+                    if !matches!(
+                        module.expr(*id).unwrap().kind,
+                        ExprKind::Bind { .. }
+                    ) =>
+                {
+                    expressions += 1;
+                }
+                _ => return Err(Refusal::Profile),
+            }
+        }
+        if expressions != 1 {
             return Err(Refusal::Profile);
         }
-        let report = match self.session.line(source) {
-            Outcome::Done(report) => report.map_err(|_| Refusal::Source)?,
-            Outcome::Request(_) => {
-                // No source modules: settle the request; the line is refused.
-                let _ = self.session.reply(Reply::File(None));
-                return Err(Refusal::Profile);
-            }
-        };
+        let report = Self::line(&mut self.session, self.sources, source)?;
         let code = report.into_executable().ok_or(Refusal::Source)?;
         self.serial = serial;
         self.source = code.source().into();
@@ -520,7 +603,12 @@ impl Context {
             .borrow()
             .preflight_reset()
             .map_err(|_| Refusal::Exhausted)?;
-        let fresh = Self::default();
+        let fresh = Self::with_profile(
+            self.declarations.clone(),
+            self.sources,
+            &self.imports,
+            Rc::clone(&self.profile),
+        )?;
         for execution in &self.shared.borrow().executions {
             if let Some(execution) = execution.upgrade() {
                 let mut e = execution.borrow_mut();

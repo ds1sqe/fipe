@@ -1,0 +1,251 @@
+#![cfg(unix)]
+use fipe::{library::time::SOURCES, value::Value};
+use fipe_host_runtime::{
+    time::ClockSource,
+    work::{
+        Context, Dimension, Host, Limits, OperationOptions, Progress, Refusal,
+        ScopedProgress, Selection, TaskEnd, TimeGroups, Withheld,
+    },
+};
+
+fn selection() -> Selection<'static> {
+    Selection {
+        time: Some(TimeGroups::default()),
+        ..Selection::default()
+    }
+}
+fn context(imports: &str) -> Context {
+    Context::new(&selection(), SOURCES, imports).unwrap()
+}
+fn host() -> Host {
+    Host::with_clock_source(
+        Limits::default(),
+        ClockSource::custom(100, 1_000_000_000).unwrap(),
+    )
+    .unwrap()
+}
+fn value(progress: Progress) -> Value {
+    let Progress::Done(Ok(value)) = progress else {
+        panic!("expected a completed pure expression");
+    };
+    value
+}
+const PURE: &str = "time.add (time.Duration 19) (time.Duration 23) | { Ok d => time.nanoseconds d, Err _ => 0 }";
+
+#[test]
+fn time_types_and_arithmetic_run_without_host_calls() {
+    let mut context = context("use std.time");
+    let mut host = host();
+    let before = host.accounting().unwrap();
+    let checked = context.prepare(PURE).unwrap();
+    let (_, progress) = context.execute(&mut host, &checked, None).unwrap();
+    assert_eq!(value(progress), Value::Int(42));
+    assert_eq!(host.accounting().unwrap(), before);
+    assert_eq!(host.physical(), 0);
+    assert!(context.prepare("time.duration 1").is_ok());
+}
+
+#[test]
+fn time_types_and_arithmetic_run_in_scope_and_release_tasks() {
+    let mut context = context("");
+    let checked = context.prepare(&format!("use std.time\n{PURE}")).unwrap();
+    let mut host = host();
+    let before = host.accounting().unwrap();
+    let mut scope = host.scope(Limits::default()).unwrap();
+    let (task, mut progress) = scope
+        .execute(
+            &mut context,
+            &mut host,
+            &checked,
+            None,
+            OperationOptions::None,
+        )
+        .unwrap();
+    for _ in 0..1000 {
+        if matches!(progress, ScopedProgress::Done(_)) {
+            break;
+        }
+        progress = scope.observe(&mut host, &task).unwrap();
+    }
+    let ScopedProgress::Done(report) = progress else {
+        panic!("pure task did not finish");
+    };
+    assert!(matches!(
+        report.end,
+        TaskEnd::Computed {
+            value: Value::Int(42),
+            ..
+        }
+    ));
+    assert_eq!(report.publications, 1);
+    assert_eq!(scope.accounting().live(Dimension::Tasks), 1);
+    drop(scope);
+    assert_eq!(host.accounting().unwrap(), before);
+}
+
+#[test]
+fn every_time_effect_refuses_before_calls_or_accounting() {
+    let mut context = context("use std.time");
+    let mut host = host();
+    let mut scope = host.scope(Limits::default()).unwrap();
+    for source in [
+        "time.monotonic_now ()",
+        "time.now ()",
+        "time.wall_now ()",
+        "time.sleep (time.Duration 0)",
+        "time.sleep (time.Duration 10)",
+        "a => time.elapsed a a",
+    ] {
+        let checked = context.prepare(source).unwrap();
+        let global = host.accounting().unwrap();
+        let local = scope.accounting();
+        assert_eq!(
+            context.execute(&mut host, &checked, None).err(),
+            Some(Refusal::Member),
+            "{source}"
+        );
+        assert_eq!(
+            scope
+                .execute(
+                    &mut context,
+                    &mut host,
+                    &checked,
+                    None,
+                    OperationOptions::None
+                )
+                .err(),
+            Some(Refusal::Member),
+            "{source}"
+        );
+        assert_eq!(host.accounting().unwrap(), global, "{source}");
+        assert_eq!(scope.accounting(), local, "{source}");
+        assert_eq!(scope.accounting().live(Dimension::Tasks), 0);
+        assert_eq!(host.physical(), 0);
+    }
+}
+
+#[test]
+fn unknown_sources_refuse_at_construction_and_preparation() {
+    assert_eq!(
+        Context::new(&selection(), SOURCES, "use missing").err(),
+        Some(Refusal::Source)
+    );
+    let mut context = context("");
+    assert_eq!(
+        context.prepare("use missing\n42").err(),
+        Some(Refusal::Source)
+    );
+    let checked = context.prepare(&format!("use std.time\n{PURE}")).unwrap();
+    let (_, progress) = context.execute(&mut host(), &checked, None).unwrap();
+    assert_eq!(value(progress), Value::Int(42));
+}
+
+#[test]
+fn known_sources_are_reused_and_duplicate_names_refuse() {
+    const DUPLICATES: &[fipe::library::Source<'static>] =
+        &[SOURCES[0], SOURCES[0]];
+    let mut context = context("use std.time");
+    let mut host = host();
+    for _ in 0..2 {
+        let checked = context
+            .prepare("use std.time\ntime.nanoseconds (time.Duration 42)")
+            .unwrap();
+        assert_eq!(
+            value(context.execute(&mut host, &checked, None).unwrap().1),
+            Value::Int(42)
+        );
+    }
+    assert_eq!(
+        Context::new(&selection(), DUPLICATES, "").err(),
+        Some(Refusal::Source)
+    );
+}
+
+#[test]
+fn every_time_group_refuses_until_its_handlers_exist() {
+    for groups in [
+        TimeGroups {
+            monotonic: true,
+            ..TimeGroups::default()
+        },
+        TimeGroups {
+            wall: true,
+            ..TimeGroups::default()
+        },
+        TimeGroups {
+            timer: true,
+            ..TimeGroups::default()
+        },
+    ] {
+        assert!(matches!(
+            Context::new(
+                &Selection {
+                    time: Some(groups),
+                    ..Selection::default()
+                },
+                SOURCES,
+                ""
+            ),
+            Err(Refusal::Selection(_))
+        ));
+    }
+}
+
+#[test]
+fn compiled_facets_can_be_selected_and_uncompiled_facets_refuse() {
+    for (selection, compiled, reason) in [
+        (
+            Selection {
+                work: Some(Withheld(&[])),
+                ..Selection::default()
+            },
+            cfg!(feature = "native-io"),
+            "app.work requires native-io",
+        ),
+        (
+            Selection {
+                data: Some(Withheld(&[])),
+                ..Selection::default()
+            },
+            cfg!(feature = "data"),
+            "app.data requires data",
+        ),
+    ] {
+        let result = Context::new(&selection, &[], "");
+        if compiled {
+            assert!(result.is_ok());
+        } else {
+            assert_eq!(result.err(), Some(Refusal::Selection(reason)));
+        }
+    }
+}
+
+#[test]
+fn reset_retains_selected_facets_sources_and_imports() {
+    let mut context = context("use std.time");
+    let mut host = host();
+    let old = context.prepare(PURE).unwrap();
+    context.reset(&mut host).unwrap();
+    assert_eq!(
+        context.execute(&mut host, &old, None).err(),
+        Some(Refusal::Context)
+    );
+    let new = context.prepare(PURE).unwrap();
+    assert_eq!(
+        value(context.execute(&mut host, &new, None).unwrap().1),
+        Value::Int(42)
+    );
+    let effect = context.prepare("time.now ()").unwrap();
+    assert_eq!(
+        context.execute(&mut host, &effect, None).err(),
+        Some(Refusal::Member)
+    );
+}
+
+#[test]
+fn unselected_time_declarations_are_absent() {
+    assert_eq!(
+        Context::new(&Selection::default(), SOURCES, "use std.time").err(),
+        Some(Refusal::Source)
+    );
+}
