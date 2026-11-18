@@ -975,7 +975,7 @@ impl Registry {
             Ok(self.key(&subject.witness, subject.id, 2))
         }
     }
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-io"))]
     pub(crate) const fn exhaust_generation_for_test(&mut self) {
         self.generation = u64::MAX;
     }
@@ -2011,6 +2011,7 @@ mod tests {
                 &c.source()[f.span.start..f.span.end]
             )),
             Progress::Metadata(_) => panic!("unexpected metadata request"),
+            #[cfg(feature = "native-io")]
             Progress::Pending(_) => Err("unexpected asynchronous data".into()),
         }
     }

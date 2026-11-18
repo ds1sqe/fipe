@@ -627,4 +627,3 @@ mod tests {
         assert!(owner.status().events.is_empty());
     }
 }
-

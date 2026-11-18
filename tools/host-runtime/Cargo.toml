@@ -8,7 +8,9 @@ repository.workspace = true
 description = "Native lifecycle ownership, scoped work and physical debt"
 
 [features]
-default = []
+default = ["native-io", "data"]
+native-io = []
+data = []
 test-support = []
 
 [dependencies]

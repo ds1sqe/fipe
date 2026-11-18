@@ -1,7 +1,10 @@
 //! Native lifecycle ownership, scoped work and physical debt retirement.
-//! This optional std runtime retains accepted native storage until physical
-//! return and provides the existing checked Work, Scope and metadata engines;
-//! application scenarios and the fixed single-read Driver live in the fixture.
+//! With no default features, this std runtime provides the checked Scope,
+//! control, accounting and clock engines. `native-io` adds File/Stream reads,
+//! retained native storage and byte views; `data` independently adds the data
+//! registry and metadata requests. Both facets are enabled by default for
+//! existing consumers. Application scenarios and the single-read Driver live
+//! in the fixture.
 //! The off-by-default `test-support` feature exposes fixture fault/probe controls.
 #![cfg_attr(
     not(feature = "test-support"),
@@ -49,7 +52,9 @@ let _ = fipe_host_runtime::Retirement::drain_failed;
 #![allow(clippy::significant_drop_tightening)]
 pub mod time;
 
+#[cfg(feature = "native-io")]
 mod native_io;
+#[cfg(feature = "native-io")]
 pub use native_io::*;
 
 /// Bounded, application-owned completion example.
@@ -59,5 +64,5 @@ pub mod work;
 pub mod buffer;
 
 /// Fixed typed record and revision-bound views.
-#[cfg(unix)]
+#[cfg(all(unix, feature = "data"))]
 pub mod data;

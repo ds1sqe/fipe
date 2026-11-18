@@ -1,12 +1,19 @@
 //! One flat application scope over the checked Machine and Work routing.
 use super::{
-    reached, refusal, Accounting, Book, Buffer, Cause, Charge, Checked,
-    Context, Dimension, Fault, Host, Instant, Ledger, Limits, Machine,
-    MetadataError, MetadataPublishError, MetadataReply, MetadataTicket,
-    Observer, OperationOptions, Pending, Rc, RefCell, Refusal, ResourceDomain,
-    Route, RunLimits, Running, Site, State, Timing, Value, LIMIT,
+    reached, refusal, Accounting, Book, Cause, Charge, Checked, Context,
+    Dimension, Fault, Host, Instant, Ledger, Limits, Machine, OperationOptions,
+    Rc, RefCell, Refusal, ResourceDomain, Route, RunLimits, Running, Site,
+    State, Timing, Value,
 };
 use fipe::{embed::Request, ir::Type, vm::Stop};
+#[cfg(feature = "native-io")]
+mod native_io;
+#[cfg(feature = "native-io")]
+use super::{native_io::LIMIT, Observer};
+#[cfg(feature = "data")]
+mod data;
+#[cfg(any(feature = "native-io", feature = "data"))]
+use super::Pending;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TaskEnd {
@@ -131,31 +138,8 @@ impl Scope {
     pub fn accounting(&self) -> Accounting {
         Ledger::accounting(&self.local)
     }
-    pub fn buffer(&self, host: &Host, bytes: &[u8]) -> Result<Buffer, Refusal> {
-        self.host(host)?;
-        if self.closed {
-            return Err(Refusal::Closed);
-        }
-        Buffer::new(
-            self.state.borrow().budget.as_ref().unwrap(),
-            Some(&self.local),
-            bytes,
-        )
-    }
-    pub fn register_view(
-        &self,
-        host: &mut Host,
-        name: &str,
-        buffer: &Buffer,
-        offset: usize,
-        len: usize,
-    ) -> Result<(), Refusal> {
-        self.host(host)?;
-        if self.closed {
-            return Err(Refusal::Closed);
-        }
-        host.register_local_view(name, buffer, offset, len, Some(&self.local))
-    }
+    // Keep the admission order together across the optional operation facets.
+    #[allow(clippy::too_many_lines)]
     pub fn execute(
         &mut self,
         context: &mut Context,
@@ -175,6 +159,7 @@ impl Scope {
         {
             return Err(Refusal::Context);
         }
+        #[cfg(feature = "native-io")]
         if let Some(input) = &input {
             state.scoped_input(input)?;
         }
@@ -233,6 +218,7 @@ impl Scope {
             machine,
             source: checked.source.clone(),
             context: identity.clone(),
+            #[cfg(any(feature = "native-io", feature = "data"))]
             execution: ResourceDomain::new(),
             call: None,
             pending: None,
@@ -264,75 +250,6 @@ impl Scope {
         };
         self.checkpoint(self.entries.len() - 1);
         Ok((task.clone(), self.progress(self.index(&task)?)))
-    }
-    pub fn metadata_ticket(
-        &self,
-        host: &Host,
-        task: &Task,
-    ) -> Result<MetadataTicket, MetadataError> {
-        self.host(host).map_err(|_| MetadataError::Association)?;
-        let i = self.index(task).map_err(|_| MetadataError::Association)?;
-        if self.entries[i].end.is_some() {
-            return Err(MetadataError::Association);
-        }
-        let running = self.entries[i].running.borrow();
-        let Some(Pending::Metadata(pending)) = &running.pending else {
-            return Err(MetadataError::Association);
-        };
-        let association = pending.0.borrow().association.clone();
-        running.metadata_cell(host, &association)?;
-        Ok(MetadataTicket(association))
-    }
-    pub fn take_metadata_reply(
-        &mut self,
-        host: &Host,
-        task: &Task,
-        ticket: &MetadataTicket,
-    ) -> Result<MetadataReply, MetadataError> {
-        self.host(host).map_err(|_| MetadataError::Association)?;
-        let i = self.index(task).map_err(|_| MetadataError::Association)?;
-        self.checkpoint(i);
-        if self.entries[i].end.is_some() {
-            return Err(MetadataError::Association);
-        }
-        self.entries[i]
-            .running
-            .borrow_mut()
-            .take_metadata_reply(host, ticket)
-    }
-    pub fn publish_metadata(
-        &mut self,
-        host: &mut Host,
-        task: &Task,
-        reply: MetadataReply,
-    ) -> Result<ScopedProgress, MetadataPublishError> {
-        let result = (|| -> Result<(), MetadataError> {
-            self.host(host).map_err(|_| MetadataError::Association)?;
-            let i = self.index(task).map_err(|_| MetadataError::Association)?;
-            self.checkpoint(i);
-            if self.entries[i].end.is_some() {
-                return Err(MetadataError::Association);
-            }
-            self.entries[i]
-                .running
-                .borrow()
-                .validate_submission(host, &reply)?;
-            Ok(())
-        })();
-        if let Err(error) = result {
-            return Err(MetadataPublishError {
-                error,
-                reply: Box::new(reply),
-            });
-        }
-        let i = self.index(task).expect("validated task");
-        let cell = self.entries[i]
-            .running
-            .borrow()
-            .validate_submission(host, &reply)
-            .expect("validated submission");
-        cell.borrow_mut().queued = Some(reply);
-        Ok(ScopedProgress::Waiting)
     }
     fn progress(&self, i: usize) -> ScopedProgress {
         let entry = &self.entries[i];
@@ -388,9 +305,11 @@ impl Scope {
             }
             self.checkpoint(i);
         }
+        #[cfg(feature = "native-io")]
         let mut state = self.state.borrow_mut();
-        for i in 0..state.works.len() {
-            if state.works[i].scope == Some(self.id) {
+        #[cfg(feature = "native-io")]
+        for i in 0..state.native.works.len() {
+            if state.native.works[i].scope == Some(self.id) {
                 state.request_stop(i, cause);
                 state.checkpoint(i);
             }
@@ -406,12 +325,15 @@ impl Scope {
                 entry.requested = Some(Cause::Requested);
             }
         }
+        #[cfg(feature = "native-io")]
         let state = self.state.borrow();
-        for i in 0..state.works.len() {
-            if state.works[i].scope == Some(self.id) {
+        #[cfg(feature = "native-io")]
+        for i in 0..state.native.works.len() {
+            if state.native.works[i].scope == Some(self.id) {
                 state.request_stop(i, Cause::Requested);
             }
         }
+        #[cfg(feature = "native-io")]
         drop(state);
         self.closed = true;
         Ok(self.status())
@@ -424,17 +346,23 @@ impl Scope {
     }
     #[must_use]
     pub fn status(&self) -> ScopeStatus {
+        #[cfg(feature = "native-io")]
         let state = self.state.borrow();
+        #[cfg(feature = "native-io")]
         let physical = state
+            .native
             .works
             .iter()
             .filter(|w| w.scope == Some(self.id) && w.job.is_some())
             .count()
             + state
+                .native
                 .debt
                 .iter()
                 .filter(|d| d.scope == Some(self.id))
                 .count();
+        #[cfg(not(feature = "native-io"))]
+        let physical = 0;
         ScopeStatus {
             closed: self.closed,
             failures: self.failures.clone(),
@@ -473,15 +401,22 @@ impl Scope {
         {
             let mut state = host.state.borrow_mut();
             state.pass_attempts = Some(self.limits.attempts);
-            state.pass_started = [false; LIMIT];
-            for i in 0..state.works.len() {
-                state.checkpoint(i);
+            #[cfg(feature = "native-io")]
+            {
+                state.native.pass_started = [false; LIMIT];
+                for i in 0..state.native.works.len() {
+                    state.checkpoint(i);
+                }
             }
         }
         let count = self.entries.len();
         let mut stops = 0;
+        #[cfg(any(feature = "native-io", feature = "data"))]
         let mut observations = 0;
+        #[cfg(any(feature = "native-io", feature = "data"))]
         let mut deliveries = 0;
+        #[cfg(not(any(feature = "native-io", feature = "data")))]
+        let deliveries = 0;
         for offset in 0..count {
             let i = (self.cursor + offset) % count;
             self.checkpoint(i);
@@ -493,12 +428,13 @@ impl Scope {
                 Some((self.id, self.local.clone(), deadline));
             let handle = self.entries[i].running.clone();
             let mut running = handle.borrow_mut();
-            if let Some(observer) =
-                running.pending.as_ref().and_then(|p| match p {
-                    Pending::Work(p) => Some(Observer(p.association.clone())),
-                    Pending::Metadata(_) => None,
-                })
-            {
+            #[cfg(feature = "native-io")]
+            if let Some(observer) = match &running.pending {
+                Some(Pending::Work(pending)) => {
+                    Some(Observer(pending.association.clone()))
+                }
+                _ => None,
+            } {
                 if observations >= self.limits.observations
                     || deliveries >= self.limits.deliveries
                 {
@@ -524,25 +460,28 @@ impl Scope {
                     }
                 }
             }
-            let metadata = match &running.pending {
-                Some(Pending::Metadata(pending)) => Some(pending.0.clone()),
-                _ => None,
-            };
-            if let Some(cell) = metadata {
-                if observations >= self.limits.observations
-                    || deliveries >= self.limits.deliveries
-                    || cell.borrow().queued.is_none()
-                {
-                    host.state.borrow_mut().active_scope = None;
-                    continue;
+            #[cfg(feature = "data")]
+            {
+                let metadata = match &running.pending {
+                    Some(Pending::Metadata(pending)) => Some(pending.0.clone()),
+                    _ => None,
+                };
+                if let Some(cell) = metadata {
+                    if observations >= self.limits.observations
+                        || deliveries >= self.limits.deliveries
+                        || cell.borrow().queued.is_none()
+                    {
+                        host.state.borrow_mut().active_scope = None;
+                        continue;
+                    }
+                    let reply =
+                        cell.borrow_mut().queued.take().expect("queued reply");
+                    observations += 1;
+                    let result = running.finish_metadata(host, &reply);
+                    drop(reply);
+                    running.answer(result).or_else(|e| abort(host, e))?;
+                    deliveries += 1;
                 }
-                let reply =
-                    cell.borrow_mut().queued.take().expect("queued reply");
-                observations += 1;
-                let result = running.finish_metadata(host, &reply);
-                drop(reply);
-                running.answer(result).or_else(|e| abort(host, e))?;
-                deliveries += 1;
             }
             // A deferred request stays owed and undispatched: the next
             // `next_stop` reports it again without stepping.
@@ -588,10 +527,17 @@ impl Scope {
                             && deliveries >= self.limits.deliveries);
                     if !deferred {
                         match running.dispatch(host) {
-                            Route::Pending(_) | Route::Metadata(_) => {}
+                            #[cfg(feature = "native-io")]
+                            Route::Pending(_) => {}
+                            #[cfg(feature = "data")]
+                            Route::Metadata(_) => {}
                             Route::Reply(result) => running
                                 .answer(result.map_err(|e| format!("{e:?}")))
                                 .or_else(|e| abort(host, e))?,
+                            #[cfg(any(
+                                feature = "native-io",
+                                feature = "data"
+                            ))]
                             Route::Encoded(result) => {
                                 running
                                     .answer(result)
@@ -703,10 +649,10 @@ impl Drop for Scope {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "data"))]
 mod metadata_tests {
     use super::*;
-    use crate::data::{DataGrants, DataLimits, SharedRecord};
+    use crate::data::{DataGrants, DataLimits, MetadataError, SharedRecord};
     fn setup() -> (SharedRecord, Context, Host, Scope, Task) {
         let r = SharedRecord::new([2, 7], DataLimits::default()).unwrap();
         let mut h = Host::with_limits(Limits::default()).unwrap();
