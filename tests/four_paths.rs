@@ -1378,6 +1378,72 @@ fn persistent_default_catalog_work_is_per_shared_body() {
 }
 
 #[test]
+fn persistent_default_structural_rows_keep_deferred_children() {
+    let entries = [
+        DERIVED_LEAF,
+        "type Outer: Default { inner: Leaf }",
+        "item = Outer (Leaf 13)",
+    ];
+    let mut program = entries.to_vec();
+    program.push("item.default.inner.n");
+    assert_value(&program, &int(5));
+    program.pop();
+    program.extend([
+        "impl Leaf: Default { default = Leaf 73 }",
+        "item.default.inner.n",
+    ]);
+    assert_value(&program, &int(73));
+}
+
+#[test]
+fn persistent_default_type_preparation_has_only_the_catalog_term() {
+    for count in [10, 20] {
+        let mut declarations = Declarations::new();
+        declarations.module("host", "pub good: Integer -> Integer\npub sentinel: Integer -> Integer").unwrap();
+        let mut session = CheckedSession::new(
+            declarations,
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut entries = Vec::new();
+        for i in 0..count {
+            entries.push(format!("type L{i}: Default {{ n: Integer = {i} }}"));
+            entries.push(format!("g{i} = u => (L{i}.default).n"));
+        }
+        entries.push(
+            (0..count)
+                .map(|i| format!("(g{i} ())"))
+                .collect::<Vec<_>>()
+                .join(" + "),
+        );
+        let mut last = None;
+        for entry in entries {
+            let Outcome::Done(report) = session.line(&entry) else {
+                panic!("no file modules")
+            };
+            last = Some(report.unwrap().into_executable().unwrap());
+        }
+        let charged = last.unwrap().preparation_charges();
+        assert_eq!(charged.nodes, 255 * count + 84, "{count} types");
+        assert_eq!(
+            charged.edges,
+            count * (count + 749) / 2 + 193,
+            "{count} types"
+        );
+        // Base: 10K² + 981K + 15618; shared bodies add their catalog search.
+        let base = 10 * count * count + 981 * count + 15_618;
+        let catalog = 4 * count * count + 106 * count - 20;
+        assert_eq!(
+            charged.work,
+            u64::try_from(base + catalog).unwrap(),
+            "{count} types"
+        );
+    }
+}
+
+#[test]
 fn persistent_default_calls_and_admission_follow_the_current_member() {
     for written in ["Leaf 73", "Leaf (host.good 73)"] {
         for last in ["f ()", "(item.default).n"] {

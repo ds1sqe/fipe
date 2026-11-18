@@ -782,23 +782,29 @@ impl Infer<'_> {
             })
             .collect();
         for ((start, end), ty) in uses {
-            let mut value = self.default_value(&ty, Span { start, end });
-            if self.module.expressions.iter().any(|expression| {
+            let deferred = self.module.expressions.iter().any(|expression| {
                 matches!(expression.kind, crate::ast::ExprKind::Arms(_))
                     && expression.span.start <= start
                     && end <= expression.span.end
-            }) {
-                self.defer_default_member(&mut value);
-            }
+            });
+            let value = if deferred && self.has_claim(&ty, &prelude("Default"))
+            {
+                crate::typed::DefaultValue::Type(ty)
+            } else {
+                let mut value = self.default_value(&ty, Span { start, end });
+                if deferred {
+                    self.defer_default_member(&mut value);
+                }
+                value
+            };
             self.insert(|s| &mut s.derived_defaults, (start, end), value);
         }
     }
 
     pub(super) fn dynamic_default_value(
         &mut self,
-        ty: &Type,
+        mut value: crate::typed::DefaultValue,
     ) -> crate::typed::DefaultValue {
-        let mut value = self.default_value(ty, Span::default());
         if let crate::typed::DefaultValue::Record { fields, .. } = &mut value {
             for (_, _, field) in fields {
                 self.defer_default_member(field);

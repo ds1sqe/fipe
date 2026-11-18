@@ -86,14 +86,19 @@ impl Infer<'_> {
                 keep_receiver(&mut receivers, &mut keys, ty, self.weak);
             }
         }
-        for ty in self.chain_receivers() {
+        let (chains, plans) = self.chain_receivers();
+        for ty in chains {
             keep_receiver(&mut receivers, &mut keys, ty, self.weak);
         }
         requests
             .into_iter()
             .map(|(name, receiverless)| {
-                let rows =
-                    self.close_default_rows(&receivers, &name, receiverless);
+                let rows = self.close_default_rows(
+                    &receivers,
+                    &name,
+                    receiverless,
+                    &plans,
+                );
                 crate::typed::Dispatch {
                     name,
                     receiverless,
@@ -108,20 +113,76 @@ impl Infer<'_> {
         receivers: &[Type],
         name: &str,
         receiverless: bool,
+        plans: &[(Type, crate::typed::DefaultValue)],
     ) -> Vec<crate::typed::DispatchRow> {
+        let defaults = name == "default" && receiverless;
+        let roots = if defaults {
+            self.dynamic_default_roots()
+        } else {
+            Vec::new()
+        };
+        let all = roots.iter().any(|root| {
+            let mut variables = Vec::new();
+            root.variables(&mut variables);
+            !variables.is_empty() || matches!(root, Type::Rigid(_))
+        });
+        let mut pending: Vec<_> = receivers
+            .iter()
+            .rev()
+            .map(|receiver| {
+                let dynamic = all
+                    || roots
+                        .iter()
+                        .any(|root| self.apply(root) == self.apply(receiver));
+                (receiver.clone(), dynamic)
+            })
+            .collect();
+        pending.sort_by_key(|(_, dynamic)| *dynamic);
         let mut rows = Vec::new();
-        let mut pending = receivers.to_vec();
-        let mut next = 0;
-        while next < pending.len() {
-            let receiver = pending[next].clone();
-            next += 1;
-            let found = self.dispatch_rows(&receiver, name, receiverless);
-            for value in found.iter().filter_map(|row| row.default.as_ref()) {
-                for ty in deferred_default_receivers(value) {
-                    let ty = self.apply(&ty);
-                    if !pending.contains(&ty) {
-                        pending.push(ty);
+        let mut seen = Vec::new();
+        while let Some((receiver, dynamic)) = pending.pop() {
+            let receiver = self.apply(&receiver);
+            if seen.contains(&receiver) {
+                continue;
+            }
+            seen.push(receiver.clone());
+            let mut found = self.dispatch_rows(&receiver, name, receiverless);
+            if dynamic {
+                let saved = self.snapshot();
+                for row in &mut found {
+                    if matches!(
+                        row.selected,
+                        crate::typed::Selected::Derived {
+                            kind: crate::ir::Derived::Default,
+                            ..
+                        }
+                    ) {
+                        let value = plans
+                            .iter()
+                            .find(|(ty, _)| self.apply(ty) == row.receiver)
+                            .map_or_else(
+                                || {
+                                    self.default_value(
+                                        &row.receiver,
+                                        crate::token::Span::default(),
+                                    )
+                                },
+                                |(_, value)| value.clone(),
+                            );
+                        let value = self.dynamic_default_value(value);
+                        // Structural defaults still dispatch their children.
+                        pending.extend(
+                            deferred_default_receivers(&value)
+                                .into_iter()
+                                .map(|ty| (ty, true)),
+                        );
+                        row.default = value.has_expression().then_some(value);
                     }
+                }
+                let count = self.state.subst.count();
+                self.restore(saved);
+                while self.state.subst.count() < count {
+                    self.state.subst.fresh();
                 }
             }
             rows.extend(found);
@@ -129,7 +190,9 @@ impl Infer<'_> {
         rows
     }
 
-    fn chain_receivers(&mut self) -> Vec<Type> {
+    fn chain_receivers(
+        &mut self,
+    ) -> (Vec<Type>, Vec<(Type, crate::typed::DefaultValue)>) {
         use crate::typed::{DefaultValue, Selected};
         let mut receivers: Vec<_> = self
             .state
@@ -188,6 +251,7 @@ impl Infer<'_> {
             })
             .collect();
         let mut seen = Vec::new();
+        let mut plans = Vec::new();
         for root in roots {
             if seen.contains(&root) {
                 continue;
@@ -214,6 +278,7 @@ impl Infer<'_> {
                     _ => (),
                 }
             }
+            plans.push((root, value));
             let count = self.state.subst.count();
             self.restore(saved);
             while self.state.subst.count() < count {
@@ -229,7 +294,7 @@ impl Infer<'_> {
                     | Type::Array { .. }
             )
         });
-        receivers
+        (receivers, plans)
     }
 
     /// The members a value packed here can be asked for: each member
@@ -516,7 +581,7 @@ impl Infer<'_> {
         row
     }
 
-    fn dynamic_default_requested(&mut self, receiver: &Type) -> bool {
+    fn dynamic_default_roots(&self) -> Vec<Type> {
         use crate::typed::{DefaultValue, Selected};
         let request = |selected: &Selected, access| match selected {
             Selected::Member { name, head, .. }
@@ -596,27 +661,7 @@ impl Infer<'_> {
         for source in self.file_cache.used() {
             append(&source.typed, &source.origin);
         }
-        let receiver = self.apply(receiver);
-        for root in roots {
-            let mut variables = Vec::new();
-            root.variables(&mut variables);
-            if !variables.is_empty() || matches!(root, Type::Rigid(_)) {
-                return true;
-            }
-            let root = self.apply(&root);
-            if root == receiver {
-                return true;
-            }
-            let value =
-                self.default_value(&root, crate::token::Span::default());
-            if default_receivers(&value, true)
-                .iter()
-                .any(|ty| self.apply(ty) == receiver)
-            {
-                return true;
-            }
-        }
-        false
+        roots
     }
 
     fn dispatch_owned_row(
@@ -647,21 +692,8 @@ impl Infer<'_> {
                     .find(|(index, _)| Some(*index) != callee.self_slot)
             })
             .map(|(_, slot)| self.apply(&slot.ty));
-        let default = if matches!(
-            selected,
-            crate::typed::Selected::Derived {
-                kind: crate::ir::Derived::Default,
-                ..
-            }
-        ) && self.dynamic_default_requested(receiver)
-        {
-            let value = self.dynamic_default_value(&self.apply(receiver));
-            value.has_expression().then_some(value)
-        } else {
-            None
-        };
         Some(DispatchRow {
-            default,
+            default: None,
             host_contract: callee
                 .host_use()
                 .map(|usage| usage.applied(&self.state.subst)),
@@ -676,23 +708,13 @@ impl Infer<'_> {
 }
 
 fn deferred_default_receivers(value: &crate::typed::DefaultValue) -> Vec<Type> {
-    default_receivers(value, false)
-}
-
-fn default_receivers(
-    value: &crate::typed::DefaultValue,
-    nested: bool,
-) -> Vec<Type> {
     use crate::{resolve::Origin, typed::DefaultValue};
     let mut receivers = Vec::new();
     let mut pending = alloc::vec![(value, Origin::This)];
     while let Some((value, home)) = pending.pop() {
         match value {
             DefaultValue::Type(ty) => receivers.push(ty.rehome(&home)),
-            DefaultValue::Record { ty, fields } => {
-                if nested {
-                    receivers.push(ty.rehome(&home));
-                }
+            DefaultValue::Record { fields, .. } => {
                 pending.extend(
                     fields.iter().map(|(_, _, value)| (value, home.clone())),
                 );
@@ -711,9 +733,7 @@ fn default_receivers(
                         .typed
                         .derived_defaults
                         .values()
-                        .filter(|value| {
-                            nested || matches!(value, DefaultValue::Type(_))
-                        })
+                        .filter(|value| matches!(value, DefaultValue::Type(_)))
                         .map(|value| (value, origin.clone())),
                 );
             }
