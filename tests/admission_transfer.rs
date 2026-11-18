@@ -1000,7 +1000,7 @@ fn transferred_default_chains_keep_precedence_and_destination_proof() {
     let effect = "type Leaf: Default { n: Integer = (io.echo 5) }";
     let member = "type P { x: Integer }\nimpl P { mk = self => Leaf self.x }";
     let wrapper = "type W: Default { leaf: Leaf }";
-    for (prefix, expression, expected, expected_calls) in [
+    for (program, expected, expected_calls) in [
         (format!("{leaf}\nimpl Leaf: Default {{ default = Leaf 73 }}"), "(Leaf n).default.n", 73, &[][..]),
         (format!("{leaf}\n{member}"), "(P n).mk.default.n", 5, &[][..]),
         (format!("{leaf}\ntype H {{ leaf: Leaf }}"), "(H (Leaf n)).leaf.default.n", 5, &[][..]),
@@ -1011,8 +1011,14 @@ fn transferred_default_chains_keep_precedence_and_destination_proof() {
         (format!("{effect}\ntype W<T: Default>: Default {{ t: T, k: Integer = 9 }}"), "(W (Leaf n) n).default.t.n", 5, &[5][..]),
         (format!("{effect}\nimpl Leaf: Default {{ default = Leaf 73 }}\n{member}"), "(P n).mk.default.n", 73, &[][..]),
         (format!("{effect}\n{wrapper}\ntype Outer: Default {{ w: W }}"), "(Outer (W (Leaf n))).default.w.leaf.n", 5, &[5][..]),
-    ] {
-        let program = format!("use io\n{prefix}\nf: Integer -> Integer = n => {expression}\nf");
+    ].into_iter().map(|(prefix, expression, expected, calls)| {
+        (format!("use io\n{prefix}\nf: Integer -> Integer = n => {expression}\nf"), expected, calls)
+    }).chain(core::iter::once((
+        // Session mode retains a generated row before the written one arrives.
+        format!("use io\n{leaf}\nf: Integer -> Integer = n => (Leaf n).default.n\nimpl Leaf: Default {{ default = Leaf (io.echo 73) }}\nf"),
+        73,
+        &[73][..],
+    ))) {
         // Both a single checked build and accumulated session rows travel.
         for joined in [false, true] {
             let mut source = CheckedSession::new(header("pub echo: Integer -> Integer"), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
