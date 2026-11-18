@@ -309,20 +309,24 @@ impl Scope {
             });
         }
         if let Some(end) = end {
-            let fault = matches!(end, TaskEnd::Fault { .. });
-            let mut running = entry.running.borrow_mut();
-            running.pending = None;
-            running.call = None;
-            running.machine.abandon();
-            entry.timing.checkpoint = Some(self.state.borrow_mut().clock.now());
-            entry.end = Some(end);
-            drop(running);
-            if fault {
-                self.failures.push(FailureClassification::ExecutionFault {
-                    task: entry.id,
-                });
-                self.stop(Cause::SiblingFailed);
-            }
+            self.finish_task(i, end);
+        }
+    }
+
+    fn finish_task(&mut self, i: usize, end: TaskEnd) {
+        let entry = &mut self.entries[i];
+        let fault = matches!(end, TaskEnd::Fault { .. });
+        let mut running = entry.running.borrow_mut();
+        running.pending = None;
+        running.call = None;
+        running.machine.abandon();
+        entry.timing.checkpoint = Some(self.state.borrow_mut().clock.now());
+        entry.end = Some(end);
+        drop(running);
+        if fault {
+            self.failures
+                .push(FailureClassification::ExecutionFault { task: entry.id });
+            self.stop(Cause::SiblingFailed);
         }
     }
 
@@ -446,20 +450,34 @@ impl Scope {
                 .native
                 .works
                 .iter()
-                .filter(|w| {
-                    w.scope == Some(self.id)
-                        && matches!(
-                            w.status.terminal,
-                            Some(super::Terminal::ClockFault(_))
-                        )
+                .filter(|w| w.scope == Some(self.id))
+                .filter_map(|w| {
+                    let Some(super::Terminal::ClockFault(error)) =
+                        w.status.terminal
+                    else {
+                        return None;
+                    };
+                    Some((w.task?, w.status.start.clone(), error))
                 })
-                .filter_map(|w| w.task)
                 .collect();
-            for task in faults {
+            for (task, site, error) in faults {
                 if let Some(i) =
                     self.entries.iter().position(|entry| entry.id == task)
                 {
-                    self.checkpoint(i);
+                    if self.entries[i].end.is_none()
+                        && self.entries[i].requested.is_none()
+                    {
+                        // Publish the owner's fault before stopping its siblings.
+                        self.finish_task(
+                            i,
+                            TaskEnd::Fault {
+                                fault: site.clock_fault(error),
+                                source: site.source,
+                            },
+                        );
+                    } else {
+                        self.checkpoint(i);
+                    }
                 }
                 if !self.failures.iter().any(|f| matches!(f, FailureClassification::ExecutionFault { task: id } if *id == task)) {
                     self.failures.push(FailureClassification::ExecutionFault { task });
@@ -785,6 +803,51 @@ mod metadata_tests {
             assert!(scope.metadata_ticket(&h, &task).is_err());
         }
     }
+    #[test]
+    fn metadata_clock_fault_abandons_queued_reply_before_delivery() {
+        let (record, _context, mut host, mut scope, task) = setup();
+        scope.entries[0].deadline = Some(
+            host.deadline_after(std::time::Duration::from_secs(60))
+                .unwrap(),
+        );
+        let ticket = scope.metadata_ticket(&host, &task).unwrap();
+        let reply = scope.take_metadata_reply(&host, &task, &ticket).unwrap();
+        assert!(scope.publish_metadata(&mut host, &task, reply).is_ok());
+        host.set_clock_available(false);
+        scope.drive(&mut host).unwrap();
+        let ScopedProgress::Done(result) =
+            scope.observe(&mut host, &task).unwrap()
+        else {
+            panic!("published task fault")
+        };
+        let TaskEnd::Fault { fault, .. } = &result.end else {
+            panic!("clock fault")
+        };
+        assert_eq!(
+            fault.reason,
+            fipe::value::Reason::Host("Unavailable".into())
+        );
+        assert_eq!(result.publications, 1);
+        assert!(scope.entries[0].running.borrow().pending.is_none());
+        assert_eq!(record.status().unwrap().successful_reads(), 0);
+        assert_eq!(
+            record
+                .status()
+                .unwrap()
+                .accounting()
+                .live(Dimension::CopyBytes),
+            0
+        );
+        assert!(scope.metadata_ticket(&host, &task).is_err());
+        host.set_clock_available(true);
+        let ScopedProgress::Done(recovered) =
+            scope.observe(&mut host, &task).unwrap()
+        else {
+            panic!("retained task fault")
+        };
+        assert_eq!(recovered, result);
+    }
+
     #[test]
     fn scope_stop_abandons_the_waiting_run() {
         let (_r, _c, mut h, mut scope, _task) = setup();

@@ -491,6 +491,87 @@ mod native {
     }
 
     #[test]
+    fn waiting_owner_keeps_producer_fault_across_both_recovery_orders() {
+        let mut outcomes = vec![];
+        for recover_before_scope in [false, true] {
+            let mut host = host(0);
+            let (stream, _peer) = UnixStream::pair().unwrap();
+            host.register_stream("a", stream).unwrap();
+            host.grant_start("a", true).unwrap();
+            host.grant_observe(true);
+            let mut context = Context::default();
+            let checked = context
+                .prepare(
+                    "work.wait (work.start_stream_read (work.stream \"a\"))",
+                )
+                .unwrap();
+            let mut scope = scope(&mut host);
+            let (owner, _) = scope
+                .execute(
+                    &mut context,
+                    &mut host,
+                    &checked,
+                    None,
+                    OperationOptions::After(Duration::from_nanos(10)),
+                )
+                .unwrap();
+            let mut waiting = false;
+            for _ in 0..100 {
+                if matches!(
+                    scope.observe(&mut host, &owner).unwrap(),
+                    ScopedProgress::Waiting
+                ) {
+                    waiting = true;
+                    break;
+                }
+            }
+            assert!(waiting, "owner must be waiting on its own producer");
+            let checked = context.prepare("40 + 2").unwrap();
+            let (sibling, _) = scope
+                .execute(
+                    &mut context,
+                    &mut host,
+                    &checked,
+                    None,
+                    OperationOptions::None,
+                )
+                .unwrap();
+            host.set_clock_available(false);
+            assert_eq!(host.drive().published, 0);
+            assert_eq!(host.physical(), 0);
+            if recover_before_scope {
+                host.set_clock_available(true);
+            }
+            let result = report(&mut scope, &mut host, &owner);
+            let TaskEnd::Fault { fault, source } = &result.end else {
+                panic!("owner must get the producer fault: {:?}", result.end)
+            };
+            assert_eq!(fault.reason, Reason::Host("Unavailable".into()));
+            assert_eq!(
+                &source[fault.span.start..fault.span.end],
+                "work.start_stream_read (work.stream \"a\")"
+            );
+            assert_eq!(result.publications, 1);
+            assert!(matches!(
+                report(&mut scope, &mut host, &sibling).end,
+                TaskEnd::Cancelled { .. }
+            ));
+            assert_eq!(
+                scope.status().failures,
+                vec![FailureClassification::ExecutionFault { task: result.id }]
+            );
+            host.set_clock_available(true);
+            assert_eq!(report(&mut scope, &mut host, &owner), result);
+            assert!(matches!(
+                scope.join(&mut host).unwrap(),
+                fipe_host_runtime::work::Join::Done(_)
+            ));
+            outcomes.push(result.end);
+        }
+        assert_eq!(outcomes[0], outcomes[1]);
+    }
+
+    #[test]
     fn producer_clock_fault_preserves_computed_task_and_stops_unfinished_sibling(
     ) {
         let mut host = host(0);
