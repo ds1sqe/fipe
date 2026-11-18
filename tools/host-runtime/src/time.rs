@@ -62,6 +62,10 @@ pub struct ClockSource {
     retired: bool,
 }
 impl ClockSource {
+    pub(crate) const fn is_custom(&self) -> bool {
+        matches!(self.mode, Mode::Custom { .. })
+    }
+
     /// Bind immutable u64 tick origin and ticks per second. Zero frequency is
     /// Range. Construction does not sample a platform clock.
     pub const fn custom(origin: u64, frequency: u64) -> Result<Self, Error> {
@@ -270,13 +274,16 @@ impl Clock {
             offset,
         })
     }
-    pub(crate) fn due_after(&mut self, duration: u64) -> Result<Due, Error> {
-        let offset = self
-            .now()?
+    pub(crate) fn due_after(
+        &mut self,
+        duration: u64,
+    ) -> Result<(Reading, Due), Error> {
+        let reading = self.now()?;
+        let offset = reading
             .offset
             .checked_add(duration)
             .ok_or(Error::Overflow)?;
-        self.due_offset(offset)
+        Ok((reading, self.due_offset(offset)?))
     }
     pub(crate) fn validate(&self, due: &Due) -> Result<(), Error> {
         if due.domain != self.issuer {
@@ -406,7 +413,10 @@ impl ClockDomain {
         available: bool,
     ) -> Result<Due, Failure> {
         self.access(granted, available)?;
-        self.clock.due_after(duration).map_err(Into::into)
+        self.clock
+            .due_after(duration)
+            .map(|(_, due)| due)
+            .map_err(Into::into)
     }
 
     /// Compare a bound due against a fresh same-source sample; equality is due.

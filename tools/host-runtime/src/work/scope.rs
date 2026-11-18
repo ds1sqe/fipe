@@ -162,20 +162,20 @@ impl Scope {
         if let Some(input) = &input {
             state.scoped_input(input)?;
         }
-        let deadline = match options {
-            OperationOptions::None => None,
+        let (admitted, deadline) = match options {
+            OperationOptions::None => (state.clock.now(), None),
             OperationOptions::After(duration) => {
-                Some(state.deadline_after(duration)?)
+                let (admitted, deadline) = state.deadline_after(duration)?;
+                (Ok(admitted), Some(deadline))
             }
             OperationOptions::At(deadline) => {
                 state
                     .clock
                     .validate(&deadline)
                     .map_err(|_| Refusal::Clock)?;
-                Some(deadline)
+                (state.clock.now(), Some(deadline))
             }
         };
-        let admitted = state.clock.now();
         if self.closed {
             return Err(Refusal::Closed);
         }

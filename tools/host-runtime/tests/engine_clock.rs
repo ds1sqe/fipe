@@ -3,9 +3,9 @@ use fipe::value::{Reason, Value};
 use fipe_host_runtime::{
     time::{ClockSource, Error},
     work::{
-        Context, Dimension, FailureClassification, Host, Limits,
-        OperationOptions, Refusal, Scope, ScopedProgress, Task, TaskEnd,
-        TaskReport,
+        ClockAdvanceError, Context, Dimension, FailureClassification, Host,
+        Limits, OperationOptions, Refusal, Scope, ScopedProgress, Task,
+        TaskEnd, TaskReport,
     },
 };
 use std::time::Duration;
@@ -51,6 +51,98 @@ fn clock_fault(report: &TaskReport, error: Error) {
     assert_eq!(&source[fault.span.start..fault.span.end], "40 + 2");
     assert_eq!(report.publications, 1);
     assert_eq!(report.timing.checkpoint, Some(Err(error)));
+}
+
+#[test]
+fn standard_tick_control_refuses_without_poisoning_deadlines() {
+    for mut host in [
+        Host::with_limits(Limits::default()).unwrap(),
+        Host::with_clock_source(Limits::default(), ClockSource::standard())
+            .unwrap(),
+    ] {
+        assert_eq!(
+            host.advance_clock(0),
+            Err(ClockAdvanceError::StandardSource)
+        );
+        assert!(host.clock_now().is_ok());
+        let mut scope = scope(&mut host);
+        let mut context = Context::default();
+        let checked = context.prepare("40 + 2").unwrap();
+        let (task, _) = scope
+            .execute(
+                &mut context,
+                &mut host,
+                &checked,
+                None,
+                OperationOptions::After(Duration::from_secs(60)),
+            )
+            .unwrap();
+        assert!(matches!(
+            report(&mut scope, &mut host, &task).end,
+            TaskEnd::Computed {
+                value: Value::Int(42),
+                ..
+            }
+        ));
+        let at = host.deadline_after(Duration::ZERO).unwrap();
+        assert!(host.deadline_reached(&at).unwrap());
+        let (task, _) = scope
+            .execute(
+                &mut context,
+                &mut host,
+                &checked,
+                None,
+                OperationOptions::At(at),
+            )
+            .unwrap();
+        assert!(matches!(
+            report(&mut scope, &mut host, &task).end,
+            TaskEnd::TimedOut { .. }
+        ));
+        assert!(scope.status().failures.is_empty());
+    }
+}
+
+#[test]
+fn admission_and_relative_deadline_use_one_reading() {
+    let mut host = host(100);
+    host.advance_clock(105).unwrap();
+    let mut scope = scope(&mut host);
+    let task = admit(
+        &mut scope,
+        &mut host,
+        OperationOptions::After(Duration::from_nanos(10)),
+    );
+    let timing = report(&mut scope, &mut host, &task).timing;
+    assert_eq!(timing.admitted.as_ref().unwrap().nanoseconds(), 5);
+    assert_eq!(
+        timing.admitted.unwrap().nanoseconds() + 10,
+        timing.deadline.unwrap().nanoseconds()
+    );
+
+    let mut host = Host::with_limits(Limits::default()).unwrap();
+    let mut context = Context::default();
+    let checked = context.prepare("42").unwrap();
+    for _ in 0..3000 {
+        let mut scope = self::scope(&mut host);
+        let (_, progress) = scope
+            .execute(
+                &mut context,
+                &mut host,
+                &checked,
+                None,
+                OperationOptions::After(Duration::ZERO),
+            )
+            .unwrap();
+        let ScopedProgress::Done(result) = progress else {
+            panic!("zero deadline is already due")
+        };
+        assert!(matches!(result.end, TaskEnd::TimedOut { .. }));
+        assert_eq!(
+            result.timing.admitted.unwrap().nanoseconds(),
+            result.timing.deadline.unwrap().nanoseconds()
+        );
+    }
 }
 
 #[test]
@@ -174,7 +266,10 @@ fn rollback_fault_is_located_stable_and_fails_unfinished_siblings() {
         )
         .unwrap();
     host.advance_clock(105).unwrap();
-    assert_eq!(host.advance_clock(104), Err(Error::ClockRollback));
+    assert_eq!(
+        host.advance_clock(104),
+        Err(ClockAdvanceError::Clock(Error::ClockRollback))
+    );
     assert_eq!(host.clock_provider_failed(), Error::ClockRollback);
     let result = report(&mut scope, &mut host, &task);
     clock_fault(&result, Error::ClockRollback);
@@ -328,10 +423,10 @@ fn task_terminal_outcomes_publish_once_and_survive_clock_recovery() {
         let result = report(&mut scope, &mut host, &task);
         match terminal {
             "timeout" => {
-                assert!(matches!(result.end, TaskEnd::TimedOut { .. }))
+                assert!(matches!(result.end, TaskEnd::TimedOut { .. }));
             }
             "cancel" => {
-                assert!(matches!(result.end, TaskEnd::Cancelled { .. }))
+                assert!(matches!(result.end, TaskEnd::Cancelled { .. }));
             }
             "fault" => clock_fault(&result, Error::Unavailable),
             _ => unreachable!(),
@@ -609,7 +704,10 @@ mod native {
             )
             .unwrap();
         host.advance_clock(10).unwrap();
-        assert_eq!(host.advance_clock(9), Err(Error::ClockRollback));
+        assert_eq!(
+            host.advance_clock(9),
+            Err(ClockAdvanceError::Clock(Error::ClockRollback))
+        );
         assert!(matches!(
             report(&mut scope, &mut host, &sibling).end,
             TaskEnd::Cancelled { .. }

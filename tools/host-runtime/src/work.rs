@@ -190,10 +190,19 @@ impl Cancel {
 }
 /// Absolute deadlines belong to one immutable Host clock domain.
 pub type Deadline = Due;
+/// Failure to publish supplier ticks through a Host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClockAdvanceError {
+    /// The Host owns a Standard source. Refusal leaves its clock unchanged.
+    StandardSource,
+    /// A custom source rejected the tick with its original clock reason.
+    Clock(ClockError),
+}
 #[derive(Clone, Default)]
 pub enum OperationOptions {
     #[default]
     None,
+    /// Convert once at admission; durations over u64 nanoseconds refuse `Refusal::Clock`.
     After(Duration),
     At(Deadline),
 }
@@ -222,8 +231,18 @@ impl Host {
         Ok(host)
     }
     /// Supplier control: publish custom ticks without sampling platform time.
-    pub fn advance_clock(&self, tick: u64) -> Result<u64, ClockError> {
-        self.state.borrow_mut().clock.source.advance(tick)
+    /// Standard sources refuse with `ClockAdvanceError::StandardSource` without
+    /// poisoning or otherwise changing the clock.
+    pub fn advance_clock(&self, tick: u64) -> Result<u64, ClockAdvanceError> {
+        let mut state = self.state.borrow_mut();
+        if !state.clock.source.is_custom() {
+            return Err(ClockAdvanceError::StandardSource);
+        }
+        state
+            .clock
+            .source
+            .advance(tick)
+            .map_err(ClockAdvanceError::Clock)
     }
     /// Supplier control: permanently retire the original clock domain.
     pub fn retire_clock(&self) {
@@ -262,7 +281,10 @@ impl Host {
         &self,
         duration: Duration,
     ) -> Result<Deadline, Refusal> {
-        self.state.borrow_mut().deadline_after(duration)
+        self.state
+            .borrow_mut()
+            .deadline_after(duration)
+            .map(|(_, due)| due)
     }
     pub fn grant_cancel(&mut self, granted: bool) {
         self.state.borrow_mut().cancel_granted = granted;

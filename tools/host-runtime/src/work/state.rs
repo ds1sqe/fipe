@@ -4,8 +4,8 @@ use super::data::DataState;
 #[cfg(feature = "native-io")]
 use super::native_io::NativeState;
 use super::{
-    Book, ClockSource, Deadline, Drive, Duration, Host, Rc, RefCell, Refusal,
-    ResourceDomain, Status, Value,
+    Book, ClockSource, Deadline, Drive, Duration, Host, Rc, Reading, RefCell,
+    Refusal, ResourceDomain, Status, Value,
 };
 use fipe::value::resource::ResourceType;
 // Independent grant and availability flags, not a state machine.
@@ -30,7 +30,7 @@ impl State {
     pub(super) fn deadline_after(
         &mut self,
         duration: Duration,
-    ) -> Result<Deadline, Refusal> {
+    ) -> Result<(Reading, Deadline), Refusal> {
         let nanos =
             u64::try_from(duration.as_nanos()).map_err(|_| Refusal::Clock)?;
         self.clock.due_after(nanos).map_err(|_| Refusal::Clock)
