@@ -344,9 +344,10 @@ use state::State;
 mod routing;
 pub use routing::Progress;
 use routing::{Route, Running};
-mod interface;
+pub(crate) mod interface;
+use self::interface::Call;
 #[cfg(any(feature = "native-io", feature = "data"))]
-use self::{interface::Call, routing::Pending};
+use self::routing::Pending;
 use interface::{declarations, profile, Machine, WorkProfile};
 const fn refusal(error: &RunError) -> Refusal {
     match error {
@@ -679,7 +680,7 @@ mod tests {
             Outcome::Request(_)
         ));
         let (_, call) = machine.dispatch(&mut (), limits).unwrap().into_parts();
-        assert_eq!((&*call.namespace, &*call.label), ("app.work", "stream"));
+        assert_eq!(call.op, interface::Op::Work(interface::WorkOp::Stream));
         let witness = call.witness.expect("an owed resource");
         // The routed run issues the endpoint with that same witness.
         let Value::Resource(alias) =

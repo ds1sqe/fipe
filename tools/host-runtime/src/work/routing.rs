@@ -1,10 +1,13 @@
 //! Checked dispatch and pending variants for the selected facets.
+#[cfg(any(feature = "native-io", feature = "data"))]
+use super::interface::Op;
+use super::Call;
+#[cfg(any(feature = "native-io", feature = "data"))]
+use super::Site;
 use super::{
     refusal, Fault, Host, Machine, Outcome, Rc, Refusal, Reply, ResourceDomain,
     RunError, RunLimits, Value,
 };
-#[cfg(any(feature = "native-io", feature = "data"))]
-use super::{Call, Site};
 #[cfg(feature = "data")]
 use super::{MetadataPending, MetadataTicket};
 #[cfg(feature = "native-io")]
@@ -51,13 +54,7 @@ impl Running {
             .unwrap()
             .into_parts();
         self.call = Some(id);
-        #[cfg(any(feature = "native-io", feature = "data"))]
-        return self.route(host, &call);
-        #[cfg(not(any(feature = "native-io", feature = "data")))]
-        {
-            let _ = (host, call);
-            Route::Reply(Err(Refusal::Profile))
-        }
+        self.route(host, &call)
     }
     /// Reply to the owed call and run on. A value Core refuses becomes a
     /// Host failure at the call.
@@ -127,18 +124,22 @@ impl Running {
             }
         }
     }
-    #[cfg(any(feature = "native-io", feature = "data"))]
+    // With no handlers compiled, routing only returns the common refusal.
+    #[cfg_attr(
+        not(any(feature = "native-io", feature = "data")),
+        allow(clippy::unused_self, clippy::needless_pass_by_ref_mut)
+    )]
     pub(super) fn route(&mut self, host: &Host, call: &Call) -> Route {
-        #[cfg(feature = "data")]
-        if &*call.namespace == "app.data" {
-            return self.route_data(host, call);
-        }
-        #[cfg(feature = "native-io")]
-        if &*call.namespace == "app.work" {
-            return self.route_read(host, call);
-        }
-        let _ = (host, call);
-        Route::Reply(Err(Refusal::Profile))
+        let _ = host;
+        let route = match call.op {
+            #[cfg(feature = "native-io")]
+            Op::Work(op) => Some(self.route_read(host, call, op)),
+            #[cfg(feature = "data")]
+            Op::Data(op) => Some(self.route_data(host, call, op)),
+            #[cfg(not(all(feature = "native-io", feature = "data")))]
+            _ => None,
+        };
+        route.unwrap_or(Route::Reply(Err(Refusal::Profile)))
     }
 }
 pub(super) enum Route {

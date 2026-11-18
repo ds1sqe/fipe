@@ -1,4 +1,5 @@
 //! One flat application scope over the checked Machine and Work routing.
+use super::interface::{Class, Op};
 use super::{
     refusal, Accounting, Book, Cause, Charge, Checked, Context, Deadline,
     Dimension, Fault, Host, Ledger, Limits, Machine, OperationOptions, Rc,
@@ -569,24 +570,24 @@ impl Scope {
                     };
                 }
                 Stop::Request(request) => {
-                    let (route, data_request) = match &request {
+                    let class = match &request {
                         Request::Call { declaration, .. } => {
                             let view =
                                 running.machine.view().expect("begun run");
                             let tables = view.tables();
                             let declaration =
                                 &tables.declarations[*declaration];
-                            (
-                                declaration.label.clone(),
-                                tables.namespaces[declaration.namespace]
-                                    == "app.data",
+                            Op::lookup(
+                                &tables.namespaces[declaration.namespace],
+                                &declaration.label,
                             )
+                            .map_or(Class::Inline, Op::class)
                         }
-                        Request::File { .. } => (String::new(), false),
+                        Request::File { .. } => Class::Inline,
                     };
-                    let deferred = (route.starts_with("start_")
+                    let deferred = (class == Class::Attempt
                         && host.state.borrow().pass_attempts == Some(0))
-                        || ((route == "wait" || data_request)
+                        || (class == Class::Delivery
                             && deliveries >= self.limits.deliveries);
                     if !deferred {
                         match running.dispatch(host) {

@@ -16,6 +16,7 @@ use std::{
 };
 
 pub(crate) const API: &str = "pub type resource Record\npub type resource Field\npub type resource Schema\npub record: String -> Record\npub field: Record -> String -> Field\npub read: Field -> Integer\npub write: Field -> Integer -> ()\npub schema: Record -> Schema\npub request_schema: Record -> Schema\npub request_field: Field -> Field\npub read_schema: Schema -> String -> Integer\npub get: Record -> Integer\npub set: Record -> Integer -> ()\npub load: Record -> Integer\npub store: Record -> Integer -> ()\npub fetch_add: Record -> Integer -> Integer";
+use crate::work::interface::DataOp;
 const HARD: usize = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DataError {
@@ -1156,7 +1157,7 @@ impl Registry {
     #[allow(clippy::many_single_char_names, clippy::too_many_lines)]
     pub(crate) fn prepare(
         &mut self,
-        label: &str,
+        op: DataOp,
         args: &[Value],
         witness: Option<ResourceType>,
         site: Site,
@@ -1165,8 +1166,8 @@ impl Registry {
             Value::Text(t) => Ok(t.as_str()),
             _ => Err(DataError::Type),
         };
-        match label {
-            "record" => {
+        match op {
+            DataOp::Record => {
                 let name = text(0)?;
                 let i = self
                     .bindings
@@ -1191,7 +1192,7 @@ impl Registry {
                 self.bindings[i].record = Some((id, ty.clone()));
                 Ok(Operation::Value(self.key(&ty, id, 0)))
             }
-            "field" => {
+            DataOp::Field => {
                 let i = self.record(&args[0])?;
                 let b = &self.bindings[i];
                 let access = b.attachment.access.clone();
@@ -1240,7 +1241,7 @@ impl Registry {
                 });
                 Ok(Operation::Value(self.key(&ty, next_id, 1)))
             }
-            "schema" => {
+            DataOp::Schema => {
                 let i = self.record(&args[0])?;
                 let b = &self.bindings[i];
                 let access = &b.attachment.access;
@@ -1302,7 +1303,7 @@ impl Registry {
                 });
                 Ok(Operation::Value(self.key(&ty, next_id, 2)))
             }
-            "read" | "write" => {
+            DataOp::Read | DataOp::Write => {
                 let entry = self.field(&args[0])?;
                 if self.bindings[entry.binding].revision
                     != entry.binding_revision
@@ -1311,32 +1312,39 @@ impl Registry {
                 }
                 Ok(Operation::Field(
                     entry,
-                    if label == "write" {
+                    if op == DataOp::Write {
                         Some(args[1].clone())
                     } else {
                         None
                     },
                 ))
             }
-            "read_schema" => {
+            DataOp::ReadSchema => {
                 let (a, o) = self.schema(&args[0])?;
                 Ok(Operation::SchemaRead(a, o, text(1)?.into()))
             }
-            "get" | "set" | "load" | "store" | "fetch_add" => {
+            DataOp::Get
+            | DataOp::Set
+            | DataOp::Load
+            | DataOp::Store
+            | DataOp::FetchAdd => {
                 let i = self.record(&args[0])?;
                 Ok(Operation::Row(
                     self.bindings[i].attachment.access.clone(),
-                    match label {
-                        "get" => Row::Get,
-                        "set" => Row::Set,
-                        "load" => Row::Load,
-                        "store" => Row::Store,
-                        _ => Row::Add,
+                    match op {
+                        DataOp::Get => Row::Get,
+                        DataOp::Set => Row::Set,
+                        DataOp::Load => Row::Load,
+                        DataOp::Store => Row::Store,
+                        DataOp::FetchAdd => Row::Add,
+                        _ => unreachable!("row operation"),
                     },
                     args.get(1).cloned(),
                 ))
             }
-            _ => Err(DataError::Profile),
+            DataOp::RequestSchema | DataOp::RequestField => {
+                Err(DataError::Profile)
+            }
         }
     }
 }

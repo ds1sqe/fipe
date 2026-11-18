@@ -1,4 +1,5 @@
 //! Native endpoints, read work and physical debt.
+use super::interface::WorkOp;
 use super::{
     io, Book, Call, Cancel, CancelStatus, Cause, Charge, Control, Dimension,
     Drive, Execution, Host, Ledger, Pending, Progress, Rc, RefCell, Refusal,
@@ -1037,13 +1038,17 @@ impl Running {
         Ok(Some(result))
     }
     #[allow(clippy::too_many_lines)]
-    pub(super) fn route_read(&mut self, host: &Host, call: &Call) -> Route {
+    pub(super) fn route_read(
+        &mut self,
+        host: &Host,
+        call: &Call,
+        op: WorkOp,
+    ) -> Route {
         let arguments = &call.arguments;
-        let route = (&*call.namespace, &*call.label);
         let result = {
             let mut state = host.state.borrow_mut();
-            match route.1 {
-                "view" => match (&arguments[0], call.witness.clone()) {
+            match op {
+                WorkOp::View => match (&arguments[0], call.witness.clone()) {
                     (Value::Text(name), Some(witness)) => {
                         let index = state
                             .native
@@ -1071,7 +1076,7 @@ impl Running {
                     }
                     _ => Err(Refusal::Type),
                 },
-                "start_read_into" => {
+                WorkOp::StartReadInto => {
                     call.witness.clone().ok_or(Refusal::Type).and_then(
                         |witness| {
                             state.start_into(
@@ -1084,27 +1089,27 @@ impl Running {
                         },
                     )
                 }
-                "file" | "stream" => {
+                WorkOp::File | WorkOp::Stream => {
                     match (&arguments[0], call.witness.clone()) {
                         (Value::Text(name), Some(witness)) => {
-                            state.acquire(name, route.1 == "file", &witness)
+                            state.acquire(name, op == WorkOp::File, &witness)
                         }
                         _ => Err(Refusal::Type),
                     }
                 }
-                "start_read" | "start_stream_read" => {
+                WorkOp::StartRead | WorkOp::StartStreamRead => {
                     call.witness.clone().ok_or(Refusal::Type).and_then(
                         |witness| {
                             state.start(
                                 &arguments[0],
-                                route.1 == "start_read",
+                                op == WorkOp::StartRead,
                                 &witness,
                                 self.site(call),
                             )
                         },
                     )
                 }
-                "wait" => match state.work(&arguments[0]) {
+                WorkOp::Wait => match state.work(&arguments[0]) {
                     Err(error) => Err(error),
                     Ok(_) if !state.native.observe_granted => {
                         Err(Refusal::Grant)
@@ -1149,7 +1154,6 @@ impl Running {
                         }
                     }
                 },
-                _ => Err(Refusal::Profile),
             }
         };
         Route::Reply(result)

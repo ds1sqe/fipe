@@ -1,4 +1,5 @@
 //! Data registry and delayed metadata routing.
+use super::interface::DataOp;
 use super::{
     Call, Execution, Host, Limits, Pending, Progress, Rc, RefCell, Refusal,
     ResourceDomain, Route, Running, Site, Value,
@@ -164,8 +165,9 @@ impl Running {
         &mut self,
         host: &Host,
         call: &Call,
+        kind: MetadataKind,
     ) -> Route {
-        let (label, arguments) = (&*call.label, &call.arguments);
+        let arguments = &call.arguments;
         let result = (|| -> Result<MetadataTicket, MetadataError> {
             let mut state = host.state.borrow_mut();
             if !self.valid
@@ -181,11 +183,6 @@ impl Running {
             if state.data.metadata.len() >= state.data.metadata_limits.pending {
                 return Err(crate::data::DataError::Profile.into());
             }
-            let kind = if label == "request_schema" {
-                MetadataKind::Schema
-            } else {
-                MetadataKind::Field
-            };
             let witness = call
                 .witness
                 .clone()
@@ -295,15 +292,25 @@ impl Running {
         self.pending = None;
         result.map_err(metadata_message)
     }
-    pub(super) fn route_data(&mut self, host: &Host, call: &Call) -> Route {
+    pub(super) fn route_data(
+        &mut self,
+        host: &Host,
+        call: &Call,
+        op: DataOp,
+    ) -> Route {
         let arguments = &call.arguments;
-        let route = (&*call.namespace, &*call.label);
-        if route.1 == "request_schema" || route.1 == "request_field" {
-            return self.capture_metadata(host, call);
+        match op {
+            DataOp::RequestSchema => {
+                return self.capture_metadata(host, call, MetadataKind::Schema)
+            }
+            DataOp::RequestField => {
+                return self.capture_metadata(host, call, MetadataKind::Field)
+            }
+            _ => {}
         }
         let registry = host.state.borrow().data.registry.clone();
         let operation = registry.borrow_mut().prepare(
-            route.1,
+            op,
             arguments,
             call.witness.clone(),
             self.site(call),
