@@ -452,8 +452,10 @@ impl Meter {
         Ok(())
     }
     pub(crate) fn work(&self, amount: usize) -> Result<(), TransferError> {
-        self.run
-            .work(u64::try_from(amount).map_err(|_| super::RunBound::Work)?)?;
+        self.run.transfer_charge(super::Charges {
+            work: u64::try_from(amount).map_err(|_| super::RunBound::Work)?,
+            ..super::Charges::default()
+        })?;
         Ok(())
     }
     pub(crate) fn finish(mut self) -> TransferCharges {
@@ -463,12 +465,20 @@ impl Meter {
     }
 
     pub(crate) fn node(&self) -> Result<(), TransferError> {
-        self.run.nodes(1)?;
+        self.run.transfer_charge(super::Charges {
+            nodes: 1,
+            work: 1,
+            ..super::Charges::default()
+        })?;
         Ok(())
     }
 
     pub(crate) fn edges(&self, count: usize) -> Result<(), TransferError> {
-        self.run.edges(count)?;
+        self.run.transfer_charge(super::Charges {
+            edges: count,
+            work: u64::try_from(count).unwrap_or(u64::MAX),
+            ..super::Charges::default()
+        })?;
         Ok(())
     }
 
@@ -1148,6 +1158,34 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prepaid_layout_counters_leave_opaque_proof_observation_active() {
+        let mut meter = Meter::new(TransferLimits::default()).unwrap();
+        meter
+            .observe(|meter| {
+                let before = meter.allocations.used.get();
+                meter.node()?;
+                meter.edges(10_000)?;
+                meter.work(10_000)?;
+                assert_eq!(meter.allocations.used.get(), before);
+                assert!(meter.allocations.observing.get());
+                let mut values = Vec::<u64>::new();
+                meter.grow(&mut values, 10_000)?;
+                assert_eq!(
+                    meter.allocations.used.get() - before,
+                    10_000 * core::mem::size_of::<u64>()
+                );
+                meter.run.nodes(1)?;
+                assert!(
+                    meter.allocations.used.get()
+                        > before + 10_000 * core::mem::size_of::<u64>()
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert!(!meter.allocations.observing.get());
+    }
+
     #[test]
     fn distinct_data_identity_work_scales_below_quadratic() {
         let work = |count| {

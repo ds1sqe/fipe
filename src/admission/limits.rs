@@ -140,6 +140,23 @@ impl RunMeter {
     pub(crate) const fn is_transfer(&self) -> bool {
         self.transfer_allocations.is_some()
     }
+    /// Counter work whose allocations have separate layout reservations.
+    pub(crate) fn transfer_charge(
+        &self,
+        amount: Charges,
+    ) -> Result<(), RunBound> {
+        let previous = self
+            .transfer_allocations
+            .as_ref()
+            .map(|observer| observer.observing.replace(false));
+        let result = self.reserve(amount);
+        if let (Some(observer), Some(previous)) =
+            (&self.transfer_allocations, previous)
+        {
+            observer.observing.set(previous);
+        }
+        result
+    }
     pub(crate) fn transfer_allocation<T>(
         &self,
         count: usize,
@@ -162,11 +179,12 @@ impl RunMeter {
         length: usize,
     ) -> Result<(), RunBound> {
         let levels = u64::from(usize::BITS - length.leading_zeros()) + 1;
-        self.work(
-            levels
+        self.transfer_charge(Charges {
+            work: levels
                 .checked_mul(12)
                 .ok_or_else(|| self.refuse(RunBound::Work))?,
-        )
+            ..Charges::default()
+        })
     }
     pub(crate) fn transfer_grow<T>(
         &self,
@@ -185,10 +203,11 @@ impl RunMeter {
                     .ok_or_else(|| self.refuse(RunBound::Work))?,
             );
             self.transfer_allocation::<T>(requested)?;
-            self.work(
-                u64::try_from(values.len())
+            self.transfer_charge(Charges {
+                work: u64::try_from(values.len())
                     .map_err(|_| self.refuse(RunBound::Work))?,
-            )?;
+                ..Charges::default()
+            })?;
             values.reserve_exact(requested - values.len());
         }
         Ok(())

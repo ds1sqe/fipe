@@ -1066,3 +1066,54 @@ fn distinct_text_captures_fit_the_default_work_limit() {
         .unwrap();
     assert!(packet.charges().run.work < TransferLimits::default().run.work);
 }
+
+#[test]
+fn data_allocation_allowances_stay_within_measured_envelopes() {
+    // Counting-allocator reference requests on the qualified 64-bit build.
+    for (kind, values, actual, ratio) in [
+        (
+            "Integer",
+            Value::seq((0..100_000).map(Value::Int).collect()),
+            4_800_872usize,
+            3,
+        ),
+        (
+            "String",
+            Value::seq(
+                (0..100_000)
+                    .map(|index| Value::text(&index.to_string()))
+                    .collect(),
+            ),
+            21_506_026usize,
+            6,
+        ),
+    ] {
+        let mut source = session();
+        let code = code(
+            &mut source,
+            &format!("identity: Vec<{kind}> -> Vec<{kind}> = v => v\nidentity"),
+        );
+        let mut machine = CheckedMachine::new(profile(), None);
+        let _ = machine.run(&code, RunLimits::default()).unwrap();
+        let function = machine.retain_result().unwrap();
+        let outcome = machine
+            .run_root(
+                &function,
+                Some(values),
+                RunLimits {
+                    nodes: 4_000_000,
+                    edges: 8_000_000,
+                    ..RunLimits::default()
+                },
+            )
+            .unwrap();
+        assert!(matches!(&outcome, Outcome::Done(Ok(Value::Seq(_)))));
+        let root = machine.retain_result().unwrap();
+        let packet = machine.export(&root, TransferLimits::default()).unwrap();
+        assert!(
+            packet.charges().allocations <= actual * ratio,
+            "{kind}: {:?}",
+            packet.charges()
+        );
+    }
+}

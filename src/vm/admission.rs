@@ -115,7 +115,11 @@ fn visit_transfer_values<'a>(
     meter.transfer_grow(&mut pending, 1)?;
     pending.push(value);
     while let Some(value) = pending.pop() {
-        meter.nodes(1)?;
+        meter.transfer_charge(crate::admission::Charges {
+            nodes: 1,
+            work: 1,
+            ..crate::admission::Charges::default()
+        })?;
         if let Some(identity) = super::resource::allocation(value) {
             meter.transfer_identity_work(seen.len())?;
             if seen.contains(&identity) {
@@ -128,7 +132,11 @@ fn visit_transfer_values<'a>(
         visit(value)?;
         let mut append =
             |values: &'a [Value]| -> Result<(), crate::admission::RunError> {
-                meter.edges(values.len())?;
+                meter.transfer_charge(crate::admission::Charges {
+                    edges: values.len(),
+                    work: u64::try_from(values.len()).unwrap_or(u64::MAX),
+                    ..crate::admission::Charges::default()
+                })?;
                 meter.transfer_grow(&mut pending, values.len())?;
                 pending.extend(values);
                 Ok(())
@@ -141,7 +149,11 @@ fn visit_transfer_values<'a>(
                 append(&function.filled)?;
             }
             Value::Packed(packed) => {
-                meter.edges(1)?;
+                meter.transfer_charge(crate::admission::Charges {
+                    edges: 1,
+                    work: 1,
+                    ..crate::admission::Charges::default()
+                })?;
                 meter.transfer_grow(&mut pending, 1)?;
                 pending.push(packed.value());
             }
