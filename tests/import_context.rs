@@ -1100,3 +1100,40 @@ fn row_colliding_with_host_module_refuses() {
     declarations.module("leaf", "pub value: Integer").unwrap();
     assert_row_collision("leaf", &declarations);
 }
+
+#[test]
+fn unselected_owner_rows_are_not_retained() {
+    let input = library::prepare_bound(
+        &[
+            Source {
+                name: "o",
+                text: "pub value = 1",
+                dependencies: &[],
+            },
+            Source {
+                name: "ghost",
+                text: "not valid source !!!",
+                dependencies: &[],
+            },
+            Source {
+                name: "t",
+                text: "pub value = 2",
+                dependencies: &[],
+            },
+        ],
+        &["o"],
+        &Declarations::new(),
+        LIMITS,
+        &[Binding {
+            owner: "ghost",
+            local: "leaf",
+            target: "t",
+        }],
+    )
+    .unwrap();
+    assert_eq!(input.bindings().count(), 0);
+    assert_eq!(
+        input.sources().map(|(name, _)| name).collect::<Vec<_>>(),
+        ["o"]
+    );
+}
