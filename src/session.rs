@@ -2328,8 +2328,12 @@ mod written_member_tests {
             let delivered = unit(&mut session, implementation);
             let tables = delivered.tables();
             let member = tables.dispatch.iter().find(|member| member.label == label).unwrap();
-            let crate::ir::Implementation::Definition { index, .. } = &member.rows.last().unwrap().target else {
-                panic!("written definition")
+            let row = member.rows.iter().rev().find(|row| {
+                matches!(&row.receiver, crate::ir::Type::Meaning { index, .. }
+                    if tables.meanings[*index].label == "P")
+            }).expect("P receiver");
+            let crate::ir::Implementation::Definition { index, .. } = &row.target else {
+                panic!("written definition for {label}")
             };
             assert!(delivered.written_members.contains(index), "{label}: {:?}", delivered.written_members);
             let ordinary = crate::compile::compile(&delivered);
