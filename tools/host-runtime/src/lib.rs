@@ -54,6 +54,7 @@ use fipe::{
         Value,
     },
 };
+pub mod time;
 use std::{
     fs::File,
     io::{self, Read},
