@@ -39,16 +39,7 @@ impl Infer<'_> {
             .flatten()
             .map(|ty| self.apply(ty))
             .collect();
-        // A chain's intermediate receiver need not be an expression type,
-        // especially when its value was bound on an earlier session line.
-        let mut chain_heads: Vec<_> = self
-            .state
-            .accesses
-            .values()
-            .flatten()
-            .map(|access| self.apply(&access.head))
-            .collect();
-        chain_heads.extend(self.state.roots.values().filter_map(|root| {
+        pending.extend(self.state.roots.values().filter_map(|root| {
             if let crate::typed::Selected::Derived {
                 kind: crate::ir::Derived::Default,
                 ty,
@@ -59,8 +50,6 @@ impl Infer<'_> {
                 None
             }
         }));
-        chain_heads.extend(pending);
-        pending = chain_heads;
         while let Some(ty) = pending.pop() {
             match &ty {
                 Type::Tuple(parts)
@@ -93,6 +82,9 @@ impl Infer<'_> {
                 keep_receiver(&mut receivers, &mut keys, ty, weak);
             }
         }
+        for ty in self.chain_receivers() {
+            keep_receiver(&mut receivers, &mut keys, ty, weak);
+        }
         requests
             .into_iter()
             .map(|(name, receiverless)| {
@@ -111,6 +103,97 @@ impl Infer<'_> {
                 }
             })
             .collect()
+    }
+
+    fn chain_receivers(&mut self) -> Vec<Type> {
+        use crate::typed::{DefaultValue, Selected};
+        let mut receivers: Vec<_> = self
+            .state
+            .accesses
+            .values()
+            .flatten()
+            .filter(|access| {
+                matches!(
+                    access.selected,
+                    Selected::Member { .. }
+                        | Selected::Static { .. }
+                        | Selected::Derived {
+                            kind: crate::ir::Derived::Default,
+                            ..
+                        }
+                )
+            })
+            .map(|access| self.apply(&access.head))
+            .collect();
+        let roots: Vec<_> = self
+            .state
+            .selected
+            .values()
+            .chain(
+                self.state
+                    .accesses
+                    .values()
+                    .flatten()
+                    .map(|access| &access.selected),
+            )
+            .chain(self.state.roots.values().map(|root| &root.root.selected))
+            .filter_map(|selected| match selected {
+                Selected::Member { head, name, .. }
+                | Selected::Static { head, name }
+                    if name == "default" =>
+                {
+                    Some(self.apply(head))
+                }
+                Selected::Derived {
+                    ty,
+                    kind: crate::ir::Derived::Default,
+                } => Some(self.apply(ty)),
+                _ => None,
+            })
+            .collect();
+        let mut seen = Vec::new();
+        for root in roots {
+            if seen.contains(&root) {
+                continue;
+            }
+            seen.push(root.clone());
+            // A derived default can dispatch a concrete nested receiver even
+            // when the following chain steps only read its fields.
+            let saved = self.snapshot();
+            let value =
+                self.default_value(&root, crate::token::Span::default());
+            let mut pending = alloc::vec![&value];
+            while let Some(value) = pending.pop() {
+                match value {
+                    DefaultValue::Record { ty, fields } => {
+                        receivers.push(self.apply(ty));
+                        pending
+                            .extend(fields.iter().map(|(_, _, value)| value));
+                    }
+                    DefaultValue::Array { ty, element } => {
+                        receivers.push(self.apply(ty));
+                        pending.push(element);
+                    }
+                    DefaultValue::Type(ty) => receivers.push(self.apply(ty)),
+                    _ => (),
+                }
+            }
+            let count = self.state.subst.count();
+            self.restore(saved);
+            while self.state.subst.count() < count {
+                self.state.subst.fresh();
+            }
+        }
+        receivers.retain(|ty| {
+            matches!(
+                ty,
+                Type::Unit
+                    | Type::Named { .. }
+                    | Type::Tuple(_)
+                    | Type::Array { .. }
+            )
+        });
+        receivers
     }
 
     /// The members a value packed here can be asked for: each member
@@ -582,7 +665,9 @@ fn renamed(ty: &Type, weak: u32) -> Type {
 }
 
 /// The member a derived operation performs on each part it meets.
-fn derived_member(kind: crate::ir::Derived) -> (alloc::string::String, bool) {
+pub(super) fn derived_member(
+    kind: crate::ir::Derived,
+) -> (alloc::string::String, bool) {
     let (name, receiverless) = match kind {
         crate::ir::Derived::Eq => ("eq", false),
         crate::ir::Derived::Cmp => ("cmp", false),

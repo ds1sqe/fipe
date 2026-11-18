@@ -37,24 +37,6 @@ impl Infer<'_> {
         );
         pending
             .extend(self.state.callee_types.values().map(|ty| self.apply(ty)));
-        let mut chain_heads: Vec<_> = self
-            .state
-            .accesses
-            .values()
-            .flatten()
-            .map(|access| self.apply(&access.head))
-            .collect();
-        chain_heads.extend(self.state.roots.values().filter_map(|root| {
-            if let crate::typed::Selected::Derived {
-                kind: crate::ir::Derived::Default,
-                ty,
-            } = &root.root.selected
-            {
-                Some(self.apply(ty))
-            } else {
-                None
-            }
-        }));
         // A literal pattern's equality is no expression, yet a backend
         // switches on its Bool, so the unit carries that layout too.
         pending.extend(
@@ -70,9 +52,78 @@ impl Infer<'_> {
                 pending.push(self.apply(&operation.ty));
             }
         }
-        // Walk existing expression types first to retain their layout indices.
-        chain_heads.extend(pending);
-        self.record_shapes_from(chain_heads)
+        // Keep existing layout indices; only missing dispatched receivers follow.
+        let heads: Vec<_> = self
+            .state
+            .accesses
+            .values()
+            .flatten()
+            .filter_map(|access| match &access.selected {
+                crate::typed::Selected::Member { .. }
+                | crate::typed::Selected::Static { .. } => {
+                    Some((self.apply(&access.head), None))
+                }
+                crate::typed::Selected::Derived { kind, .. } => {
+                    Some((self.apply(&access.head), Some(*kind)))
+                }
+                _ => None,
+            })
+            .chain(self.state.roots.values().filter_map(|root| {
+                if let crate::typed::Selected::Derived {
+                    kind: crate::ir::Derived::Default,
+                    ty,
+                } = &root.root.selected
+                {
+                    Some((self.apply(ty), Some(crate::ir::Derived::Default)))
+                } else {
+                    None
+                }
+            }))
+            .filter(|(head, _)| !pending.contains(head))
+            .collect();
+        let mut shapes = self.record_shapes_from(pending);
+        let mut seen = Vec::new();
+        for (head, kind) in heads {
+            if matches!(&head, Type::Named { name, arguments } if arguments.is_empty()
+                && shapes.iter().any(|shape| matches!(&shape.ty, Type::Named { name: known, .. } if name == known)))
+            {
+                continue;
+            }
+            if seen.contains(&(head.clone(), kind)) {
+                continue;
+            }
+            seen.push((head.clone(), kind));
+            let mut extra = self.record_shapes_from(alloc::vec![head]);
+            extra.retain(|shape| {
+                !shapes.iter().any(|known| match (&known.ty, &shape.ty) {
+                    (
+                        Type::Named { name: a, .. },
+                        Type::Named { name: b, .. },
+                    ) => a == b,
+                    _ => known.ty == shape.ty,
+                })
+            });
+            if let Some(kind) =
+                kind.filter(|kind| *kind != crate::ir::Derived::Default)
+            {
+                let (name, receiverless) =
+                    super::dispatch::derived_member(kind);
+                // These walkers dispatch only written members of their parts;
+                // their own structural fallback needs no new row or layout.
+                extra.retain(|shape| {
+                    self.dispatch_rows(&shape.ty, &name, receiverless)
+                        .iter()
+                        .any(|row| {
+                            !matches!(
+                                row.selected,
+                                crate::typed::Selected::Derived { .. }
+                            )
+                        })
+                });
+            }
+            shapes.extend(extra);
+        }
+        shapes
     }
 
     pub(super) fn record_shapes_from(
