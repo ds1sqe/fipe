@@ -239,9 +239,8 @@ Tables; no native implementation change is needed. Row indices, matching, field
 priority, tie order and inspection charges are unchanged.
 
 Both the watched `src/compile/dispatch.rs` and its native dispatch copy add a
-private test using
-real session-produced tables to check full-type and head selection at generated
-and written stages. Its production code, including both native-copied selector
+private test using real session-produced tables to check full-type and head
+selection at generated and written stages. Its production code, including both native-copied selector
 calls, is byte-identical to the previous source. The native test checks its own
 full-type and head selectors against the same session stages. The updated source
 hash includes tests.

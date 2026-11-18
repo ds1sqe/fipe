@@ -702,7 +702,7 @@ mod default_precedence_tests {
     use super::*;
 
     #[test]
-    fn session_default_precedence_is_shared_by_both_compiler_selectors() {
+    fn session_default_precedence_is_shared_by_both_native_selectors() {
         use fipe::{decl::Declarations, embed::Outcome, session::Session};
 
         let mut session = Session::new(Declarations::new());
