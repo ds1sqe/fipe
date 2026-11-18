@@ -283,6 +283,7 @@ impl Product for DefaultValue {
         input.meter.work(frozen.0.len())?;
         heights.resize(frozen.0.len(), 0_usize);
         for (index, node) in frozen.0.iter().enumerate().rev() {
+            input.meter.allocation::<Self>(4)?;
             input.meter.node()?;
             input.meter.add(super::super::TransferBound::Bytes, 1)?;
             let mut height = 1;

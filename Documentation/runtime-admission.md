@@ -703,9 +703,32 @@ conservative allocation charges, path depth and roots, together with ordinary
 graph/work quotas. They do not promise heap, CPU or latency bounds. Transfer is
 not persistence or native-resource sharing.
 
-The 128 MiB allocation default is provisional. Full callable metadata can
-currently exceed it even for a small program; callers can supply an explicit
-larger limit while representative measurements establish the default.
+The allocation default is 512 MiB of conservative logical cumulative allowance,
+charged before allocation. It is not allocator bytes or resident memory. A
+small callable costs about 144 MB (138 MiB) of this allowance because a packet
+carries the complete checked source, type and catalog evidence of everything
+its build was checked against, including Prelude. The default is sized from
+the four measured builds below; callers transferring larger builds must raise
+it explicitly. Other independent defaults are unchanged.
+
+Controlled buffers charge requested capacities/layouts, including coexistence,
+growth and iterative cleanup. Container internals and existing graph proof use
+conservative slots: 512 bytes per owned scratch item, eight slots per graph
+node/member, four per edge, and 64 bytes per work unit for byte/index scratch.
+These reservations share the same transfer allocation ledger. They deliberately
+overcount comparisons and possible simultaneous buffers; they do not measure
+the allocator. Ordinary admission has no transfer observer.
+
+Measured logical allocation charges in bytes (independent fresh export/import
+meters). Packet bytes are the structured content counter; this private Rust
+packet has no serialized wire length.
+
+| Program | Packet bytes | Export allocation charge | Import allocation charge |
+| --- | ---: | ---: | ---: |
+| Captured Text closure | 5,181,978 | 144,422,449 | 157,474,730 |
+| Integer identity | 5,179,166 | 144,055,008 | 145,717,167 |
+| Standard `wc.fipe` | 6,277,386 | 168,070,560 | 375,360,703 |
+| Prelude map/filter/sort | 5,206,584 | 172,543,154 | 256,939,335 |
 
 ## Call identity
 

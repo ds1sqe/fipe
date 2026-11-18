@@ -1280,6 +1280,18 @@ enum SourceWork<'a> {
         fields: Vec<usize>,
     },
 }
+// Keep the transfer proof's logical scratch slot large enough for its owned
+// work items; child arrays receive their own edge/work reservations.
+const _: () = {
+    use core::mem::size_of;
+    let slot = super::limits::TRANSFER_SCRATCH_SLOT;
+    assert!(size_of::<SourceWork<'static>>() <= slot);
+    assert!(size_of::<Context<'static>>() <= slot);
+    assert!(size_of::<Call>() <= slot);
+    assert!(size_of::<CallableView<'static>>() <= slot);
+    assert!(size_of::<ValueSource<'static>>() <= slot);
+    assert!(size_of::<DefaultPart<'static>>() <= slot);
+};
 struct AdmissionUse<'a> {
     goal: usize,
     original: ValueSource<'a>,

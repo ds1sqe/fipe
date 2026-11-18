@@ -1377,6 +1377,7 @@ pub enum FrozenValue {
 impl Product for crate::value::Value {
     type Owned = FrozenValue;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        out.meter.allocation::<Self>(4)?;
         out.meter.add(super::TransferBound::Bytes, 1)?;
         Ok(match self {
             Self::Unit => FrozenValue::Unit,
@@ -1415,6 +1416,7 @@ impl Product for crate::value::Value {
         })
     }
     fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        input.meter.allocation::<Self>(4)?;
         input.meter.add(super::TransferBound::Bytes, 1)?;
         Ok(match value {
             FrozenValue::Unit => Self::Unit,
@@ -1623,6 +1625,10 @@ impl Product for crate::value::Packed {
         })
     }
     fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        // Its private payload's iterative release uses one temporary Rc shell.
+        input.meter.allocation::<Self>(1)?;
+        input.meter.allocation::<usize>(2)?;
+        input.meter.allocation::<crate::value::Value>(4)?;
         let source =
             <Rc<crate::value::Meaning> as Product>::thaw(&value.source, input)?;
         let target =
@@ -2414,7 +2420,7 @@ mod tests {
                     let root = machine.retain_result().unwrap();
                     let limits = TransferLimits {
                         depth: 2049,
-                        allocations: 256 * 1024 * 1024,
+                        allocations: 1024 * 1024 * 1024,
                         ..TransferLimits::default()
                     };
                     let mut meter = Meter::new(limits).unwrap();
@@ -2476,7 +2482,7 @@ mod tests {
                     );
                     let limits = TransferLimits {
                         depth: if path == 1 { 2048 } else { 2049 },
-                        allocations: 256 * 1024 * 1024,
+                        allocations: 1024 * 1024 * 1024,
                         ..TransferLimits::default()
                     };
                     let result =
@@ -2593,131 +2599,159 @@ mod tests {
         drop(staged);
         assert!(used.run.members > 0, "destination comparisons are charged");
         for index in 0..9 {
-            let mut exact = generous;
-            match index {
-                0 => exact.bytes = used.bytes,
-                1 => exact.payload = used.payload,
-                2 => exact.allocations = used.allocations,
-                3 => exact.depth = used.depth,
-                4 => exact.roots = used.roots,
-                5 => exact.run.nodes = used.run.nodes,
-                6 => exact.run.edges = used.run.edges,
-                7 => exact.run.work = used.run.work,
-                8 => exact.run.members = used.run.members,
-                _ => unreachable!(),
-            }
-            let mut less = exact;
-            match index {
-                0 => less.bytes -= 1,
-                1 => less.payload -= 1,
-                2 => less.allocations -= 1,
-                3 => less.depth -= 1,
-                4 => less.roots -= 1,
-                5 => less.run.nodes -= 1,
-                6 => less.run.edges -= 1,
-                7 => less.run.work -= 1,
-                8 => less.run.members -= 1,
-                _ => unreachable!(),
-            }
-            let packet = machine.export(&root, generous).unwrap();
-            let original = packet.charges();
-            let Err(failure) =
-                CheckedMachine::import(packet, Rc::clone(&profile), None, less)
-            else {
-                panic!("one less {index}")
-            };
-            let (packet, error) = failure.into_parts();
-            assert_eq!(packet.charges(), original);
-            assert_eq!(calls.get(), 0, "one-less refusal cannot call the host");
-            match (index, error) {
-                (
+            for zero in [false, true] {
+                let mut exact = generous;
+                match index {
+                    0 => exact.bytes = used.bytes,
+                    1 => exact.payload = used.payload,
+                    2 => exact.allocations = used.allocations,
+                    3 => exact.depth = used.depth,
+                    4 => exact.roots = used.roots,
+                    5 => exact.run.nodes = used.run.nodes,
+                    6 => exact.run.edges = used.run.edges,
+                    7 => exact.run.work = used.run.work,
+                    8 => exact.run.members = used.run.members,
+                    _ => unreachable!(),
+                }
+                let mut less = exact;
+                match index {
+                    0 => less.bytes = if zero { 0 } else { exact.bytes - 1 },
+                    1 => {
+                        less.payload = if zero { 0 } else { exact.payload - 1 }
+                    }
+                    2 => {
+                        less.allocations =
+                            if zero { 0 } else { exact.allocations - 1 }
+                    }
+                    3 => less.depth = if zero { 0 } else { exact.depth - 1 },
+                    4 => less.roots = if zero { 0 } else { exact.roots - 1 },
+                    5 => {
+                        less.run.nodes =
+                            if zero { 0 } else { exact.run.nodes - 1 }
+                    }
+                    6 => {
+                        less.run.edges =
+                            if zero { 0 } else { exact.run.edges - 1 }
+                    }
+                    7 => {
+                        less.run.work =
+                            if zero { 0 } else { exact.run.work - 1 }
+                    }
+                    8 => {
+                        less.run.members =
+                            if zero { 0 } else { exact.run.members - 1 }
+                    }
+                    _ => unreachable!(),
+                }
+                let packet = machine.export(&root, generous).unwrap();
+                let original = packet.charges();
+                let Err(failure) = CheckedMachine::import(
+                    packet,
+                    Rc::clone(&profile),
+                    None,
+                    less,
+                ) else {
+                    panic!("one less {index}")
+                };
+                let (packet, error) = failure.into_parts();
+                assert_eq!(packet.charges(), original);
+                assert_eq!(
+                    calls.get(),
                     0,
-                    TransferError::LimitExceeded {
-                        bound: crate::admission::TransferBound::Bytes,
-                        ..
-                    },
-                )
-                | (
-                    1,
-                    TransferError::LimitExceeded {
-                        bound: crate::admission::TransferBound::Payload,
-                        ..
-                    },
-                )
-                | (
-                    2,
-                    TransferError::LimitExceeded {
-                        bound: crate::admission::TransferBound::Allocations,
-                        ..
-                    },
-                )
-                | (
-                    3,
-                    TransferError::LimitExceeded {
-                        bound: crate::admission::TransferBound::Depth,
-                        ..
-                    },
-                )
-                | (
-                    4,
-                    TransferError::LimitExceeded {
-                        bound: crate::admission::TransferBound::Roots,
-                        ..
-                    },
-                )
-                | (
-                    5,
-                    TransferError::Run(
-                        crate::admission::RunError::LimitExceeded {
-                            bound: crate::admission::RunBound::Nodes,
+                    "one-less refusal cannot call the host"
+                );
+                match (index, error) {
+                    (
+                        0,
+                        TransferError::LimitExceeded {
+                            bound: crate::admission::TransferBound::Bytes,
                             ..
                         },
-                    ),
-                )
-                | (
-                    6,
-                    TransferError::Run(
-                        crate::admission::RunError::LimitExceeded {
-                            bound: crate::admission::RunBound::Edges,
+                    )
+                    | (
+                        1,
+                        TransferError::LimitExceeded {
+                            bound: crate::admission::TransferBound::Payload,
                             ..
                         },
-                    ),
-                )
-                | (
-                    7,
-                    TransferError::Run(
-                        crate::admission::RunError::LimitExceeded {
-                            bound: crate::admission::RunBound::Work,
+                    )
+                    | (
+                        2,
+                        TransferError::LimitExceeded {
+                            bound: crate::admission::TransferBound::Allocations,
                             ..
                         },
-                    ),
-                )
-                | (
-                    8,
-                    TransferError::Run(
-                        crate::admission::RunError::LimitExceeded {
-                            bound: crate::admission::RunBound::Members,
+                    )
+                    | (
+                        3,
+                        TransferError::LimitExceeded {
+                            bound: crate::admission::TransferBound::Depth,
                             ..
                         },
-                    ),
-                ) => (),
-                (index, error) => panic!("wrong refusal {index}: {error:?}"),
+                    )
+                    | (
+                        4,
+                        TransferError::LimitExceeded {
+                            bound: crate::admission::TransferBound::Roots,
+                            ..
+                        },
+                    )
+                    | (
+                        5,
+                        TransferError::Run(
+                            crate::admission::RunError::LimitExceeded {
+                                bound: crate::admission::RunBound::Nodes,
+                                ..
+                            },
+                        ),
+                    )
+                    | (
+                        6,
+                        TransferError::Run(
+                            crate::admission::RunError::LimitExceeded {
+                                bound: crate::admission::RunBound::Edges,
+                                ..
+                            },
+                        ),
+                    )
+                    | (
+                        7,
+                        TransferError::Run(
+                            crate::admission::RunError::LimitExceeded {
+                                bound: crate::admission::RunBound::Work,
+                                ..
+                            },
+                        ),
+                    )
+                    | (
+                        8,
+                        TransferError::Run(
+                            crate::admission::RunError::LimitExceeded {
+                                bound: crate::admission::RunBound::Members,
+                                ..
+                            },
+                        ),
+                    ) => (),
+                    (index, error) => {
+                        panic!("wrong refusal {index}: {error:?}")
+                    }
+                }
+                let (_machine, imported) = CheckedMachine::import(
+                    packet,
+                    Rc::clone(&profile),
+                    None,
+                    exact,
+                )
+                .unwrap_or_else(|failure| {
+                    panic!("exact {index}: {:?}", failure.into_parts().1)
+                });
+                assert!(matches!(imported.value, Value::Function(_)));
+                assert_eq!(
+                    calls.get(),
+                    0,
+                    "exact import only proves the host call"
+                );
             }
-            let (_machine, imported) = CheckedMachine::import(
-                packet,
-                Rc::clone(&profile),
-                None,
-                exact,
-            )
-            .unwrap_or_else(|failure| {
-                panic!("exact {index}: {:?}", failure.into_parts().1)
-            });
-            assert!(matches!(imported.value, Value::Function(_)));
-            assert_eq!(
-                calls.get(),
-                0,
-                "exact import only proves the host call"
-            );
         }
     }
 

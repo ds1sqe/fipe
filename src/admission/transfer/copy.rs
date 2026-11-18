@@ -193,82 +193,41 @@ impl Meter {
         &mut self,
         source: &crate::types::Subst,
     ) -> Result<crate::types::Subst, TransferError> {
-        let mut pending = Vec::new();
-        self.grow(&mut pending, source.bindings().len())?;
-        pending
-            .extend(source.bindings().iter().flatten().map(|ty| (ty, 1_usize)));
-        while let Some((ty, depth)) = pending.pop() {
-            self.work(1)?;
-            self.depth(depth)?;
-            let depth = depth.checked_add(1).ok_or_else(invalid)?;
-            match ty {
-                Type::Named { arguments, .. }
-                | Type::Sum(arguments)
-                | Type::Tuple(arguments)
-                | Type::Either(arguments)
-                | Type::Both(arguments) => {
-                    self.grow(&mut pending, arguments.len())?;
-                    pending.extend(arguments.iter().map(|ty| (ty, depth)));
-                }
-                Type::Not(inner) => {
-                    self.grow(&mut pending, 1)?;
-                    pending.push((inner, depth));
-                }
-                Type::Array {
-                    element: first,
-                    length: second,
-                }
-                | Type::Function {
-                    parameter: first,
-                    result: second,
-                }
-                | Type::Limited {
-                    name: first,
-                    meaning: second,
-                } => {
-                    self.grow(&mut pending, 2)?;
-                    pending.push((first, depth));
-                    pending.push((second, depth));
-                }
-                Type::Unit
-                | Type::Var(_)
-                | Type::Number(_)
-                | Type::Rigid(_) => (),
-            }
+        self.add(TransferBound::Bytes, 16)?;
+        self.add(TransferBound::Bytes, source.bindings().len())?;
+        self.payload::<Option<Type>>(source.bindings().len())?;
+        // The existing copier uses push growth; reserve all requested capacities.
+        self.allocation::<Option<Type>>(
+            source.bindings().len().checked_mul(4).ok_or_else(invalid)?,
+        )?;
+        self.payload::<(Type, Type)>(source.saved_lengths().len())?;
+        self.allocation::<(Type, Type)>(
+            source
+                .saved_lengths()
+                .len()
+                .checked_mul(4)
+                .ok_or_else(invalid)?,
+        )?;
+        for ty in source.bindings().iter().flatten() {
+            self.reserve_source_type(ty)?;
         }
-        // Effective saved substitutions are owned source evidence. The existing
-        // owner API intentionally excludes live trial bookkeeping.
+        for (left, right) in source.saved_lengths() {
+            self.reserve_source_type(left)?;
+            self.reserve_source_type(right)?;
+        }
+        // Preserve the owner's exact saved equations, excluding trial state.
         let mut failure = None;
         let mut charge = |nodes: usize, edges: usize, work: u64| {
-            let result = (|| {
-                self.run.reserve(crate::admission::Charges {
+            self.run
+                .reserve(crate::admission::Charges {
                     nodes,
                     edges,
                     members: 0,
                     work,
-                })?;
-                let work = usize::try_from(work)
-                    .map_err(|_| super::bounded(TransferBound::Bytes))?;
-                let extent = nodes
-                    .checked_add(edges)
-                    .and_then(|n| n.checked_add(work))
-                    .ok_or_else(invalid)?;
-                // The substitution's private owner reports logical extents,
-                // not physical layouts; charge a documented conservative
-                // eight scalar bytes per reported extent.
-                let bytes = extent.checked_mul(8).ok_or_else(invalid)?;
-                self.add(TransferBound::Bytes, bytes)?;
-                self.add(TransferBound::Payload, bytes)?;
-                self.allocation::<Type>(extent)?;
-                Ok::<_, TransferError>(())
-            })();
-            match result {
-                Ok(()) => Ok(()),
-                Err(error) => {
-                    failure = Some(error);
-                    Err(())
-                }
-            }
+                })
+                .map_err(|error| {
+                    failure = Some(TransferError::from(error));
+                })
         };
         source
             .copied_using(&mut crate::types::TypeWork::bounded(&mut charge))
@@ -531,6 +490,19 @@ impl Meter {
         &mut self,
         source: &Type,
     ) -> Result<SourceTypes, TransferError> {
+        self.reserve_source_type(source)?;
+        // The original copier independently reserves graph and work charges.
+        crate::admission::producer::Copier {
+            meter: Rc::clone(&self.run),
+        }
+        .source_type(source)
+        .map_err(TransferError::from)
+    }
+
+    fn reserve_source_type(
+        &mut self,
+        source: &Type,
+    ) -> Result<(), TransferError> {
         let mut pending = Vec::new();
         self.grow(&mut pending, 1)?;
         pending.push((source, 1_usize));
@@ -625,13 +597,7 @@ impl Meter {
                 | Type::Rigid(_) => (),
             }
         }
-        // The copier reserves graph/work charges itself; the complete layout
-        // allowance above was reserved before it could allocate anything.
-        let copied = crate::admission::producer::Copier {
-            meter: Rc::clone(&self.run),
-        }
-        .source_type(source)?;
-        Ok(copied)
+        Ok(())
     }
 }
 
@@ -643,6 +609,70 @@ mod tests {
         admission::TransferLimits,
         value::{resource::Values, Value},
     };
+
+    #[test]
+    fn saved_numeric_equations_pay_content_depth_and_exact_copy_limits() {
+        let mut subst = crate::types::Subst::default();
+        let var = subst.fresh();
+        let mut deep = Type::Rigid("saved numeric atom".into());
+        for _ in 0..64 {
+            deep = Type::Not(alloc::boxed::Box::new(deep));
+        }
+        let equation = SourceTypes(alloc::vec![Type::Sum(alloc::vec![
+            Type::Var(var),
+            Type::Var(var),
+            deep,
+        ])]);
+        assert!(subst
+            .unify_using(
+                &equation.0[0],
+                &Type::Number(crate::token::Magnitude::from(1_u64)),
+                &mut crate::types::TypeWork::bounded(&mut |_, _, _| Ok(())),
+            )
+            .unwrap());
+        assert!(subst.bindings().iter().all(Option::is_none));
+        assert_eq!(subst.saved_lengths().len(), 1);
+        let mut measured = Meter::new(TransferLimits::default()).unwrap();
+        let copied = measured.substitution(&subst).unwrap();
+        assert_eq!(copied, subst);
+        let used = measured.finish();
+        assert_eq!(used.depth, 66);
+        assert!(used.payload >= "saved numeric atom".len());
+        for bound in [
+            TransferBound::Bytes,
+            TransferBound::Payload,
+            TransferBound::Allocations,
+            TransferBound::Depth,
+        ] {
+            for less in [false, true] {
+                let mut limits = TransferLimits {
+                    bytes: used.bytes,
+                    payload: used.payload,
+                    allocations: used.allocations,
+                    depth: used.depth,
+                    ..TransferLimits::default()
+                };
+                if less {
+                    match bound {
+                        TransferBound::Bytes => limits.bytes -= 1,
+                        TransferBound::Payload => limits.payload -= 1,
+                        TransferBound::Allocations => limits.allocations -= 1,
+                        TransferBound::Depth => limits.depth -= 1,
+                        TransferBound::Roots => unreachable!(),
+                    }
+                }
+                let result = Meter::new(limits)
+                    .and_then(|mut meter| meter.substitution(&subst));
+                if less {
+                    assert!(
+                        matches!(result, Err(TransferError::LimitExceeded { bound: actual, .. }) if actual == bound)
+                    );
+                } else {
+                    assert_eq!(result.unwrap(), subst);
+                }
+            }
+        }
+    }
 
     #[test]
     fn shared_value_height_counts_the_longest_alias_path() {

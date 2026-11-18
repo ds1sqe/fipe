@@ -16,8 +16,17 @@ pub mod source;
 /// Independent logical transfer quotas. These confer no execution authority
 /// and do not bound allocator overhead, RSS, CPU time or latency.
 ///
-/// The 128 MiB allocation default is provisional: full callable metadata for
-/// a small program can require an explicitly larger allocation limit.
+/// The 512 MiB allocation default covers the measured checked callable builds.
+/// Larger builds need an explicitly larger allowance.
+///
+/// Measured allocation charges (bytes), including full checked Prelude evidence:
+///
+/// | Program | Export | Import |
+/// | --- | ---: | ---: |
+/// | Captured Text closure | 144,422,449 | 157,474,730 |
+/// | Integer identity | 144,055,008 | 145,717,167 |
+/// | Standard `wc.fipe` | 168,070,560 | 375,360,703 |
+/// | Prelude map/filter/sort | 172,543,154 | 256,939,335 |
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransferLimits {
     /// Ordinary graph, comparison and work quotas for this attempt.
@@ -26,7 +35,10 @@ pub struct TransferLimits {
     pub bytes: usize,
     /// Logical reconstructed payload bytes, excluding reference headers.
     pub payload: usize,
-    /// Conservative logical allocation charge, including temporary storage.
+    /// Conservative logical cumulative allowance, reserved before allocation,
+    /// including temporary storage; not allocator bytes or resident memory.
+    /// Even a small callable costs about 144 MB (138 MiB) because it retains
+    /// complete checked source, type and catalog evidence, including Prelude.
     pub allocations: usize,
     /// Maximum value, type or predicate path depth, including aliased paths.
     pub depth: usize,
@@ -39,7 +51,7 @@ impl Default for TransferLimits {
             run: RunLimits::default(),
             bytes: 64 * 1024 * 1024,
             payload: 64 * 1024 * 1024,
-            allocations: 128 * 1024 * 1024,
+            allocations: 512 * 1024 * 1024,
             depth: 256,
             roots: 65_536,
         }
@@ -266,21 +278,32 @@ pub struct Meter {
     limits: TransferLimits,
     used: TransferCharges,
     inspecting: bool,
+    allocations: Rc<super::limits::TransferAllocations>,
 }
 impl Meter {
     pub(crate) fn new(limits: TransferLimits) -> Result<Self, TransferError> {
         let allocation = core::mem::size_of::<RunMeter>()
-            + 2 * core::mem::size_of::<usize>();
+            + core::mem::size_of::<super::limits::TransferAllocations>()
+            + 4 * core::mem::size_of::<usize>();
         if allocation > limits.allocations {
             return Err(bounded(TransferBound::Allocations));
         }
+        let allocations = Rc::new(super::limits::TransferAllocations::new(
+            limits.allocations,
+        ));
         let mut meter = Self {
-            run: Rc::new(RunMeter::new(limits.run)),
+            run: Rc::new(RunMeter::for_transfer(
+                limits.run,
+                Rc::clone(&allocations),
+            )),
             limits,
             used: TransferCharges::default(),
             inspecting: false,
+            allocations,
         };
         meter.add(TransferBound::Allocations, allocation)?;
+        // Iterative root/failure guards start with a Value worklist.
+        meter.allocation::<Value>(4)?;
         meter.add(TransferBound::Roots, 1)?;
         meter.add(TransferBound::Bytes, HEADER)?;
         Ok(meter)
@@ -290,6 +313,12 @@ impl Meter {
         bound: TransferBound,
         count: usize,
     ) -> Result<(), TransferError> {
+        if bound == TransferBound::Allocations {
+            return self
+                .allocations
+                .reserve(count)
+                .map_err(|()| bounded(bound));
+        }
         if self.inspecting
             && matches!(bound, TransferBound::Bytes | TransferBound::Payload)
         {
@@ -301,7 +330,7 @@ impl Meter {
                 (&mut self.used.payload, self.limits.payload)
             }
             TransferBound::Allocations => {
-                (&mut self.used.allocations, self.limits.allocations)
+                unreachable!("shared allocation ledger")
             }
             TransferBound::Roots => (&mut self.used.roots, self.limits.roots),
             TransferBound::Depth => return Err(invalid()),
@@ -349,6 +378,29 @@ impl Meter {
         self.inspecting = previous;
         result
     }
+    pub(crate) fn observe<T>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<T, TransferError>,
+    ) -> Result<T, TransferError> {
+        struct Restore(Rc<super::limits::TransferAllocations>, bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                self.0.observing.set(self.1);
+            }
+        }
+        let restore = Restore(
+            Rc::clone(&self.allocations),
+            self.allocations.observing.replace(true),
+        );
+        let result = operation(self);
+        let exhausted = restore.0.exhausted.get();
+        drop(restore);
+        if exhausted {
+            Err(bounded(TransferBound::Allocations))
+        } else {
+            result
+        }
+    }
     pub(crate) fn grow<T>(
         &mut self,
         values: &mut Vec<T>,
@@ -378,6 +430,7 @@ impl Meter {
     }
     pub(crate) fn finish(mut self) -> TransferCharges {
         self.used.run = self.run.charges();
+        self.used.allocations = self.allocations.used.get();
         self.used
     }
 
@@ -532,6 +585,7 @@ fn freeze_using(
         match visit {
             Visit::Enter(value, depth) => {
                 meter.depth(depth)?;
+                meter.allocation::<Value>(4)?;
                 meter.run.edges(1)?;
                 meter.add(TransferBound::Bytes, 9)?;
                 let Some((kind, address)) = key(value) else {
@@ -828,6 +882,7 @@ fn thaw_data(
     let mut arena = Arena(Vec::with_capacity(packet.nodes.len()));
     for node in &packet.nodes {
         meter.run.nodes(1)?;
+        meter.allocation::<Value>(4)?; // arena's iterative failure cleanup
         let local = match node {
             Node::Big(v) => {
                 let bytes = v
@@ -858,6 +913,9 @@ fn thaw_data(
             Node::Values(v) => {
                 meter.run.edges(v.len())?;
                 meter.allocation::<Value>(v.len())?;
+                meter.allocation::<Value>(
+                    v.len().checked_mul(4).ok_or_else(invalid)?,
+                )?;
                 meter.allocation::<Vec<Value>>(1)?;
                 meter.allocation::<usize>(2)?;
                 let mut values =
@@ -953,15 +1011,21 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         }
         let mut meter = Meter::new(limits)?;
         let mut source = false;
-        crate::vm::admission::visit_values(&root.value, &meter.run, |value| {
-            source |= matches!(
-                value,
-                Value::Record(_)
-                    | Value::Function(_)
-                    | Value::Meaning(_)
-                    | Value::Packed(_)
-            );
-            Ok(())
+        meter.observe(|meter| {
+            Ok(crate::vm::admission::visit_values(
+                &root.value,
+                &meter.run,
+                |value| {
+                    source |= matches!(
+                        value,
+                        Value::Record(_)
+                            | Value::Function(_)
+                            | Value::Meaning(_)
+                            | Value::Packed(_)
+                    );
+                    Ok(())
+                },
+            )?)
         })?;
         if !source {
             return freeze_using(&root.value, None, meter);
@@ -1053,6 +1117,66 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn transfer_allocation_observer_shares_explicit_layout_charges() {
+        use super::*;
+        let operation = |meter: &mut Meter| {
+            let mut scratch = Vec::<u64>::new();
+            meter.grow(&mut scratch, 3)?;
+            meter.observe(|meter| {
+                meter.run.nodes(2)?;
+                meter.run.edges(3)?;
+                meter.run.work(5)?;
+                Ok(())
+            })?;
+            assert!(!meter.allocations.observing.get());
+            let before = meter.allocations.used.get();
+            // An attached but inactive observer leaves the original run charges.
+            meter.run.work(7)?;
+            assert_eq!(meter.allocations.used.get(), before);
+            Ok(())
+        };
+        let mut measured = Meter::new(TransferLimits::default()).unwrap();
+        operation(&mut measured).unwrap();
+        let used = measured.finish();
+        assert_eq!(used.run.work, 17);
+        for less in [false, true] {
+            let mut meter = Meter::new(TransferLimits {
+                allocations: used.allocations - usize::from(less),
+                ..TransferLimits::default()
+            })
+            .unwrap();
+            let result = operation(&mut meter);
+            if less {
+                assert!(matches!(
+                    result,
+                    Err(TransferError::LimitExceeded {
+                        bound: TransferBound::Allocations,
+                        ..
+                    })
+                ));
+            } else {
+                result.unwrap();
+                assert_eq!(meter.finish(), used);
+            }
+        }
+        let mut overflow = Meter::new(TransferLimits {
+            allocations: usize::MAX,
+            run: RunLimits {
+                work: u64::MAX,
+                ..RunLimits::default()
+            },
+            ..TransferLimits::default()
+        })
+        .unwrap();
+        assert!(matches!(
+            overflow.observe(|meter| Ok(meter.run.work(u64::MAX)?)),
+            Err(TransferError::LimitExceeded {
+                bound: TransferBound::Allocations,
+                ..
+            })
+        ));
+    }
     use super::*;
 
     #[test]

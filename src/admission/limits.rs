@@ -1,5 +1,72 @@
 //! Inclusive logical accounting shared by independent preparation/event meters.
+use alloc::rc::Rc;
 use core::cell::Cell;
+
+/// Transfer proof scratch uses bounded logical slots, not allocator telemetry.
+pub(super) const TRANSFER_SCRATCH_SLOT: usize = 512;
+
+#[derive(Debug)]
+pub(super) struct TransferAllocations {
+    limit: usize,
+    pub(super) used: Cell<usize>,
+    pub(super) observing: Cell<bool>,
+    pub(super) exhausted: Cell<bool>,
+}
+impl TransferAllocations {
+    pub(super) const fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            used: Cell::new(0),
+            observing: Cell::new(false),
+            exhausted: Cell::new(false),
+        }
+    }
+    pub(super) fn reserve(&self, bytes: usize) -> Result<(), ()> {
+        self.used
+            .get()
+            .checked_add(bytes)
+            .filter(|used| *used <= self.limit)
+            .map_or_else(
+                || {
+                    self.exhausted.set(true);
+                    Err(())
+                },
+                |used| {
+                    self.used.set(used);
+                    Ok(())
+                },
+            )
+    }
+    fn observe(&self, amount: Charges) -> Result<(), ()> {
+        if !self.observing.get() {
+            return Ok(());
+        }
+        // Node/member headers and queues: eight slots. Edges, cloned source
+        // arrays and Vec growth: four slots. Work-only bytes/index pairs: four
+        // pairs. These include coexisting growth and failure-cleanup storage.
+        let bytes = (|| {
+            amount
+                .nodes
+                .checked_add(amount.members)?
+                .checked_mul(8 * TRANSFER_SCRATCH_SLOT)?
+                .checked_add(
+                    amount.edges.checked_mul(4 * TRANSFER_SCRATCH_SLOT)?,
+                )?
+                .checked_add(
+                    usize::try_from(amount.work).ok()?.checked_mul(
+                        4 * core::mem::size_of::<(usize, usize)>(),
+                    )?,
+                )
+        })();
+        bytes.map_or_else(
+            || {
+                self.exhausted.set(true);
+                Err(())
+            },
+            |bytes| self.reserve(bytes),
+        )
+    }
+}
 
 /// Logical quotas; these do not impose allocator or wall-clock limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +112,7 @@ pub struct RunMeter {
     limits: RunLimits,
     charges: Cell<Charges>,
     exhausted: Cell<Option<RunBound>>,
+    transfer_allocations: Option<Rc<TransferAllocations>>,
 }
 impl RunMeter {
     pub(crate) const fn new(limits: RunLimits) -> Self {
@@ -57,6 +125,16 @@ impl RunMeter {
                 work: 0,
             }),
             exhausted: Cell::new(None),
+            transfer_allocations: None,
+        }
+    }
+    pub(super) fn for_transfer(
+        limits: RunLimits,
+        allocations: Rc<TransferAllocations>,
+    ) -> Self {
+        Self {
+            transfer_allocations: Some(allocations),
+            ..Self::new(limits)
         }
     }
     /// Reserve every counter atomically, before the operation or allocation.
@@ -100,6 +178,11 @@ impl RunMeter {
         })();
         match proposed {
             Ok(charges) => {
+                if let Some(observer) = &self.transfer_allocations {
+                    observer
+                        .observe(amount)
+                        .map_err(|()| self.refuse(RunBound::Work))?;
+                }
                 self.charges.set(charges);
                 Ok(())
             }

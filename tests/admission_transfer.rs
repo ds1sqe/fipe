@@ -145,6 +145,23 @@ fn retained_callable_runs_on_another_thread_without_replaying_main() {
 }
 
 #[test]
+fn captured_text_closure_returns_worker_result_on_destination_thread() {
+    let packet = std::thread::spawn(|| {
+        let mut source = session();
+        let code = code(&mut source, "make: String -> (String -> String) = greeting => (suffix => greeting | concat suffix)\nmake \"hello\"");
+        let mut machine = CheckedMachine::new(profile(), None);
+        let result = machine.run(&code, RunLimits::default()).unwrap();
+        assert!(matches!(result, Outcome::Done(Ok(Value::Function(_)))));
+        let root = machine.retain_result().unwrap();
+        machine.export(&root, TransferLimits::default()).unwrap()
+    }).join().unwrap();
+    std::thread::spawn(move || {
+        let (mut machine, root) = unwrap_import(CheckedMachine::import(packet, profile(), None, TransferLimits::default()));
+        assert!(matches!(machine.run_root(&root, Some(Value::text(" worker")), RunLimits::default()).unwrap(), Outcome::Done(Ok(Value::Text(text))) if &*text == "hello worker"));
+    }).join().unwrap();
+}
+
+#[test]
 fn root_refusals_precede_effects_and_reprofile_checks_the_active_entry() {
     let mut source = CheckedSession::new(
         header("pub echo: Integer -> Integer"),
@@ -387,88 +404,116 @@ fn failed_import_returns_the_original_packet_for_retry() {
 }
 
 #[test]
-fn data_export_quotas_accept_exact_and_refuse_one_less_without_effects() {
-    let signature = "pub echo: Integer -> Integer";
-    let calls = Rc::new(Cell::new(0));
-    let mut source = CheckedSession::new(
-        header(signature),
-        check::Options::default(),
-        Limits::default(),
-        ProducerLimits::default(),
-    )
-    .unwrap();
-    let code = code(
-        &mut source,
+#[expect(
+    clippy::too_many_lines,
+    reason = "the same inclusive/one-less/zero matrix covers data and checked callables"
+)]
+fn export_quotas_accept_exact_and_refuse_one_less_without_effects() {
+    for text in [
         "s = \"λ\\0\"\n(s, [s, s], 18446744073709551616)",
-    );
-    let mut machine = CheckedMachine::new(
-        counting_profile(signature, true, Rc::clone(&calls)),
-        None,
-    );
-    let _ = machine.run(&code, RunLimits::default()).unwrap();
-    let root = machine.retain_result().unwrap();
-    let charges = machine
-        .export(&root, TransferLimits::default())
-        .unwrap()
-        .charges();
-    for bound in [
-        TransferBound::Bytes,
-        TransferBound::Payload,
-        TransferBound::Allocations,
-        TransferBound::Depth,
-        TransferBound::Roots,
+        "use io\nf: Integer -> Integer = n => io.echo (n + 1)\nf",
     ] {
-        let mut limits = TransferLimits::default();
-        let maximum = match bound {
-            TransferBound::Bytes => &mut limits.bytes,
-            TransferBound::Payload => &mut limits.payload,
-            TransferBound::Allocations => &mut limits.allocations,
-            TransferBound::Depth => &mut limits.depth,
-            TransferBound::Roots => &mut limits.roots,
+        let generous = TransferLimits {
+            allocations: 256 * 1024 * 1024,
+            ..TransferLimits::default()
         };
-        *maximum = match bound {
-            TransferBound::Bytes => charges.bytes,
-            TransferBound::Payload => charges.payload,
-            TransferBound::Allocations => charges.allocations,
-            TransferBound::Depth => charges.depth,
-            TransferBound::Roots => charges.roots,
-        };
-        assert!(*maximum > 0);
-        let exact = limits;
-        assert!(machine.export(&root, exact).is_ok(), "exact {bound:?}");
-        match bound {
-            TransferBound::Bytes => limits.bytes -= 1,
-            TransferBound::Payload => limits.payload -= 1,
-            TransferBound::Allocations => limits.allocations -= 1,
-            TransferBound::Depth => limits.depth -= 1,
-            TransferBound::Roots => limits.roots -= 1,
-        }
-        assert!(
-            matches!(machine.export(&root, limits), Err(TransferError::LimitExceeded { bound: refused, .. }) if refused == bound),
-            "one less {bound:?}"
+        let signature = "pub echo: Integer -> Integer";
+        let calls = Rc::new(Cell::new(0));
+        let mut source = CheckedSession::new(
+            header(signature),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let code = code(&mut source, text);
+        let mut machine = CheckedMachine::new(
+            counting_profile(signature, true, Rc::clone(&calls)),
+            None,
         );
-        assert_eq!(calls.get(), 0);
-    }
-    for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
-        let mut limits = TransferLimits::default();
-        match bound {
-            RunBound::Nodes => limits.run.nodes = charges.run.nodes,
-            RunBound::Edges => limits.run.edges = charges.run.edges,
-            RunBound::Work => limits.run.work = charges.run.work,
-            RunBound::Members => unreachable!(),
+        let _ = machine.run(&code, RunLimits::default()).unwrap();
+        let root = machine.retain_result().unwrap();
+        let charges = machine.export(&root, generous).unwrap().charges();
+        for bound in [
+            TransferBound::Bytes,
+            TransferBound::Payload,
+            TransferBound::Allocations,
+            TransferBound::Depth,
+            TransferBound::Roots,
+        ] {
+            let mut limits = generous;
+            let maximum = match bound {
+                TransferBound::Bytes => &mut limits.bytes,
+                TransferBound::Payload => &mut limits.payload,
+                TransferBound::Allocations => &mut limits.allocations,
+                TransferBound::Depth => &mut limits.depth,
+                TransferBound::Roots => &mut limits.roots,
+            };
+            *maximum = match bound {
+                TransferBound::Bytes => charges.bytes,
+                TransferBound::Payload => charges.payload,
+                TransferBound::Allocations => charges.allocations,
+                TransferBound::Depth => charges.depth,
+                TransferBound::Roots => charges.roots,
+            };
+            assert!(*maximum > 0);
+            let exact = limits;
+            assert!(machine.export(&root, exact).is_ok(), "exact {bound:?}");
+            match bound {
+                TransferBound::Bytes => limits.bytes -= 1,
+                TransferBound::Payload => limits.payload -= 1,
+                TransferBound::Allocations => limits.allocations -= 1,
+                TransferBound::Depth => limits.depth -= 1,
+                TransferBound::Roots => limits.roots -= 1,
+            }
+            assert!(
+                matches!(machine.export(&root, limits), Err(TransferError::LimitExceeded { bound: refused, .. }) if refused == bound),
+                "one less {bound:?}"
+            );
+            match bound {
+                TransferBound::Bytes => limits.bytes = 0,
+                TransferBound::Payload => limits.payload = 0,
+                TransferBound::Allocations => limits.allocations = 0,
+                TransferBound::Depth => limits.depth = 0,
+                TransferBound::Roots => limits.roots = 0,
+            }
+            assert!(
+                matches!(machine.export(&root, limits), Err(TransferError::LimitExceeded { bound: refused, .. }) if refused == bound),
+                "zero {bound:?}"
+            );
+            assert_eq!(calls.get(), 0);
         }
-        assert!(machine.export(&root, limits).is_ok(), "exact {bound:?}");
-        match bound {
-            RunBound::Nodes => limits.run.nodes -= 1,
-            RunBound::Edges => limits.run.edges -= 1,
-            RunBound::Work => limits.run.work -= 1,
-            RunBound::Members => unreachable!(),
+        for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
+            let mut limits = generous;
+            match bound {
+                RunBound::Nodes => limits.run.nodes = charges.run.nodes,
+                RunBound::Edges => limits.run.edges = charges.run.edges,
+                RunBound::Work => limits.run.work = charges.run.work,
+                RunBound::Members => unreachable!(),
+            }
+            assert!(machine.export(&root, limits).is_ok(), "exact {bound:?}");
+            match bound {
+                RunBound::Nodes => limits.run.nodes -= 1,
+                RunBound::Edges => limits.run.edges -= 1,
+                RunBound::Work => limits.run.work -= 1,
+                RunBound::Members => unreachable!(),
+            }
+            assert!(
+                matches!(machine.export(&root, limits), Err(TransferError::Run(RunError::LimitExceeded { bound: refused, .. })) if refused == bound),
+                "one less {bound:?}"
+            );
+            match bound {
+                RunBound::Nodes => limits.run.nodes = 0,
+                RunBound::Edges => limits.run.edges = 0,
+                RunBound::Work => limits.run.work = 0,
+                RunBound::Members => unreachable!(),
+            }
+            assert!(
+                matches!(machine.export(&root, limits), Err(TransferError::Run(RunError::LimitExceeded { bound: refused, .. })) if refused == bound),
+                "zero {bound:?}"
+            );
+            assert_eq!(calls.get(), 0);
         }
-        assert!(
-            matches!(machine.export(&root, limits), Err(TransferError::Run(RunError::LimitExceeded { bound: refused, .. })) if refused == bound),
-            "one less {bound:?}"
-        );
-        assert_eq!(calls.get(), 0);
     }
 }
 
@@ -615,6 +660,63 @@ fn callable_packet_reconstructs_checked_source_on_another_thread() {
     })
     .join()
     .unwrap();
+}
+
+#[test]
+fn measured_standard_word_count_roundtrips_at_default_limits() {
+    // Exact namespaces/order from the Standard host's SOURCES, including the
+    // original declarations even though this callable uses only Prelude code.
+    let mut declarations = Declarations::new();
+    declarations
+        .commands(include_str!("../tools/host/decl/commands.fipe"))
+        .unwrap();
+    for (name, text) in [
+        ("fs", include_str!("../tools/host/decl/fs.fipe")),
+        ("sys", include_str!("../tools/host/decl/sys.fipe")),
+        ("cli", include_str!("../tools/host/decl/cli.fipe")),
+        ("text", include_str!("../tools/host/decl/text.fipe")),
+    ] {
+        declarations.module(name, text).unwrap();
+    }
+    let report = Executable::check_script(
+        include_str!("../Documentation/dogfood/wc.fipe"),
+        "",
+        Vec::new(),
+        &declarations,
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    assert!(
+        report.diagnostics().is_empty(),
+        "{:?}",
+        report.diagnostics()
+    );
+    let profile = Rc::new(
+        Profile::<(), ()>::new(
+            Interface::check(&declarations, &[], Limits::default()).unwrap(),
+            Vec::new(),
+            ProfileLimits::default(),
+        )
+        .unwrap(),
+    );
+    let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+    let value = machine
+        .run(report.executable().unwrap(), RunLimits::default())
+        .unwrap();
+    assert!(matches!(value, Outcome::Done(Ok(Value::Function(_)))));
+    let root = machine.retain_result().unwrap();
+    let packet = machine.export(&root, TransferLimits::default()).unwrap();
+    let (mut destination, root) = unwrap_import(CheckedMachine::import(
+        packet,
+        profile,
+        None,
+        TransferLimits::default(),
+    ));
+    assert!(matches!(destination.run_root(
+        &root, Some(Value::text("one two\nthree\n")), RunLimits::default(),
+    ).unwrap(), Outcome::Done(Ok(Value::Text(text))) if &*text == "2 3 14"));
 }
 
 fn header(signature: &str) -> Declarations {

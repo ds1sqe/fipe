@@ -167,6 +167,8 @@ impl Product for Known {
         input.meter.work(frozen.nodes.len())?;
         heights.resize(frozen.nodes.len(), 0_usize);
         for (index, node) in frozen.nodes.iter().enumerate().rev() {
+            // Prepay iterative teardown for partial and complete owned trees.
+            input.meter.allocation::<Self>(4)?;
             input.meter.node()?;
             input.meter.add(
                 super::super::TransferBound::Bytes,

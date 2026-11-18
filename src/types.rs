@@ -1065,6 +1065,11 @@ impl Subst {
         &self.bindings
     }
 
+    /// Deferred numeric equations, without live trial bookkeeping.
+    pub(crate) fn saved_lengths(&self) -> &[(Type, Type)] {
+        &self.lengths.0
+    }
+
     /// How many variables it has made.
     #[must_use]
     pub(crate) fn count(&self) -> u32 {

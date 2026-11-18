@@ -1361,6 +1361,12 @@ pub struct ReadyProgram {
     natives: Rc<super::Natives>,
 }
 impl PreparedProgram {
+    pub(crate) fn same_producer(
+        &self,
+        code: &crate::admission::Executable,
+    ) -> bool {
+        Rc::ptr_eq(&self.code.0.owner, &code.0.owner)
+    }
     pub(crate) const fn retained(&self) -> bool {
         self.retained_catalog.is_some()
     }

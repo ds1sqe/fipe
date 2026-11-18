@@ -458,6 +458,20 @@ mod transfer_entry_proof_tests {
             "secret and unrelated globals were omitted"
         );
         let fuel = destination.charged();
+        // The sealed imported producer cannot use ordinary begin to recover
+        // omitted source main/global state. No public root-to-Code API exists.
+        let imported_code =
+            destination.installed.as_ref().unwrap().code.clone();
+        assert!(matches!(
+            destination.begin_with_input(
+                &imported_code,
+                callback.clone(),
+                RunLimits::default()
+            ),
+            Err(RunError::InvalidReference { .. })
+        ));
+        assert_eq!(destination.charged(), fuel);
+        assert_eq!(destination.globals().count(), 0);
         assert!(matches!(
             destination.run_root(&root, Some(callback), RunLimits::default()),
             Err(RunError::InvalidReference { .. })
@@ -468,6 +482,23 @@ mod transfer_entry_proof_tests {
         assert!(matches!(
             destination.dispatch(&mut Host::default(), RunLimits::default()),
             Err(RunError::InvalidCall)
+        ));
+        let fresh = crate::admission::Executable::check_source(
+            "42",
+            crate::decl::Declarations::new(),
+            Vec::new(),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        assert!(matches!(
+            destination.run(&fresh, RunLimits::default()).unwrap(),
+            crate::embed::Outcome::Done(Ok(Value::Int(42)))
+        ));
+        assert!(matches!(
+            destination.begin_root(&root, None, RunLimits::default()),
+            Err(RunError::StaleContext { .. })
         ));
     }
 
@@ -650,11 +681,20 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         })
     }
 
+    pub(super) fn transfer_export(
+        &self,
+        root: &Value,
+        origin: &Executable,
+        meter: &mut super::transfer::Meter,
+    ) -> Result<super::transfer::source::Run, super::TransferError> {
+        meter.observe(|meter| self.transfer_export_using(root, origin, meter))
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one bounded environment fixed point over roots, code and global values"
     )]
-    pub(super) fn transfer_export(
+    fn transfer_export_using(
         &self,
         root: &Value,
         origin: &Executable,
@@ -824,6 +864,17 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     }
 
     pub(super) fn transfer_import(
+        run: &super::transfer::source::Run,
+        profile: Rc<Profile<'binding, H, R>>,
+        fuel: Option<u64>,
+        meter: &mut super::transfer::Meter,
+    ) -> Result<Self, super::TransferError> {
+        meter.observe(|meter| {
+            Self::transfer_import_using(run, profile, fuel, meter)
+        })
+    }
+
+    fn transfer_import_using(
         run: &super::transfer::source::Run,
         profile: Rc<Profile<'binding, H, R>>,
         fuel: Option<u64>,
@@ -1265,6 +1316,17 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             &meter,
         )?;
         let ready = prepared.finish(&natives, &meter)?;
+        let coverage = self
+            .installed
+            .as_ref()
+            .filter(|old| Rc::ptr_eq(&old.code.0.owner, &code.0.owner))
+            .and_then(|old| old.coverage.as_ref());
+        let coverage = if let Some(coverage) = coverage {
+            meter.edges(1)?;
+            Some(Rc::clone(coverage))
+        } else {
+            None
+        };
         self.spent(&meter);
         let (_program, bodies, code) = ready.install(&mut self.machine);
         let epoch = match &self.installed {
@@ -1289,7 +1351,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             input: input.clone(),
             replies: Vec::new(),
             facts: Some(facts),
-            coverage: None,
+            coverage,
             root: None,
         });
         crate::vm::admission::begin_installed_with_input(
@@ -1297,6 +1359,41 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             input,
         );
         Ok(())
+    }
+
+    /// Same-producer joins cannot widen a frozen imported environment.
+    fn check_join_coverage(
+        &self,
+        prepared: &crate::vm::admission::PreparedProgram,
+        trace: &super::graph::Trace<'_>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        let Some(coverage) = self
+            .installed
+            .as_ref()
+            .filter(|installed| prepared.same_producer(&installed.code))
+            .and_then(|installed| installed.coverage.as_ref())
+        else {
+            return Ok(());
+        };
+        let program = prepared.program();
+        let mut bodies = Vec::new();
+        meter.edges(trace.contexts.len())?;
+        bodies.extend(trace.contexts.iter().map(|context| context.body));
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &bodies,
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            prepared.target_catalog(),
+            meter,
+        )?;
+        crate::vm::admission::transfer_check_coverage(
+            program,
+            &references,
+            coverage,
+            meter,
+        )
     }
 
     /// Validate the callable roots' parts, trace the complete graph from the
@@ -1363,6 +1460,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 facts,
                 meter,
             )?;
+            self.check_join_coverage(prepared, &trace, meter)?;
             let bindings = Self::prove_calls(profile, prepared, &trace, meter)?;
             // A definite refusal above wins; otherwise an unmodeled walk refuses
             // here, before any caller can install or run the plan.
