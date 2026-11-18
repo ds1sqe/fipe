@@ -349,7 +349,6 @@ impl State {
                 match self.clock.is_due(deadline) {
                     Ok(false) => {}
                     Ok(true) => {
-                        self.request_stop(i, Cause::Deadline);
                         terminal = Some(Terminal::TimedOut);
                     }
                     Err(error) => terminal = Some(Terminal::ClockFault(error)),
@@ -357,6 +356,8 @@ impl State {
             }
         }
         if let Some(terminal) = terminal {
+            // Both failed and due deadlines abandon the physical read.
+            self.request_stop(i, Cause::Deadline);
             let outcome = match terminal {
                 Terminal::TimedOut => WorkOutcome::TimedOut,
                 Terminal::ClockFault(error) => {

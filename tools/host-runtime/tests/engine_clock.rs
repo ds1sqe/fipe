@@ -304,11 +304,191 @@ fn retired_and_unavailable_sources_fault_only_time_dependent_tasks() {
     }
 }
 
+#[test]
+fn task_terminal_outcomes_publish_once_and_survive_clock_recovery() {
+    for terminal in ["timeout", "cancel", "fault"] {
+        let mut host = host(0);
+        host.grant_cancel(true);
+        let mut scope = scope(&mut host);
+        let task = admit(
+            &mut scope,
+            &mut host,
+            OperationOptions::After(Duration::from_nanos(10)),
+        );
+        match terminal {
+            "timeout" => {
+                host.advance_clock(10).unwrap();
+            }
+            "cancel" => {
+                scope.cancel(&mut host).unwrap();
+            }
+            "fault" => host.set_clock_available(false),
+            _ => unreachable!(),
+        }
+        let result = report(&mut scope, &mut host, &task);
+        match terminal {
+            "timeout" => {
+                assert!(matches!(result.end, TaskEnd::TimedOut { .. }))
+            }
+            "cancel" => {
+                assert!(matches!(result.end, TaskEnd::Cancelled { .. }))
+            }
+            "fault" => clock_fault(&result, Error::Unavailable),
+            _ => unreachable!(),
+        }
+        assert_eq!(result.publications, 1);
+        host.set_clock_available(true);
+        assert_eq!(report(&mut scope, &mut host, &task), result);
+    }
+}
+
 #[cfg(feature = "native-io")]
 mod native {
     use super::*;
     use fipe_host_runtime::work::{Progress, Terminal, WorkOutcome};
-    use std::{io::Write, os::unix::net::UnixStream};
+    use std::{
+        fs::OpenOptions, io::Write, os::unix::net::UnixStream,
+        process::Command, time::Instant,
+    };
+
+    fn stop_producer(host: &Host, work: &Value, terminal: &Terminal) {
+        match terminal {
+            Terminal::TimedOut => {
+                host.advance_clock(10).unwrap();
+            }
+            Terminal::Cancelled => {
+                host.cancel_handle(work).unwrap().request().unwrap();
+            }
+            Terminal::ClockFault(_) => {
+                host.clock_provider_failed();
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn file_terminal_outcomes_never_count_as_published_reads() {
+        for (tag, terminal) in [
+            ("timeout", Terminal::TimedOut),
+            ("cancel", Terminal::Cancelled),
+            ("fault", Terminal::ClockFault(Error::Provider)),
+        ] {
+            let dir = std::env::var_os("TMPDIR").expect("disk-backed TMPDIR");
+            let dir = std::path::PathBuf::from(dir)
+                .join(format!("clock-file-{tag}-{}", std::process::id()));
+            std::fs::create_dir(&dir).unwrap();
+            let fifo = dir.join("fifo");
+            assert!(Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success());
+            // Keeping a writer open lets admission proceed with the read blocked.
+            let mut writer = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&fifo)
+                .unwrap();
+            let mut host = host(0);
+            host.register_file("f", fifo).unwrap();
+            host.grant_start("f", true).unwrap();
+            host.grant_observe(true);
+            host.grant_cancel(true);
+            let mut context = Context::default();
+            let checked = context
+                .prepare("work.start_read (work.file \"f\")")
+                .unwrap();
+            let mut scope = scope(&mut host);
+            let (owner, _) = scope
+                .execute(
+                    &mut context,
+                    &mut host,
+                    &checked,
+                    None,
+                    OperationOptions::After(Duration::from_nanos(10)),
+                )
+                .unwrap();
+            let original = report(&mut scope, &mut host, &owner);
+            let TaskEnd::Computed { value: work, .. } = &original.end else {
+                panic!("computed Work")
+            };
+            stop_producer(&host, work, &terminal);
+            let mut published = host.drive().published;
+            let stopped = host.outcome(work).unwrap();
+            assert_eq!(stopped.status.terminal, Some(terminal));
+            assert_eq!(stopped.status.publications, 1);
+            assert!(stopped.status.physical);
+            writer.write_all(b"abc").unwrap();
+            drop(writer);
+            let start = Instant::now();
+            while host.physical() > 0 {
+                assert!(start.elapsed() < Duration::from_secs(30));
+                published += host.drive().published;
+                std::thread::yield_now();
+            }
+            assert_eq!(published, 0, "abandoned physical read");
+            let retired = host.outcome(work).unwrap();
+            assert_eq!(retired.outcome, stopped.outcome);
+            assert_eq!(retired.status.publications, 1);
+            assert!(!retired.status.physical);
+            assert_eq!(
+                host.accounting().unwrap().live(Dimension::PhysicalJobs),
+                0
+            );
+            assert_eq!(report(&mut scope, &mut host, &owner), original);
+            drop(scope);
+            drop(context);
+            drop(host);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn stream_terminal_outcomes_release_without_publishing_reads() {
+        for terminal in [
+            Terminal::TimedOut,
+            Terminal::Cancelled,
+            Terminal::ClockFault(Error::Provider),
+        ] {
+            let mut host = host(0);
+            let (stream, mut peer) = UnixStream::pair().unwrap();
+            host.register_stream("a", stream).unwrap();
+            host.grant_start("a", true).unwrap();
+            host.grant_observe(true);
+            host.grant_cancel(true);
+            let mut context = Context::default();
+            let checked = context
+                .prepare("work.start_stream_read (work.stream \"a\")")
+                .unwrap();
+            let mut scope = scope(&mut host);
+            let (owner, _) = scope
+                .execute(
+                    &mut context,
+                    &mut host,
+                    &checked,
+                    None,
+                    OperationOptions::After(Duration::from_nanos(10)),
+                )
+                .unwrap();
+            let original = report(&mut scope, &mut host, &owner);
+            let TaskEnd::Computed { value: work, .. } = &original.end else {
+                panic!("computed Work")
+            };
+            stop_producer(&host, work, &terminal);
+            assert_eq!(host.drive().published, 0);
+            let stopped = host.outcome(work).unwrap();
+            assert_eq!(stopped.status.terminal, Some(terminal));
+            assert_eq!(stopped.status.publications, 1);
+            assert_eq!(host.physical(), 0);
+            assert_eq!(
+                host.accounting().unwrap().live(Dimension::PhysicalJobs),
+                0
+            );
+            peer.write_all(b"abc").unwrap();
+            assert_eq!(host.drive().published, 0);
+            assert_eq!(host.outcome(work).unwrap().outcome, stopped.outcome);
+        }
+    }
 
     #[test]
     fn producer_clock_fault_preserves_computed_task_and_stops_unfinished_sibling(
