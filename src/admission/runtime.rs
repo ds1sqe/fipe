@@ -785,7 +785,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             initialized: state.initialized,
             coverage,
             catalog: Rc::clone(&installed.catalog),
-            code: installed.code.clone(),
+            code: Rc::clone(&installed.code.0),
         })
     }
 
@@ -1009,8 +1009,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let mut machine = Self::new(profile, fuel);
         vm::transfer_install(&mut machine.machine, run, meter)?;
         meter.edges(4)?;
+        let code = Executable(Rc::clone(&run.code), None);
         machine.installed = Some(Installed {
-            code: run.code.clone(),
+            code: code.clone(),
             catalog: Rc::clone(&run.catalog),
             bodies,
             run: 0,
@@ -1028,7 +1029,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let run_meter = Rc::clone(&meter.run);
         let prepared = vm::prepare_root(
             &machine.machine,
-            &run.code,
+            &code,
             &run.owners,
             &run.catalog,
             &coverage.modules,

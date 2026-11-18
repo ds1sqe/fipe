@@ -1017,8 +1017,9 @@ pub struct Run {
     pub initialized: Vec<bool>,
     pub coverage: Coverage,
     pub catalog: Rc<crate::admission::producer::Catalog>,
+    // Keep source-only Executable input outside the packet's type graph.
     // Code's producer releases the metadata arena last.
-    pub code: crate::admission::Executable,
+    pub code: Rc<crate::admission::producer::Code>,
 }
 product_struct!(FrozenRun, Run, {
     program: Rc<crate::mir::Program>,
@@ -1026,37 +1027,8 @@ product_struct!(FrozenRun, Run, {
     owners: Vec<Rc<crate::admission::producer::Catalog>>,
     root: crate::value::Value, globals: Vec<Global>, initialized: Vec<bool>, coverage: Coverage,
     catalog: Rc<crate::admission::producer::Catalog>,
-    code: crate::admission::Executable,
+    code: Rc<crate::admission::producer::Code>,
 });
-
-impl Product for crate::admission::Executable {
-    type Owned = Ref<crate::admission::producer::Code>;
-    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
-        self.0.freeze(out)
-    }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
-        Ok(Self(
-            <Rc<crate::admission::producer::Code> as Product>::thaw(
-                value, input,
-            )?,
-            None,
-        ))
-    }
-    fn refs(
-        value: &Self::Owned,
-        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
-    ) -> Result<()> {
-        visit(None)?;
-        visit(Some(value.0))
-    }
-    fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
-        value.0 = *indexes.get(value.0).ok_or_else(invalid)?;
-        Ok(())
-    }
-    fn release(self) {
-        drop(self);
-    }
-}
 
 /// A private owned source/data graph. The whole type participates in Packet's
 /// compiler Send check; Pending and Local can never be stored here.
@@ -1292,7 +1264,7 @@ impl Snapshot {
                 })?);
             }
         }
-        input.attach(&value.code.0.owner)?;
+        input.attach(&value.code.owner)?;
         Ok(run.take())
     }
 }
@@ -3428,15 +3400,14 @@ mod tests {
                 .unwrap(),
         );
         assert!(Rc::ptr_eq(
-            run.get().code.1.as_ref().unwrap(),
-            code.1.as_ref().unwrap()
+            &run.get().code,
+            &machine.terminal_code().unwrap().0
         ));
         let definitions = run.get().program.definitions.clone();
         let bodies = run.get().program.bodies.len();
         let snapshot = Snapshot::freeze(run.get(), &mut meter).unwrap();
         let mut meter = Meter::new(limits).unwrap();
         let restored = Owner::new(snapshot.thaw(&mut meter).unwrap());
-        assert!(restored.get().code.1.is_none());
         assert_eq!(restored.get().program.definitions, definitions);
         assert_eq!(restored.get().program.bodies.len(), bodies);
         let packet = machine.export(&root, limits).unwrap();
@@ -3448,5 +3419,105 @@ mod tests {
         assert!(
             matches!(destination.run_root(&root, Some(Value::Unit), RunLimits::default()).unwrap(), Outcome::Done(Ok(Value::Text(text))) if text.as_str() == "written")
         );
+    }
+    #[test]
+    fn source_run_and_code_layouts_are_stable() {
+        assert_eq!(core::mem::size_of::<Run>(), 232);
+        assert_eq!(core::mem::size_of::<FrozenRun>(), 232);
+        assert_eq!(
+            core::mem::size_of::<crate::admission::producer::Code>(),
+            312
+        );
+        assert_eq!(core::mem::size_of::<FrozenCode>(), 320);
+    }
+
+    #[test]
+    fn imported_code_never_lowers_unrelated_definitions() {
+        fn counts(code: &crate::admission::Executable) -> (usize, usize) {
+            let program = &code.0.program;
+            (
+                program.definitions.iter().flatten().count(),
+                program.bodies.len(),
+            )
+        }
+        let declarations = crate::decl::Declarations::new();
+        let interface =
+            Interface::check(&declarations, &[], Limits::default()).unwrap();
+        let profile = Rc::new(
+            Profile::<(), ()>::new(
+                interface,
+                Vec::new(),
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut session = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+        let Outcome::Done(Ok(unused)) =
+            session.line("unused: () -> Integer = u => 999")
+        else {
+            panic!("unused definition")
+        };
+        let _ = machine
+            .run(unused.executable().unwrap(), RunLimits::default())
+            .unwrap();
+        let Outcome::Done(Ok(report)) =
+            session.line("f: () -> Integer = u => 7\nf")
+        else {
+            panic!("source")
+        };
+        let code = report.executable().unwrap();
+        let expected = counts(code);
+        assert!(
+            code.0.program.definitions[0].is_none(),
+            "the earlier function is not part of this artifact's lowering"
+        );
+        let _ = machine.run(code, RunLimits::default()).unwrap();
+        let root = machine.retain_result().unwrap();
+        // The packet's latest catalog contains a definition the source never ran.
+        let Outcome::Done(Ok(ahead)) =
+            session.line("extra: () -> Integer = u => 999")
+        else {
+            panic!("ahead")
+        };
+        assert!(ahead.diagnostics().is_empty());
+        let limits = TransferLimits::default();
+        let packet = machine.export(&root, limits).unwrap();
+        let (mut destination, root) =
+            CheckedMachine::import(packet, profile, None, limits)
+                .unwrap_or_else(|error| {
+                    panic!("import: {:?}", error.into_parts().1)
+                });
+        let installed = destination.terminal_code().unwrap();
+        for imported in [root.origin.as_ref().unwrap(), &installed] {
+            let meter =
+                Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+            let latest = imported.0.owner.latest(&meter).unwrap().unwrap();
+            assert!(!Rc::ptr_eq(&latest, &imported.0.catalog));
+            assert_eq!(
+                counts(imported),
+                expected,
+                "import preserves the program"
+            );
+            let after = imported.in_latest(&meter).unwrap();
+            assert_eq!(
+                counts(&after),
+                expected,
+                "no unrelated definition or body is lowered"
+            );
+        }
+        assert!(matches!(
+            destination
+                .run_root(&root, Some(Value::Unit), RunLimits::default())
+                .unwrap(),
+            Outcome::Done(Ok(Value::Int(7)))
+        ));
+        assert_eq!(counts(&destination.terminal_code().unwrap()), expected);
     }
 }

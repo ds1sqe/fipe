@@ -1147,7 +1147,10 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
                 let root = TransferRoot {
                     owner: Rc::clone(&machine.identity),
                     value: run.get().root.clone(),
-                    origin: Some(run.get().code.clone()),
+                    origin: Some(super::Executable(
+                        Rc::clone(&run.get().code),
+                        None,
+                    )),
                 };
                 Ok((machine, root))
             })();

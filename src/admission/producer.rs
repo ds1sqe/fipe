@@ -2043,7 +2043,7 @@ impl Drop for Code {
 #[derive(Clone)]
 pub struct Executable(
     pub(crate) Rc<Code>,
-    /// Source-only lowering input; transfer freezes only Code, never this list.
+    /// Source-only lowering input; transfer snapshots can hold only Code.
     pub(crate) Option<Rc<Vec<usize>>>,
 );
 impl Executable {
