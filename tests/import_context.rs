@@ -70,6 +70,40 @@ fn line(session: &mut Session, source: &str) -> fipe::session::Report {
 }
 
 #[test]
+fn repeated_row_imports_keep_the_following_raw_import_aligned() {
+    let sources = [
+        Source {
+            name: "o",
+            text: "use leaf.value as a\nuse leaf.T as C\nuse raw.zero\npub get = (C a).n + zero",
+            dependencies: &["t", "raw"],
+        },
+        Source {
+            name: "t",
+            text: "pub value = 76\npub type T { pub n: Integer }",
+            dependencies: &[],
+        },
+        Source {
+            name: "raw",
+            text: "pub zero = 0",
+            dependencies: &[],
+        },
+    ];
+    let input = library::prepare_bound(
+        &sources,
+        &["o"],
+        &Declarations::new(),
+        LIMITS,
+        &[Binding {
+            owner: "o",
+            local: "leaf",
+            target: "t",
+        }],
+    )
+    .unwrap();
+    assert_eq!(run(&input, "use o.get\nget"), Value::Int(76));
+}
+
+#[test]
 fn original_path_identity_in_script_session_alias_and_private_fragment() {
     let mut sources = SMALL.to_vec();
     sources[1] = library::path::PATH;
