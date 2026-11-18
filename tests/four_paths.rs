@@ -1563,6 +1563,58 @@ fn session_default_chains_keep_earlier_receivers() {
 }
 
 #[test]
+fn session_default_on_a_written_members_result_keeps_nested_written_rows() {
+    assert_value(
+        &[
+            "type Leaf: Default { n: Integer = 5 }",
+            "impl Leaf: Default { default = Leaf 73 }",
+            "type W: Default { l: Leaf }",
+            "type P { x: Integer }",
+            "impl P { mk = self => W (Leaf self.x) }",
+            "p = P 1",
+            "p.mk.default.l.n",
+        ],
+        &int(73),
+    );
+}
+
+#[test]
+fn session_default_on_a_written_members_result_proves_nested_host_calls() {
+    for bound in [true, false] {
+        let body = if bound {
+            "host.good 73"
+        } else {
+            "(host.good 1) + (host.sentinel 72)"
+        };
+        let written =
+            format!("impl Leaf: Default {{ default = Leaf ({body}) }}");
+        let entries = [
+            "use host",
+            "type Leaf: Default { n: Integer = 5 }",
+            &written,
+            "type W: Default { l: Leaf }",
+            "type P { x: Integer }",
+            "impl P { mk = self => W (Leaf self.x) }",
+            "p = P 1",
+            "p.mk.default.l.n",
+        ];
+        if bound {
+            for (end, calls) in ends_counted(&entries, None) {
+                assert_eq!((end, calls), (End::Value(int(73)), 1));
+            }
+        } else {
+            for (end, calls) in unbound_ends(&entries) {
+                assert!(
+                    matches!(&end, End::Refused(text) if text.starts_with("MissingMember")),
+                    "{end:?}"
+                );
+                assert_eq!(calls, 0);
+            }
+        }
+    }
+}
+
+#[test]
 fn session_field_head_keeps_written_default_receiver() {
     assert_value(
         &[
