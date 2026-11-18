@@ -509,7 +509,15 @@ fn key(value: &Value) -> Option<(u8, usize)> {
         Value::Big(v) => Some((0, Rc::as_ptr(v) as usize)),
         Value::Text(v) => Some((1, Rc::as_ptr(v) as usize)),
         Value::Seq(v) | Value::Tuple(v) => Some((2, Rc::as_ptr(v) as usize)),
-        _ => None,
+        Value::Unit
+        | Value::Int(_)
+        | Value::F32(_)
+        | Value::F64(_)
+        | Value::Record(_)
+        | Value::Function(_)
+        | Value::Meaning(_)
+        | Value::Packed(_)
+        | Value::Resource(_) => None,
     }
 }
 fn atom(value: &Value, index: Option<usize>) -> Result<Atom, TransferError> {

@@ -24,14 +24,29 @@ impl Meter {
             match &pattern.kind {
                 P::Any => (),
                 P::Slot(_) => self.add(TransferBound::Bytes, 8)?,
-                P::Literal { .. } => self.add(TransferBound::Bytes, 24)?,
-                P::Constructor { parts, .. }
+                P::Literal {
+                    value: _,
+                    equality: _,
+                    self_spot: _,
+                } => self.add(TransferBound::Bytes, 24)?,
+                P::Constructor {
+                    meaning: _,
+                    constructor: _,
+                    parts,
+                }
                 | P::List(parts)
                 | P::Tuple(parts) => {
                     self.payload::<crate::ir::Pattern>(parts.len())?;
                     self.add(
                         TransferBound::Bytes,
-                        if matches!(pattern.kind, P::Constructor { .. }) {
+                        if matches!(
+                            pattern.kind,
+                            P::Constructor {
+                                meaning: _,
+                                constructor: _,
+                                parts: _
+                            }
+                        ) {
                             24
                         } else {
                             8
@@ -40,7 +55,11 @@ impl Meter {
                     self.grow(&mut pending, parts.len())?;
                     pending.extend(parts.iter().map(|part| (part, depth)));
                 }
-                P::Record { fields, .. } => {
+                P::Record {
+                    meaning: _,
+                    constructor: _,
+                    fields,
+                } => {
                     self.payload::<(usize, crate::ir::Pattern)>(fields.len())?;
                     self.add(
                         TransferBound::Bytes,
@@ -54,7 +73,7 @@ impl Meter {
                     pending
                         .extend(fields.iter().map(|(_, part)| (part, depth)));
                 }
-                P::Side { payload, .. } => {
+                P::Side { good: _, payload } => {
                     self.add(TransferBound::Bytes, 2)?;
                     if let Some(payload) = payload {
                         self.payload::<crate::ir::Pattern>(1)?;
@@ -68,7 +87,10 @@ impl Meter {
                     self.grow(&mut pending, 1)?;
                     pending.push((payload, depth));
                 }
-                P::Tag { payload, .. } => {
+                P::Tag {
+                    meaning: _,
+                    payload,
+                } => {
                     self.payload::<crate::ir::Pattern>(1)?;
                     self.add(TransferBound::Bytes, 8)?;
                     self.grow(&mut pending, 1)?;
@@ -84,6 +106,10 @@ impl Meter {
     }
 
     /// Iterative value-DAG heights include paths through already seen aliases.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one exhaustive value-DAG height walk"
+    )]
     pub(crate) fn value_depth(
         &mut self,
         root: &crate::value::Value,
@@ -97,7 +123,14 @@ impl Meter {
                 V::Record(value) => Some((1, Rc::as_ptr(value) as usize)),
                 V::Function(value) => Some((2, Rc::as_ptr(value) as usize)),
                 V::Packed(value) => Some((3, Rc::as_ptr(value) as usize)),
-                _ => None,
+                V::Unit
+                | V::Int(_)
+                | V::Big(_)
+                | V::F32(_)
+                | V::F64(_)
+                | V::Text(_)
+                | V::Meaning(_)
+                | V::Resource(_) => None,
             }
         }
         fn children<'a>(
@@ -123,7 +156,14 @@ impl Meter {
                     }
                 }
                 V::Packed(packed) => visit(packed.value())?,
-                _ => (),
+                V::Unit
+                | V::Int(_)
+                | V::Big(_)
+                | V::F32(_)
+                | V::F64(_)
+                | V::Text(_)
+                | V::Meaning(_)
+                | V::Resource(_) => (),
             }
             Ok(())
         }
@@ -278,7 +318,10 @@ impl Meter {
                     self.allocation::<u8>(bytes)?;
                     0
                 }
-                T::Meaning { arguments, .. } => {
+                T::Meaning {
+                    index: _,
+                    arguments,
+                } => {
                     self.add(TransferBound::Bytes, 8)?;
                     arguments.len()
                 }
@@ -287,7 +330,14 @@ impl Meter {
                 | T::All(parts)
                 | T::Sum(parts) => parts.len(),
                 T::Not(_) => 1,
-                T::Array { .. } | T::Function { .. } => 2,
+                T::Array {
+                    element: _,
+                    length: _,
+                }
+                | T::Function {
+                    parameter: _,
+                    result: _,
+                } => 2,
             };
             self.payload::<T>(count)?;
             self.grow(&mut pending, count)?;
@@ -296,7 +346,8 @@ impl Meter {
                 .ok_or_else(|| super::bounded(TransferBound::Depth))?;
             match ty {
                 T::Meaning {
-                    arguments: parts, ..
+                    index: _,
+                    arguments: parts,
                 }
                 | T::Tuple(parts)
                 | T::Packed(parts)
@@ -349,9 +400,16 @@ impl Meter {
             self.add(TransferBound::Bytes, 1)?;
             let count = match predicate {
                 P::All(parts) | P::Any(parts) => parts.len(),
-                P::Function { .. } => 2,
+                P::Function {
+                    parameter: _,
+                    result: _,
+                } => 2,
                 P::Not(_) => 1,
-                P::Nonzero { .. } | P::Test { .. } => 0,
+                P::Nonzero { when_integer: _ }
+                | P::Test {
+                    index: _,
+                    meanings: _,
+                } => 0,
             };
             self.payload::<P>(count)?;
             self.grow(&mut pending, count)?;
@@ -368,8 +426,10 @@ impl Meter {
                     pending.push((result, depth));
                 }
                 P::Not(inner) => pending.push((inner, depth)),
-                P::Nonzero { .. } => self.add(TransferBound::Bytes, 1)?,
-                P::Test { meanings, .. } => {
+                P::Nonzero { when_integer: _ } => {
+                    self.add(TransferBound::Bytes, 1)?;
+                }
+                P::Test { index: _, meanings } => {
                     self.add(TransferBound::Bytes, 16)?;
                     self.payload::<crate::ir::Type>(meanings.len())?;
                     for meaning in meanings {
@@ -499,6 +559,10 @@ impl Meter {
         .map_err(TransferError::from)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one exhaustive source-type reservation walk"
+    )]
     fn reserve_source_type(
         &mut self,
         source: &Type,
@@ -553,9 +617,18 @@ impl Meter {
                 | Type::Either(parts)
                 | Type::Both(parts) => parts.len(),
                 Type::Not(_) => 1,
-                Type::Array { .. }
-                | Type::Function { .. }
-                | Type::Limited { .. } => 2,
+                Type::Array {
+                    element: _,
+                    length: _,
+                }
+                | Type::Function {
+                    parameter: _,
+                    result: _,
+                }
+                | Type::Limited {
+                    name: _,
+                    meaning: _,
+                } => 2,
             };
             self.payload::<Type>(children)?;
             self.grow(&mut pending, children)?;
@@ -566,7 +639,8 @@ impl Meter {
                 .ok_or_else(|| super::bounded(TransferBound::Depth))?;
             match source {
                 Type::Named {
-                    arguments: parts, ..
+                    name: _,
+                    arguments: parts,
                 }
                 | Type::Sum(parts)
                 | Type::Tuple(parts)
