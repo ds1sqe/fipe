@@ -998,18 +998,20 @@ impl Retirement {
     }
 }
 impl Running {
+    pub(super) const fn pending_work(&self) -> Option<&Association> {
+        match &self.pending {
+            Some(Pending::Work(pending)) => Some(&pending.association),
+            #[cfg(feature = "data")]
+            Some(Pending::Metadata(_)) => None,
+            None => None,
+        }
+    }
     pub(super) fn pending_answer(
         &mut self,
         host: &Host,
         observer: &Observer,
     ) -> Result<Option<Result<Value, String>>, Refusal> {
-        let association = match &self.pending {
-            Some(Pending::Work(pending)) => Some(&pending.association),
-            #[cfg(feature = "data")]
-            Some(Pending::Metadata(_)) => None,
-            None => None,
-        };
-        if !self.valid || association != Some(&observer.0) {
+        if !self.valid || self.pending_work() != Some(&observer.0) {
             return Err(Refusal::Association);
         }
         let mut state = host.state.borrow_mut();

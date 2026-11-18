@@ -12,7 +12,7 @@ mod native_io;
 use super::{native_io::LIMIT, Observer};
 #[cfg(feature = "data")]
 mod data;
-#[cfg(any(feature = "native-io", feature = "data"))]
+#[cfg(feature = "data")]
 use super::Pending;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -286,7 +286,9 @@ impl Scope {
         });
         #[cfg(feature = "native-io")]
         if end.is_none() {
-            end = self.state.borrow().native.works.iter().find_map(|work| {
+            end = entry.running.borrow().pending_work().and_then(|pending| {
+                let state = self.state.borrow();
+                let work = &state.native.works[pending.work];
                 if work.scope != Some(self.id) || work.task != Some(entry.id) {
                     return None;
                 }
@@ -344,6 +346,7 @@ impl Scope {
 
     fn publish_task(&mut self, i: usize, end: TaskEnd) {
         let entry = &mut self.entries[i];
+        // Both callers checkpoint first; publication precedes sibling cancellation.
         assert!(entry.end.is_none(), "task outcome already published");
         let fault = matches!(end, TaskEnd::Fault { .. });
         entry.timing.checkpoint = Some(self.state.borrow_mut().clock.now());
@@ -491,14 +494,10 @@ impl Scope {
             let handle = self.entries[i].running.clone();
             let mut running = handle.borrow_mut();
             #[cfg(feature = "native-io")]
-            if let Some(observer) = match &running.pending {
-                Some(Pending::Work(pending)) => {
-                    Some(Observer(pending.association.clone()))
-                }
-                #[cfg(feature = "data")]
-                Some(Pending::Metadata(_)) => None,
-                None => None,
-            } {
+            if let Some(observer) = running
+                .pending_work()
+                .map(|association| Observer(association.clone()))
+            {
                 if observations >= self.limits.observations
                     || deliveries >= self.limits.deliveries
                 {
@@ -945,3 +944,6 @@ mod metadata_tests {
         ));
     }
 }
+
+#[cfg(all(test, unix, feature = "native-io"))]
+mod producer_fault_tests;
