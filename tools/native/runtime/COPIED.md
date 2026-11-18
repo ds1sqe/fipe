@@ -23,12 +23,12 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/slots.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | a field read, a switch's key, an unset global's body run first |
 | `src/ops/slots.rs` | `src/vm/globals.rs` | `47ec510212ffec20` | the globals a step reads, before it runs |
 | `src/ops/calls.rs` | `src/vm/calls.rs` | `a56b8fc6690e5ac4` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
-| `src/ops/calls.rs` | `src/vm/resource.rs` | `c5051b1b4d55a1fe` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
+| `src/ops/calls.rs` | `src/vm/resource.rs` | `fe48801fbecfd5d4` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `640c989d15d3fcc0` | what an invocation runs |
-| `src/ops/calls.rs` | `src/vm.rs` | `7d3b3e021f02da01` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
-| `src/ops/mod.rs` | `src/vm.rs` | `7d3b3e021f02da01` | a Fault at a node; a frame's witnesses substituted in a type |
+| `src/ops/calls.rs` | `src/vm.rs` | `59de4cf9358b8cf6` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
+| `src/ops/mod.rs` | `src/vm.rs` | `59de4cf9358b8cf6` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `87002432eb99a9b3` | a row by a witness or a value's tag; a packed receiver unpacked |
 | `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `6e9302f446f37315` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
@@ -38,13 +38,13 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/higher.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `src/vm/order.rs` | `83f11a039fe02236` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `d45113b4908bba08` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
-| `src/ops/predicates.rs` | `src/vm/resource.rs` | `c5051b1b4d55a1fe` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
-| `src/ops/predicates.rs` | `src/value/resource.rs` | `aacb2b62ba3853b8` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
+| `src/ops/predicates.rs` | `src/vm/resource.rs` | `fe48801fbecfd5d4` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
+| `src/ops/predicates.rs` | `src/value/resource.rs` | `11c3e00960c21564` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/entries.rs` | `src/vm/entries.rs` | `6da22fee28e2ab33` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
 | `src/ops/entries.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | the `Enter` statement |
 | `src/ops/casts.rs` | `src/vm/casts.rs` | `aadbd4b5a7d742a4` | the casts' rows |
-| `src/ops/fits.rs` | `src/vm/fits.rs` | `a600a4c0f2043176` | the shape a reply must have, whole |
-| `src/ops/fits.rs` | `src/value/resource.rs` | `aacb2b62ba3853b8` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
+| `src/ops/fits.rs` | `src/vm/fits.rs` | `980e5290d842acc2` | the shape a reply must have, whole |
+| `src/ops/fits.rs` | `src/value/resource.rs` | `11c3e00960c21564` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
 | `src/abi.rs` | `src/vm/frames.rs` | `3a2a072aac2d67b0` | a frame's locals as it opens |
 
 ## VM lifecycle/context review (2026-10-23)
@@ -244,3 +244,26 @@ selection at generated and written stages. Its production code, including both
 native-copied selector calls, is byte-identical to the previous source. The
 native test checks its own full-type and head selectors against the same
 session stages. The updated source hash includes tests.
+
+## Retained-call transfer review
+
+The changes to `src/vm.rs` from `7d72d0a` add retained checked-call state,
+its lifecycle resets, a stepping-driver requirement and selected-module
+initialization. Native `calls.rs` and `mod.rs` use a fresh synchronous State
+for a complete Program; they have no retained-call import or stepping driver.
+Host replies, Fault attribution and witness substitution are unchanged.
+
+The `src/vm/resource.rs` and `src/vm/fits.rs` changes prepay layouts only
+with a transfer meter. Without one, `layout_pay`, `layout_nodes` and
+`layout_edges` preserve their ordinary payment paths, and `transfer_alloc`
+and `transfer_vec` do nothing. Native callable and predicate Type copies,
+Session resolution, fitting and ordinary fuel retain the same behavior;
+native execution has no transfer meter. The added ordinary-fit test changes
+no copied behavior.
+
+The `src/value/resource.rs` additions snapshot and reconstruct the private
+ResourceCache for authenticated transfer, with private tests. The shared
+logical traversal and iterative Type/Predicate cleanup APIs used by native
+`fits.rs` and `predicates.rs` are unchanged. None of these deltas needs a
+native code change or grants native resource authority. The refreshed hashes
+record review of all four complete source files, including their tests.
