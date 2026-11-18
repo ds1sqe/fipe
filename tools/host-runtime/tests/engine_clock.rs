@@ -667,8 +667,7 @@ mod native {
     }
 
     #[test]
-    fn producer_clock_fault_preserves_computed_task_and_stops_unfinished_sibling(
-    ) {
+    fn producer_clock_fault_preserves_computed_task_and_independent_sibling() {
         let mut host = host(0);
         let (stream, mut peer) = UnixStream::pair().unwrap();
         host.register_stream("a", stream).unwrap();
@@ -710,7 +709,10 @@ mod native {
         );
         assert!(matches!(
             report(&mut scope, &mut host, &sibling).end,
-            TaskEnd::Cancelled { .. }
+            TaskEnd::Computed {
+                value: Value::Int(42),
+                ..
+            }
         ));
         assert_eq!(report(&mut scope, &mut host, &owner), original);
         let result = host.outcome(work).unwrap();
@@ -731,10 +733,7 @@ mod native {
         assert_eq!(result.status.publications, 1);
         assert_eq!(host.physical(), 0);
         assert_eq!(host.accounting().unwrap().live(Dimension::PhysicalJobs), 0);
-        assert_eq!(
-            scope.status().failures,
-            vec![FailureClassification::ExecutionFault { task: original.id }]
-        );
+        assert!(scope.status().failures.is_empty());
         peer.write_all(b"abc").unwrap();
         host.drive();
         assert_eq!(host.outcome(work).unwrap().outcome, result.outcome);
@@ -747,6 +746,243 @@ mod native {
             panic!("legacy waiter fault")
         };
         assert_eq!(fault.reason, Reason::Host("ClockRollback".into()));
+    }
+
+    fn waiting_owners(
+        count: usize,
+    ) -> (Host, Context, Scope, Vec<Task>, Vec<UnixStream>, usize) {
+        let mut host = host(0);
+        host.grant_observe(true);
+        host.grant_cancel(true);
+        let mut peers = vec![];
+        for name in ["a", "b", "c"].into_iter().take(count) {
+            let (stream, peer) = UnixStream::pair().unwrap();
+            host.register_stream(name, stream).unwrap();
+            host.grant_start(name, true).unwrap();
+            peers.push(peer);
+        }
+        let mut context = Context::default();
+        let mut scope = scope(&mut host);
+        let mut tasks = vec![];
+        let mut cursor = 0;
+        for name in ["a", "b", "c"].into_iter().take(count) {
+            let checked = context.prepare(&format!("work.wait (work.start_stream_read (work.stream \"{name}\"))")).unwrap();
+            let (owner, _) = scope
+                .execute(
+                    &mut context,
+                    &mut host,
+                    &checked,
+                    None,
+                    OperationOptions::After(Duration::from_nanos(10)),
+                )
+                .unwrap();
+            tasks.push(owner);
+            let mut waiting = false;
+            for _ in 0..100 {
+                let progress =
+                    scope.observe(&mut host, tasks.last().unwrap()).unwrap();
+                cursor = (cursor + 1) % tasks.len();
+                if matches!(progress, ScopedProgress::Waiting) {
+                    waiting = true;
+                    break;
+                }
+            }
+            assert!(waiting);
+        }
+        (host, context, scope, tasks, peers, cursor)
+    }
+
+    fn owners_fail_once(count: usize, live_sibling: bool) {
+        for first in 0..count {
+            for recover in [false, true] {
+                let (
+                    mut host,
+                    mut context,
+                    mut scope,
+                    tasks,
+                    _peers,
+                    mut cursor,
+                ) = waiting_owners(count);
+                let sibling = live_sibling.then(|| {
+                    let checked = context.prepare("40 + 2").unwrap();
+                    scope
+                        .execute(
+                            &mut context,
+                            &mut host,
+                            &checked,
+                            None,
+                            OperationOptions::None,
+                        )
+                        .unwrap()
+                        .0
+                });
+                // Rotate only while all owners are blocked, choosing the next first task.
+                while cursor != first {
+                    scope.drive(&mut host).unwrap();
+                    cursor = (cursor + 1) % (count + usize::from(live_sibling));
+                }
+                host.set_clock_available(false);
+                host.drive();
+                if recover {
+                    host.set_clock_available(true);
+                }
+                scope.drive(&mut host).unwrap();
+                let mut fault_id = None;
+                for (i, task) in tasks.iter().enumerate() {
+                    let result = report(&mut scope, &mut host, task);
+                    assert_eq!(result.publications, 1);
+                    if i == first {
+                        let TaskEnd::Fault { fault, source } = &result.end
+                        else {
+                            panic!("first owner must fault")
+                        };
+                        assert_eq!(
+                            fault.reason,
+                            Reason::Host("Unavailable".into())
+                        );
+                        let name = ["a", "b", "c"][i];
+                        assert_eq!(&source[fault.span.start..fault.span.end], format!("work.start_stream_read (work.stream \"{name}\")"));
+                        fault_id = Some(result.id);
+                    } else {
+                        assert!(matches!(
+                            result.end,
+                            TaskEnd::Cancelled { .. }
+                        ));
+                    }
+                }
+                if let Some(sibling) = sibling {
+                    assert!(matches!(
+                        report(&mut scope, &mut host, &sibling).end,
+                        TaskEnd::Cancelled { .. }
+                    ));
+                }
+                assert_eq!(
+                    scope.status().failures,
+                    vec![FailureClassification::ExecutionFault {
+                        task: fault_id.unwrap()
+                    }]
+                );
+                host.set_clock_available(true);
+                scope.drive(&mut host).unwrap();
+                assert_eq!(
+                    scope.status().failures,
+                    vec![FailureClassification::ExecutionFault {
+                        task: fault_id.unwrap()
+                    }]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn two_owners_with_faulted_producers_publish_one_failure() {
+        owners_fail_once(2, false);
+    }
+
+    #[test]
+    fn three_owners_with_faulted_producers_publish_one_failure() {
+        owners_fail_once(3, false);
+    }
+
+    #[test]
+    fn two_faulted_owners_cancel_their_live_sibling() {
+        owners_fail_once(2, true);
+    }
+
+    #[test]
+    fn queued_owner_cancel_wins_before_or_after_producer_fault() {
+        for cancel_first in [false, true] {
+            let (mut host, _context, mut scope, tasks, _peers, _) =
+                waiting_owners(1);
+            if cancel_first {
+                scope.cancel(&mut host).unwrap();
+            }
+            host.set_clock_available(false);
+            host.drive();
+            if !cancel_first {
+                scope.cancel(&mut host).unwrap();
+            }
+            host.set_clock_available(true);
+            let result = report(&mut scope, &mut host, &tasks[0]);
+            assert!(matches!(result.end, TaskEnd::Cancelled { .. }));
+            assert_eq!(result.publications, 1);
+            assert!(scope.status().failures.is_empty());
+            assert_eq!(report(&mut scope, &mut host, &tasks[0]), result);
+            assert!(scope.status().failures.is_empty());
+        }
+    }
+
+    #[test]
+    fn work_clock_fault_status_keeps_the_original_reason() {
+        use fipe_host_runtime::work::Cause;
+        for error in [
+            Error::Unavailable,
+            Error::Provider,
+            Error::Retired,
+            Error::ClockRollback,
+        ] {
+            let mut host = host(0);
+            let (stream, _peer) = UnixStream::pair().unwrap();
+            host.register_stream("a", stream).unwrap();
+            host.grant_start("a", true).unwrap();
+            host.grant_observe(true);
+            host.grant_cancel(true);
+            let mut context = Context::default();
+            let checked = context
+                .prepare("work.start_stream_read (work.stream \"a\")")
+                .unwrap();
+            let mut scope = scope(&mut host);
+            let (task, _) = scope
+                .execute(
+                    &mut context,
+                    &mut host,
+                    &checked,
+                    None,
+                    OperationOptions::After(Duration::from_nanos(10)),
+                )
+                .unwrap();
+            let original = report(&mut scope, &mut host, &task);
+            let TaskEnd::Computed { value: work, .. } = &original.end else {
+                panic!("computed Work")
+            };
+            let cancel = host.cancel_handle(work).unwrap();
+            match error {
+                Error::Unavailable => host.set_clock_available(false),
+                Error::Provider => {
+                    host.clock_provider_failed();
+                }
+                Error::Retired => {
+                    host.retire_clock();
+                }
+                Error::ClockRollback => {
+                    host.advance_clock(1).unwrap();
+                    assert!(host.advance_clock(0).is_err());
+                }
+                _ => unreachable!(),
+            }
+            host.drive();
+            let outcome = host.outcome(work).unwrap();
+            let Some(WorkOutcome::Fault { fault, .. }) = &outcome.outcome
+            else {
+                panic!("producer fault")
+            };
+            assert_eq!(fault.reason, Reason::Host(format!("{error:?}")));
+            assert_eq!(
+                outcome.status.terminal,
+                Some(Terminal::ClockFault(error))
+            );
+            let status = cancel.status();
+            assert_eq!(status.requested, Some(Cause::ClockFault(error)));
+            assert!(status.acknowledged);
+            assert!(!status.physical);
+            let request = cancel.request().unwrap();
+            assert_eq!(request.status(), status);
+            host.set_clock_available(true);
+            host.drive();
+            assert_eq!(host.outcome(work).unwrap().outcome, outcome.outcome);
+            assert_eq!(report(&mut scope, &mut host, &task), original);
+            assert!(scope.status().failures.is_empty());
+        }
     }
 
     #[test]

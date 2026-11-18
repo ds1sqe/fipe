@@ -118,6 +118,8 @@ pub enum Cause {
     SiblingFailed,
     ScopeExit,
     Deadline,
+    /// A required deadline comparison failed, rather than reaching its due time.
+    ClockFault(ClockError),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CancelStatus {

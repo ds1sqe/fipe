@@ -44,6 +44,7 @@ pub enum FailureClassification {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScopeStatus {
     pub closed: bool,
+    /// Published task Faults and explicitly reported Computed Prelude Errs, once per task.
     pub failures: Vec<FailureClassification>,
     pub tasks: usize,
     pub physical: usize,
@@ -283,6 +284,24 @@ impl Scope {
                 }
             }
         });
+        #[cfg(feature = "native-io")]
+        if end.is_none() {
+            end = self.state.borrow().native.works.iter().find_map(|work| {
+                if work.scope != Some(self.id) || work.task != Some(entry.id) {
+                    return None;
+                }
+                let Some(super::Terminal::ClockFault(error)) =
+                    work.status.terminal
+                else {
+                    return None;
+                };
+                let site = &work.status.start;
+                Some(TaskEnd::Fault {
+                    fault: site.clock_fault(error),
+                    source: site.source.clone(),
+                })
+            });
+        }
         if end.is_none() {
             if let Some(deadline) = &entry.deadline {
                 match self.state.borrow_mut().clock.is_due(deadline) {
@@ -315,14 +334,20 @@ impl Scope {
 
     fn finish_task(&mut self, i: usize, end: TaskEnd) {
         let entry = &mut self.entries[i];
-        let fault = matches!(end, TaskEnd::Fault { .. });
         let mut running = entry.running.borrow_mut();
         running.pending = None;
         running.call = None;
         running.machine.abandon();
+        drop(running);
+        self.publish_task(i, end);
+    }
+
+    fn publish_task(&mut self, i: usize, end: TaskEnd) {
+        let entry = &mut self.entries[i];
+        assert!(entry.end.is_none(), "task outcome already published");
+        let fault = matches!(end, TaskEnd::Fault { .. });
         entry.timing.checkpoint = Some(self.state.borrow_mut().clock.now());
         entry.end = Some(end);
-        drop(running);
         if fault {
             self.failures
                 .push(FailureClassification::ExecutionFault { task: entry.id });
@@ -439,49 +464,6 @@ impl Scope {
                 state.native.pass_started = [false; LIMIT];
                 for i in 0..state.native.works.len() {
                     state.checkpoint(i);
-                }
-            }
-        }
-        #[cfg(feature = "native-io")]
-        {
-            let faults: Vec<_> = host
-                .state
-                .borrow()
-                .native
-                .works
-                .iter()
-                .filter(|w| w.scope == Some(self.id))
-                .filter_map(|w| {
-                    let Some(super::Terminal::ClockFault(error)) =
-                        w.status.terminal
-                    else {
-                        return None;
-                    };
-                    Some((w.task?, w.status.start.clone(), error))
-                })
-                .collect();
-            for (task, site, error) in faults {
-                if let Some(i) =
-                    self.entries.iter().position(|entry| entry.id == task)
-                {
-                    if self.entries[i].end.is_none()
-                        && self.entries[i].requested.is_none()
-                    {
-                        // Publish the owner's fault before stopping its siblings.
-                        self.finish_task(
-                            i,
-                            TaskEnd::Fault {
-                                fault: site.clock_fault(error),
-                                source: site.source,
-                            },
-                        );
-                    } else {
-                        self.checkpoint(i);
-                    }
-                }
-                if !self.failures.iter().any(|f| matches!(f, FailureClassification::ExecutionFault { task: id } if *id == task)) {
-                    self.failures.push(FailureClassification::ExecutionFault { task });
-                    self.stop(Cause::SiblingFailed);
                 }
             }
         }
@@ -645,16 +627,7 @@ impl Scope {
             drop(running);
             host.state.borrow_mut().active_scope = None;
             if let Some(end) = end {
-                let fault = matches!(end, TaskEnd::Fault { .. });
-                self.entries[i].timing.checkpoint =
-                    Some(host.state.borrow_mut().clock.now());
-                self.entries[i].end = Some(end);
-                if fault {
-                    self.failures.push(FailureClassification::ExecutionFault {
-                        task: self.entries[i].id,
-                    });
-                    self.stop(Cause::SiblingFailed);
-                }
+                self.publish_task(i, end);
             }
         }
         if count > 0 {

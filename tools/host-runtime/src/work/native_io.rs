@@ -337,12 +337,10 @@ impl State {
         let control = self.native.works[i].control.clone();
         let requested = control.borrow().status.requested;
         let deadline = control.borrow().timing.deadline.clone();
-        let mut terminal = requested.map(|cause| {
-            if cause == Cause::Deadline {
-                Terminal::TimedOut
-            } else {
-                Terminal::Cancelled
-            }
+        let mut terminal = requested.map(|cause| match cause {
+            Cause::Deadline => Terminal::TimedOut,
+            Cause::ClockFault(error) => Terminal::ClockFault(error),
+            _ => Terminal::Cancelled,
         });
         if terminal.is_none() {
             if let Some(deadline) = &deadline {
@@ -357,7 +355,13 @@ impl State {
         }
         if let Some(terminal) = terminal {
             // Both failed and due deadlines abandon the physical read.
-            self.request_stop(i, Cause::Deadline);
+            self.request_stop(
+                i,
+                match terminal {
+                    Terminal::ClockFault(error) => Cause::ClockFault(error),
+                    _ => Cause::Deadline,
+                },
+            );
             let outcome = match terminal {
                 Terminal::TimedOut => WorkOutcome::TimedOut,
                 Terminal::ClockFault(error) => {
