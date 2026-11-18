@@ -111,7 +111,19 @@ impl Infer<'_> {
             .state
             .accesses
             .values()
-            .flatten()
+            .flat_map(|steps| {
+                steps
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| {
+                        *index == 0
+                            || !matches!(
+                                steps[*index - 1].selected,
+                                Selected::Field { .. }
+                            )
+                    })
+                    .map(|(_, access)| access)
+            })
             .filter(|access| {
                 matches!(
                     access.selected,
