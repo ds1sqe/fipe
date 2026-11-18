@@ -1459,7 +1459,7 @@ pub fn file_order(
             return;
         };
         seen.push(stem.clone());
-        let dependencies = if sources.prepared.is_some() {
+        let dependencies = if sources.owns_row(Some(&stem)) {
             crate::resolve::source_imports(
                 module,
                 declarations,

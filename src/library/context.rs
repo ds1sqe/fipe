@@ -127,6 +127,16 @@ impl<'a> SourceContext<'a> {
     pub const fn raw(files: &'a [(String, Module)]) -> Self {
         Self::new(files, None)
     }
+    /// Only a module owning a retained row may change a raw-path decision.
+    /// Carry this context through non-owners unchanged for downstream owners.
+    pub fn owns_row(self, owner: Option<&str>) -> bool {
+        owner.is_some_and(|owner| {
+            self.prepared.is_some_and(|prepared| {
+                prepared.bindings().any(|row| row.owner == owner)
+            })
+        })
+    }
+
     pub fn binding(self, owner: Option<&str>, local: &str) -> Option<Origin> {
         let owner = owner?;
         self.prepared?

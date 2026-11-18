@@ -125,23 +125,13 @@ fn check_context_inner(
                     .ok_or_else(|| {
                         ContextError::MissingOwner(String::from(stem))
                     })?;
-            let resolution = if cache.has_prepared_sources() {
-                resolve::resolve_context_sources(
-                    fragment,
-                    declarations,
-                    cache.sources(files),
-                    stem,
-                    &owner.resolved,
-                )
-            } else {
-                resolve::resolve_context(
-                    fragment,
-                    declarations,
-                    files,
-                    stem,
-                    &owner.resolved,
-                )
-            };
+            let resolution = resolve::resolve_context_sources(
+                fragment,
+                declarations,
+                cache.sources(files),
+                stem,
+                &owner.resolved,
+            );
             let checked = resolved_stages(
                 fragment,
                 declarations,

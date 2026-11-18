@@ -641,3 +641,189 @@ fn bound_edge_initializer_precedes_owner() {
         Outcome::Done(Ok(Value::Int(8)))
     );
 }
+
+#[test]
+fn unrelated_rows_preserve_raw_dependencies_and_diagnostics() {
+    let declarations = Declarations::new();
+    let row = Binding {
+        owner: "authority",
+        local: "leaf",
+        target: "target",
+    };
+    let suffix = [
+        Source {
+            name: "authority",
+            text: "pub value = 2",
+            dependencies: &[],
+        },
+        Source {
+            name: "target",
+            text: "pub value = 3",
+            dependencies: &[],
+        },
+    ];
+    let cases = [
+        (
+            vec![
+                Source {
+                    name: "real",
+                    text: "pub value = 1",
+                    dependencies: &[],
+                },
+                Source {
+                    name: "l0",
+                    text: "pub use real as hop",
+                    dependencies: &["real"],
+                },
+                Source {
+                    name: "l1",
+                    text: "use l0.hop as h\nuse h.value as v\npub x = v",
+                    dependencies: &["l0"],
+                },
+            ],
+            "l1",
+            "use l1.x\nx",
+        ),
+        (
+            vec![
+                Source {
+                    name: "a",
+                    text: "pub use map.value",
+                    dependencies: &["map"],
+                },
+                Source {
+                    name: "map",
+                    text: "pub value = 99",
+                    dependencies: &[],
+                },
+            ],
+            "a",
+            "use a.value\nvalue",
+        ),
+        (
+            vec![
+                Source {
+                    name: "a",
+                    text: "use b.value as c\npub use c.value",
+                    dependencies: &["b"],
+                },
+                Source {
+                    name: "b",
+                    text: "pub value = 2",
+                    dependencies: &[],
+                },
+                Source {
+                    name: "c",
+                    text: "pub value = 99",
+                    dependencies: &[],
+                },
+            ],
+            "a",
+            "use a.value\nvalue",
+        ),
+    ];
+    for (mut sources, root, main) in cases {
+        sources.extend(suffix);
+        for roots in [vec![root, "authority"], vec![root]] {
+            let raw = library::prepare(&sources, &roots, &declarations, LIMITS);
+            let bound = library::prepare_bound(
+                &sources,
+                &roots,
+                &declarations,
+                LIMITS,
+                &[row],
+            );
+            if root == "l1" {
+                assert!(raw.is_ok());
+                assert_eq!(run(&bound.unwrap(), main), Value::Int(1));
+            } else {
+                assert!(matches!(&raw, Err(Error::Check { .. })));
+                assert_eq!(bound.map(|_| ()), raw.map(|_| ()));
+            }
+        }
+    }
+}
+
+#[test]
+fn nonowner_facade_carries_context_to_bound_owner() {
+    let sources = [
+        Source {
+            name: "std",
+            text: "pub use self.env",
+            dependencies: &["std.env"],
+        },
+        Source {
+            name: "std.env",
+            text: "use path\npub value = path.value + 1",
+            dependencies: &["target"],
+        },
+        Source {
+            name: "target",
+            text: "pub value = counter.next 7",
+            dependencies: &[],
+        },
+    ];
+    let mut declarations = Declarations::new();
+    declarations
+        .module("counter", "pub next: Integer -> Integer")
+        .unwrap();
+    let bound = library::prepare_bound(
+        &sources,
+        &["std"],
+        &declarations,
+        LIMITS,
+        &[Binding {
+            owner: "std.env",
+            local: "path",
+            target: "target",
+        }],
+    )
+    .unwrap();
+    let mut raw_sources = sources;
+    raw_sources[1].text = "use target as path\npub value = path.value + 1";
+    let raw = library::prepare_bound(
+        &raw_sources,
+        &["std"],
+        &declarations,
+        LIMITS,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        bound.dependencies("std").unwrap().collect::<Vec<_>>(),
+        raw.dependencies("std").unwrap().collect::<Vec<_>>()
+    );
+    for input in [&bound, &raw] {
+        let module = parse(lex("use std\nstd.env.value")).unwrap();
+        let unit = check::check_prepared_at(
+            &module,
+            input,
+            check::Options::default(),
+            None,
+        )
+        .unwrap();
+        let program = compile::compile(&unit);
+        let mut machine = Machine::new(Some(1_000_000));
+        assert!(
+            matches!(machine.run(&program), Outcome::Request(fipe::embed::Request::Call { arguments, .. }) if arguments == [Value::Int(7)])
+        );
+        assert_eq!(
+            machine
+                .reply(&program, fipe::embed::Reply::Value(Ok(Value::Int(7)))),
+            Outcome::Done(Ok(Value::Int(8)))
+        );
+    }
+    let fragment = parse(lex("use self.env\nenv.not_exported")).unwrap();
+    let diagnostics = |input: &Prepared| match check::check_context_prepared(
+        Context::File {
+            stem: "std",
+            fragment: &fragment,
+        },
+        input,
+        check::Options::default(),
+    ) {
+        Err(error) => format!("{error:?}"),
+        Ok(_) => panic!("missing member must be refused"),
+    };
+    assert_eq!(diagnostics(&bound), diagnostics(&raw));
+}

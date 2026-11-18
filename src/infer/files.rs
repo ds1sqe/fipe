@@ -106,10 +106,6 @@ impl FileCache {
         crate::library::SourceContext::new(files, self.prepared.as_ref())
     }
 
-    pub const fn has_prepared_sources(&self) -> bool {
-        self.prepared.is_some()
-    }
-
     /// A declared expression recorded before, in this unit or an
     /// earlier one of the session, now used by this unit.
     pub fn expression(
@@ -309,16 +305,12 @@ pub fn check_file(
         return Some(checked.clone());
     }
     let (_, module) = files.iter().find(|(name, _)| name == stem)?;
-    let (resolved, resolve_errors) = if cache.has_prepared_sources() {
-        resolve::resolve_used_sources(
-            module,
-            declarations,
-            cache.sources(files),
-            stem,
-        )
-    } else {
-        resolve::resolve_used(module, declarations, files, stem)
-    };
+    let (resolved, resolve_errors) = resolve::resolve_used_sources(
+        module,
+        declarations,
+        cache.sources(files),
+        stem,
+    );
     let mut visiting = visiting.to_vec();
     visiting.push(String::from(stem));
     let (typed, type_errors) = super::run(

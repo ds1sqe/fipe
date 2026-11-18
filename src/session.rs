@@ -279,10 +279,6 @@ impl Session {
         session
     }
 
-    pub(crate) const fn has_prepared_sources(&self) -> bool {
-        self.declared.has_prepared_sources()
-    }
-
     /// Reject open implicit entries in subsequent units; explicit gates
     /// remain allowed. Accepted lines retain their earlier checks.
     pub const fn strict(&mut self, enabled: bool) {
@@ -1074,7 +1070,7 @@ impl Session {
         home: Option<&str>,
         frame: Option<&Frame>,
     ) -> Vec<String> {
-        if self.has_prepared_sources() {
+        if self.declared.sources(&self.files).owns_row(home) {
             return resolve::source_imports(
                 module,
                 &self.declarations,
@@ -2041,5 +2037,47 @@ mod admission_copy_size_tests {
             assert_eq!(errors.len(), f.errors);
             ("bad".len() * f.errors, f.errors)
         });
+    }
+}
+
+#[cfg(test)]
+mod nonowner_discovery {
+    use super::*;
+    use crate::library::{self, Binding, Limits, Source};
+
+    #[test]
+    fn unrelated_rows_keep_raw_file_requests() {
+        let prepared = library::prepare_bound(
+            &[
+                Source {
+                    name: "authority",
+                    text: "pub value = 1",
+                    dependencies: &[],
+                },
+                Source {
+                    name: "target",
+                    text: "pub value = 2",
+                    dependencies: &[],
+                },
+            ],
+            &["authority"],
+            &Declarations::new(),
+            Limits {
+                modules: 8,
+                source_bytes: 1024,
+            },
+            &[Binding {
+                owner: "authority",
+                local: "leaf",
+                target: "target",
+            }],
+        )
+        .unwrap();
+        let session = Session::with_prepared(prepared);
+        let module =
+            crate::parse::parse(crate::lex::lex("use map.value")).unwrap();
+        for home in [None, Some("client")] {
+            assert_eq!(session.source_imports(&module, home, None), ["map"]);
+        }
     }
 }

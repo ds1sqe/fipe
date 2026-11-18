@@ -282,22 +282,7 @@ pub fn prepare_bound(
         });
         let module = &prepared.modules().last().expect("selected source").1;
         let mut actual = BTreeSet::new();
-        if bindings.is_empty() {
-            for (root, _) in resolve::imported_modules(module) {
-                if let Some(key) = resolve::module_key(Some(source.name), &root)
-                {
-                    if !root.starts_with("self.")
-                        && declarations.get_module(&key).is_some()
-                    {
-                        continue;
-                    }
-                    if !names.contains_key(key.as_str()) {
-                        return Err(Error::Missing(key));
-                    }
-                    actual.insert(key);
-                }
-            }
-        } else {
+        if prepared.context().owns_row(Some(source.name)) {
             for (origin, _) in resolve::source_imports(
                 module,
                 declarations,
@@ -306,6 +291,21 @@ pub fn prepare_bound(
                 None,
             ) {
                 if let resolve::Origin::File(key) = origin {
+                    if !names.contains_key(key.as_str()) {
+                        return Err(Error::Missing(key));
+                    }
+                    actual.insert(key);
+                }
+            }
+        } else {
+            for (root, _) in resolve::imported_modules(module) {
+                if let Some(key) = resolve::module_key(Some(source.name), &root)
+                {
+                    if !root.starts_with("self.")
+                        && declarations.get_module(&key).is_some()
+                    {
+                        continue;
+                    }
                     if !names.contains_key(key.as_str()) {
                         return Err(Error::Missing(key));
                     }
@@ -338,22 +338,13 @@ pub fn prepare_bound(
             name: name.clone(),
             errors,
         })?;
-        let checked = if bindings.is_empty() {
-            check::check_at(
-                &wrapper,
-                declarations,
-                prepared.modules(),
-                check::Options::default(),
-                home,
-            )
-        } else {
-            check::check_prepared_at(
-                &wrapper,
-                &prepared,
-                check::Options::default(),
-                home,
-            )
-        };
+        // A raw facade can lead to a bound owner; keep its immutable input.
+        let checked = check::check_prepared_at(
+            &wrapper,
+            &prepared,
+            check::Options::default(),
+            home,
+        );
         checked.map_err(|errors| Error::Check {
             name: name.clone(),
             errors,

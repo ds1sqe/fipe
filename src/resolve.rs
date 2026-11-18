@@ -467,22 +467,6 @@ pub(crate) fn resolve_in_sources<'a>(
     resolver.run()
 }
 
-pub(crate) fn resolve_context<'a>(
-    module: &'a Module,
-    declarations: &'a Declarations,
-    files: &'a [(String, Module)],
-    stem: &'a str,
-    owner: &'a Resolved,
-) -> (Resolved, Vec<Error>) {
-    resolve_context_sources(
-        module,
-        declarations,
-        crate::library::SourceContext::raw(files),
-        stem,
-        owner,
-    )
-}
-
 pub(crate) fn resolve_context_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
@@ -507,23 +491,6 @@ pub fn resolve_partial_at(
     home: Option<&str>,
 ) -> (Resolved, Vec<Error>) {
     resolve_in_at(module, declarations, files, None, home)
-}
-
-/// [`resolve_partial`] of the file module `stem` among `files`, as a
-/// used module: a line that is neither an item nor a binding has no
-/// main, and a `use` that reaches `stem` again closes an import cycle.
-pub(crate) fn resolve_used(
-    module: &Module,
-    declarations: &Declarations,
-    files: &[(String, Module)],
-    stem: &str,
-) -> (Resolved, Vec<Error>) {
-    resolve_used_sources(
-        module,
-        declarations,
-        crate::library::SourceContext::raw(files),
-        stem,
-    )
 }
 
 pub(crate) fn resolve_used_sources<'a>(
@@ -615,23 +582,6 @@ pub(crate) fn source_imports<'a>(
         }
     }
     found
-}
-
-/// Resolve a declared type through the same imports and public namespaces.
-pub(crate) fn imported_type(
-    module: &Module,
-    declarations: &Declarations,
-    files: &[(String, Module)],
-    home: &Origin,
-    name: &Name,
-) -> Option<Target> {
-    imported_type_sources(
-        module,
-        declarations,
-        crate::library::SourceContext::raw(files),
-        home,
-        name,
-    )
 }
 
 pub(crate) fn imported_type_sources<'a>(
@@ -1605,7 +1555,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn used(&self, module: &Module, home: &str) -> Vec<String> {
-        if self.sources.prepared.is_some() {
+        if self.sources.owns_row(Some(home)) {
             return source_imports(
                 module,
                 self.declarations,
@@ -1761,9 +1711,7 @@ impl<'a> Resolver<'a> {
             Origin::File(key) => Some(key.as_str()),
             _ => None,
         };
-        let bound_owner = self.sources.prepared.is_some_and(|prepared| {
-            prepared.bindings().any(|row| Some(row.owner) == home)
-        });
+        let bound_owner = self.sources.owns_row(home);
         let mut roots =
             alloc::collections::BTreeMap::<String, Option<Binding>>::new();
         for entry in &module.entries {
@@ -4127,5 +4075,130 @@ mod teardown_tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod nonowner_gates {
+    use super::*;
+    use crate::library::{self, Binding, Limits, Source};
+
+    #[test]
+    fn unrelated_rows_keep_raw_reexport_replay() {
+        let declarations = Declarations::new();
+        let prepared = library::prepare_bound(
+            &[
+                Source {
+                    name: "authority",
+                    text: "pub value = 1",
+                    dependencies: &[],
+                },
+                Source {
+                    name: "target",
+                    text: "pub value = 2",
+                    dependencies: &[],
+                },
+            ],
+            &["authority"],
+            &declarations,
+            Limits {
+                modules: 8,
+                source_bytes: 1024,
+            },
+            &[Binding {
+                owner: "authority",
+                local: "leaf",
+                target: "target",
+            }],
+        )
+        .unwrap();
+        let files: Vec<_> = [
+            ("a", "use b.value as c\npub use c.value"),
+            ("b", "pub value = 2"),
+            ("c", "pub value = 99"),
+        ]
+        .into_iter()
+        .map(|(name, text)| {
+            (
+                String::from(name),
+                crate::parse::parse(crate::lex::lex(text)).unwrap(),
+            )
+        })
+        .collect();
+        let entry =
+            crate::parse::parse(crate::lex::lex("use a.value\nvalue")).unwrap();
+        let raw = resolve_partial(&entry, &declarations, &files);
+        let bound = resolve_in_sources(
+            &entry,
+            &declarations,
+            library::SourceContext::new(&files, Some(&prepared)),
+            None,
+            None,
+        );
+        assert_eq!(alloc::format!("{bound:?}"), alloc::format!("{raw:?}"));
+    }
+
+    #[test]
+    fn unrelated_rows_keep_raw_reach_and_initializer_edges() {
+        let declarations = Declarations::new();
+        let prepared = library::prepare_bound(
+            &[
+                Source {
+                    name: "authority",
+                    text: "pub value = 1",
+                    dependencies: &[],
+                },
+                Source {
+                    name: "target",
+                    text: "pub value = 2",
+                    dependencies: &[],
+                },
+            ],
+            &["authority"],
+            &declarations,
+            Limits {
+                modules: 8,
+                source_bytes: 1024,
+            },
+            &[Binding {
+                owner: "authority",
+                local: "leaf",
+                target: "target",
+            }],
+        )
+        .unwrap();
+        let files: Vec<_> = [
+            ("client", "use map.value"),
+            ("map", "pub value = 9"),
+            ("l1", "use l0.hop as h\nuse h.value as v\npub x = v"),
+            ("l0", "pub use real as hop"),
+            ("real", "pub value = 1"),
+        ]
+        .into_iter()
+        .map(|(name, text)| {
+            (
+                String::from(name),
+                crate::parse::parse(crate::lex::lex(text)).unwrap(),
+            )
+        })
+        .collect();
+        let sources = library::SourceContext::new(&files, Some(&prepared));
+        let mut resolver = Resolver::new(&files[0].1, &declarations, &files);
+        resolver.sources = sources;
+        // The importing resolver owns a row, but the visited module does not.
+        resolver.own = Some("authority");
+        assert_eq!(resolver.used(&files[0].1, "client"), ["map"]);
+        assert_eq!(resolver.used(&files[2].1, "l1"), ["l0", "l0"]);
+        let entry = crate::parse::parse(crate::lex::lex("use client")).unwrap();
+        let (entry_resolution, _) =
+            resolve_partial(&entry, &declarations, &files);
+        assert_eq!(
+            crate::check::lower::file_order(
+                &entry_resolution,
+                &declarations,
+                sources
+            ),
+            ["map", "client"]
+        );
     }
 }

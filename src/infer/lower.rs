@@ -647,23 +647,13 @@ impl<'a> Infer<'a> {
                 if names.iter().any(|import| import.local() == first))
         });
         if path.len() > 1 || imported {
-            let target = if self.file_cache.has_prepared_sources() {
-                crate::resolve::imported_type_sources(
-                    module,
-                    self.declarations,
-                    self.file_cache.sources(self.files),
-                    origin,
-                    name,
-                )
-            } else {
-                crate::resolve::imported_type(
-                    module,
-                    self.declarations,
-                    self.files,
-                    origin,
-                    name,
-                )
-            };
+            let target = crate::resolve::imported_type_sources(
+                module,
+                self.declarations,
+                self.file_cache.sources(self.files),
+                origin,
+                name,
+            );
             return match target {
                 Some(Target::Type { origin, name }) => {
                     Type::named(origin, &name, arguments)
