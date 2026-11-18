@@ -1,9 +1,9 @@
 //! One flat application scope over the checked Machine and Work routing.
 use super::{
-    reached, refusal, Accounting, Book, Cause, Charge, Checked, Context,
-    Dimension, Fault, Host, Instant, Ledger, Limits, Machine, OperationOptions,
-    Rc, RefCell, Refusal, ResourceDomain, Route, RunLimits, Running, Site,
-    State, Timing, Value,
+    refusal, Accounting, Book, Cause, Charge, Checked, Context, Deadline,
+    Dimension, Fault, Host, Ledger, Limits, Machine, OperationOptions, Rc,
+    RefCell, Refusal, ResourceDomain, Route, RunLimits, Running, Site, State,
+    Timing, Value,
 };
 use fipe::{embed::Request, ir::Type, vm::Stop};
 #[cfg(feature = "native-io")]
@@ -69,7 +69,7 @@ struct Entry {
     end: Option<TaskEnd>,
     site: Site,
     schema: Type,
-    deadline: Option<Instant>,
+    deadline: Option<Deadline>,
     timing: Timing,
     requested: Option<Cause>,
     _charge: Charge,
@@ -153,7 +153,7 @@ impl Scope {
         if identity != checked.context {
             return Err(Refusal::Context);
         }
-        let state = self.state.borrow();
+        let mut state = self.state.borrow_mut();
         if state.context.as_ref().is_some_and(|c| c != &identity)
             || state.generation != self.generation
         {
@@ -162,19 +162,20 @@ impl Scope {
         if let Some(input) = &input {
             state.scoped_input(input)?;
         }
-        let admitted = Instant::now();
         let deadline = match options {
             OperationOptions::None => None,
             OperationOptions::After(duration) => {
-                Some(admitted.checked_add(duration).ok_or(Refusal::Clock)?)
+                Some(state.deadline_after(duration)?)
             }
             OperationOptions::At(deadline) => {
-                if deadline.domain != state.clock {
-                    return Err(Refusal::Clock);
-                }
-                Some(deadline.at)
+                state
+                    .clock
+                    .validate(&deadline)
+                    .map_err(|_| Refusal::Clock)?;
+                Some(deadline)
             }
         };
+        let admitted = state.clock.now();
         if self.closed {
             return Err(Refusal::Closed);
         }
@@ -234,7 +235,7 @@ impl Scope {
             end: None,
             site,
             schema,
-            deadline,
+            deadline: deadline.clone(),
             timing: Timing {
                 admitted,
                 deadline,
@@ -271,21 +272,8 @@ impl Scope {
         if entry.end.is_some() {
             return;
         }
-        if entry.deadline.is_some_and(|at| reached(Instant::now(), at))
-            && entry.requested.is_none()
-        {
-            entry.requested = Some(Cause::Deadline);
-        }
-        if !entry.running.borrow().valid && entry.requested.is_none() {
-            entry.requested = Some(Cause::ScopeExit);
-        }
-        if let Some(cause) = entry.requested {
-            let mut running = entry.running.borrow_mut();
-            running.pending = None;
-            running.call = None;
-            running.machine.abandon();
-            entry.timing.checkpoint = Some(Instant::now());
-            entry.end = Some(if cause == Cause::Deadline {
+        let mut end = entry.requested.map(|cause| {
+            if cause == Cause::Deadline {
                 TaskEnd::TimedOut {
                     site: entry.site.clone(),
                 }
@@ -293,9 +281,51 @@ impl Scope {
                 TaskEnd::Cancelled {
                     site: entry.site.clone(),
                 }
+            }
+        });
+        if end.is_none() {
+            if let Some(deadline) = &entry.deadline {
+                match self.state.borrow_mut().clock.is_due(deadline) {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        entry.requested = Some(Cause::Deadline);
+                        end = Some(TaskEnd::TimedOut {
+                            site: entry.site.clone(),
+                        });
+                    }
+                    Err(error) => {
+                        end = Some(TaskEnd::Fault {
+                            fault: entry.site.clock_fault(error),
+                            source: entry.site.source.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        if end.is_none() && !entry.running.borrow().valid {
+            entry.requested = Some(Cause::ScopeExit);
+            end = Some(TaskEnd::Cancelled {
+                site: entry.site.clone(),
             });
         }
+        if let Some(end) = end {
+            let fault = matches!(end, TaskEnd::Fault { .. });
+            let mut running = entry.running.borrow_mut();
+            running.pending = None;
+            running.call = None;
+            running.machine.abandon();
+            entry.timing.checkpoint = Some(self.state.borrow_mut().clock.now());
+            entry.end = Some(end);
+            drop(running);
+            if fault {
+                self.failures.push(FailureClassification::ExecutionFault {
+                    task: entry.id,
+                });
+                self.stop(Cause::SiblingFailed);
+            }
+        }
     }
+
     fn stop(&mut self, cause: Cause) {
         self.closed = true;
         for i in 0..self.entries.len() {
@@ -408,6 +438,35 @@ impl Scope {
                 }
             }
         }
+        #[cfg(feature = "native-io")]
+        {
+            let faults: Vec<_> = host
+                .state
+                .borrow()
+                .native
+                .works
+                .iter()
+                .filter(|w| {
+                    w.scope == Some(self.id)
+                        && matches!(
+                            w.status.terminal,
+                            Some(super::Terminal::ClockFault(_))
+                        )
+                })
+                .filter_map(|w| w.task)
+                .collect();
+            for task in faults {
+                if let Some(i) =
+                    self.entries.iter().position(|entry| entry.id == task)
+                {
+                    self.checkpoint(i);
+                }
+                if !self.failures.iter().any(|f| matches!(f, FailureClassification::ExecutionFault { task: id } if *id == task)) {
+                    self.failures.push(FailureClassification::ExecutionFault { task });
+                    self.stop(Cause::SiblingFailed);
+                }
+            }
+        }
         let count = self.entries.len();
         let mut stops = 0;
         #[cfg(any(feature = "native-io", feature = "data"))]
@@ -422,9 +481,13 @@ impl Scope {
             if self.entries[i].end.is_some() || stops >= self.limits.stops {
                 continue;
             }
-            let deadline = self.entries[i].deadline;
-            host.state.borrow_mut().active_scope =
-                Some((self.id, self.local.clone(), deadline));
+            let deadline = self.entries[i].deadline.clone();
+            host.state.borrow_mut().active_scope = Some((
+                self.id,
+                self.local.clone(),
+                deadline,
+                self.entries[i].id,
+            ));
             let handle = self.entries[i].running.clone();
             let mut running = handle.borrow_mut();
             #[cfg(feature = "native-io")]
@@ -488,13 +551,13 @@ impl Scope {
             // `next_stop` reports it again without stepping.
             let stop = running.machine.next_stop(RunLimits::default()).unwrap();
             stops += 1;
-            if deadline.is_some_and(|at| reached(Instant::now(), at)) {
-                drop(running);
+            drop(running);
+            self.checkpoint(i);
+            if self.entries[i].end.is_some() {
                 host.state.borrow_mut().active_scope = None;
-                self.entries[i].requested = Some(Cause::Deadline);
-                self.checkpoint(i);
                 continue;
             }
+            let mut running = handle.borrow_mut();
             let mut end = None;
             match stop {
                 Stop::Before(node) | Stop::After(node, _) => {
@@ -565,7 +628,8 @@ impl Scope {
             host.state.borrow_mut().active_scope = None;
             if let Some(end) = end {
                 let fault = matches!(end, TaskEnd::Fault { .. });
-                self.entries[i].timing.checkpoint = Some(Instant::now());
+                self.entries[i].timing.checkpoint =
+                    Some(host.state.borrow_mut().clock.now());
                 self.entries[i].end = Some(end);
                 if fault {
                     self.failures.push(FailureClassification::ExecutionFault {
@@ -706,7 +770,8 @@ mod metadata_tests {
             scope.limits.observations = 1;
             scope.limits.deliveries = 1;
             if cause == Cause::Deadline {
-                scope.entries[0].deadline = Some(Instant::now());
+                scope.entries[0].deadline =
+                    Some(h.deadline_after(std::time::Duration::ZERO).unwrap());
             } else {
                 scope.entries[0].requested = Some(cause);
             }

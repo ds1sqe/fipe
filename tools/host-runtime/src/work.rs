@@ -7,9 +7,10 @@ mod native_io;
 pub use native_io::*;
 #[cfg(feature = "data")]
 mod data;
+use crate::time::{ClockSource, Due, Error as ClockError, Reading};
 #[cfg(feature = "data")]
 pub use data::*;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 mod scope;
 use fipe::{
     admission::{
@@ -72,6 +73,7 @@ pub enum Terminal {
     Abandoned,
     Cancelled,
     TimedOut,
+    ClockFault(ClockError),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Site {
@@ -104,6 +106,11 @@ pub enum WorkOutcome {
     Read(ReadOutcome),
     Cancelled,
     TimedOut,
+    /// A required deadline comparison failed at the operation start site.
+    Fault {
+        fault: Fault,
+        source: Rc<str>,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
@@ -120,12 +127,18 @@ pub struct CancelStatus {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Timing {
-    pub admitted: Instant,
-    pub deadline: Option<Instant>,
-    pub checkpoint: Option<Instant>,
+    pub admitted: Result<Reading, ClockError>,
+    pub deadline: Option<Deadline>,
+    pub checkpoint: Option<Result<Reading, ClockError>>,
 }
-fn reached(now: Instant, at: Instant) -> bool {
-    now >= at
+impl Site {
+    fn clock_fault(&self, error: ClockError) -> Fault {
+        Fault {
+            span: self.span,
+            namespace: self.namespace,
+            reason: fipe::value::Reason::Host(format!("{error:?}")),
+        }
+    }
 }
 struct Control {
     status: CancelStatus,
@@ -176,11 +189,7 @@ impl Cancel {
     }
 }
 /// Absolute deadlines belong to one immutable Host clock domain.
-#[derive(Clone)]
-pub struct Deadline {
-    domain: ResourceDomain,
-    at: Instant,
-}
+pub type Deadline = Due;
 #[derive(Clone, Default)]
 pub enum OperationOptions {
     #[default]
@@ -194,6 +203,13 @@ pub struct Host {
 }
 impl Host {
     pub fn with_limits(global: Limits) -> Result<Self, Refusal> {
+        Self::with_clock_source(global, ClockSource::standard())
+    }
+    /// Own one supplied clock source for all deadlines and timing observations.
+    pub fn with_clock_source(
+        global: Limits,
+        source: ClockSource,
+    ) -> Result<Self, Refusal> {
         if global.stops == 0
             || global.attempts == 0
             || global.deliveries == 0
@@ -201,9 +217,38 @@ impl Host {
         {
             return Err(Refusal::Profile);
         }
-        let host = Self::default();
+        let host = Self::from_clock_source(source);
         host.state.borrow_mut().budget = Some(Ledger::new(global));
         Ok(host)
+    }
+    /// Supplier control: publish custom ticks without sampling platform time.
+    pub fn advance_clock(&self, tick: u64) -> Result<u64, ClockError> {
+        self.state.borrow_mut().clock.source.advance(tick)
+    }
+    /// Supplier control: permanently retire the original clock domain.
+    pub fn retire_clock(&self) {
+        self.state.borrow_mut().clock.source.retire();
+    }
+    /// Supplier control: preserve the first detected provider failure.
+    // Publishing poison is useful even when the caller does not need the reason.
+    #[allow(clippy::must_use_candidate)]
+    pub fn clock_provider_failed(&self) -> ClockError {
+        self.state.borrow_mut().clock.source.provider_failed()
+    }
+    /// Supplier control: source loss fails required comparisons but cleanup remains possible.
+    pub fn set_clock_available(&self, available: bool) {
+        self.state.borrow_mut().clock.available = available;
+    }
+    /// Observe the same domain used in timing reports and deadline enforcement.
+    pub fn clock_now(&self) -> Result<Reading, ClockError> {
+        self.state.borrow_mut().clock.now()
+    }
+    /// Check a retained deadline, rejecting foreign domains and unusable clocks.
+    pub fn deadline_reached(
+        &self,
+        deadline: &Deadline,
+    ) -> Result<bool, ClockError> {
+        self.state.borrow_mut().clock.is_due(deadline)
     }
     pub fn accounting(&self) -> Result<Accounting, Refusal> {
         self.state
@@ -217,11 +262,7 @@ impl Host {
         &self,
         duration: Duration,
     ) -> Result<Deadline, Refusal> {
-        let at = Instant::now().checked_add(duration).ok_or(Refusal::Clock)?;
-        Ok(Deadline {
-            domain: self.state.borrow().clock.clone(),
-            at,
-        })
+        self.state.borrow_mut().deadline_after(duration)
     }
     pub fn grant_cancel(&mut self, granted: bool) {
         self.state.borrow_mut().cancel_granted = granted;
@@ -759,17 +800,6 @@ mod tests {
             Some(Refusal::Exhausted)
         );
         assert_eq!(host.accounting().unwrap(), before);
-    }
-
-    #[test]
-    fn exact_monotonic_boundary_expires_at_equality() {
-        let at = Instant::now();
-        assert!(reached(at, at));
-        assert!(!reached(
-            at.checked_sub(Duration::from_nanos(1)).unwrap(),
-            at
-        ));
-        assert!(reached(at + Duration::from_nanos(1), at));
     }
 
     #[cfg(feature = "data")]

@@ -611,7 +611,7 @@ mod native {
         }
         assert_eq!(h.outcome(&work).unwrap().outcome, None);
         assert!(h.status(&work).unwrap().physical);
-        while Instant::now() < at {
+        while !h.deadline_reached(&at).unwrap() {
             thread::yield_now();
         }
         fifo.drain(&mut h);
@@ -621,7 +621,10 @@ mod native {
             matches!(report.physical_read(), Some(NativeRead::Bytes(bytes)) if bytes.as_slice() == b"end")
         );
         assert_eq!(report.status.publications, 1);
-        assert!(report.timing.checkpoint.unwrap() >= at);
+        assert!(
+            report.timing.checkpoint.unwrap().unwrap().nanoseconds()
+                >= at.nanoseconds()
+        );
         assert_eq!(&*buffer.snapshot().unwrap(), b"!end?");
     }
     #[test]

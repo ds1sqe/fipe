@@ -1,9 +1,9 @@
 //! Native endpoints, read work and physical debt.
 use super::{
-    io, reached, Book, Call, Cancel, CancelStatus, Cause, Charge, Control,
-    Dimension, Drive, Execution, Host, Instant, Ledger, Pending, Progress, Rc,
-    RefCell, Refusal, ResourceDomain, Retirement, Route, Running, Site,
-    Snapshot, State, Status, Terminal, Timing, Value, Weak, WorkOutcome,
+    io, Book, Call, Cancel, CancelStatus, Cause, Charge, Control, Dimension,
+    Drive, Execution, Host, Ledger, Pending, Progress, Rc, RefCell, Refusal,
+    ResourceDomain, Retirement, Route, Running, Site, Snapshot, State, Status,
+    Terminal, Timing, Value, Weak, WorkOutcome,
 };
 pub use crate::buffer::Buffer;
 use crate::buffer::View;
@@ -108,6 +108,7 @@ pub(super) struct Work {
     pub(super) job: Option<Job>,
     pub(super) control: Rc<RefCell<Control>>,
     pub(super) scope: Option<u64>,
+    pub(super) task: Option<u64>,
     pub(super) charge: Option<Charge>,
     pub(super) attempt_quantum: usize,
 }
@@ -330,52 +331,66 @@ impl State {
         }
     }
     pub(super) fn checkpoint(&mut self, i: usize) {
-        let due = self.native.works[i]
-            .control
-            .borrow()
-            .timing
-            .deadline
-            .is_some_and(|at| reached(Instant::now(), at));
-        if due {
-            self.request_stop(i, Cause::Deadline);
+        if self.native.works[i].status.terminal.is_some() {
+            return;
         }
-        let cause = self.native.works[i].control.borrow().status.requested;
-        if let Some(cause) = cause {
-            if self.native.works[i].status.terminal.is_none() {
-                let timeout = cause == Cause::Deadline;
-                self.native.works[i].status.terminal = Some(if timeout {
-                    Terminal::TimedOut
-                } else {
-                    Terminal::Cancelled
-                });
-                self.native.works[i].status.publications += 1;
-                let mut c = self.native.works[i].control.borrow_mut();
-                c.outcome = Some(if timeout {
-                    WorkOutcome::TimedOut
-                } else {
-                    WorkOutcome::Cancelled
-                });
-                c.status.acknowledged = true;
-                c.timing.checkpoint = Some(Instant::now());
-                drop(c);
-                if matches!(self.native.works[i].job, Some(Job::Stream { .. }))
-                {
-                    if let Some(Job::Stream { stream, .. }) =
-                        self.native.works[i].job.take()
-                    {
-                        let endpoint = &mut self.native.endpoints
-                            [self.native.works[i].endpoint];
-                        if !endpoint.closed {
-                            endpoint.provider = Provider::Stream(Some(stream));
-                        }
+        let control = self.native.works[i].control.clone();
+        let requested = control.borrow().status.requested;
+        let deadline = control.borrow().timing.deadline.clone();
+        let mut terminal = requested.map(|cause| {
+            if cause == Cause::Deadline {
+                Terminal::TimedOut
+            } else {
+                Terminal::Cancelled
+            }
+        });
+        if terminal.is_none() {
+            if let Some(deadline) = &deadline {
+                match self.clock.is_due(deadline) {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        self.request_stop(i, Cause::Deadline);
+                        terminal = Some(Terminal::TimedOut);
                     }
-                    self.native.works[i].status.physical = false;
-                    self.native.works[i].control.borrow_mut().status.physical =
-                        false;
-                    self.native.works[i].charge.take();
-                    self.native.endpoints[self.native.works[i].endpoint].busy =
-                        false;
+                    Err(error) => terminal = Some(Terminal::ClockFault(error)),
                 }
+            }
+        }
+        if let Some(terminal) = terminal {
+            let outcome = match terminal {
+                Terminal::TimedOut => WorkOutcome::TimedOut,
+                Terminal::ClockFault(error) => {
+                    let site = &self.native.works[i].status.start;
+                    WorkOutcome::Fault {
+                        fault: site.clock_fault(error),
+                        source: site.source.clone(),
+                    }
+                }
+                _ => WorkOutcome::Cancelled,
+            };
+            self.native.works[i].status.terminal = Some(terminal);
+            self.native.works[i].status.publications += 1;
+            let mut c = control.borrow_mut();
+            c.outcome = Some(outcome);
+            c.status.acknowledged = true;
+            c.timing.checkpoint = Some(self.clock.now());
+            drop(c);
+            if matches!(self.native.works[i].job, Some(Job::Stream { .. })) {
+                if let Some(Job::Stream { stream, .. }) =
+                    self.native.works[i].job.take()
+                {
+                    let endpoint = &mut self.native.endpoints
+                        [self.native.works[i].endpoint];
+                    if !endpoint.closed {
+                        endpoint.provider = Provider::Stream(Some(stream));
+                    }
+                }
+                self.native.works[i].status.physical = false;
+                self.native.works[i].control.borrow_mut().status.physical =
+                    false;
+                self.native.works[i].charge.take();
+                self.native.endpoints[self.native.works[i].endpoint].busy =
+                    false;
             }
         }
     }
@@ -448,7 +463,7 @@ impl State {
             });
             let mut control = work.control.borrow_mut();
             control.outcome = Some(WorkOutcome::Read(read));
-            control.timing.checkpoint = Some(Instant::now());
+            control.timing.checkpoint = Some(self.clock.now());
             work.status.publications += 1;
         }
         let charge = Self::physical_result(
@@ -594,10 +609,13 @@ impl State {
         if self.native.works.len() == LIMIT || self.physical() == LIMIT {
             return Err(Refusal::Limit);
         }
-        let deadline = self.active_scope.as_ref().and_then(|s| s.2);
-        if deadline.is_some_and(|at| Instant::now() >= at) {
-            return Err(Refusal::Closed);
+        let deadline = self.active_scope.as_ref().and_then(|s| s.2.clone());
+        if let Some(deadline) = &deadline {
+            if self.clock.is_due(deadline).map_err(|_| Refusal::Clock)? {
+                return Err(Refusal::Closed);
+            }
         }
+        let admitted = self.clock.now();
         let lease = match view_index {
             Some(i) => Some(self.native.views[i].view.lease()?),
             None if file && self.budget.is_some() => {
@@ -649,7 +667,7 @@ impl State {
                 physical: false,
             },
             timing: Timing {
-                admitted: Instant::now(),
+                admitted,
                 deadline,
                 checkpoint: None,
             },
@@ -672,6 +690,7 @@ impl State {
             job: None,
             control,
             scope: self.active_scope.as_ref().map(|s| s.0),
+            task: self.active_scope.as_ref().map(|s| s.3),
             charge: None,
             attempt_quantum: self
                 .active_scope
@@ -1172,5 +1191,6 @@ fn terminal_value(terminal: Terminal) -> Result<Value, String> {
         Terminal::Abandoned => Err("Abandoned".into()),
         Terminal::Cancelled => Err("Cancelled".into()),
         Terminal::TimedOut => Err("TimedOut".into()),
+        Terminal::ClockFault(error) => Err(format!("{error:?}")),
     }
 }

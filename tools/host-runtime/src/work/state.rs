@@ -4,8 +4,8 @@ use super::data::DataState;
 #[cfg(feature = "native-io")]
 use super::native_io::NativeState;
 use super::{
-    Book, Drive, Host, Instant, Rc, RefCell, Refusal, ResourceDomain, Status,
-    Value,
+    Book, ClockSource, Deadline, Drive, Duration, Host, Rc, RefCell, Refusal,
+    ResourceDomain, Status, Value,
 };
 use fipe::value::resource::ResourceType;
 // Independent grant and availability flags, not a state machine.
@@ -18,8 +18,8 @@ pub(super) struct State {
     pub(super) budget: Option<Book>,
     pub(super) cancel_granted: bool,
     pub(super) next_scope: u64,
-    pub(super) active_scope: Option<(u64, Book, Option<Instant>)>,
-    pub(super) clock: ResourceDomain,
+    pub(super) active_scope: Option<(u64, Book, Option<Deadline>, u64)>,
+    pub(super) clock: crate::time::Clock,
     pub(super) pass_attempts: Option<usize>,
     #[cfg(feature = "native-io")]
     pub(super) native: NativeState,
@@ -27,6 +27,14 @@ pub(super) struct State {
     pub(super) data: DataState,
 }
 impl State {
+    pub(super) fn deadline_after(
+        &mut self,
+        duration: Duration,
+    ) -> Result<Deadline, Refusal> {
+        let nanos =
+            u64::try_from(duration.as_nanos()).map_err(|_| Refusal::Clock)?;
+        self.clock.due_after(nanos).map_err(|_| Refusal::Clock)
+    }
     pub(super) fn identity(
         &self,
         value: &Value,
@@ -122,6 +130,11 @@ impl State {
 }
 impl Default for Host {
     fn default() -> Self {
+        Self::from_clock_source(ClockSource::standard())
+    }
+}
+impl Host {
+    pub(super) fn from_clock_source(source: ClockSource) -> Self {
         Self {
             state: Rc::new(RefCell::new(State {
                 domain: ResourceDomain::new(),
@@ -132,7 +145,7 @@ impl Default for Host {
                 cancel_granted: false,
                 next_scope: 0,
                 active_scope: None,
-                clock: ResourceDomain::new(),
+                clock: crate::time::Clock::new(source),
                 pass_attempts: None,
                 #[cfg(feature = "native-io")]
                 native: NativeState::default(),

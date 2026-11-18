@@ -201,10 +201,94 @@ impl ClockSource {
 
 /// A checked due offset bound to exactly one issuing domain. It grants nothing
 /// and retains no clock service. There is deliberately no cross-domain Ord.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Due {
     domain: ResourceDomain,
     offset: u64,
+}
+
+/// A retained reading in one clock domain, in normalized nanoseconds.
+/// A failed observation is represented by `Result<Reading, Error>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reading {
+    domain: ResourceDomain,
+    offset: u64,
+}
+impl Reading {
+    /// Nanoseconds since this domain's origin; offsets from different domains
+    /// must never be compared.
+    #[must_use]
+    pub const fn nanoseconds(&self) -> u64 {
+        self.offset
+    }
+}
+impl Due {
+    /// Normalized due offset, for inspecting deadlines and timing reports.
+    #[must_use]
+    pub const fn nanoseconds(&self) -> u64 {
+        self.offset
+    }
+}
+
+// Shared by the engine and the checked language association. Neither needs a
+// synthetic language witness just to own deadlines or observe timing.
+pub(crate) struct Clock {
+    pub(crate) source: ClockSource,
+    issuer: ResourceDomain,
+    pub(crate) available: bool,
+}
+impl Clock {
+    pub(crate) fn new(source: ClockSource) -> Self {
+        Self {
+            source,
+            issuer: ResourceDomain::new(),
+            available: true,
+        }
+    }
+    fn access(&self, granted: bool, available: bool) -> Result<(), Error> {
+        if !granted {
+            return Err(Error::Denied);
+        }
+        self.source.status()?;
+        if !self.available || !available {
+            return Err(Error::Unavailable);
+        }
+        Ok(())
+    }
+    pub(crate) fn now(&mut self) -> Result<Reading, Error> {
+        self.access(true, true)?;
+        Ok(Reading {
+            domain: self.issuer.clone(),
+            offset: self.source.sample()?,
+        })
+    }
+    fn due_offset(&self, offset: u64) -> Result<Due, Error> {
+        self.access(true, true)?;
+        self.source.representable(offset)?;
+        Ok(Due {
+            domain: self.issuer.clone(),
+            offset,
+        })
+    }
+    pub(crate) fn due_after(&mut self, duration: u64) -> Result<Due, Error> {
+        let offset = self
+            .now()?
+            .offset
+            .checked_add(duration)
+            .ok_or(Error::Overflow)?;
+        self.due_offset(offset)
+    }
+    pub(crate) fn validate(&self, due: &Due) -> Result<(), Error> {
+        if due.domain != self.issuer {
+            return Err(Error::Domain);
+        }
+        self.access(true, true)?;
+        self.source.representable(due.offset)
+    }
+    pub(crate) fn is_due(&mut self, due: &Due) -> Result<bool, Error> {
+        self.validate(due)?;
+        Ok(self.now()?.offset >= due.offset)
+    }
 }
 
 /// Owner-thread association of one source, original resource witness and issuer.
@@ -212,8 +296,7 @@ pub struct Due {
 /// Instant payloads are private little-endian u64 normalized nanoseconds.
 /// No per-reading registry or retired-domain table is needed.
 pub struct ClockDomain {
-    source: ClockSource,
-    issuer: ResourceDomain,
+    clock: Clock,
     witness: ResourceType,
 }
 impl ClockDomain {
@@ -222,25 +305,24 @@ impl ClockDomain {
     #[must_use]
     pub fn new(source: ClockSource, witness: ResourceType) -> Self {
         Self {
-            source,
-            issuer: ResourceDomain::new(),
+            clock: Clock::new(source),
             witness,
         }
     }
 
     /// Supplier control only; this is not a language observation or a grant.
     pub fn advance(&mut self, tick: u64) -> Result<u64, Error> {
-        self.source.advance(tick)
+        self.clock.source.advance(tick)
     }
 
     /// Record stable Provider poison without sampling or checking grants.
     pub fn provider_failed(&mut self) -> Error {
-        self.source.provider_failed()
+        self.clock.source.provider_failed()
     }
 
     /// Retire the original binding; foreign bindings still report Domain.
     pub const fn retire(&mut self) {
-        self.source.retire();
+        self.clock.source.retire();
     }
 
     fn decode(&self, operand: &ResourceRef) -> Result<u64, Failure> {
@@ -250,28 +332,22 @@ impl ClockDomain {
         let bytes: [u8; 8] =
             operand.key().try_into().map_err(|_| Failure::Fault)?;
         let offset = u64::from_le_bytes(bytes);
-        self.source
+        self.clock
+            .source
             .representable(offset)
             .map_err(|_| Failure::Fault)?;
         Ok(offset)
     }
 
     fn domains(&self, domains: &[&ResourceDomain]) -> Result<(), Failure> {
-        if domains.iter().any(|domain| *domain != &self.issuer) {
+        if domains.iter().any(|domain| *domain != &self.clock.issuer) {
             return Err(Error::Domain.into());
         }
         Ok(())
     }
 
     fn access(&self, granted: bool, available: bool) -> Result<(), Failure> {
-        if !granted {
-            return Err(Error::Denied.into());
-        }
-        self.source.status()?;
-        if !available {
-            return Err(Error::Unavailable.into());
-        }
-        Ok(())
+        self.clock.access(granted, available).map_err(Into::into)
     }
 
     /// Observe floor-rounded nanoseconds and issue exactly eight private bytes.
@@ -282,8 +358,9 @@ impl ClockDomain {
         available: bool,
     ) -> Result<Value, Failure> {
         self.access(granted, available)?;
-        let offset = self.source.sample()?;
+        let offset = self.clock.source.sample()?;
         Ok(self
+            .clock
             .issuer
             .issue(&self.witness, Rc::from(offset.to_le_bytes())))
     }
@@ -317,11 +394,7 @@ impl ClockDomain {
         available: bool,
     ) -> Result<Due, Failure> {
         self.access(granted, available)?;
-        self.source.representable(offset)?;
-        Ok(Due {
-            domain: self.issuer.clone(),
-            offset,
-        })
+        self.clock.due_offset(offset).map_err(Into::into)
     }
 
     /// Sample once, add u64 nanoseconds and check mode representability before
@@ -333,12 +406,7 @@ impl ClockDomain {
         available: bool,
     ) -> Result<Due, Failure> {
         self.access(granted, available)?;
-        let offset = self
-            .source
-            .sample()?
-            .checked_add(duration)
-            .ok_or(Error::Overflow)?;
-        self.due_at(offset, granted, available)
+        self.clock.due_after(duration).map_err(Into::into)
     }
 
     /// Compare a bound due against a fresh same-source sample; equality is due.
@@ -351,7 +419,7 @@ impl ClockDomain {
     ) -> Result<bool, Failure> {
         self.domains(&[&due.domain])?;
         self.access(granted, available)?;
-        Ok(self.source.sample()? >= due.offset)
+        self.clock.is_due(due).map_err(Into::into)
     }
 }
 
@@ -397,6 +465,7 @@ mod tests {
 
     fn payload(domain: &ClockDomain, offset: u64) -> Value {
         domain
+            .clock
             .issuer
             .issue(&domain.witness, Rc::from(offset.to_le_bytes()))
     }
@@ -611,6 +680,7 @@ mod tests {
         );
         for length in [0, 7, 9, 16] {
             let bad = clock
+                .clock
                 .issuer
                 .issue(&clock.witness, Rc::from(vec![0; length]));
             assert_eq!(
@@ -633,6 +703,7 @@ mod tests {
             Err(Failure::Fault)
         );
         let wrong = clock
+            .clock
             .issuer
             .issue(&witness("Other"), Rc::from(0_u64.to_le_bytes()));
         assert_eq!(
@@ -876,7 +947,7 @@ mod tests {
             clock.elapsed(reference(&value), reference(&value), true, true),
             Ok(0)
         );
-        assert_eq!(clock.source.poison, None);
+        assert_eq!(clock.clock.source.poison, None);
         assert_eq!(
             clock.monotonic_now(true, true).unwrap_err(),
             error(Error::ClockRollback)
