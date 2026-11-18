@@ -18,16 +18,35 @@ pub mod source;
 /// and do not bound allocator overhead, RSS, CPU time or latency.
 ///
 /// The 512 MiB allocation default covers the measured checked callable builds.
-/// Larger builds need an explicitly larger allowance.
+/// Larger builds need an explicitly larger allowance. Other transfer defaults
+/// are 64 MiB each for packet bytes and decoded payload, depth 256, and 65,536
+/// roots; ordinary graph/work quotas apply independently.
 ///
-/// Measured allocation charges (bytes), including full checked Prelude evidence:
+/// Controlled buffers prepay capacities and element layouts, including type
+/// copy/fit buffers, boxes and limbs. Appended vectors prepay four slots per
+/// element (minimum four, or eight for bytes) for cumulative reallocations.
+/// Prepaid copier/index/traversal counter reservations bypass the observer;
+/// opaque proof callbacks retain its conservative 512-byte slots (eight per
+/// node/member, four per edge) and 64 bytes per work unit. Both methods share
+/// the same ledger and reserve before allocation. Ordinary admission has no
+/// transfer observer.
 ///
-/// | Program | Export | Import |
-/// | --- | ---: | ---: |
-/// | Captured Text closure | 144,422,449 | 157,474,730 |
-/// | Integer identity | 144,055,008 | 145,717,167 |
-/// | Standard `wc.fipe` | 168,070,560 | 375,360,703 |
-/// | Prelude map/filter/sort | 172,543,154 | 256,939,335 |
+/// Non-finite floats, non-canonical Big integers and malformed creation
+/// generation/revision counters refuse [`TransferError::InvalidPacket`].
+///
+/// Measured at `cbb9b438348c35121014fae9c1755a992d88bfb8`, Rust 1.98.1,
+/// 64-bit release, including full checked Prelude evidence. Independent fresh
+/// export/import meters were checked against external cumulative allocator
+/// requests including reallocations; import excludes profile construction.
+/// Import is the minimum successful allowance from exact/one-less binary
+/// boundary search. Packet bytes count structured content, not wire length.
+///
+/// | Program | Packet bytes | Export | Import |
+/// | --- | ---: | ---: | ---: |
+/// | Captured Text closure | 5,181,979 | 144,409,785 | 157,333,338 |
+/// | Integer identity | 5,179,167 | 144,112,560 | 145,641,855 |
+/// | Standard `wc.fipe` | 6,277,386 | 166,930,736 | 374,064,871 |
+/// | Prelude map/filter/sort | 5,206,585 | 165,356,674 | 253,330,503 |
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransferLimits {
     /// Ordinary graph, comparison and work quotas for this attempt.

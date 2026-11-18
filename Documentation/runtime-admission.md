@@ -690,8 +690,10 @@ profile; the source profile's bindings do not cross threads. Values, captures,
 constants and nominal witnesses preserve shared allocations and distinct equal
 allocations. Nominal records, callables, Meaning and Packed values retain their
 checked catalog and compiler metadata. Actual resources refuse `Affinity`,
-including nested ones. There is no public raw Value, Program or byte-to-packet
-constructor.
+including nested ones. Non-finite floats, non-canonical Big integers (values
+that belong in the small integer representation), and malformed creation
+generation/revision counters refuse `InvalidPacket`. There is no public raw
+Value, Program or byte-to-packet constructor.
 
 `begin_root` proves the retained result against the machine's current profile
 before changing its run. A callable accepts exactly its zero or one remaining
@@ -714,26 +716,37 @@ small callable costs about 144 MB (138 MiB) of this allowance because a packet
 carries the complete checked source, type and catalog evidence of everything
 its build was checked against, including Prelude. The default is sized from
 the four measured builds below; callers transferring larger builds must raise
-it explicitly. Other independent defaults are unchanged.
+it explicitly. The transfer defaults are 64 MiB each for packet bytes and
+decoded payload, 512 MiB for allocations, depth 256, and 65,536 roots. Ordinary
+graph/work quotas also apply independently.
 
-Controlled buffers charge requested capacities/layouts, including coexistence,
-growth and iterative cleanup. Container internals and existing graph proof use
-conservative slots: 512 bytes per owned scratch item, eight slots per graph
-node/member, four per edge, and 64 bytes per work unit for byte/index scratch.
-These reservations share the same transfer allocation ledger. They deliberately
-overcount comparisons and possible simultaneous buffers; they do not measure
-the allocator. Ordinary admission has no transfer observer.
+Controlled buffers prepay their element layouts and requested capacities,
+including coexistence, growth and iterative cleanup. Transfer type-copy and
+value-fit buffers also prepay their layouts, boxes and limbs. Appended vectors
+reserve four element slots per element, with a minimum capacity of four (eight
+for byte elements), to cover cumulative geometric reallocations. Prepaid
+copier, index and traversal counter work is exempt from the observer only
+during its atomic reservation; opaque proof callbacks retain the observer.
+That observer conservatively reserves 512 bytes per scratch slot, eight slots
+per graph node/member, four per edge, and 64 bytes per work unit. Both methods
+share the same transfer allocation ledger and reserve before allocation. They
+deliberately overcount comparisons and possible simultaneous buffers; they do
+not measure the allocator. Ordinary admission has no transfer observer.
 
-Measured logical allocation charges in bytes (independent fresh export/import
-meters). Packet bytes are the structured content counter; this private Rust
-packet has no serialized wire length.
+Measured at `cbb9b438348c35121014fae9c1755a992d88bfb8` with Rust 1.98.1,
+64-bit release builds and independent fresh export/import meters. An external
+counting allocator checked cumulative allocation requests, including
+reallocations; import excludes profile construction. Import charges below are
+the minimum successful allocation allowance, found by an exact/one-less binary
+boundary search. Packet bytes are the structured content counter; this private
+Rust packet has no serialized wire length.
 
 | Program | Packet bytes | Export allocation charge | Import allocation charge |
 | --- | ---: | ---: | ---: |
-| Captured Text closure | 5,181,978 | 144,422,449 | 157,474,730 |
-| Integer identity | 5,179,166 | 144,055,008 | 145,717,167 |
-| Standard `wc.fipe` | 6,277,386 | 168,070,560 | 375,360,703 |
-| Prelude map/filter/sort | 5,206,584 | 172,543,154 | 256,939,335 |
+| Captured Text closure | 5,181,979 | 144,409,785 | 157,333,338 |
+| Integer identity | 5,179,167 | 144,112,560 | 145,641,855 |
+| Standard `wc.fipe` | 6,277,386 | 166,930,736 | 374,064,871 |
+| Prelude map/filter/sort | 5,206,585 | 165,356,674 | 253,330,503 |
 
 ## Call identity
 
