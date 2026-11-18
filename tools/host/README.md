@@ -194,3 +194,12 @@ widen the exports visible through explicit module imports.
 The CLI's explicit `fipe test` command checks these overlays with Core's context
 API. Standard mode gets a fresh policy cwd per case; the ordinary Standard
 read/effect authority and nontransactional behavior still apply.
+
+Legacy streaming output and `put`/`append` share `fipe-io`'s checked byte
+completion. Short writes continue at the accepted suffix; Interrupted writes
+retry and native errors keep their full diagnostics. Streaming still flushes
+each nonempty sink in order and keeps its first failure until writers are
+replaced. File commands and object output gain no implicit flush or durability
+guarantee. The portable cursor and optional std single-attempt adapter accept
+already admitted ranges; authority, budgets and continuation checkpoints remain
+with their caller. They do not expose a source-level `std.io` API.

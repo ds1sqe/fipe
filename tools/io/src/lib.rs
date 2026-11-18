@@ -1,7 +1,7 @@
-//! Native adapter accounting with independent limits and retained ownership.
-//! The portable configuration provides limits, accounting values and checked
-//! amount arithmetic; the optional `std` feature adds synchronized books,
-//! reservations and shared owner-thread snapshots.
+//! Native byte progress, accounting and retained ownership.
+//! The portable configuration provides a checked write cursor, limits and
+//! accounting values; the optional `std` feature adds native write adapters,
+//! synchronized books, reservations and shared owner-thread snapshots.
 #![no_std]
 #![forbid(unsafe_code)]
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
@@ -11,6 +11,11 @@
 extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
+
+mod progress;
+pub use progress::{WriteCountError, WriteProgress};
+#[cfg(feature = "std")]
+pub mod native;
 
 #[cfg(feature = "std")]
 mod accounting;

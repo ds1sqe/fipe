@@ -192,11 +192,11 @@ impl Host {
         }
         let written: io::Result<()> = (|| {
             if !success.is_empty() {
-                out.write_all(&success)?;
+                fipe_io::native::legacy_write_all(out.as_mut(), &success)?;
                 out.flush()?;
             }
             if !error.is_empty() {
-                err.write_all(&error)?;
+                fipe_io::native::legacy_write_all(err.as_mut(), &error)?;
                 err.flush()?;
             }
             Ok(())

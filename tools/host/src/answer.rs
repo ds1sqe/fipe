@@ -13,7 +13,6 @@ use fipe::{
 };
 use std::{
     fs::{self, Metadata, OpenOptions},
-    io::Write as _,
     path::{Path, PathBuf},
     rc::Rc,
     time::SystemTime,
@@ -402,7 +401,9 @@ impl Host {
             .truncate(replace)
             .append(!replace)
             .open(&target)
-            .and_then(|mut file| file.write_all(&bytes))
+            .and_then(|mut file| {
+                fipe_io::native::legacy_write_all(&mut file, &bytes)
+            })
             .map_err(|error| format!("cannot write {sink}: {error}"))?;
         Ok(Value::Unit)
     }

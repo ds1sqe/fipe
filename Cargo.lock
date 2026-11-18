@@ -83,6 +83,7 @@ name = "fipe-host"
 version = "0.2.2-dev"
 dependencies = [
  "fipe",
+ "fipe-io",
  "yaml-rust2",
 ]
 
