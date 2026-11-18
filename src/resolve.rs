@@ -1795,6 +1795,10 @@ impl<'a> Resolver<'a> {
     }
 
     /// Replay import bindings in their own module's source order.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "ordered replay preserves raw diagnostics and bound-owner shadows"
+    )]
     fn reexported(
         &self,
         module: &Module,
@@ -1807,11 +1811,14 @@ impl<'a> Resolver<'a> {
             Origin::File(key) => Some(key.as_str()),
             _ => None,
         };
+        let bound_owner = self.sources.prepared.is_some_and(|prepared| {
+            prepared.bindings().any(|row| Some(row.owner) == home)
+        });
         let mut roots =
             alloc::collections::BTreeMap::<String, Option<Binding>>::new();
         for entry in &module.entries {
             let Entry::Item(item) = entry else {
-                if self.sources.prepared.is_some() {
+                if bound_owner {
                     if let Entry::Line(id) = entry {
                         if let ExprKind::Bind { pattern, .. } =
                             module.expressions[id.0].kind
@@ -1833,7 +1840,13 @@ impl<'a> Resolver<'a> {
             for path in names {
                 let exported = item.public && path.local() == name;
                 let (first, consumed) = imports::import_root(path);
-                let binding = if first == "self" || first.starts_with("self.") {
+                let binding = if !bound_owner {
+                    roots.get(&first).cloned().flatten().or_else(|| {
+                        self.module_origin_at(&first, home).map(|origin| {
+                            Binding::direct(Target::Module(origin))
+                        })
+                    })
+                } else if first == "self" || first.starts_with("self.") {
                     imports::select(&first, None, home, home, self.sources)
                         .map(|origin| Binding::direct(Target::Module(origin)))
                 } else if let Some(binding) = roots.get(&first) {
@@ -1849,7 +1862,8 @@ impl<'a> Resolver<'a> {
                     .map(|origin| Binding::direct(Target::Module(origin)))
                 };
                 let Some(binding) = binding else { continue };
-                if matches!(&binding.target, Target::Module(Origin::File(key)) if self.file(key).is_none())
+                if bound_owner
+                    && matches!(&binding.target, Target::Module(Origin::File(key)) if self.file(key).is_none())
                 {
                     continue;
                 }
@@ -1886,11 +1900,13 @@ impl<'a> Resolver<'a> {
                         site: alias.span,
                     });
                 }
-                roots.insert(
-                    String::from(path.local()),
-                    matches!(&target.target, Target::Module(_))
-                        .then(|| target.clone()),
-                );
+                if bound_owner || matches!(&target.target, Target::Module(_)) {
+                    roots.insert(
+                        String::from(path.local()),
+                        matches!(&target.target, Target::Module(_))
+                            .then(|| target.clone()),
+                    );
+                }
                 if exported
                     && (space == Space::Value
                         || !matches!(target.target, Target::Module(_)))

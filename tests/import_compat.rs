@@ -176,3 +176,165 @@ fn raw_program_preparation_charges_are_stable() {
         }
     );
 }
+
+fn raw_reexport_diagnostic(span: fipe::token::Span) -> check::Error {
+    check::Error::FileResolve {
+        stem: "a".into(),
+        error: resolve::Error {
+            span,
+            reason: Reason::UnknownModule,
+        },
+    }
+}
+
+fn legacy_line(
+    session: &mut fipe::session::Session,
+    source: &str,
+    texts: &[(&str, &str)],
+) -> fipe::session::Report {
+    let mut outcome = session.line(source);
+    loop {
+        outcome = match outcome {
+            Outcome::Request(Request::File { stem }) => {
+                session.reply(Reply::File(
+                    texts
+                        .iter()
+                        .find(|(n, _)| *n == stem)
+                        .map(|(_, t)| String::from(*t)),
+                ))
+            }
+            Outcome::Done(report) => return report,
+            Outcome::Request(Request::Call { .. }) => {
+                panic!("unexpected host call")
+            }
+        };
+    }
+}
+
+fn checked_line(
+    session: &mut CheckedSession,
+    source: &str,
+    texts: &[(&str, &str)],
+) -> Vec<check::Error> {
+    let mut outcome = session.line(source);
+    loop {
+        outcome = match outcome {
+            Outcome::Request(Request::File { stem }) => session
+                .reply(Reply::File(
+                    texts
+                        .iter()
+                        .find(|(n, _)| *n == stem)
+                        .map(|(_, t)| String::from(*t)),
+                ))
+                .unwrap(),
+            Outcome::Done(report) => {
+                return report.unwrap().diagnostics().to_vec()
+            }
+            Outcome::Request(Request::Call { .. }) => {
+                panic!("unexpected host call")
+            }
+        };
+    }
+}
+
+fn assert_raw_reexport(
+    texts: &[(&str, &str)],
+    span: fipe::token::Span,
+    imported_shadow: bool,
+) {
+    use fipe::{session::Session, token::Span, value::Value, vm::Machine};
+    let declarations = Declarations::new();
+    let source = "use a.value\nvalue";
+    let module = parse(lex(source)).unwrap();
+    let expected = vec![raw_reexport_diagnostic(span)];
+    assert_eq!(
+        check::check(
+            &module,
+            &declarations,
+            &files(texts),
+            check::Options::default()
+        )
+        .unwrap_err(),
+        expected
+    );
+    let checked = Executable::check_script(
+        source,
+        "main",
+        texts
+            .iter()
+            .map(|(n, t)| (String::from(*n), String::from(*t)))
+            .collect(),
+        &declarations,
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(checked.diagnostics(), expected);
+
+    let mut expected_line = expected;
+    if imported_shadow {
+        expected_line.push(check::Error::Resolve(resolve::Error {
+            span: Span { start: 4, end: 11 },
+            reason: Reason::NotExported,
+        }));
+    }
+    let mut legacy = Session::new(declarations.clone());
+    let first = legacy_line(&mut legacy, "use a.value", texts);
+    assert_eq!(first.diagnostics, expected_line);
+    let mut machine = Machine::new(Some(1_000_000));
+    if let Some(unit) = first.unit {
+        assert!(matches!(
+            machine.run(&fipe::compile::compile(&unit)),
+            Outcome::Done(Ok(_))
+        ));
+    }
+    let later = legacy_line(&mut legacy, "value", texts);
+    let unknown = vec![check::Error::Resolve(resolve::Error {
+        span: Span { start: 0, end: 5 },
+        reason: Reason::UnknownName,
+    })];
+    if imported_shadow {
+        assert_eq!(later.diagnostics, unknown);
+    } else {
+        assert!(later.diagnostics.is_empty());
+        assert_eq!(
+            machine.run(&fipe::compile::compile(later.unit.as_ref().unwrap())),
+            Outcome::Done(Ok(Value::Int(99)))
+        );
+    }
+    let mut checked = CheckedSession::new(
+        declarations,
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        checked_line(&mut checked, "use a.value", texts),
+        expected_line
+    );
+    assert_eq!(checked_line(&mut checked, "value", texts), unknown);
+}
+
+#[test]
+fn raw_imported_value_reexport_shadow_keeps_diagnostics() {
+    assert_raw_reexport(
+        &[
+            ("a", "use b.value as c\npub use c.value"),
+            ("b", "pub value = 2"),
+            ("c", "pub value = 99"),
+        ],
+        fipe::token::Span { start: 25, end: 32 },
+        true,
+    );
+}
+
+#[test]
+fn raw_prelude_reexport_shadow_keeps_diagnostics_and_failed_line_state() {
+    assert_raw_reexport(
+        &[("a", "pub use map.value"), ("map", "pub value = 99")],
+        fipe::token::Span { start: 8, end: 17 },
+        false,
+    );
+}
