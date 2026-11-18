@@ -1288,7 +1288,7 @@ impl Snapshot {
                 })?);
             }
         }
-        input.attach()?;
+        input.attach(&value.code.0.owner)?;
         Ok(run.take())
     }
 }
@@ -1311,7 +1311,18 @@ impl Import<'_> {
         result
     }
 
-    fn attach(&mut self) -> Result<()> {
+    fn attach(
+        &mut self,
+        producer: &crate::admission::producer::Producer,
+    ) -> Result<()> {
+        for local in &self.locals {
+            self.meter.work(1)?;
+            if let Local::Catalog(catalog) = local {
+                if !producer.transfer_catalog_valid(catalog, self.meter)? {
+                    return Err(invalid());
+                }
+            }
+        }
         let mut metadata = Vec::new();
         let mut producers = Vec::new();
         self.meter.grow(&mut metadata, self.locals.len())?;
@@ -1944,6 +1955,163 @@ mod tests {
         embed::Outcome,
         value::Value,
     };
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one creation mutation matrix checks returned ownership and valid boundary counters"
+    )]
+    fn malformed_creation_generations_refuse_without_consuming_the_packet() {
+        let declarations = crate::decl::Declarations::new();
+        let profile = Rc::new(
+            Profile::<(), ()>::new(
+                Interface::check(&declarations, &[], Limits::default())
+                    .unwrap(),
+                Vec::new(),
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut session = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let Outcome::Done(Ok(report)) =
+            session.line("f: Integer -> Integer = n => n + 1\nf")
+        else {
+            panic!("checked source")
+        };
+        let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+        let _ = machine
+            .run(report.executable().unwrap(), RunLimits::default())
+            .unwrap();
+        let root = machine.retain_result().unwrap();
+        for mutation in 0..10 {
+            let mut packet =
+                machine.export(&root, TransferLimits::default()).unwrap();
+            let charges = packet.charges();
+            let snapshot = packet.source.as_mut().unwrap();
+            let producer = snapshot
+                .nodes
+                .iter()
+                .position(|node| matches!(node, FrozenNode::Producer(_)))
+                .unwrap();
+            let (next_generation, next_revision) =
+                match &snapshot.nodes[producer] {
+                    FrozenNode::Producer(owner) => {
+                        (owner.next_generation, owner.next_revision)
+                    }
+                    _ => unreachable!(),
+                };
+            let FrozenNode::Catalog(catalog) =
+                &mut snapshot.nodes[snapshot.root.catalog.0]
+            else {
+                panic!("catalog")
+            };
+            let spaces = catalog.generations.transfer_test_spaces();
+            match mutation {
+                0 => spaces
+                    .iter_mut()
+                    .flatten()
+                    .for_each(|generation| *generation = u64::MAX),
+                1 | 2 => {
+                    let generation = spaces.iter_mut().flatten().max().unwrap();
+                    *generation =
+                        next_generation + if mutation == 1 { 1000 } else { 0 };
+                }
+                3 => *spaces.iter_mut().flatten().next().unwrap() = 0,
+                4 => {
+                    let duplicate = *spaces.iter().flatten().next().unwrap();
+                    let second = spaces
+                        .iter_mut()
+                        .filter(|space| !space.is_empty())
+                        .nth(1)
+                        .unwrap();
+                    second[0] = duplicate;
+                }
+                5 => spaces
+                    .iter_mut()
+                    .find(|space| space.len() > 1)
+                    .unwrap()
+                    .swap(0, 1),
+                6 => catalog.revision = next_revision,
+                7..=9 => {
+                    let FrozenNode::Producer(owner) =
+                        &mut snapshot.nodes[producer]
+                    else {
+                        unreachable!()
+                    };
+                    match mutation {
+                        7 => owner.next_generation = 0,
+                        8 => owner.next_revision = 0,
+                        9 => {
+                            owner.next_generation = u64::MAX;
+                            owner.next_revision = u64::MAX;
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                _ => unreachable!(),
+            }
+            let result = CheckedMachine::import(
+                packet,
+                Rc::clone(&profile),
+                None,
+                TransferLimits::default(),
+            );
+            if mutation == 9 {
+                let (mut destination, root) =
+                    result.unwrap_or_else(|failure| {
+                        panic!(
+                            "valid exhausted counters: {:?}",
+                            failure.into_parts().1
+                        )
+                    });
+                assert!(matches!(
+                    destination
+                        .run_root(
+                            &root,
+                            Some(Value::Int(1)),
+                            RunLimits::default()
+                        )
+                        .unwrap(),
+                    Outcome::Done(Ok(Value::Int(2)))
+                ));
+            } else {
+                let Err(failure) = result else {
+                    panic!("accepted malformed creation {mutation}")
+                };
+                let (packet, error) = failure.into_parts();
+                assert!(
+                    matches!(error, TransferError::InvalidPacket { .. }),
+                    "{mutation}: {error:?}"
+                );
+                assert_eq!(packet.charges(), charges);
+                // A failed borrow-only decode leaves the malformed structure intact.
+                let Err(retry) = CheckedMachine::import(
+                    packet,
+                    Rc::clone(&profile),
+                    None,
+                    TransferLimits::default(),
+                ) else {
+                    panic!("mutation disappeared")
+                };
+                assert!(matches!(
+                    retry.into_parts().1,
+                    TransferError::InvalidPacket { .. }
+                ));
+            }
+        }
+        assert!(matches!(
+            machine
+                .run_root(&root, Some(Value::Int(2)), RunLimits::default())
+                .unwrap(),
+            Outcome::Done(Ok(Value::Int(3)))
+        ));
+    }
 
     #[test]
     fn derived_defaults_and_bound_roots_roundtrip() {

@@ -1528,7 +1528,7 @@ impl Generations {
     fn transfer_valid(
         &self,
         tables: &ir::Tables,
-        meter: &super::transfer::Meter,
+        meter: &mut super::transfer::Meter,
     ) -> Result<bool, super::TransferError> {
         let lengths = [
             tables.namespaces.len(),
@@ -1559,9 +1559,37 @@ impl Generations {
             return Ok(false);
         }
         meter.work(self.rows.len())?;
-        Ok(self.rows.iter().zip(&tables.dispatch).all(
+        if !self.rows.iter().zip(&tables.dispatch).all(
             |(generations, dispatch)| generations.len() == dispatch.rows.len(),
-        ))
+        ) {
+            return Ok(false);
+        }
+        let mut issued = Vec::new();
+        for space in self.spaces.iter().chain(&self.rows) {
+            meter.work(space.len())?;
+            if space.first() == Some(&0)
+                || space.windows(2).any(|pair| pair[0] >= pair[1])
+            {
+                return Ok(false);
+            }
+            meter.grow(&mut issued, space.len())?;
+            issued.extend_from_slice(space);
+        }
+        // Issuance is global across spaces and rows, with gaps after retirement.
+        let comparisons = issued
+            .len()
+            .checked_mul(
+                (usize::BITS - issued.len().leading_zeros()) as usize * 8,
+            )
+            .ok_or(super::RunBound::Work)?;
+        meter.work(comparisons)?;
+        issued.sort_unstable();
+        Ok(!issued.windows(2).any(|pair| pair[0] == pair[1]))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn transfer_test_spaces(&mut self) -> &mut [Vec<u64>] {
+        &mut self.spaces
     }
 
     fn extend(
@@ -1652,7 +1680,7 @@ impl Catalog {
         generations: Generations,
         revision: u64,
         source: String,
-        meter: &super::transfer::Meter,
+        meter: &mut super::transfer::Meter,
     ) -> Result<Self, super::TransferError> {
         let table = tables.borrow();
         meter.work(table.declarations.len())?;
@@ -1808,6 +1836,34 @@ pub struct TransferProducerView<'a> {
     pub(crate) canonical: &'a crate::decl::Declarations,
 }
 impl Producer {
+    pub(crate) fn transfer_catalog_valid(
+        &self,
+        catalog: &Catalog,
+        meter: &super::transfer::Meter,
+    ) -> Result<bool, super::TransferError> {
+        let published = self.published.borrow();
+        if published.next_generation == 0
+            || catalog.revision == 0
+            || catalog.revision >= published.next_revision
+        {
+            return Ok(false);
+        }
+        for space in catalog
+            .generations
+            .spaces
+            .iter()
+            .chain(&catalog.generations.rows)
+        {
+            meter.work(space.len())?;
+            if space
+                .iter()
+                .any(|generation| *generation >= published.next_generation)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
     pub(crate) fn transfer_attach(
         &self,
         owner: Rc<super::transfer::source::SourceOwner>,
