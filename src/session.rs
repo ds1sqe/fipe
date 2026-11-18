@@ -536,6 +536,7 @@ impl Session {
     ///
     /// Run every accepted line in order on the same machine: later lines
     /// rely on values and member bodies delivered by earlier ones.
+    /// Lines may be checked ahead of their runs.
     pub fn line(&mut self, text: &str) -> Outcome<Report> {
         self.start(text, true, None)
     }
@@ -972,7 +973,8 @@ impl Session {
             (offset, &origins),
             context,
         );
-        unit.written_members = written_members;
+        unit.written_members = (!written_members.is_empty())
+            .then(|| alloc::rc::Rc::new(written_members));
         let mut journal = None;
         if accept {
             let index = self.index.as_mut().expect("the session's index");
@@ -2335,7 +2337,7 @@ mod written_member_tests {
             let crate::ir::Implementation::Definition { index, .. } = &row.target else {
                 panic!("written definition for {label}")
             };
-            assert!(delivered.written_members.contains(index), "{label}: {:?}", delivered.written_members);
+            assert!(delivered.written_members.as_ref().unwrap().contains(index), "{label}: {:?}", delivered.written_members);
             let ordinary = crate::compile::compile(&delivered);
             let checked = crate::compile::admission::compile(&delivered, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
             for program in [&ordinary, &checked.program] {
@@ -2355,20 +2357,20 @@ mod written_member_tests {
             crate::check::Options::default(),
         )
         .unwrap();
-        assert!(script.written_members.is_empty());
+        assert!(script.written_members.is_none());
         let mut session = Session::new(Declarations::new());
         unit(&mut session, "type P: Show { n: Integer }");
         unit(&mut session, "g = u => (P 1).show");
-        assert!(!unit(&mut session, "impl P: Show { show = self => \"p\" }")
+        assert!(unit(&mut session, "impl P: Show { show = self => \"p\" }")
             .written_members
-            .is_empty());
-        assert!(unit(&mut session, "0").written_members.is_empty());
+            .is_some());
+        assert!(unit(&mut session, "0").written_members.is_none());
         let Outcome::Done(report) =
             session.line("impl P: Show { show = self => 1 }")
         else {
             panic!("no files")
         };
         assert!(!report.diagnostics.is_empty());
-        assert!(unit(&mut session, "0").written_members.is_empty());
+        assert!(unit(&mut session, "0").written_members.is_none());
     }
 }

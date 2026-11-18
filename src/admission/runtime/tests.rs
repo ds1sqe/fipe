@@ -436,3 +436,138 @@ fn begin_then_legacy_stepping_matches_the_ordinary_machine() {
     assert_eq!(checked.0, Ok(Value::Int(1006)));
     assert_eq!((host.reads, host.tcp), (1, 1));
 }
+
+#[test]
+fn retargeted_writer_rejects_withdrawn_and_reused_definitions() {
+    let mut source = session(&[]);
+    checked(&mut source, "type P: Show { n: Integer }");
+    checked(&mut source, "g: () -> String = u => (P 1).show");
+    let Outcome::Done(Ok(report)) =
+        source.line("impl P: Show { show = self => \"old\" }")
+    else {
+        panic!("writer")
+    };
+    let ticket = report.accepted().unwrap().clone();
+    let old = report.into_executable().unwrap();
+    assert!(
+        old.0.roots.is_empty(),
+        "an impl has no main roots to validate"
+    );
+    let indices = old.1.as_ref().unwrap();
+    assert!(!indices.is_empty());
+    source.withdraw(&ticket).unwrap().unwrap();
+    let limits = Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+    assert!(matches!(
+        old.in_latest(&limits),
+        Err(RunError::StaleContext { .. })
+    ));
+    let replacement =
+        checked(&mut source, "impl P: Show { show = self => \"new\" }");
+    assert_eq!(replacement.1.as_ref().unwrap(), indices);
+    let limits = Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+    assert!(matches!(
+        old.in_latest(&limits),
+        Err(RunError::StaleContext { .. })
+    ));
+}
+
+#[test]
+fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
+    let mut source = session(&[]);
+    checked(&mut source, "type P: Show { n: Integer }");
+    checked(&mut source, "g: () -> String = u => (P 1).show");
+    let writer =
+        checked(&mut source, "impl P: Show { show = self => \"written\" }");
+    let control = checked(&mut source, "0");
+    let meter = Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+    let latest = writer.in_latest(&meter).unwrap();
+    assert!(Rc::ptr_eq(
+        writer.1.as_ref().unwrap(),
+        latest.1.as_ref().unwrap()
+    ));
+    let unit = crate::ir::Unit {
+        tables: Rc::clone(&control.0.catalog.tables),
+        written_members: writer.1.clone(),
+        main: writer.0.roots.clone(),
+        parameters: alloc::vec::Vec::new(),
+        plan: alloc::vec::Vec::new(),
+    };
+    let direct_meter =
+        Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+    let mut direct =
+        crate::compile::admission::compile(&unit, Rc::clone(&direct_meter))
+            .unwrap();
+    assert_eq!(
+        format!("{:?}", latest.0.program),
+        format!("{:?}", direct.program)
+    );
+    // Isolate compilation from the existing catalog/generation checks.
+    // The retarget path's compilation cost is its total minus that prefix.
+    let empty = crate::ir::Unit {
+        written_members: None,
+        ..unit
+    };
+    let empty_meter =
+        Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+    let mut without =
+        crate::compile::admission::compile(&empty, Rc::clone(&empty_meter))
+            .unwrap();
+    let without_source = Executable(Rc::clone(&writer.0), None);
+    let without_meter =
+        Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+    let _ = without_source.in_latest(&without_meter).unwrap();
+    let retarget = meter.charges();
+    let no_source = without_meter.charges();
+    let direct_charges = direct_meter.charges();
+    let empty_charges = empty_meter.charges();
+    for (actual, baseline, direct, empty) in [
+        (
+            retarget.nodes,
+            no_source.nodes,
+            direct_charges.nodes,
+            empty_charges.nodes,
+        ),
+        (
+            retarget.edges,
+            no_source.edges,
+            direct_charges.edges,
+            empty_charges.edges,
+        ),
+        (
+            retarget.members,
+            no_source.members,
+            direct_charges.members,
+            empty_charges.members,
+        ),
+    ] {
+        assert_eq!(actual - baseline, direct - empty);
+    }
+    assert_eq!(
+        retarget.work - no_source.work,
+        direct_charges.work - empty_charges.work
+            + u64::try_from(writer.1.as_ref().unwrap().len()).unwrap()
+    );
+    assert!(direct_charges.nodes > empty_charges.nodes);
+    crate::compile::admission::drain_program(&mut direct.program);
+    crate::compile::admission::drain_program(&mut without.program);
+}
+
+#[test]
+fn retargeted_nonwriter_preparation_counts() {
+    let mut source = session(&[]);
+    checked(&mut source, "type P: Show { n: Integer }");
+    checked(&mut source, "g: () -> String = u => (P 1).show");
+    let code = checked(&mut source, "0");
+    checked(&mut source, "1");
+    let meter = Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+    let _ = code.in_latest(&meter).unwrap();
+    assert_eq!(
+        meter.charges(),
+        crate::admission::Charges {
+            nodes: 33,
+            edges: 55,
+            members: 0,
+            work: 161
+        }
+    );
+}

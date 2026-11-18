@@ -607,10 +607,8 @@ refuse some retained collection, repeated-call and generic written-member
 shapes as `Incomplete`.
 
 Run every accepted line in order on the same machine: later lines rely on
-values and member bodies delivered by earlier ones. On the checked path, run
-an accepted line before checking the next one; recompiling a delayed line
-against a newer catalog can lose the bodies delivered by that line. Within
-one line the rules are a file's; an accepted line's
+values and member bodies delivered by earlier ones. Lines may be checked
+ahead of their runs. Within one line the rules are a file's; an accepted line's
 declarations are the session's own, so a later line may write an impl of its
 type or read its private fields. `line` accepts a line when it has no diagnostic
 of its own; `query` checks without accepting, and generalizes an expression line

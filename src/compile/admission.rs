@@ -278,7 +278,9 @@ pub fn compile(
         Some(meter),
     )?;
     let main = lowering.main(&unit.main)?;
-    lowering.deliver_written(&unit.written_members)?;
+    lowering.deliver_written(
+        unit.written_members.as_deref().map_or(&[], Vec::as_slice),
+    )?;
     let inits = (0..tables.modules.len())
         .map(|module| {
             lowering

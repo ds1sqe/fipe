@@ -448,14 +448,6 @@ product_struct!(FrozenTypedMemberContract, crate::typed::MemberContract, {
     reads: Vec<crate::typed::MemberContractRead>,
 });
 
-product_struct!(FrozenIrUnit, crate::ir::Unit, {
-    tables: Rc<core::cell::RefCell<crate::ir::Tables>>,
-    written_members: Vec<usize>,
-    parameters: Vec<usize>,
-    main: Vec<usize>,
-    plan: Vec<crate::ir::Entry>,
-});
-
 product_struct!(FrozenIrTables, crate::ir::Tables, {
     instantiations: Vec<crate::ir::Instantiation>,
     host_targets: Vec<crate::admission::IndexedTarget>,

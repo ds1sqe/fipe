@@ -1991,18 +1991,22 @@ impl Producer {
     fn publish(
         self: &Rc<Self>,
         (catalog, compiled, roots, next_generation): Prepared,
+        unit: Option<&ir::Unit>,
         meter: &RunMeter,
     ) -> Option<Executable> {
         let executable = compiled.map(|mut compiled| {
             compiled.program.tables = Rc::clone(&catalog.tables);
-            Executable(Rc::new(Code {
-                program: compiled.program,
-                shapes: compiled.shapes,
-                roots,
-                catalog: Rc::clone(&catalog),
-                owner: Rc::clone(self),
-                charges: meter.charges(),
-            }))
+            Executable(
+                Rc::new(Code {
+                    program: compiled.program,
+                    shapes: compiled.shapes,
+                    roots,
+                    catalog: Rc::clone(&catalog),
+                    owner: Rc::clone(self),
+                    charges: meter.charges(),
+                }),
+                unit.and_then(|unit| unit.written_members.clone()),
+            )
         });
         let mut published = self.published.borrow_mut();
         published.next_revision = catalog.revision + 1;
@@ -2037,7 +2041,11 @@ impl Drop for Code {
 }
 /// Original compiler code, with no conversion from public Unit or Program.
 #[derive(Clone)]
-pub struct Executable(pub(crate) Rc<Code>);
+pub struct Executable(
+    pub(crate) Rc<Code>,
+    /// Source-only lowering input; transfer freezes only Code, never this list.
+    pub(crate) Option<Rc<Vec<usize>>>,
+);
 impl Executable {
     #[must_use]
     pub fn source(&self) -> &str {
@@ -2060,21 +2068,28 @@ impl Executable {
             meter.edges(1)?;
             return Ok(self.clone());
         }
-        meter.work(
-            u64::try_from(self.0.roots.len())
-                .map_err(|_| meter.refuse(RunBound::Work))?,
-        )?;
-        for root in &self.0.roots {
-            let old = self.0.catalog.generations.get(Space::Node, *root);
-            if old.is_none()
-                || old != latest.generations.get(Space::Node, *root)
-            {
-                return Err(super::RunError::StaleContext {
-                    at: super::Locator {
-                        node: Some(*root),
-                        ..super::Locator::default()
-                    },
-                });
+        for (space, indices) in [
+            (Space::Node, self.0.roots.as_slice()),
+            (
+                Space::Definition,
+                self.1.as_deref().map_or(&[], Vec::as_slice),
+            ),
+        ] {
+            meter.work(
+                u64::try_from(indices.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
+            for index in indices {
+                let old = self.0.catalog.generations.get(space, *index);
+                if old.is_none() || old != latest.generations.get(space, *index)
+                {
+                    return Err(super::RunError::StaleContext {
+                        at: super::Locator {
+                            node: (space == Space::Node).then_some(*index),
+                            ..super::Locator::default()
+                        },
+                    });
+                }
             }
         }
         meter.edges(self.0.shapes.len())?;
@@ -2121,21 +2136,24 @@ impl Executable {
         meter.edges(3)?;
         let mut unit = ir::Unit {
             tables: Rc::clone(&latest.tables),
-            written_members: Vec::new(),
+            written_members: self.1.clone(),
             main: roots,
             parameters: Vec::new(),
             plan: Vec::new(),
         };
         let compiled =
             crate::compile::admission::compile(&unit, Rc::clone(meter))?;
-        Ok(Self(Rc::new(Code {
-            program: compiled.program,
-            shapes: compiled.shapes,
-            roots: core::mem::take(&mut unit.main),
-            catalog: latest,
-            owner: Rc::clone(&self.0.owner),
-            charges: meter.charges(),
-        })))
+        Ok(Self(
+            Rc::new(Code {
+                program: compiled.program,
+                shapes: compiled.shapes,
+                roots: core::mem::take(&mut unit.main),
+                catalog: latest,
+                owner: Rc::clone(&self.0.owner),
+                charges: meter.charges(),
+            }),
+            unit.written_members,
+        ))
     }
 
     /// Check `source` in a fresh session, answering its file requests from
@@ -2309,7 +2327,7 @@ impl Executable {
             Some(&unit),
             &context,
         )?;
-        let executable = owner.publish(prepared, &meter);
+        let executable = owner.publish(prepared, Some(&unit), &meter);
         Ok(report(Vec::new(), warnings, executable))
     }
 }
@@ -2655,7 +2673,8 @@ impl CheckedSession {
             }
         };
         let revision = prepared.0.revision;
-        let executable = self.owner.publish(prepared, &meter);
+        let executable =
+            self.owner.publish(prepared, report.unit.as_ref(), &meter);
         self.owner.commit(context);
         self.previous_last = None;
         self.last = Some(LastPublished { revision, original });

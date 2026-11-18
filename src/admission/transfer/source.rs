@@ -1039,6 +1039,7 @@ impl Product for crate::admission::Executable {
             <Rc<crate::admission::producer::Code> as Product>::thaw(
                 value, input,
             )?,
+            None,
         ))
     }
     fn refs(
@@ -3367,5 +3368,85 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+    #[test]
+    fn retargeted_writer_exports_bodies_without_delivery_input() {
+        let declarations = crate::decl::Declarations::new();
+        let interface =
+            Interface::check(&declarations, &[], Limits::default()).unwrap();
+        let profile = Rc::new(
+            Profile::<(), ()>::new(
+                interface,
+                Vec::new(),
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut session = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+        for text in [
+            "type P: Show { n: Integer }",
+            "g: () -> String = u => (P 1).show",
+            "h = g",
+        ] {
+            let Outcome::Done(Ok(report)) = session.line(text) else {
+                panic!("setup")
+            };
+            assert!(report.diagnostics().is_empty());
+            let _ = machine
+                .run(report.executable().unwrap(), RunLimits::default())
+                .unwrap();
+        }
+        let Outcome::Done(Ok(writer)) =
+            session.line("impl P: Show { show = self => \"written\" }\nh")
+        else {
+            panic!("writer")
+        };
+        let code = writer.executable().unwrap();
+        assert!(!code.1.as_ref().unwrap().is_empty());
+        let Outcome::Done(Ok(ahead)) = session.line("0") else {
+            panic!("ahead")
+        };
+        assert!(ahead.diagnostics().is_empty());
+        let _ = machine.run(code, RunLimits::default()).unwrap();
+        let root = machine.retain_result().unwrap();
+        let limits = TransferLimits::default();
+        let mut meter = Meter::new(limits).unwrap();
+        let run = Owner::new(
+            machine
+                .transfer_export(
+                    &root.value,
+                    root.origin.as_ref().unwrap(),
+                    &mut meter,
+                )
+                .unwrap(),
+        );
+        assert!(Rc::ptr_eq(
+            run.get().code.1.as_ref().unwrap(),
+            code.1.as_ref().unwrap()
+        ));
+        let definitions = run.get().program.definitions.clone();
+        let bodies = run.get().program.bodies.len();
+        let snapshot = Snapshot::freeze(run.get(), &mut meter).unwrap();
+        let mut meter = Meter::new(limits).unwrap();
+        let restored = Owner::new(snapshot.thaw(&mut meter).unwrap());
+        assert!(restored.get().code.1.is_none());
+        assert_eq!(restored.get().program.definitions, definitions);
+        assert_eq!(restored.get().program.bodies.len(), bodies);
+        let packet = machine.export(&root, limits).unwrap();
+        let (mut destination, root) =
+            CheckedMachine::import(packet, profile, None, limits)
+                .unwrap_or_else(|error| {
+                    panic!("import refused: {:?}", error.into_parts().1)
+                });
+        assert!(
+            matches!(destination.run_root(&root, Some(Value::Unit), RunLimits::default()).unwrap(), Outcome::Done(Ok(Value::Text(text))) if text.as_str() == "written")
+        );
     }
 }

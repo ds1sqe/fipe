@@ -680,7 +680,7 @@ impl Index {
         let plan = self.store.tables().entries[entry_start..].to_vec();
         ir::Unit {
             tables: self.store.unit(),
-            written_members: Vec::new(),
+            written_members: None,
             parameters,
             main,
             plan,
