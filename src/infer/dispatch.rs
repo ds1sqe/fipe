@@ -49,8 +49,10 @@ impl Infer<'_> {
             .map(|access| self.apply(&access.head))
             .collect();
         chain_heads.extend(self.state.roots.values().filter_map(|root| {
-            if let crate::typed::Selected::Derived { ty, .. } =
-                &root.root.selected
+            if let crate::typed::Selected::Derived {
+                kind: crate::ir::Derived::Default,
+                ty,
+            } = &root.root.selected
             {
                 Some(self.apply(ty))
             } else {
@@ -174,7 +176,16 @@ impl Infer<'_> {
                     .flatten()
                     .map(|step| &step.selected),
             )
-            .chain(self.state.roots.values().map(|root| &root.root.selected))
+            .chain(self.state.roots.values().filter_map(|root| {
+                matches!(
+                    root.root.selected,
+                    Selected::Derived {
+                        kind: crate::ir::Derived::Default,
+                        ..
+                    }
+                )
+                .then_some(&root.root.selected)
+            }))
         {
             let request = match selected {
                 Selected::Member { name, .. } => (name.clone(), false),
