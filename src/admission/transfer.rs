@@ -34,10 +34,10 @@ pub mod source;
 /// Non-finite floats, non-canonical Big integers and malformed creation
 /// generation/revision counters refuse [`TransferError::InvalidPacket`].
 ///
-/// Measured at `cbb9b438348c35121014fae9c1755a992d88bfb8`, Rust 1.98.1,
-/// 64-bit release, including full checked Prelude evidence. Independent fresh
-/// export/import meters were checked against external cumulative allocator
-/// requests including reallocations; import excludes profile construction.
+/// Measured with Rust 1.98.1, 64-bit release builds, including full checked
+/// Prelude evidence. Independent fresh export/import meters were checked
+/// against external cumulative allocator requests including reallocations;
+/// import excludes profile construction.
 /// Import is the minimum successful allowance from exact/one-less binary
 /// boundary search. Packet bytes count structured content, not wire length.
 ///

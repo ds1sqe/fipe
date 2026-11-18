@@ -733,13 +733,13 @@ share the same transfer allocation ledger and reserve before allocation. They
 deliberately overcount comparisons and possible simultaneous buffers; they do
 not measure the allocator. Ordinary admission has no transfer observer.
 
-Measured at `cbb9b438348c35121014fae9c1755a992d88bfb8` with Rust 1.98.1,
-64-bit release builds and independent fresh export/import meters. An external
-counting allocator checked cumulative allocation requests, including
-reallocations; import excludes profile construction. Import charges below are
-the minimum successful allocation allowance, found by an exact/one-less binary
-boundary search. Packet bytes are the structured content counter; this private
-Rust packet has no serialized wire length.
+Measured with Rust 1.98.1, 64-bit release builds and independent fresh
+export/import meters. An external counting allocator checked cumulative
+allocation requests, including reallocations; import excludes profile
+construction. Import charges below are the minimum successful allocation
+allowance, found by an exact/one-less binary boundary search. Packet bytes
+are the structured content counter; this private Rust packet has no
+serialized wire length.
 
 | Program | Packet bytes | Export allocation charge | Import allocation charge |
 | --- | ---: | ---: | ---: |
