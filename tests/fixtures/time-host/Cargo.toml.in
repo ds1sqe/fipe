@@ -1,0 +1,15 @@
+[package]
+name = "fipe-time-host-proof"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.98.1"
+publish = false
+
+[workspace]
+
+[dependencies]
+fipe = "=0.2.2-dev"
+fipe-host-runtime = { version = "=0.2.2-dev", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"

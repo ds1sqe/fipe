@@ -163,32 +163,21 @@ fn known_sources_are_reused_and_duplicate_names_refuse() {
 
 #[test]
 fn every_time_group_refuses_until_its_handlers_exist() {
-    for groups in [
-        TimeGroups {
-            monotonic: true,
-            ..TimeGroups::default()
-        },
-        TimeGroups {
-            wall: true,
-            ..TimeGroups::default()
-        },
-        TimeGroups {
-            timer: true,
-            ..TimeGroups::default()
-        },
-    ] {
-        assert!(matches!(
-            Context::new(
-                &Selection {
-                    time: Some(groups),
-                    ..Selection::default()
-                },
-                SOURCES,
-                ""
-            ),
-            Err(Refusal::Selection(_))
-        ));
-    }
+    let groups = TimeGroups {
+        timer: true,
+        ..TimeGroups::default()
+    };
+    assert!(matches!(
+        Context::new(
+            &Selection {
+                time: Some(groups),
+                ..Selection::default()
+            },
+            SOURCES,
+            ""
+        ),
+        Err(Refusal::Selection(_))
+    ));
 }
 
 #[test]

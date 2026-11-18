@@ -1,5 +1,4 @@
 //! Checked dispatch and pending variants for the selected facets.
-#[cfg(any(feature = "native-io", feature = "data"))]
 use super::interface::Op;
 use super::Call;
 #[cfg(any(feature = "native-io", feature = "data"))]
@@ -112,7 +111,6 @@ impl Running {
                     Route::Pending(observer) => {
                         return Progress::Pending(observer)
                     }
-                    #[cfg(any(feature = "native-io", feature = "data"))]
                     Route::Encoded(result) => {
                         outcome = self.reply(result);
                     }
@@ -124,14 +122,13 @@ impl Running {
             }
         }
     }
-    // With no handlers compiled, routing only returns the common refusal.
     #[cfg_attr(
         not(any(feature = "native-io", feature = "data")),
         allow(clippy::unused_self, clippy::needless_pass_by_ref_mut)
     )]
     pub(super) fn route(&mut self, host: &Host, call: &Call) -> Route {
-        let _ = host;
         let route = match call.op {
+            Op::Time(op) => Some(Self::route_time(host, call, op)),
             #[cfg(feature = "native-io")]
             Op::Work(op) => Some(self.route_read(host, call, op)),
             #[cfg(feature = "data")]
@@ -144,7 +141,6 @@ impl Running {
 }
 pub(super) enum Route {
     Reply(Result<Value, Refusal>),
-    #[cfg(any(feature = "native-io", feature = "data"))]
     Encoded(Result<Value, String>),
     #[cfg(feature = "native-io")]
     Pending(Observer),

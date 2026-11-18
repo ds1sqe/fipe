@@ -19,7 +19,10 @@ pub(super) struct State {
     pub(super) cancel_granted: bool,
     pub(super) next_scope: u64,
     pub(super) active_scope: Option<(u64, Book, Option<Deadline>, u64)>,
-    pub(super) clock: crate::time::Clock,
+    pub(super) clock: Rc<RefCell<crate::time::Clock>>,
+    pub(super) time_grants: super::TimeGroups,
+    pub(super) wall: crate::time::WallSource,
+    pub(super) wall_available: bool,
     pub(super) pass_attempts: Option<usize>,
     #[cfg(feature = "native-io")]
     pub(super) native: NativeState,
@@ -27,13 +30,20 @@ pub(super) struct State {
     pub(super) data: DataState,
 }
 impl State {
+    pub(super) fn replace_clock(&mut self) {
+        let source = self.clock.borrow().source.replacement();
+        self.clock = Rc::new(RefCell::new(crate::time::Clock::new(source)));
+    }
     pub(super) fn deadline_after(
-        &mut self,
+        &self,
         duration: Duration,
     ) -> Result<(Reading, Deadline), Refusal> {
         let nanos =
             u64::try_from(duration.as_nanos()).map_err(|_| Refusal::Clock)?;
-        self.clock.due_after(nanos).map_err(|_| Refusal::Clock)
+        self.clock
+            .borrow_mut()
+            .due_after(nanos)
+            .map_err(|_| Refusal::Clock)
     }
     pub(super) fn identity(
         &self,
@@ -145,7 +155,10 @@ impl Host {
                 cancel_granted: false,
                 next_scope: 0,
                 active_scope: None,
-                clock: crate::time::Clock::new(source),
+                clock: Rc::new(RefCell::new(crate::time::Clock::new(source))),
+                time_grants: super::TimeGroups::default(),
+                wall: crate::time::WallSource::standard(),
+                wall_available: true,
                 pass_attempts: None,
                 #[cfg(feature = "native-io")]
                 native: NativeState::default(),

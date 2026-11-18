@@ -6,7 +6,10 @@ use fipe::value::{
     resource::{ResourceDomain, ResourceRef, ResourceType},
     Value,
 };
-use std::{rc::Rc, time::Duration, time::Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
 const NANOS: u128 = 1_000_000_000;
 
@@ -161,6 +164,15 @@ impl ClockSource {
         Ok(offset)
     }
 
+    pub(crate) fn replacement(&self) -> Self {
+        match self.mode {
+            Mode::Custom {
+                tick, frequency, ..
+            } => Self::custom(tick, frequency).expect("fixed frequency"),
+            Mode::Standard { .. } => Self::standard(),
+        }
+    }
+
     // This is pure range validation, even when the source is retired/poisoned.
     fn representable(&self, offset: u64) -> Result<(), Error> {
         match self.mode {
@@ -201,6 +213,38 @@ impl ClockSource {
     pub const fn retire(&mut self) {
         self.retired = true;
     }
+}
+
+/// An independent Unix-epoch wall source. It never supplies monotonic readings.
+#[derive(Debug)]
+pub struct WallSource(Option<i64>);
+impl WallSource {
+    /// Read the platform wall clock on every authorized observation.
+    #[must_use]
+    pub const fn standard() -> Self {
+        Self(None)
+    }
+
+    /// Supply a signed Unix-epoch nanosecond reading, including pre-epoch values.
+    #[must_use]
+    pub const fn custom(nanoseconds: i64) -> Self {
+        Self(Some(nanoseconds))
+    }
+
+    pub(crate) fn sample(&self) -> Result<i64, Error> {
+        self.0
+            .map_or_else(|| wall_nanoseconds(SystemTime::now()), Ok)
+    }
+}
+fn wall_nanoseconds(time: SystemTime) -> Result<i64, Error> {
+    let nanos = match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => {
+            i128::try_from(duration.as_nanos()).map_err(|_| Error::Overflow)?
+        }
+        Err(error) => -i128::try_from(error.duration().as_nanos())
+            .map_err(|_| Error::Overflow)?,
+    };
+    i64::try_from(nanos).map_err(|_| Error::Overflow)
 }
 
 /// A checked due offset bound to exactly one issuing domain. It grants nothing
@@ -249,15 +293,22 @@ impl Clock {
             available: true,
         }
     }
-    fn access(&self, granted: bool, available: bool) -> Result<(), Error> {
-        if !granted {
-            return Err(Error::Denied);
-        }
-        self.source.status()?;
+    pub(crate) fn access(
+        &self,
+        granted: bool,
+        available: bool,
+    ) -> Result<(), Error> {
+        self.liveness(granted)?;
         if !self.available || !available {
             return Err(Error::Unavailable);
         }
         Ok(())
+    }
+    pub(crate) const fn liveness(&self, granted: bool) -> Result<(), Error> {
+        if !granted {
+            return Err(Error::Denied);
+        }
+        self.source.status()
     }
     pub(crate) fn now(&mut self) -> Result<Reading, Error> {
         self.access(true, true)?;
@@ -296,6 +347,63 @@ impl Clock {
         self.validate(due)?;
         Ok(self.now()?.offset >= due.offset)
     }
+    fn decode(
+        &self,
+        operand: &ResourceRef,
+        witness: &ResourceType,
+    ) -> Result<u64, Failure> {
+        if operand.resource_type() != witness {
+            return Err(Failure::Fault);
+        }
+        let bytes: [u8; 8] =
+            operand.key().try_into().map_err(|_| Failure::Fault)?;
+        let offset = u64::from_le_bytes(bytes);
+        self.source
+            .representable(offset)
+            .map_err(|_| Failure::Fault)?;
+        Ok(offset)
+    }
+
+    fn domains(&self, domains: &[&ResourceDomain]) -> Result<(), Failure> {
+        if domains.iter().any(|domain| *domain != &self.issuer) {
+            return Err(Error::Domain.into());
+        }
+        Ok(())
+    }
+
+    /// Observe floor-rounded nanoseconds and issue exactly eight private bytes.
+    /// Denial, retirement, stable poison and unavailability precede sampling.
+    pub(crate) fn monotonic_now(
+        &mut self,
+        witness: &ResourceType,
+        granted: bool,
+        available: bool,
+    ) -> Result<Value, Failure> {
+        self.access(granted, available)?;
+        let offset = self.source.sample()?;
+        Ok(self.issuer.issue(witness, Rc::from(offset.to_le_bytes())))
+    }
+
+    /// Subtract retained offsets without sampling. Precedence is malformed
+    /// witness/payload, Domain, Denied, Retired/poison, Unavailable, then Order.
+    /// Wrong length or an offset outside the fixed source range is Fault.
+    /// In-range future offsets are well-formed: only end < start yields Order.
+    pub(crate) fn elapsed(
+        &self,
+        witness: &ResourceType,
+        start: &ResourceRef,
+        end: &ResourceRef,
+        granted: bool,
+        available: bool,
+    ) -> Result<u64, Failure> {
+        let start_offset = self.decode(start, witness)?;
+        let end_offset = self.decode(end, witness)?;
+        self.domains(&[start.domain(), end.domain()])?;
+        self.access(granted, available)?;
+        end_offset
+            .checked_sub(start_offset)
+            .ok_or_else(|| Error::Order.into())
+    }
 }
 
 /// Owner-thread association of one source, original resource witness and issuer.
@@ -332,50 +440,20 @@ impl ClockDomain {
         self.clock.source.retire();
     }
 
-    fn decode(&self, operand: &ResourceRef) -> Result<u64, Failure> {
-        if operand.resource_type() != &self.witness {
-            return Err(Failure::Fault);
-        }
-        let bytes: [u8; 8] =
-            operand.key().try_into().map_err(|_| Failure::Fault)?;
-        let offset = u64::from_le_bytes(bytes);
-        self.clock
-            .source
-            .representable(offset)
-            .map_err(|_| Failure::Fault)?;
-        Ok(offset)
-    }
-
-    fn domains(&self, domains: &[&ResourceDomain]) -> Result<(), Failure> {
-        if domains.iter().any(|domain| *domain != &self.clock.issuer) {
-            return Err(Error::Domain.into());
-        }
-        Ok(())
-    }
-
     fn access(&self, granted: bool, available: bool) -> Result<(), Failure> {
         self.clock.access(granted, available).map_err(Into::into)
     }
 
-    /// Observe floor-rounded nanoseconds and issue exactly eight private bytes.
-    /// Denial, retirement, stable poison and unavailability precede sampling.
+    /// Observe floor-rounded nanoseconds with this original witness and issuer.
     pub fn monotonic_now(
         &mut self,
         granted: bool,
         available: bool,
     ) -> Result<Value, Failure> {
-        self.access(granted, available)?;
-        let offset = self.clock.source.sample()?;
-        Ok(self
-            .clock
-            .issuer
-            .issue(&self.witness, Rc::from(offset.to_le_bytes())))
+        self.clock.monotonic_now(&self.witness, granted, available)
     }
 
-    /// Subtract retained offsets without sampling. Precedence is malformed
-    /// witness/payload, Domain, Denied, Retired/poison, Unavailable, then Order.
-    /// Wrong length or an offset outside the fixed source range is Fault.
-    /// In-range future offsets are well-formed: only end < start yields Order.
+    /// Validate original operands and subtract without sampling the source.
     pub fn elapsed(
         &self,
         start: &ResourceRef,
@@ -383,13 +461,8 @@ impl ClockDomain {
         granted: bool,
         available: bool,
     ) -> Result<u64, Failure> {
-        let start_offset = self.decode(start)?;
-        let end_offset = self.decode(end)?;
-        self.domains(&[start.domain(), end.domain()])?;
-        self.access(granted, available)?;
-        end_offset
-            .checked_sub(start_offset)
-            .ok_or_else(|| Error::Order.into())
+        self.clock
+            .elapsed(&self.witness, start, end, granted, available)
     }
 
     /// Admit an absolute u64 nanosecond due offset, ceiling-rounded to custom
@@ -427,7 +500,7 @@ impl ClockDomain {
         granted: bool,
         available: bool,
     ) -> Result<bool, Failure> {
-        self.domains(&[&due.domain])?;
+        self.clock.domains(&[&due.domain])?;
         self.access(granted, available)?;
         self.clock.is_due(due).map_err(Into::into)
     }
@@ -436,6 +509,36 @@ impl ClockDomain {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standard_wall_conversion_checks_both_sides_of_the_epoch() {
+        for nanos in [0, 1, i64::MAX.unsigned_abs()] {
+            assert_eq!(
+                wall_nanoseconds(UNIX_EPOCH + Duration::from_nanos(nanos)),
+                i64::try_from(nanos).map_err(|_| Error::Overflow)
+            );
+            assert_eq!(
+                wall_nanoseconds(UNIX_EPOCH - Duration::from_nanos(nanos)),
+                i64::try_from(nanos)
+                    .map(|n| -n)
+                    .map_err(|_| Error::Overflow)
+            );
+        }
+        let minimum = i64::MIN.unsigned_abs();
+        assert_eq!(
+            wall_nanoseconds(UNIX_EPOCH - Duration::from_nanos(minimum)),
+            Ok(i64::MIN)
+        );
+        assert_eq!(
+            wall_nanoseconds(UNIX_EPOCH + Duration::from_nanos(minimum)),
+            Err(Error::Overflow)
+        );
+        assert_eq!(
+            wall_nanoseconds(UNIX_EPOCH - Duration::from_nanos(minimum + 1)),
+            Err(Error::Overflow)
+        );
+        assert!(WallSource::standard().sample().is_ok());
+    }
 
     fn witness(name: &str) -> ResourceType {
         let mut declarations = fipe::decl::Declarations::new();

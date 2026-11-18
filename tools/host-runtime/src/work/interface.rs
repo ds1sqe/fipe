@@ -1,14 +1,15 @@
 //! Checked declarations and handlers for the selected facets.
 #[cfg(feature = "native-io")]
 use super::native_io;
+use super::time::TimeReply;
+#[cfg(any(feature = "native-io", feature = "data"))]
+use super::Span;
+use super::Value;
 use super::{
     CheckedMachine, InterfaceLimits, Profile, ProfileLimits, Rc, Refusal,
 };
-#[cfg(any(feature = "native-io", feature = "data"))]
-use super::{Span, Value};
 use fipe::admission::{Entry as Handler, Transport};
-#[cfg(any(feature = "native-io", feature = "data"))]
-use fipe::value::resource::ResourceType;
+use fipe::value::resource::{ResourceStep, ResourceType};
 use fipe::{admission::Interface, decl::Declarations};
 
 /// Canonical facets installed in a context. `None` omits a facet entirely.
@@ -30,8 +31,11 @@ pub struct Selection<'a> {
 }
 /// Time effect groups, independent of declaration installation.
 ///
-/// No time handlers are implemented yet. Construction refuses any true field;
-/// all false installs the canonical declarations with no time effect entries.
+/// Monotonic and wall observations are independently selectable. Timer selection
+/// is refused until its implementation is available. All false installs types only.
+/// A Context reset creates new checked type witnesses: earlier Instants are
+/// refused at the input boundary before a handler runs. With the same original
+/// witness, a foreign clock issuer instead produces the time error `Domain`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TimeGroups {
     /// `monotonic_now` and `elapsed` (also `now` through its source alias).
@@ -57,16 +61,6 @@ impl Selection<'_> {
             return Err(Refusal::Selection("app.data requires data"));
         }
         if let Some(groups) = self.time {
-            if groups.monotonic {
-                return Err(Refusal::Selection(
-                    "time monotonic handlers are not implemented",
-                ));
-            }
-            if groups.wall {
-                return Err(Refusal::Selection(
-                    "time wall handlers are not implemented",
-                ));
-            }
             if groups.timer {
                 return Err(Refusal::Selection(
                     "time timer handlers are not implemented",
@@ -104,7 +98,14 @@ pub enum DataOp {
     FetchAdd,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TimeOp {
+    MonotonicNow,
+    Elapsed,
+    WallNow,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Op {
+    Time(TimeOp),
     Work(WorkOp),
     Data(DataOp),
 }
@@ -117,6 +118,13 @@ pub(super) enum Class {
 impl Op {
     // The same closed table creates entries and classifies pending requests.
     const MEMBERS: &'static [(&'static str, &'static str, Self)] = &[
+        (
+            "time_effects",
+            "monotonic_now",
+            Self::Time(TimeOp::MonotonicNow),
+        ),
+        ("time_effects", "elapsed", Self::Time(TimeOp::Elapsed)),
+        ("time_effects", "wall_now", Self::Time(TimeOp::WallNow)),
         ("app.work", "file", Self::Work(WorkOp::File)),
         ("app.work", "stream", Self::Work(WorkOp::Stream)),
         ("app.work", "start_read", Self::Work(WorkOp::StartRead)),
@@ -166,7 +174,9 @@ impl Op {
                 | WorkOp::StartStreamRead
                 | WorkOp::StartReadInto,
             ) => Class::Attempt,
-            Self::Work(WorkOp::Wait) | Self::Data(_) => Class::Delivery,
+            Self::Time(_) | Self::Work(WorkOp::Wait) | Self::Data(_) => {
+                Class::Delivery
+            }
             Self::Work(WorkOp::File | WorkOp::Stream | WorkOp::View) => {
                 Class::Inline
             }
@@ -178,10 +188,9 @@ impl Op {
 /// or a wait.
 pub(super) struct Call {
     pub(super) op: Op,
-    #[cfg(any(feature = "native-io", feature = "data"))]
+    pub(super) time_reply: Option<TimeReply>,
     pub(super) arguments: Vec<Value>,
     /// The pending result's resource type, read through the `Invocation`.
-    #[cfg(any(feature = "native-io", feature = "data"))]
     pub(super) witness: Option<ResourceType>,
     #[cfg(any(feature = "native-io", feature = "data"))]
     pub(super) namespace_index: usize,
@@ -231,11 +240,15 @@ pub(super) fn profile(
                 return None;
             }
             let op = Op::lookup(namespace.as_str(), label)?;
-            let withheld = match op {
-                Op::Work(_) => selection.work?,
-                Op::Data(_) => selection.data?,
+            let selected = match op {
+                Op::Time(TimeOp::MonotonicNow | TimeOp::Elapsed) => {
+                    selection.time?.monotonic
+                }
+                Op::Time(TimeOp::WallNow) => selection.time?.wall,
+                Op::Work(_) => !selection.work?.0.contains(&label),
+                Op::Data(_) => !selection.data?.0.contains(&label),
             };
-            if withheld.0.contains(&label) {
+            if !selected {
                 return None;
             }
             Some(Handler::new(
@@ -244,10 +257,29 @@ pub(super) fn profile(
                 move |(), #[allow(unused_mut, unused_variables)] mut call| {
                     Call {
                         op,
-                        #[cfg(any(feature = "native-io", feature = "data"))]
+                        time_reply: matches!(op, Op::Time(_))
+                            .then(|| TimeReply::new(&call))
+                            .flatten(),
                         arguments: call.arguments().to_vec(),
-                        #[cfg(any(feature = "native-io", feature = "data"))]
-                        witness: call.pending_resource_type().ok(),
+                        witness: match op {
+                            Op::Time(TimeOp::MonotonicNow) => call
+                                .pending_resource_type_at(&[
+                                    ResourceStep::Field {
+                                        constructor: 0,
+                                        field: 0,
+                                    },
+                                ])
+                                .ok(),
+                            Op::Time(TimeOp::Elapsed) => {
+                                ResourceType::registered(
+                                    call.tables(),
+                                    "time_types",
+                                    "Instant",
+                                )
+                                .ok()
+                            }
+                            _ => call.pending_resource_type().ok(),
+                        },
                         #[cfg(any(feature = "native-io", feature = "data"))]
                         namespace_index: call.namespace(),
                         #[cfg(any(feature = "native-io", feature = "data"))]
@@ -267,6 +299,9 @@ mod tests {
     #[test]
     fn operations_keep_the_original_pass_allowances() {
         let rows = [
+            (Op::Time(TimeOp::MonotonicNow), Class::Delivery),
+            (Op::Time(TimeOp::Elapsed), Class::Delivery),
+            (Op::Time(TimeOp::WallNow), Class::Delivery),
             (Op::Work(WorkOp::File), Class::Inline),
             (Op::Work(WorkOp::Stream), Class::Inline),
             (Op::Work(WorkOp::View), Class::Inline),
@@ -308,6 +343,11 @@ mod registry_tests {
     // needs an expected canonical member here before this test can compile.
     fn expected(op: Op) -> (&'static str, &'static str, &'static str) {
         match op {
+            Op::Time(op) => ("time_effects", match op {
+                TimeOp::MonotonicNow => "monotonic_now", TimeOp::Elapsed => "elapsed", TimeOp::WallNow => "wall_now",
+            }, match op {
+                TimeOp::MonotonicNow => "time.monotonic_now ()", TimeOp::Elapsed => "a => time.elapsed a a", TimeOp::WallNow => "time.wall_now ()",
+            }),
             Op::Work(op) => ("app.work", match op {
                 WorkOp::File => "file",
                 WorkOp::Stream => "stream",
@@ -417,6 +457,7 @@ mod registry_tests {
                 let (expected_ns, expected_label, _) = expected(op);
                 assert_eq!((namespace, label), (expected_ns, expected_label));
                 let compiled = match op {
+                    Op::Time(_) => false,
                     Op::Work(_) => cfg!(feature = "native-io"),
                     Op::Data(_) => cfg!(feature = "data"),
                 };
@@ -431,6 +472,7 @@ mod registry_tests {
         let mut full = Context::default();
         for &(namespace, label, op) in Op::MEMBERS {
             let compiled = match op {
+                Op::Time(_) => false,
                 Op::Work(_) => cfg!(feature = "native-io"),
                 Op::Data(_) => cfg!(feature = "data"),
             };
@@ -474,6 +516,7 @@ mod registry_tests {
         let domain = ResourceDomain::new();
         for &(_, _, op) in Op::MEMBERS {
             let compiled = match op {
+                Op::Time(_) => false,
                 Op::Work(_) => cfg!(feature = "native-io"),
                 Op::Data(_) => cfg!(feature = "data"),
             };

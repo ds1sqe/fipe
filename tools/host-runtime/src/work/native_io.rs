@@ -190,6 +190,9 @@ impl State {
                 Provider::File { .. }
             ) && work.status.physical;
             work.control.borrow_mut().status.physical = work.status.physical;
+            if !work.status.physical {
+                work.control.borrow_mut().clock.take();
+            }
             abandoned.push(work.status);
         }
         // Returned WouldBlock holds no kernel access. Dropping its job stops future attempts.
@@ -345,7 +348,7 @@ impl State {
         });
         if terminal.is_none() {
             if let Some(deadline) = &deadline {
-                match self.clock.is_due(deadline) {
+                match self.clock.borrow_mut().is_due(deadline) {
                     Ok(false) => {}
                     Ok(true) => {
                         terminal = Some(Terminal::TimedOut);
@@ -379,7 +382,7 @@ impl State {
             let mut c = control.borrow_mut();
             c.outcome = Some(outcome);
             c.status.acknowledged = true;
-            c.timing.checkpoint = Some(self.clock.now());
+            c.timing.checkpoint = Some(self.clock.borrow_mut().now());
             drop(c);
             if matches!(self.native.works[i].job, Some(Job::Stream { .. })) {
                 if let Some(Job::Stream { stream, .. }) =
@@ -392,8 +395,10 @@ impl State {
                     }
                 }
                 self.native.works[i].status.physical = false;
-                self.native.works[i].control.borrow_mut().status.physical =
-                    false;
+                let mut control = self.native.works[i].control.borrow_mut();
+                control.status.physical = false;
+                control.clock.take();
+                drop(control);
                 self.native.works[i].charge.take();
                 self.native.endpoints[self.native.works[i].endpoint].busy =
                     false;
@@ -438,6 +443,7 @@ impl State {
         };
         let mut c = control.borrow_mut();
         c.status.physical = false;
+        c.clock.take();
         c.physical = Some(Rc::new(PhysicalRead { read }));
         text_charge
     }
@@ -469,7 +475,7 @@ impl State {
             });
             let mut control = work.control.borrow_mut();
             control.outcome = Some(WorkOutcome::Read(read));
-            control.timing.checkpoint = Some(self.clock.now());
+            control.timing.checkpoint = Some(self.clock.borrow_mut().now());
             work.status.publications += 1;
         }
         let charge = Self::physical_result(
@@ -617,11 +623,16 @@ impl State {
         }
         let deadline = self.active_scope.as_ref().and_then(|s| s.2.clone());
         if let Some(deadline) = &deadline {
-            if self.clock.is_due(deadline).map_err(|_| Refusal::Clock)? {
+            if self
+                .clock
+                .borrow_mut()
+                .is_due(deadline)
+                .map_err(|_| Refusal::Clock)?
+            {
                 return Err(Refusal::Closed);
             }
         }
-        let admitted = self.clock.now();
+        let admitted = self.clock.borrow_mut().now();
         let lease = match view_index {
             Some(i) => Some(self.native.views[i].view.lease()?),
             None if file && self.budget.is_some() => {
@@ -667,6 +678,7 @@ impl State {
             })
             .transpose()?;
         let control = Rc::new(RefCell::new(Control {
+            clock: Some(self.clock.clone()),
             status: CancelStatus {
                 requested: None,
                 acknowledged: false,
