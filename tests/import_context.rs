@@ -1007,3 +1007,96 @@ fn used_owner_row_keeps_neighbouring_alias_dependencies_raw() {
     let expected = Machine::new(Some(1_000_000)).run(&compile::compile(&raw));
     assert_eq!(expected, Outcome::Done(Ok(run(&input, "use o.x\nx"))));
 }
+
+fn assert_row_collision(local: &str, declarations: &Declarations) {
+    let result = library::prepare_bound(
+        &[
+            Source {
+                name: "o",
+                text: "pub value = 1",
+                dependencies: &[],
+            },
+            Source {
+                name: "t",
+                text: "pub value = 2",
+                dependencies: &[],
+            },
+        ],
+        &["o"],
+        declarations,
+        LIMITS,
+        &[Binding {
+            owner: "o",
+            local,
+            target: "t",
+        }],
+    );
+    assert_eq!(
+        result.unwrap_err(),
+        Error::Binding {
+            owner: "o".into(),
+            local: local.into(),
+            target: "t".into(),
+            reason: BindingError::Collision,
+        }
+    );
+}
+
+#[test]
+fn row_colliding_with_a_different_source_refuses() {
+    let result = library::prepare_bound(
+        &[
+            Source {
+                name: "o",
+                text: "use leaf\npub get = leaf.value",
+                dependencies: &["t"],
+            },
+            Source {
+                name: "t",
+                text: "pub value = 2",
+                dependencies: &[],
+            },
+            Source {
+                name: "leaf",
+                text: "pub value = 3",
+                dependencies: &[],
+            },
+        ],
+        &["o"],
+        &Declarations::new(),
+        LIMITS,
+        &[Binding {
+            owner: "o",
+            local: "leaf",
+            target: "t",
+        }],
+    );
+    assert_eq!(
+        result.unwrap_err(),
+        Error::Binding {
+            owner: "o".into(),
+            local: "leaf".into(),
+            target: "t".into(),
+            reason: BindingError::Collision,
+        }
+    );
+}
+
+#[test]
+fn row_colliding_with_prelude_value_refuses() {
+    assert_row_collision("map", &Declarations::new());
+}
+
+#[test]
+fn row_colliding_with_commands_value_refuses() {
+    let mut declarations = Declarations::new();
+    declarations.commands("pub leaf: Integer").unwrap();
+    assert_row_collision("leaf", &declarations);
+}
+
+#[test]
+fn row_colliding_with_host_module_refuses() {
+    let mut declarations = Declarations::new();
+    declarations.module("leaf", "pub value: Integer").unwrap();
+    assert_row_collision("leaf", &declarations);
+}
