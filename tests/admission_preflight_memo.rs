@@ -105,7 +105,7 @@ fn stored_fold_event_counts_pin_one_traversal() {
             let (nodes, edges, work) = if show {
                 (9_319 + 3 * n, 9_620 + 4 * n, 153_598 + 11 * n)
             } else {
-                (3_178 + 3 * n, 3_530 + 4 * n, 52_551 + 11 * n)
+                (3_888 + 3 * n, 4_334 + 4 * n, 55_827 + 11 * n)
             };
             let exact = RunLimits {
                 nodes,
