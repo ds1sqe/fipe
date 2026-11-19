@@ -455,6 +455,47 @@ fn retained_root_enters_nested_written_walks() {
     }
 }
 
+fn assert_later_default_in_written_row(entries: &[&str], result: &Value) {
+    let (value, calls, fuel) = ordinary(entries, false);
+    assert_eq!(&value, result);
+    assert_eq!(calls, vec![("good".into(), vec![Value::Int(73)]); 2]);
+    assert_eq!(checked(entries, false, true).unwrap(), (value, calls, fuel));
+    assert!(matches!(
+        checked(entries, false, false),
+        Err(RunError::MissingMember { .. })
+    ));
+}
+
+#[test]
+fn retained_show_row_uses_a_later_written_default() {
+    let entries = [
+        "use host",
+        "type Leaf: Default { n: Integer = 5 }",
+        "type P: Show { n: Integer }",
+        "g: () -> String = u => (P 1).show",
+        "fs = [g, g]",
+        "impl P: Show { show = self => show ((Leaf.default).n) }",
+        "impl Leaf: Default { default = Leaf (host.good 73) }",
+        "fs.fold \"\" (s f => concat s (f ()))",
+    ];
+    assert_later_default_in_written_row(&entries, &Value::text("7373"));
+}
+
+#[test]
+fn retained_eq_row_uses_a_later_written_default() {
+    let entries = [
+        "use host",
+        "type Leaf: Default { n: Integer = 5 }",
+        "type Q: Eq { n: Integer }",
+        "g: () -> Bool = u => (Q 1) == (Q 2)",
+        "fs = [g, g]",
+        "impl Q: Eq { eq = other self => (Leaf.default).n == 73 }",
+        "impl Leaf: Default { default = Leaf (host.good 73) }",
+        "fs.fold 0 (s f => if f () { s + 1 } else { s })",
+    ];
+    assert_later_default_in_written_row(&entries, &Value::Int(2));
+}
+
 fn ordinary_callable_reply(entries: &[&str]) -> (Value, Calls) {
     let mut legacy = Session::new(header());
     let mut machine = Machine::new(None);
