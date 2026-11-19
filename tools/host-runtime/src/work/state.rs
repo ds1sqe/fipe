@@ -3,9 +3,10 @@
 use super::data::DataState;
 #[cfg(feature = "native-io")]
 use super::native_io::NativeState;
+use super::operations::Operations;
 use super::{
-    Book, ClockSource, Deadline, Drive, Duration, Host, Rc, Reading, RefCell,
-    Refusal, ResourceDomain, Status, Value,
+    Book, ClockSource, Deadline, Duration, Host, Rc, Reading, RefCell, Refusal,
+    ResourceDomain, Status, Value,
 };
 use fipe::value::resource::ResourceType;
 // Independent grant and availability flags, not a state machine.
@@ -24,6 +25,7 @@ pub(super) struct State {
     pub(super) wall: crate::time::WallSource,
     pub(super) wall_available: bool,
     pub(super) pass_attempts: Option<usize>,
+    pub(super) operations: Operations,
     #[cfg(feature = "native-io")]
     pub(super) native: NativeState,
     #[cfg(feature = "data")]
@@ -61,12 +63,10 @@ impl State {
         let check = |value: &Value| {
             let (id, ty) = self.identity(value)?;
             #[cfg(feature = "native-io")]
-            if self
-                .native
-                .works
-                .iter()
-                .any(|w| w.status.id == id && w.witness == ty)
-            {
+            if self.operations.works.iter().any(|w| {
+                w.status.id == id
+                    && w.kind.read().is_some_and(|read| read.witness == ty)
+            }) {
                 return Ok(());
             }
             let i = usize::try_from(id).map_err(|_| Refusal::Key)?;
@@ -96,37 +96,12 @@ impl State {
             _ => Err(Refusal::Input),
         }
     }
-    // Without native jobs the shared query has no physical occupancy to inspect.
-    #[cfg_attr(
-        not(feature = "native-io"),
-        allow(clippy::unused_self, clippy::missing_const_for_fn)
-    )]
-    pub(super) fn physical(&self) -> usize {
-        #[cfg(feature = "native-io")]
-        return self.physical_reads();
-        #[cfg(not(feature = "native-io"))]
-        0
-    }
-    // The featureless engine has no physical worker to advance yet.
-    #[cfg_attr(
-        not(feature = "native-io"),
-        allow(clippy::unused_self, clippy::needless_pass_by_ref_mut)
-    )]
-    pub(super) fn drive(&mut self) -> Drive {
-        #[cfg(feature = "native-io")]
-        return self.drive_reads();
-        #[cfg(not(feature = "native-io"))]
-        Drive::default()
-    }
     pub(super) fn invalidate(&mut self) -> Vec<Status> {
         #[cfg(feature = "data")]
         for cell in self.data.metadata.drain(..) {
             cell.borrow_mut().release();
         }
-        #[cfg(feature = "native-io")]
-        let abandoned = self.invalidate_reads();
-        #[cfg(not(feature = "native-io"))]
-        let abandoned = Vec::new();
+        let abandoned = self.invalidate_operations();
         self.context = None;
         abandoned
     }
@@ -153,6 +128,7 @@ impl Host {
                 wall: crate::time::WallSource::standard(),
                 wall_available: true,
                 pass_attempts: None,
+                operations: Operations::default(),
                 #[cfg(feature = "native-io")]
                 native: NativeState::default(),
                 #[cfg(feature = "data")]

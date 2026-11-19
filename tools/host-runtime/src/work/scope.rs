@@ -10,7 +10,7 @@ use fipe::{embed::Request, ir::Type, vm::Stop};
 #[cfg(feature = "native-io")]
 mod native_io;
 #[cfg(feature = "native-io")]
-use super::{native_io::LIMIT, Observer};
+use super::Observer;
 #[cfg(feature = "data")]
 mod data;
 #[cfg(feature = "data")]
@@ -285,11 +285,10 @@ impl Scope {
                 }
             }
         });
-        #[cfg(feature = "native-io")]
         if end.is_none() {
-            end = entry.running.borrow().pending_work().and_then(|pending| {
+            end = entry.running.borrow().pending_operation().and_then(|i| {
                 let state = self.state.borrow();
-                let work = &state.native.works[pending.work];
+                let work = &state.operations.works[i];
                 if work.scope != Some(self.id) || work.task != Some(entry.id) {
                     return None;
                 }
@@ -367,11 +366,9 @@ impl Scope {
             }
             self.checkpoint(i);
         }
-        #[cfg(feature = "native-io")]
         let mut state = self.state.borrow_mut();
-        #[cfg(feature = "native-io")]
-        for i in 0..state.native.works.len() {
-            if state.native.works[i].scope == Some(self.id) {
+        for i in 0..state.operations.works.len() {
+            if state.operations.works[i].scope == Some(self.id) {
                 state.request_stop(i, cause);
                 state.checkpoint(i);
             }
@@ -387,15 +384,12 @@ impl Scope {
                 entry.requested = Some(Cause::Requested);
             }
         }
-        #[cfg(feature = "native-io")]
         let state = self.state.borrow();
-        #[cfg(feature = "native-io")]
-        for i in 0..state.native.works.len() {
-            if state.native.works[i].scope == Some(self.id) {
+        for i in 0..state.operations.works.len() {
+            if state.operations.works[i].scope == Some(self.id) {
                 state.request_stop(i, Cause::Requested);
             }
         }
-        #[cfg(feature = "native-io")]
         drop(state);
         self.closed = true;
         Ok(self.status())
@@ -408,23 +402,7 @@ impl Scope {
     }
     #[must_use]
     pub fn status(&self) -> ScopeStatus {
-        #[cfg(feature = "native-io")]
-        let state = self.state.borrow();
-        #[cfg(feature = "native-io")]
-        let physical = state
-            .native
-            .works
-            .iter()
-            .filter(|w| w.scope == Some(self.id) && w.job.is_some())
-            .count()
-            + state
-                .native
-                .debt
-                .iter()
-                .filter(|d| d.scope == Some(self.id))
-                .count();
-        #[cfg(not(feature = "native-io"))]
-        let physical = 0;
+        let physical = self.state.borrow().scope_physical(self.id);
         ScopeStatus {
             closed: self.closed,
             failures: self.failures.clone(),
@@ -460,17 +438,7 @@ impl Scope {
     #[allow(clippy::too_many_lines)]
     pub fn drive(&mut self, host: &mut Host) -> Result<(), Refusal> {
         self.host(host)?;
-        {
-            let mut state = host.state.borrow_mut();
-            state.pass_attempts = Some(self.limits.attempts);
-            #[cfg(feature = "native-io")]
-            {
-                state.native.pass_started = [false; LIMIT];
-                for i in 0..state.native.works.len() {
-                    state.checkpoint(i);
-                }
-            }
-        }
+        host.state.borrow_mut().begin_pass(self.limits.attempts);
         let count = self.entries.len();
         let mut stops = 0;
         #[cfg(any(feature = "native-io", feature = "data"))]

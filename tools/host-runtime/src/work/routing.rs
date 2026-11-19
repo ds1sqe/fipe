@@ -37,6 +37,14 @@ pub enum Progress {
     Metadata(MetadataTicket),
 }
 impl Running {
+    pub(super) const fn pending_operation(&self) -> Option<usize> {
+        match &self.pending {
+            #[cfg(feature = "native-io")]
+            Some(Pending::Work(pending)) => Some(pending.association.work),
+            _ => None,
+        }
+    }
+
     #[cfg(any(feature = "native-io", feature = "data"))]
     pub(super) fn site(&self, call: &Call) -> Site {
         Site {

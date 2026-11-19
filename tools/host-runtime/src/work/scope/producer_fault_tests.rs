@@ -104,7 +104,7 @@ impl Fixture {
             f.host
                 .state
                 .borrow()
-                .native
+                .operations
                 .works
                 .iter()
                 .any(|w| w.scope == Some(f.scope.id) && w.task == Some(task.id))
@@ -132,19 +132,23 @@ impl Fixture {
         report
     }
     fn fail(&mut self, mode: Mode, work: usize) {
-        let original = self.host.state.borrow().native.works[work]
+        let original = self.host.state.borrow().operations.works[work]
             .status
             .terminal
             .clone();
         if matches!(mode, Mode::Ordinary) {
-            let endpoint = self.host.state.borrow().native.works[work].endpoint;
+            let endpoint = self.host.state.borrow().operations.works[work]
+                .kind
+                .read()
+                .unwrap()
+                .endpoint;
             self.peers[endpoint].write_all(&[0xff, 0xfe, 0xfd]).unwrap();
         } else {
             unavailable(&self.host, false);
         }
         for _ in 0..400 {
             self.host.drive();
-            if self.host.state.borrow().native.works[work]
+            if self.host.state.borrow().operations.works[work]
                 .status
                 .terminal
                 .is_some()
@@ -152,11 +156,13 @@ impl Fixture {
                 let expected =
                     original.unwrap_or_else(|| expected_terminal(mode));
                 assert_eq!(
-                    self.host.state.borrow().native.works[work].status.terminal,
+                    self.host.state.borrow().operations.works[work]
+                        .status
+                        .terminal,
                     Some(expected)
                 );
                 assert_eq!(
-                    self.host.state.borrow().native.works[work]
+                    self.host.state.borrow().operations.works[work]
                         .status
                         .publications,
                     1
@@ -249,7 +255,10 @@ fn running(later_wait: bool, isolate: bool) {
         if !isolate {
             f.until(|f| {
                 f.entry(&owner).site.span
-                    != f.host.state.borrow().native.works[0].status.start.span
+                    != f.host.state.borrow().operations.works[0]
+                        .status
+                        .start
+                        .span
             });
             assert!(f.entry(&owner).end.is_none());
             assert!(f.entry(&owner).running.borrow().pending.is_none());
@@ -273,7 +282,7 @@ fn running(later_wait: bool, isolate: bool) {
                 };
                 assert_eq!(fault.reason, Reason::Host("Unavailable".into()));
                 let producer =
-                    &f.host.state.borrow().native.works[0].status.start;
+                    &f.host.state.borrow().operations.works[0].status.start;
                 assert_ne!(
                     fault.span, producer.span,
                     "own deadline checkpoint, source={source}"
@@ -371,7 +380,7 @@ fn waiting_on_another_owned_work_ignores_failed_producer_until_its_wait() {
                 .unwrap()
                 .work;
             assert_eq!(pending, 1);
-            assert!(f.host.state.borrow().native.works[1]
+            assert!(f.host.state.borrow().operations.works[1]
                 .control
                 .borrow()
                 .timing
@@ -562,13 +571,13 @@ fn cancelled_or_faulted_owner_stops_producer_before_any_later_failure() {
             }
             f.done(&owner);
             assert_eq!(
-                f.host.state.borrow().native.works[0].status.terminal,
+                f.host.state.borrow().operations.works[0].status.terminal,
                 Some(super::super::Terminal::Cancelled)
             );
             f.fail(mode, 0);
             f.pass(mode);
             assert_eq!(
-                f.host.state.borrow().native.works[0].status.terminal,
+                f.host.state.borrow().operations.works[0].status.terminal,
                 Some(super::super::Terminal::Cancelled)
             );
             f.check(
@@ -612,7 +621,7 @@ fn public_wait_on_different_work_ignores_own_producer_fault_after_recovery() {
         f.peers[1].write_all(b"abc").unwrap();
         for _ in 0..400 {
             f.host.drive();
-            if f.host.state.borrow().native.works[1]
+            if f.host.state.borrow().operations.works[1]
                 .status
                 .terminal
                 .is_some()
@@ -620,7 +629,7 @@ fn public_wait_on_different_work_ignores_own_producer_fault_after_recovery() {
                 break;
             }
         }
-        assert!(f.host.state.borrow().native.works[1]
+        assert!(f.host.state.borrow().operations.works[1]
             .status
             .terminal
             .is_some());
@@ -672,13 +681,13 @@ fn timed_out_owner_and_producer_keep_their_published_outcomes() {
         f.host.advance_clock(60_000_000_000).unwrap();
         assert!(matches!(f.done(&owner).end, TaskEnd::TimedOut { .. }));
         assert_eq!(
-            f.host.state.borrow().native.works[0].status.terminal,
+            f.host.state.borrow().operations.works[0].status.terminal,
             Some(super::super::Terminal::TimedOut)
         );
         f.fail(mode, 0);
         f.pass(mode);
         assert_eq!(
-            f.host.state.borrow().native.works[0].status.terminal,
+            f.host.state.borrow().operations.works[0].status.terminal,
             Some(super::super::Terminal::TimedOut)
         );
         f.check(
@@ -733,7 +742,7 @@ fn start_read_defers_when_another_start_spends_the_pass_attempt() {
     fixture.scope.limits.stops = 2;
     fixture.scope.cursor = 0;
     fixture.scope.drive(&mut fixture.host).unwrap();
-    assert_eq!(fixture.host.state.borrow().native.works.len(), 1);
+    assert_eq!(fixture.host.state.borrow().operations.works.len(), 1);
     let mut deferred = fixture.scope.entries[1].running.borrow_mut();
     assert!(matches!(
         deferred.machine.next_stop(RunLimits::default()).unwrap(),

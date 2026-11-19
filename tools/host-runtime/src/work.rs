@@ -145,14 +145,6 @@ impl Site {
         }
     }
 }
-struct Control {
-    status: CancelStatus,
-    #[cfg(feature = "native-io")]
-    timing: Timing,
-    outcome: Option<WorkOutcome>,
-    #[cfg(feature = "native-io")]
-    physical: Option<Rc<PhysicalRead>>,
-}
 #[derive(Clone)]
 pub struct Cancel {
     state: Rc<RefCell<State>>,
@@ -178,10 +170,7 @@ impl Cancel {
         if !state.cancel_granted {
             return Err(Refusal::Grant);
         }
-        let mut c = self.control.borrow_mut();
-        if c.outcome.is_none() && c.status.requested.is_none() {
-            c.status.requested = Some(Cause::Requested);
-        }
+        self.control.borrow_mut().request_stop(Cause::Requested);
         Ok(CancelRequest {
             control: self.control.clone(),
         })
@@ -342,6 +331,8 @@ struct ContextState {
     identity: ResourceDomain,
     executions: Vec<Weak<RefCell<Running>>>,
 }
+mod operations;
+use operations::Control;
 mod state;
 use state::State;
 mod routing;
@@ -626,9 +617,9 @@ impl Context {
             state.data.registry.borrow_mut().reset();
             let abandoned = state.invalidate();
             state.generation = generation;
+            state.operations.next = 0;
             #[cfg(feature = "native-io")]
             {
-                state.native.next = 0;
                 state.native.fail_setup = false;
             }
             abandoned
@@ -728,7 +719,7 @@ mod tests {
         assert_eq!(c.reset(&mut h).err(), Some(Refusal::Exhausted));
         assert_eq!(h.physical(), 1);
         h.state.borrow_mut().generation = 1;
-        h.state.borrow_mut().native.next = u64::MAX;
+        h.state.borrow_mut().operations.next = u64::MAX;
         let p = c.prepare("work.start_stream_read").unwrap();
         let acquire = c.prepare("work.stream \"a\"").unwrap();
         let alias = done(c.execute(&mut h, &acquire, None).unwrap().1);

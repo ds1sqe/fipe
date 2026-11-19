@@ -1,10 +1,11 @@
-//! Native endpoints, read work and physical debt.
+//! Native endpoints, read jobs and publication.
 use super::interface::WorkOp;
+use super::operations::{Job, Work, WorkKind, LIMIT};
 use super::{
-    io, Book, Call, Cancel, CancelStatus, Cause, Charge, Control, Dimension,
-    Drive, Execution, Host, Ledger, Pending, Progress, Rc, RefCell, Refusal,
-    ResourceDomain, Retirement, Route, Running, Site, Snapshot, State, Status,
-    Terminal, Timing, Value, Weak, WorkOutcome,
+    io, Book, Call, Cancel, Charge, Control, Dimension, Drive, Execution, Host,
+    Ledger, Pending, Progress, Rc, RefCell, Refusal, ResourceDomain,
+    Retirement, Route, Running, Site, Snapshot, State, Status, Terminal,
+    Timing, Value, Weak, WorkOutcome,
 };
 pub use crate::buffer::Buffer;
 use crate::buffer::View;
@@ -12,7 +13,6 @@ use crate::{Owner, Ownership, ReadJob};
 use fipe::admission::CallId;
 use fipe::value::resource::ResourceType;
 use std::{io::Read, os::unix::net::UnixStream, path::PathBuf};
-pub(super) const LIMIT: usize = 4;
 pub(super) const API: &str = "pub type resource File\npub type resource Stream\npub type resource Work\npub type resource View\npub file: String -> File\npub stream: String -> Stream\npub start_read: File -> Work\npub start_stream_read: Stream -> Work\npub wait: Work -> String\npub view: String -> View\npub start_read_into: File -> View -> Work";
 #[derive(Clone)]
 pub struct Retired {
@@ -98,28 +98,37 @@ pub(super) struct Endpoint {
     pub(super) closed: bool,
     pub(super) busy: bool,
 }
-pub(super) enum Job {
+pub(super) enum NativeJob {
     File(ReadJob),
     Stream { stream: UnixStream, bytes: [u8; 3] },
 }
-pub(super) struct Work {
-    pub(super) status: Status,
+pub(super) struct ReadWork {
     pub(super) witness: ResourceType,
     pub(super) endpoint: usize,
-    pub(super) job: Option<Job>,
-    pub(super) control: Rc<RefCell<Control>>,
-    pub(super) scope: Option<u64>,
-    pub(super) task: Option<u64>,
-    pub(super) charge: Option<Charge>,
-    pub(super) attempt_quantum: usize,
+    attempt_quantum: usize,
 }
-pub(super) struct Debt {
-    pub(super) status: Status,
+pub(super) struct NativeDebt {
     pub(super) job: ReadJob,
-    pub(super) retirement: crate::Retirement,
-    pub(super) control: Rc<RefCell<Control>>,
-    pub(super) charge: Option<Charge>,
-    pub(super) scope: Option<u64>,
+    retirement: crate::Retirement,
+}
+impl NativeDebt {
+    pub(super) fn retire(
+        self,
+        status: Status,
+        control: &Rc<RefCell<Control>>,
+        charge: Option<Charge>,
+        budgeted: bool,
+        report: &mut Drive,
+    ) {
+        let result = self.job.finish().result;
+        let returned = if budgeted { None } else { Some(result.clone()) };
+        State::physical_result(control, charge, result, false);
+        report.old.push(Retired {
+            status,
+            result: returned.unwrap_or(Err(io::ErrorKind::PermissionDenied)),
+            native: self.retirement,
+        });
+    }
 }
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Association {
@@ -141,262 +150,145 @@ pub(super) struct WorkPending {
 
 #[derive(Default)]
 pub(super) struct NativeState {
-    pub(super) next: u64,
     pub(super) endpoints: Vec<Endpoint>,
-    pub(super) works: Vec<Work>,
-    pub(super) debt: Vec<Debt>,
     pub(super) observers: Vec<Weak<()>>,
     pub(super) observe_granted: bool,
     pub(super) fail_setup: bool,
     pub(super) views: Vec<ViewEntry>,
-    pub(super) cursor: usize,
-    pub(super) pass_started: [bool; LIMIT],
+}
+pub(super) struct ReadPass {
+    quantum: usize,
+    attempts: usize,
+    scope_attempts: Vec<(Option<u64>, usize)>,
+}
+impl NativeState {
+    pub(super) fn abandon_read(
+        &self,
+        endpoint: usize,
+        job: Option<Job>,
+    ) -> (Option<NativeDebt>, bool) {
+        let Provider::File { owner, .. } = &self.endpoints[endpoint].provider
+        else {
+            // Returned WouldBlock holds no kernel access.
+            return (None, false);
+        };
+        let debt = match job {
+            Some(Job::Read(NativeJob::File(job))) => Some(NativeDebt {
+                job,
+                retirement: owner.retirement(),
+            }),
+            _ => None,
+        };
+        (debt, true)
+    }
+    pub(super) fn invalidate(&mut self) {
+        self.endpoints.clear();
+        self.views.clear();
+        self.observe_granted = false;
+    }
+    pub(super) fn cancel_read(&mut self, work: &mut Work, job: NativeJob) {
+        let NativeJob::Stream { stream, .. } = job else {
+            work.job = Some(Job::Read(job));
+            return;
+        };
+        let endpoint =
+            &mut self.endpoints[work.kind.read().expect("read entry").endpoint];
+        if !endpoint.closed {
+            endpoint.provider = Provider::Stream(Some(stream));
+        }
+        work.set_physical(false);
+        work.charge.take();
+        endpoint.busy = false;
+    }
 }
 impl State {
-    pub(super) fn physical_reads(&self) -> usize {
-        self.native.debt.len()
-            + self.native.works.iter().filter(|w| w.job.is_some()).count()
-    }
-    pub(super) fn invalidate_reads(&mut self) -> Vec<Status> {
-        self.native.observers.clear();
-        for i in 0..self.native.works.len() {
-            if self.native.works[i].scope.is_some() {
-                self.request_stop(i, Cause::ScopeExit);
-                self.checkpoint(i);
-            }
-        }
-        let mut abandoned = Vec::new();
-        for mut work in self.native.works.drain(..) {
-            if work.status.terminal.is_none() {
-                work.status.terminal = Some(Terminal::Abandoned);
-            }
-            if let Some(Job::File(job)) = work.job.take() {
-                let Provider::File { owner, .. } =
-                    &self.native.endpoints[work.endpoint].provider
-                else {
-                    unreachable!()
-                };
-                self.native.debt.push(Debt {
-                    status: work.status.clone(),
-                    job,
-                    retirement: owner.retirement(),
-                    control: work.control.clone(),
-                    charge: work.charge.take(),
-                    scope: work.scope,
-                });
-            }
-            work.status.physical = matches!(
-                self.native.endpoints[work.endpoint].provider,
-                Provider::File { .. }
-            ) && work.status.physical;
-            work.control.borrow_mut().status.physical = work.status.physical;
-            abandoned.push(work.status);
-        }
-        // Returned WouldBlock holds no kernel access. Dropping its job stops future attempts.
-        self.native.endpoints.clear();
-        self.native.views.clear();
-        self.context = None;
-        self.native.observe_granted = false;
-        abandoned
-    }
-    // One retirement pass over every Work; the steps share its quantum.
-    #[allow(clippy::too_many_lines)]
-    pub(super) fn drive_reads(&mut self) -> Drive {
-        let mut report = Drive::default();
-        let quantum = self
-            .budget
-            .as_ref()
-            .map_or(LIMIT, |b| Ledger::limits(b).attempts.min(LIMIT));
-        let count = self.native.works.len();
-        let mut attempts = 0;
-        let mut scope_attempts: Vec<(Option<u64>, usize)> = vec![];
-        for offset in 0..count {
-            let i = (self.native.cursor + offset) % count;
-            self.checkpoint(i);
-            if matches!(self.native.works[i].job, Some(Job::Stream { .. })) {
-                if self.pass_attempts.is_some() && self.native.pass_started[i] {
-                    continue;
-                }
-                let scope = self.native.works[i].scope;
-                let used = scope_attempts
-                    .iter()
-                    .find(|s| s.0 == scope)
-                    .map_or(0, |s| s.1);
-                if used >= self.native.works[i].attempt_quantum {
-                    continue;
-                }
-                if attempts >= quantum || self.pass_attempts == Some(0) {
-                    continue;
-                }
-                attempts += 1;
-                match scope_attempts.iter_mut().find(|s| s.0 == scope) {
-                    Some(s) => s.1 += 1,
-                    None => scope_attempts.push((scope, 1)),
-                }
-                if let Some(left) = self.pass_attempts.as_mut() {
-                    *left -= 1;
-                }
-            }
-            let Some(job) = self.native.works[i].job.take() else {
-                continue;
-            };
-            match job {
-                Job::File(job) if !job.is_finished() => {
-                    self.native.works[i].job = Some(Job::File(job));
-                }
-                Job::File(job) => {
-                    let result = job.finish().result;
-                    self.publish(i, result);
-                    report.retired += 1;
-                    report.published += usize::from(
-                        self.native.works[i].status.publications == 1
-                            && self.native.works[i]
-                                .control
-                                .borrow()
-                                .status
-                                .requested
-                                .is_none(),
-                    );
-                }
-                Job::Stream {
-                    mut stream,
-                    mut bytes,
-                } => {
-                    self.native.works[i].status.attempts =
-                        self.native.works[i].status.attempts.saturating_add(1);
-                    match stream.read(&mut bytes) {
-                        Err(error)
-                            if error.kind() == io::ErrorKind::WouldBlock =>
-                        {
-                            self.native.works[i].job =
-                                Some(Job::Stream { stream, bytes });
-                        }
-                        result => {
-                            let endpoint = &mut self.native.endpoints
-                                [self.native.works[i].endpoint];
-                            if !endpoint.closed {
-                                endpoint.provider =
-                                    Provider::Stream(Some(stream));
-                            }
-                            self.publish(
-                                i,
-                                result
-                                    .map(|n| bytes[..n].to_vec())
-                                    .map_err(|e| e.kind()),
-                            );
-                            report.retired += 1;
-                            report.published += 1;
-                        }
-                    }
-                }
-            }
-        }
-        if count > 0 {
-            self.native.cursor = (self.native.cursor + 1) % count;
-        }
-        let mut i = 0;
-        while i < self.native.debt.len() {
-            if self.native.debt[i].job.is_finished() {
-                let mut debt = self.native.debt.remove(i);
-                debt.status.physical = false;
-                let result = debt.job.finish().result;
-                let returned = if self.budget.is_some() {
-                    None
-                } else {
-                    Some(result.clone())
-                };
-                Self::physical_result(
-                    &debt.control,
-                    debt.charge.take(),
-                    result,
-                    false,
-                );
-                report.old.push(Retired {
-                    status: debt.status,
-                    result: returned
-                        .unwrap_or(Err(io::ErrorKind::PermissionDenied)),
-                    native: debt.retirement,
-                });
-                report.retired += 1;
-            } else {
-                i += 1;
-            }
-        }
-        report.pending = self.physical();
-        report
-    }
-    pub(super) fn request_stop(&self, i: usize, cause: Cause) {
-        let mut c = self.native.works[i].control.borrow_mut();
-        if c.outcome.is_none() && c.status.requested.is_none() {
-            c.status.requested = Some(cause);
+    pub(super) fn read_pass(&self) -> ReadPass {
+        ReadPass {
+            quantum: self
+                .budget
+                .as_ref()
+                .map_or(LIMIT, |b| Ledger::limits(b).attempts.min(LIMIT)),
+            attempts: 0,
+            scope_attempts: vec![],
         }
     }
-    pub(super) fn checkpoint(&mut self, i: usize) {
-        if self.native.works[i].status.terminal.is_some() {
+    pub(super) fn drive_read(
+        &mut self,
+        i: usize,
+        pass: &mut ReadPass,
+        report: &mut Drive,
+    ) {
+        let work = &mut self.operations.works[i];
+        if matches!(work.job, Some(Job::Read(NativeJob::Stream { .. }))) {
+            if self.pass_attempts.is_some() && self.operations.pass_started[i] {
+                return;
+            }
+            let scope = work.scope;
+            let used = pass
+                .scope_attempts
+                .iter()
+                .find(|s| s.0 == scope)
+                .map_or(0, |s| s.1);
+            if used >= work.kind.read().expect("read entry").attempt_quantum {
+                return;
+            }
+            if pass.attempts >= pass.quantum || self.pass_attempts == Some(0) {
+                return;
+            }
+            pass.attempts += 1;
+            match pass.scope_attempts.iter_mut().find(|s| s.0 == scope) {
+                Some(s) => s.1 += 1,
+                None => pass.scope_attempts.push((scope, 1)),
+            }
+            if let Some(left) = self.pass_attempts.as_mut() {
+                *left -= 1;
+            }
+        }
+        let Some(Job::Read(job)) = work.job.take() else {
             return;
-        }
-        let control = self.native.works[i].control.clone();
-        let requested = control.borrow().status.requested;
-        let deadline = control.borrow().timing.deadline.clone();
-        let mut terminal = requested.map(|cause| match cause {
-            Cause::Deadline => Terminal::TimedOut,
-            Cause::ClockFault(error) => Terminal::ClockFault(error),
-            _ => Terminal::Cancelled,
-        });
-        if terminal.is_none() {
-            if let Some(deadline) = &deadline {
-                match self.clock.is_due(deadline) {
-                    Ok(false) => {}
-                    Ok(true) => {
-                        terminal = Some(Terminal::TimedOut);
-                    }
-                    Err(error) => terminal = Some(Terminal::ClockFault(error)),
-                }
+        };
+        match job {
+            NativeJob::File(job) if !job.is_finished() => {
+                work.job = Some(Job::Read(NativeJob::File(job)));
             }
-        }
-        if let Some(terminal) = terminal {
-            // Both failed and due deadlines abandon the physical read.
-            self.request_stop(
-                i,
-                match terminal {
-                    Terminal::ClockFault(error) => Cause::ClockFault(error),
-                    _ => Cause::Deadline,
-                },
-            );
-            let outcome = match terminal {
-                Terminal::TimedOut => WorkOutcome::TimedOut,
-                Terminal::ClockFault(error) => {
-                    let site = &self.native.works[i].status.start;
-                    WorkOutcome::Fault {
-                        fault: site.clock_fault(error),
-                        source: site.source.clone(),
+            NativeJob::File(job) => {
+                let result = job.finish().result;
+                self.publish(i, result);
+                report.retired += 1;
+                let work = &self.operations.works[i];
+                report.published += usize::from(
+                    work.status.publications == 1
+                        && work.control.borrow().status.requested.is_none(),
+                );
+            }
+            NativeJob::Stream {
+                mut stream,
+                mut bytes,
+            } => {
+                work.status.attempts = work.status.attempts.saturating_add(1);
+                match stream.read(&mut bytes) {
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        work.job = Some(Job::Read(NativeJob::Stream {
+                            stream,
+                            bytes,
+                        }));
+                    }
+                    result => {
+                        let endpoint = &mut self.native.endpoints
+                            [work.kind.read().expect("read entry").endpoint];
+                        if !endpoint.closed {
+                            endpoint.provider = Provider::Stream(Some(stream));
+                        }
+                        self.publish(
+                            i,
+                            result
+                                .map(|n| bytes[..n].to_vec())
+                                .map_err(|e| e.kind()),
+                        );
+                        report.retired += 1;
+                        report.published += 1;
                     }
                 }
-                _ => WorkOutcome::Cancelled,
-            };
-            self.native.works[i].status.terminal = Some(terminal);
-            self.native.works[i].status.publications += 1;
-            let mut c = control.borrow_mut();
-            c.outcome = Some(outcome);
-            c.status.acknowledged = true;
-            c.timing.checkpoint = Some(self.clock.now());
-            drop(c);
-            if matches!(self.native.works[i].job, Some(Job::Stream { .. })) {
-                if let Some(Job::Stream { stream, .. }) =
-                    self.native.works[i].job.take()
-                {
-                    let endpoint = &mut self.native.endpoints
-                        [self.native.works[i].endpoint];
-                    if !endpoint.closed {
-                        endpoint.provider = Provider::Stream(Some(stream));
-                    }
-                }
-                self.native.works[i].status.physical = false;
-                self.native.works[i].control.borrow_mut().status.physical =
-                    false;
-                self.native.works[i].charge.take();
-                self.native.endpoints[self.native.works[i].endpoint].busy =
-                    false;
             }
         }
     }
@@ -447,7 +339,7 @@ impl State {
         result: Result<Vec<u8>, io::ErrorKind>,
     ) {
         self.checkpoint(i);
-        let work = &mut self.native.works[i];
+        let work = &mut self.operations.works[i];
         let mut text = false;
         if work.status.terminal.is_none() {
             let read = match &result {
@@ -484,7 +376,8 @@ impl State {
             text.charge = charge.map(Rc::new);
         }
         work.status.physical = false;
-        self.native.endpoints[work.endpoint].busy = false;
+        self.native.endpoints[work.kind.read().expect("read entry").endpoint]
+            .busy = false;
     }
     pub(super) fn deliver(
         &mut self,
@@ -505,7 +398,7 @@ impl State {
             charge.commit(Dimension::DeliveryBytes, n);
             charge.commit(Dimension::CopiedBytes, n);
         }
-        self.native.works[i].status.deliveries += 1;
+        self.operations.works[i].status.deliveries += 1;
         terminal_value(terminal)
     }
     pub(super) fn key(&self, witness: &ResourceType, slot: u64) -> Value {
@@ -516,12 +409,18 @@ impl State {
     pub(super) fn work(&self, value: &Value) -> Result<usize, Refusal> {
         let (id, witness) = self.identity(value)?;
         let i = self
-            .native
+            .operations
             .works
             .iter()
-            .position(|w| w.status.id == id)
+            .position(|w| w.status.id == id && w.kind.read().is_some())
             .ok_or(Refusal::Key)?;
-        if witness != self.native.works[i].witness {
+        if witness
+            != self.operations.works[i]
+                .kind
+                .read()
+                .expect("read entry")
+                .witness
+        {
             return Err(Refusal::Type);
         }
         Ok(i)
@@ -611,10 +510,7 @@ impl State {
         if endpoint.busy {
             return Err(Refusal::Busy);
         }
-        let id = self.native.next.checked_add(1).ok_or(Refusal::Exhausted)?;
-        if self.native.works.len() == LIMIT || self.physical() == LIMIT {
-            return Err(Refusal::Limit);
-        }
+        let id = self.next_operation()?;
         let deadline = self.active_scope.as_ref().and_then(|s| s.2.clone());
         if let Some(deadline) = &deadline {
             if self.clock.is_due(deadline).map_err(|_| Refusal::Clock)? {
@@ -666,46 +562,27 @@ impl State {
                 )
             })
             .transpose()?;
-        let control = Rc::new(RefCell::new(Control {
-            status: CancelStatus {
-                requested: None,
-                acknowledged: false,
-                physical: false,
-            },
-            timing: Timing {
-                admitted,
-                deadline,
-                checkpoint: None,
-            },
-            outcome: None,
-            physical: None,
-        }));
-        self.native.works.push(Work {
-            status: Status {
-                id,
-                generation: self.generation,
-                start: site,
-                terminal: None,
-                attempts: 1,
-                publications: 0,
-                deliveries: 0,
-                physical: false,
-            },
+        let kind = WorkKind::Read(ReadWork {
             witness: witness.clone(),
             endpoint: i,
-            job: None,
-            control,
-            scope: self.active_scope.as_ref().map(|s| s.0),
-            task: self.active_scope.as_ref().map(|s| s.3),
-            charge: None,
             attempt_quantum: self
                 .active_scope
                 .as_ref()
                 .map_or(LIMIT, |s| Ledger::limits(&s.1).attempts),
         });
+        self.enter_operation(
+            id,
+            site,
+            kind,
+            Timing {
+                admitted,
+                deadline,
+                checkpoint: None,
+            },
+        );
         if self.native.fail_setup {
             self.native.fail_setup = false;
-            self.native.works.pop();
+            self.operations.works.pop();
             return Err(Refusal::Setup);
         }
         let endpoint = &mut self.native.endpoints[i];
@@ -717,10 +594,10 @@ impl State {
                         || owner.begin_read(&alias),
                         |lease| owner.begin_read_into(&alias, lease),
                     )
-                    .map(Job::File)
+                    .map(NativeJob::File)
             }
             .map_err(|_| Refusal::Setup),
-            Provider::Stream(stream) => Ok(Job::Stream {
+            Provider::Stream(stream) => Ok(NativeJob::Stream {
                 stream: stream.take().expect("idle endpoint"),
                 bytes: [0; 3],
             }),
@@ -728,31 +605,31 @@ impl State {
         let job = match job {
             Ok(job) => job,
             Err(error) => {
-                self.native.works.pop();
+                self.operations.works.pop();
                 return Err(error);
             }
         };
         if let Some(charge) = &mut charge {
             charge.commit(Dimension::HandoffBytes, len);
         }
-        self.native.works.last_mut().unwrap().charge = charge;
-        self.native.next = id;
+        self.operations.works.last_mut().unwrap().charge = charge;
+        self.operations.next = id;
         if let Some(left) = self.pass_attempts.as_mut() {
             *left -= 1;
         }
         endpoint.busy = true;
-        let index = self.native.works.len() - 1;
+        let index = self.operations.works.len() - 1;
         if self.pass_attempts.is_some() {
-            self.native.pass_started[index] = true;
+            self.operations.pass_started[index] = true;
         }
         match job {
-            Job::Stream {
+            NativeJob::Stream {
                 mut stream,
                 mut bytes,
             } => match stream.read(&mut bytes) {
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    self.native.works[index].job =
-                        Some(Job::Stream { stream, bytes });
+                    self.operations.works[index].job =
+                        Some(Job::Read(NativeJob::Stream { stream, bytes }));
                 }
                 result => {
                     endpoint.provider = Provider::Stream(Some(stream));
@@ -764,15 +641,12 @@ impl State {
                     );
                 }
             },
-            job @ Job::File(_) => self.native.works[index].job = Some(job),
+            job @ NativeJob::File(_) => {
+                self.operations.works[index].job = Some(Job::Read(job));
+            }
         }
-        self.native.works[index].status.physical =
-            self.native.works[index].job.is_some();
-        self.native.works[index]
-            .control
-            .borrow_mut()
-            .status
-            .physical = self.native.works[index].job.is_some();
+        let work = &mut self.operations.works[index];
+        work.set_physical(work.job.is_some());
         Ok(self.key(witness, id))
     }
 }
@@ -839,19 +713,20 @@ impl Host {
         }
         Ok(Cancel {
             state: self.state.clone(),
-            control: state.native.works[i].control.clone(),
+            control: state.operations.works[i].control.clone(),
         })
     }
     pub fn outcome(&self, value: &Value) -> Result<WorkReport, Refusal> {
         let state = self.state.borrow();
-        let work = &state.native.works[state.work(value)?];
+        let work = &state.operations.works[state.work(value)?];
         if !state.native.observe_granted {
             return Err(Refusal::Grant);
         }
         let control = work.control.borrow();
+        let read = work.kind.read().expect("read entry");
         Ok(WorkReport {
             status: work.status.clone(),
-            native: match &state.native.endpoints[work.endpoint].provider {
+            native: match &state.native.endpoints[read.endpoint].provider {
                 Provider::File { owner, .. } => Some(owner.retirement()),
                 Provider::Stream(_) => None,
             },
@@ -991,7 +866,7 @@ impl Retirement {
     pub fn pending(&self) -> Vec<Status> {
         self.0
             .borrow()
-            .native
+            .operations
             .debt
             .iter()
             .map(|d| d.status.clone())
@@ -1026,7 +901,8 @@ impl Running {
         let i = observer.0.work;
         state.checkpoint(i);
         let result = if state.native.observe_granted {
-            let Some(terminal) = state.native.works[i].status.terminal.clone()
+            let Some(terminal) =
+                state.operations.works[i].status.terminal.clone()
             else {
                 return Ok(None);
             };
@@ -1116,7 +992,7 @@ impl Running {
                     }
                     Ok(i) => {
                         if let Some(terminal) =
-                            state.native.works[i].status.terminal.clone()
+                            state.operations.works[i].status.terminal.clone()
                         {
                             return Route::Encoded(state.deliver(i, terminal));
                         }
@@ -1178,7 +1054,7 @@ impl Execution {
 impl Host {
     pub fn status(&self, work: &Value) -> Result<Status, Refusal> {
         let state = self.state.borrow();
-        Ok(state.native.works[state.work(work)?].status.clone())
+        Ok(state.operations.works[state.work(work)?].status.clone())
     }
 }
 impl Retirement {
@@ -1186,11 +1062,11 @@ impl Retirement {
     pub fn status(&self) -> Vec<Status> {
         let state = self.0.borrow();
         state
-            .native
+            .operations
             .works
             .iter()
             .map(|w| w.status.clone())
-            .chain(state.native.debt.iter().map(|d| d.status.clone()))
+            .chain(state.operations.debt.iter().map(|d| d.status.clone()))
             .collect()
     }
 }
