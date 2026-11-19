@@ -14,6 +14,7 @@ use alloc::{boxed::Box, rc::Rc, vec::Vec};
 
 /// A closed Core transport policy, independent of grants and service availability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Transport {
     Value,
     Scalar,
