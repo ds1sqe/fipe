@@ -768,6 +768,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
                     origin: Some(super::Executable(
                         Rc::clone(&run.get().code),
                         None,
+                        None,
                     )),
                 };
                 Ok((machine, root))

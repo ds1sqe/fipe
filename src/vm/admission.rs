@@ -1732,6 +1732,7 @@ impl ReadyProgram {
             Some((program.tables.borrow().declarations.len(), self.natives));
         machine.prelude =
             Some((program.tables.borrow().meanings.len(), prelude));
+        machine.ordinary_resources = false;
         machine.admission_shapes = shapes;
         machine.admission_meter = None;
         machine.prepare(&program);

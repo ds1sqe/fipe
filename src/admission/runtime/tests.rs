@@ -513,7 +513,7 @@ fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
     let mut without =
         crate::compile::admission::compile(&empty, Rc::clone(&empty_meter))
             .unwrap();
-    let without_source = Executable(Rc::clone(&writer.0), None);
+    let without_source = Executable(Rc::clone(&writer.0), None, None);
     let without_meter =
         Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
     let _ = without_source.in_latest(&without_meter).unwrap();
@@ -571,4 +571,52 @@ fn retargeted_nonwriter_preparation_counts() {
             work: 161
         }
     );
+}
+
+#[test]
+fn retained_and_imported_closures_reenter_with_full_resource_pricing() {
+    use crate::admission::TransferLimits;
+    let modules = &[("io", "pub type resource Table")];
+    let compile = || {
+        Executable::check_script(
+            "f: Integer -> Integer = x => x + 1\nf",
+            "main",
+            alloc::vec::Vec::new(),
+            &declarations(modules),
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap()
+        .into_executable()
+        .unwrap()
+    };
+    let limits = RunLimits::default();
+    let transfer = TransferLimits {
+        allocations: 256 * 1024 * 1024,
+        ..TransferLimits::default()
+    };
+    let binding = profile(modules, &[], None);
+    let mut owner = CheckedMachine::new(Rc::clone(&binding), None);
+    let result = owner.run(&compile(), limits).unwrap();
+    assert!(matches!(result, Outcome::Done(Ok(Value::Function(_)))));
+    assert!(owner.machine.ordinary_resources);
+    let root = owner.retain_result().unwrap();
+    let packet = owner.export(&root, transfer).unwrap();
+    let expected = owner.run_root(&root, Some(Value::Int(7)), limits).unwrap();
+    assert_eq!(expected, Outcome::Done(Ok(Value::Int(8))));
+    assert!(!owner.machine.ordinary_resources);
+    let (mut restored, root) =
+        CheckedMachine::import(packet, binding, None, transfer)
+            .unwrap_or_else(|error| panic!("{:?}", error.into_parts().1));
+    assert!(!restored.machine.ordinary_resources);
+    let got = restored
+        .run_root(&root, Some(Value::Int(7)), limits)
+        .unwrap();
+    assert_eq!(got, expected);
+    assert!(!restored.machine.ordinary_resources);
+    let rebuilt = compile();
+    let result = restored.run(&rebuilt, limits).unwrap();
+    assert!(matches!(result, Outcome::Done(Ok(Value::Function(_)))));
+    assert!(restored.machine.ordinary_resources);
 }

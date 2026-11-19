@@ -213,14 +213,14 @@ impl Machine {
                     unreachable!("body frame")
                 };
                 let tables = program.tables.borrow();
-                if !tables.has_resources && !work.is_bounded() {
+                if !work.charges_resources(&tables) && !work.is_bounded() {
                     return Ok(Value::Meaning(Rc::new(
                         crate::value::Meaning::new(
                             frame.meanings[index].clone(),
                         ),
                     )));
                 }
-                if !tables.has_resources {
+                if !work.charges_resources(&tables) {
                     work = work.independent();
                 }
                 super::resource::materialize(

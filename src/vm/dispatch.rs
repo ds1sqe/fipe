@@ -110,7 +110,7 @@ pub(super) fn select_for(
     work: &Work,
 ) -> Result<Option<Selection>, Reason> {
     let ordinary = work.independent();
-    let work = if tables.has_resources {
+    let work = if work.charges_resources(tables) {
         work
     } else {
         &ordinary
@@ -263,7 +263,7 @@ pub(super) fn unpack_borrowed<'a>(
     let (row, bindings) = selected;
     let (eq, cmp) = comparison;
     let ordinary = work.independent();
-    let work = if tables.has_resources {
+    let work = if work.charges_resources(tables) {
         work
     } else {
         &ordinary
@@ -430,7 +430,7 @@ pub(super) fn constructed_pair<'a>(
     work: &Work,
 ) -> Result<Option<&'a Value>, Reason> {
     let ordinary = work.independent();
-    let work = if tables.has_resources {
+    let work = if work.charges_resources(tables) {
         work
     } else {
         &ordinary
@@ -478,7 +478,7 @@ pub(super) fn resource_pair(
     work: &Work,
 ) -> Result<Option<bool>, Reason> {
     let ordinary = work.independent();
-    let work = if tables.has_resources {
+    let work = if work.charges_resources(tables) {
         work
     } else {
         &ordinary

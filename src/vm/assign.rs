@@ -114,7 +114,8 @@ impl Machine {
     ) -> Result<Value, Reason> {
         let value = self.operand(program, operand)?;
         if let Value::Packed(packed) = &value {
-            let budgeted = program.tables.borrow().has_resources;
+            let budgeted = !self.ordinary_resources
+                && program.tables.borrow().has_resources;
             let work = if budgeted {
                 self.resource_work()
             } else {
@@ -286,7 +287,8 @@ impl Machine {
             self.local_type(program, dest)?
         ]);
         let value = self.operand(program, value)?;
-        let budgeted = program.tables.borrow().has_resources;
+        let budgeted =
+            !self.ordinary_resources && program.tables.borrow().has_resources;
         let work = if budgeted {
             self.resource_work()
         } else {

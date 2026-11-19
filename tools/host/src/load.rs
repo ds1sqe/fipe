@@ -5,9 +5,9 @@ use fipe::{
     ast::{Entry, Module},
     check,
     lex::lex,
-    mir::Program,
     parse::parse,
     token::{Source, Span},
+    vm::Standalone,
 };
 use std::{
     fmt, fs, io,
@@ -17,7 +17,7 @@ use std::{
 /// A checked, compiled script.
 #[derive(Debug)]
 pub struct Script {
-    pub program: Program,
+    pub program: Standalone,
     /// The source of each namespace a Fault may name: `main`, then each
     /// file module by its stem.
     pub sources: Vec<(String, String)>,
@@ -114,7 +114,7 @@ pub struct File {
 /// check.
 pub fn load(path: &Path) -> Result<Script, LoadError> {
     let graph = Graph::read(path)?;
-    let unit = check::check_at(
+    let program = Standalone::check(
         &graph.main,
         &crate::declarations(),
         &graph.modules,
@@ -128,10 +128,7 @@ pub fn load(path: &Path) -> Result<Script, LoadError> {
     })?;
     let mut sources = vec![(String::from("main"), graph.entry.text)];
     sources.extend(graph.files.into_iter().map(|file| (file.stem, file.text)));
-    Ok(Script {
-        program: fipe::compile::compile(&unit),
-        sources,
-    })
+    Ok(Script { program, sources })
 }
 
 /// Load a script as [`load`] does, checked for the guarded runtime.

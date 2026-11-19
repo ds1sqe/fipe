@@ -101,7 +101,7 @@ pub(super) fn parts<'a>(
     for ty in parts {
         work.edges(1)?;
         let ordinary = work.independent();
-        let paid = if tables.has_resources {
+        let paid = if work.charges_resources(tables) {
             work
         } else {
             &ordinary
@@ -244,7 +244,7 @@ pub(super) fn default_step(
             continue;
         }
         let ordinary = ctx.work.independent();
-        let paid = if ctx.tables.has_resources {
+        let paid = if ctx.work.charges_resources(ctx.tables) {
             ctx.work
         } else {
             &ordinary

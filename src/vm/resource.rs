@@ -15,6 +15,7 @@ pub(super) struct Work {
     left: Cell<Option<u64>>,
     spent: Cell<u64>,
     admission: Option<Rc<crate::admission::RunMeter>>,
+    ordinary_resources: bool,
 }
 impl Work {
     pub(super) const fn new(left: Option<u64>) -> Self {
@@ -22,6 +23,7 @@ impl Work {
             left: Cell::new(left),
             spent: Cell::new(0),
             admission: None,
+            ordinary_resources: false,
         }
     }
     pub(super) const fn bounded(meter: Rc<crate::admission::RunMeter>) -> Self {
@@ -35,7 +37,15 @@ impl Work {
             left: Cell::new(left),
             spent: Cell::new(0),
             admission: Some(meter),
+            ordinary_resources: false,
         }
+    }
+    pub(super) const fn with_pricing(mut self, ordinary: bool) -> Self {
+        self.ordinary_resources = ordinary;
+        self
+    }
+    pub(super) const fn charges_resources(&self, tables: &ir::Tables) -> bool {
+        tables.has_resources && !self.ordinary_resources
     }
     pub(super) fn render(
         &self,
@@ -56,10 +66,13 @@ impl Work {
     }
     /// Proof quotas are shared, while original VM fuel remains independent.
     pub(super) fn independent(&self) -> Self {
-        self.admission.as_ref().map_or_else(
-            || Self::new(None),
-            |meter| Self::bounded(Rc::clone(meter)),
-        )
+        self.admission
+            .as_ref()
+            .map_or_else(
+                || Self::new(None),
+                |meter| Self::bounded(Rc::clone(meter)),
+            )
+            .with_pricing(self.ordinary_resources)
     }
     pub(super) fn proof(&self, units: u64) -> Result<(), Reason> {
         if let Some(meter) = &self.admission {
@@ -826,12 +839,12 @@ impl Frozen {
         work: &Work,
     ) -> Result<Self, Reason> {
         let ordinary = work.independent();
-        let work = if tables.has_resources {
+        let work = if work.charges_resources(tables) {
             work
         } else {
             &ordinary
         };
-        if !tables.has_resources {
+        if !work.charges_resources(tables) {
             return Ok(Self {
                 root: materialize(ty, &[], &[], tables, work, &mut Ok)?,
                 templates: BTreeMap::new(),
@@ -1964,7 +1977,7 @@ pub(super) fn substitute_bindings(
     work: &Work,
 ) -> Result<Type, Reason> {
     let ordinary = work.independent();
-    let work = if tables.has_resources {
+    let work = if work.charges_resources(tables) {
         work
     } else {
         &ordinary
@@ -2011,7 +2024,9 @@ fn copy_closure_mode(
     let mut meanings = Forest::default();
     for (position, ty) in closure.meanings.iter().enumerate() {
         let charged = position < program.bodies[closure.body].hidden.len()
-            && (guarded || tables.has_resources || callable == Some(position));
+            && (guarded
+                || work.charges_resources(tables)
+                || callable == Some(position));
         let mut copied = materialize(
             ty,
             &[],

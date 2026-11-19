@@ -681,31 +681,8 @@ fn finish(
             context,
         )?,
     };
-    if fragment_start.is_none() && unit.tables().has_resources {
-        let local = crate::compile::resources::local_meter();
-        let meter = context.map_or(&local, |context| context.meter());
-        let checked = {
-            let tables = unit.tables();
-            let node =
-                unit.main.last().and_then(|index| tables.nodes.get(*index));
-            let (ty, site) = node
-                .map_or((&crate::ir::Type::Unit, (0, Span::default())), |n| {
-                    (&n.ty, (n.namespace, n.span))
-                });
-            crate::compile::resources::assess(&tables, ty, site, meter)
-        };
-        match checked {
-            Ok(proof) => unit.assessment = Some(proof),
-            Err(bound) => {
-                if let Some(context) = context {
-                    context.failed(
-                        crate::admission::PrepareError::LimitExceeded { bound },
-                    );
-                    return Err(Vec::new());
-                }
-                // Trusted checking can still execute with the full resource policy.
-            }
-        }
+    if fragment_start.is_none() {
+        standalone_pricing(&mut unit, context)?;
     }
     let origins = index.origins();
     let demands = demands(module, &typed);
@@ -745,6 +722,32 @@ fn finish(
     } else {
         Err(errors)
     }
+}
+
+fn standalone_pricing(
+    unit: &mut crate::ir::Unit,
+    context: Option<&crate::admission::producer::CompileContext>,
+) -> Result<(), Vec<Error>> {
+    if unit.tables().has_resources {
+        let local = crate::compile::resources::local_meter();
+        let checked = crate::compile::resources::assess_unit(
+            unit,
+            context.map_or(&local, |context| context.meter()),
+        );
+        match checked {
+            Ok(proof) => unit.assessment = Some(proof),
+            Err(bound) => {
+                if let Some(context) = context {
+                    context.failed(
+                        crate::admission::PrepareError::LimitExceeded { bound },
+                    );
+                    return Err(Vec::new());
+                }
+                // Trusted checking can still execute with the full resource policy.
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Lower a checked file as the guarded producer's session lines are

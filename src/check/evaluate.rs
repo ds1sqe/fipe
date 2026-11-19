@@ -831,6 +831,9 @@ fn evaluate_context(
         }
     };
     let mut machine = Machine::new(Some(budget));
+    machine.ordinary_resources = unit.assessment.is_some_and(|proof| {
+        proof.ingress != crate::compile::resources::Ingress::Unknown
+    });
     let outcome = if let Some(checked) = checked {
         match crate::vm::admission::evaluate_prepared(
             &mut machine,

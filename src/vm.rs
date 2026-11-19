@@ -28,6 +28,8 @@ mod order;
 mod pending;
 mod predicates;
 mod resource;
+mod standalone;
+pub use standalone::{Execution, Standalone};
 mod step;
 mod stepping;
 mod walk;
@@ -182,6 +184,7 @@ pub struct Machine {
     /// The units each run may spend; `None` is unbounded.
     budget: Option<u64>,
     charged: u64,
+    pub(crate) ordinary_resources: bool,
     admission_meter: Option<Rc<crate::admission::RunMeter>>,
     admission_shapes: Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
     frames: frames::Frames,
@@ -349,6 +352,7 @@ impl Machine {
             initialized: Vec::new(),
             budget,
             charged: 0,
+            ordinary_resources: false,
             admission_meter: None,
             admission_shapes: Vec::new(),
             frames: frames::Frames::new(),
@@ -812,10 +816,15 @@ impl Machine {
 
     fn resource_work(&self) -> resource::Work {
         let left = self.budget.map(|limit| limit.saturating_sub(self.charged));
-        self.admission_meter.as_ref().map_or_else(
-            || resource::Work::new(left),
-            |meter| resource::Work::bounded_with_left(Rc::clone(meter), left),
-        )
+        self.admission_meter
+            .as_ref()
+            .map_or_else(
+                || resource::Work::new(left),
+                |meter| {
+                    resource::Work::bounded_with_left(Rc::clone(meter), left)
+                },
+            )
+            .with_pricing(self.ordinary_resources)
     }
 
     /// The exact frozen direct resource result of the currently pending Host call.
@@ -941,7 +950,9 @@ impl Machine {
         ty: &ir::Type,
         callable: bool,
     ) -> Result<ir::Type, Reason> {
-        let budgeted = callable || program.tables.borrow().has_resources;
+        let budgeted = callable
+            || (!self.ordinary_resources
+                && program.tables.borrow().has_resources);
         let work = if budgeted {
             self.resource_work()
         } else {

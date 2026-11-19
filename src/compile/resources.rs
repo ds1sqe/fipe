@@ -12,14 +12,14 @@ use alloc::{collections::BTreeMap, vec};
 /// A closed transport can supply data at an opaque nominal position. An
 /// arbitrary Value provider can also return a packed value there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Ingress {
+pub enum Ingress {
     Ordinary,
     Data,
     Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Assessment {
+pub struct Assessment {
     pub(crate) ingress: Ingress,
     pub(crate) namespace: usize,
     pub(crate) span: Span,
@@ -29,7 +29,7 @@ fn width(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-fn owner_bytes(owner: &Origin) -> usize {
+const fn owner_bytes(owner: &Origin) -> usize {
     match owner {
         Origin::Host(name) | Origin::File(name) => name.len(),
         _ => 0,
@@ -37,7 +37,7 @@ fn owner_bytes(owner: &Origin) -> usize {
 }
 
 fn primitive(name: &str) -> bool {
-    matches!(name, "Integer" | "String" | "Bool" | "F32" | "F64")
+    matches!(name, "Integer" | "String" | "F32" | "F64")
 }
 
 /// Each visit checks a value position. Function arrows for the provider's
@@ -120,6 +120,7 @@ fn layout(
 /// provider. A type argument beneath a nominal is still checked in its actual
 /// indexed layout (including phantom arguments).
 fn open_source(root: &Type, meter: &RunMeter) -> Result<bool, RunBound> {
+    meter.edges(1)?;
     let mut pending = vec![root];
     while let Some(ty) = pending.pop() {
         meter.work(1)?;
@@ -176,7 +177,36 @@ fn contract(
     Ok(mode.max(layout(actual, tables, meter)?))
 }
 
-pub(crate) fn assess(
+pub fn assess_unit(
+    unit: &ir::Unit,
+    meter: &RunMeter,
+) -> Result<Assessment, RunBound> {
+    let tables = unit.tables();
+    let node = unit.main.last().and_then(|index| tables.nodes.get(*index));
+    let (ty, location) = node.map_or_else(
+        || (&ir::Type::Unit, (0, Span::default())),
+        |node| (&node.ty, (node.namespace, node.span)),
+    );
+    let mut result = assess(&tables, ty, location, meter)?;
+    if result.ingress != Ingress::Unknown && !tables.declarations.is_empty() {
+        for node in &tables.nodes {
+            meter.work(1)?;
+            if let ir::Kind::With { value, .. } = node.kind {
+                let mode = layout(&tables.nodes[value].ty, &tables, meter)?;
+                if mode > result.ingress {
+                    result = Assessment {
+                        ingress: mode,
+                        namespace: node.namespace,
+                        span: node.span,
+                    };
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn assess(
     tables: &ir::Tables,
     main: &ir::Type,
     location: (usize, Span),
@@ -279,7 +309,7 @@ fn index_work(
     )
 }
 
-pub(crate) fn local_meter() -> RunMeter {
+pub fn local_meter() -> RunMeter {
     RunMeter::new(RunLimits::default())
 }
 
@@ -308,6 +338,7 @@ mod tests {
             ("1 + 2", Ingress::Ordinary),
             ("use api\napi.number ()", Ingress::Ordinary),
             ("use api\nx = api.get ()\n7", Ingress::Unknown),
+            ("f = x => x\nf", Ingress::Unknown),
             ("use api\nx: Integer = api.generic ()\nx", Ingress::Unknown),
             (
                 "f: (Integer -> Integer) -> Integer = cb => cb 0\nf",
@@ -315,6 +346,17 @@ mod tests {
             ),
         ] {
             assert_eq!(classify(source, header), mode, "{source}");
+        }
+    }
+    #[test]
+    fn owned_function_and_resource_results_need_full_pricing() {
+        let header = "pub type resource Rd<T>\npub type Envelope<T> { value: T }\npub result: () -> ((() -> Integer) * ())\npub wrapped: Envelope<Rd<Integer>>\npub callback: (Integer -> Integer) -> Integer";
+        for source in [
+            "use api\napi.result ()",
+            "use api\napi.wrapped",
+            "use api\napi.callback (x => x + 1)",
+        ] {
+            assert_eq!(classify(source, header), Ingress::Unknown, "{source}");
         }
     }
 }

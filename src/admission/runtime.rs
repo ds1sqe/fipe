@@ -108,6 +108,7 @@ use super::{
     profile::{CallId, Dispatched, Invocation, Profile},
     RunMeter,
 };
+use crate::compile::resources::Ingress;
 use crate::{
     embed::{Outcome, Reply, Request},
     value::Value,
@@ -749,6 +750,7 @@ struct OwedCall<'binding, H, R> {
     selector: usize,
     deferred: Vec<Deferred>,
     dispatched: bool,
+    ordinary_reply: bool,
 }
 impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     pub(super) fn terminal_code(&self) -> Option<Executable> {
@@ -1009,7 +1011,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let mut machine = Self::new(profile, fuel);
         vm::transfer_install(&mut machine.machine, run, meter)?;
         meter.edges(4)?;
-        let code = Executable(Rc::clone(&run.code), None);
+        let code = Executable(Rc::clone(&run.code), None, None);
         machine.installed = Some(Installed {
             code: code.clone(),
             catalog: Rc::clone(&run.catalog),
@@ -1425,6 +1427,18 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             &meter,
         )?;
         let ready = prepared.finish(&natives, &meter)?;
+        let fresh = self
+            .installed
+            .as_ref()
+            .is_none_or(|old| !Rc::ptr_eq(&old.code.0.owner, &code.0.owner));
+        let ordinary = fresh
+            && match code.2 {
+                Some(Ingress::Ordinary) => true,
+                Some(Ingress::Data) => {
+                    self.profile.data_bindings(&hosts, &meter)?
+                }
+                _ => false,
+            };
         let coverage = self
             .installed
             .as_ref()
@@ -1438,6 +1452,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         };
         self.spent(&meter);
         let (_program, bodies, code) = ready.install(&mut self.machine);
+        self.machine.ordinary_resources = ordinary;
         let epoch = match &self.installed {
             Some(old) if Rc::ptr_eq(&old.profile, &self.profile) => old.epoch,
             Some(old) => old.epoch + 1,
@@ -1752,6 +1767,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             .collect();
         self.requests += 1;
         self.owed = Some(OwedCall {
+            ordinary_reply: self.machine.ordinary_resources,
             call: CallId {
                 machine: Rc::clone(&self.identity),
                 run: installed.run,
@@ -1930,7 +1946,19 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             return Err(RunError::InvalidReply);
         }
         let mut callable = false;
+        let restricted = self.current(call)?.ordinary_reply;
         crate::vm::admission::visit_values(value, meter, |part| {
+            if restricted
+                && matches!(
+                    part,
+                    Value::Meaning(_)
+                        | Value::Packed(_)
+                        | Value::Resource(_)
+                        | Value::Function(_)
+                )
+            {
+                return Err(RunError::InvalidReply);
+            }
             callable |= matches!(part, Value::Function(_));
             Ok(())
         })?;
@@ -2436,6 +2464,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             })?;
         self.spent(&meter);
         let installed = self.installed.as_mut().ok_or(RunError::InvalidCall)?;
+        // Subsequent calls belong to the new route. A pending reply keeps
+        // its frozen shape and the original binding that produced the request.
+        self.machine.ordinary_resources = false;
         installed.hosts = hosts;
         installed.deferred = deferred;
         installed.profile = Rc::clone(&profile);

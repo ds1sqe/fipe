@@ -17,6 +17,9 @@ use alloc::{boxed::Box, rc::Rc, vec::Vec};
 pub enum Transport {
     Value,
     Scalar,
+    /// The handler returns only scalar, record and container data. The reply
+    /// gate checks this policy before committing a reply to a standalone run.
+    Data,
 }
 
 type Handler<'binding, H, R> =
@@ -228,6 +231,21 @@ impl<'binding, H, R> Profile<'binding, H, R> {
             }
         }
         Ok(None)
+    }
+    pub(crate) fn data_bindings(
+        &self,
+        hosts: &[(usize, usize)],
+        meter: &RunMeter,
+    ) -> Result<bool, RunError> {
+        for (_, selector) in hosts {
+            if self
+                .entry(*selector, meter)?
+                .is_none_or(|entry| entry.transport() == Transport::Value)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
     #[must_use]
     pub const fn interface(&self) -> &Interface {

@@ -18,32 +18,32 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/budget.rs` | `src/vm/budget.rs` | `2ab621570348ac15` | paying nodes and units; every native's size term |
 | `src/ops/natives.rs` | `src/vm/natives.rs` | `0205736a2760d023` | the natives' table by prelude label and declared type; the members a walk consults |
 | `src/ops/immediate.rs` | `src/vm/immediate.rs` | `8a6b26e4111bfdcb` | what each native does |
-| `src/ops/immediate.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | a leaf value |
-| `src/ops/slots.rs` | `src/vm/assign.rs` | `776e8ad5685779af` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
-| `src/ops/slots.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | a field read, a switch's key, an unset global's body run first |
+| `src/ops/immediate.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a leaf value |
+| `src/ops/slots.rs` | `src/vm/assign.rs` | `9e8b11ebd955cc39` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
+| `src/ops/slots.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a field read, a switch's key, an unset global's body run first |
 | `src/ops/slots.rs` | `src/vm/globals.rs` | `47ec510212ffec20` | the globals a step reads, before it runs |
 | `src/ops/calls.rs` | `src/vm/calls.rs` | `f41281e289a40301` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
-| `src/ops/calls.rs` | `src/vm/resource.rs` | `fe48801fbecfd5d4` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
-| `src/ops/calls.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | a call terminator: its witnesses and result type substituted |
+| `src/ops/calls.rs` | `src/vm/resource.rs` | `26cb983ef505ce1b` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
+| `src/ops/calls.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `src/vm/pending.rs` | `0678d221429bdc55` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `fcb0ad583a11b440` | what an invocation runs |
-| `src/ops/calls.rs` | `src/vm.rs` | `59de4cf9358b8cf6` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
-| `src/ops/mod.rs` | `src/vm.rs` | `59de4cf9358b8cf6` | a Fault at a node; a frame's witnesses substituted in a type |
-| `src/ops/mod.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
-| `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `87002432eb99a9b3` | a row by a witness or a value's tag; a packed receiver unpacked |
+| `src/ops/calls.rs` | `src/vm.rs` | `eca63a0a61367aa7` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
+| `src/ops/mod.rs` | `src/vm.rs` | `eca63a0a61367aa7` | a Fault at a node; a frame's witnesses substituted in a type |
+| `src/ops/mod.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
+| `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `e7c05c37b0a9ee69` | a row by a witness or a value's tag; a packed receiver unpacked |
 | `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `6e9302f446f37315` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/walk.rs` | `src/vm/walk.rs` | `032f13b2ddf401bf` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
-| `src/ops/walk.rs` | `src/vm/defaults.rs` | `7fc65f45c5eed2bc` | the default of a type, a written `default` where met |
+| `src/ops/walk.rs` | `src/vm/defaults.rs` | `61a1a0aa70136a3f` | the default of a type, a written `default` where met |
 | `src/ops/walk.rs` | `src/vm/pending.rs` | `0678d221429bdc55` | a written row by a type or a value's tag, and its call |
 | `src/ops/higher.rs` | `src/vm/pending.rs` | `0678d221429bdc55` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `src/vm/order.rs` | `83f11a039fe02236` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `d45113b4908bba08` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
-| `src/ops/predicates.rs` | `src/vm/resource.rs` | `fe48801fbecfd5d4` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
+| `src/ops/predicates.rs` | `src/vm/resource.rs` | `26cb983ef505ce1b` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
 | `src/ops/predicates.rs` | `src/value/resource.rs` | `11c3e00960c21564` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/entries.rs` | `src/vm/entries.rs` | `6da22fee28e2ab33` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
-| `src/ops/entries.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | the `Enter` statement |
+| `src/ops/entries.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | the `Enter` statement |
 | `src/ops/casts.rs` | `src/vm/casts.rs` | `aadbd4b5a7d742a4` | the casts' rows |
-| `src/ops/fits.rs` | `src/vm/fits.rs` | `980e5290d842acc2` | the shape a reply must have, whole |
+| `src/ops/fits.rs` | `src/vm/fits.rs` | `d86cbef34a49d32b` | the shape a reply must have, whole |
 | `src/ops/fits.rs` | `src/value/resource.rs` | `11c3e00960c21564` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
 | `src/abi.rs` | `src/vm/frames.rs` | `3a2a072aac2d67b0` | a frame's locals as it opens |
 
@@ -267,3 +267,10 @@ logical traversal and iterative Type/Predicate cleanup APIs used by native
 `fits.rs` and `predicates.rs` are unchanged. None of these deltas needs a
 native code change or grants native resource authority. The refreshed hashes
 record review of all four complete source files, including their tests.
+
+Standalone resource pricing changes only the VM branches previously selected
+by the header's resource declaration flag. The native emitters and startup
+require ordinary pricing and a supported external transport. The native
+copies continue to implement the ordinary materialization, closure, dispatch,
+default and fit operations. Callable and guard charges and opaque-value
+traversal have their existing implementations.

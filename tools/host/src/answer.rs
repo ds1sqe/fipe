@@ -37,7 +37,7 @@ const MEMBERS: &[Member] = &[
     // A source or a sink is its path as written; an entry is the file
     // system's; a missing one Faults, as the conformance host's does.
     // One body serves the three `read`s (`Src`, `Sink`, `Entry`).
-    member("commands.read", Transport::Value, |_, call| {
+    member("commands.read", Transport::Data, |_, call| {
         let prelude = call.prelude();
         let declared = &call.tables.declarations[call.declaration];
         Ok(match read_target(call.tables, &declared.ty) {
@@ -48,7 +48,7 @@ const MEMBERS: &[Member] = &[
             _ => prelude.ok(Value::text(&call.text(0))),
         })
     }),
-    member("commands.ls", Transport::Value, |_, call| {
+    member("commands.ls", Transport::Data, |_, call| {
         call.entries().list(
             &call.base,
             &call.text(0),
@@ -56,19 +56,19 @@ const MEMBERS: &[Member] = &[
             &call.text(4),
         )
     }),
-    member("fs.list", Transport::Value, |_, call| {
+    member("fs.list", Transport::Data, |_, call| {
         let written = Path::new(&call.text(0)).join(call.text(1));
         let written = written.to_string_lossy();
         call.entries().list(&call.base, &written, None, "*")
     }),
-    member("commands.find", Transport::Value, |_, call| {
+    member("commands.find", Transport::Data, |_, call| {
         let prelude = call.prelude();
         Ok(call
             .entries()
             .at(&call.base, &call.text(0))?
             .map_or_else(|| prelude.nothing(), |entry| prelude.just(entry)))
     }),
-    member("commands.cat", Transport::Value, |_, call| {
+    member("commands.cat", Transport::Data, |_, call| {
         let path = call.base.join(call.text(0));
         let bytes = fs::read(&path).map_err(|error| {
             format!("cannot read {}: {error}", call.text(0))
@@ -87,43 +87,43 @@ const MEMBERS: &[Member] = &[
             .collect();
         Ok(Value::text(&lines))
     }),
-    member("commands.rm", Transport::Value, |host, call| {
+    member("commands.rm", Transport::Data, |host, call| {
         Ok(host.remove(call, &call.text(0)))
     }),
-    member("fs.remove", Transport::Value, |host, call| {
+    member("fs.remove", Transport::Data, |host, call| {
         let written = Path::new(&call.text(0)).join(call.text(1));
         Ok(host.remove(call, &written.to_string_lossy()))
     }),
-    member("commands.put", Transport::Value, |host, call| {
+    member("commands.put", Transport::Data, |host, call| {
         host.write(call, true)
     }),
-    member("commands.append", Transport::Value, |host, call| {
+    member("commands.append", Transport::Data, |host, call| {
         host.write(call, false)
     }),
-    member("commands.root", Transport::Value, |_, _| {
+    member("commands.root", Transport::Data, |_, _| {
         Ok(Value::text("/"))
     }),
-    member("commands.out", Transport::Value, |_, _| {
+    member("commands.out", Transport::Data, |_, _| {
         Ok(Value::text("out"))
     }),
-    member("commands.Rd", Transport::Value, |host, call| {
+    member("commands.Rd", Transport::Data, |host, call| {
         host.resource(call.number(0))
     }),
-    member("sys.lookup", Transport::Value, |host, call| {
+    member("sys.lookup", Transport::Data, |host, call| {
         host.lookup(&call.base.join(call.text(0)).join(call.text(1)))
     }),
-    member("fs.size", Transport::Value, |_, call| {
+    member("fs.size", Transport::Data, |_, call| {
         Ok(match call.arguments.first() {
             Some(Value::Record(record)) => record.fields[2].clone(),
             _ => Value::Int(0),
         })
     }),
-    member("cli.args", Transport::Value, |host, _| {
+    member("cli.args", Transport::Data, |host, _| {
         Ok(Value::seq(
             host.args.iter().map(|arg| Value::text(arg)).collect(),
         ))
     }),
-    member("cli.env", Transport::Value, |_, call| {
+    member("cli.env", Transport::Data, |_, call| {
         let prelude = call.prelude();
         Ok(std::env::var(call.text(0)).map_or_else(
             |_| prelude.nothing(),
@@ -196,6 +196,20 @@ impl Call<'_> {
 }
 
 impl Host {
+    /// The data-capable selectors, taken from the actual Standard handler registry.
+    #[must_use]
+    pub fn data_members() -> &'static [&'static str] {
+        static KEYS: std::sync::OnceLock<Vec<&'static str>> =
+            std::sync::OnceLock::new();
+        KEYS.get_or_init(|| {
+            MEMBERS
+                .iter()
+                .filter(|handler| handler.transport != Transport::Value)
+                .map(|handler| handler.key)
+                .collect()
+        })
+    }
+
     /// The std host's checked handler table over `interface`: one
     /// entry for each provider member of a std namespace whose
     /// `namespace.label` this host implements, with that member's

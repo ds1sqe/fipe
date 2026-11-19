@@ -124,11 +124,12 @@ fn visit<'a>(
     use crate::value::resource::Forest;
     let (tables, prelude, meter) = context;
     let ordinary = meter.independent();
-    let paid = if tables.has_resources && !matches!(mode, Mode::Ordinary) {
-        meter
-    } else {
-        &ordinary
-    };
+    let paid =
+        if meter.charges_resources(tables) && !matches!(mode, Mode::Ordinary) {
+            meter
+        } else {
+            &ordinary
+        };
     let captured = ir::Tables::default();
     let syntax = if matches!(mode, Mode::Ordinary) {
         tables

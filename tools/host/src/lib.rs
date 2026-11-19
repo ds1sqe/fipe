@@ -39,7 +39,7 @@ use fipe::{
     ir,
     mir::Program,
     value::{Prelude, Reason, Value},
-    vm::{self, Fault, Machine, Observation},
+    vm::{self, Execution, Fault, Observation},
 };
 use std::{
     cell::OnceCell,
@@ -233,51 +233,67 @@ impl Host {
         input: &mut dyn Read,
         budget: Option<u64>,
     ) -> (Observation, u8) {
-        let program = &script.program;
-        self.sink = Sink::new();
-        if let Err(error) = self.flush() {
-            return self
-                .refuse(script, &format!("cannot write output: {error}"));
-        }
-        let mut machine = Machine::new(budget);
-        let outcome = match self::input(program, input) {
-            Ok(None) => machine.run(program),
-            Ok(Some(value)) => match machine.run_with_input(program, value) {
-                Ok(outcome) => outcome,
-                Err(error) => return self.refuse(script, &error.to_string()),
-            },
-            Err(reason) => return self.refuse(script, &reason),
-        };
-        let (mut result, trace) = self.drive(&mut machine, program, outcome);
-        let tables = program.tables.borrow();
-        match &result {
-            Err(fault) => self.sink.fault(fault, &tables, &script.sources),
-            Ok(value) => self.sink.ending(value, machine.lines(), &tables),
-        }
-        let mut exit = exit_code(&result, &tables);
-        drop(tables);
-        if let Err(error) = self.flush() {
-            if result.is_ok() {
-                result = Err(refusal(
-                    program,
-                    &format!("cannot write output: {error}"),
-                ));
-                exit = 1;
-            }
-        }
-        let observation = Observation {
-            result,
-            trace,
-            success: std::mem::take(&mut self.sink.success),
-            error: std::mem::take(&mut self.sink.error),
-        };
-        (observation, exit)
+        script
+            .program
+            .with_data_machine(budget, |program, machine| {
+                self.sink = Sink::new();
+                if let Err(error) = self.flush() {
+                    return self.refuse(
+                        program,
+                        &script.sources,
+                        &format!("cannot write output: {error}"),
+                    );
+                }
+                let outcome = match self::input(program, input) {
+                    Ok(input) => match machine.start(input) {
+                        Ok(outcome) => outcome,
+                        Err(error) => {
+                            return self.refuse(
+                                program,
+                                &script.sources,
+                                &error.to_string(),
+                            )
+                        }
+                    },
+                    Err(reason) => {
+                        return self.refuse(program, &script.sources, &reason)
+                    }
+                };
+                let (mut result, trace) = self.drive(machine, program, outcome);
+                let tables = program.tables.borrow();
+                match &result {
+                    Err(fault) => {
+                        self.sink.fault(fault, &tables, &script.sources);
+                    }
+                    Ok(value) => {
+                        self.sink.ending(value, machine.lines(), &tables);
+                    }
+                }
+                let mut exit = exit_code(&result, &tables);
+                drop(tables);
+                if let Err(error) = self.flush() {
+                    if result.is_ok() {
+                        result = Err(refusal(
+                            program,
+                            &format!("cannot write output: {error}"),
+                        ));
+                        exit = 1;
+                    }
+                }
+                let observation = Observation {
+                    result,
+                    trace,
+                    success: std::mem::take(&mut self.sink.success),
+                    error: std::mem::take(&mut self.sink.error),
+                };
+                (observation, exit)
+            })
     }
 
     /// Answer each request until the run ends: its result and trace.
     fn drive(
         &mut self,
-        machine: &mut Machine,
+        machine: &mut Execution<'_>,
         program: &Program,
         mut outcome: Outcome<Result<Value, Fault>>,
     ) -> (
@@ -311,7 +327,7 @@ impl Host {
                         }
                     };
                     trace.push((request, reply.clone()));
-                    outcome = machine.reply(program, reply);
+                    outcome = machine.reply(reply);
                 }
             }
         }
@@ -319,11 +335,14 @@ impl Host {
 
     /// A run refused before any effect: a `Host` Fault at the last line,
     /// written to the error output, and exit 2.
-    fn refuse(&mut self, script: &Script, reason: &str) -> (Observation, u8) {
-        let program = &script.program;
+    fn refuse(
+        &mut self,
+        program: &Program,
+        sources: &[(String, String)],
+        reason: &str,
+    ) -> (Observation, u8) {
         let fault = refusal(program, reason);
-        self.sink
-            .fault(&fault, &program.tables.borrow(), &script.sources);
+        self.sink.fault(&fault, &program.tables.borrow(), sources);
         // Flush retains a secondary stream failure; the refusal stays primary.
         let _secondary_output_error = self.flush().err();
         let observation = Observation {
