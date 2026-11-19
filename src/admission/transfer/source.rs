@@ -820,7 +820,7 @@ macro_rules! product_enum {
 macro_rules! registry {
     ($($kind:ident: $original:ty),+ $(,)?) => {
         enum Pending { $($kind(Rc<$original>),)+ Witnesses(Rc<Witnesses>) }
-        enum FrozenNode { $($kind(Box<<$original as Product>::Owned>),)+ Witnesses(Vec<<Witness as Product>::Owned>) }
+        enum FrozenNode { Vacant, $($kind(Box<<$original as Product>::Owned>),)+ Witnesses(Vec<<Witness as Product>::Owned>) }
         enum Local { $($kind(Rc<$original>),)+ Witnesses(Rc<Witnesses>) }
         impl Pending {
             fn freeze(&self, out: &mut Export<'_>) -> Result<FrozenNode> {
@@ -843,10 +843,10 @@ macro_rules! registry {
         impl FrozenNode {
             fn refs(&self, visit: &mut dyn FnMut(Option<usize>) -> Result<()>) -> Result<()> {
         visit(None)?;
-                match self { $(Self::$kind(value) => <$original as Product>::refs(value, visit),)+ Self::Witnesses(values) => <Vec<Witness> as Product>::refs(values, visit) }
+                match self { Self::Vacant => Err(invalid()), $(Self::$kind(value) => <$original as Product>::refs(value, visit),)+ Self::Witnesses(values) => <Vec<Witness> as Product>::refs(values, visit) }
             }
             fn remap(&mut self, indexes: &[usize]) -> Result<()> {
-                match self { $(Self::$kind(value) => <$original as Product>::remap(value, indexes),)+ Self::Witnesses(values) => <Vec<Witness> as Product>::remap(values, indexes) }
+                match self { Self::Vacant => Err(invalid()), $(Self::$kind(value) => <$original as Product>::remap(value, indexes),)+ Self::Witnesses(values) => <Vec<Witness> as Product>::remap(values, indexes) }
             }
             fn thaw(&self, input: &mut Import<'_>) -> Result<Local> {
                 if let Self::Big(value) = self {
@@ -856,6 +856,7 @@ macro_rules! registry {
                     }
                 }
                 Ok(match self {
+                    Self::Vacant => return Err(invalid()),
                     $(Self::$kind(value) => {
                         input.meter.payload::<$original>(1)?;
                         input.meter.allocation::<$original>(1)?;
@@ -887,7 +888,7 @@ macro_rules! registry {
                 out.meter.add(super::TransferBound::Bytes, 8)?;
                 if let Some(index) = out.find(key)? { return Ok(Ref(index, PhantomData)); }
                 let index = out.reserve(key)?;
-                out.pending.push((index, Pending::$kind(Rc::clone(self))));
+                out.schedule(index, Pending::$kind(Rc::clone(self)))?;
                 Ok(Ref(index, PhantomData))
             }
             fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
@@ -938,7 +939,7 @@ registry!(
 pub struct Export<'m> {
     pub meter: &'m mut Meter,
     keys: BTreeMap<(Kind, usize), usize>,
-    nodes: Vec<Option<FrozenNode>>,
+    nodes: Vec<FrozenNode>,
     pending: Vec<(usize, Pending)>,
     depth: usize,
 }
@@ -964,23 +965,27 @@ impl Export<'_> {
         self.meter
             .identity_insert::<(Kind, usize), usize>(self.keys.len())?;
         self.meter.grow(&mut self.nodes, 1)?;
-        self.meter.grow(&mut self.pending, 1)?;
         let index = self.nodes.len();
-        self.nodes.push(None);
+        self.nodes.push(FrozenNode::Vacant);
         self.keys.insert(key, index);
         Ok(index)
     }
+    fn schedule(&mut self, index: usize, value: Pending) -> Result<()> {
+        // Leaf payloads cannot enqueue another identity. Copy them immediately
+        // so a wide collection of strings needs no second queue of Rc owners.
+        if matches!(value, Pending::Text(_)) {
+            self.nodes[index] = value.freeze(self)?;
+        } else {
+            self.meter.grow(&mut self.pending, 1)?;
+            self.pending.push((index, value));
+        }
+        Ok(())
+    }
     fn finish(mut self) -> Result<Vec<FrozenNode>> {
         while let Some((index, value)) = self.pending.pop() {
-            self.nodes[index] = Some(value.freeze(&mut self)?);
+            self.nodes[index] = value.freeze(&mut self)?;
         }
-        let mut nodes = Vec::new();
-        self.meter.grow(&mut nodes, self.nodes.len())?;
-        self.meter.work(self.nodes.len())?;
-        for node in self.nodes {
-            nodes.push(node.ok_or_else(invalid)?);
-        }
-        Ok(nodes)
+        Ok(self.nodes)
     }
 }
 
@@ -1068,10 +1073,6 @@ impl Snapshot {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one bounded export, cycle check and move-only topological reconstruction"
-)]
 fn freeze_graph<T: Product>(
     value: &T,
     meter: &mut Meter,
@@ -1097,6 +1098,65 @@ fn freeze_graph<T: Product>(
             })?;
         }
         return Ok(Graph { root, nodes });
+    }
+    let mut indexes = node_order(&nodes, meter)?;
+    for node in &mut nodes {
+        let mut work = 0_usize;
+        node.refs(&mut |_| {
+            meter.work(1)?;
+            work = work.checked_add(1).ok_or_else(invalid)?;
+            Ok(())
+        })?;
+        meter.work(work)?;
+        node.remap(&indexes)?;
+    }
+    let mut work = 0_usize;
+    T::refs(&root, &mut |_| {
+        meter.work(1)?;
+        work = work.checked_add(1).ok_or_else(invalid)?;
+        Ok(())
+    })?;
+    meter.work(work)?;
+    T::remap(&mut root, &indexes)?;
+    // Each swap installs one node at its final ordinal. Keep the permutation
+    // aligned with the nodes until its remaining cycles are empty.
+    meter.work(nodes.len())?;
+    for start in 0..nodes.len() {
+        while indexes[start] != start {
+            meter.work(1)?;
+            let destination = indexes[start];
+            indexes.swap(start, destination);
+            nodes.swap(start, destination);
+        }
+    }
+    Ok(Graph { root, nodes })
+}
+
+// A registry built parent-first often already provides reverse topological
+// order. In that case every edge is acyclic by its ordinal alone.
+fn node_order(nodes: &[FrozenNode], meter: &mut Meter) -> Result<Vec<usize>> {
+    let mut indexes = Vec::new();
+    meter.grow(&mut indexes, nodes.len())?;
+    meter.work(nodes.len())?;
+    let mut forward = true;
+    for (index, node) in nodes.iter().enumerate() {
+        node.refs(&mut |child| {
+            meter.work(1)?;
+            if let Some(child) = child {
+                if child >= nodes.len() {
+                    return Err(invalid());
+                }
+                forward &= index < child;
+            }
+            Ok(())
+        })?;
+        if !forward {
+            break;
+        }
+    }
+    if forward {
+        indexes.extend((0..nodes.len()).rev());
+        return Ok(indexes);
     }
     let mut colors = Vec::new();
     meter.grow(&mut colors, nodes.len())?;
@@ -1144,47 +1204,13 @@ fn freeze_graph<T: Product>(
             })?;
         }
     }
-    let mut indexes = Vec::new();
-    meter.grow(&mut indexes, nodes.len())?;
-    meter.work(nodes.len())?;
+
     indexes.resize(nodes.len(), 0);
     meter.work(order.len())?;
     for (destination, source) in order.iter().copied().enumerate() {
         indexes[source] = destination;
     }
-    for node in &mut nodes {
-        let mut work = 0_usize;
-        node.refs(&mut |_| {
-            meter.work(1)?;
-            work = work.checked_add(1).ok_or_else(invalid)?;
-            Ok(())
-        })?;
-        meter.work(work)?;
-        node.remap(&indexes)?;
-    }
-    let mut work = 0_usize;
-    T::refs(&root, &mut |_| {
-        meter.work(1)?;
-        work = work.checked_add(1).ok_or_else(invalid)?;
-        Ok(())
-    })?;
-    meter.work(work)?;
-    T::remap(&mut root, &indexes)?;
-    // Reorder by moves, never by cloning the owned graph or its type trees.
-    let mut staged = Vec::new();
-    meter.grow(&mut staged, nodes.len())?;
-    meter.work(nodes.len())?;
-    staged.extend(nodes.into_iter().map(Some));
-    let mut sorted = Vec::new();
-    meter.grow(&mut sorted, staged.len())?;
-    meter.work(order.len())?;
-    for index in order {
-        sorted.push(staged[index].take().ok_or_else(invalid)?);
-    }
-    Ok(Graph {
-        root,
-        nodes: sorted,
-    })
+    Ok(indexes)
 }
 
 impl<F> Graph<F> {
@@ -1318,58 +1344,59 @@ impl Data {
     // Each previously decoded backing allocation has one height, even when
     // reached under both Seq and Tuple tags or along paths of different depth.
     fn data_depth(&self, meter: &mut Meter) -> Result<()> {
-        fn height(value: &FrozenValue, heights: &[usize]) -> Result<usize> {
+        fn container(value: &FrozenValue) -> Result<Option<usize>> {
             match value {
                 FrozenValue::Unit
                 | FrozenValue::Int(_)
                 | FrozenValue::F32(_)
-                | FrozenValue::F64(_) => Ok(1),
-                FrozenValue::Big(r) => {
-                    heights.get(r.0).copied().ok_or_else(invalid)
-                }
-                FrozenValue::Text(r) => {
-                    heights.get(r.0).copied().ok_or_else(invalid)
-                }
-                FrozenValue::Seq(r) | FrozenValue::Tuple(r) => {
-                    heights.get(r.0).copied().ok_or_else(invalid)
-                }
+                | FrozenValue::F64(_)
+                | FrozenValue::Big(_)
+                | FrozenValue::Text(_) => Ok(None),
+                FrozenValue::Seq(r) | FrozenValue::Tuple(r) => Ok(Some(r.0)),
                 FrozenValue::Record(_)
                 | FrozenValue::Closure(_)
                 | FrozenValue::Packed(_)
                 | FrozenValue::Meaning(_) => Err(invalid()),
             }
         }
-        let mut single = [0_usize];
-        let mut storage = Vec::new();
-        let count = self.nodes.len();
-        let heights = if count <= 1 {
-            &mut single[..count]
-        } else {
-            meter.grow(&mut storage, count)?;
-            meter.work(count)?;
-            storage.resize(count, 0);
-            &mut storage[..]
-        };
+        let root = container(&self.root)?;
+        let mut root_height = root.is_none().then_some(1);
+        let mut heights = Vec::new();
         for (index, node) in self.nodes.iter().enumerate() {
             meter.node()?;
-            let mut depth = 1;
-            match node {
-                FrozenNode::Big(_) | FrozenNode::Text(_) => (),
-                FrozenNode::Values(parts) => {
-                    meter.work(parts.len())?;
-                    for child in parts.iter() {
-                        depth = depth.max(
-                            height(child, &heights[..index])?
-                                .checked_add(1)
-                                .ok_or_else(invalid)?,
-                        );
-                    }
-                }
+            let parts = match node {
+                FrozenNode::Big(_) | FrozenNode::Text(_) => continue,
+                FrozenNode::Values(parts) => parts,
                 _ => return Err(invalid()),
+            };
+            let mut height = 1;
+            meter.work(parts.len())?;
+            for part in parts.iter() {
+                let child = if let Some(child) = container(part)? {
+                    heights
+                        .get(child)
+                        .copied()
+                        .filter(|h| *h > 0)
+                        .ok_or_else(invalid)?
+                } else {
+                    1_usize
+                };
+                height = height.max(child.checked_add(1).ok_or_else(invalid)?);
             }
-            heights[index] = depth;
+            if Some(index) == root {
+                root_height = Some(height);
+            }
+            // Leaves have an implicit height of one. Only a container with a
+            // later potential parent needs a slot, so flat lists need none.
+            if index + 1 < self.nodes.len() {
+                let missing = index + 1 - heights.len();
+                meter.grow(&mut heights, missing)?;
+                meter.work(missing)?;
+                heights.resize(index + 1, 0);
+                heights[index] = height;
+            }
         }
-        meter.depth(height(&self.root, heights)?)
+        meter.depth(root_height.ok_or_else(invalid)?)
     }
 }
 
@@ -1637,8 +1664,7 @@ impl Product for Rc<Witnesses> {
             return Ok(Ref(index, PhantomData));
         }
         let index = out.reserve(key)?;
-        out.pending
-            .push((index, Pending::Witnesses(Self::clone(self))));
+        out.schedule(index, Pending::Witnesses(Self::clone(self)))?;
         Ok(Ref(index, PhantomData))
     }
     fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
@@ -1708,8 +1734,7 @@ impl Product for crate::value::Packed {
                 out.meter.allocation::<FrozenAssociation>(1)?;
                 out.meter.payload::<crate::value::PackAssociation>(1)?;
                 let copied = association.freeze(out)?;
-                out.nodes[index] =
-                    Some(FrozenNode::Association(Box::new(copied)));
+                out.nodes[index] = FrozenNode::Association(Box::new(copied));
                 index
             };
             Some(Ref(index, PhantomData))
