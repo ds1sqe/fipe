@@ -418,6 +418,85 @@ fn withdrawn_failed_query_and_replaced_sessions_keep_coherent_contexts() {
 }
 
 #[test]
+fn withdrawing_a_faulted_shadow_restores_the_shared_owner_value() {
+    use fipe::{
+        ast::Entry,
+        embed::{Reply, Request},
+    };
+
+    let mut declarations = Declarations::new();
+    declarations
+        .module("host", "pub fail: Integer -> Integer")
+        .unwrap();
+    let prepared = library::prepare_bound(
+        &[Source {
+            name: "owner",
+            text: "## Owner module\n\n## Owner value\npub value = 7",
+            dependencies: &[],
+        }],
+        &["owner"],
+        &declarations,
+        LIMITS,
+        &[],
+    )
+    .unwrap();
+    let reference = Session::with_prepared(prepared.clone());
+    let mut session = Session::with_prepared(prepared);
+    let mut machine = Machine::new(Some(100_000));
+    let imports = "use owner\nuse owner.value as x";
+    let initial = line(&mut session, imports);
+    assert_eq!(
+        machine.run(&compile::compile(initial.unit.as_ref().unwrap())),
+        Outcome::Done(Ok(Value::Unit))
+    );
+    let globals: Vec<_> =
+        machine.globals().map(|(i, v)| (i, v.clone())).collect();
+    let shadow = line(&mut session, "x = owner.value\nhost.fail x");
+    let program = compile::compile(shadow.unit.as_ref().unwrap());
+    let Outcome::Request(Request::Call { arguments, .. }) =
+        machine.run(&program)
+    else {
+        panic!("expected host.fail to receive the shadowing value");
+    };
+    assert_eq!(arguments, [Value::Int(7)]);
+    let Outcome::Done(Err(fault)) =
+        machine.reply(&program, Reply::Value(Err("shadow fault".into())))
+    else {
+        panic!("expected host.fail to fault the accepted line");
+    };
+    assert_eq!(
+        fault.reason,
+        fipe::value::Reason::Host("shadow fault".into())
+    );
+    machine.withdraw(&session.withdraw(shadow.accepted.unwrap()).unwrap());
+    assert!(session.lines().eq([imports]));
+    assert!(machine.globals().eq(globals.iter().map(|(i, v)| (*i, v))));
+
+    let Outcome::Done(query) = session.query("x") else {
+        panic!("unexpected source request");
+    };
+    assert_eq!(query.diagnostics, []);
+    let [Entry::Line(id)] = query.entries() else {
+        panic!("expected the queried name");
+    };
+    // Documentation borrows its string from the resolved owner's module.
+    let original = reference.documentation(&query, *id).unwrap();
+    assert_eq!(original, "Owner value");
+    let mut cloned = session.clone();
+    for restored in [&session, &cloned] {
+        assert!(std::ptr::eq(
+            original,
+            restored.documentation(&query, *id).unwrap()
+        ));
+    }
+    let later = line(&mut cloned, "x");
+    assert_eq!(
+        machine.run(&compile::compile(later.unit.as_ref().unwrap())),
+        Outcome::Done(Ok(Value::Int(7)))
+    );
+}
+
+#[test]
 fn preparation_does_not_initialize_and_diamond_routes_initialize_once() {
     let sources = [
         Source {
