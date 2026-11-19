@@ -4718,7 +4718,11 @@ pub fn emitted_body_context(
     };
     let work = super::resource::Work::bounded(Rc::clone(meter));
     let result = (|| {
-        let invalid = || Reason::Host("invalid emitted body context".into());
+        let invalid = || {
+            SpecializationError::from(Reason::Host(
+                "invalid emitted body context".into(),
+            ))
+        };
         let caller = program.bodies.get(site.0).ok_or_else(invalid)?;
         let caller_shape = shapes
             .get(site.0)
@@ -4874,12 +4878,14 @@ pub fn emitted_body_context(
         }
         Ok((index, projected))
     })();
-    result.map_err(|_: Reason| {
-        meter
-            .exhausted()
-            .map_or(RunError::InvalidReference { at }, |bound| {
-                RunError::LimitExceeded { bound, at }
-            })
+    result.map_err(|error| {
+        if let Some(bound) = meter.exhausted() {
+            return RunError::LimitExceeded { bound, at };
+        }
+        match error {
+            SpecializationError::ShapeMismatch => RunError::Incomplete { at },
+            SpecializationError::Reason(_) => RunError::InvalidReference { at },
+        }
     })
 }
 
@@ -7400,6 +7406,28 @@ pub fn supplied_context(
     })
 }
 
+enum SpecializationError {
+    ShapeMismatch,
+    Reason(crate::value::Reason),
+}
+
+impl From<crate::value::Reason> for SpecializationError {
+    fn from(reason: crate::value::Reason) -> Self {
+        Self::Reason(reason)
+    }
+}
+
+impl From<SpecializationError> for crate::value::Reason {
+    fn from(error: SpecializationError) -> Self {
+        match error {
+            SpecializationError::ShapeMismatch => {
+                Self::Host("checked callable shape mismatch".into())
+            }
+            SpecializationError::Reason(reason) => reason,
+        }
+    }
+}
+
 fn specialize_meanings(
     (body, shape): (&crate::mir::Body, &crate::compile::admission::BodyShape),
     meanings: &mut Forest,
@@ -7408,7 +7436,7 @@ fn specialize_meanings(
     tables: &ir::Tables,
     from: usize,
     work: &super::resource::Work,
-) -> Result<(), crate::value::Reason> {
+) -> Result<(), SpecializationError> {
     use crate::value::Reason;
     let mut callable = shape
         .callable
@@ -7418,7 +7446,9 @@ fn specialize_meanings(
     for _ in 0..filled {
         work.proof(1)?;
         let Type::Function { result, .. } = callable else {
-            return Err(Reason::Host("invalid checked filled callable".into()));
+            return Err(
+                Reason::Host("invalid checked filled callable".into()).into()
+            );
         };
         callable = result;
     }
@@ -7440,7 +7470,7 @@ fn specialize_meanings(
         &mut bindings,
         work,
     )? {
-        return Err(Reason::Host("checked callable shape mismatch".into()));
+        return Err(SpecializationError::ShapeMismatch);
     }
     let mut projected = Forest::default();
     let parts = meanings.0.get(from..).ok_or_else(|| {

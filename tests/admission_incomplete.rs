@@ -271,6 +271,138 @@ fn sorts_meeting_unmodeled_rows_refuse() {
     assert_refused(HOST_ORD, &sorted("", "x => methods.H x"));
 }
 
+fn run_sort_line(
+    machine: &mut CheckedMachine<'_, Host, Reply>,
+    code: &Executable,
+    host: &mut Host,
+) -> Result<Value, RunError> {
+    let limits = RunLimits::default();
+    let mut outcome = machine.run(code, limits)?;
+    while let Outcome::Request(_) = outcome {
+        let (call, reply) =
+            machine.dispatch(host, limits).unwrap().into_parts();
+        outcome = machine.reply(&call, reply, limits).unwrap();
+    }
+    let Outcome::Done(value) = outcome else {
+        unreachable!()
+    };
+    Ok(value.expect("sort program runs"))
+}
+
+fn sort_script(text: &str) -> Executable {
+    let report = Executable::check_script(
+        text,
+        "sort",
+        Vec::new(),
+        &header(ECHO),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    assert!(
+        report.diagnostics().is_empty(),
+        "{text}: {:?}",
+        report.diagnostics()
+    );
+    report.into_executable().unwrap()
+}
+
+#[test]
+fn implicit_sort_key_projection_is_incomplete_before_effects() {
+    use RunError::{Incomplete, InvalidReference};
+    const RECORD: &str = "type P: Eq & Ord & Show { a: Integer, b: F64 }\n[P 2 1.0, P 1 2.0] | sort";
+    const PRIOR: &str = "use methods\nprior = methods.good 3\nprior";
+    let written = format!(
+        "{K_ORD}g = methods.good 1\nxs: Vec<K> = [K 5, K 1]\nxs | sort | len"
+    );
+    let explicit = format!("{RECORD} --by (x => x)");
+    let profile = profile_of(ECHO, &["echo", "good"]);
+    for script in [false, true] {
+        let generic = if script {
+            "type B<T: Eq & Ord & Show>: Eq & Ord & Show { v: T }\n[B 2, B 1] | sort"
+        } else {
+            "type B<T>: Eq & Ord & Show { v: T }\n[B 2, B 1] | sort"
+        };
+        let cases = [
+            RECORD,
+            generic,
+            "type K: Eq & Ord & Show { A(n: F64), Z }\n[Z, A 1.5] | sort",
+            "type T: Eq & Ord & Show { A(n: Integer), B }\n[B, A 2, A 1] | sort | show",
+            &written,
+            &explicit,
+        ];
+        for text in cases {
+            for prior in [false, true] {
+                let prefix = if prior {
+                    PRIOR
+                } else if text == written {
+                    "use methods"
+                } else {
+                    ""
+                };
+                let joined = if prefix.is_empty() {
+                    text.to_owned()
+                } else {
+                    format!("{prefix}\n{text}")
+                };
+                let mut machine =
+                    CheckedMachine::new(Rc::clone(&profile), None);
+                let mut host = Host::default();
+                let mut source = (!script).then(session);
+                let code = if let Some(source) = &mut source {
+                    if prior {
+                        let previous = line(source, PRIOR);
+                        assert_eq!(
+                            run_sort_line(&mut machine, &previous, &mut host),
+                            Ok(Value::Int(3))
+                        );
+                        assert_eq!(host.calls, ["good"]);
+                        line(source, text)
+                    } else {
+                        line(source, &joined)
+                    }
+                } else {
+                    sort_script(&joined)
+                };
+                let calls = host.calls.len();
+                let result = run_sort_line(&mut machine, &code, &mut host);
+                if text == explicit {
+                    let expected = if script {
+                        Outcome::Done(ordinary(ECHO, &joined))
+                    } else {
+                        let lines =
+                            if prior { vec![PRIOR, text] } else { vec![text] };
+                        ordinary_lines(&lines).pop().unwrap()
+                    };
+                    assert_eq!(Outcome::Done(Ok(result.unwrap())), expected);
+                    assert_eq!(host.calls.len(), usize::from(prior));
+                    continue;
+                }
+                // The compiler emits a local with the wrong meaning arity for
+                // B<T>. Reference validation catches it before key projection.
+                let at = match result {
+                    Err(InvalidReference { at }) if text == generic => at,
+                    Err(Incomplete { at }) if text != generic => at,
+                    other => panic!(
+                        "{text} (script={script}, prior={prior}): {other:?}"
+                    ),
+                };
+                assert!(at.body.is_some() && at.block.is_some());
+                assert_eq!(host.calls.len(), calls);
+                if let Some(source) = source.as_mut().filter(|_| prior) {
+                    let retained = line(source, "prior");
+                    assert_eq!(
+                        run_sort_line(&mut machine, &retained, &mut host),
+                        Ok(Value::Int(3))
+                    );
+                    assert_eq!(host.calls, ["good"]);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn sort_through_a_modeled_written_row_is_admitted() {
     assert_admitted(ECHO, &format!("{K_LT}type W: Ord {{ inner: K }}\ng = methods.good 1\nkey = x => W (K x)\nxs: Vec<Integer> = [5, 1, 3]\nxs | sort --by key | sum"), 1);
