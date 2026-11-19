@@ -536,9 +536,9 @@ mod lexical_guard_tests {
     use crate::{decl::Declarations, resolve::Origin, token::Span};
     use alloc::rc::Rc;
 
-    #[test]
-    fn inactive_default_owner_reinstates_its_signature_guard_across_unit_work()
-    {
+    fn with_pending_default(
+        action: impl FnOnce(&mut Infer<'_>, super::super::LexicalOwner),
+    ) {
         let module = crate::parse::parse(crate::lex::lex("1")).expect("module");
         let declarations = Declarations::new();
         let resolved = crate::resolve::resolve(&module, &declarations, &[])
@@ -554,8 +554,7 @@ mod lexical_guard_tests {
             &cache,
         );
         let key = (Origin::This, Span { start: 0, end: 1 });
-        let token = Rc::new(super::super::DefaultOwner { key: key.clone() });
-        let owner = Some(Rc::clone(&token));
+        let owner = Some(Rc::new(super::super::DefaultOwner { key }));
         let mut context = (*infer.lexical_context()).clone();
         context.owner = owner.clone();
         let instance = crate::typed::DeclaredExpression {
@@ -575,16 +574,51 @@ mod lexical_guard_tests {
                 invocation: 0..0,
                 roots: BTreeMap::new(),
             });
-        infer.with_lexical_owner(&owner, |inner| {
-            assert_eq!(inner.state.defaults, alloc::vec![key.clone()]);
-            inner.with_lexical_owner(&None, |unit| {
-                assert_eq!(unit.state.defaults, alloc::vec![key.clone()]);
-                unit.with_lexical_owner(&owner, |nested| {
-                    assert_eq!(nested.state.defaults, alloc::vec![key.clone()]);
+        action(&mut infer, owner);
+    }
+
+    #[test]
+    fn rollback_after_nested_switch_restores_the_live_default_facts() {
+        with_pending_default(|infer, owner| {
+            infer.with_lexical_owner(&owner, |live| {
+                live.set_type(0, Type::Unit);
+                assert_eq!(
+                    live.state.pending_defaults[0].context.facts.types[0],
+                    None
+                );
+                let outer = live.snapshot();
+                live.with_lexical_owner(&None, |unit| {
+                    unit.with_lexical_owner(&owner, |nested| {
+                        assert_eq!(nested.state.types[0], Some(Type::Unit));
+                        nested.set_type(0, Type::Rigid("T".into()));
+                    });
                 });
+                assert_eq!(live.state.types[0], Some(Type::Rigid("T".into())));
+                live.restore(outer);
+                assert_eq!(live.state.types[0], Some(Type::Unit));
             });
         });
-        assert!(infer.state.defaults.is_empty());
+    }
+
+    #[test]
+    fn inactive_default_owner_reinstates_its_signature_guard_across_unit_work()
+    {
+        with_pending_default(|infer, owner| {
+            let key = &owner.as_ref().unwrap().key;
+            infer.with_lexical_owner(&owner, |inner| {
+                assert_eq!(inner.state.defaults, alloc::vec![key.clone()]);
+                inner.with_lexical_owner(&None, |unit| {
+                    assert_eq!(unit.state.defaults, alloc::vec![key.clone()]);
+                    unit.with_lexical_owner(&owner, |nested| {
+                        assert_eq!(
+                            nested.state.defaults,
+                            alloc::vec![key.clone()]
+                        );
+                    });
+                });
+            });
+            assert!(infer.state.defaults.is_empty());
+        });
     }
 
     #[test]

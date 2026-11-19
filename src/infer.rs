@@ -656,6 +656,28 @@ impl State {
         core::mem::swap(&mut self.lexical_frames, &mut target.lexical_frames);
     }
 
+    fn trial_lexical_contexts(
+        &self,
+        live: &Rc<LexicalContext>,
+    ) -> Vec<Rc<LexicalContext>> {
+        if !self.journaling() {
+            return Vec::new();
+        }
+        // Rollback restores by owner. A suspended or pending copy can
+        // still hold older facts for the same invocation.
+        let mut before = alloc::vec![Rc::clone(live)];
+        let pending = self.pending_defaults.iter().map(|p| &p.context);
+        for context in self.lexical_frames.iter().rev().chain(pending) {
+            if !before
+                .iter()
+                .any(|saved| same_owner(&saved.owner, &context.owner))
+            {
+                before.push(Rc::clone(context));
+            }
+        }
+        before
+    }
+
     /// Restore one exact context, wherever it is currently suspended.
     fn restore_capsule(
         &mut self,
@@ -757,14 +779,7 @@ impl Infer<'_> {
         }
         let target = self.queued_lexical_context(owner);
         let previous = self.lexical_context();
-        let before: Vec<_> = self
-            .state
-            .pending_defaults
-            .iter()
-            .map(|p| Rc::clone(&p.context))
-            .chain(self.state.lexical_frames.iter().cloned())
-            .chain(core::iter::once(Rc::clone(&previous)))
-            .collect();
+        let before = self.state.trial_lexical_contexts(&previous);
         self.journal_shared_context();
         self.state.lexical_frames.push(Rc::clone(&previous));
         let mut inner = Infer {
