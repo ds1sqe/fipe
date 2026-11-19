@@ -48,7 +48,7 @@ impl<T: Product> Owner<T> {
     pub const fn get(&self) -> &T {
         self.0.as_ref().expect("owned product")
     }
-    const fn take(&mut self) -> T {
+    pub(super) const fn take(&mut self) -> T {
         self.0.take().expect("owned product")
     }
 }
@@ -1026,16 +1026,15 @@ product_struct!(FrozenRun, Run, {
 
 /// A private owned source/data graph. The whole type participates in Packet's
 /// compiler Send check; Pending and Local can never be stored here.
-pub struct Snapshot {
-    root: FrozenRun,
+pub struct Graph<F> {
+    pub(super) root: F,
     nodes: Vec<FrozenNode>,
 }
 
+pub type Snapshot = Graph<FrozenRun>;
+pub(super) type Data = Graph<FrozenValue>;
+
 impl Snapshot {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one bounded export, cycle check and move-only topological reconstruction"
-    )]
     pub fn freeze(run: &Run, meter: &mut Meter) -> Result<Self> {
         meter.payload::<Run>(1)?;
         meter.work(run.coverage.constants.len())?;
@@ -1065,106 +1064,131 @@ impl Snapshot {
         for value in &run.program.constants {
             meter.value_depth(value)?;
         }
-        let mut export = Export {
-            meter,
-            keys: BTreeMap::new(),
-            nodes: Vec::new(),
-            pending: Vec::new(),
-            depth: 0,
-        };
-        let mut root = run.freeze(&mut export)?;
-        let mut nodes = export.finish()?;
-        let mut colors = Vec::new();
-        meter.grow(&mut colors, nodes.len())?;
-        meter.work(nodes.len())?;
-        colors.resize(nodes.len(), 0_u8);
-        let mut order = Vec::new();
-        meter.grow(&mut order, nodes.len())?;
-        let mut pending = Vec::new();
-        for start in 0..nodes.len() {
+        freeze_graph(run, meter)
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one bounded export, cycle check and move-only topological reconstruction"
+)]
+fn freeze_graph<T: Product>(
+    value: &T,
+    meter: &mut Meter,
+) -> Result<Graph<T::Owned>> {
+    let mut export = Export {
+        meter,
+        keys: BTreeMap::new(),
+        nodes: Vec::new(),
+        pending: Vec::new(),
+        depth: 0,
+    };
+    let mut root = value.freeze(&mut export)?;
+    let mut nodes = export.finish()?;
+    if nodes.len() <= 1 {
+        if let Some(node) = nodes.first() {
+            node.refs(&mut |child| {
+                meter.work(1)?;
+                if child.is_some() {
+                    Err(invalid())
+                } else {
+                    Ok(())
+                }
+            })?;
+        }
+        return Ok(Graph { root, nodes });
+    }
+    let mut colors = Vec::new();
+    meter.grow(&mut colors, nodes.len())?;
+    meter.work(nodes.len())?;
+    colors.resize(nodes.len(), 0_u8);
+    let mut order = Vec::new();
+    meter.grow(&mut order, nodes.len())?;
+    let mut pending = Vec::new();
+    for start in 0..nodes.len() {
+        meter.work(1)?;
+        if colors[start] != 0 {
+            continue;
+        }
+        meter.grow(&mut pending, 1)?;
+        pending.push((start, false));
+        while let Some((index, leave)) = pending.pop() {
             meter.work(1)?;
-            if colors[start] != 0 {
+            let color = colors.get_mut(index).ok_or_else(invalid)?;
+            if leave {
+                *color = 2;
+                order.push(index);
                 continue;
             }
+            if *color == 2 {
+                continue;
+            }
+            if *color == 1 {
+                return Err(invalid());
+            }
+            *color = 1;
             meter.grow(&mut pending, 1)?;
-            pending.push((start, false));
-            while let Some((index, leave)) = pending.pop() {
+            pending.push((index, true));
+            nodes[index].refs(&mut |child| {
                 meter.work(1)?;
-                let color = colors.get_mut(index).ok_or_else(invalid)?;
-                if leave {
-                    *color = 2;
-                    order.push(index);
-                    continue;
-                }
-                if *color == 2 {
-                    continue;
-                }
-                if *color == 1 {
+                let Some(child) = child else {
+                    return Ok(());
+                };
+                meter.edges(1)?;
+                if child >= nodes.len() {
                     return Err(invalid());
                 }
-                *color = 1;
                 meter.grow(&mut pending, 1)?;
-                pending.push((index, true));
-                nodes[index].refs(&mut |child| {
-                    meter.work(1)?;
-                    let Some(child) = child else {
-                        return Ok(());
-                    };
-                    meter.edges(1)?;
-                    if child >= nodes.len() {
-                        return Err(invalid());
-                    }
-                    meter.grow(&mut pending, 1)?;
-                    pending.push((child, false));
-                    Ok(())
-                })?;
-            }
-        }
-        let mut indexes = Vec::new();
-        meter.grow(&mut indexes, nodes.len())?;
-        meter.work(nodes.len())?;
-        indexes.resize(nodes.len(), 0);
-        meter.work(order.len())?;
-        for (destination, source) in order.iter().copied().enumerate() {
-            indexes[source] = destination;
-        }
-        for node in &mut nodes {
-            let mut work = 0_usize;
-            node.refs(&mut |_| {
-                meter.work(1)?;
-                work = work.checked_add(1).ok_or_else(invalid)?;
+                pending.push((child, false));
                 Ok(())
             })?;
-            meter.work(work)?;
-            node.remap(&indexes)?;
         }
+    }
+    let mut indexes = Vec::new();
+    meter.grow(&mut indexes, nodes.len())?;
+    meter.work(nodes.len())?;
+    indexes.resize(nodes.len(), 0);
+    meter.work(order.len())?;
+    for (destination, source) in order.iter().copied().enumerate() {
+        indexes[source] = destination;
+    }
+    for node in &mut nodes {
         let mut work = 0_usize;
-        Run::refs(&root, &mut |_| {
+        node.refs(&mut |_| {
             meter.work(1)?;
             work = work.checked_add(1).ok_or_else(invalid)?;
             Ok(())
         })?;
         meter.work(work)?;
-        Run::remap(&mut root, &indexes)?;
-        // Reorder by moves, never by cloning the owned graph or its type trees.
-        let mut staged = Vec::new();
-        meter.grow(&mut staged, nodes.len())?;
-        meter.work(nodes.len())?;
-        staged.extend(nodes.into_iter().map(Some));
-        let mut sorted = Vec::new();
-        meter.grow(&mut sorted, staged.len())?;
-        meter.work(order.len())?;
-        for index in order {
-            sorted.push(staged[index].take().ok_or_else(invalid)?);
-        }
-        Ok(Self {
-            root,
-            nodes: sorted,
-        })
+        node.remap(&indexes)?;
     }
+    let mut work = 0_usize;
+    T::refs(&root, &mut |_| {
+        meter.work(1)?;
+        work = work.checked_add(1).ok_or_else(invalid)?;
+        Ok(())
+    })?;
+    meter.work(work)?;
+    T::remap(&mut root, &indexes)?;
+    // Reorder by moves, never by cloning the owned graph or its type trees.
+    let mut staged = Vec::new();
+    meter.grow(&mut staged, nodes.len())?;
+    meter.work(nodes.len())?;
+    staged.extend(nodes.into_iter().map(Some));
+    let mut sorted = Vec::new();
+    meter.grow(&mut sorted, staged.len())?;
+    meter.work(order.len())?;
+    for index in order {
+        sorted.push(staged[index].take().ok_or_else(invalid)?);
+    }
+    Ok(Graph {
+        root,
+        nodes: sorted,
+    })
+}
 
-    pub fn thaw(&self, meter: &mut Meter) -> Result<Run> {
-        meter.payload::<Run>(1)?;
+impl<F> Graph<F> {
+    fn import<'m>(&self, meter: &'m mut Meter) -> Result<Import<'m>> {
         let mut input = Import {
             meter,
             locals: Vec::new(),
@@ -1187,6 +1211,14 @@ impl Snapshot {
             let local = node.thaw(&mut input)?;
             input.locals.push(local);
         }
+        Ok(input)
+    }
+}
+
+impl Snapshot {
+    pub fn thaw(&self, meter: &mut Meter) -> Result<Run> {
+        meter.payload::<Run>(1)?;
+        let mut input = self.import(meter)?;
         let mut run = Owner::new(Run::thaw(&self.root, &mut input)?);
         let value = run.0.as_ref().expect("staged run");
         input.meter.value_depth(&value.root)?;
@@ -1260,6 +1292,84 @@ impl Snapshot {
         }
         input.attach(&value.code.owner)?;
         Ok(run.take())
+    }
+}
+
+impl Data {
+    pub(super) fn freeze_data(
+        root: &crate::value::Value,
+        meter: &mut Meter,
+    ) -> Result<Self> {
+        meter.payload::<crate::value::Value>(1)?;
+        let graph = freeze_graph(root, meter)?;
+        graph.data_depth(meter)?;
+        Ok(graph)
+    }
+
+    pub(super) fn thaw_data(
+        &self,
+        meter: &mut Meter,
+    ) -> Result<crate::value::Value> {
+        meter.payload::<crate::value::Value>(1)?;
+        self.data_depth(meter)?;
+        crate::value::Value::thaw(&self.root, &mut self.import(meter)?)
+    }
+
+    // Each previously decoded backing allocation has one height, even when
+    // reached under both Seq and Tuple tags or along paths of different depth.
+    fn data_depth(&self, meter: &mut Meter) -> Result<()> {
+        fn height(value: &FrozenValue, heights: &[usize]) -> Result<usize> {
+            match value {
+                FrozenValue::Unit
+                | FrozenValue::Int(_)
+                | FrozenValue::F32(_)
+                | FrozenValue::F64(_) => Ok(1),
+                FrozenValue::Big(r) => {
+                    heights.get(r.0).copied().ok_or_else(invalid)
+                }
+                FrozenValue::Text(r) => {
+                    heights.get(r.0).copied().ok_or_else(invalid)
+                }
+                FrozenValue::Seq(r) | FrozenValue::Tuple(r) => {
+                    heights.get(r.0).copied().ok_or_else(invalid)
+                }
+                FrozenValue::Record(_)
+                | FrozenValue::Closure(_)
+                | FrozenValue::Packed(_)
+                | FrozenValue::Meaning(_) => Err(invalid()),
+            }
+        }
+        let mut single = [0_usize];
+        let mut storage = Vec::new();
+        let count = self.nodes.len();
+        let heights = if count <= 1 {
+            &mut single[..count]
+        } else {
+            meter.grow(&mut storage, count)?;
+            meter.work(count)?;
+            storage.resize(count, 0);
+            &mut storage[..]
+        };
+        for (index, node) in self.nodes.iter().enumerate() {
+            meter.node()?;
+            let mut depth = 1;
+            match node {
+                FrozenNode::Big(_) | FrozenNode::Text(_) => (),
+                FrozenNode::Values(parts) => {
+                    meter.work(parts.len())?;
+                    for child in parts.iter() {
+                        depth = depth.max(
+                            height(child, &heights[..index])?
+                                .checked_add(1)
+                                .ok_or_else(invalid)?,
+                        );
+                    }
+                }
+                _ => return Err(invalid()),
+            }
+            heights[index] = depth;
+        }
+        meter.depth(height(&self.root, heights)?)
     }
 }
 
@@ -1919,7 +2029,7 @@ impl Product for crate::value::resource::ResourceCache {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     extern crate std;
     use super::*;
     use crate::{
@@ -1930,6 +2040,23 @@ mod tests {
         embed::Outcome,
         value::Value,
     };
+
+    pub(in crate::admission::transfer) fn data_cycle(
+        data: &mut Data,
+        insert: bool,
+    ) {
+        let last = data.nodes.len() - 1;
+        let FrozenNode::Values(values) = &mut data.nodes[last] else {
+            panic!("container")
+        };
+        if insert {
+            values.push(FrozenValue::Seq(Ref(last, PhantomData)));
+        } else {
+            assert!(
+                matches!(values.pop(), Some(FrozenValue::Seq(index)) if index.0 == last)
+            );
+        }
+    }
 
     #[test]
     fn malformed_numeric_source_nodes_refuse_before_reconstruction() {
@@ -2015,7 +2142,7 @@ mod tests {
             let mut packet =
                 machine.export(&root, TransferLimits::default()).unwrap();
             let charges = packet.charges();
-            let snapshot = packet.source.as_mut().unwrap();
+            let snapshot = packet.contents.source_mut();
             let producer = snapshot
                 .nodes
                 .iter()
@@ -2352,9 +2479,7 @@ mod tests {
         let packet = super::super::TransferPacket {
             schema: super::super::SCHEMA,
             build: core::any::TypeId::of::<super::super::TransferBuild>(),
-            root: super::super::Atom::Unit,
-            nodes: Vec::new(),
-            source: Some(snapshot),
+            contents: super::super::Contents::Source(snapshot),
             charges: meter.finish(),
         };
         let (mut destination, root) = CheckedMachine::import(
@@ -2704,9 +2829,7 @@ mod tests {
                         build: core::any::TypeId::of::<
                             super::super::TransferBuild,
                         >(),
-                        root: super::super::Atom::Unit,
-                        nodes: Vec::new(),
-                        source: Some(snapshot),
+                        contents: super::super::Contents::Source(snapshot),
                         charges: meter.finish(),
                     }
                 })
@@ -2832,11 +2955,10 @@ mod tests {
             allocations: 256 * 1024 * 1024,
             ..TransferLimits::default()
         };
-        let sample = machine.export(&root, generous).unwrap();
+        let mut sample = machine.export(&root, generous).unwrap();
         let mut meter = Meter::new(generous).unwrap();
-        let run = Owner::new(
-            sample.source.as_ref().unwrap().thaw(&mut meter).unwrap(),
-        );
+        let run =
+            Owner::new(sample.contents.source_mut().thaw(&mut meter).unwrap());
         let staged = meter
             .inspect(|meter| {
                 CheckedMachine::transfer_import(
@@ -3049,7 +3171,7 @@ mod tests {
         let mut packet = machine.export(&root, limits).unwrap();
         let original = packet.charges();
         for case in 0..7 {
-            let snapshot = packet.source.as_mut().unwrap();
+            let snapshot = packet.contents.source_mut();
             let program = snapshot.root.program.0;
             let shape = snapshot.root.shapes[body].as_ref().unwrap().0;
             let mut saved = 0;
@@ -3105,7 +3227,7 @@ mod tests {
                 ),
                 "case {case}: {error:?}"
             );
-            let snapshot = packet.source.as_mut().unwrap();
+            let snapshot = packet.contents.source_mut();
             match case {
                 0 => {
                     assert_eq!(packet.schema, super::super::SCHEMA + 1);

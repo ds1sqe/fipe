@@ -2,7 +2,6 @@
 use super::{CheckedMachine, Locator, Profile, RunError, RunLimits, RunMeter};
 use crate::value::{BigInt, Closure, Meaning, Packed, Record, Value};
 use alloc::{
-    collections::BTreeMap,
     rc::{Rc, Weak},
     string::String,
     vec::Vec,
@@ -176,12 +175,40 @@ impl Drop for TransferRoot {
 pub struct TransferPacket {
     schema: u64,
     build: core::any::TypeId,
-    root: Atom,
-    nodes: Vec<Node>,
+    contents: Contents,
     charges: TransferCharges,
-    source: Option<source::Snapshot>,
+}
+
+#[expect(
+    clippy::large_enum_variant,
+    reason = "keep the metered, move-only source graph inline in its packet"
+)]
+enum Contents {
+    Source(source::Snapshot),
+    Data(source::Data),
+}
+#[cfg(test)]
+impl Contents {
+    const fn source_mut(&mut self) -> &mut source::Snapshot {
+        let Self::Source(snapshot) = self else {
+            panic!("source packet")
+        };
+        snapshot
+    }
+    const fn data_mut(&mut self) -> &mut source::Data {
+        let Self::Data(data) = self else {
+            panic!("data packet")
+        };
+        data
+    }
 }
 impl TransferPacket {
+    const fn matches_content(&self, meter: &Meter) -> bool {
+        self.charges.bytes == meter.used.bytes
+            && self.charges.payload == meter.used.payload
+            && self.charges.depth == meter.used.depth
+    }
+
     /// Inspect logical export costs without exposing mutable snapshot data or
     /// granting authority to invoke its code.
     #[must_use]
@@ -258,35 +285,11 @@ impl Terminal {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Atom {
-    Unit,
-    Int(i64),
-    F32(u32),
-    F64(u64),
-    Big(usize),
-    Text(usize),
-    Seq(usize),
-    Tuple(usize),
-}
-enum Node {
-    Big(BigInt),
-    Text(String),
-    Values(Vec<Atom>),
-}
-
 fn invalid() -> TransferError {
     TransferError::InvalidPacket {
         at: Locator::default(),
     }
 }
-fn incomplete() -> TransferError {
-    RunError::Incomplete {
-        at: Locator::default(),
-    }
-    .into()
-}
-
 fn canonical_big(negative: bool, magnitude: &crate::token::Magnitude) -> bool {
     !magnitude.to_u64().is_some_and(|number| {
         if negative {
@@ -560,363 +563,26 @@ impl Meter {
     }
 }
 
-// Seq and Tuple deliberately use the same kind and Rc backing key.
-fn key(value: &Value) -> Option<(u8, usize)> {
-    match value {
-        Value::Big(v) => Some((0, Rc::as_ptr(v) as usize)),
-        Value::Text(v) => Some((1, Rc::as_ptr(v) as usize)),
-        Value::Seq(v) | Value::Tuple(v) => Some((2, Rc::as_ptr(v) as usize)),
-        Value::Unit
-        | Value::Int(_)
-        | Value::F32(_)
-        | Value::F64(_)
-        | Value::Record(_)
-        | Value::Function(_)
-        | Value::Meaning(_)
-        | Value::Packed(_)
-        | Value::Resource(_) => None,
-    }
-}
-fn atom(value: &Value, index: Option<usize>) -> Result<Atom, TransferError> {
-    Ok(match value {
-        Value::Unit => Atom::Unit,
-        Value::Int(v) => Atom::Int(*v),
-        Value::F32(v) if v.is_finite() => Atom::F32(v.to_bits()),
-        Value::F64(v) if v.is_finite() => Atom::F64(v.to_bits()),
-        Value::Big(_) => Atom::Big(index.ok_or_else(invalid)?),
-        Value::Text(_) => Atom::Text(index.ok_or_else(invalid)?),
-        Value::Seq(_) => Atom::Seq(index.ok_or_else(invalid)?),
-        Value::Tuple(_) => Atom::Tuple(index.ok_or_else(invalid)?),
-        Value::Resource(_) => {
-            return Err(TransferError::Affinity {
-                at: Locator::default(),
-            })
-        }
-        Value::F32(_) | Value::F64(_) => return Err(invalid()),
-        Value::Record(_)
-        | Value::Function(_)
-        | Value::Meaning(_)
-        | Value::Packed(_) => return Err(incomplete()),
-    })
-}
-
-type Identities = BTreeMap<(u8, usize), Option<(usize, usize)>>;
-enum Visit<'a> {
-    Enter(&'a Value, usize),
-    Leave(&'a Value, (u8, usize)),
-}
-fn lookup(
-    value: &Value,
-    identities: &Identities,
-    meter: &Meter,
-) -> Result<Option<(usize, usize)>, TransferError> {
-    let Some((kind, address)) = key(value) else {
-        return Ok(None);
-    };
-    meter.identity_work(identities.len())?;
-    identities
-        .get(&(kind, address))
-        .copied()
-        .flatten()
-        .map(Some)
-        .ok_or_else(invalid)
-}
-
 #[cfg(test)]
 fn freeze(
     value: &Value,
-    origin: Option<&super::Executable>,
     limits: TransferLimits,
 ) -> Result<TransferPacket, TransferError> {
-    freeze_using(value, origin, Meter::new(limits)?)
+    freeze_data(value, Meter::new(limits)?)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one postorder walk reserves every allocation before copying its node"
-)]
-fn freeze_using(
+fn freeze_data(
     value: &Value,
-    _origin: Option<&super::Executable>,
     mut meter: Meter,
 ) -> Result<TransferPacket, TransferError> {
-    meter.payload::<Value>(1)?;
-    let mut identities = Identities::new();
-    let mut nodes = Vec::new();
-    let mut pending = Vec::new();
-    meter.grow(&mut pending, 1)?;
-    pending.push(Visit::Enter(value, 1));
-    while let Some(visit) = pending.pop() {
-        match visit {
-            Visit::Enter(value, depth) => {
-                meter.depth(depth)?;
-                meter.allocation::<Value>(4)?;
-                meter.run.edges(1)?;
-                meter.add(TransferBound::Bytes, 9)?;
-                let Some((kind, address)) = key(value) else {
-                    atom(value, None)?;
-                    continue;
-                };
-                meter.identity_work(identities.len())?;
-                if let Some(known) = identities.get(&(kind, address)) {
-                    let (_, height) = known.ok_or_else(invalid)?;
-                    meter.depth(
-                        depth
-                            .checked_add(height - 1)
-                            .ok_or_else(|| bounded(TransferBound::Depth))?,
-                    )?;
-                    continue;
-                }
-                meter.run.nodes(1)?;
-                meter.identity_insert::<(u8, usize), Option<(usize, usize)>>(
-                    identities.len(),
-                )?;
-                let identity = (kind, address);
-                identities.insert(identity, None);
-                meter.grow(&mut pending, 1)?;
-                pending.push(Visit::Leave(value, identity));
-                if let Value::Seq(parts) | Value::Tuple(parts) = value {
-                    meter.work(parts.len())?;
-                    meter.grow(&mut pending, parts.len())?;
-                    let child_depth = depth
-                        .checked_add(1)
-                        .ok_or_else(|| bounded(TransferBound::Depth))?;
-                    pending.extend(
-                        parts
-                            .iter()
-                            .rev()
-                            .map(|v| Visit::Enter(v, child_depth)),
-                    );
-                }
-            }
-            Visit::Leave(value, identity) => {
-                meter.grow(&mut nodes, 1)?;
-                let mut height = 1;
-                let node = match value {
-                    Value::Big(v) => {
-                        if !canonical_big(v.negative, &v.magnitude) {
-                            return Err(invalid());
-                        }
-                        meter.payload::<BigInt>(1)?;
-                        let bytes = v
-                            .magnitude
-                            .bit_length()
-                            .div_ceil(64)
-                            .checked_mul(8)
-                            .ok_or_else(invalid)?;
-                        meter.work(bytes)?;
-                        meter.add(
-                            TransferBound::Bytes,
-                            bytes.checked_add(9).ok_or_else(invalid)?,
-                        )?;
-                        meter.add(TransferBound::Payload, bytes)?;
-                        meter.allocation::<BigInt>(1)?;
-                        meter.allocation::<u8>(bytes)?;
-                        Node::Big((**v).clone())
-                    }
-                    Value::Text(v) => {
-                        meter.payload::<String>(1)?;
-                        meter.work(v.len())?;
-                        meter.add(
-                            TransferBound::Bytes,
-                            v.len().checked_add(8).ok_or_else(invalid)?,
-                        )?;
-                        meter.add(TransferBound::Payload, v.len())?;
-                        meter.allocation::<u8>(v.len())?;
-                        Node::Text((**v).clone())
-                    }
-                    Value::Seq(v) | Value::Tuple(v) => {
-                        meter.payload::<Vec<Value>>(1)?;
-                        meter.add(TransferBound::Bytes, 8)?;
-                        meter.allocation::<Atom>(v.len())?;
-                        meter.add(
-                            TransferBound::Payload,
-                            core::mem::size_of::<Value>()
-                                .checked_mul(v.len())
-                                .ok_or_else(invalid)?,
-                        )?;
-                        let mut children = Vec::with_capacity(v.len());
-                        for value in v.iter() {
-                            let reference = lookup(value, &identities, &meter)?;
-                            height = height.max(
-                                reference.map_or(2, |(_, height)| height + 1),
-                            );
-                            children.push(atom(
-                                value,
-                                reference.map(|(index, _)| index),
-                            )?);
-                        }
-                        Node::Values(children)
-                    }
-                    _ => return Err(invalid()),
-                };
-                meter.identity_work(identities.len())?;
-                *identities.get_mut(&identity).ok_or_else(invalid)? =
-                    Some((nodes.len(), height));
-                nodes.push(node);
-            }
-        }
-    }
-    let reference = lookup(value, &identities, &meter)?;
-    let root = atom(value, reference.map(|(index, _)| index))?;
+    let contents =
+        Contents::Data(source::Data::freeze_data(value, &mut meter)?);
     Ok(TransferPacket {
         schema: SCHEMA,
         build: core::any::TypeId::of::<TransferBuild>(),
-        root,
-        nodes,
+        contents,
         charges: meter.finish(),
-        source: None,
     })
-}
-
-enum Local {
-    Big(Rc<BigInt>),
-    Text(Rc<String>),
-    Values(Rc<Vec<Value>>),
-}
-struct Arena(Vec<Local>);
-impl Drop for Arena {
-    fn drop(&mut self) {
-        // Parents were constructed last; children remain owned until their turn.
-        while let Some(node) = self.0.pop() {
-            if let Local::Values(v) = node {
-                crate::value::resource::Values::drain(Value::Seq(v));
-            }
-        }
-    }
-}
-fn thaw_atom(atom: Atom, local: &[Local]) -> Result<Value, TransferError> {
-    Ok(match atom {
-        Atom::Unit => Value::Unit,
-        Atom::Int(v) => Value::Int(v),
-        Atom::F32(v) if f32::from_bits(v).is_finite() => {
-            Value::F32(f32::from_bits(v))
-        }
-        Atom::F64(v) if f64::from_bits(v).is_finite() => {
-            Value::F64(f64::from_bits(v))
-        }
-        Atom::Big(i) => match local.get(i) {
-            Some(Local::Big(v)) => Value::Big(Rc::clone(v)),
-            _ => return Err(invalid()),
-        },
-        Atom::Text(i) => match local.get(i) {
-            Some(Local::Text(v)) => Value::Text(Rc::clone(v)),
-            _ => return Err(invalid()),
-        },
-        Atom::Seq(i) | Atom::Tuple(i) => match local.get(i) {
-            Some(Local::Values(v)) => {
-                if matches!(atom, Atom::Seq(_)) {
-                    Value::Seq(Rc::clone(v))
-                } else {
-                    Value::Tuple(Rc::clone(v))
-                }
-            }
-            _ => return Err(invalid()),
-        },
-        Atom::F32(_) | Atom::F64(_) => return Err(invalid()),
-    })
-}
-
-fn data_atom_height(
-    atom: Atom,
-    nodes: &[Node],
-    heights: &[usize],
-    meter: &mut Meter,
-) -> Result<usize, TransferError> {
-    meter.work(1)?;
-    meter.add(TransferBound::Bytes, 9)?;
-    let index = match atom {
-        Atom::Unit | Atom::Int(_) => return Ok(1),
-        Atom::F32(bits) if f32::from_bits(bits).is_finite() => return Ok(1),
-        Atom::F64(bits) if f64::from_bits(bits).is_finite() => return Ok(1),
-        Atom::Big(index) if matches!(nodes.get(index), Some(Node::Big(_))) => {
-            index
-        }
-        Atom::Text(index)
-            if matches!(nodes.get(index), Some(Node::Text(_))) =>
-        {
-            index
-        }
-        Atom::Seq(index) | Atom::Tuple(index)
-            if matches!(nodes.get(index), Some(Node::Values(_))) =>
-        {
-            index
-        }
-        _ => return Err(invalid()),
-    };
-    heights.get(index).copied().ok_or_else(invalid)
-}
-
-/// Recompute logical content and aliased heights from the private graph. The
-/// exporter's recorded charges never substitute for the destination's meter.
-fn validate_data(
-    packet: &TransferPacket,
-    meter: &mut Meter,
-) -> Result<(), TransferError> {
-    meter.payload::<Value>(1)?;
-    let mut heights = Vec::new();
-    meter.grow(&mut heights, packet.nodes.len())?;
-    for node in &packet.nodes {
-        meter.work(1)?;
-        let mut height = 1;
-        match node {
-            Node::Big(value) => {
-                meter.payload::<BigInt>(1)?;
-                if !canonical_big(value.negative, &value.magnitude) {
-                    return Err(invalid());
-                }
-                let bytes = value
-                    .magnitude
-                    .bit_length()
-                    .div_ceil(64)
-                    .checked_mul(8)
-                    .ok_or_else(invalid)?;
-                meter.add(
-                    TransferBound::Bytes,
-                    bytes.checked_add(9).ok_or_else(invalid)?,
-                )?;
-                meter.add(TransferBound::Payload, bytes)?;
-            }
-            Node::Text(value) => {
-                meter.payload::<String>(1)?;
-                meter.add(
-                    TransferBound::Bytes,
-                    value.len().checked_add(8).ok_or_else(invalid)?,
-                )?;
-                meter.add(TransferBound::Payload, value.len())?;
-            }
-            Node::Values(values) => {
-                meter.payload::<Vec<Value>>(1)?;
-                meter.add(TransferBound::Bytes, 8)?;
-                meter.add(
-                    TransferBound::Payload,
-                    core::mem::size_of::<Value>()
-                        .checked_mul(values.len())
-                        .ok_or_else(invalid)?,
-                )?;
-                for atom in values {
-                    let child = data_atom_height(
-                        *atom,
-                        &packet.nodes,
-                        &heights,
-                        meter,
-                    )?;
-                    height =
-                        height.max(child.checked_add(1).ok_or_else(invalid)?);
-                }
-            }
-        }
-        heights.push(height);
-    }
-    let depth = data_atom_height(packet.root, &packet.nodes, &heights, meter)?;
-    meter.depth(depth)?;
-    if packet.charges.bytes != meter.used.bytes
-        || packet.charges.payload != meter.used.payload
-        || packet.charges.depth != depth
-    {
-        return Err(invalid());
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -937,59 +603,14 @@ fn thaw_data(
     packet: &TransferPacket,
     meter: &mut Meter,
 ) -> Result<Value, TransferError> {
-    validate_data(packet, meter)?;
-    meter.allocation::<Local>(packet.nodes.len())?;
-    let mut arena = Arena(Vec::with_capacity(packet.nodes.len()));
-    for node in &packet.nodes {
-        meter.run.nodes(1)?;
-        meter.allocation::<Value>(4)?; // arena's iterative failure cleanup
-        let local = match node {
-            Node::Big(v) => {
-                let bytes = v
-                    .magnitude
-                    .bit_length()
-                    .div_ceil(64)
-                    .checked_mul(8)
-                    .ok_or_else(invalid)?;
-                meter.work(bytes)?;
-                meter.allocation::<BigInt>(1)?;
-                meter.allocation::<u8>(
-                    bytes
-                        .checked_add(2 * core::mem::size_of::<usize>())
-                        .ok_or_else(invalid)?,
-                )?;
-                Local::Big(Rc::new(v.clone()))
-            }
-            Node::Text(v) => {
-                meter.work(v.len())?;
-                meter.allocation::<String>(1)?;
-                meter.allocation::<u8>(
-                    v.len()
-                        .checked_add(2 * core::mem::size_of::<usize>())
-                        .ok_or_else(invalid)?,
-                )?;
-                Local::Text(Rc::new(v.clone()))
-            }
-            Node::Values(v) => {
-                meter.run.edges(v.len())?;
-                meter.allocation::<Value>(v.len())?;
-                meter.allocation::<Value>(
-                    v.len().checked_mul(4).ok_or_else(invalid)?,
-                )?;
-                meter.allocation::<Vec<Value>>(1)?;
-                meter.allocation::<usize>(2)?;
-                let mut values =
-                    crate::value::resource::Values(Vec::with_capacity(v.len()));
-                for atom in v {
-                    values.0.push(thaw_atom(*atom, &arena.0)?);
-                }
-                Local::Values(Rc::new(core::mem::take(&mut values.0)))
-            }
-        };
-        arena.0.push(local);
+    let Contents::Data(data) = &packet.contents else {
+        return Err(invalid());
+    };
+    let mut value = source::Owner::new(data.thaw_data(meter)?);
+    if !packet.matches_content(meter) {
+        return Err(invalid());
     }
-    meter.run.edges(1)?;
-    thaw_atom(packet.root, &arena.0)
+    Ok(value.take())
 }
 
 impl<'p, H, R> CheckedMachine<'p, H, R> {
@@ -1088,7 +709,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
             )?)
         })?;
         if !source {
-            return freeze_using(&root.value, None, meter);
+            return freeze_data(&root.value, meter);
         }
         let origin = root.origin.as_ref().ok_or(RunError::InvalidCall)?;
         let run = source::Owner::new(self.transfer_export(
@@ -1100,10 +721,8 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         Ok(TransferPacket {
             schema: SCHEMA,
             build: core::any::TypeId::of::<TransferBuild>(),
-            root: Atom::Unit,
-            nodes: Vec::new(),
+            contents: Contents::Source(source),
             charges: meter.finish(),
-            source: Some(source),
         })
     }
 
@@ -1123,21 +742,16 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         fuel: Option<u64>,
         limits: TransferLimits,
     ) -> Result<(Self, TransferRoot), ImportFailure> {
-        if let Some(snapshot) = &packet.source {
+        if let Contents::Source(snapshot) = &packet.contents {
             let staged = (|| {
                 if packet.schema != SCHEMA
                     || packet.build != core::any::TypeId::of::<TransferBuild>()
-                    || !packet.nodes.is_empty()
-                    || !matches!(packet.root, Atom::Unit)
                 {
                     return Err(invalid());
                 }
                 let mut meter = Meter::new(limits)?;
                 let run = source::Owner::new(snapshot.thaw(&mut meter)?);
-                if meter.used.bytes != packet.charges.bytes
-                    || meter.used.payload != packet.charges.payload
-                    || meter.used.depth != packet.charges.depth
-                {
+                if !packet.matches_content(&meter) {
                     return Err(invalid());
                 }
                 let machine = meter.inspect(|meter| {
@@ -1216,7 +830,7 @@ mod tests {
                     .map(|index| Value::text(&alloc::format!("{index}")))
                     .collect(),
             );
-            freeze(&value, None, TransferLimits::default())
+            freeze(&value, TransferLimits::default())
                 .unwrap()
                 .charges()
                 .run
@@ -1234,12 +848,12 @@ mod tests {
             magnitude: crate::token::Magnitude::parse("3", 10).unwrap(),
         }));
         assert!(matches!(
-            freeze(&small, None, TransferLimits::default()),
+            freeze(&small, TransferLimits::default()),
             Err(TransferError::InvalidPacket { .. })
         ));
         for value in [Value::F32(f32::NAN), Value::F64(f64::INFINITY)] {
             assert!(matches!(
-                freeze(&value, None, TransferLimits::default()),
+                freeze(&value, TransferLimits::default()),
                 Err(TransferError::InvalidPacket { .. })
             ));
         }
@@ -1249,8 +863,7 @@ mod tests {
             Value::F64(-0.0),
             Value::F64(f64::MAX),
         ] {
-            let packet =
-                freeze(&value, None, TransferLimits::default()).unwrap();
+            let packet = freeze(&value, TransferLimits::default()).unwrap();
             let mut meter = Meter::new(TransferLimits::default()).unwrap();
             let restored = thaw_data(&packet, &mut meter).unwrap();
             match (value, restored) {
@@ -1264,8 +877,9 @@ mod tests {
             }
         }
         let mut packet =
-            freeze(&Value::F64(1.0), None, TransferLimits::default()).unwrap();
-        packet.root = Atom::F64(f64::NAN.to_bits());
+            freeze(&Value::F64(1.0), TransferLimits::default()).unwrap();
+        packet.contents.data_mut().root =
+            source::FrozenValue::F64(f64::NAN.to_bits());
         let mut meter = Meter::new(TransferLimits::default()).unwrap();
         assert!(matches!(
             thaw_data(&packet, &mut meter),
@@ -1431,7 +1045,7 @@ mod tests {
             Value::text("λ\0"),
             Value::Tuple(Rc::new(alloc::vec![Value::Int(7)]))
         ]);
-        let make = || freeze(&value, None, TransferLimits::default()).unwrap();
+        let make = || freeze(&value, TransferLimits::default()).unwrap();
         let sample = make();
         let mut meter = Meter::new(TransferLimits::default()).unwrap();
         let decoded =
@@ -1564,7 +1178,6 @@ mod tests {
         );
         let mut packet = freeze(
             &Value::seq(alloc::vec![Value::text("kept")]),
-            None,
             TransferLimits::default(),
         )
         .unwrap();
@@ -1582,11 +1195,7 @@ mod tests {
         assert!(matches!(error, TransferError::InvalidPacket { .. }));
         assert_eq!(packet.charges.bytes, 0);
         packet.charges = charges;
-        let last = packet.nodes.len() - 1;
-        let Node::Values(values) = &mut packet.nodes[last] else {
-            panic!("container")
-        };
-        values.push(Atom::Seq(last));
+        source::tests::data_cycle(packet.contents.data_mut(), true);
         let Err(failure) = CheckedMachine::import(
             packet,
             Rc::clone(&profile),
@@ -1597,12 +1206,7 @@ mod tests {
         };
         let (mut packet, error) = failure.into_parts();
         assert!(matches!(error, TransferError::InvalidPacket { .. }));
-        let Node::Values(values) = &mut packet.nodes[last] else {
-            panic!("container")
-        };
-        assert!(
-            matches!(values.pop(), Some(Atom::Seq(index)) if index == last)
-        );
+        source::tests::data_cycle(packet.contents.data_mut(), false);
         let Ok((_machine, _root)) = CheckedMachine::import(
             packet,
             profile,
@@ -1622,8 +1226,7 @@ mod tests {
             Value::text("same"),
             Value::text("same"),
         ]);
-        let packet =
-            freeze(&original, None, TransferLimits::default()).unwrap();
+        let packet = freeze(&original, TransferLimits::default()).unwrap();
         let Value::Seq(result) =
             thaw(&packet, TransferLimits::default()).unwrap()
         else {
@@ -1654,7 +1257,7 @@ mod tests {
                         .unwrap()
                 ),
             ]);
-            freeze(&value, None, TransferLimits::default()).unwrap()
+            freeze(&value, TransferLimits::default()).unwrap()
         })
         .join()
         .unwrap();
