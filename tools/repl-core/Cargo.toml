@@ -13,3 +13,6 @@ fipe.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[dev-dependencies]
+fipe-host.workspace = true

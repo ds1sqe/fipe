@@ -834,3 +834,85 @@ fn a_user_method_and_its_returned_capture_remain_visible_through_an_adapter() {
         "both real user frames must remain observable"
     );
 }
+
+#[test]
+fn debugger_inspects_values_without_calling_the_host() {
+    use std::fs;
+    let dir =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("dap-inspect-values");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("probe.fipe"),
+        include_str!("../../../tests/fixtures/inspection/probe.fipe"),
+    )
+    .unwrap();
+    let path = dir.join("main.fipe");
+    let controls =
+        include_str!("../../../tests/fixtures/inspection/controls.fipe");
+    fs::write(
+        &path,
+        format!(
+            "{controls}held = ([probe.sample], probe.provider)\nheld\nheld\n"
+        ),
+    )
+    .unwrap();
+    let calls = dir.join("calls");
+    fs::write(&calls, b"").unwrap();
+
+    let mut client = Client::new();
+    client.launch(json!({"program":path, "cwd":dir}));
+    let stops = client.request(
+        "setBreakpoints",
+        json!({"source":{"path":path},"breakpoints":[{"line":4},{"line":5}]}),
+    );
+    assert!(stops["body"]["breakpoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|b| b["verified"] == true));
+    client.request("configurationDone", json!({}));
+    assert_eq!(client.top()["line"], 4);
+    let stdout: String = client
+        .sent
+        .iter()
+        .filter(|m| m["event"] == "output" && m["body"]["category"] == "stdout")
+        .map(|m| m["body"]["output"].as_str().unwrap())
+        .collect();
+    assert_eq!(stdout, "(7, \"formatted\", 3, 42)\n");
+    let effects = client.scope(0, "Effects");
+    assert_eq!(effects.len(), 8);
+    assert_eq!(fs::read(&calls).unwrap(), b"gsdp");
+    fs::write(&calls, b"").unwrap();
+
+    for line in [4, 5] {
+        assert_eq!(client.top()["line"], line);
+        let held = client
+            .request("evaluate", json!({"expression":"held","frameId":0}));
+        assert_eq!(held["body"]["result"], "([Reading 7], <function>)");
+        let children = client
+            .variables(held["body"]["variablesReference"].as_u64().unwrap());
+        let [seq, fun] = children.as_slice() else {
+            panic!("{children:?}")
+        };
+        assert_eq!((&*seq.0, &*seq.1), ("0", "[Reading 7]"));
+        assert_eq!(fun, &("1".into(), "<function>".into(), 0));
+        let elements = client.variables(seq.2);
+        let [record] = elements.as_slice() else {
+            panic!("{elements:?}")
+        };
+        assert_eq!((&*record.0, &*record.1), ("0", "Reading 7"));
+        assert_eq!(
+            client.variables(record.2),
+            [("value".into(), "7".into(), 0)]
+        );
+        let invalid =
+            client.request("variables", json!({"variablesReference":99999}));
+        assert_eq!(invalid["success"], false);
+        assert_eq!(invalid["message"], "no variables behind 99999");
+        assert_eq!(client.scope(0, "Effects"), effects);
+        assert_eq!(fs::read(&calls).unwrap(), b"");
+        client.request("continue", json!({"threadId":1}));
+    }
+    assert_eq!(client.last("exited")["exitCode"], 0);
+    assert_eq!(fs::read(calls).unwrap(), b"");
+}

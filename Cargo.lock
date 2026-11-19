@@ -155,6 +155,7 @@ name = "fipe-repl-core"
 version = "0.2.2-dev"
 dependencies = [
  "fipe",
+ "fipe-host",
 ]
 
 [[package]]

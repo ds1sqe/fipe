@@ -1,0 +1,2 @@
+use probe
+(probe.sample.observed, probe.sample.show, probe.Reading.default.value, (probe.provider ()) + 2)

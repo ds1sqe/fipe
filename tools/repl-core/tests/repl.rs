@@ -3201,6 +3201,13 @@ fn resource_tool_display_is_redacted_and_not_executable() {
         written(test_feed(&mut repl, b"ResourceBox t\n\n")),
         "ResourceBox <resource>\nfipe> "
     );
+    assert_eq!(repl.host_mut().calls, 1);
+    repl.host_mut().calls = 0;
+    assert_eq!(
+        written(test_feed(&mut repl, b"([t], (n => n + 1))\n\n")),
+        "([<resource>], <function>)\nfipe> "
+    );
+    assert_eq!(repl.host_mut().calls, 0);
     let pasted = test_feed(&mut repl, b"<resource>\n\n");
     assert!(
         pasted.iter().all(|out| !matches!(out, Out::Call { .. })),
@@ -3843,4 +3850,56 @@ fn a_withdrawn_run_s_module_is_initialised_again() {
         written(test_feed(&mut repl, b"(m.a, x)\n\n")),
         "(3, 30)\nfipe> "
     );
+}
+
+#[test]
+fn renderer_inspects_values_without_calling_the_host() {
+    use fipe_host::{Host, Policy};
+    use std::{fs, path::Path};
+
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("repl-inspect-values");
+    fs::create_dir_all(&dir).unwrap();
+    let calls = dir.join("calls");
+    fs::write(&calls, b"").unwrap();
+    let mut repl = Repl::with_host(
+        Host::new(Policy::new(&dir, &[]).unwrap()),
+        Host::profile,
+    );
+    written(
+        test_host_sources(&mut repl, "standard", fipe_host::sources()).unwrap(),
+    );
+    let outs = test_feed(&mut repl, b"use probe\n\n");
+    let file = file_request(&outs, "probe.fipe");
+    let probe = include_str!("../../../tests/fixtures/inspection/probe.fipe");
+    written(test_file(&mut repl, &file, "probe.fipe", Some(probe)).unwrap());
+    let controls =
+        include_str!("../../../tests/fixtures/inspection/controls.fipe")
+            .lines()
+            .nth(1)
+            .unwrap();
+    let mut outs = test_feed(&mut repl, format!("{controls}\n\n").as_bytes());
+    let mut count = 0;
+    while let [Out::Call { id }] = outs.as_slice() {
+        count += 1;
+        let next = repl.answer(id).unwrap();
+        outs = drain(&mut repl, next);
+    }
+    assert_eq!(count, 8);
+    assert_eq!(written(outs), "(7, \"formatted\", 3, 42)\nfipe> ");
+    assert_eq!(fs::read(&calls).unwrap(), b"gsdp");
+    fs::write(&calls, b"").unwrap();
+    // written rejects every non-write event, including an outstanding Host call.
+    assert_eq!(
+        written(test_feed(
+            &mut repl,
+            b"([probe.sample], probe.provider)\n\n"
+        )),
+        "([Reading 7], <function>)\nfipe> "
+    );
+    assert_eq!(
+        written(test_feed(&mut repl, b"\"raw\"\n\n")),
+        "\"raw\"\nfipe> "
+    );
+    assert_eq!(fs::read(calls).unwrap(), b"");
 }

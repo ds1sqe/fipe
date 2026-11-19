@@ -16,10 +16,10 @@ use fipe_dap::{
 };
 use std::rc::Rc;
 
-fn resource_program() -> fipe::mir::Program {
+fn resource_program(source: &str) -> fipe::mir::Program {
     let mut host = Declarations::new();
     host.commands("pub type resource Table\npub acquire: () -> Table\npub type Packet\npub packet: Packet\npub type ResourceBox { pub value: Table }\npub boxed: ResourceBox").unwrap();
-    let module = parse::parse(lex::lex("(acquire (), packet, boxed)")).unwrap();
+    let module = parse::parse(lex::lex(source)).unwrap();
     compile::compile(
         &check::check(&module, &host, &[], check::Options::default()).unwrap(),
     )
@@ -27,7 +27,7 @@ fn resource_program() -> fipe::mir::Program {
 
 #[test]
 fn resource_tool_inspection_is_opaque_inside_useful_containers() {
-    let program = resource_program();
+    let program = resource_program("(acquire (), packet, boxed)");
     let mut machine = Machine::new(None);
     assert!(matches!(machine.run(&program), Outcome::Request(_)));
     let ty = machine.pending_resource_type().unwrap();
@@ -85,7 +85,7 @@ fn resource_tool_inspection_is_opaque_inside_useful_containers() {
 
 #[test]
 fn resource_tool_replay_cannot_construct_marked_types() {
-    let program = resource_program();
+    let program = resource_program("(acquire (), packet, boxed)");
     let mut machine = Machine::new(None);
     assert!(matches!(machine.run(&program), Outcome::Request(_)));
     let tables = program.tables.borrow();
@@ -132,4 +132,44 @@ fn resource_tool_replay_cannot_construct_marked_types() {
         ),
         Outcome::Done(Err(_))
     ));
+}
+
+#[test]
+fn issued_resource_and_closure_stay_opaque_in_a_completed_main_line() {
+    let program = resource_program("([acquire ()], (n => n + 1))");
+    let mut machine = Machine::new(None);
+    assert!(matches!(machine.run(&program), Outcome::Request(_)));
+    let ty = machine.pending_resource_type().unwrap();
+    let issued =
+        ResourceDomain::new().issue(&ty, Rc::from(&b"private-table-key"[..]));
+    let Outcome::Done(Ok(value)) =
+        machine.reply(&program, Reply::Value(Ok(issued)))
+    else {
+        panic!("the only outstanding call was acquire")
+    };
+    let tables = program.tables.borrow();
+    let mut sink = fipe_host::Sink::new();
+    sink.lines(machine.lines(), &tables);
+    assert_eq!(sink.success, b"([<resource>], <function>)\n");
+    assert!(sink.error.is_empty());
+
+    let mut refs = References::default();
+    let parent = refs.variable("line", &Item::Value(value), &tables);
+    assert_eq!(parent["value"], "([<resource>], <function>)");
+    let parts = refs
+        .variables(parent["variablesReference"].as_u64().unwrap(), &tables)
+        .unwrap();
+    assert_eq!(
+        parts["variables"][1],
+        serde_json::json!({"name":"1","value":"<function>","variablesReference":0})
+    );
+    let seq = &parts["variables"][0];
+    assert_eq!(seq["value"], "[<resource>]");
+    let elements = refs
+        .variables(seq["variablesReference"].as_u64().unwrap(), &tables)
+        .unwrap();
+    assert_eq!(
+        elements["variables"],
+        serde_json::json!([{"name":"0","value":"<resource>","variablesReference":0}])
+    );
 }

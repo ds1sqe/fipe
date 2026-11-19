@@ -1,0 +1,9 @@
+use probe
+held = ([probe.sample], probe.provider)
+held
+"raw"
+()
+Nothing
+Just "unwrapped"
+Ok "ok"
+Err "bad"

@@ -1,0 +1,17 @@
+mark: Vec<U8> -> Integer -> Integer = tag n => {
+    append ./calls tag
+    n
+}
+
+pub type Reading: Show & Default { pub value: Integer = 0 }
+impl Reading { pub observed = self => mark b"g" self.value }
+impl Reading: Show {
+    show = self => {
+        append ./calls b"s"
+        "formatted"
+    }
+}
+impl Reading: Default { default = Reading (mark b"d" 3) }
+
+pub sample = Reading 7
+pub provider: () -> Integer = u => mark b"p" 40

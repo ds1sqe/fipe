@@ -1133,3 +1133,44 @@ fn fmt_selected_default_keeps_imported_doctest_context() {
     assert!(String::from_utf8_lossy(&before.stdout).contains("1 passed"));
     assert!(String::from_utf8_lossy(&after.stdout).contains("1 passed"));
 }
+
+#[path = "../../../tests/fixtures/inspection/standard.rs"]
+mod inspection;
+
+#[test]
+fn standard_sink_inspects_values_without_calling_the_host() {
+    let dir = scratch("inspect-values");
+    let mut host = inspection::controls(&dir);
+    let path = dir.join("preview.fipe");
+    fs::write(
+        &path,
+        include_str!("../../../tests/fixtures/inspection/preview.fipe"),
+    )
+    .unwrap();
+    let script = fipe_host::load_checked(&path).unwrap();
+    let (result, exit) = host.run(&script, &mut &[][..], None);
+    let result = result.unwrap();
+    assert!(result.trace.is_empty(), "{:?}", result.trace);
+    assert_eq!(exit, 1); // The final Err writes to stderr.
+    let expected = "([Reading 7], <function>)\nraw\nunwrapped\nok\n";
+    assert_eq!(result.success, expected.as_bytes());
+    assert_eq!(result.error, b"bad\n");
+    assert_eq!(
+        shown(&fipe(&dir, &["run", "preview.fipe"], b"")),
+        (expected.into(), "bad\n".into(), 1)
+    );
+    let path = dir.join("phase.fipe");
+    fs::write(&path, "use probe\nCompile ((probe.provider ()) + 2)").unwrap();
+    let diagnostic =
+        "phase.fipe:2:11: timing requires compile; input `probe.provider` is not pure\n";
+    assert_eq!(
+        shown(&fipe(&dir, &["run", "phase.fipe"], b"")),
+        (String::new(), diagnostic.into(), 2)
+    );
+    fs::write(path, "pure = u => 1\nCompile ((pure ()) + 2)").unwrap();
+    assert_eq!(
+        shown(&fipe(&dir, &["run", "phase.fipe"], b"")),
+        ("3\n".into(), String::new(), 0)
+    );
+    assert_eq!(fs::read(dir.join("calls")).unwrap(), b"");
+}
