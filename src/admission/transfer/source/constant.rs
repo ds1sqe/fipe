@@ -219,6 +219,21 @@ mod tests {
     use crate::admission::{transfer::Meter, TransferLimits};
 
     #[test]
+    fn prepared_constant_tree_rejects_an_unreferenced_node() {
+        let mut meter = Meter::new(TransferLimits::default()).unwrap();
+        let mut input = Import {
+            meter: &mut meter,
+            locals: Vec::new(),
+            depth: 0,
+        };
+        let frozen = Frozen(alloc::vec![Node::Unit, Node::Unit]);
+        assert!(matches!(
+            Constant::thaw(&frozen, &mut input),
+            Err(crate::admission::TransferError::InvalidPacket { .. })
+        ));
+    }
+
+    #[test]
     fn deep_prepared_constants_copy_and_drop_on_a_small_stack() {
         std::thread::Builder::new()
             .stack_size(512 * 1024)

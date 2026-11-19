@@ -1246,6 +1246,23 @@ mod tests {
     }
 
     #[test]
+    fn data_depth_includes_the_full_height_of_an_aliased_child() {
+        let shared = Value::seq(alloc::vec![Value::Int(1)]);
+        let nested = Value::seq(alloc::vec![shared.clone()]);
+        for parts in [
+            alloc::vec![shared.clone(), nested.clone()],
+            alloc::vec![nested, shared],
+        ] {
+            let packet =
+                freeze(&Value::seq(parts), TransferLimits::default()).unwrap();
+            assert_eq!(packet.charges().depth, 4);
+            let mut meter = Meter::new(TransferLimits::default()).unwrap();
+            thaw_data(&packet, &mut meter).unwrap();
+            assert_eq!(meter.finish().depth, 4);
+        }
+    }
+
+    #[test]
     fn aliases_cross_tags_and_distinct_equal_allocations_survive() {
         let shared = Rc::new(alloc::vec![Value::text("λ\0")]);
         let original = Value::seq(alloc::vec![
