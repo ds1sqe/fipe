@@ -103,9 +103,9 @@ fn stored_fold_event_counts_pin_one_traversal() {
         for n in [10, 100] {
             // Exact event formulas, including charged memo lookup/insertion.
             let (nodes, edges, work) = if show {
-                (9_319 + 3 * n, 9_620 + 4 * n, 153_598 + 11 * n)
+                (9_266 + 3 * n, 9_567 + 4 * n, 153_437 + 11 * n)
             } else {
-                (3_888 + 3 * n, 4_334 + 4 * n, 55_827 + 11 * n)
+                (3_760 + 3 * n, 4_206 + 4 * n, 55_415 + 11 * n)
             };
             let exact = RunLimits {
                 nodes,

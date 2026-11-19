@@ -28513,6 +28513,123 @@ mod feasibility_tests {
     }
 
     #[test]
+    fn discovered_predecessors_follow_reference_order_once_per_block() {
+        let mut program = joining_program();
+        let body = program.main;
+        let blocks = &mut program.bodies[body].blocks;
+        blocks[2].terminator = Terminator::Switch {
+            value: Operand::Local(0),
+            cases: alloc::vec![(0, 3), (1, 3)],
+            otherwise: Some(3),
+        };
+        blocks.resize(40, blocks[4].clone());
+        let mut references: Vec<_> =
+            (4..40).map(|block| (body, block)).collect();
+        references.push((body, 2));
+        let meter = RunMeter::new(super::super::RunLimits::default());
+        let mut index = OnceCell::new();
+        let incoming = |index: &OnceCell<Predecessors>,
+                        sites: &[(usize, usize)]| {
+            Predecessors::get(Some(index), &program, sites, body, 3, &meter)
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert_eq!(incoming(&index, &references), [2]);
+        Predecessors::extend(
+            Some(&mut index),
+            &program,
+            &mut references,
+            alloc::vec![(body, 1), (body, 2)],
+            &meter,
+        )
+        .unwrap();
+        assert_eq!(incoming(&index, &references), [2, 1]);
+    }
+
+    #[test]
+    fn an_indexed_predecessor_lookup_charges_each_step() {
+        let mut program = joining_program();
+        let body = program.main;
+        let blocks = &mut program.bodies[body].blocks;
+        blocks.resize(40, blocks[4].clone());
+        // More than 32 sites, so the first lookup builds the index.
+        let references: Vec<_> = (0..40).map(|block| (body, block)).collect();
+        let meter = RunMeter::new(super::super::RunLimits::default());
+        let index = OnceCell::new();
+        let lookup = || {
+            let before = meter.charges();
+            let incoming = Predecessors::get(
+                Some(&index),
+                &program,
+                &references,
+                body,
+                3,
+                &meter,
+            )
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+            assert_eq!(incoming, [1, 2]);
+            let after = meter.charges();
+            (
+                after.nodes - before.nodes,
+                after.edges - before.edges,
+                after.work - before.work,
+            )
+        };
+        // The build pays the table, the body slots and six target slots,
+        // one unit per site and per out-edge, and the six stored edges.
+        let slots = 1 + (body + 1) + 6;
+        let built = u64::try_from(slots + 40 + 6 + 6).unwrap();
+        // Each lookup then pays one unit plus one per predecessor.
+        assert_eq!(lookup(), (slots, 6, built + 3));
+        assert_eq!(lookup(), (0, 0, 3));
+    }
+
+    #[test]
+    fn a_join_reads_both_projections_of_the_same_operand() {
+        let mut program = joining_program();
+        let first = program.constants.len();
+        program.constants.extend([Value::Int(7), Value::Int(11)]);
+        let body = &mut program.bodies[program.main];
+        body.locals.push(body.locals[0].clone());
+        body.blocks.truncate(4);
+        body.blocks[3].terminator = Terminator::Return;
+        body.blocks[0].statements.push(Statement::Assign(
+            2,
+            Rvalue::Tuple(alloc::vec![
+                Operand::Const(first),
+                Operand::Const(first + 1)
+            ]),
+        ));
+        for field in 0..2 {
+            body.blocks[1 + field].statements[0] =
+                Statement::Assign(0, Rvalue::Field(Operand::Local(2), field));
+        }
+        let references: Vec<_> = (0..4).map(|b| (program.main, b)).collect();
+        let values = borrowed_values(
+            &program,
+            program.main,
+            OperandUse {
+                default: None,
+                context: 0,
+                block: 3,
+                before: 0,
+                operand: Operand::Local(0),
+                fields: Vec::new(),
+            },
+            None,
+            &references,
+            &Rc::new(RunMeter::new(super::super::RunLimits::default())),
+        )
+        .unwrap();
+        assert_eq!(values.len(), 2);
+        assert!(values.contains(&&Value::Int(7)));
+        assert!(values.contains(&&Value::Int(11)));
+    }
+
+    #[test]
     fn later_predecessors_add_edges_before_feasibility_is_published() {
         let program = joining_program();
         let meter = Rc::new(RunMeter::new(super::super::RunLimits::default()));
