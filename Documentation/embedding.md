@@ -461,6 +461,17 @@ With `use time_types`, `time_types.Range` names the same constructor as
 `time.Range`. A local constructor named `Range` keeps its unqualified name.
 The combined profile below does not select time.
 
+## Supplied execution environment
+
+Register `fipe::library::env::DECLARATIONS` with `Declarations::module`, then
+call `library::prepare_bound` with `env::SOURCES`, the `std` root and
+`env::BINDINGS`. After `use std.env`, `env.args`, `env.get` and `env.vars`
+call the corresponding supplied handlers. `env.cwd ()` parses the handler's
+text into the original `std.path.Path`, preserving its slash spelling.
+Provider errors pass through. A path parse error gives `env.LimitExceeded`
+for oversized input and `env.InvalidPath` otherwise. For a path-free facade
+with just `args`, `get` and `vars`, use `env::SOURCES_NO_CWD` and empty bindings.
+
 ## Combined path-and-JSON source profile
 
 `fipe::library::SOURCES` supplies one canonical source each for `std`, `std.path`,

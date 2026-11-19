@@ -7,6 +7,7 @@ pub use context::{Binding, BindingError, Prepared};
 pub mod codec;
 pub mod csv;
 pub mod ds;
+pub mod env;
 pub mod json;
 pub mod path;
 pub mod text;
