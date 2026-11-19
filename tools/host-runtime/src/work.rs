@@ -34,6 +34,7 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Refusal {
     Source,
     Profile,
@@ -71,6 +72,7 @@ impl From<fipe_io::AccountingError> for Refusal {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Terminal {
     Text(Rc<str>),
     Error(io::ErrorKind),
@@ -107,6 +109,7 @@ pub struct Drive {
     pub old: Vec<Retired>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WorkOutcome {
     #[cfg(feature = "native-io")]
     Read(ReadOutcome),
@@ -121,6 +124,7 @@ pub enum WorkOutcome {
     },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Cause {
     Requested,
     SiblingFailed,
@@ -1195,8 +1199,13 @@ mod common_tests {
         let previous_key = [0_u64.to_le_bytes(), 0_u64.to_le_bytes()].concat();
         let foreign =
             ResourceDomain::new().issue(&witness, Rc::from(key.clone()));
+        let unregistered = state.domain.issue(&witness, Rc::from(key));
         let cases = [
             (foreign.clone(), Refusal::Issuer),
+            (
+                ResourceDomain::new().issue(&witness, Rc::from(&b"bad"[..])),
+                Refusal::Issuer,
+            ),
             (
                 state.domain.issue(&witness, Rc::from(&b"bad"[..])),
                 Refusal::Key,
@@ -1205,7 +1214,11 @@ mod common_tests {
                 state.domain.issue(&witness, Rc::from(previous_key)),
                 Refusal::Session,
             ),
-            (state.domain.issue(&witness, Rc::from(key)), Refusal::Type),
+            (unregistered.clone(), Refusal::Type),
+            (
+                Value::Tuple(Rc::new(vec![unregistered, foreign.clone()])),
+                Refusal::Type,
+            ),
             (
                 Value::Tuple(Rc::new(vec![foreign.clone(), foreign.clone()])),
                 Refusal::Issuer,

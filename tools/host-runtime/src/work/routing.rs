@@ -46,6 +46,7 @@ pub(super) struct Running {
     pub(super) pending: Option<Pending>,
     pub(super) valid: bool,
 }
+#[non_exhaustive]
 pub enum Progress {
     Done(Result<Value, Fault>),
     Pending(Observer),

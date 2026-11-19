@@ -29,6 +29,7 @@ fn value(p: Progress) -> Value {
         Progress::Done(Err(e)) => panic!("fault: {e:?}"),
         Progress::Metadata(_) => panic!("unexpected metadata request"),
         Progress::Pending(_) => panic!("pending"),
+        _ => panic!("expected a completed value"),
     }
 }
 fn fault(p: Progress, reason: &str) -> Fault {

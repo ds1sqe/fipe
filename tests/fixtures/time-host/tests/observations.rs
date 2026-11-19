@@ -129,6 +129,7 @@ fn checked_read_sleep_read_elapsed_uses_the_supplied_clock() {
                 assert!(Instant::now() < deadline, "checked sleep watchdog");
                 host.wait_for_event(Some(Duration::from_millis(10)));
             }
+            _ => panic!("unexpected progress while observing sleep"),
         }
     }
 }
