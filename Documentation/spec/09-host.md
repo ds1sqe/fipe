@@ -277,8 +277,9 @@ may optimize only while preserving the observation. The checker emits one
 typed intermediate form. The VM is the first backend and the oracle; the
 native backend (`tools/native`, x86-64 Linux) is the second, and supported
 runs preserve the VM's observation, not necessarily its budget units. LLVM is
-a separate implementation in `tools/llvm`. Native and LLVM accept compiler-owned programs under a marked header when
-the compiler proves ordinary pricing and transport of their external values.
+a separate implementation in `tools/llvm`. Native and LLVM accept
+compiler-owned programs under a marked header when the compiler proves
+ordinary pricing and transport of their external values.
 Their emitters and startup reconstruction refuse an unproved program with a
 source location before reading input or invoking a provider. The trusted raw
 MIR entry points retain the whole-header refusal. The source packet carries
