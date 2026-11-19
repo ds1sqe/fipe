@@ -3122,6 +3122,113 @@ mod session_tests {
     }
 
     #[test]
+    fn compile_limit_refusal_rolls_back_the_public_session_journal() {
+        let mut session = new();
+        let interface = crate::admission::Interface::check(
+            &crate::decl::Declarations::new(),
+            &[],
+            Limits::default(),
+        )
+        .unwrap();
+        let profile: crate::admission::Profile<'static, (), Reply> =
+            crate::admission::Profile::new(
+                interface,
+                Vec::new(),
+                crate::admission::ProfileLimits::default(),
+            )
+            .unwrap();
+        let mut machine = crate::admission::CheckedMachine::new(
+            Rc::new(profile),
+            Some(100_000),
+        );
+        let lines = [
+            "a = [1, 2, 3, 4, 5, 6, 7, 8]",
+            "b = [a, a, a, a, a, a, a, a]",
+            "c = [b, b, b, b, b, b, b, b]",
+            "d = [c, c, c, c, c, c, c, c]",
+            "e = [d, d, d, d, d, d, d, d]",
+            "g = [e, e, e, e, e, e, e, e]",
+        ];
+        for line in &lines {
+            let report = done(session.line(line)).unwrap();
+            assert!(report.diagnostics().is_empty());
+            assert!(report.accepted().is_some());
+            assert!(matches!(
+                machine.run(
+                    report.executable().unwrap(),
+                    super::super::RunLimits::default()
+                ),
+                Ok(Outcome::Done(Ok(_)))
+            ));
+        }
+        let source = String::from(session.source());
+        let tables = session.source.admission_tables().unwrap().clone();
+        for _ in 0..2 {
+            let result = done(session.line("xg = Compile (g)"));
+            assert!(
+                matches!(
+                    result,
+                    Err(PrepareError::LimitExceeded {
+                        bound: RunBound::Edges
+                    })
+                ),
+                "{:?}",
+                result.as_ref().map(CheckedReport::diagnostics)
+            );
+            assert_eq!(session.source(), source);
+            assert_eq!(session.lines().collect::<Vec<_>>(), lines);
+        }
+        assert_eq!(*session.source.admission_tables().unwrap(), tables);
+        for (line, expected) in [("1", 1), ("a | sum", 36)] {
+            let report = done(session.line(line)).unwrap();
+            assert!(report.diagnostics().is_empty());
+            assert_eq!(
+                machine.run(
+                    report.executable().unwrap(),
+                    super::super::RunLimits::default()
+                ),
+                Ok(Outcome::Done(Ok(crate::value::Value::Int(expected))))
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_file_graph_undo_drops_cached_field_defaults() {
+        let mut session = new();
+        ordinary(&mut session);
+        let before = session.source.admission_copy_size();
+        request(&mut session, false, "use raw\nuse bad\n(raw.P {}).n", "raw");
+        assert!(matches!(
+            session.reply(Reply::File(Some(
+                "pub type P { pub n: Integer = 5 }".into()
+            ))).unwrap(),
+            Outcome::Request(Request::File { stem }) if stem == "bad"
+        ));
+        let report = done(
+            session
+                .reply(Reply::File(Some("pub value: Integer = True".into())))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!report.diagnostics().is_empty());
+        assert!(report.accepted().is_none());
+        assert!(files(&session).is_empty());
+        // Guard against charging query copies for declarations from withdrawn files.
+        assert_eq!(session.source.admission_copy_size(), before);
+        request(&mut session, false, "use raw\n(raw.P {}).n", "raw");
+        let report = done(
+            session
+                .reply(Reply::File(Some(
+                    "pub type P { pub n: Integer = 6 }".into(),
+                )))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(report.diagnostics().is_empty());
+        value(&session, &report, 6);
+    }
+
+    #[test]
     fn oversized_file_refusal_restores_files_and_allows_different_replies() {
         let mut session = new();
         let before = files(&session);
