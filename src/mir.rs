@@ -162,7 +162,7 @@ pub enum Statement {
     Line(Operand),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Operand {
     Local(usize),
     Const(usize),

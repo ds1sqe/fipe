@@ -1116,7 +1116,7 @@ impl PartialEq for ValueSource<'_> {
 }
 impl Eq for ValueSource<'_> {}
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct OperandUse {
     default: Option<usize>,
     context: usize,
@@ -1125,6 +1125,41 @@ struct OperandUse {
     operand: crate::mir::Operand,
     fields: Vec<usize>,
 }
+impl OperandUse {
+    fn visit(
+        &self,
+        goal: usize,
+        reads: &mut alloc::collections::VecDeque<(usize, Self)>,
+        meter: &RunMeter,
+    ) -> Result<bool, RunError> {
+        use core::cmp::Ordering;
+        let comparison = u64::try_from(self.fields.len())
+            .ok()
+            .and_then(|n| n.checked_add(1))
+            .ok_or_else(|| meter.refuse(RunBound::Work))?;
+        let mut left = 0;
+        let mut right = reads.len();
+        while left < right {
+            let mid = left + (right - left) / 2;
+            let (owner, read) = &reads[mid];
+            meter.work(comparison)?;
+            match (goal, self).cmp(&(*owner, read)) {
+                Ordering::Less => right = mid,
+                Ordering::Greater => left = mid + 1,
+                Ordering::Equal => return Ok(false),
+            }
+        }
+        // A deque shifts the shorter side to open the new slot.
+        let moved = left.min(reads.len() - left);
+        meter.work(
+            u64::try_from(moved).map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        SourceWork::reserve(self.fields.len(), meter)?;
+        reads.insert(left, (goal, self.clone()));
+        Ok(true)
+    }
+}
+
 #[derive(PartialEq, Eq)]
 enum ArgumentSource<'a> {
     Operand(OperandUse),
@@ -1195,9 +1230,6 @@ enum SourceWork<'a> {
         source: ValueSource<'a>,
         fields: Vec<usize>,
         goal: usize,
-    },
-    Exit {
-        visit: usize,
     },
     Done {
         goal: usize,
@@ -1406,7 +1438,7 @@ impl<'a> SourceWork<'a> {
         Ok(())
     }
 
-    fn reserve(fields: usize, meter: &Rc<RunMeter>) -> Result<(), RunError> {
+    fn reserve(fields: usize, meter: &RunMeter) -> Result<(), RunError> {
         meter.nodes(1)?;
         meter.edges(
             fields
@@ -9478,7 +9510,7 @@ impl<'a> Trace<'a> {
             done: false
         }];
         let mut pending = Vec::new();
-        let mut visited: Vec<(usize, OperandUse, bool)> = Vec::new();
+        let mut visited = alloc::collections::VecDeque::new();
         let mut preflight: Vec<(ValueSource<'a>, usize)> = Vec::new();
         let mut receivers: Vec<(usize, usize, usize)> = Vec::new();
         meter.nodes(1)?;
@@ -9500,10 +9532,6 @@ impl<'a> Trace<'a> {
         'work: while let Some(job) = pending.pop() {
             meter.work(1)?;
             let (mut item, goal) = match job {
-                SourceWork::Exit { visit } => {
-                    visited[visit].2 = true;
-                    continue;
-                }
                 SourceWork::Done { goal } => {
                     results[goal].done = true;
                     continue;
@@ -11034,31 +11062,10 @@ impl<'a> Trace<'a> {
                 }
                 SourceWork::Read { value, goal } => (value, goal),
             };
-            let mut previous = None;
-            for (owner, value, done) in &visited {
-                meter.work(
-                    u64::try_from(item.fields.len())
-                        .map_err(|_| meter.refuse(super::RunBound::Work))?
-                        .checked_add(1)
-                        .ok_or_else(|| meter.refuse(super::RunBound::Work))?,
-                )?;
-                if *owner == goal && value == &item {
-                    previous = Some(*done);
-                    break;
-                }
-            }
-            // A revisit of the same read into the same goal adds nothing:
-            // that goal already holds, or will hold once the first visit
-            // exits, every value the read can yield (a least fixpoint).
-            if previous.is_some() {
+            // Both active and finished reads already contribute to their goal.
+            if !item.visit(goal, &mut visited, meter)? {
                 continue;
             }
-            SourceWork::reserve(item.fields.len(), meter)?;
-            visited.push((goal, item.clone(), false));
-            SourceWork::reserve(0, meter)?;
-            pending.push(SourceWork::Exit {
-                visit: visited.len() - 1,
-            });
             let context =
                 self.contexts.get(item.context).ok_or_else(invalid)?;
             let body = program.bodies.get(context.body).ok_or_else(invalid)?;
