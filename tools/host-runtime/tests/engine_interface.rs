@@ -83,6 +83,57 @@ fn time_types_and_arithmetic_run_in_scope_and_release_tasks() {
     assert_eq!(host.accounting().unwrap(), before);
 }
 
+#[cfg(not(feature = "native-io"))]
+#[test]
+fn scope_stop_and_drive_without_operations() {
+    use fipe_host_runtime::work::Join;
+
+    let mut context = context("use std.time");
+    let checked = context.prepare(PURE).unwrap();
+    let mut host = host();
+    let retirement = host.retirement();
+    let before = host.accounting().unwrap();
+    let mut scope = host.scope(Limits::default()).unwrap();
+    let (task, progress) = scope
+        .execute(
+            &mut context,
+            &mut host,
+            &checked,
+            None,
+            OperationOptions::None,
+        )
+        .unwrap();
+    assert!(matches!(progress, ScopedProgress::Yielded));
+    assert_eq!(scope.status().physical, 0);
+    assert_eq!(scope.cancel(&mut host).err(), Some(Refusal::Grant));
+    host.grant_cancel(true);
+    let requested = scope.cancel(&mut host).unwrap();
+    assert!(requested.closed);
+    assert_eq!((requested.tasks, requested.physical), (1, 0));
+
+    scope.drive(&mut host).unwrap();
+    let ScopedProgress::Done(report) = scope.observe(&mut host, &task).unwrap()
+    else {
+        panic!("cancelled task did not finish");
+    };
+    assert!(matches!(report.end, TaskEnd::Cancelled { .. }));
+    assert_eq!(report.publications, 1);
+    let stopped = scope.close(&mut host).unwrap();
+    assert!(stopped.closed && stopped.failures.is_empty());
+    assert_eq!((stopped.tasks, stopped.physical), (0, 0));
+    assert!(
+        matches!(scope.join(&mut host).unwrap(), Join::Done(status) if status == stopped)
+    );
+
+    assert_eq!((host.physical(), retirement.physical()), (0, 0));
+    for drive in [host.drive(), retirement.drive()] {
+        assert_eq!((drive.pending, drive.retired, drive.published), (0, 0, 0));
+    }
+    assert!(context.reset(&mut host).unwrap().is_empty());
+    drop(scope);
+    assert_eq!(host.accounting().unwrap(), before);
+}
+
 #[test]
 fn every_time_effect_refuses_before_calls_or_accounting() {
     let mut context = context("use std.time");

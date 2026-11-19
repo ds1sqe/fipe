@@ -440,7 +440,7 @@ fn task_terminal_outcomes_publish_once_and_survive_clock_recovery() {
 #[cfg(feature = "native-io")]
 mod native {
     use super::*;
-    use fipe_host_runtime::work::{Progress, Terminal, WorkOutcome};
+    use fipe_host_runtime::work::{Join, Progress, Terminal, WorkOutcome};
     use std::{
         fs::OpenOptions, io::Write, os::unix::net::UnixStream,
         process::Command, time::Instant,
@@ -536,6 +536,73 @@ mod native {
             drop(host);
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[test]
+    fn scope_join_waits_for_file_debt_after_reset() {
+        let dir = std::path::PathBuf::from(
+            std::env::var_os("TMPDIR").expect("disk-backed TMPDIR"),
+        )
+        .join(format!("scope-file-debt-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let fifo = dir.join("fifo");
+        assert!(Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        let mut writer = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&fifo)
+            .unwrap();
+        let mut host = host(0);
+        host.register_file("f", fifo).unwrap();
+        host.grant_start("f", true).unwrap();
+        let mut context = Context::default();
+        let mut scope = scope(&mut host);
+        let checked = context
+            .prepare("work.start_read (work.file \"f\")")
+            .unwrap();
+        let (task, _) = scope
+            .execute(
+                &mut context,
+                &mut host,
+                &checked,
+                None,
+                OperationOptions::None,
+            )
+            .unwrap();
+        assert!(matches!(
+            report(&mut scope, &mut host, &task).end,
+            TaskEnd::Computed {
+                value: Value::Resource(_),
+                ..
+            }
+        ));
+        let abandoned = context.reset(&mut host).unwrap();
+        let pending = scope.join(&mut host).unwrap();
+        writer.write_all(b"abc").unwrap();
+        drop(writer);
+        let started = Instant::now();
+        let done = loop {
+            let joined = scope.join(&mut host).unwrap();
+            if host.physical() == 0 {
+                let Join::Done(status) = joined else {
+                    panic!("scope still pending after debt retirement");
+                };
+                break status;
+            }
+            assert!(started.elapsed() < Duration::from_secs(30));
+            std::thread::yield_now();
+        };
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(abandoned.len(), 1);
+        assert!(abandoned[0].physical);
+        assert!(
+            matches!(pending, Join::Pending(status) if status.closed && status.tasks == 0 && status.physical == 1)
+        );
+        assert_eq!((done.physical, host.physical()), (0, 0));
     }
 
     #[test]
