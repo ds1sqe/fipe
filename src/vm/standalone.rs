@@ -369,6 +369,45 @@ mod tests {
     }
 
     #[test]
+    fn host_result_with_a_function_field_needs_full_pricing() {
+        let mut header = Declarations::new();
+        header
+            .module(
+                "api",
+                "pub type resource Table
+pub type Holder { pub f: Integer -> Integer }
+pub type Wrap<T> { pub value: T }
+pub get: () -> Holder
+pub wrapped: () -> Wrap<Holder>
+pub generic: () -> Wrap<Integer -> Integer>",
+            )
+            .unwrap();
+        for source in [
+            "use api\napi.get ()",
+            "use api\napi.wrapped ()",
+            "use api\napi.generic ()",
+        ] {
+            let code = Standalone::check(
+                &crate::parse::parse(crate::lex::lex(source)).unwrap(),
+                &header,
+                &[],
+                check::Options::default(),
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                code.assessment.get().unwrap().ingress,
+                Ingress::Unknown,
+                "{source}"
+            );
+            assert!(code.for_native(&[], |_| ()).is_err(), "{source}");
+            code.with_machine(None, |_, vm| {
+                assert!(!vm.machine.ordinary_resources, "{source}");
+            });
+        }
+    }
+
+    #[test]
     fn escaping_the_tables_invalidates_only_that_artifact() {
         let code = checked("1 + 2");
         assert!(code.for_native(&[], |_| ()).is_ok());
