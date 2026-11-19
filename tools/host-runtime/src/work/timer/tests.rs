@@ -192,7 +192,12 @@ fn timer_race_cancel_between_check_and_park_is_durable() {
     let checked = context.prepare(LONG).unwrap();
     let (hook, reached, resume) = gate();
     let clock = host.state.borrow().clock.native.clone();
-    clock.probes(|probe| probe.before_park = Some(hook));
+    let (exit, exited, release_exit) = gate();
+    release_exit.send(()).unwrap();
+    clock.probes(|probe| {
+        probe.before_park = Some(hook);
+        probe.after_signal = Some(exit);
+    });
     let (mut execution, observer) = pending(&mut context, &mut host, &checked);
     let cancel = execution.timer_cancel(&host, &observer).unwrap();
     reached.recv_timeout(WATCHDOG).unwrap();
@@ -209,6 +214,11 @@ fn timer_race_cancel_between_check_and_park_is_durable() {
         Ok(Progress::Done(Err(_)))
     ));
     assert!(request.status().acknowledged);
+    exited
+        .recv_timeout(WATCHDOG)
+        // Wake a stranded worker so teardown can join it on failure.
+        .inspect_err(|_| clock.spurious_wake())
+        .expect("cancel must wake the parked timer worker");
     drain(&mut host);
     assert!(!request.status().physical);
     assert_eq!(counters(&host).3, 1);
