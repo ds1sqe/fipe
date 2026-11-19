@@ -1,8 +1,8 @@
 use fipe::{
     admission::{
-        CheckedMachine, Entry, Executable, Interface, Invocation,
-        Limits as InterfaceLimits, ProducerLimits, Profile, ProfileLimits,
-        RunError, RunLimits, Transport,
+        CheckedMachine, CheckedSession, Entry, Executable, Interface,
+        Invocation, Limits as InterfaceLimits, ProducerLimits, Profile,
+        ProfileLimits, RunError, RunLimits, Transport,
     },
     check, compile,
     decl::Declarations,
@@ -10,6 +10,7 @@ use fipe::{
     lex::lex,
     library::{self, time, Error, Limits},
     parse::parse,
+    session::Session,
     value::Value,
     vm::Machine,
 };
@@ -186,7 +187,7 @@ fn declaration_order_and_exact_source_closure() {
     assert_eq!(time::SOURCES[1].dependencies, time::TIME.dependencies);
     assert_eq!(time::SOURCES[1].name, time::TIME.name);
     assert!(time::TIME.text.starts_with(
-        "## Checked integer nanosecond arithmetic with separately supplied time effects.\n\nuse time_types\npub use time_types.[Duration, Timestamp, Instant, Error]\npub use time_effects.[monotonic_now, wall_now, elapsed, sleep]\npub use time_effects.monotonic_now as now\n"));
+        "## Checked integer nanosecond arithmetic with separately supplied time effects.\n\nuse time_types\npub use time_types.[Duration, Timestamp, Instant, Error]\npub use time_types.[Range, Overflow, Order, Domain, Retired, Denied, Unavailable, ClockRollback, Provider]\npub use time_effects.[monotonic_now, wall_now, elapsed, sleep]\npub use time_effects.monotonic_now as now\n"));
     let files = files(&declarations);
     assert_eq!(
         files
@@ -634,24 +635,131 @@ fn integer_refinements_keep_their_underlying_meaning() {
 }
 
 #[test]
-fn invalid_refinement_and_unexported_error_constructor_are_refused() {
+fn invalid_duration_refinement_is_refused() {
     let declarations = declarations();
-    let files = files(&declarations);
-    for text in [
-        "use std.time\ntime.Duration (0 - 5)",
-        "use std.time\nErr time.Range",
-    ] {
-        let module = parse(lex(text)).unwrap();
+    let module = parse(lex("use std.time\ntime.Duration (0 - 5)")).unwrap();
+    assert!(check::check(
+        &module,
+        &declarations,
+        &files(&declarations),
+        check::Options::default()
+    )
+    .is_err());
+}
+
+fn supply_time_files<T>(
+    mut outcome: Outcome<T>,
+    mut reply: impl FnMut(Reply) -> Outcome<T>,
+) -> T {
+    loop {
+        match outcome {
+            Outcome::Done(report) => return report,
+            Outcome::Request(Request::File { stem }) => {
+                let source =
+                    time::SOURCES.iter().find(|s| s.name == stem).unwrap();
+                outcome = reply(Reply::File(Some(source.text.into())));
+            }
+            Outcome::Request(request) => panic!("unexpected {request:?}"),
+        }
+    }
+}
+
+#[test]
+fn error_constructors_keep_their_identity_on_all_four_paths() {
+    let entries = [
+        "use std.time",
+        "use time_types",
+        "type Local { Range(n: Integer) }",
+        "local: Local -> Integer = { Range n => n }",
+        "code: time.Error -> Integer = {
+            time.Range => 1, time.Overflow => 2, time.Order => 3,
+            time.Domain => 4, time.Retired => 5, time.Denied => 6,
+            time.Unavailable => 7, time.ClockRollback => 8, time.Provider => 9
+        }",
+        "[code time.Range, code time.Overflow, code time.Order,
+          code time.Domain, code time.Retired, code time.Denied,
+          code time.Unavailable, code time.ClockRollback, code time.Provider,
+          code time_types.Range, code time_types.Overflow, code time_types.Order,
+          code time_types.Domain, code time_types.Retired, code time_types.Denied,
+          code time_types.Unavailable, code time_types.ClockRollback, code time_types.Provider,
+          local (Range 42)]",
+    ];
+    let text = entries.join("\n");
+    let expected =
+        Value::seq((1..=9).chain(1..=9).chain([42]).map(Value::Int).collect());
+    let assert_result = |path, outcome| {
+        let Outcome::Done(Ok(value)) = outcome else {
+            panic!("{path}: {outcome:?}");
+        };
+        assert_eq!(value, expected, "{path}");
+    };
+    let declarations = declarations();
+    let profile = profile(&declarations, &[]);
+    let module = parse(lex(&text)).unwrap();
+    let unit = check::check(
+        &module,
+        &declarations,
+        &files(&declarations),
+        check::Options::default(),
+    )
+    .unwrap();
+    assert_result(
+        "script",
+        Machine::new(Some(10_000_000)).run(&compile::compile(&unit)),
+    );
+    let code = executable(&text, &declarations);
+    assert_result(
+        "checked script",
+        CheckedMachine::new(Rc::clone(&profile), Some(10_000_000))
+            .run(&code, RunLimits::default())
+            .unwrap(),
+    );
+
+    let mut session = Session::new(declarations.clone());
+    let mut checked = CheckedSession::new(
+        declarations,
+        check::Options::default(),
+        InterfaceLimits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let mut machine = Machine::new(Some(10_000_000));
+    let mut checked_machine = CheckedMachine::new(profile, Some(10_000_000));
+    for (index, entry) in entries.iter().enumerate() {
+        let report =
+            supply_time_files(session.line(entry), |r| session.reply(r));
         assert!(
-            check::check(
-                &module,
-                &declarations,
-                &files,
-                check::Options::default()
-            )
-            .is_err(),
-            "{text}"
+            report.diagnostics.is_empty(),
+            "{entry}: {:?}",
+            report.diagnostics
         );
+        let outcome =
+            machine.run(&compile::compile(report.unit.as_ref().unwrap()));
+        let report = supply_time_files(checked.line(entry), |r| {
+            checked.reply(r).unwrap()
+        })
+        .unwrap();
+        assert!(
+            report.diagnostics().is_empty(),
+            "{entry}: {:?}",
+            report.diagnostics()
+        );
+        let checked_outcome = checked_machine
+            .run(&report.into_executable().unwrap(), RunLimits::default())
+            .unwrap();
+        if index + 1 == entries.len() {
+            assert_result("session", outcome);
+            assert_result("checked session", checked_outcome);
+        } else {
+            assert!(
+                matches!(outcome, Outcome::Done(Ok(_))),
+                "{entry}: {outcome:?}"
+            );
+            assert!(
+                matches!(checked_outcome, Outcome::Done(Ok(_))),
+                "{entry}: {checked_outcome:?}"
+            );
+        }
     }
 }
 

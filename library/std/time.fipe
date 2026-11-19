@@ -2,6 +2,7 @@
 
 use time_types
 pub use time_types.[Duration, Timestamp, Instant, Error]
+pub use time_types.[Range, Overflow, Order, Domain, Retired, Denied, Unavailable, ClockRollback, Provider]
 pub use time_effects.[monotonic_now, wall_now, elapsed, sleep]
 pub use time_effects.monotonic_now as now
 

@@ -452,10 +452,14 @@ and arithmetic run without handlers, clocks or timer initialization.
 
 The original Host `Instant` and effect signatures are declarations only.
 `now` aliases `monotonic_now`; reachable monotonic, wall and sleep calls need
-separately installed handlers. Error constructors use `time_types.Range`,
-`time_types.Overflow` and `time_types.Order` after `use time_types`; the
-`time.Error` re-export does not re-export constructors. The combined profile
-below does not select time.
+separately installed handlers.
+
+After `use std.time`, construct or match a `time.Error` with
+`time.Range`, `time.Overflow`, `time.Order`, `time.Domain`, `time.Retired`,
+`time.Denied`, `time.Unavailable`, `time.ClockRollback` or `time.Provider`.
+With `use time_types`, `time_types.Range` names the same constructor as
+`time.Range`. A local constructor named `Range` keeps its unqualified name.
+The combined profile below does not select time.
 
 ## Combined path-and-JSON source profile
 
