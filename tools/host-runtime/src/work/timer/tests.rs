@@ -197,7 +197,7 @@ fn timer_race_cancel_between_check_and_park_is_durable() {
     let cancel = execution.timer_cancel(&host, &observer).unwrap();
     reached.recv_timeout(WATCHDOG).unwrap();
     let (stop, stopping) = channel();
-    clock.stop_probe(stop);
+    clock.transition_probe(stop);
     let release = thread::spawn(move || {
         stopping.recv_timeout(WATCHDOG).unwrap();
         resume.send(()).unwrap();
@@ -743,4 +743,30 @@ fn timer_race_owner_thread_wait_returns_while_custom_time_is_stopped() {
         .recv_timeout(WATCHDOG * 2)
         .expect("driver must return while only its owner can advance");
     driver.join().unwrap();
+}
+
+#[test]
+fn timer_race_tick_between_check_and_park_is_durable() {
+    let mut host = host();
+    let mut context = context();
+    let checked = context.prepare(SLEEP).unwrap();
+    let (hook, reached, resume) = gate();
+    let clock = host.state.borrow().clock.native.clone();
+    clock.probes(|probe| probe.before_park = Some(hook));
+    let (mut execution, observer) = pending(&mut context, &mut host, &checked);
+    reached.recv_timeout(WATCHDOG).unwrap();
+    let (advance, advancing) = channel();
+    clock.transition_probe(advance);
+    let release = thread::spawn(move || {
+        advancing.recv_timeout(WATCHDOG).unwrap();
+        resume.send(()).unwrap();
+    });
+    host.advance_clock(135).unwrap();
+    release.join().unwrap();
+    drain(&mut host);
+    assert_eq!(counters(&host).3, 1);
+    assert!(matches!(
+        execution.observe(&mut host, &observer),
+        Ok(Progress::Done(Ok(_)))
+    ));
 }

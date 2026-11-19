@@ -23,7 +23,7 @@ pub struct NativeClock {
     waits: Condvar,
     driver: Condvar,
     #[cfg(test)]
-    stop_probe: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    transition_probe: Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
 impl NativeClock {
@@ -41,7 +41,7 @@ impl NativeClock {
             waits: Condvar::new(),
             driver: Condvar::new(),
             #[cfg(test)]
-            stop_probe: Mutex::default(),
+            transition_probe: Mutex::default(),
         }
     }
 
@@ -82,6 +82,8 @@ impl NativeClock {
         &self,
         change: impl FnOnce(&mut ClockState) -> T,
     ) -> T {
+        #[cfg(test)]
+        self.reach_transition();
         let mut state = self.lock();
         let result = change(&mut state);
         self.notify(&mut state);
@@ -203,7 +205,7 @@ impl TimerWait {
 
     pub(crate) fn stop(&self) {
         #[cfg(test)]
-        self.reach_stop();
+        self.clock.reach_transition();
         let mut state = self.clock.lock();
         if !self.signal.stopped.swap(true, Ordering::Relaxed) {
             self.clock.notify(&mut state);
@@ -304,8 +306,14 @@ impl NativeClock {
     ) -> T {
         inspect(&mut self.lock().probes)
     }
-    pub(crate) fn stop_probe(&self, notify: std::sync::mpsc::Sender<()>) {
-        *self.stop_probe.lock().unwrap() = Some(notify);
+    pub(crate) fn transition_probe(&self, notify: std::sync::mpsc::Sender<()>) {
+        *self.transition_probe.lock().unwrap() = Some(notify);
+    }
+    fn reach_transition(&self) {
+        let probe = self.transition_probe.lock().unwrap().take();
+        if let Some(probe) = probe {
+            let _ = probe.send(());
+        }
     }
     pub(crate) fn spurious_wake(&self) {
         self.waits.notify_all();
@@ -314,12 +322,6 @@ impl NativeClock {
 
 #[cfg(test)]
 impl TimerWait {
-    fn reach_stop(&self) {
-        let probe = self.clock.stop_probe.lock().unwrap().take();
-        if let Some(probe) = probe {
-            let _ = probe.send(());
-        }
-    }
     pub(crate) fn record_spawn(&self) {
         self.clock.probes(|probes| probes.spawned += 1);
     }
