@@ -5267,6 +5267,68 @@ mod probe_memo_tests {
 mod resolution_memo_tests {
     use super::*;
 
+    #[test]
+    fn projector_rechecks_a_bound_file_and_its_expression() {
+        use crate::library::{self, Binding, Source};
+        let declarations = Declarations::new();
+        let input = library::prepare_bound(
+            &[
+                Source {
+                    name: "owner",
+                    text: "use leaf.n\npub answer = n",
+                    dependencies: &["target"],
+                },
+                Source {
+                    name: "target",
+                    text: "pub n = 7",
+                    dependencies: &[],
+                },
+            ],
+            &["owner"],
+            &declarations,
+            library::Limits {
+                modules: 2,
+                source_bytes: 1000,
+            },
+            &[Binding {
+                owner: "owner",
+                local: "leaf",
+                target: "target",
+            }],
+        )
+        .unwrap();
+        let mut meter = Meter::new(Limits::default());
+        let mut probes = Probes::default();
+        let mut projector = Projector::new(
+            &declarations,
+            input.context(),
+            &[],
+            &[],
+            &mut meter,
+            &mut probes,
+        );
+        let origin = Origin::File(String::from("owner"));
+        let (site, value) =
+            binding_named(projector.module(&origin).unwrap(), "answer")
+                .unwrap();
+        let contract = projector.foreign_contract(&origin, site).unwrap();
+        assert_eq!(contract.member.origin, origin);
+        let body = contract.body.as_ref().unwrap();
+        assert_eq!(body.value, value);
+        let resolved = projector.resolved_expression(body, &[], None).unwrap();
+        assert_eq!(
+            resolved.imports[0].root,
+            Origin::File(String::from("target"))
+        );
+        assert_eq!(
+            resolved.imports[0].targets,
+            [Target::Value {
+                origin: Origin::File(String::from("target")),
+                name: String::from("n")
+            }]
+        );
+    }
+
     type ResolutionInput = (Origin, usize, Vec<(String, Span)>, Option<String>);
 
     fn resolutions(

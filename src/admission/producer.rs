@@ -6965,6 +6965,65 @@ mod remembered_interface_tests {
             Outcome::Request(_) => panic!("host call"),
         }
     }
+    #[test]
+    fn prepared_session_reuses_then_rebuilds_its_interface() {
+        use crate::library::{self, Binding, Source};
+        let mut declarations = crate::decl::Declarations::new();
+        declarations
+            .module(
+                "h",
+                "use owner.value\npub get: (n: Integer = value) -> Integer",
+            )
+            .unwrap();
+        let input = library::prepare_bound(
+            &[
+                Source {
+                    name: "owner",
+                    text: "use leaf\npub value = leaf.value",
+                    dependencies: &["target"],
+                },
+                Source {
+                    name: "target",
+                    text: "pub value = 7",
+                    dependencies: &[],
+                },
+            ],
+            &["owner"],
+            &declarations,
+            library::Limits {
+                modules: 2,
+                source_bytes: 1000,
+            },
+            &[Binding {
+                owner: "owner",
+                local: "leaf",
+                target: "target",
+            }],
+        )
+        .unwrap();
+        let mut session = CheckedSession::with_prepared(
+            input,
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut accept = |line| {
+            let report = step(&mut session, line, false).unwrap();
+            assert!(
+                report.diagnostics().is_empty(),
+                "{:?}",
+                report.diagnostics()
+            );
+            remembered(&session).unwrap()
+        };
+        let first = accept("use owner");
+        assert!(Rc::ptr_eq(&first, &accept("owner.value")));
+        let changed = accept("use definitions");
+        assert!(!Rc::ptr_eq(&first, &changed));
+        assert!(Rc::ptr_eq(&changed, &accept("owner.value")));
+    }
+
     fn rebuilt(session: &CheckedSession) -> String {
         format!(
             "{:?}",
