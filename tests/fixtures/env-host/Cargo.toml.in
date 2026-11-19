@@ -1,0 +1,14 @@
+[package]
+name = "fipe-env-host-proof"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.98.1"
+publish = false
+
+[workspace]
+
+[dependencies]
+fipe = "=0.2.2-dev"
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -15,6 +15,17 @@ export CARGO_TERM_COLOR=never
 unset FIPE_BLESS
 
 cargo_ci() { cargo +1.98.1 "$@"; }
+# The outside fixture pins Core by version. Each check supplies its own
+# sibling core directory (checkout or freshly unpacked archive).
+env_consumer() {
+    cp -R tests/fixtures/env-host "$1/consumer"
+    cp "$1/consumer/Cargo.toml.in" "$1/consumer/Cargo.toml"
+    cat >>"$1/consumer/Cargo.toml" <<'TOML'
+
+[patch.crates-io]
+fipe = { path = "../core" }
+TOML
+}
 identity() {
     rustc +1.98.1 -Vv
     cargo_ci -V
@@ -187,6 +198,11 @@ import json, sys
 packages = json.load(open(sys.argv[1]))['packages']
 assert {p['name'] for p in packages} == {'fipe-no-std-consumer', 'fipe', 'fipe-repl-core'}
 PY
+        work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fipe-env-thumb.XXXXXX")
+        ln -s "$PWD" "$work/core"
+        env_consumer "$work"
+        cargo_ci check --manifest-path "$work/consumer/Cargo.toml" --lib \
+            --target thumbv7em-none-eabihf --locked --offline
         metadata=$(mktemp)
         cargo_ci metadata --no-deps --locked --offline --format-version 1 >"$metadata"
         python3 - "$metadata" <<'PY'
@@ -201,6 +217,20 @@ PY
     package)
         fetch
         cargo_ci package --workspace --locked
+        archive=$(cargo_ci metadata --no-deps --locked --offline --format-version 1 | python3 -c '
+import json, pathlib, sys
+m = json.load(sys.stdin)
+core = next(p for p in m["packages"] if p["name"] == "fipe")
+print(pathlib.Path(m["target_directory"]) / "package" / ("fipe-" + core["version"] + ".crate"))
+')
+        work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fipe-env-package.XXXXXX")
+        mkdir "$work/core"
+        tar -xzf "$archive" --strip-components=1 -C "$work/core"
+        cmp library/std/env.fipe "$work/core/library/std/env.fipe"
+        env_consumer "$work"
+        cargo_ci test --manifest-path "$work/consumer/Cargo.toml" --locked --offline
+        cargo_ci run --manifest-path "$work/consumer/Cargo.toml" --locked --offline \
+            --example args -- PROCESS_ONLY --not-script
         ;;
     *) echo "unknown mode: $mode" >&2; exit 2 ;;
 esac

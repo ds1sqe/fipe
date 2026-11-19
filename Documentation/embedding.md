@@ -472,6 +472,11 @@ Provider errors pass through. A path parse error gives `env.LimitExceeded`
 for oversized input and `env.InvalidPath` otherwise. For a path-free facade
 with just `args`, `get` and `vars`, use `env::SOURCES_NO_CWD` and empty bindings.
 
+The [outside environment Host](../tests/fixtures/env-host/src/lib.rs) uses
+Core and `alloc` to serve invocation arguments, a live variable map and a
+portable cwd. An application can install just the cwd handler to use
+`path.name` on its supplied base without filesystem or process services.
+
 ## Combined path-and-JSON source profile
 
 `fipe::library::SOURCES` supplies one canonical source each for `std`, `std.path`,
