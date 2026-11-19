@@ -566,6 +566,7 @@ impl Infer<'_> {
         };
         candidates
             .into_iter()
+            .filter(|callee| receiverless || callee.self_slot.is_some())
             .filter_map(|callee| self.dispatch_row(receiver, &callee))
             .collect()
     }

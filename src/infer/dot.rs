@@ -436,9 +436,8 @@ impl<'a> Infer<'a> {
             }
         }
         if self.member_choices(&head, name).len() > 1 {
-            let expected = self.apply(ty);
-            let source = match &expected {
-                Type::Function { parameter, .. } => (**parameter).clone(),
+            let source = match self.apply(ty) {
+                Type::Function { parameter, .. } => *parameter,
                 _ => self.fresh(),
             };
             let selected = self.select_member(&head, name, &source, dot);
@@ -457,11 +456,14 @@ impl<'a> Infer<'a> {
                 },
             );
             return;
-        } else if let Some(mut callee) = self.self_function(name, &head, dot) {
+        } else if let Some(mut callee) = self
+            .self_function(name, &head, dot)
+            .filter(|callee| callee.self_slot.is_some())
+        {
             self.record_owed_host_use(owed, &callee);
             provider = self.member_contract_provider(&callee);
-            let slot = callee.self_slot.unwrap_or_default();
-            callee.supplied = Some((slot, head.clone(), dot));
+            callee.supplied =
+                callee.self_slot.map(|slot| (slot, head.clone(), dot));
             self.apply_callee(callee, &[], None, dot, None)
         } else if self.hidden_member(&head, name) {
             self.error(

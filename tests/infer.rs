@@ -714,3 +714,18 @@ fn an_integer_a_float_cannot_hold_is_not_exact_or_out_of_range() {
     let huge = "340282366920938463463374607431768211456";
     assert_eq!(kinds(&format!("n: F32 = {huge}")), [("OutOfRange", huge)]);
 }
+
+#[test]
+fn value_dispatch_only_records_defaults_with_a_receiver() {
+    let typed =
+        run("type P { default: Integer, x: Integer }\np = P 13 7\nwarm = True\nmk = v => v.default\nmk p")
+            .1
+            .unwrap();
+    let dispatch = typed
+        .dispatch
+        .iter()
+        .find(|d| d.name == "default" && !d.receiverless)
+        .unwrap();
+    assert!(!dispatch.rows.is_empty());
+    assert!(dispatch.rows.iter().all(|row| row.receiver_spot.is_some()));
+}

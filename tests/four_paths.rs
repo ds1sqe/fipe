@@ -564,6 +564,28 @@ fn a_written_default_is_reached_through_a_value_in_a_session() {
     assert_value(&[ty, &format!("{default}\n((T 1).default).n")], &int(7));
 }
 
+#[test]
+fn dispatched_defaults_require_a_receiver_slot() {
+    for entries in [
+        vec!["mk = v => v.default", "mk True"],
+        vec!["mk = .default", "mk True"],
+        vec!["[True] | map .default"],
+        vec![
+            "type P: Default { x: Integer = 0 }",
+            "mk = v => v.default",
+            "mk (P 1)",
+        ],
+        vec![
+            "type P: Default { x: Integer }",
+            "impl P: Default { default = P 2 }",
+            "mk = .default",
+            "mk (P 1)",
+        ],
+    ] {
+        assert_diagnostic(&entries, &["MissingMember", "default"]);
+    }
+}
+
 const WRITTEN_DEFAULT: [&str; 2] = [
     "type P: Default { x: Integer }",
     "impl P: Default { default = P 42 }",
