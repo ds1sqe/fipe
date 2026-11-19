@@ -722,9 +722,12 @@ fn timer_race_owner_thread_wait_returns_while_custom_time_is_stopped() {
         let (mut execution, observer) =
             pending(&mut context, &mut host, &checked);
         drive_until(&mut host, |host| counters(host).0 == 1);
+        // Consume the wake from setup so it cannot mask an incorrect park.
+        host.state.borrow().clock.native.park(Some(Duration::ZERO));
+        let timeout = Duration::from_secs(2);
         let idle = Instant::now();
-        host.wait_for_event(None);
-        assert!(idle.elapsed() < WATCHDOG, "owner custom wait watchdog");
+        host.wait_for_event(Some(timeout));
+        assert!(idle.elapsed() < timeout, "owner parked on a stopped clock");
         assert_eq!(host.drive().pending, 1);
         assert!(matches!(
             execution.observe(&mut host, &observer),
