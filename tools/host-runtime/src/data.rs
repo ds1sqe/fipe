@@ -2041,7 +2041,6 @@ mod tests {
                 &c.source()[f.span.start..f.span.end]
             )),
             Progress::Metadata(_) => panic!("unexpected metadata request"),
-            #[cfg(feature = "native-io")]
             Progress::Pending(_) => Err("unexpected asynchronous data".into()),
         }
     }

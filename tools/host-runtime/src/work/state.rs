@@ -33,7 +33,7 @@ pub(super) struct State {
 }
 impl State {
     pub(super) fn deadline_after(
-        &mut self,
+        &self,
         duration: Duration,
     ) -> Result<(Reading, Deadline), Refusal> {
         let nanos =

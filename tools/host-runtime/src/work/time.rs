@@ -28,6 +28,7 @@ impl Host {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct TimeReply {
     result: usize,
     ok: usize,
@@ -36,7 +37,7 @@ pub(super) struct TimeReply {
     errors: Vec<(Error, usize)>,
 }
 impl TimeReply {
-    pub(super) fn new(call: &Invocation<'_>) -> Option<Self> {
+    pub(super) fn new(call: &Invocation<'_>, unit: bool) -> Option<Self> {
         let Type::Meaning { index, arguments } = call.result() else {
             return None;
         };
@@ -45,6 +46,7 @@ impl TimeReply {
         if Some(result.namespace) != tables.prelude_namespace
             || result.label != "Result"
             || arguments.len() != 2
+            || (unit && arguments[0] != Type::Unit)
         {
             return None;
         }
@@ -131,10 +133,10 @@ impl TimeReply {
     fn reply(
         &self,
         call: &Call,
-        state: &mut super::State,
+        state: &super::State,
         op: TimeOp,
     ) -> Result<Value, String> {
-        let clock = &mut state.clock;
+        let clock = &state.clock;
         let outcome = match op {
             TimeOp::MonotonicNow => {
                 call.witness.as_ref().ok_or(Failure::Fault).and_then(
@@ -162,6 +164,7 @@ impl TimeReply {
                     .map(|nanos| Value::integer(false, nanos.into())),
                 _ => Err(Failure::Fault),
             },
+            TimeOp::Sleep => unreachable!("sleep can suspend"),
             TimeOp::WallNow => (|| {
                 if !state.time_grants.wall {
                     return Err(Error::Denied);
@@ -184,7 +187,7 @@ impl Running {
         };
         #[cfg(test)]
         CALLS.with(|calls| calls.set(calls.get() + 1));
-        Route::Encoded(schema.reply(call, &mut host.state.borrow_mut(), op))
+        Route::Encoded(schema.reply(call, &host.state.borrow(), op))
     }
 }
 
@@ -312,13 +315,7 @@ mod tests {
         let retained = result.fields[0].clone();
         let checked = context.prepare("a => time.elapsed a a").unwrap();
         let mut scope = host.scope(Limits::default()).unwrap();
-        let last = host
-            .state
-            .borrow()
-            .clock
-            .source
-            .last_standard_sample()
-            .unwrap();
+        let last = host.state.borrow().clock.last_standard_sample().unwrap();
         let global = host.accounting().unwrap();
         let local = scope.accounting();
         CALLS.with(|calls| calls.set(0));
@@ -339,7 +336,7 @@ mod tests {
         assert_eq!(host.accounting().unwrap(), global);
         assert_eq!(scope.accounting(), local);
         assert_eq!(
-            host.state.borrow().clock.source.last_standard_sample(),
+            host.state.borrow().clock.last_standard_sample(),
             Some(last)
         );
     }

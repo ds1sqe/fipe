@@ -1,16 +1,16 @@
 //! Native endpoints, read jobs and publication.
 use super::interface::WorkOp;
-use super::operations::{Job, Work, WorkKind, LIMIT};
+use super::operations::{Completion, Job, Work, WorkKind, LIMIT};
+use super::routing::{Association, WorkPending};
+use super::Observer;
 use super::{
-    io, Book, Call, Cancel, Charge, Control, Dimension, Drive, Execution, Host,
-    Ledger, Pending, Progress, Rc, RefCell, Refusal, ResourceDomain,
-    Retirement, Route, Running, Site, Snapshot, State, Status, Terminal,
-    Timing, Value, Weak, WorkOutcome,
+    io, Book, Call, Cancel, Charge, Control, Dimension, Drive, Host, Ledger,
+    Pending, Rc, RefCell, Refusal, Route, Running, Site, Snapshot, State,
+    Status, Terminal, Timing, Value, Weak, WorkOutcome,
 };
 pub use crate::buffer::Buffer;
 use crate::buffer::View;
 use crate::{Owner, Ownership, ReadJob};
-use fipe::admission::CallId;
 use fipe::value::resource::ResourceType;
 use std::{io::Read, os::unix::net::UnixStream, path::PathBuf};
 pub(super) const API: &str = "pub type resource File\npub type resource Stream\npub type resource Work\npub type resource View\npub file: String -> File\npub stream: String -> Stream\npub start_read: File -> Work\npub start_stream_read: Stream -> Work\npub wait: Work -> String\npub view: String -> View\npub start_read_into: File -> View -> Work";
@@ -130,24 +130,6 @@ impl NativeDebt {
         });
     }
 }
-#[derive(Clone, PartialEq, Eq)]
-pub(super) struct Association {
-    pub(super) execution: ResourceDomain,
-    pub(super) context: ResourceDomain,
-    pub(super) host: ResourceDomain,
-    pub(super) generation: u64,
-    /// The owed call: Core refuses a reply to any other or a stale one.
-    pub(super) call: CallId,
-    pub(super) work: usize,
-}
-/// Opaque cloneable token; only its exact still-pending execution can consume it once.
-#[derive(Clone)]
-pub struct Observer(pub(super) Association);
-pub(super) struct WorkPending {
-    pub(super) association: Association,
-    pub(super) _permit: Rc<()>,
-}
-
 #[derive(Default)]
 pub(super) struct NativeState {
     pub(super) endpoints: Vec<Endpoint>,
@@ -253,7 +235,7 @@ impl State {
             }
             NativeJob::File(job) => {
                 let result = job.finish().result;
-                self.publish(i, result);
+                self.publish_completion(i, Completion::Read(result));
                 report.retired += 1;
                 let work = &self.operations.works[i];
                 report.published += usize::from(
@@ -279,11 +261,13 @@ impl State {
                         if !endpoint.closed {
                             endpoint.provider = Provider::Stream(Some(stream));
                         }
-                        self.publish(
+                        self.publish_completion(
                             i,
-                            result
-                                .map(|n| bytes[..n].to_vec())
-                                .map_err(|e| e.kind()),
+                            Completion::Read(
+                                result
+                                    .map(|n| bytes[..n].to_vec())
+                                    .map_err(|e| e.kind()),
+                            ),
                         );
                         report.retired += 1;
                         report.published += 1;
@@ -633,11 +617,13 @@ impl State {
                 }
                 result => {
                     endpoint.provider = Provider::Stream(Some(stream));
-                    self.publish(
+                    self.publish_completion(
                         index,
-                        result
-                            .map(|n| bytes[..n].to_vec())
-                            .map_err(|e| e.kind()),
+                        Completion::Read(
+                            result
+                                .map(|n| bytes[..n].to_vec())
+                                .map_err(|e| e.kind()),
+                        ),
                     );
                 }
             },
@@ -861,57 +847,20 @@ impl Host {
         Ok(owner.retirement())
     }
 }
-impl Retirement {
-    #[must_use]
-    pub fn pending(&self) -> Vec<Status> {
-        self.0
-            .borrow()
-            .operations
-            .debt
-            .iter()
-            .map(|d| d.status.clone())
-            .collect()
-    }
-}
 impl Running {
-    pub(super) const fn pending_work(&self) -> Option<&Association> {
-        match &self.pending {
-            Some(Pending::Work(pending)) => Some(&pending.association),
-            #[cfg(feature = "data")]
-            Some(Pending::Metadata(_)) => None,
-            None => None,
-        }
-    }
-    pub(super) fn pending_answer(
+    pub(super) fn pending_read_answer(
         &mut self,
-        host: &Host,
-        observer: &Observer,
-    ) -> Result<Option<Result<Value, String>>, Refusal> {
-        if !self.valid || self.pending_work() != Some(&observer.0) {
-            return Err(Refusal::Association);
-        }
-        let mut state = host.state.borrow_mut();
-        if !state.alive
-            || observer.0.host != state.domain
-            || observer.0.generation != state.generation
-            || state.context.as_ref() != Some(&observer.0.context)
-        {
-            return Err(Refusal::Association);
-        }
-        let i = observer.0.work;
-        state.checkpoint(i);
+        state: &mut State,
+        i: usize,
+    ) -> Option<Result<Value, String>> {
         let result = if state.native.observe_granted {
-            let Some(terminal) =
-                state.operations.works[i].status.terminal.clone()
-            else {
-                return Ok(None);
-            };
+            let terminal = state.operations.works[i].status.terminal.clone()?;
             state.deliver(i, terminal)
         } else {
             Err(format!("{:?}", Refusal::Grant))
         };
         self.pending = None;
-        Ok(Some(result))
+        Some(result)
     }
     #[allow(clippy::too_many_lines)]
     pub(super) fn route_read(
@@ -1018,7 +967,7 @@ impl Running {
                                         .call
                                         .clone()
                                         .expect("dispatched call"),
-                                    work: i,
+                                    work: state.operations.works[i].status.id,
                                 };
                                 self.pending =
                                     Some(Pending::Work(WorkPending {
@@ -1035,39 +984,11 @@ impl Running {
         Route::Reply(result)
     }
 }
-impl Execution {
-    /// Observation never drives I/O. Wrong, duplicate and stale tokens leave the owed call intact.
-    pub fn observe(
-        &mut self,
-        host: &mut Host,
-        observer: &Observer,
-    ) -> Result<Progress, Refusal> {
-        let mut running = self.0.borrow_mut();
-        let Some(result) = running.pending_answer(host, observer)? else {
-            return Ok(Progress::Pending(observer.clone()));
-        };
-        let outcome = running.reply(result);
-        Ok(running.pump(host, outcome))
-    }
-}
 
 impl Host {
     pub fn status(&self, work: &Value) -> Result<Status, Refusal> {
         let state = self.state.borrow();
         Ok(state.operations.works[state.work(work)?].status.clone())
-    }
-}
-impl Retirement {
-    #[must_use]
-    pub fn status(&self) -> Vec<Status> {
-        let state = self.0.borrow();
-        state
-            .operations
-            .works
-            .iter()
-            .map(|w| w.status.clone())
-            .chain(state.operations.debt.iter().map(|d| d.status.clone()))
-            .collect()
     }
 }
 
@@ -1079,5 +1000,6 @@ fn terminal_value(terminal: Terminal) -> Result<Value, String> {
         Terminal::Cancelled => Err("Cancelled".into()),
         Terminal::TimedOut => Err("TimedOut".into()),
         Terminal::ClockFault(error) => Err(format!("{error:?}")),
+        Terminal::Timer(_) => unreachable!("read terminal"),
     }
 }

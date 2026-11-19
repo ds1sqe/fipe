@@ -213,25 +213,6 @@ fn known_sources_are_reused_and_duplicate_names_refuse() {
 }
 
 #[test]
-fn every_time_group_refuses_until_its_handlers_exist() {
-    let groups = TimeGroups {
-        timer: true,
-        ..TimeGroups::default()
-    };
-    assert!(matches!(
-        Context::new(
-            &Selection {
-                time: Some(groups),
-                ..Selection::default()
-            },
-            SOURCES,
-            ""
-        ),
-        Err(Refusal::Selection(_))
-    ));
-}
-
-#[test]
 fn compiled_facets_can_be_selected_and_uncompiled_facets_refuse() {
     for (selection, compiled, reason) in [
         (

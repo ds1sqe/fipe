@@ -1,18 +1,35 @@
 //! Checked dispatch and pending variants for the selected facets.
 use super::interface::Op;
 use super::Call;
-#[cfg(any(feature = "native-io", feature = "data"))]
 use super::Site;
 use super::{
-    refusal, Fault, Host, Machine, Outcome, Rc, Refusal, Reply, ResourceDomain,
-    RunError, RunLimits, Value,
+    refusal, Executable, Execution, Fault, Host, Machine, Outcome, Rc, Refusal,
+    Reply, Request, ResourceDomain, RunError, RunLimits, Value,
 };
 #[cfg(feature = "data")]
 use super::{MetadataPending, MetadataTicket};
-#[cfg(feature = "native-io")]
-use super::{Observer, WorkPending};
 use fipe::admission::CallId;
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Association {
+    pub(super) execution: ResourceDomain,
+    pub(super) context: ResourceDomain,
+    pub(super) host: ResourceDomain,
+    pub(super) generation: u64,
+    /// The owed call: Core refuses a reply to any other or a stale one.
+    pub(super) call: CallId,
+    pub(super) work: u64,
+}
+/// Opaque cloneable token; only its exact still-pending execution can consume it once.
+#[derive(Clone)]
+pub struct Observer(pub(super) Association);
+#[cfg(feature = "native-io")]
+pub(super) struct WorkPending {
+    pub(super) association: Association,
+    pub(super) _permit: Rc<()>,
+}
+
 pub(super) enum Pending {
+    Timer(super::timer::TimerPending),
     #[cfg(feature = "native-io")]
     Work(WorkPending),
     #[cfg(feature = "data")]
@@ -20,9 +37,9 @@ pub(super) enum Pending {
 }
 pub(super) struct Running {
     pub(super) machine: Machine,
+    pub(super) code: Executable,
     pub(super) source: Rc<str>,
     pub(super) context: ResourceDomain,
-    #[cfg(any(feature = "native-io", feature = "data"))]
     pub(super) execution: ResourceDomain,
     /// The dispatched call still owed a reply.
     pub(super) call: Option<CallId>,
@@ -31,21 +48,59 @@ pub(super) struct Running {
 }
 pub enum Progress {
     Done(Result<Value, Fault>),
-    #[cfg(feature = "native-io")]
     Pending(Observer),
     #[cfg(feature = "data")]
     Metadata(MetadataTicket),
 }
 impl Running {
-    pub(super) const fn pending_operation(&self) -> Option<usize> {
+    pub(super) fn pending_operation(&self) -> Option<u64> {
+        self.pending_association().map(|a| a.work)
+    }
+
+    pub(super) const fn pending_association(&self) -> Option<&Association> {
         match &self.pending {
             #[cfg(feature = "native-io")]
-            Some(Pending::Work(pending)) => Some(pending.association.work),
+            Some(Pending::Work(pending)) => Some(&pending.association),
+            Some(Pending::Timer(pending)) => Some(&pending.association),
             _ => None,
         }
     }
 
-    #[cfg(any(feature = "native-io", feature = "data"))]
+    pub(super) fn pending_answer(
+        &mut self,
+        host: &Host,
+        observer: &Observer,
+    ) -> Result<Option<Result<Value, String>>, Refusal> {
+        if !self.valid
+            || self.pending_association() != Some(&observer.0)
+            || self.call.as_ref() != Some(&observer.0.call)
+        {
+            return Err(Refusal::Association);
+        }
+        let mut state = host.state.borrow_mut();
+        if !state.alive
+            || observer.0.host != state.domain
+            || observer.0.generation != state.generation
+            || state.context.as_ref() != Some(&observer.0.context)
+        {
+            return Err(Refusal::Association);
+        }
+        let index = state
+            .operation_index(observer.0.work)
+            .ok_or(Refusal::Association)?;
+        state.checkpoint(index);
+        match &self.pending {
+            #[cfg(feature = "native-io")]
+            Some(Pending::Work(_)) => {
+                Ok(self.pending_read_answer(&mut state, index))
+            }
+            Some(Pending::Timer(_)) => {
+                self.pending_timer_answer(&mut state, index, observer)
+            }
+            _ => Err(Refusal::Association),
+        }
+    }
+
     pub(super) fn site(&self, call: &Call) -> Site {
         Site {
             source: self.source.clone(),
@@ -54,14 +109,14 @@ impl Running {
         }
     }
     /// Dispatch the owed request to its entry, then route its description.
-    pub(super) fn dispatch(&mut self, host: &Host) -> Route {
+    pub(super) fn dispatch(&mut self, host: &Host, request: Request) -> Route {
         let (id, call) = self
             .machine
             .dispatch(&mut (), RunLimits::default())
             .unwrap()
             .into_parts();
         self.call = Some(id);
-        self.route(host, &call)
+        self.route(host, &call, request)
     }
     /// Reply to the owed call and run on. A value Core refuses becomes a
     /// Host failure at the call.
@@ -110,12 +165,12 @@ impl Running {
         loop {
             match outcome {
                 Outcome::Done(result) => return Progress::Done(result),
-                Outcome::Request(_) => match self.dispatch(host) {
+                Outcome::Request(request) => match self.dispatch(host, request)
+                {
                     #[cfg(feature = "data")]
                     Route::Metadata(ticket) => {
                         return Progress::Metadata(ticket)
                     }
-                    #[cfg(feature = "native-io")]
                     Route::Pending(observer) => {
                         return Progress::Pending(observer)
                     }
@@ -130,12 +185,17 @@ impl Running {
             }
         }
     }
-    #[cfg_attr(
-        not(any(feature = "native-io", feature = "data")),
-        allow(clippy::unused_self, clippy::needless_pass_by_ref_mut)
-    )]
-    pub(super) fn route(&mut self, host: &Host, call: &Call) -> Route {
+    pub(super) fn route(
+        &mut self,
+        host: &Host,
+        call: &Call,
+        request: Request,
+    ) -> Route {
+        use super::interface::TimeOp;
         let route = match call.op {
+            Op::Time(TimeOp::Sleep) => {
+                Some(self.route_sleep(host, call, request))
+            }
             Op::Time(op) => Some(Self::route_time(host, call, op)),
             #[cfg(feature = "native-io")]
             Op::Work(op) => Some(self.route_read(host, call, op)),
@@ -150,8 +210,23 @@ impl Running {
 pub(super) enum Route {
     Reply(Result<Value, Refusal>),
     Encoded(Result<Value, String>),
-    #[cfg(feature = "native-io")]
     Pending(Observer),
     #[cfg(feature = "data")]
     Metadata(MetadataTicket),
+}
+
+impl Execution {
+    /// Observation never drives I/O. Wrong, duplicate and stale tokens leave the owed call intact.
+    pub fn observe(
+        &mut self,
+        host: &mut Host,
+        observer: &Observer,
+    ) -> Result<Progress, Refusal> {
+        let mut running = self.0.borrow_mut();
+        let Some(result) = running.pending_answer(host, observer)? else {
+            return Ok(Progress::Pending(observer.clone()));
+        };
+        let outcome = running.reply(result);
+        Ok(running.pump(host, outcome))
+    }
 }

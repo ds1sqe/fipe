@@ -8,8 +8,15 @@ use fipe::value::{
 };
 use std::{
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+mod wait;
+#[cfg(test)]
+pub(crate) use wait::Gate;
+pub(crate) use wait::TimerWait;
+use wait::{ClockState, NativeClock};
 
 const NANOS: u128 = 1_000_000_000;
 
@@ -280,52 +287,90 @@ impl Due {
 // Shared by the engine and the checked language association. Neither needs a
 // synthetic language witness just to own deadlines or observe timing.
 pub(crate) struct Clock {
-    pub(crate) source: ClockSource,
+    pub(crate) native: Arc<NativeClock>,
     issuer: ResourceDomain,
-    pub(crate) available: bool,
+    locally_retired: bool,
 }
 impl Clock {
     pub(crate) fn new(source: ClockSource) -> Self {
         Self {
-            source,
+            native: Arc::new(NativeClock::new(source)),
             issuer: ResourceDomain::new(),
-            available: true,
+            locally_retired: false,
         }
+    }
+    pub(crate) fn is_custom(&self) -> bool {
+        self.native.lock().source.is_custom()
+    }
+    pub(crate) fn advance(&self, tick: u64) -> Result<u64, Error> {
+        if self.locally_retired {
+            return Err(Error::Retired);
+        }
+        self.native.change(|state| state.source.advance(tick))
+    }
+    pub(crate) fn provider_failed(&self) -> Error {
+        if self.locally_retired {
+            return Error::Retired;
+        }
+        self.native.change(|state| state.source.provider_failed())
+    }
+    pub(crate) fn retire(&self) {
+        self.native.change(|state| state.source.retire());
+    }
+    pub(crate) fn set_available(&self, available: bool) {
+        self.native.set_available(available);
+    }
+    pub(crate) fn timer_wait(&self) -> TimerWait {
+        TimerWait::new(self.native.clone())
+    }
+    #[cfg(test)]
+    pub(crate) fn last_standard_sample(&self) -> Option<Instant> {
+        self.native.lock().source.last_standard_sample()
     }
     pub(crate) fn access(
         &self,
         granted: bool,
         available: bool,
     ) -> Result<(), Error> {
-        self.liveness(granted)?;
-        if !self.available || !available {
+        self.access_state(&self.native.lock(), granted, available)
+    }
+    fn access_state(
+        &self,
+        state: &ClockState,
+        granted: bool,
+        available: bool,
+    ) -> Result<(), Error> {
+        if !granted {
+            return Err(Error::Denied);
+        }
+        if self.locally_retired {
+            return Err(Error::Retired);
+        }
+        state.source.status()?;
+        if !state.available || !available {
             return Err(Error::Unavailable);
         }
         Ok(())
     }
-    pub(crate) const fn liveness(&self, granted: bool) -> Result<(), Error> {
-        if !granted {
-            return Err(Error::Denied);
-        }
-        self.source.status()
-    }
-    pub(crate) fn now(&mut self) -> Result<Reading, Error> {
-        self.access(true, true)?;
+    pub(crate) fn now(&self) -> Result<Reading, Error> {
+        let mut state = self.native.lock();
+        self.access_state(&state, true, true)?;
         Ok(Reading {
             domain: self.issuer.clone(),
-            offset: self.source.sample()?,
+            offset: self.native.sample(&mut state)?,
         })
     }
     fn due_offset(&self, offset: u64) -> Result<Due, Error> {
-        self.access(true, true)?;
-        self.source.representable(offset)?;
+        let state = self.native.lock();
+        self.access_state(&state, true, true)?;
+        state.source.representable(offset)?;
         Ok(Due {
             domain: self.issuer.clone(),
             offset,
         })
     }
     pub(crate) fn due_after(
-        &mut self,
+        &self,
         duration: u64,
     ) -> Result<(Reading, Due), Error> {
         let reading = self.now()?;
@@ -339,12 +384,21 @@ impl Clock {
         if due.domain != self.issuer {
             return Err(Error::Domain);
         }
-        self.access(true, true)?;
-        self.source.representable(due.offset)
+        let state = self.native.lock();
+        self.access_state(&state, true, true)?;
+        state.source.representable(due.offset)
     }
-    pub(crate) fn is_due(&mut self, due: &Due) -> Result<bool, Error> {
+    pub(crate) fn is_due(&self, due: &Due) -> Result<bool, Error> {
         self.validate(due)?;
         Ok(self.now()?.offset >= due.offset)
+    }
+    pub(crate) fn park_timeout(&self, due: &Due) -> Option<Duration> {
+        if self.is_custom() {
+            return None;
+        }
+        Some(self.now().map_or(Duration::ZERO, |now| {
+            Duration::from_nanos(due.offset.saturating_sub(now.offset))
+        }))
     }
     fn decode(
         &self,
@@ -357,7 +411,9 @@ impl Clock {
         let bytes: [u8; 8] =
             operand.key().try_into().map_err(|_| Failure::Fault)?;
         let offset = u64::from_le_bytes(bytes);
-        self.source
+        self.native
+            .lock()
+            .source
             .representable(offset)
             .map_err(|_| Failure::Fault)?;
         Ok(offset)
@@ -373,13 +429,16 @@ impl Clock {
     /// Observe floor-rounded nanoseconds and issue exactly eight private bytes.
     /// Denial, retirement, stable poison and unavailability precede sampling.
     pub(crate) fn monotonic_now(
-        &mut self,
+        &self,
         witness: &ResourceType,
         granted: bool,
         available: bool,
     ) -> Result<Value, Failure> {
-        self.access(granted, available)?;
-        let offset = self.source.sample()?;
+        let offset = {
+            let mut state = self.native.lock();
+            self.access_state(&state, granted, available)?;
+            self.native.sample(&mut state)?
+        };
         Ok(self.issuer.issue(witness, Rc::from(offset.to_le_bytes())))
     }
 
@@ -426,17 +485,18 @@ impl ClockDomain {
 
     /// Supplier control only; this is not a language observation or a grant.
     pub fn advance(&mut self, tick: u64) -> Result<u64, Error> {
-        self.clock.source.advance(tick)
+        self.clock.advance(tick)
     }
 
     /// Record stable Provider poison without sampling or checking grants.
     pub fn provider_failed(&mut self) -> Error {
-        self.clock.source.provider_failed()
+        self.clock.provider_failed()
     }
 
     /// Retire the original binding; foreign bindings still report Domain.
     pub const fn retire(&mut self) {
-        self.clock.source.retire();
+        // A standalone domain never starts native waits.
+        self.clock.locally_retired = true;
     }
 
     fn access(&self, granted: bool, available: bool) -> Result<(), Failure> {
@@ -1059,7 +1119,7 @@ mod tests {
             clock.elapsed(reference(&value), reference(&value), true, true),
             Ok(0)
         );
-        assert_eq!(clock.clock.source.poison, None);
+        assert_eq!(clock.clock.native.lock().source.poison, None);
         assert_eq!(
             clock.monotonic_now(true, true).unwrap_err(),
             error(Error::ClockRollback)

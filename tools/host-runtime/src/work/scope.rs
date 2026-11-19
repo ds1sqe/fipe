@@ -2,14 +2,13 @@
 use super::interface::{Class, Op};
 use super::{
     refusal, Accounting, Book, Cause, Charge, Checked, Context, Deadline,
-    Dimension, Fault, Host, Ledger, Limits, Machine, OperationOptions, Rc,
-    RefCell, Refusal, ResourceDomain, Route, RunLimits, Running, Site, State,
-    Timing, Value,
+    Dimension, Duration, Fault, Host, Ledger, Limits, Machine,
+    OperationOptions, Rc, RefCell, Refusal, ResourceDomain, Route, RunLimits,
+    Running, Site, State, Timing, Value,
 };
 use fipe::{embed::Request, ir::Type, vm::Stop};
 #[cfg(feature = "native-io")]
 mod native_io;
-#[cfg(feature = "native-io")]
 use super::Observer;
 #[cfg(feature = "data")]
 mod data;
@@ -155,7 +154,7 @@ impl Scope {
         if identity != checked.context {
             return Err(Refusal::Context);
         }
-        let mut state = self.state.borrow_mut();
+        let state = self.state.borrow();
         if state.context.as_ref().is_some_and(|c| c != &identity)
             || state.generation != self.generation
         {
@@ -218,9 +217,9 @@ impl Scope {
         }
         let running = Rc::new(RefCell::new(Running {
             machine,
+            code: checked.code.clone(),
             source: checked.source.clone(),
             context: identity.clone(),
-            #[cfg(any(feature = "native-io", feature = "data"))]
             execution: ResourceDomain::new(),
             call: None,
             pending: None,
@@ -286,9 +285,10 @@ impl Scope {
             }
         });
         if end.is_none() {
-            end = entry.running.borrow().pending_operation().and_then(|i| {
+            end = entry.running.borrow().pending_operation().and_then(|id| {
                 let state = self.state.borrow();
-                let work = &state.operations.works[i];
+                let work =
+                    &state.operations.works[state.operation_index(id)?];
                 if work.scope != Some(self.id) || work.task != Some(entry.id) {
                     return None;
                 }
@@ -337,6 +337,7 @@ impl Scope {
     fn finish_task(&mut self, i: usize, end: TaskEnd) {
         let entry = &mut self.entries[i];
         let mut running = entry.running.borrow_mut();
+        running.abandon_timer(entry.requested.unwrap_or(Cause::ScopeExit));
         running.pending = None;
         running.call = None;
         running.machine.abandon();
@@ -390,6 +391,7 @@ impl Scope {
                 state.request_stop(i, Cause::Requested);
             }
         }
+        state.clock.native.wake();
         drop(state);
         self.closed = true;
         Ok(self.status())
@@ -423,6 +425,28 @@ impl Scope {
             Join::Pending(status)
         })
     }
+    /// Park after a pass has no runnable tasks, including this Scope's earliest
+    /// Standard task deadline in the Host's event wait.
+    pub fn wait_for_event(
+        &self,
+        host: &Host,
+        timeout: Option<Duration>,
+    ) -> Result<(), Refusal> {
+        self.host(host)?;
+        let timeout = {
+            let state = self.state.borrow();
+            self.entries
+                .iter()
+                .filter(|entry| entry.end.is_none())
+                .filter_map(|entry| entry.deadline.as_ref())
+                .filter_map(|due| state.clock.park_timeout(due))
+                .chain(timeout)
+                .min()
+        };
+        host.wait_for_event(timeout);
+        Ok(())
+    }
+
     pub fn observe(
         &mut self,
         host: &mut Host,
@@ -441,7 +465,6 @@ impl Scope {
         host.state.borrow_mut().begin_pass(self.limits.attempts);
         let count = self.entries.len();
         let mut stops = 0;
-        #[cfg(any(feature = "native-io", feature = "data"))]
         let mut observations = 0;
         let mut deliveries = 0;
         for offset in 0..count {
@@ -459,9 +482,8 @@ impl Scope {
             ));
             let handle = self.entries[i].running.clone();
             let mut running = handle.borrow_mut();
-            #[cfg(feature = "native-io")]
             if let Some(observer) = running
-                .pending_work()
+                .pending_association()
                 .map(|association| Observer(association.clone()))
             {
                 if observations >= self.limits.observations
@@ -555,8 +577,7 @@ impl Scope {
                         || (class == Class::Delivery
                             && deliveries >= self.limits.deliveries);
                     if !deferred {
-                        match running.dispatch(host) {
-                            #[cfg(feature = "native-io")]
+                        match running.dispatch(host, request) {
                             Route::Pending(_) => {}
                             #[cfg(feature = "data")]
                             Route::Metadata(_) => {}

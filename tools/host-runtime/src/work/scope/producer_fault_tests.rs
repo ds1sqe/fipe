@@ -376,10 +376,13 @@ fn waiting_on_another_owned_work_ignores_failed_producer_until_its_wait() {
                 .entry(&owner)
                 .running
                 .borrow()
-                .pending_work()
+                .pending_association()
                 .unwrap()
                 .work;
-            assert_eq!(pending, 1);
+            assert_eq!(
+                pending,
+                f.host.state.borrow().operations.works[1].status.id
+            );
             assert!(f.host.state.borrow().operations.works[1]
                 .control
                 .borrow()
@@ -715,7 +718,9 @@ fn start_read_defers_when_another_start_spends_the_pass_attempt() {
         for _ in 0..100 {
             let stop = running.machine.next_stop(RunLimits::default()).unwrap();
             assert!(!matches!(stop, Stop::Done(_)), "unexpected {stop:?}");
-            if let Stop::Request(Request::Call { declaration, .. }) = stop {
+            if let Stop::Request(request @ Request::Call { declaration, .. }) =
+                stop
+            {
                 let start = {
                     let view = running.machine.view().unwrap();
                     view.tables().declarations[declaration]
@@ -725,7 +730,8 @@ fn start_read_defers_when_another_start_spends_the_pass_attempt() {
                 if start {
                     break;
                 }
-                let Route::Reply(result) = running.dispatch(&fixture.host)
+                let Route::Reply(result) =
+                    running.dispatch(&fixture.host, request)
                 else {
                     panic!("inline acquisition")
                 };

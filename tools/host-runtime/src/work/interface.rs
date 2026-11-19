@@ -2,7 +2,6 @@
 #[cfg(feature = "native-io")]
 use super::native_io;
 use super::time::TimeReply;
-#[cfg(any(feature = "native-io", feature = "data"))]
 use super::Span;
 use super::Value;
 use super::{
@@ -31,8 +30,8 @@ pub struct Selection<'a> {
 }
 /// Time effect groups, independent of declaration installation.
 ///
-/// Monotonic and wall observations are independently selectable. Timer selection
-/// is refused until its implementation is available. All false installs types only.
+/// Monotonic observations, wall observations and sleep are independently
+/// selectable. All false installs types only.
 /// A Context reset creates new checked type witnesses: earlier Instants are
 /// refused at the input boundary before a handler runs. With the same original
 /// witness, a foreign clock issuer instead produces the time error `Domain`.
@@ -61,13 +60,6 @@ impl Selection<'_> {
         }
         if self.data.is_some() && !cfg!(feature = "data") {
             return Err(Refusal::Selection("app.data requires data"));
-        }
-        if let Some(groups) = self.time {
-            if groups.timer {
-                return Err(Refusal::Selection(
-                    "time timer handlers are not implemented",
-                ));
-            }
         }
         Ok(())
     }
@@ -104,6 +96,7 @@ pub(super) enum TimeOp {
     MonotonicNow,
     Elapsed,
     WallNow,
+    Sleep,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Op {
@@ -127,6 +120,7 @@ impl Op {
         ),
         ("time_effects", "elapsed", Self::Time(TimeOp::Elapsed)),
         ("time_effects", "wall_now", Self::Time(TimeOp::WallNow)),
+        ("time_effects", "sleep", Self::Time(TimeOp::Sleep)),
         ("app.work", "file", Self::Work(WorkOp::File)),
         ("app.work", "stream", Self::Work(WorkOp::Stream)),
         ("app.work", "start_read", Self::Work(WorkOp::StartRead)),
@@ -194,9 +188,7 @@ pub(super) struct Call {
     pub(super) arguments: Vec<Value>,
     /// The pending result's resource type, read through the `Invocation`.
     pub(super) witness: Option<ResourceType>,
-    #[cfg(any(feature = "native-io", feature = "data"))]
     pub(super) namespace_index: usize,
-    #[cfg(any(feature = "native-io", feature = "data"))]
     pub(super) span: Span,
 }
 pub(super) type Machine = CheckedMachine<'static, (), Call>;
@@ -247,6 +239,7 @@ pub(super) fn profile(
                     selection.time?.monotonic
                 }
                 Op::Time(TimeOp::WallNow) => selection.time?.wall,
+                Op::Time(TimeOp::Sleep) => selection.time?.timer,
                 Op::Work(_) => !selection.work?.0.contains(&label),
                 Op::Data(_) => !selection.data?.0.contains(&label),
             };
@@ -260,7 +253,12 @@ pub(super) fn profile(
                     Call {
                         op,
                         time_reply: matches!(op, Op::Time(_))
-                            .then(|| TimeReply::new(&call))
+                            .then(|| {
+                                TimeReply::new(
+                                    &call,
+                                    op == Op::Time(TimeOp::Sleep),
+                                )
+                            })
                             .flatten(),
                         arguments: call.arguments().to_vec(),
                         witness: match op {
@@ -282,9 +280,7 @@ pub(super) fn profile(
                             }
                             _ => call.pending_resource_type().ok(),
                         },
-                        #[cfg(any(feature = "native-io", feature = "data"))]
                         namespace_index: call.namespace(),
-                        #[cfg(any(feature = "native-io", feature = "data"))]
                         span: call.site(),
                     }
                 },
@@ -304,6 +300,7 @@ mod tests {
             (Op::Time(TimeOp::MonotonicNow), Class::Delivery),
             (Op::Time(TimeOp::Elapsed), Class::Delivery),
             (Op::Time(TimeOp::WallNow), Class::Delivery),
+            (Op::Time(TimeOp::Sleep), Class::Delivery),
             (Op::Work(WorkOp::File), Class::Inline),
             (Op::Work(WorkOp::Stream), Class::Inline),
             (Op::Work(WorkOp::View), Class::Inline),
@@ -346,9 +343,9 @@ mod registry_tests {
     fn expected(op: Op) -> (&'static str, &'static str, &'static str) {
         match op {
             Op::Time(op) => ("time_effects", match op {
-                TimeOp::MonotonicNow => "monotonic_now", TimeOp::Elapsed => "elapsed", TimeOp::WallNow => "wall_now",
+                TimeOp::MonotonicNow => "monotonic_now", TimeOp::Elapsed => "elapsed", TimeOp::WallNow => "wall_now", TimeOp::Sleep => "sleep",
             }, match op {
-                TimeOp::MonotonicNow => "time.monotonic_now ()", TimeOp::Elapsed => "time.now () | { Ok a => time.elapsed a a, Err e => Err e }", TimeOp::WallNow => "time.wall_now ()",
+                TimeOp::MonotonicNow => "time.monotonic_now ()", TimeOp::Elapsed => "time.now () | { Ok a => time.elapsed a a, Err e => Err e }", TimeOp::WallNow => "time.wall_now ()", TimeOp::Sleep => "time.sleep (time.Duration 0)",
             }),
             Op::Work(op) => ("app.work", match op {
                 WorkOp::File => "file",
@@ -415,7 +412,7 @@ mod registry_tests {
                 time: time.then_some(TimeGroups {
                     monotonic: true,
                     wall: true,
-                    timer: false,
+                    timer: time,
                 }),
                 work: cfg!(feature = "native-io").then_some(Withheld(&[])),
                 data: cfg!(feature = "data").then_some(Withheld(&[])),
@@ -509,7 +506,6 @@ mod registry_tests {
                 })
                 .collect();
             compiled.sort_unstable();
-            actual.retain(|row| *row != ("time_effects", "sleep"));
             assert_eq!(compiled, actual);
         }
     }
@@ -517,12 +513,6 @@ mod registry_tests {
     #[test]
     fn every_registered_operation_has_an_entry_and_withholding_removes_it() {
         let mut full = context(true);
-        let sleep = full.prepare("time.sleep (time.Duration 0)").unwrap();
-        let mut machine = Machine::new(full.profile.clone(), Some(100_000));
-        assert!(matches!(
-            machine.run(&sleep.code, RunLimits::default()),
-            Err(RunError::MissingMember { .. })
-        ));
         for &(namespace, label, op) in Op::MEMBERS {
             let compiled = match op {
                 Op::Time(_) => true,
@@ -550,7 +540,7 @@ mod registry_tests {
                         Op::Time(TimeOp::MonotonicNow | TimeOp::Elapsed)
                     ),
                     wall: !matches!(op, Op::Time(TimeOp::WallNow)),
-                    timer: false,
+                    timer: !matches!(op, Op::Time(TimeOp::Sleep)),
                 }),
                 work: cfg!(feature = "native-io").then_some(Withheld(&labels)),
                 data: cfg!(feature = "data").then_some(Withheld(&labels)),
@@ -614,7 +604,8 @@ mod registry_tests {
                     call.witness.as_ref().map_or_else(
                         || match call.op {
                             Op::Work(WorkOp::Wait) => Value::text(""),
-                            Op::Data(
+                            Op::Time(TimeOp::Sleep)
+                            | Op::Data(
                                 DataOp::Write | DataOp::Set | DataOp::Store,
                             ) => Value::Unit,
                             _ => Value::Int(0),
