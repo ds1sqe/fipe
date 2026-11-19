@@ -7,6 +7,7 @@ use crate::{
     value::{resource::Forest, Prelude, Value},
 };
 use alloc::{rc::Rc, vec::Vec};
+use core::cell::OnceCell;
 
 /// An instantiated call site; requirements are compared only after graph closure.
 pub(super) struct Call {
@@ -398,6 +399,7 @@ impl<'a> InputRoots<'a> {
         )?;
         let mut references = references.to_vec();
         let mut trace = Trace {
+            predecessors: Some(OnceCell::new()),
             program,
             contexts: Vec::new(),
             calls: Vec::new(),
@@ -515,17 +517,13 @@ impl<'a> InputRoots<'a> {
                         &[body],
                         meter,
                     )?;
-                    for site in discovered {
-                        meter.work(
-                            u64::try_from(references.len()).map_err(|_| {
-                                meter.refuse(super::RunBound::Work)
-                            })?,
-                        )?;
-                        if !references.contains(&site) {
-                            meter.edges(1)?;
-                            references.push(site);
-                        }
-                    }
+                    Predecessors::extend(
+                        trace.predecessors.as_mut(),
+                        program,
+                        &mut references,
+                        discovered,
+                        meter,
+                    )?;
                 }
                 let mut present = false;
                 for &(current, block) in &references {
@@ -947,6 +945,7 @@ impl<'a> InputRoots<'a> {
                     trace.default_facts(meter)?,
                 );
         }
+        trace.predecessors = None;
         Ok(trace)
     }
 }
@@ -2195,7 +2194,176 @@ impl Feasible {
     }
 }
 
+/// Incoming edges of authenticated blocks, in reference discovery order.
+#[derive(Default)]
+struct Predecessors {
+    bodies: Vec<Vec<Vec<usize>>>,
+}
+
+impl Predecessors {
+    fn add(
+        &mut self,
+        program: &crate::mir::Program,
+        (body, block): (usize, usize),
+        meter: &RunMeter,
+    ) -> Result<(), RunError> {
+        use crate::mir::Terminator;
+        let invalid = || RunError::InvalidReference {
+            at: Locator {
+                body: Some(body),
+                block: Some(block),
+                ..Locator::default()
+            },
+        };
+        meter.work(1)?;
+        let blocks = &program.bodies.get(body).ok_or_else(invalid)?.blocks;
+        let terminator = &blocks.get(block).ok_or_else(invalid)?.terminator;
+        let mut edge = |target: usize| -> Result<(), RunError> {
+            meter.work(1)?;
+            if target >= blocks.len() {
+                return Err(invalid());
+            }
+            if body >= self.bodies.len() {
+                meter.nodes(body + 1 - self.bodies.len())?;
+                self.bodies.resize_with(body + 1, Vec::new);
+            }
+            let targets = &mut self.bodies[body];
+            if target >= targets.len() {
+                meter.nodes(target + 1 - targets.len())?;
+                targets.resize_with(target + 1, Vec::new);
+            }
+            let incoming = &mut targets[target];
+            // Several switch arms (or both test arms) may lead here.
+            if incoming.last() != Some(&block) {
+                meter.edges(1)?;
+                incoming.push(block);
+            }
+            Ok(())
+        };
+        match terminator {
+            Terminator::Goto(target) | Terminator::Call { target, .. } => {
+                edge(*target)?;
+            }
+            Terminator::Test { pass, fail, .. } => {
+                edge(*pass)?;
+                edge(*fail)?;
+            }
+            Terminator::Switch {
+                cases, otherwise, ..
+            } => {
+                for (_, target) in cases {
+                    edge(*target)?;
+                }
+                if let Some(target) = otherwise {
+                    edge(*target)?;
+                }
+            }
+            Terminator::Return | Terminator::Unreachable => (),
+        }
+        Ok(())
+    }
+
+    fn extend(
+        mut index: Option<&mut OnceCell<Self>>,
+        program: &crate::mir::Program,
+        references: &mut Vec<(usize, usize)>,
+        discovered: Vec<(usize, usize)>,
+        meter: &RunMeter,
+    ) -> Result<(), RunError> {
+        for site in discovered {
+            meter.work(
+                u64::try_from(references.len())
+                    .map_err(|_| meter.refuse(RunBound::Work))?,
+            )?;
+            if !references.contains(&site) {
+                meter.edges(1)?;
+                if let Some(index) =
+                    index.as_deref_mut().and_then(OnceCell::get_mut)
+                {
+                    index.add(program, site, meter)?;
+                }
+                references.push(site);
+            }
+        }
+        Ok(())
+    }
+
+    fn get<'p>(
+        index: Option<&'p OnceCell<Self>>,
+        program: &'p crate::mir::Program,
+        references: &'p [(usize, usize)],
+        body: usize,
+        target: usize,
+        meter: &'p RunMeter,
+    ) -> Result<impl Iterator<Item = Result<usize, RunError>> + 'p, RunError>
+    {
+        // Short lists can be scanned without allocating an incoming-edge table.
+        let (scan, indexed): (&[_], &[usize]) =
+            if let Some(cell) = index.filter(|_| references.len() > 32) {
+                if cell.get().is_none() {
+                    meter.nodes(1)?;
+                    let mut incoming = Self::default();
+                    for &site in references {
+                        incoming.add(program, site, meter)?;
+                    }
+                    let _ = cell.set(incoming);
+                }
+                meter.work(1)?;
+                (
+                    &[],
+                    cell.get()
+                        .and_then(|index| index.bodies.get(body))
+                        .and_then(|targets| targets.get(target))
+                        .map_or(&[], Vec::as_slice),
+                )
+            } else {
+                (references, &[])
+            };
+        let scanned = scan
+            .iter()
+            .map(move |&(owner, block)| {
+                use crate::mir::Terminator;
+                meter.work(1)?;
+                if owner != body {
+                    return Ok(None);
+                }
+                let prior = program
+                    .bodies
+                    .get(body)
+                    .and_then(|b| b.blocks.get(block))
+                    .ok_or_else(|| RunError::InvalidReference {
+                        at: Locator::default(),
+                    })?;
+                let reaches = match &prior.terminator {
+                    Terminator::Goto(to)
+                    | Terminator::Call { target: to, .. } => *to == target,
+                    Terminator::Test { pass, fail, .. } => {
+                        *pass == target || *fail == target
+                    }
+                    Terminator::Switch {
+                        cases, otherwise, ..
+                    } => {
+                        meter.work(
+                            u64::try_from(cases.len())
+                                .map_err(|_| meter.refuse(RunBound::Work))?,
+                        )?;
+                        *otherwise == Some(target)
+                            || cases.iter().any(|(_, to)| *to == target)
+                    }
+                    Terminator::Return | Terminator::Unreachable => false,
+                };
+                Ok(reaches.then_some(block))
+            })
+            .filter_map(Result::transpose);
+        Ok(scanned.chain(indexed.iter().map(|&p| {
+            meter.work(1)?;
+            Ok(p)
+        })))
+    }
+}
+
 pub(super) struct Trace<'a> {
+    predecessors: Option<OnceCell<Predecessors>>,
     program: &'a crate::mir::Program,
     pub(super) contexts: Vec<Context<'a>>,
     pub(super) calls: Vec<Call>,
@@ -10990,45 +11158,24 @@ impl<'a> Trace<'a> {
                     }
                     if item.block != 0 {
                         let mut found = false;
-                        for &(current, predecessor) in references {
-                            meter.work(1)?;
-                            if current != context.body {
-                                continue;
-                            }
+                        for predecessor in Predecessors::get(
+                            self.predecessors.as_ref(),
+                            program,
+                            references,
+                            context.body,
+                            item.block,
+                            meter,
+                        )? {
+                            let predecessor = predecessor?;
                             let prior = body
                                 .blocks
                                 .get(predecessor)
                                 .ok_or_else(invalid)?;
-                            let reaches = match &prior.terminator {
-                                Terminator::Goto(target)
-                                | Terminator::Call { target, .. } => {
-                                    *target == item.block
-                                }
-                                Terminator::Switch {
-                                    cases, otherwise, ..
-                                } => {
-                                    meter.work(
-                                        u64::try_from(cases.len()).map_err(
-                                            |_| meter.refuse(RunBound::Work),
-                                        )?,
-                                    )?;
-                                    *otherwise == Some(item.block)
-                                        || cases.iter().any(|(_, target)| {
-                                            *target == item.block
-                                        })
-                                }
-                                Terminator::Test { pass, fail, .. } => {
-                                    *pass == item.block || *fail == item.block
-                                }
-                                _ => false,
-                            };
-                            if !reaches
-                                || !context.feasible.edge(
-                                    predecessor,
-                                    item.block,
-                                    meter,
-                                )?
-                            {
+                            if !context.feasible.edge(
+                                predecessor,
+                                item.block,
+                                meter,
+                            )? {
                                 continue;
                             }
                             found = true;
@@ -11704,50 +11851,24 @@ impl<'a> Trace<'a> {
                         }
                     }
                     if !defined {
-                        for &(current, predecessor) in references {
-                            meter.work(1)?;
-                            if current != context.body {
-                                continue;
-                            }
+                        for predecessor in Predecessors::get(
+                            self.predecessors.as_ref(),
+                            program,
+                            references,
+                            context.body,
+                            item.block,
+                            meter,
+                        )? {
+                            let predecessor = predecessor?;
                             let prior = body
                                 .blocks
                                 .get(predecessor)
                                 .ok_or_else(invalid)?;
-                            let reaches = match &prior.terminator {
-                                Terminator::Goto(target)
-                                | Terminator::Call { target, .. } => {
-                                    *target == item.block
-                                }
-                                Terminator::Switch {
-                                    cases, otherwise, ..
-                                } => {
-                                    meter.work(
-                                        u64::try_from(cases.len()).map_err(
-                                            |_| {
-                                                meter.refuse(
-                                                    super::RunBound::Work,
-                                                )
-                                            },
-                                        )?,
-                                    )?;
-                                    otherwise == &Some(item.block)
-                                        || cases.iter().any(|(_, target)| {
-                                            *target == item.block
-                                        })
-                                }
-                                Terminator::Test { pass, fail, .. } => {
-                                    *pass == item.block || *fail == item.block
-                                }
-                                Terminator::Return
-                                | Terminator::Unreachable => false,
-                            };
-                            if !reaches
-                                || !context.feasible.edge(
-                                    predecessor,
-                                    item.block,
-                                    meter,
-                                )?
-                            {
+                            if !context.feasible.edge(
+                                predecessor,
+                                item.block,
+                                meter,
+                            )? {
                                 continue;
                             }
                             if let Terminator::Switch { value, .. } =
@@ -12055,6 +12176,7 @@ fn borrowed_values<'a>(
         }
     }
     let mut trace = Trace {
+        predecessors: None,
         program,
         contexts: alloc::vec![Context {
             entered_by: None,
@@ -21506,6 +21628,7 @@ mod tests {
                 setup.work(u64::try_from(extent).unwrap()).unwrap();
             }
             Trace {
+                predecessors: None,
                 program: trace.program,
                 contexts: trace
                     .contexts
@@ -22508,6 +22631,7 @@ mod tests {
         )
         .unwrap();
         let mut trace = Trace {
+            predecessors: None,
             program,
             contexts: vec![Context {
                 entered_by: None,
