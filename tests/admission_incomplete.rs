@@ -762,10 +762,10 @@ fn tag_prelude(eq: bool) -> Declarations {
     declarations
 }
 
-/// Each line on the `CheckedMachine`, with the handler calls of its run.
-type CheckedLine = (Result<Outcome<Result<Value, Fault>>, RunError>, usize);
+/// Each line's outcome, host call count and charged fuel.
+type TagLine = (Result<Outcome<Result<Value, Fault>>, RunError>, usize, u64);
 
-fn tag_checked_lines(eq: bool, lines: &[&str]) -> Vec<CheckedLine> {
+fn tag_checked_lines(eq: bool, lines: &[&str]) -> Vec<TagLine> {
     let mut session = CheckedSession::new(
         tag_prelude(eq),
         check::Options::default(),
@@ -790,15 +790,12 @@ fn tag_checked_lines(eq: bool, lines: &[&str]) -> Vec<CheckedLine> {
                 }
                 outcome
             });
-            (ran, host.calls.len())
+            (ran, host.calls.len(), machine.charged())
         })
         .collect()
 }
 
-fn tag_ordinary_lines(
-    eq: bool,
-    lines: &[&str],
-) -> Vec<Outcome<Result<Value, Fault>>> {
+fn tag_ordinary_lines(eq: bool, lines: &[&str]) -> Vec<TagLine> {
     let mut session = fipe::session::Session::new(tag_prelude(eq));
     let mut machine = Machine::new(Some(10_000_000));
     lines
@@ -810,11 +807,15 @@ fn tag_ordinary_lines(
             assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
             let program = fipe::compile::compile(report.unit.as_ref().unwrap());
             let mut outcome = machine.run(&program);
-            while let Outcome::Request(_) = outcome {
-                outcome =
-                    machine.reply(&program, Reply::Value(Ok(Value::Int(1))));
+            let mut calls = 0;
+            while let Outcome::Request(Request::Call { arguments, .. }) =
+                outcome
+            {
+                calls += 1;
+                outcome = machine
+                    .reply(&program, Reply::Value(Ok(arguments[0].clone())));
             }
-            outcome
+            (Ok(outcome), calls, machine.charged())
         })
         .collect()
 }
@@ -837,7 +838,7 @@ fn a_walk_that_can_reach_an_uninstalled_prelude_row_is_refused() {
         (true, "xs: Vec<Show> = [Tag 1]\nshow xs"),
         (true, "xs: Vec<Eq> = [Tag 1]\nxs == xs"),
     ];
-    let refused = |line: &CheckedLine| {
+    let refused = |line: &TagLine| {
         matches!(
             line,
             (
@@ -845,7 +846,7 @@ fn a_walk_that_can_reach_an_uninstalled_prelude_row_is_refused() {
                     RunError::MissingIntrinsic { at, .. }
                         | RunError::IncompatibleIntrinsic { at, .. }
                 ),
-                0
+                0, _
             ) if at.body.is_some()
         )
     };
@@ -859,7 +860,7 @@ fn a_walk_that_can_reach_an_uninstalled_prelude_row_is_refused() {
             let checked = tag_checked_lines(eq, &lines);
             let (last, earlier) = checked.split_last().unwrap();
             assert!(refused(last), "{lines:?}: {checked:?}");
-            for (ran, calls) in earlier {
+            for (ran, calls, _) in earlier {
                 assert!(matches!(ran, Ok(Outcome::Done(Ok(_)))), "{ran:?}");
                 assert_eq!(*calls, 1);
             }
@@ -891,22 +892,28 @@ fn an_uninstalled_prelude_row_leaves_other_runs_alone() {
             false,
             &["use methods\ne0 = methods.good 1\nt = Tag 1\n[3, 1, 2] | sort"],
         ),
+        // The closure puts Tag.show in the tables, but the run never calls it.
+        (false, &["t = Tag 1\nf = x => show x\nlen \"ab\""]),
+        (false, &["f = u => show (Tag 1)\nlen \"ab\""]),
+        (
+            false,
+            &["use methods\ne0 = methods.good 1\nt = Tag 1\nf = x => show x\nlen \"ab\""],
+        ),
     ] {
-        let checked = tag_checked_lines(eq, lines)
-            .into_iter()
-            .map(|(ran, _)| ran)
-            .collect::<Vec<_>>();
-        let ordinary = tag_ordinary_lines(eq, lines)
-            .into_iter()
-            .map(Ok)
-            .collect::<Vec<_>>();
+        let checked = tag_checked_lines(eq, lines);
+        let ordinary = tag_ordinary_lines(eq, lines);
         assert_eq!(checked, ordinary, "{lines:?}");
     }
-    let checked = tag_checked_lines(false, &["(Tag 1).show"]);
-    assert!(
-        matches!(checked[..], [(Err(RunError::MissingIntrinsic { .. }), 0)]),
-        "{checked:?}"
-    );
+    for text in ["show (Tag 1)", "(Tag 1).show"] {
+        let checked = tag_checked_lines(false, &[text]);
+        assert!(
+            matches!(
+                checked[..],
+                [(Err(RunError::MissingIntrinsic { .. }), 0, _)]
+            ),
+            "{text}: {checked:?}"
+        );
+    }
 }
 
 /// A generic field read (`e.size` in a global function) selects a field row,
