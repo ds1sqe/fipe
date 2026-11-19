@@ -33,7 +33,7 @@ pub mod source;
 /// Non-finite floats, non-canonical Big integers and malformed creation
 /// generation/revision counters refuse [`TransferError::InvalidPacket`].
 ///
-/// Measured with Rust 1.98.1, 64-bit release builds, including checked
+/// Measured with Rust 1.98.1, 64-bit debug builds, including checked
 /// Prelude evidence. Independent fresh export/import meters were checked
 /// against external cumulative allocator requests including reallocations;
 /// import excludes profile construction.
@@ -42,10 +42,10 @@ pub mod source;
 ///
 /// | Program | Packet bytes | Export | Import |
 /// | --- | ---: | ---: | ---: |
-/// | Captured Text closure | 5,181,979 | 144,409,785 | 157,333,338 |
-/// | Integer identity | 5,179,167 | 144,112,560 | 145,641,855 |
-/// | Standard `wc.fipe` | 6,277,386 | 166,930,736 | 374,064,871 |
-/// | Prelude map/filter/sort | 5,206,585 | 165,356,674 | 253,330,503 |
+/// | Captured Text closure | 5,155,709 | 144,944,794 | 170,805,779 |
+/// | Integer identity | 5,150,813 | 144,032,101 | 145,619,212 |
+/// | Standard `wc.fipe` | 6,193,848 | 166,744,070 | 374,010,925 |
+/// | Prelude map/filter/sort | 5,178,070 | 165,375,278 | 253,358,403 |
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransferLimits {
     /// Ordinary graph, comparison and work quotas for this attempt.

@@ -734,7 +734,7 @@ share the same transfer allocation ledger and reserve before allocation. They
 deliberately overcount comparisons and possible simultaneous buffers; they do
 not measure the allocator. Ordinary admission has no transfer observer.
 
-Measured with Rust 1.98.1, 64-bit release builds and independent fresh
+Measured with Rust 1.98.1, 64-bit debug builds and independent fresh
 export/import meters. An external counting allocator checked cumulative
 allocation requests, including reallocations; import excludes profile
 construction. Import charges below are the minimum successful allocation
@@ -744,10 +744,10 @@ serialized wire length.
 
 | Program | Packet bytes | Export allocation charge | Import allocation charge |
 | --- | ---: | ---: | ---: |
-| Captured Text closure | 5,181,979 | 144,409,785 | 157,333,338 |
-| Integer identity | 5,179,167 | 144,112,560 | 145,641,855 |
-| Standard `wc.fipe` | 6,277,386 | 166,930,736 | 374,064,871 |
-| Prelude map/filter/sort | 5,206,585 | 165,356,674 | 253,330,503 |
+| Captured Text closure | 5,155,709 | 144,944,794 | 170,805,779 |
+| Integer identity | 5,150,813 | 144,032,101 | 145,619,212 |
+| Standard `wc.fipe` | 6,193,848 | 166,744,070 | 374,010,925 |
+| Prelude map/filter/sort | 5,178,070 | 165,375,278 | 253,358,403 |
 
 ## Call identity
 

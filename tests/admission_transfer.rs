@@ -1139,7 +1139,8 @@ fn distinct_text_captures_fit_the_default_work_limit() {
 
 #[test]
 fn data_allocation_allowances_stay_within_measured_envelopes() {
-    // Counting-allocator reference requests on the qualified 64-bit build.
+    // The integer ceiling retains the original three-times envelope.
+    // The string reference measures the shared registry on a 64-bit build.
     for (kind, values, actual, ratio) in [
         (
             "Integer",
@@ -1154,7 +1155,7 @@ fn data_allocation_allowances_stay_within_measured_envelopes() {
                     .map(|index| Value::text(&index.to_string()))
                     .collect(),
             ),
-            21_506_026usize,
+            17_275_682usize,
             6,
         ),
     ] {
@@ -1247,10 +1248,8 @@ fn captured_allocation_allowances_stay_within_measured_envelopes() {
     reason = "keep measured fixtures beside their transactional charge assertions"
 )]
 fn allocation_allowances_pin_export_and_import_layouts() {
-    // This target forbids unsafe allocators. Pin exact charges and maxima of
-    // external Rust 1.98.1/64-bit allocation measurements (five runs plus the
-    // boundary search). Export::keys address order varies by a few map nodes;
-    // these observed floors are not exact allocator totals for every run.
+    // An external Rust 1.98.1 counting allocator measured the two calls
+    // five times on a 64-bit build, excluding profile construction.
     for (
         kind,
         values,
@@ -1264,28 +1263,28 @@ fn allocation_allowances_pin_export_and_import_layouts() {
             "String",
             Value::text(&"x".repeat(4 << 20)),
             false,
-            4_195_528,
+            4_195_264,
             4_194_648,
-            4_194_960,
+            4_194_776,
             4_194_536,
         ),
         (
             "Vec<Integer>",
             Value::seq((0..100_000).map(Value::Int).collect()),
             false,
-            11_201_760,
+            8_801_504,
             8_000_344,
-            4_800_872,
-            1_600_248,
+            2_400_696,
+            1_600_232,
         ),
         (
             "Vec<Integer>",
             Value::seq((0..100_000).map(Value::Int).collect()),
             true,
-            312_519_897,
-            312_438_629,
-            180_008_595,
-            193_758_616,
+            312_439_194,
+            312_415_958,
+            179_927_612,
+            193_735_945,
         ),
         (
             "Vec<String>",
@@ -1295,10 +1294,10 @@ fn allocation_allowances_pin_export_and_import_layouts() {
                     .collect(),
             ),
             true,
-            158_040_251,
-            155_061_197,
-            82_294_925,
-            96_105_736,
+            157_090_926,
+            155_038_528,
+            81_345_976,
+            96_083_067,
         ),
         (
             "Vec<Vec<Integer>>",
@@ -1308,10 +1307,10 @@ fn allocation_allowances_pin_export_and_import_layouts() {
                     .collect(),
             ),
             true,
-            290_513_231,
-            291_464_111,
-            132_080_966,
-            147_328_159,
+            290_410_918,
+            291_441_430,
+            131_978_933,
+            147_305_478,
         ),
     ] {
         let text = if captured {
@@ -1565,11 +1564,11 @@ fn retained_collection_walk_keeps_its_proof_after_transfer() {
 #[test]
 fn source_carrying_payload_has_exact_boundaries() {
     for (text, payload) in [
-        ("f = n => n + 1\nf", 35_648_590),
-        ("f = u => \"text\"\nf", 35_641_226),
+        ("f = n => n + 1\nf", 35_625_973),
+        ("f = u => \"text\"\nf", 35_618_608),
         (
             "type P: Show { n: Integer }\ng: () -> String = u => (P 1).show\ng",
-            35_644_715,
+            35_622_051,
         ),
     ] {
         let mut source = session();
