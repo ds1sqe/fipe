@@ -34,142 +34,71 @@ struct FrozenFunction {
     takes: Owned<Vec<Take>>,
 }
 
-fn enqueue<'a>(
-    value: &'a Known,
-    depth: usize,
-    nodes: &mut Vec<Option<Node>>,
-    pending: &mut Vec<(&'a Known, usize, usize)>,
-    out: &mut Export<'_>,
-) -> Result<usize> {
-    out.meter.depth(depth)?;
-    out.meter.grow(nodes, 1)?;
-    out.meter.grow(pending, 1)?;
-    let index = nodes.len();
-    nodes.push(None);
-    pending.push((value, index, depth));
-    Ok(index)
-}
-
-#[derive(Default)]
-struct Locals(Vec<Option<Known>>);
-impl Drop for Locals {
-    fn drop(&mut self) {
-        for value in self.0.iter_mut().filter_map(Option::take) {
-            value.release();
-        }
-    }
-}
-fn take(locals: &mut Locals, index: usize, parent: usize) -> Result<Known> {
-    if index <= parent {
-        return Err(invalid());
-    }
-    locals
-        .0
-        .get_mut(index)
-        .and_then(Option::take)
-        .ok_or_else(invalid)
-}
-
 impl Product for Known {
     type Owned = Frozen;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Frozen> {
         out.meter.add(super::super::TransferBound::Bytes, 8)?;
-        let mut nodes = Vec::new();
-        let mut pending = Vec::new();
-        enqueue(self, 1, &mut nodes, &mut pending, out)?;
-        while let Some((value, index, depth)) = pending.pop() {
-            out.meter.node()?;
-            out.meter.add(super::super::TransferBound::Bytes, 10)?;
-            out.meter.add(
-                super::super::TransferBound::Bytes,
-                value.parts.len().checked_mul(8).ok_or_else(invalid)?,
-            )?;
-            let child_depth = depth.checked_add(1).ok_or_else(invalid)?;
-            let mut parts = Vec::new();
-            out.meter.payload::<(String, Self)>(value.parts.len())?;
-            out.meter.grow(&mut parts, value.parts.len())?;
-            out.meter.edges(value.parts.len())?;
-            for (name, child) in &value.parts {
-                let name = name.freeze(out)?;
-                let child =
-                    enqueue(child, child_depth, &mut nodes, &mut pending, out)?;
-                parts.push((name, child));
-            }
-            let element = value
-                .element
-                .as_ref()
-                .map(|child| {
-                    enqueue(child, child_depth, &mut nodes, &mut pending, out)
+        let nodes =
+            super::tree::freeze(self, out, false, |value, enqueue, out| {
+                out.meter.add(super::super::TransferBound::Bytes, 10)?;
+                out.meter.add(
+                    super::super::TransferBound::Bytes,
+                    value.parts.len().checked_mul(8).ok_or_else(invalid)?,
+                )?;
+                let mut parts = Vec::new();
+                out.meter.payload::<(String, Self)>(value.parts.len())?;
+                out.meter.grow(&mut parts, value.parts.len())?;
+                out.meter.edges(value.parts.len())?;
+                for (name, child) in &value.parts {
+                    let name = name.freeze(out)?;
+                    let child = enqueue(child, out)?;
+                    parts.push((name, child));
+                }
+                let element = value
+                    .element
+                    .as_ref()
+                    .map(|child| enqueue(child, out))
+                    .transpose()?;
+                if element.is_some() {
+                    out.meter.payload::<Self>(1)?;
+                    out.meter.edges(1)?;
+                    out.meter.add(super::super::TransferBound::Bytes, 8)?;
+                }
+                let function = if let Some(function) = &value.function {
+                    out.meter.payload::<Function>(1)?;
+                    out.meter.node()?;
+                    out.meter.edges(1)?;
+                    out.meter.add(super::super::TransferBound::Bytes, 8)?;
+                    Some(FrozenFunction {
+                        parameters: function.parameters.freeze(out)?,
+                        result: enqueue(&function.result, out)?,
+                        feeds: function.feeds.freeze(out)?,
+                        takes: function.takes.freeze(out)?,
+                    })
+                } else {
+                    None
+                };
+                Ok(Node {
+                    failure: value.failure.freeze(out)?,
+                    meaning: value.meaning.freeze(out)?,
+                    phase: value.phase.freeze(out)?,
+                    pure: value.pure.freeze(out)?,
+                    demanded: value.demanded.freeze(out)?,
+                    holding: value.holding.freeze(out)?,
+                    range: value.range.freeze(out)?,
+                    exact: value.exact.freeze(out)?,
+                    boolean: value.boolean.freeze(out)?,
+                    names: value.names.freeze(out)?,
+                    parts,
+                    element,
+                    constructor: value.constructor.freeze(out)?,
+                    function,
                 })
-                .transpose()?;
-            if element.is_some() {
-                out.meter.payload::<Self>(1)?;
-                out.meter.edges(1)?;
-                out.meter.add(super::super::TransferBound::Bytes, 8)?;
-            }
-            let function = if let Some(function) = &value.function {
-                out.meter.payload::<Function>(1)?;
-                out.meter.node()?;
-                out.meter.edges(1)?;
-                out.meter.add(super::super::TransferBound::Bytes, 8)?;
-                Some(FrozenFunction {
-                    parameters: function.parameters.freeze(out)?,
-                    result: enqueue(
-                        &function.result,
-                        child_depth,
-                        &mut nodes,
-                        &mut pending,
-                        out,
-                    )?,
-                    feeds: function.feeds.freeze(out)?,
-                    takes: function.takes.freeze(out)?,
-                })
-            } else {
-                None
-            };
-            nodes[index] = Some(Node {
-                failure: value.failure.freeze(out)?,
-                meaning: value.meaning.freeze(out)?,
-                phase: value.phase.freeze(out)?,
-                pure: value.pure.freeze(out)?,
-                demanded: value.demanded.freeze(out)?,
-                holding: value.holding.freeze(out)?,
-                range: value.range.freeze(out)?,
-                exact: value.exact.freeze(out)?,
-                boolean: value.boolean.freeze(out)?,
-                names: value.names.freeze(out)?,
-                parts,
-                element,
-                constructor: value.constructor.freeze(out)?,
-                function,
-            });
-        }
-        let mut frozen = Vec::new();
-        out.meter.grow(&mut frozen, nodes.len())?;
-        out.meter.work(nodes.len())?;
-        for node in nodes {
-            frozen.push(node.ok_or_else(invalid)?);
-        }
-        Ok(Frozen { nodes: frozen })
+            })?;
+        Ok(Frozen { nodes })
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one checked arena pass keeps partially decoded facts behind their iterative drop guard"
-    )]
     fn thaw(frozen: &Frozen, input: &mut Import<'_>) -> Result<Self> {
-        input.meter.add(super::super::TransferBound::Bytes, 8)?;
-        let mut locals = Locals::default();
-        input.meter.grow(&mut locals.0, frozen.nodes.len())?;
-        input.meter.work(frozen.nodes.len())?;
-        locals.0.resize_with(frozen.nodes.len(), || None);
-        let mut heights = Vec::new();
-        input.meter.grow(&mut heights, frozen.nodes.len())?;
-        input.meter.work(frozen.nodes.len())?;
-        heights.resize(frozen.nodes.len(), 0_usize);
-        for (index, node) in frozen.nodes.iter().enumerate().rev() {
-            // Prepay iterative teardown for partial and complete owned trees.
-            input.meter.allocation::<Self>(4)?;
-            input.meter.node()?;
+        super::tree::thaw(&frozen.nodes, input, |node, child, input| {
             input.meter.add(
                 super::super::TransferBound::Bytes,
                 10_usize
@@ -207,16 +136,6 @@ impl Product for Known {
                 constructor: Option::<String>::thaw(&node.constructor, input)?,
                 function: None,
             });
-            let mut height = 1;
-            let mut child = |child: usize, input: &mut Import<'_>| {
-                input.meter.edges(1)?;
-                let depth = heights.get(child).copied().ok_or_else(invalid)?;
-                if depth == 0 {
-                    return Err(invalid());
-                }
-                height = height.max(depth.checked_add(1).ok_or_else(invalid)?);
-                take(&mut locals, child, index)
-            };
             let known = value.0.as_mut().expect("known facts");
             input.meter.payload::<(String, Self)>(node.parts.len())?;
             input.meter.grow(&mut known.parts, node.parts.len())?;
@@ -248,22 +167,8 @@ impl Product for Known {
                     takes,
                 }));
             }
-            heights[index] = height;
-            input.meter.depth(height)?;
-            // All decoded children now belong to this guard before the next
-            // fallible operation can inspect the parent.
-            locals.0[index] = Some(value.take());
-        }
-        let root = locals
-            .0
-            .first_mut()
-            .and_then(Option::take)
-            .ok_or_else(invalid)?;
-        let mut root = Owner::new(root);
-        if locals.0.iter().any(Option::is_some) {
-            return Err(invalid());
-        }
-        Ok(root.take())
+            Ok(value.take())
+        })
     }
     fn refs(
         _: &Frozen,

@@ -1359,6 +1359,7 @@ include!("schema.rs");
 mod constant;
 mod defaults;
 mod known;
+mod tree;
 
 pub enum FrozenValue {
     Unit,

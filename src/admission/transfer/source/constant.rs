@@ -1,6 +1,6 @@
 //! Prepared constants keep their nominal roots in the shared registry, while
 //! their owned children use a separate flat arena.
-use super::{invalid, Export, Import, Owner, Product, Ref, Result};
+use super::{invalid, Export, Import, Product, Ref, Result};
 use crate::{ir::Constant, token::Magnitude, value::Meaning};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 
@@ -28,48 +28,9 @@ enum Node {
     },
 }
 
-fn enqueue<'a>(
-    value: &'a Constant,
-    depth: usize,
-    nodes: &mut Vec<Option<Node>>,
-    pending: &mut Vec<(&'a Constant, usize, usize)>,
-    out: &mut Export<'_>,
-) -> Result<usize> {
-    out.meter.depth(depth)?;
-    out.meter.edges(1)?;
-    out.meter.add(super::super::TransferBound::Bytes, 8)?;
-    out.meter.grow(nodes, 1)?;
-    out.meter.grow(pending, 1)?;
-    let index = nodes.len();
-    nodes.push(None);
-    pending.push((value, index, depth));
-    Ok(index)
-}
-
-#[derive(Default)]
-struct Locals(Vec<Option<Constant>>);
-impl Drop for Locals {
-    fn drop(&mut self) {
-        for value in self.0.iter_mut().filter_map(Option::take) {
-            value.release();
-        }
-    }
-}
-fn take(locals: &mut Locals, child: usize, parent: usize) -> Result<Constant> {
-    if child <= parent {
-        return Err(invalid());
-    }
-    locals
-        .0
-        .get_mut(child)
-        .and_then(Option::take)
-        .ok_or_else(invalid)
-}
-
 fn children(
     indices: &[usize],
-    parent: usize,
-    locals: &mut Locals,
+    take: &mut dyn FnMut(usize, &mut Import<'_>) -> Result<Constant>,
     input: &mut Import<'_>,
 ) -> Result<crate::admission::producer::Constants> {
     let mut values = crate::admission::producer::Constants(Vec::new());
@@ -80,8 +41,7 @@ fn children(
     )?;
     input.meter.grow(&mut values.0, indices.len())?;
     for child in indices {
-        input.meter.edges(1)?;
-        values.0.push(take(locals, *child, parent)?);
+        values.0.push(take(*child, input)?);
     }
     Ok(values)
 }
@@ -89,112 +49,66 @@ fn children(
 impl Product for Constant {
     type Owned = Frozen;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Frozen> {
-        let mut nodes = Vec::new();
-        let mut pending = Vec::new();
-        enqueue(self, 1, &mut nodes, &mut pending, out)?;
-        while let Some((value, index, depth)) = pending.pop() {
-            out.meter.node()?;
-            out.meter.add(super::super::TransferBound::Bytes, 1)?;
-            let depth = depth.checked_add(1).ok_or_else(invalid)?;
-            let node = match value {
-                Self::Unit => Node::Unit,
-                Self::Integer {
-                    negative,
-                    magnitude,
-                } => Node::Integer {
-                    negative: negative.freeze(out)?,
-                    magnitude: magnitude.freeze(out)?,
-                },
-                Self::F32(bits) => Node::F32(bits.freeze(out)?),
-                Self::F64(bits) => Node::F64(bits.freeze(out)?),
-                Self::Text(text) => Node::Text(text.freeze(out)?),
-                Self::Sequence(parts)
-                | Self::Tuple(parts)
-                | Self::Record { fields: parts, .. } => {
-                    out.meter.payload::<Self>(parts.len())?;
-                    out.meter.add(super::super::TransferBound::Bytes, 8)?;
-                    let mut children = Vec::new();
-                    out.meter.grow(&mut children, parts.len())?;
-                    for child in parts {
-                        children.push(enqueue(
-                            child,
-                            depth,
-                            &mut nodes,
-                            &mut pending,
-                            out,
-                        )?);
+        let nodes =
+            super::tree::freeze(self, out, true, |value, enqueue, out| {
+                out.meter.add(super::super::TransferBound::Bytes, 1)?;
+                let node = match value {
+                    Self::Unit => Node::Unit,
+                    Self::Integer {
+                        negative,
+                        magnitude,
+                    } => Node::Integer {
+                        negative: negative.freeze(out)?,
+                        magnitude: magnitude.freeze(out)?,
+                    },
+                    Self::F32(bits) => Node::F32(bits.freeze(out)?),
+                    Self::F64(bits) => Node::F64(bits.freeze(out)?),
+                    Self::Text(text) => Node::Text(text.freeze(out)?),
+                    Self::Sequence(parts)
+                    | Self::Tuple(parts)
+                    | Self::Record { fields: parts, .. } => {
+                        out.meter.payload::<Self>(parts.len())?;
+                        out.meter.add(super::super::TransferBound::Bytes, 8)?;
+                        let mut children = Vec::new();
+                        out.meter.grow(&mut children, parts.len())?;
+                        for child in parts {
+                            children.push(enqueue(child, out)?);
+                        }
+                        match value {
+                            Self::Sequence(_) => Node::Sequence(children),
+                            Self::Tuple(_) => Node::Tuple(children),
+                            Self::Record {
+                                meaning,
+                                constructor,
+                                ..
+                            } => Node::Record {
+                                meaning: meaning.freeze(out)?,
+                                constructor: constructor.freeze(out)?,
+                                fields: children,
+                            },
+                            _ => unreachable!("owned constant children"),
+                        }
                     }
-                    match value {
-                        Self::Sequence(_) => Node::Sequence(children),
-                        Self::Tuple(_) => Node::Tuple(children),
-                        Self::Record {
-                            meaning,
-                            constructor,
-                            ..
-                        } => Node::Record {
-                            meaning: meaning.freeze(out)?,
-                            constructor: constructor.freeze(out)?,
-                            fields: children,
-                        },
-                        _ => unreachable!("owned constant children"),
+                    Self::Packed {
+                        source,
+                        target,
+                        value,
+                    } => {
+                        out.meter.payload::<Self>(1)?;
+                        Node::Packed {
+                            source: source.freeze(out)?,
+                            target: target.freeze(out)?,
+                            value: enqueue(value, out)?,
+                        }
                     }
-                }
-                Self::Packed {
-                    source,
-                    target,
-                    value,
-                } => {
-                    out.meter.payload::<Self>(1)?;
-                    Node::Packed {
-                        source: source.freeze(out)?,
-                        target: target.freeze(out)?,
-                        value: enqueue(
-                            value,
-                            depth,
-                            &mut nodes,
-                            &mut pending,
-                            out,
-                        )?,
-                    }
-                }
-            };
-            nodes[index] = Some(node);
-        }
-        let mut frozen = Vec::new();
-        out.meter.grow(&mut frozen, nodes.len())?;
-        out.meter.work(nodes.len())?;
-        for node in nodes {
-            frozen.push(node.ok_or_else(invalid)?);
-        }
-        Ok(Frozen(frozen))
+                };
+                Ok(node)
+            })?;
+        Ok(Frozen(nodes))
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one checked arena pass, with a branch for each actual constant variant"
-    )]
     fn thaw(frozen: &Frozen, input: &mut Import<'_>) -> Result<Self> {
-        input.meter.add(super::super::TransferBound::Bytes, 8)?;
-        let mut locals = Locals::default();
-        input.meter.grow(&mut locals.0, frozen.0.len())?;
-        input.meter.work(frozen.0.len())?;
-        locals.0.resize_with(frozen.0.len(), || None);
-        let mut heights = Vec::new();
-        input.meter.grow(&mut heights, frozen.0.len())?;
-        input.meter.work(frozen.0.len())?;
-        heights.resize(frozen.0.len(), 0_usize);
-        for (index, node) in frozen.0.iter().enumerate().rev() {
-            input.meter.allocation::<Self>(4)?;
-            input.meter.node()?;
+        super::tree::thaw(&frozen.0, input, |node, child, input| {
             input.meter.add(super::super::TransferBound::Bytes, 1)?;
-            let mut height = 1;
-            let mut child = |child: usize| -> Result<()> {
-                let depth = heights.get(child).copied().ok_or_else(invalid)?;
-                if child <= index || depth == 0 {
-                    return Err(invalid());
-                }
-                height = height.max(depth.checked_add(1).ok_or_else(invalid)?);
-                Ok(())
-            };
             match node {
                 Node::Sequence(parts)
                 | Node::Tuple(parts)
@@ -211,17 +125,12 @@ impl Product for Constant {
                         input.meter.work(2)?;
                     }
                     input.meter.work(parts.len())?;
-                    for part in parts {
-                        child(*part)?;
-                    }
                 }
-                Node::Packed { value, .. } => {
+                Node::Packed { .. } => {
                     input.meter.work(1)?;
-                    child(*value)?;
                 }
                 _ => (),
             }
-            input.meter.depth(height)?;
             let value = match node {
                 Node::Unit => Self::Unit,
                 Node::Integer {
@@ -237,7 +146,7 @@ impl Product for Constant {
                 Node::Sequence(parts)
                 | Node::Tuple(parts)
                 | Node::Record { fields: parts, .. } => {
-                    let mut parts = children(parts, index, &mut locals, input)?;
+                    let mut parts = children(parts, child, input)?;
                     let fields = core::mem::take(&mut parts.0);
                     match node {
                         Node::Sequence(_) => Self::Sequence(fields),
@@ -264,27 +173,15 @@ impl Product for Constant {
                     let target = Rc::<Meaning>::thaw(target, input)?;
                     input.meter.allocation::<Self>(1)?;
                     input.meter.payload::<Self>(1)?;
-                    input.meter.edges(1)?;
                     Self::Packed {
                         source,
                         target,
-                        value: Box::new(take(&mut locals, *value, index)?),
+                        value: Box::new(child(*value, input)?),
                     }
                 }
             };
-            heights[index] = height;
-            locals.0[index] = Some(value);
-        }
-        let root = locals
-            .0
-            .first_mut()
-            .and_then(Option::take)
-            .ok_or_else(invalid)?;
-        let mut root = Owner::new(root);
-        if locals.0.iter().any(Option::is_some) {
-            return Err(invalid());
-        }
-        Ok(root.take())
+            Ok(value)
+        })
     }
     fn refs(
         frozen: &Frozen,
@@ -317,6 +214,7 @@ impl Product for Constant {
 #[cfg(test)]
 mod tests {
     extern crate std;
+    use super::super::Owner;
     use super::*;
     use crate::admission::{transfer::Meter, TransferLimits};
 
