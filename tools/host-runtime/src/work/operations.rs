@@ -232,16 +232,21 @@ impl State {
         }
     }
 
+    pub(super) fn any_timer(&self, test: impl Fn(&TimerJob) -> bool) -> bool {
+        self.operations.works.iter().any(|work| {
+            matches!(&work.job, Some(Job::Timer(job)) if test(job))
+        }) || self.operations.debt.iter().any(|debt| {
+            matches!(&debt.job, DebtJob::Timer { job, .. } if test(job))
+        })
+    }
+
     pub(super) fn park_timeout(
         &self,
         limit: Option<super::Duration>,
     ) -> Option<super::Duration> {
-        let rechecking = self.operations.works.iter().any(|work| {
-            matches!(&work.job, Some(Job::Timer(job)) if job.needs_recheck())
-        }) || self.operations.debt.iter().any(|debt| {
-            matches!(&debt.job, DebtJob::Timer { job, .. } if job.needs_recheck())
-        });
-        let recheck = rechecking.then_some(super::Duration::from_millis(1));
+        let recheck = self
+            .any_timer(TimerJob::needs_recheck)
+            .then_some(super::Duration::from_millis(1));
         self.operations
             .works
             .iter()

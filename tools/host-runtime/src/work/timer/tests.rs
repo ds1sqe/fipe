@@ -72,7 +72,11 @@ fn drive_until(host: &mut Host, mut done: impl FnMut(&Host) -> bool) {
             return;
         }
         assert!(Instant::now() < watchdog, "host drive watchdog");
-        host.wait_for_event(Some(STEP));
+        if host.state.borrow().any_timer(TimerJob::can_wake) {
+            host.wait_for_event(Some(STEP));
+        } else {
+            thread::sleep(STEP);
+        }
     }
 }
 
@@ -99,8 +103,7 @@ fn timer_race_connected_custom_wait() {
     let (mut execution, observer) = pending(&mut context, &mut host, &checked);
     drive_until(&mut host, |host| counters(host).0 == 1);
     let parked = counters(&host);
-    host.wait_for_event(Some(STEP));
-    host.wait_for_event(Some(STEP));
+    thread::sleep(STEP * 2);
     assert_eq!(counters(&host), parked);
     assert!(matches!(
         execution.observe(&mut host, &observer),
@@ -118,8 +121,7 @@ fn timer_race_connected_custom_wait() {
         Ok(Progress::Pending(_))
     ));
     assert_eq!(host.state.borrow().park_timeout(None), None);
-    host.wait_for_event(Some(STEP));
-    host.wait_for_event(Some(STEP));
+    thread::sleep(STEP * 2);
     assert_eq!(counters(&host), early);
     host.advance_clock(135).unwrap();
     drain(&mut host);
@@ -709,4 +711,37 @@ fn timer_grant_revocation_and_wrapper_drop_preserve_retirement() {
         0
     );
     drop(execution);
+}
+
+#[test]
+fn timer_race_owner_thread_wait_returns_while_custom_time_is_stopped() {
+    let (finished, result) = channel();
+    let driver = thread::spawn(move || {
+        let mut context = context();
+        let mut host = host();
+        let checked = context.prepare(SLEEP).unwrap();
+        let (mut execution, observer) =
+            pending(&mut context, &mut host, &checked);
+        drive_until(&mut host, |host| counters(host).0 == 1);
+        let idle = Instant::now();
+        host.wait_for_event(None);
+        assert!(idle.elapsed() < WATCHDOG, "owner custom wait watchdog");
+        assert_eq!(host.drive().pending, 1);
+        assert!(matches!(
+            execution.observe(&mut host, &observer),
+            Ok(Progress::Pending(_))
+        ));
+        finished.send(()).unwrap();
+        host.advance_clock(135).unwrap();
+        drain(&mut host);
+        assert_eq!(counters(&host).3, 1);
+        assert!(matches!(
+            execution.observe(&mut host, &observer),
+            Ok(Progress::Done(Ok(_)))
+        ));
+    });
+    result
+        .recv_timeout(WATCHDOG * 2)
+        .expect("driver must return while only its owner can advance");
+    driver.join().unwrap();
 }

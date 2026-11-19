@@ -141,8 +141,9 @@ impl NativeClock {
         state.wake = false;
     }
 
-    fn wait(&self, timer: &TimerWait, due: u64) -> Result<(), Error> {
+    fn wait(&self, timer: &TimerWait) -> Result<(), Error> {
         let mut state = self.lock();
+        let due = timer.due;
         loop {
             if timer.signal.stopped.load(Ordering::Relaxed) {
                 return Ok(());
@@ -186,14 +187,16 @@ pub struct TimerWait {
     clock: Arc<NativeClock>,
     signal: Arc<TimerSignal>,
     loss: Arc<()>,
+    due: u64,
 }
 
 impl TimerWait {
-    pub(super) fn new(clock: Arc<NativeClock>) -> Self {
+    pub(super) fn new(clock: Arc<NativeClock>, due: u64) -> Self {
         let loss = clock.lock().loss.clone();
         Self {
             clock,
             loss,
+            due,
             signal: Arc::default(),
         }
     }
@@ -222,13 +225,22 @@ impl TimerWait {
         Ok(())
     }
 
+    pub(crate) fn can_wake(&self) -> bool {
+        let state = self.clock.lock();
+        !state.source.is_custom()
+            || self.signal.stopped.load(Ordering::Relaxed)
+            || self.completed()
+            || self.access_state(&state).is_err()
+            || state.source.offset >= self.due
+    }
+
     pub(crate) fn completed(&self) -> bool {
         self.signal.completed.load(Ordering::Acquire)
     }
 
-    pub(crate) fn run(self, due: u64) -> Result<(), Error> {
+    pub(crate) fn run(self) -> Result<(), Error> {
         let exit = Exit(&self);
-        let result = self.clock.wait(&self, due);
+        let result = self.clock.wait(&self);
         drop(exit);
         #[cfg(test)]
         {

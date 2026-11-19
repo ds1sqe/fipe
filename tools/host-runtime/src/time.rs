@@ -320,8 +320,8 @@ impl Clock {
     pub(crate) fn set_available(&self, available: bool) {
         self.native.set_available(available);
     }
-    pub(crate) fn timer_wait(&self) -> TimerWait {
-        TimerWait::new(self.native.clone())
+    pub(crate) fn timer_wait(&self, due: &Due) -> TimerWait {
+        TimerWait::new(self.native.clone(), due.offset)
     }
     #[cfg(test)]
     pub(crate) fn last_standard_sample(&self) -> Option<Instant> {

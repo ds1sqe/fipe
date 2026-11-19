@@ -29,12 +29,12 @@ pub(super) struct TimerJob {
 }
 
 impl TimerJob {
-    fn start(wait: TimerWait, offset: u64) -> Result<Self, Error> {
+    fn start(wait: TimerWait) -> Result<Self, Error> {
         let native = wait.clone();
         #[cfg(test)]
         wait.record_spawn();
         let worker = thread::Builder::new()
-            .spawn(move || native.run(offset))
+            .spawn(move || native.run())
             .map_err(|_| Error::Provider)?;
         Ok(Self {
             wait,
@@ -52,6 +52,10 @@ impl TimerJob {
                 .worker
                 .as_ref()
                 .is_some_and(thread::JoinHandle::is_finished)
+    }
+
+    pub(super) fn can_wake(&self) -> bool {
+        self.wait.can_wake()
     }
 
     pub(super) fn needs_recheck(&self) -> bool {
@@ -93,8 +97,9 @@ impl Host {
 
     /// Park after a drive when the caller has no runnable work. Clock changes,
     /// stop requests and timer completions are coalesced until the next park.
-    /// Shortens `timeout` for a Standard operation deadline or a signalled worker
-    /// that has yet to be joined. Custom clock deadlines never use wall time.
+    /// A stopped custom-clock timer returns control to its owner so the
+    /// embedding can supply new ticks. Standard deadlines and signalled timer
+    /// workers can shorten `timeout`. The caller drives native I/O readiness.
     pub fn wait_for_event(&self, timeout: Option<Duration>) {
         self.retirement().wait_for_event(timeout);
     }
@@ -105,7 +110,15 @@ impl Retirement {
     pub fn wait_for_event(&self, timeout: Option<Duration>) {
         let (clock, timeout) = {
             let state = self.0.borrow();
-            (state.clock.native.clone(), state.park_timeout(timeout))
+            let can_wake = state.any_timer(TimerJob::can_wake);
+            if state.clock.is_custom() && !can_wake {
+                return;
+            }
+            let timeout = state.park_timeout(timeout);
+            if timeout.is_none() && !can_wake {
+                return;
+            }
+            (state.clock.native.clone(), timeout)
         };
         clock.park(timeout);
     }
@@ -229,8 +242,8 @@ impl Running {
                 checkpoint: None,
             },
         );
-        let wait = state.clock.timer_wait();
-        let job = match TimerJob::start(wait.clone(), due.nanoseconds()) {
+        let wait = state.clock.timer_wait(&due);
+        let job = match TimerJob::start(wait.clone()) {
             Ok(job) => job,
             Err(error) => {
                 state.operations.works.pop();
