@@ -792,7 +792,7 @@ pub(super) fn derived_member(
 
 /// The members a prelude word performs on the values it walks, by the
 /// claims of its declaration in `prelude/prelude.fipe`.
-pub(super) fn walked_members(word: &str) -> &'static [(&'static str, bool)] {
+pub fn walked_members(word: &str) -> &'static [(&'static str, bool)] {
     match word {
         "show" => &[("show", false)],
         "len" => &[("len", false)],

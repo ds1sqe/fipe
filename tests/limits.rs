@@ -1236,6 +1236,151 @@ fn impure_limit_tests_are_check_errors() {
     }
 }
 
+const MEMBER_PURITY_CASES: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "Eq",
+        "eq",
+        "self other => $n == other.n",
+        &[
+            "(W (K 1)) == (W (K 1))",
+            "(Other 1) == (Other 1)",
+            "(Just (K 1)) == (Just (K 1))",
+            "(make 1) == (make 1)",
+            "([K 1, K 1] | count | len) > 0",
+        ],
+    ),
+    (
+        "Ord",
+        "cmp",
+        "self other => $n.cmp other.n",
+        &[
+            "(W (K 1)) <= (W (K 1))",
+            "([K 1, K 1] | sort | len) > 0",
+            "([1, 2] | sort -by (x => K x) | len) > 0",
+        ],
+    ),
+    (
+        "Show",
+        "show",
+        "self => (show $n)",
+        &["((W (K 1)).show | len) > 0", "((W (K 1)) | show | len) > 0"],
+    ),
+    (
+        "Len",
+        "len",
+        "self => if $n > 0 { 1 } else { 0 }",
+        &["((K 1) | len) > 0"],
+    ),
+];
+#[test]
+fn compile_phase_member_purity_follows_derived_and_native_calls() {
+    for &(class, member, body, predicates) in MEMBER_PURITY_CASES {
+        for impure in [false, true] {
+            let mut declarations = fipe::decl::Declarations::new();
+            declarations
+                .module("host", "pub good: Integer -> Integer")
+                .unwrap();
+            let mut session = fipe::session::Session::new(declarations);
+            let n = if impure {
+                "(host.good self.n)"
+            } else {
+                "self.n"
+            };
+            let mut setup = vec![
+                "use host".to_owned(),
+                format!("type K: {class} {{ n: Integer }}"),
+                format!(
+                    "impl K: {class} {{ {member} = {} }}",
+                    body.replace("$n", n)
+                ),
+            ];
+            if class != "Len" {
+                setup.push(format!("type W: {class} {{ inner: K }}"));
+            }
+            if class == "Eq" {
+                setup.push("type Other: Eq { n: Integer }".to_owned());
+                setup.push(
+                    "make: Integer -> Result<K, Integer> = n => Ok (K n)"
+                        .to_owned(),
+                );
+            }
+            for entry in setup {
+                assert_eq!(
+                    line(&mut session, &entry).diagnostics,
+                    [],
+                    "{entry}"
+                );
+            }
+            if class == "Ord" {
+                let keyed = "Compile ([K 2, K 1] | sort -by (x => x.n) | len)";
+                assert_eq!(
+                    line(&mut session, keyed).diagnostics,
+                    [],
+                    "{keyed}"
+                );
+            }
+            if class == "Len" {
+                assert_eq!(
+                    line(&mut session, "Compile (len [1, 2])").diagnostics,
+                    []
+                );
+            }
+            for (i, predicate) in predicates.iter().enumerate() {
+                for (form, expected) in [
+                    (
+                        format!("type Gate{i}: Integer where {predicate}"),
+                        "a limit test must be pure",
+                    ),
+                    (format!("Compile ({predicate})"), "is not pure"),
+                    (
+                        format!("x{i}: Compile & Bool = {predicate}"),
+                        "is not pure",
+                    ),
+                ] {
+                    let diagnostics = line(&mut session, &form).diagnostics;
+                    if impure {
+                        assert!(
+                            format!("{diagnostics:?}").contains(expected),
+                            "{form}: {diagnostics:?}"
+                        );
+                    } else {
+                        assert_eq!(diagnostics, [], "{form}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn derived_purity_includes_checked_members_from_host_modules() {
+    for (operand, pure) in [("self.n", true), ("(good self.n)", false)] {
+        let mut declarations = fipe::decl::Declarations::new();
+        declarations.module("h", &format!(
+            "pub good: Integer -> Integer\npub type K: Eq {{ pub n: Integer }}\nimpl K: Eq {{ eq: Self -> (self: Self) -> Bool = other self => {operand} == other.n }}"
+        )).unwrap();
+        let mut session = fipe::session::Session::new(declarations);
+        for entry in [
+            "use h",
+            "type W: Eq { k: h.K }",
+            "chk: Integer -> Bool = n => (W (h.K n)) == (W (h.K n))",
+        ] {
+            assert_eq!(line(&mut session, entry).diagnostics, [], "{entry}");
+        }
+        let diagnostics =
+            line(&mut session, "type T: Integer where chk self").diagnostics;
+        if pure {
+            assert_eq!(diagnostics, []);
+        } else {
+            assert!(
+                format!("{diagnostics:?}")
+                    .contains("a limit test must be pure"),
+                "{diagnostics:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn generic_integer_division_has_a_zero_check() {
     let mut declarations = fipe::decl::Declarations::new();

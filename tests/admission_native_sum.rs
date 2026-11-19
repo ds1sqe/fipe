@@ -282,7 +282,7 @@ fn written_sum_rows_follow_captured_helpers_and_refuse_local_entries() {
             "use fs",
             TYPE,
             ADD,
-            "type K: Eq { n: Integer }\nimpl K: Eq { eq = other self => (fs.echo self.n) == other.n }\ntype W: Eq { inner: K }\nchk: Integer -> Bool = x => (W (K x)) == (W (K x))\ntype Pos: Integer where chk self",
+            "type Pos: Integer where self > 0",
             "impl V: Zero { zero = { n: Pos = fs.good 1\nV n } }",
             "g = fs.good 1",
             "v: V = [] | sum\nv.n",

@@ -388,15 +388,15 @@ fn input_application_is_traced() {
 // refinement parameter (an entry), at a gate pattern, and at a free `read`
 // into a refinement (an entry on its result). The graph enters those tests.
 
-const WALK_TEST: &str = "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (methods.echo self.n) == other.n }\ntype W: Eq { inner: K }\nchk: Integer -> Bool = x => (W (K 1)) == (W (K 1))\ntype Pos: Integer where chk self\n";
-const WALK_TEST_OF: &str = "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (methods.echo self.n) == other.n }\ntype W: Eq { inner: K }\nchk: Integer -> Bool = x => (W (K x)) == (W (K x))\ntype Pos: Integer where chk self\n";
+const WALK_TEST: &str = "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => self.n == other.n }\ntype W: Eq { inner: K }\nchk: Integer -> Bool = x => (W (K 1)) == (W (K 1))\ntype Pos: Integer where chk self\n";
+const WALK_TEST_OF: &str = "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => self.n == other.n }\ntype W: Eq { inner: K }\nchk: Integer -> Bool = x => (W (K x)) == (W (K x))\ntype Pos: Integer where chk self\n";
 const SHOW_TEST: &str = "chk: Integer -> Bool = x => 0 < (len (show x))\ntype Pos: Integer where chk self\n";
 const POS: &str = "type Pos: Integer where 0 < self\n";
 const GOOD: &str = "g = methods.good 1\n";
 const UNPACK: &str = "r | { Ok p => p, Err e => 0 }";
 
 #[test]
-fn refinement_tests_walking_into_written_rows_reach_their_members() {
+fn refinement_tests_walking_into_pure_written_rows_are_admitted() {
     let read =
         format!("{GOOD}r: Result<Pos, ParseError> = read \"4\"\n{UNPACK}");
     for text in [
@@ -408,14 +408,7 @@ fn refinement_tests_walking_into_written_rows_reach_their_members() {
         format!("{WALK_TEST_OF}{read}"),
         format!("{WALK_TEST}{GOOD}g | {{ Pos v => v, _ => 0 }}"),
     ] {
-        assert_reaches_echo(ECHO, &text);
-    }
-    // With `echo` bound the row's call is traced and served.
-    for text in [
-        format!("{WALK_TEST_OF}{read}"),
-        format!("{WALK_TEST}{read}"),
-    ] {
-        assert_admitted_with(ECHO, &["good", "echo"], &text, 2);
+        assert_admitted(ECHO, &text, 1);
     }
 }
 

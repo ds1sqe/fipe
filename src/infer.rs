@@ -18,6 +18,7 @@ mod containers;
 mod contracts;
 mod conversions;
 mod dispatch;
+pub(crate) use dispatch::walked_members;
 mod documentation;
 mod dot;
 mod expr;

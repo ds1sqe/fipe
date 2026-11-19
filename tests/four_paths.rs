@@ -939,74 +939,77 @@ fn session_row_precedence_after_a_withdrawn_line() {
     }
 }
 
-// Compile-phase code is pure (06-limits, 07-checks §Timing): a host call
-// the purity check let through is a check error, at every path.
-
-const IMPURE_TEST: [&str; 8] = [
+const IMPURE_EQ: [&str; 4] = [
     "use host",
     "type K: Eq { n: Integer }",
     "impl K: Eq { eq = self other => (host.good self.n) == other.n }",
     "type W: Eq { inner: K }",
-    "chk: Integer -> Bool = x => (W (K x)) == (W (K x))",
-    "type Pos: Integer where chk self",
-    "f: Pos -> Integer = n => n",
-    "f 1",
 ];
 
 #[test]
-fn a_limit_test_that_reaches_the_host_is_a_check_error() {
-    assert_diagnostic(
-        &IMPURE_TEST,
-        &["the compile phase reached the host at host.good", "\"Pos\""],
-    );
+fn a_derived_limit_test_is_rejected_even_for_a_runtime_value() {
+    for argument in ["1", "(host.good 1)"] {
+        let call = format!("f {argument}");
+        let mut entries = IMPURE_EQ.to_vec();
+        entries.extend([
+            "chk: Integer -> Bool = x => (W (K x)) == (W (K x))",
+            "type Pos: Integer where chk self",
+            "f: Pos -> Integer = n => n",
+            &call,
+        ]);
+        assert_diagnostic(&entries, &["a limit test must be pure"]);
+    }
 }
 
 #[test]
-fn the_error_is_at_the_tested_value_and_names_the_host_member() {
-    let text = IMPURE_TEST.join("\n");
+fn both_compile_demands_reject_impure_derived_members() {
+    for demand in [
+        "x = Compile ((W (K 1)) == (W (K 1)))",
+        "x: Compile & Bool = (W (K 1)) == (W (K 1))",
+    ] {
+        let mut entries = IMPURE_EQ.to_vec();
+        entries.push(demand);
+        assert_diagnostic(
+            &entries,
+            &["timing requires compile", "is not pure"],
+        );
+    }
+}
+
+#[test]
+fn a_host_request_during_literal_evaluation_names_the_host_and_literal() {
+    let entries = [
+        "use host",
+        "type M: Literal { n: Integer }",
+        "impl M: Literal { literal = f => M (host.good 3) }",
+        "m: M = 5",
+        "m.n",
+    ];
+    assert_diagnostic(
+        &entries,
+        &["the compile phase reached the host at host.good", "Literal"],
+    );
+    let text = entries.join("\n");
     let ast = fipe::parse::parse(fipe::lex::lex(&text)).unwrap();
     let errors = check::check(&ast, &header(), &[], check::Options::default())
         .unwrap_err();
-    let start = text.rfind('1').unwrap();
-    let what = check::Evaluated::Entry {
-        limit: String::from("Pos"),
-        value: Some(String::from("1")),
-    };
-    let reason = fipe::value::Reason::Host(String::from(
-        "the compile phase reached the host at host.good",
-    ));
-    assert_eq!(
-        what.describe(&reason),
-        "refuted entry against Pos: the test Faults on 1: host: the compile \
-         phase reached the host at host.good"
-    );
+    let start = text.rfind('5').unwrap();
     assert_eq!(
         errors,
         [check::Error::Compile {
             origin: fipe::resolve::Origin::This,
             span: fipe::token::Span {
                 start,
-                end: start + 1,
+                end: start + 1
             },
-            what,
-            reason,
+            what: check::Evaluated::Literal {
+                meaning: String::from("M")
+            },
+            reason: fipe::value::Reason::Host(String::from(
+                "the compile phase reached the host at host.good"
+            )),
         }]
     );
-}
-
-#[test]
-fn a_demanded_value_that_reaches_the_host_is_a_check_error() {
-    for demand in [
-        "x = Compile ((W (K 1)) == (W (K 1)))",
-        "x: Compile & Bool = (W (K 1)) == (W (K 1))",
-    ] {
-        let mut entries = IMPURE_TEST[..4].to_vec();
-        entries.push(demand);
-        assert_diagnostic(
-            &entries,
-            &["the compile phase reached the host at host.good", "Demand"],
-        );
-    }
 }
 
 // A constructor is a value of its type (03-types §Constructors), so a

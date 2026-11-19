@@ -3,6 +3,7 @@ use super::{
     TypeReason,
 };
 use crate::ast::{ArgumentKind, Entry, ImplMember, ItemKind, TypeId, TypeKind};
+use crate::types::Type;
 use alloc::{format, vec::Vec};
 
 impl Pass<'_> {
@@ -345,15 +346,34 @@ impl Pass<'_> {
         }) else {
             return false;
         };
+        self.supplied_body_purity(typed, origin, value)
+            .unwrap_or(false)
+    }
+
+    /// Only checked supplied bodies belong to the unit.
+    fn supplied_body_purity(
+        &self,
+        typed: &crate::typed::Typed,
+        origin: &Origin,
+        value: ExprId,
+    ) -> Option<bool> {
+        let earlier = self
+            .frame
+            .into_iter()
+            .flat_map(|frame| &frame.lines)
+            .flat_map(|line| &line.typed.constructors);
         typed
             .constructors
             .iter()
             .chain(&self.typed.constructors)
-            .any(|source| {
-                source.home == *origin
-                    && source.roots.contains(&value)
-                    && source.typed.known(value).is_some_and(|known| known.pure)
+            .chain(earlier)
+            .filter(|source| {
+                source.home == *origin && source.roots.contains(&value)
             })
+            .map(|source| {
+                source.typed.known(value).is_some_and(|known| known.pure)
+            })
+            .reduce(|left, right| left && right)
     }
 
     fn recorded_default_pure(
@@ -404,6 +424,50 @@ impl Pass<'_> {
         id: ExprId,
         visited: &mut Vec<Target>,
     ) -> bool {
+        if let Some(Target::Value {
+            origin: Origin::Prelude,
+            name,
+        }) = resolved.expr(id)
+        {
+            if matches!(name.as_str(), "sort" | "count" | "len") {
+                let span = module.expressions[id.0].span;
+                let signature = self.type_in(module, |typed| {
+                    typed.callee_types.get(&(span.start, span.end))
+                });
+                let owner = match (name.as_str(), signature.as_ref()) {
+                    // sort compares the result of its by function.
+                    ("sort", Some(Type::Function { parameter, .. })) => {
+                        match &**parameter {
+                            Type::Function { result, .. } => Some(&**result),
+                            _ => None,
+                        }
+                    }
+                    // count returns Vec<Count<a>>, even for a generic Items input.
+                    ("count", Some(Type::Function { result, .. })) => {
+                        first_argument(result).and_then(first_argument)
+                    }
+                    ("len", Some(Type::Function { parameter, .. })) => {
+                        if matches!(
+                            crate::infer::meaning(parameter),
+                            Type::Array { .. }
+                        ) {
+                            return true;
+                        }
+                        Some(&**parameter)
+                    }
+                    _ => None,
+                };
+                return crate::infer::walked_members(name).iter().all(
+                    |(member, _)| {
+                        self.pure_member_of(
+                            member,
+                            owner.and_then(type_head),
+                            visited,
+                        )
+                    },
+                );
+            }
+        }
         let output_type = self.expression_type(module, id);
         let mut output = output_type.as_ref();
         let input_type = super::first_input(module, id)
@@ -525,19 +589,29 @@ impl Pass<'_> {
         module: &Module,
         id: ExprId,
     ) -> Option<super::Type> {
+        self.type_in(module, |typed| typed.expr(id))
+    }
+
+    fn type_in(
+        &self,
+        module: &Module,
+        get: impl FnOnce(&crate::typed::Typed) -> Option<&Type>,
+    ) -> Option<Type> {
         if core::ptr::eq(module, self.module) {
-            return self.typed.expr(id).cloned();
+            return get(self.typed).cloned();
         }
-        if let Some(line) = self.frame.and_then(|f| {
+        if let Some((index, line)) = self.frame.and_then(|f| {
             f.lines
                 .iter()
-                .find(|l| core::ptr::eq(&raw const l.module, module))
+                .enumerate()
+                .find(|(_, l)| core::ptr::eq(&raw const l.module, module))
         }) {
-            return line.typed.expr(id).cloned();
+            return get(&line.typed).map(|ty| ty.rehome(&Origin::Line(index)));
         }
         let (stem, _) =
             self.files.iter().find(|(_, m)| core::ptr::eq(m, module))?;
-        self.cache.files.borrow().get(stem)?.typed.expr(id).cloned()
+        get(&self.cache.files.borrow().get(stem)?.typed)
+            .map(|ty| ty.rehome(&Origin::File(stem.clone())))
     }
 
     fn pure_scoped(
@@ -840,6 +914,27 @@ impl Pass<'_> {
         pure
     }
 
+    fn can_derive_member(
+        &self,
+        name: &str,
+        owner: Option<&crate::types::TypeName>,
+    ) -> bool {
+        matches!(name, "eq" | "cmp" | "show" | "default")
+            && matches!(
+                owner.and_then(|owner| {
+                    let index = self.declarations_by_name().get(owner)?;
+                    self.owner(&owner.origin)?.entries.get(*index)
+                }),
+                Some(Entry::Item(crate::ast::Item {
+                    kind: ItemKind::Type {
+                        members: Some(_),
+                        ..
+                    },
+                    ..
+                }))
+            )
+    }
+
     /// Whether every written `name` member of `owner` (of any type when
     /// `None`) is pure; only accepted lines that write an `impl` are
     /// read.
@@ -849,6 +944,8 @@ impl Pass<'_> {
         owner: Option<&crate::types::TypeName>,
         visited: &mut Vec<Target>,
     ) -> bool {
+        let may_derive = self.can_derive_member(name, owner);
+        let mut written = false;
         let modules = core::iter::once((self.module, Origin::This))
             .chain(self.frame.into_iter().flat_map(|f| {
                 f.lines
@@ -860,11 +957,20 @@ impl Pass<'_> {
             .chain(self.files.iter().map(|(n, m)| (m, Origin::File(n.clone()))))
             .chain(
                 self.declarations
+                    .commands
+                    .iter()
+                    .map(|m| (&m.module, Origin::Commands)),
+            )
+            .chain(
+                self.declarations
                     .modules
                     .iter()
                     .map(|m| (&m.module, Origin::Host(m.name.clone()))),
             );
-        for (module, origin) in modules {
+        let prelude = owner
+            .filter(|n| may_derive && n.origin == Origin::Prelude)
+            .map(|_| (&self.declarations.prelude.module, Origin::Prelude));
+        for (module, origin) in modules.chain(prelude) {
             for entry in &module.entries {
                 let Entry::Item(item) = entry else {
                     continue;
@@ -886,9 +992,20 @@ impl Pass<'_> {
                         if n.segments.last().is_none_or(|n| n != name) {
                             continue;
                         }
+                        written = true;
+                        if origin == Origin::Prelude {
+                            continue;
+                        }
                         let Some(value) = value else {
                             return false;
                         };
+                        if matches!(origin, Origin::Host(_) | Origin::Commands)
+                            && self.supplied_body_purity(
+                                self.typed, &origin, *value,
+                            ) == Some(false)
+                        {
+                            return false;
+                        }
                         if let Origin::File(stem) = &origin {
                             if self.cache.files.borrow().get(stem).is_some_and(
                                 |c| {
@@ -919,7 +1036,8 @@ impl Pass<'_> {
                 }
             }
         }
-        true
+        // A derived operation may enter a written row on any nested value.
+        !may_derive || written || self.pure_member(name, visited)
     }
 
     pub(super) fn demands(&mut self) {
@@ -1032,7 +1150,11 @@ impl Pass<'_> {
                 },
             );
             let (latest, at, impure) = latest.unwrap_or_else(|| {
-                (alloc::string::String::from("expression"), source, false)
+                (
+                    alloc::string::String::from("expression"),
+                    source,
+                    !self.typed.known[value.0].pure,
+                )
             });
             let message = if impure {
                 format!(
@@ -1308,6 +1430,14 @@ fn timing_parts(module: &Module, id: TypeId, allowed: &mut Vec<TypeId>) {
         for part in parts {
             timing_parts(module, *part, allowed);
         }
+    }
+}
+
+fn first_argument(ty: &Type) -> Option<&Type> {
+    if let Type::Named { arguments, .. } = ty {
+        arguments.first()
+    } else {
+        None
     }
 }
 
