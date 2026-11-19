@@ -290,17 +290,19 @@ pub(crate) struct Clock {
     pub(crate) native: Arc<NativeClock>,
     issuer: ResourceDomain,
     locally_retired: bool,
+    custom: bool,
 }
 impl Clock {
     pub(crate) fn new(source: ClockSource) -> Self {
         Self {
+            custom: source.is_custom(),
             native: Arc::new(NativeClock::new(source)),
             issuer: ResourceDomain::new(),
             locally_retired: false,
         }
     }
-    pub(crate) fn is_custom(&self) -> bool {
-        self.native.lock().source.is_custom()
+    pub(crate) const fn is_custom(&self) -> bool {
+        self.custom
     }
     pub(crate) fn advance(&self, tick: u64) -> Result<u64, Error> {
         if self.locally_retired {
