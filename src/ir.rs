@@ -10,6 +10,8 @@ use core::cell::{Ref, RefCell};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unit {
     pub(crate) tables: Rc<RefCell<Tables>>,
+    /// Computed only by whole-file checking, before the unit escapes.
+    pub(crate) assessment: Option<crate::compile::resources::Assessment>,
     /// Member definitions added by this session line, delivered even when
     /// only a callable stored by an earlier line can select them. Shared with
     /// source executables for re-targeting; never included in transfer packets.

@@ -679,6 +679,7 @@ impl Index {
         self.remember(&sources[0], &scopes[0], &contributions[0]);
         let plan = self.store.tables().entries[entry_start..].to_vec();
         ir::Unit {
+            assessment: None,
             tables: self.store.unit(),
             written_members: None,
             parameters,

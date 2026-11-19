@@ -1813,6 +1813,10 @@ impl Compared {
     }
 }
 pub struct Producer {
+    // A producer created for one immutable script publishes exactly once.
+    // Restored machines enter through retained roots with arbitrary live values.
+    pub(super) script_pricing:
+        core::cell::Cell<Option<crate::compile::resources::Ingress>>,
     published: RefCell<Published>,
     pub(crate) intrinsics: Rc<super::Interface>,
     canonical: crate::decl::Declarations,
@@ -1894,6 +1898,7 @@ impl Producer {
         canonical: crate::decl::Declarations,
     ) -> Self {
         Self {
+            script_pricing: core::cell::Cell::new(None),
             published: RefCell::new(Published {
                 latest,
                 next_revision,
@@ -1934,6 +1939,7 @@ impl Producer {
         )
         .map_err(|error| prepare_error(error, &meter))?;
         Ok(Rc::new(Self {
+            script_pricing: core::cell::Cell::new(None),
             published: RefCell::new(Published {
                 latest: None,
                 next_revision: 1,
@@ -2135,6 +2141,7 @@ impl Executable {
         meter.nodes(1)?;
         meter.edges(3)?;
         let mut unit = ir::Unit {
+            assessment: None,
             tables: Rc::clone(&latest.tables),
             written_members: self.1.clone(),
             main: roots,
@@ -2399,6 +2406,9 @@ impl Executable {
             Some(&unit),
             &context,
         )?;
+        owner
+            .script_pricing
+            .set(unit.assessment.map(|proof| proof.ingress));
         let executable = owner.publish(prepared, Some(&unit), &meter);
         Ok(report(Vec::new(), warnings, executable))
     }

@@ -17,6 +17,7 @@ mod meanings;
 mod outcomes;
 mod parts;
 mod patterns;
+pub(crate) mod resources;
 mod thunks;
 
 use crate::{ir, mir, mir::Terminator, value::Value};

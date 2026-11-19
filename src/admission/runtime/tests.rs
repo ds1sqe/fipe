@@ -486,6 +486,7 @@ fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
         latest.1.as_ref().unwrap()
     ));
     let unit = crate::ir::Unit {
+        assessment: None,
         tables: Rc::clone(&control.0.catalog.tables),
         written_members: writer.1.clone(),
         main: writer.0.roots.clone(),

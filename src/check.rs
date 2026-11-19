@@ -681,6 +681,32 @@ fn finish(
             context,
         )?,
     };
+    if fragment_start.is_none() && unit.tables().has_resources {
+        let local = crate::compile::resources::local_meter();
+        let meter = context.map_or(&local, |context| context.meter());
+        let checked = {
+            let tables = unit.tables();
+            let node =
+                unit.main.last().and_then(|index| tables.nodes.get(*index));
+            let (ty, site) = node
+                .map_or((&crate::ir::Type::Unit, (0, Span::default())), |n| {
+                    (&n.ty, (n.namespace, n.span))
+                });
+            crate::compile::resources::assess(&tables, ty, site, meter)
+        };
+        match checked {
+            Ok(proof) => unit.assessment = Some(proof),
+            Err(bound) => {
+                if let Some(context) = context {
+                    context.failed(
+                        crate::admission::PrepareError::LimitExceeded { bound },
+                    );
+                    return Err(Vec::new());
+                }
+                // Trusted checking can still execute with the full resource policy.
+            }
+        }
+    }
     let origins = index.origins();
     let demands = demands(module, &typed);
     let phase = match context {
