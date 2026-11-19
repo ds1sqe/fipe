@@ -311,6 +311,9 @@ pub struct Meter {
     limits: TransferLimits,
     used: TransferCharges,
     inspecting: bool,
+    // Data accounts for each backing once and each root/child occurrence once.
+    // A scalar field or typed ordinal is part of that prepaid occurrence.
+    data_only: bool,
     allocations: Rc<super::limits::TransferAllocations>,
 }
 impl Meter {
@@ -332,6 +335,7 @@ impl Meter {
             limits,
             used: TransferCharges::default(),
             inspecting: false,
+            data_only: false,
             allocations,
         };
         meter.add(TransferBound::Allocations, allocation)?;
@@ -839,6 +843,30 @@ mod tests {
         let small = work(1000);
         assert!(work(2000) < small * 3);
         assert!(work(10_000) < TransferLimits::default().run.work);
+    }
+
+    #[test]
+    fn data_aliases_pay_one_edge_per_occurrence_and_one_node_per_backing() {
+        let value = Value::seq(alloc::vec![Value::text("same"); 1000]);
+        let limits = TransferLimits {
+            run: RunLimits {
+                nodes: 2,
+                edges: 1001,
+                ..RunLimits::default()
+            },
+            ..TransferLimits::default()
+        };
+        let packet = freeze(&value, limits).unwrap();
+        assert_eq!(packet.charges().run.nodes, 2);
+        assert_eq!(packet.charges().run.edges, 1001);
+        let limits = TransferLimits {
+            run: RunLimits {
+                work: 2010,
+                ..limits.run
+            },
+            ..limits
+        };
+        assert_eq!(thaw(&packet, limits).unwrap(), value);
     }
 
     #[test]

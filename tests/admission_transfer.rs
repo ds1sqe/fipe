@@ -1155,7 +1155,7 @@ fn data_allocation_allowances_stay_within_measured_envelopes() {
                     .map(|index| Value::text(&index.to_string()))
                     .collect(),
             ),
-            17_275_682usize,
+            16_475_674usize,
             6,
         ),
     ] {
@@ -1264,7 +1264,7 @@ fn allocation_allowances_pin_export_and_import_layouts() {
             Value::text(&"x".repeat(4 << 20)),
             false,
             4_195_264,
-            4_194_648,
+            4_194_584,
             4_194_776,
             4_194_536,
         ),
@@ -1273,7 +1273,7 @@ fn allocation_allowances_pin_export_and_import_layouts() {
             Value::seq((0..100_000).map(Value::Int).collect()),
             false,
             8_801_504,
-            8_000_344,
+            8_000_280,
             2_400_696,
             1_600_232,
         ),
@@ -1351,6 +1351,14 @@ fn allocation_allowances_pin_export_and_import_layouts() {
             import >= import_actual,
             "import charge below allocator requests"
         );
+        if !captured && kind == "Vec<Integer>" {
+            // The public export visits each value, then copies the one
+            // vector backing. Integers are inline.
+            let charges = packet.charges().run;
+            assert_eq!(charges.nodes, 100_002);
+            assert_eq!(charges.edges, 200_001);
+            assert!(charges.work <= 400_100);
+        }
         let charges = packet.charges();
         for allocations in [import_actual - 1, import - 1] {
             let Err(failure) = CheckedMachine::import(

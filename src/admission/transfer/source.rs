@@ -65,13 +65,17 @@ macro_rules! copied_scalar {
         impl Product for $ty {
             type Owned = Self;
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self> {
-                out.meter.work(1)?;
+                if !out.meter.data_only {
+                    out.meter.work(1)?;
+                }
                 let $value = self;
                 out.meter.add(super::TransferBound::Bytes, $bytes)?;
                 Ok(*self)
             }
             fn thaw(value: &Self, input: &mut Import<'_>) -> Result<Self> {
-                input.meter.work(1)?;
+                if !input.meter.data_only {
+                    input.meter.work(1)?;
+                }
                 let $value = value;
                 input.meter.add(super::TransferBound::Bytes, $bytes)?;
                 Ok(*value)
@@ -431,14 +435,22 @@ impl Product for String {
     fn release(self) {}
 }
 
+fn freeze_vector<T: Product>(
+    len: usize,
+    meter: &mut Meter,
+) -> Result<Vec<T::Owned>> {
+    meter.edges(len)?;
+    meter.payload::<T>(len)?;
+    meter.add(super::TransferBound::Bytes, 8)?;
+    let mut values = Vec::new();
+    meter.grow(&mut values, len)?;
+    Ok(values)
+}
+
 impl<T: Product> Product for Vec<T> {
     type Owned = Vec<T::Owned>;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
-        out.meter.edges(self.len())?;
-        out.meter.payload::<T>(self.len())?;
-        out.meter.add(super::TransferBound::Bytes, 8)?;
-        let mut values = Vec::new();
-        out.meter.grow(&mut values, self.len())?;
+        let mut values = freeze_vector::<T>(self.len(), out.meter)?;
         for value in self {
             values.push(value.freeze(out)?);
         }
@@ -720,13 +732,13 @@ macro_rules! product_struct {
             type Owned = $frozen;
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
                 out.product(|out| {
-                    out.meter.node()?;
+                    if !out.meter.data_only { out.meter.node()?; }
                     Ok($frozen { $($field: self.$field.freeze(out)?,)* })
                 })
             }
             fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
                 input.product(|input| {
-                    input.meter.node()?;
+                    if !input.meter.data_only { input.meter.node()?; }
                     $(let mut $field = Owner::new(<$ty as Product>::thaw(&value.$field, input)?);)*
                     Ok(Self { $($field: $field.take(),)* $($($omitted: Default::default(),)+)? })
                 })
@@ -850,7 +862,7 @@ macro_rules! registry {
             }
             fn thaw(&self, input: &mut Import<'_>) -> Result<Local> {
                 if let Self::Big(value) = self {
-                    input.meter.work(1)?;
+                    if !input.meter.data_only { input.meter.work(1)?; }
                     if !super::canonical_big(value.negative, &value.magnitude) {
                         return Err(invalid());
                     }
@@ -884,7 +896,7 @@ macro_rules! registry {
             type Owned = Ref<$original>;
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
                 let key = (Kind::$kind, Rc::as_ptr(self) as usize);
-                out.meter.edges(1)?;
+                if !out.meter.data_only { out.meter.edges(1)?; }
                 out.meter.add(super::TransferBound::Bytes, 8)?;
                 if let Some(index) = out.find(key)? { return Ok(Ref(index, PhantomData)); }
                 let index = out.reserve(key)?;
@@ -892,7 +904,8 @@ macro_rules! registry {
                 Ok(Ref(index, PhantomData))
             }
             fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
-                input.meter.edges(1)?; input.meter.add(super::TransferBound::Bytes, 8)?;
+                if !input.meter.data_only { input.meter.edges(1)?; }
+                input.meter.add(super::TransferBound::Bytes, 8)?;
                 match input.locals.get(value.0) { Some(Local::$kind(value)) => Ok(Rc::clone(value)), _ => Err(invalid()) }
             }
             fn refs(value: &Self::Owned, visit: &mut dyn FnMut(Option<usize>) -> Result<()>) -> Result<()> {
@@ -943,7 +956,17 @@ pub struct Export<'m> {
     pending: Vec<(usize, Pending)>,
     depth: usize,
 }
-impl Export<'_> {
+impl<'m> Export<'m> {
+    const fn new(meter: &'m mut Meter) -> Self {
+        Self {
+            meter,
+            keys: BTreeMap::new(),
+            nodes: Vec::new(),
+            pending: Vec::new(),
+            depth: 0,
+        }
+    }
+
     fn product<T>(
         &mut self,
         copy: impl FnOnce(&mut Self) -> Result<T>,
@@ -973,7 +996,9 @@ impl Export<'_> {
     fn schedule(&mut self, index: usize, value: Pending) -> Result<()> {
         // Leaf payloads cannot enqueue another identity. Copy them immediately
         // so a wide collection of strings needs no second queue of Rc owners.
-        if matches!(value, Pending::Text(_)) {
+        if matches!(value, Pending::Text(_))
+            || (self.meter.data_only && matches!(value, Pending::Big(_)))
+        {
             self.nodes[index] = value.freeze(self)?;
         } else {
             self.meter.grow(&mut self.pending, 1)?;
@@ -1077,13 +1102,7 @@ fn freeze_graph<T: Product>(
     value: &T,
     meter: &mut Meter,
 ) -> Result<Graph<T::Owned>> {
-    let mut export = Export {
-        meter,
-        keys: BTreeMap::new(),
-        nodes: Vec::new(),
-        pending: Vec::new(),
-        depth: 0,
-    };
+    let mut export = Export::new(meter);
     let mut root = value.freeze(&mut export)?;
     let mut nodes = export.finish()?;
     if nodes.len() <= 1 {
@@ -1222,18 +1241,22 @@ impl<F> Graph<F> {
         };
         input.meter.grow(&mut input.locals, self.nodes.len())?;
         for (index, node) in self.nodes.iter().enumerate() {
-            node.refs(&mut |child| {
-                input.meter.work(1)?;
-                let Some(child) = child else {
-                    return Ok(());
-                };
-                input.meter.edges(1)?;
-                if child < index {
-                    Ok(())
-                } else {
-                    Err(invalid())
-                }
-            })?;
+            // Data references already resolve against this child-first prefix
+            // during Value::thaw. Source products can contain opaque ordinals.
+            if !input.meter.data_only {
+                node.refs(&mut |child| {
+                    input.meter.work(1)?;
+                    let Some(child) = child else {
+                        return Ok(());
+                    };
+                    input.meter.edges(1)?;
+                    if child < index {
+                        Ok(())
+                    } else {
+                        Err(invalid())
+                    }
+                })?;
+            }
             let local = node.thaw(&mut input)?;
             input.locals.push(local);
         }
@@ -1326,8 +1349,52 @@ impl Data {
         root: &crate::value::Value,
         meter: &mut Meter,
     ) -> Result<Self> {
-        meter.payload::<crate::value::Value>(1)?;
-        let graph = freeze_graph(root, meter)?;
+        use crate::value::Value;
+        meter.data_only = true;
+        meter.payload::<Value>(1)?;
+        meter.edges(1)?; // the root occurrence
+        let mut out = Export::new(meter);
+        // Each frame holds a prefix of already copied children. Register the
+        // backing only once all of its child ordinals exist.
+        let mut parents: Vec<(&Rc<Vec<Value>>, Vec<FrozenValue>)> = Vec::new();
+        let mut next = Some(root);
+        let root = loop {
+            let atom = if let Some(value) = next {
+                if let Value::Seq(parts) | Value::Tuple(parts) = value {
+                    let key = (Kind::Values, Rc::as_ptr(parts) as usize);
+                    if out.find(key)?.is_none() {
+                        out.meter.depth(parents.len() + 1)?;
+                        out.meter.payload::<Vec<Value>>(1)?;
+                        out.meter.allocation::<Vec<FrozenValue>>(1)?;
+                        let children =
+                            freeze_vector::<Value>(parts.len(), out.meter)?;
+                        out.meter.grow(&mut parents, 1)?;
+                        parents.push((parts, children));
+                        next = parts.first();
+                        continue;
+                    }
+                }
+                value.freeze(&mut out)?
+            } else {
+                let (parts, children) = parents.pop().ok_or_else(invalid)?;
+                let index =
+                    out.reserve((Kind::Values, Rc::as_ptr(parts) as usize))?;
+                out.nodes[index] = FrozenNode::Values(Box::new(children));
+                let value = parents
+                    .last()
+                    .map_or(root, |(parts, copied)| &parts[copied.len()]);
+                value.freeze(&mut out)?
+            };
+            let Some((parts, copied)) = parents.last_mut() else {
+                break atom;
+            };
+            copied.push(atom);
+            next = parts.get(copied.len());
+        };
+        let graph = Self {
+            root,
+            nodes: out.finish()?,
+        };
         graph.data_depth(meter)?;
         Ok(graph)
     }
@@ -1336,9 +1403,13 @@ impl Data {
         &self,
         meter: &mut Meter,
     ) -> Result<crate::value::Value> {
+        meter.data_only = true;
+        meter.edges(1)?;
         meter.payload::<crate::value::Value>(1)?;
+        meter.run.nodes(self.nodes.len())?;
         self.data_depth(meter)?;
-        crate::value::Value::thaw(&self.root, &mut self.import(meter)?)
+        // Meter::new already reserved the root cleanup worklist.
+        crate::value::Value::thaw_prepaid(&self.root, &mut self.import(meter)?)
     }
 
     // Each previously decoded backing allocation has one height, even when
@@ -1363,7 +1434,6 @@ impl Data {
         let mut root_height = root.is_none().then_some(1);
         let mut heights = Vec::new();
         for (index, node) in self.nodes.iter().enumerate() {
-            meter.node()?;
             let parts = match node {
                 FrozenNode::Big(_) | FrozenNode::Text(_) => continue,
                 FrozenNode::Values(parts) => parts,
@@ -1389,10 +1459,11 @@ impl Data {
             // Leaves have an implicit height of one. Only a container with a
             // later potential parent needs a slot, so flat lists need none.
             if index + 1 < self.nodes.len() {
-                let missing = index + 1 - heights.len();
-                meter.grow(&mut heights, missing)?;
-                meter.work(missing)?;
-                heights.resize(index + 1, 0);
+                if heights.is_empty() {
+                    meter.grow(&mut heights, self.nodes.len())?;
+                    meter.work(self.nodes.len())?;
+                    heights.resize(self.nodes.len(), 0);
+                }
                 heights[index] = height;
             }
         }
@@ -1513,43 +1584,11 @@ pub enum FrozenValue {
     Packed(Ref<crate::value::Packed>),
 }
 
-impl Product for crate::value::Value {
-    type Owned = FrozenValue;
-    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
-        out.meter.allocation::<Self>(4)?;
-        out.meter.add(super::TransferBound::Bytes, 1)?;
-        Ok(match self {
-            Self::Unit => FrozenValue::Unit,
-            Self::Int(v) => FrozenValue::Int(v.freeze(out)?),
-            Self::F32(v) if v.is_finite() => {
-                FrozenValue::F32(v.to_bits().freeze(out)?)
-            }
-            Self::F64(v) if v.is_finite() => {
-                FrozenValue::F64(v.to_bits().freeze(out)?)
-            }
-            Self::Big(v) => {
-                if !super::canonical_big(v.negative, &v.magnitude) {
-                    return Err(invalid());
-                }
-                FrozenValue::Big(v.freeze(out)?)
-            }
-            Self::Text(v) => FrozenValue::Text(v.freeze(out)?),
-            Self::Seq(v) => FrozenValue::Seq(v.freeze(out)?),
-            Self::Tuple(v) => FrozenValue::Tuple(v.freeze(out)?),
-            Self::Record(v) => FrozenValue::Record(v.freeze(out)?),
-            Self::Function(v) => FrozenValue::Closure(v.freeze(out)?),
-            Self::Meaning(v) => FrozenValue::Meaning(v.freeze(out)?),
-            Self::Packed(v) => FrozenValue::Packed(v.freeze(out)?),
-            Self::Resource(_) => {
-                return Err(TransferError::Affinity {
-                    at: crate::admission::Locator::default(),
-                })
-            }
-            Self::F32(_) | Self::F64(_) => return Err(invalid()),
-        })
-    }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
-        input.meter.allocation::<Self>(4)?;
+impl crate::value::Value {
+    fn thaw_prepaid(
+        value: &FrozenValue,
+        input: &mut Import<'_>,
+    ) -> Result<Self> {
         input.meter.add(super::TransferBound::Bytes, 1)?;
         Ok(match value {
             FrozenValue::Unit => Self::Unit,
@@ -1590,6 +1629,47 @@ impl Product for crate::value::Value {
             ),
             FrozenValue::F32(_) | FrozenValue::F64(_) => return Err(invalid()),
         })
+    }
+}
+
+impl Product for crate::value::Value {
+    type Owned = FrozenValue;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        out.meter.allocation::<Self>(4)?;
+        out.meter.add(super::TransferBound::Bytes, 1)?;
+        Ok(match self {
+            Self::Unit => FrozenValue::Unit,
+            Self::Int(v) => FrozenValue::Int(v.freeze(out)?),
+            Self::F32(v) if v.is_finite() => {
+                FrozenValue::F32(v.to_bits().freeze(out)?)
+            }
+            Self::F64(v) if v.is_finite() => {
+                FrozenValue::F64(v.to_bits().freeze(out)?)
+            }
+            Self::Big(v) => {
+                if !super::canonical_big(v.negative, &v.magnitude) {
+                    return Err(invalid());
+                }
+                FrozenValue::Big(v.freeze(out)?)
+            }
+            Self::Text(v) => FrozenValue::Text(v.freeze(out)?),
+            Self::Seq(v) => FrozenValue::Seq(v.freeze(out)?),
+            Self::Tuple(v) => FrozenValue::Tuple(v.freeze(out)?),
+            Self::Record(v) => FrozenValue::Record(v.freeze(out)?),
+            Self::Function(v) => FrozenValue::Closure(v.freeze(out)?),
+            Self::Meaning(v) => FrozenValue::Meaning(v.freeze(out)?),
+            Self::Packed(v) => FrozenValue::Packed(v.freeze(out)?),
+            Self::Resource(_) => {
+                return Err(TransferError::Affinity {
+                    at: crate::admission::Locator::default(),
+                })
+            }
+            Self::F32(_) | Self::F64(_) => return Err(invalid()),
+        })
+    }
+    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        input.meter.allocation::<Self>(4)?;
+        Self::thaw_prepaid(value, input)
     }
     fn refs(
         value: &Self::Owned,
