@@ -1,6 +1,8 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 // Short names track Context, Host, streams and Work in each scenario.
 #![allow(clippy::many_single_char_names)]
+mod fifo;
+
 use fipe::{
     value::{Reason, Value},
     vm::Fault,
@@ -17,7 +19,6 @@ use std::{
     io::{Read, Write},
     os::{fd::AsRawFd, unix::net::UnixStream},
     path::PathBuf,
-    process::Command,
     sync::atomic::{AtomicU64, Ordering},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -113,7 +114,7 @@ fn inline_short_read_eof_and_strict_encoding_have_observer_local_faults() {
         h.grant_observe(true);
         let mut p = stream(&mut h, "a");
         if bytes.is_empty() {
-            drop(p);
+            fifo::without_fork(|| drop(p));
         } else {
             p.write_all(bytes).unwrap();
         }
@@ -356,11 +357,7 @@ impl Fifo {
         fs::create_dir(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         let path = dir.join("fifo");
-        assert!(Command::new("mkfifo")
-            .arg(&path)
-            .status()
-            .unwrap()
-            .success());
+        fifo::create(&path);
         let peer = path.clone();
         let opening = thread::spawn(move || {
             OpenOptions::new().write(true).open(peer).unwrap()
@@ -620,7 +617,7 @@ fn stream_close_after_inline_release_is_actual_fd_close() {
         Some(link.clone())
     );
     let mut b = [0; 1];
-    assert_eq!(peer.read(&mut b).unwrap(), 0);
+    fifo::without_fork(|| assert_eq!(peer.read(&mut b).unwrap(), 0));
     println!("closed actual stream fd={fd} link={link:?}");
 }
 

@@ -2,6 +2,8 @@
 // Short names track Context, Host, scope, task and buffer. Each test keeps
 // cancellation, peer progress and retirement assertions together.
 #![allow(clippy::many_single_char_names, clippy::too_many_lines)]
+mod fifo;
+
 use fipe::{value::Value, vm::Fault};
 use fipe_lifecycle_host_proof::work::*;
 use std::{io::Write, os::unix::net::UnixStream, time::Duration};
@@ -409,7 +411,6 @@ mod native {
     use std::{
         fs::{self, File, OpenOptions},
         path::PathBuf,
-        process::Command,
         sync::atomic::{AtomicU64, Ordering},
         thread::{self, JoinHandle},
         time::Instant,
@@ -435,11 +436,7 @@ mod native {
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
                 .unwrap();
             let path = dir.join("fifo");
-            assert!(Command::new("mkfifo")
-                .arg(&path)
-                .status()
-                .unwrap()
-                .success());
+            fifo::create(&path);
             let peer_path = path.clone();
             let opening = thread::spawn(move || {
                 OpenOptions::new().write(true).open(peer_path).unwrap()
@@ -1507,7 +1504,7 @@ fn unscoped_reset_retires_stream_controls_without_cancellation_publication() {
         assert!(!cancel.status().physical);
         assert_eq!(h.physical(), 0);
         assert_eq!(h.accounting().unwrap().live(Dimension::PhysicalJobs), 0);
-        assert!(peer.write_all(b"late").is_err());
+        fifo::without_fork(|| assert!(peer.write_all(b"late").is_err()));
         let request = request.unwrap_or_else(|| cancel.request().unwrap());
         assert_eq!(request.status().requested, Some(Cause::Requested));
         assert!(!request.status().acknowledged);
@@ -1559,7 +1556,7 @@ fn unscoped_host_drop_retires_stream_controls_without_acknowledging_abandonment(
     let request = cancel.request().unwrap();
     let retirement = h.retirement();
     drop(h);
-    assert!(peer.write_all(b"late").is_err());
+    fifo::without_fork(|| assert!(peer.write_all(b"late").is_err()));
     assert_eq!(retirement.physical(), 0);
     assert_eq!(
         retirement
@@ -1593,5 +1590,5 @@ fn default_unscoped_host_preserves_stream_abandonment_and_refuses_cancel_profile
     assert_eq!(old[0].terminal, Some(Terminal::Abandoned));
     assert!(!old[0].physical);
     assert_eq!(h.physical(), 0);
-    assert!(peer.write_all(b"late").is_err());
+    fifo::without_fork(|| assert!(peer.write_all(b"late").is_err()));
 }
