@@ -8,7 +8,7 @@ description = "Fipe, an embeddable functional pipeline language"
 repository.workspace = true
 include = [
     "/src/**", "/tests/**", "/examples/**", "/Documentation/**", "/prelude/**", "/library/**", "/Cargo.toml",
-    "/Cargo.lock", "/README.md", "/LICENSE-*",
+    "/Cargo.lock", "/README.md", "/LICENSE-*", "/scripts/generate-source-schemas.py",
 ]
 license.workspace = true
 keywords = ["interpreter","compiler"]

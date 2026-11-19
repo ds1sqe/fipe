@@ -40,6 +40,11 @@ For core-only changes, `cargo test -p fipe --locked` runs its tests and README
 doctests. `cargo test -p fipe-cli --test tour` checks the README, tour and
 agent guide's Fipe snippets against the standard host.
 
+The core tests use Python 3 to check the generated transfer mappings in
+`src/admission/transfer/schema.rs`. After changing a mapped Rust product or
+the generator's omission list, run `python3 scripts/generate-source-schemas.py`
+from the repository root and commit the regenerated file with the change.
+
 The default REPL platform feature is `std`. Its alternative `linux` feature
 is exclusive, so `--all-features` is not a valid workspace check. On x86-64
 Linux, check it separately:

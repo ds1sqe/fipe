@@ -2146,6 +2146,17 @@ pub(super) mod tests {
         value::Value,
     };
 
+    #[test]
+    fn generated_transfer_schema_matches_rust_products() {
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let status = std::process::Command::new(python)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["scripts/generate-source-schemas.py", "--check"])
+            .status()
+            .expect("run the transfer schema generator with Python 3");
+        assert!(status.success(), "regenerate the transfer schema");
+    }
+
     pub(in crate::admission::transfer) fn data_cycle(
         data: &mut Data,
         insert: bool,
