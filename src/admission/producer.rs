@@ -1916,10 +1916,14 @@ impl Producer {
     /// A fresh producer over valid `declarations`, with nothing published.
     fn new(
         declarations: &crate::decl::Declarations,
+        prepared: Option<&crate::library::Prepared>,
         interface_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<Rc<Self>, super::PrepareError> {
         let meter = Rc::new(RunMeter::new(limits));
+        if let Some(prepared) = prepared {
+            charge_prepared(prepared, &meter)?;
+        }
         crate::infer::interface::preflight_declarations(
             declarations,
             interface_limits,
@@ -2240,8 +2244,77 @@ impl Executable {
         interface_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<CheckedReport, super::PrepareError> {
-        let owner = Producer::new(declarations, interface_limits, limits)?;
+        Self::script(
+            source,
+            home,
+            files_text,
+            (declarations, None),
+            options,
+            interface_limits,
+            limits,
+        )
+    }
+
+    /// Check a script with the declarations and owner-local imports in `prepared`.
+    /// Adjacent raw files may have the same name as a row-local spelling:
+    /// the owner retains its binding and the entry can import the raw file.
+    /// Prepared text is charged once at the file-reply rate.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::check_script`]. A raw stem equal to a selected
+    /// prepared source is refused with `InvalidSource` before parsing.
+    pub fn check_prepared_script(
+        source: &str,
+        home: &str,
+        files_text: Vec<(String, String)>,
+        prepared: &crate::library::Prepared,
+        options: check::Options,
+        interface_limits: super::Limits,
+        limits: super::ProducerLimits,
+    ) -> Result<CheckedReport, super::PrepareError> {
+        if !files_text.is_empty() {
+            let selected: alloc::collections::BTreeSet<_> =
+                prepared.sources().map(|(name, _)| name).collect();
+            if files_text
+                .iter()
+                .any(|(name, _)| selected.contains(name.as_str()))
+            {
+                return Err(super::PrepareError::InvalidSource {
+                    site: crate::token::Span::default(),
+                });
+            }
+        }
+        Self::script(
+            source,
+            home,
+            files_text,
+            (prepared.declarations(), Some(prepared)),
+            options,
+            interface_limits,
+            limits,
+        )
+    }
+
+    fn script(
+        source: &str,
+        home: &str,
+        files_text: Vec<(String, String)>,
+        input: (
+            &crate::decl::Declarations,
+            Option<&crate::library::Prepared>,
+        ),
+        options: check::Options,
+        interface_limits: super::Limits,
+        limits: super::ProducerLimits,
+    ) -> Result<CheckedReport, super::PrepareError> {
+        let (declarations, prepared) = input;
+        let owner =
+            Producer::new(declarations, None, interface_limits, limits)?;
         let meter = Rc::new(RunMeter::new(limits));
+        if let Some(prepared) = prepared {
+            charge_prepared(prepared, &meter)?;
+        }
         // The charges of a session line and of its file replies.
         let charged = (|| {
             let n = u64::try_from(source.len()).map_err(|_| RunBound::Work)?;
@@ -2282,10 +2355,12 @@ impl Executable {
                     .extend(errors.into_iter().map(check::Error::Syntax));
             })
             .ok();
-        let mut files = Vec::new();
+        let mut files = alloc::borrow::Cow::Borrowed(
+            prepared.map_or(&[][..], crate::library::Prepared::modules),
+        );
         for (stem, text) in files_text {
             match crate::parse::parse(crate::lex::lex(&text)) {
-                Ok(module) => files.push((stem, module)),
+                Ok(module) => files.to_mut().push((stem, module)),
                 Err(errors) => {
                     diagnostics.extend(errors.into_iter().map(|error| {
                         check::Error::File {
@@ -2304,10 +2379,11 @@ impl Executable {
             Rc::clone(&meter),
             interface_limits,
         );
+        let sources = SourceContext::new(&files, prepared);
         let (unit, warnings) = check::check_at_checked(
             &module,
             declarations,
-            &files,
+            sources,
             options,
             Some(home),
             &context,
@@ -2322,7 +2398,7 @@ impl Executable {
         let prepared = prepare(
             &owner,
             declarations,
-            &files,
+            sources,
             Some(&unit.tables()),
             source,
             Some(&unit),
@@ -2346,6 +2422,19 @@ pub struct CheckedWithdrawal {
     pub(crate) catalog: Rc<Catalog>,
     pub(crate) original: session::Withdrawn,
 }
+fn charge_prepared(
+    prepared: &crate::library::Prepared,
+    meter: &RunMeter,
+) -> Result<(), super::PrepareError> {
+    for (_, text) in prepared.sources() {
+        u64::try_from(text.len())
+            .map_err(|_| RunBound::Work)
+            .and_then(|bytes| meter.work(bytes))
+            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
+    }
+    Ok(())
+}
+
 fn charge_prelude_declarations(
     declarations: &crate::decl::Declarations,
     meter: &RunMeter,
@@ -2531,11 +2620,54 @@ impl CheckedSession {
         interface_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<Self, super::PrepareError> {
-        let owner = Producer::new(&declarations, interface_limits, limits)?;
-        let mut source = Session::new(declarations);
+        let owner =
+            Producer::new(&declarations, None, interface_limits, limits)?;
+        Ok(Self::from_source(
+            Session::new(declarations),
+            owner,
+            options,
+            interface_limits,
+            limits,
+        ))
+    }
+
+    /// Start a guarded session under the prepared declarations and import bindings.
+    /// Construction charges each selected source byte once at the file-reply rate.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::new`], including `LimitExceeded` for prepared source text.
+    pub fn with_prepared(
+        prepared: crate::library::Prepared,
+        options: check::Options,
+        interface_limits: super::Limits,
+        limits: super::ProducerLimits,
+    ) -> Result<Self, super::PrepareError> {
+        let owner = Producer::new(
+            prepared.declarations(),
+            Some(&prepared),
+            interface_limits,
+            limits,
+        )?;
+        Ok(Self::from_source(
+            Session::with_prepared(prepared),
+            owner,
+            options,
+            interface_limits,
+            limits,
+        ))
+    }
+
+    const fn from_source(
+        mut source: Session,
+        owner: Rc<Producer>,
+        options: check::Options,
+        interface_limits: super::Limits,
+        limits: super::ProducerLimits,
+    ) -> Self {
         source.strict(options.strict);
         source.compile_budget(options.compile_budget);
-        Ok(Self {
+        Self {
             source,
             owner,
             interface_limits,
@@ -2544,7 +2676,7 @@ impl CheckedSession {
             previous_last: None,
             last: None,
             query: None,
-        })
+        }
     }
     pub fn line(
         &mut self,
@@ -2661,7 +2793,7 @@ impl CheckedSession {
         let prepared = prepare(
             &self.owner,
             self.source.admission_declarations(),
-            self.source.admission_files(),
+            self.source.admission_sources(),
             self.source.admission_tables().as_deref(),
             self.source.source(),
             report.unit.as_ref(),
@@ -2880,7 +3012,10 @@ impl CheckedSession {
             None => Rc::new(
                 crate::infer::interface::check_context_bounded(
                     self.source.admission_declarations(),
-                    SourceContext::raw(&preview.files),
+                    SourceContext::new(
+                        &preview.files,
+                        self.source.admission_sources().prepared,
+                    ),
                     self.interface_limits,
                     Rc::clone(&meter),
                 )
@@ -2952,14 +3087,14 @@ impl CheckedSession {
 fn prepare(
     owner: &Producer,
     declarations: &crate::decl::Declarations,
-    files: &[(String, crate::ast::Module)],
+    sources: SourceContext<'_>,
     tables: Option<&ir::Tables>,
     source: &str,
     unit: Option<&ir::Unit>,
     context: &CompileContext,
 ) -> Result<Prepared, super::PrepareError> {
     let meter = Rc::clone(&context.meter);
-    let interface = context.original(declarations, files)?;
+    let interface = context.original(declarations, sources)?;
     let roots = unit
         .map(|unit| {
             Copier {
@@ -4043,7 +4178,7 @@ impl CompileContext {
     fn original(
         &self,
         declarations: &crate::decl::Declarations,
-        files: &[(String, crate::ast::Module)],
+        sources: SourceContext<'_>,
     ) -> Result<Rc<super::Interface>, super::PrepareError> {
         if let Some(interface) = self.interface.get() {
             return Ok(Rc::clone(interface));
@@ -4051,21 +4186,22 @@ impl CompileContext {
         // A recalled interface was built and paid for by the line that
         // committed it; this attempt pays nothing for it (C9).
         if let Some(interface) =
-            self.owner.recall(declarations, files, self.limits)
+            self.owner.recall(declarations, sources.files, self.limits)
         {
             let _ = self.interface.set(Rc::clone(&interface));
             return Ok(interface);
         }
         let interface = crate::infer::interface::check_context_bounded(
             declarations,
-            SourceContext::raw(files),
+            sources,
             self.limits,
             Rc::clone(&self.meter),
         )
         .map_err(|error| prepare_error(error, &self.meter))?;
         let interface = Rc::new(interface);
         let _ = self.interface.set(Rc::clone(&interface));
-        *self.built.borrow_mut() = Some((declarations.clone(), files.to_vec()));
+        *self.built.borrow_mut() =
+            Some((declarations.clone(), sources.files.to_vec()));
         Ok(interface)
     }
     /// Whether a comparison against `interface` is already known from the
@@ -4184,9 +4320,9 @@ impl CompileContext {
         &self,
         unit: &ir::Unit,
         declarations: &crate::decl::Declarations,
-        files: &[(String, crate::ast::Module)],
+        sources: SourceContext<'_>,
     ) -> Result<(), super::PrepareError> {
-        let interface = self.original(declarations, files)?;
+        let interface = self.original(declarations, sources)?;
         let tables = unit.tables();
         let prelude = self.prelude(&tables)?;
         for index in crate::vm::admission::prelude_indices(&prelude)
@@ -4207,7 +4343,7 @@ impl CompileContext {
             }
             crate::infer::interface::compatible_builtin_type(
                 declarations,
-                SourceContext::raw(files),
+                sources,
                 &interface,
                 &self.owner.canonical,
                 &self.owner.intrinsics,
@@ -4255,12 +4391,12 @@ impl CompileContext {
         machine: &mut crate::vm::Machine,
         program: &crate::mir::Program,
         declarations: &crate::decl::Declarations,
-        files: &[(String, crate::ast::Module)],
+        sources: SourceContext<'_>,
     ) -> Result<(), super::PrepareError> {
         let natives = if let Some(natives) = self.natives.get() {
             Rc::clone(natives)
         } else {
-            let interface = self.original(declarations, files)?;
+            let interface = self.original(declarations, sources)?;
             let tables = program.tables.borrow();
             self.meter
                 .edges(tables.declarations.len())
@@ -4444,7 +4580,7 @@ fn execute_metered(
                 machine,
                 program,
                 session.source.admission_declarations(),
-                session.source.admission_files(),
+                session.source.admission_sources(),
             )?;
             crate::vm::admission::install_meter(machine, Rc::clone(&meter));
             Ok::<_, super::PrepareError>(())
@@ -5128,7 +5264,7 @@ mod supplied_shape_tests {
                         machine,
                         program,
                         checked.source.admission_declarations(),
-                        checked.source.admission_files(),
+                        checked.source.admission_sources(),
                     )
                 },
             )
@@ -5462,7 +5598,7 @@ mod nested_shape_tests {
                         machine,
                         program,
                         checked.source.admission_declarations(),
-                        checked.source.admission_files(),
+                        checked.source.admission_sources(),
                     )
                 },
             )
@@ -5729,7 +5865,7 @@ mod default_callback_tests {
                     machine,
                     program,
                     checked.source.admission_declarations(),
-                    checked.source.admission_files(),
+                    checked.source.admission_sources(),
                 )
             },
         )
@@ -5857,7 +5993,7 @@ mod environment_provenance_tests {
                     machine,
                     program,
                     checked.source.admission_declarations(),
-                    checked.source.admission_files(),
+                    checked.source.admission_sources(),
                 )?;
                 crate::vm::admission::install_meter(
                     machine,
@@ -6029,7 +6165,7 @@ mod erased_witness_tests {
                             machine,
                             program,
                             checked.source.admission_declarations(),
-                            checked.source.admission_files(),
+                            checked.source.admission_sources(),
                         )?;
                         crate::vm::admission::install_meter(
                             machine,
@@ -6411,7 +6547,7 @@ mod erased_witness_tests {
                             machine,
                             program,
                             checked.source.admission_declarations(),
-                            checked.source.admission_files(),
+                            checked.source.admission_sources(),
                         )?;
                         crate::vm::admission::install_meter(
                             machine,
@@ -7354,7 +7490,10 @@ mod remembered_interface_tests {
             Limits::default(),
         );
         let own = context
-            .original(session.source.admission_declarations(), &[])
+            .original(
+                session.source.admission_declarations(),
+                SourceContext::raw(&[]),
+            )
             .unwrap();
         let record = |compared: &mut Compared| {
             compared.builtins.insert("Integer".into());

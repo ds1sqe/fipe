@@ -47,22 +47,17 @@ pub(super) struct Data {
 ///
 /// Clones share the immutable input. Checking uses the declarations supplied to
 /// preparation; changing declarations, bodies or rows requires new preparation.
-/// There is deliberately no conversion to a modules-only input. The guarded
-/// producer's raw `Vec<(String, String)>` and `Declarations` constructors do not
-/// accept this type; guarded prepared-source support is a separate capability.
+/// The checked script and session constructors retain the original source context.
 ///
-/// ```compile_fail
-/// use fipe::{admission::*, check, decl::Declarations, library::Prepared};
-/// let input: Prepared = unimplemented!();
-/// Executable::check_script("", "main", input, &Declarations::new(),
-///     check::Options::default(), Limits::default(), ProducerLimits::default());
 /// ```
-///
-/// ```compile_fail
-/// use fipe::{admission::*, check, library::Prepared};
-/// let input: Prepared = unimplemented!();
-/// CheckedSession::new(input, check::Options::default(),
-///     Limits::default(), ProducerLimits::default());
+/// use fipe::{admission::{CheckedSession, Executable}, library::Prepared};
+/// fn check(input: Prepared) -> Result<(), fipe::admission::PrepareError> {
+///     Executable::check_prepared_script("1", "main", vec![], &input,
+///         Default::default(), Default::default(), Default::default())?;
+///     CheckedSession::with_prepared(input, Default::default(),
+///         Default::default(), Default::default())?;
+///     Ok(())
+/// }
 /// ```
 #[derive(Clone, Debug)]
 pub struct Prepared(pub(super) Rc<Data>);

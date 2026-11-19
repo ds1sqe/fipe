@@ -76,7 +76,7 @@ pub fn run(
 pub struct Checked<'a> {
     pub context: &'a crate::admission::producer::CompileContext,
     pub declarations: &'a crate::decl::Declarations,
-    pub files: &'a [(String, crate::ast::Module)],
+    pub sources: crate::library::SourceContext<'a>,
 }
 
 pub fn run_checked(
@@ -90,9 +90,9 @@ pub fn run_checked(
     let Checked {
         context,
         declarations,
-        files,
+        sources,
     } = checked;
-    if let Err(error) = context.representations(unit, declarations, files) {
+    if let Err(error) = context.representations(unit, declarations, sources) {
         context.failed(error);
         // The source transaction returns the retained typed preparation error.
         return Err(Vec::new());
@@ -847,7 +847,7 @@ fn evaluate_context(
                     machine,
                     program,
                     checked.declarations,
-                    checked.files,
+                    checked.sources,
                 )
             },
         ) {

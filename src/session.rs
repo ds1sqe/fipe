@@ -454,6 +454,13 @@ impl Session {
         self.index.as_ref().map(crate::check::lower::Index::tables)
     }
 
+    pub(crate) fn admission_sources(
+        &self,
+    ) -> crate::library::SourceContext<'_> {
+        self.declared.sources(&self.files)
+    }
+
+    #[cfg(test)]
     pub(crate) fn admission_files(&self) -> &[(String, Module)] {
         &self.files
     }
@@ -1070,7 +1077,7 @@ impl Session {
                 crate::check::evaluate::Checked {
                     context,
                     declarations: &self.declarations,
-                    files: &self.files,
+                    sources: self.admission_sources(),
                 },
             ),
             None => crate::check::evaluate::run(

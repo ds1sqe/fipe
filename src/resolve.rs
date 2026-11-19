@@ -1121,12 +1121,17 @@ impl Resolver<'_> {
 fn declared_resolver<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
-    home: &Origin,
+    home: &'a Origin,
     owner: Option<&str>,
     sources: crate::library::SourceContext<'a>,
 ) -> Resolver<'a> {
     let mut resolver = Resolver::new(module, declarations, sources.files);
     resolver.sources = sources;
+    if let Origin::File(stem) = home {
+        if sources.owns_row(Some(stem)) {
+            resolver.own = Some(stem);
+        }
+    }
     resolver.namespace_roots = true;
     resolver.self_type = owner.map(String::from);
     if let Some(owner) = owner {

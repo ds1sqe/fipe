@@ -584,7 +584,7 @@ fn check_with_cache(
 pub(crate) fn check_at_checked(
     module: &Module,
     declarations: &Declarations,
-    files: &[(String, Module)],
+    sources: crate::library::SourceContext<'_>,
     options: Options,
     home: Option<&str>,
     context: &crate::admission::producer::CompileContext,
@@ -592,11 +592,11 @@ pub(crate) fn check_at_checked(
     Result<crate::ir::Unit, Vec<Error>>,
     Vec<crate::typed::Warning>,
 ) {
-    let cache = infer::files::FileCache::default();
+    let cache = sources.fresh_cache();
     let checked = stages(
         module,
         declarations,
-        files,
+        sources.files,
         None,
         &cache,
         options,
@@ -609,7 +609,7 @@ pub(crate) fn check_at_checked(
     let unit = finish(
         module,
         declarations,
-        files,
+        sources.files,
         options,
         &cache,
         checked,
@@ -700,7 +700,7 @@ fn finish(
             evaluate::Checked {
                 context,
                 declarations,
-                files,
+                sources: cache.sources(files),
             },
         ),
     }?;
