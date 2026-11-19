@@ -1,5 +1,5 @@
 //! One flat application scope over the checked Machine and Work routing.
-use super::interface::{Class, Op};
+use super::interface::{Class, Op, TimeOp};
 use super::{
     refusal, Accounting, Book, Cause, Charge, Checked, Context, Deadline,
     Dimension, Duration, Fault, Host, Ledger, Limits, Machine,
@@ -12,6 +12,8 @@ mod native_io;
 use super::Observer;
 #[cfg(feature = "data")]
 mod data;
+#[cfg(all(test, feature = "native-io"))]
+mod timer_pass_tests;
 #[cfg(feature = "data")]
 use super::Pending;
 
@@ -558,7 +560,11 @@ impl Scope {
                 }
                 Stop::Request(request) => {
                     let class = match &request {
-                        Request::Call { declaration, .. } => {
+                        Request::Call {
+                            declaration,
+                            arguments,
+                            ..
+                        } => {
                             let view =
                                 running.machine.view().expect("begun run");
                             let tables = view.tables();
@@ -568,7 +574,19 @@ impl Scope {
                                 &tables.namespaces[declaration.namespace],
                                 &declaration.label,
                             )
-                            .map_or(Class::Inline, Op::class)
+                            .map_or(
+                                Class::Inline,
+                                |op| {
+                                    if op == Op::Time(TimeOp::Sleep)
+                                        && arguments.as_slice()
+                                            == [Value::Int(0)]
+                                    {
+                                        Class::Delivery
+                                    } else {
+                                        op.class()
+                                    }
+                                },
+                            )
                         }
                         Request::File { .. } => Class::Inline,
                     };
@@ -588,7 +606,9 @@ impl Scope {
                                 running
                                     .answer(result)
                                     .or_else(|e| abort(host, e))?;
-                                deliveries += 1;
+                                if class != Class::Attempt {
+                                    deliveries += 1;
+                                }
                             }
                         }
                     }

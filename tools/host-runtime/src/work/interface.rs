@@ -165,7 +165,8 @@ impl Op {
     }
     pub(super) const fn class(self) -> Class {
         match self {
-            Self::Work(
+            Self::Time(TimeOp::Sleep)
+            | Self::Work(
                 WorkOp::StartRead
                 | WorkOp::StartStreamRead
                 | WorkOp::StartReadInto,
@@ -300,7 +301,7 @@ mod tests {
             (Op::Time(TimeOp::MonotonicNow), Class::Delivery),
             (Op::Time(TimeOp::Elapsed), Class::Delivery),
             (Op::Time(TimeOp::WallNow), Class::Delivery),
-            (Op::Time(TimeOp::Sleep), Class::Delivery),
+            (Op::Time(TimeOp::Sleep), Class::Attempt),
             (Op::Work(WorkOp::File), Class::Inline),
             (Op::Work(WorkOp::Stream), Class::Inline),
             (Op::Work(WorkOp::View), Class::Inline),

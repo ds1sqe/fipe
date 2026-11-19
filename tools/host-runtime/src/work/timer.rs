@@ -237,6 +237,9 @@ impl Running {
                 return Route::Encoded(schema.encode(Err(error.into())));
             }
         };
+        if let Some(left) = &mut state.pass_attempts {
+            *left -= 1;
+        }
         state.operations.next = id;
         let work = state.operations.works.last_mut().expect("admitted timer");
         work.control.borrow_mut().timer_wait = Some(wait);
