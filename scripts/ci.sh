@@ -61,6 +61,7 @@ expect_rejection() {
 identity
 case "$mode" in
     quality)
+        python3 scripts/generate-source-schemas.py --check
         fetch
         cargo_ci fmt --all --check
         cargo_ci clippy --workspace --locked --all-targets --offline -- \
