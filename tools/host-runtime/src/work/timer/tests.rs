@@ -629,13 +629,12 @@ fn timer_and_reads_share_capacity_and_read_observer_survives_slot_removal() {
     ));
     writer.write_all(b"abc").unwrap();
     drain(&mut host);
-    assert_eq!(
-        match readable.observe(&mut host, &read_ticket).unwrap() {
-            Progress::Done(value) => value.unwrap(),
-            _ => panic!("read reply after slot removal"),
-        },
-        Value::text("abc")
-    );
+    let Progress::Done(value) =
+        readable.observe(&mut host, &read_ticket).unwrap()
+    else {
+        panic!("read reply after slot removal");
+    };
+    assert_eq!(value.unwrap(), Value::text("abc"));
     drop(jobs);
 }
 

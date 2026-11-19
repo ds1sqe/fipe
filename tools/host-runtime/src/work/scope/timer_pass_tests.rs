@@ -56,28 +56,7 @@ fn mixed_timer_and_read_dispatch_honors_both_pass_allowances() {
             )
             .unwrap();
         let mut running = scope.entries.last().unwrap().running.borrow_mut();
-        for stop in 0..100 {
-            let next = running.machine.next_stop(RunLimits::default()).unwrap();
-            if let Stop::Request(request @ Request::Call { declaration, .. }) =
-                next
-            {
-                let inline_acquisition = {
-                    let view = running.machine.view().unwrap();
-                    view.tables().declarations[declaration].label == "stream"
-                };
-                if !inline_acquisition {
-                    break;
-                }
-                let Route::Reply(result) = running.dispatch(&host, request)
-                else {
-                    panic!("inline stream acquisition");
-                };
-                running
-                    .answer(result.map_err(|error| format!("{error:?}")))
-                    .unwrap();
-            }
-            assert_ne!(stop, 99, "stage request within the test step bound");
-        }
+        stage_start_request(&mut running, &host);
     }
 
     scope.drive(&mut host).unwrap();
@@ -111,5 +90,28 @@ fn mixed_timer_and_read_dispatch_honors_both_pass_allowances() {
         scope
             .wait_for_event(&host, Some(Duration::from_millis(10)))
             .unwrap();
+    }
+}
+
+fn stage_start_request(running: &mut Running, host: &Host) {
+    for stop in 0..100 {
+        let next = running.machine.next_stop(RunLimits::default()).unwrap();
+        if let Stop::Request(request @ Request::Call { declaration, .. }) = next
+        {
+            let inline_acquisition = {
+                let view = running.machine.view().unwrap();
+                view.tables().declarations[declaration].label == "stream"
+            };
+            if !inline_acquisition {
+                break;
+            }
+            let Route::Reply(result) = running.dispatch(host, request) else {
+                panic!("inline stream acquisition");
+            };
+            running
+                .answer(result.map_err(|error| format!("{error:?}")))
+                .unwrap();
+        }
+        assert_ne!(stop, 99, "stage request within the test step bound");
     }
 }
