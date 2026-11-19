@@ -65,6 +65,9 @@ function, not by the dot. A private field is seen only in its own module.
 A member has no bare name, even in its own module: it is `x.m`, `T.m` or
 the selector `.m`, so `| .area`, not `| area`.
 
+A monomorphic written value member stores its first completed result. Reads
+through the type and through any receiver share this value.
+
 A dot dispatches on the head's tag. A member limit with no value to read,
 `Self.read` or `Self.literal`, receives the meaning as a hidden argument.
 A program cannot read a tag.

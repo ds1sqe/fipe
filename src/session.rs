@@ -4,7 +4,9 @@
 //! An accepted line keeps its lexical names and types; a later definition
 //! shadows a name for later lines. Claim uses select the current member,
 //! including in earlier closure bodies, generated field expressions and
-//! written member bodies. The checked path can still refuse some retained
+//! written member bodies. A monomorphic written value member shares its first
+//! completed result across type-qualified and receiver reads on later lines.
+//! The checked path can still refuse some retained
 //! collection, repeated-call and generic written-member shapes.
 
 use crate::{

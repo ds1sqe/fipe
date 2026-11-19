@@ -50,9 +50,13 @@ The forms are `type_item` in [syntax.ebnf](02-syntax.ebnf):
   writes its block, and a use before that is the error. Defaults inside
   earlier closure bodies, generated field expressions and written member
   bodies select the current member at use, including through stored callables,
-  while preserving the earlier line's lexical names and types. The checked
-  session still refuses some retained collection, repeated-call and generic
-  written-member shapes as incomplete. A member of a plain `impl` is the
+  while preserving the earlier line's lexical names and types. The first
+  completed read of a monomorphic written value member stores its result
+  for later reads through the type or a receiver. Withdrawing a line clears
+  its own definitions and preserves completed values of earlier members,
+  even if that line first read them. The checked session still refuses some
+  retained collection, repeated-call and generic written-member shapes as
+  incomplete. A member of a plain `impl` is the
   meaning's own and never a claim's, and one name in both is a check error.
   An opaque meaning has no type line to list on: its blocks are its claims.
   A limited type has the claims of its meaning.

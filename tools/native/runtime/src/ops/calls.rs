@@ -27,6 +27,8 @@ pub enum Invoke {
         args: Vec<Value>,
         meanings: dispatch::Types,
     },
+    /// An unset monomorphic value member, computed into its global slot.
+    Global(usize),
     /// A supplied Host declaration with its actual caller result.
     Declared {
         declaration: usize,
@@ -58,6 +60,7 @@ pub fn invoke(
             mut result,
         } => native(ctx, declaration, args, result.0.pop(), node),
         Invoke::Value(value) => Ok(value),
+        Invoke::Global(definition) => super::slots::global(definition),
     }
 }
 
@@ -827,11 +830,18 @@ pub fn definition_invoke(
         };
     }
     let stored = start::with(|state| state.globals.get(index).cloned());
-    // A value member no line stores, unset yet: its body computes it.
+    // Generic values need each use's witnesses; monomorphic ones share
+    // the same global slot as a statically selected read.
     if let (Some(None) | None, Some(body)) =
         (&stored, ctx.program.globals[index])
     {
         if args.is_empty() {
+            let tables = ctx.tables();
+            let definition = &tables.definitions[index];
+            if definition.parameters.is_empty() && definition.hidden.is_empty()
+            {
+                return Invoke::Global(index);
+            }
             return Invoke::Body {
                 body,
                 args,
@@ -1205,6 +1215,66 @@ fn finish_callable(
 mod copy_work_tests {
     use super::*;
     use crate::{host::Host, ops::State};
+
+    #[test]
+    fn dynamic_value_members_use_the_same_global_as_static_reads() {
+        let ast = fipe::parse::parse(fipe::lex::lex(
+            "type Leaf: Default { n: Integer = 5 }\n\
+             impl Leaf: Default { default = Leaf 73 }\n\
+             (Leaf.default).n",
+        ))
+        .unwrap();
+        let unit = fipe::check::check(
+            &ast,
+            &fipe::decl::Declarations::new(),
+            &[],
+            fipe::check::Options::default(),
+        )
+        .unwrap();
+        let program = fipe::compile::compile(&unit);
+        let definition = program
+            .globals
+            .iter()
+            .position(Option::is_some)
+            .expect("the written value has a global computation");
+        let state = State::new(program, None, Host::open().unwrap());
+        start::test_with_state(state, || {
+            let ctx = Ctx::get();
+            assert!(matches!(
+                definition_invoke(&ctx, definition, Vec::new(), Vec::new()),
+                Invoke::Global(index) if index == definition
+            ));
+            start::with(|state| {
+                assert!(state.globals[definition].is_none());
+                state.globals[definition] = Some(Value::Int(73));
+            });
+            assert_eq!(
+                invoke(&ctx, Invoke::Global(definition), 0).unwrap(),
+                Value::Int(73)
+            );
+            assert!(matches!(
+                definition_invoke(&ctx, definition, Vec::new(), Vec::new()),
+                Invoke::Value(Value::Int(73))
+            ));
+            ctx.program.tables.borrow_mut().definitions[definition]
+                .hidden
+                .push(0);
+            start::with(|state| state.globals[definition] = None);
+            assert!(matches!(
+                definition_invoke(&ctx, definition, Vec::new(), Vec::new()),
+                Invoke::Body { .. }
+            ));
+            {
+                let mut tables = ctx.program.tables.borrow_mut();
+                tables.definitions[definition].hidden.clear();
+                tables.definitions[definition].parameters.push(0);
+            }
+            assert!(matches!(
+                definition_invoke(&ctx, definition, Vec::new(), Vec::new()),
+                Invoke::Body { .. }
+            ));
+        });
+    }
 
     fn source(body: usize, with_guards: bool) -> Closure {
         let mut meaning = ir::Type::Unit;

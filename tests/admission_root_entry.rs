@@ -458,7 +458,7 @@ fn retained_root_enters_nested_written_walks() {
 fn assert_later_default_in_written_row(entries: &[&str], result: &Value) {
     let (value, calls, fuel) = ordinary(entries, false);
     assert_eq!(&value, result);
-    assert_eq!(calls, vec![("good".into(), vec![Value::Int(73)]); 2]);
+    assert_eq!(calls, vec![("good".into(), vec![Value::Int(73)])]);
     assert_eq!(checked(entries, false, true).unwrap(), (value, calls, fuel));
     assert!(matches!(
         checked(entries, false, false),
@@ -627,7 +627,7 @@ fn callable_reply_proves_its_written_walk_before_resuming() {
 
 #[test]
 fn retained_default_routes_prove_the_current_host_member() {
-    for (stored, tail, count) in [
+    for (stored, tail, reads) in [
         ("h = g", "h ()", 1),
         (
             "keep: (() -> Integer) -> (() -> Integer) = f => (u => f ())\nk = keep g",
@@ -650,13 +650,13 @@ fn retained_default_routes_prove_the_current_host_member() {
             "impl Leaf: Default { default = Leaf (host.good 73) }",
             tail,
         ];
-        let expected = Value::Int(73 * i64::try_from(count).unwrap());
+        let expected = Value::Int(73 * reads);
         for script in [false, true] {
             let (value, calls, fuel) = ordinary(&entries, script);
             assert_eq!(value, expected, "{stored}");
-                        assert_eq!(
+            assert_eq!(
                 calls,
-                vec![("good".into(), vec![Value::Int(73)]); if script { 1 } else { count }],
+                vec![("good".into(), vec![Value::Int(73)])],
                 "{stored}, script={script}"
             );
             assert_eq!(checked(&entries, script, true).unwrap(), (value, calls, fuel));

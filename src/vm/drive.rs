@@ -244,6 +244,39 @@ impl Machine {
                 self.frames.push(Frame::Body(frame));
                 Ok(Flow::Continue)
             }
+            Invoke::Global { definition, shape } => {
+                let body = program.globals[definition]
+                    .expect("an unset value member has a computation body");
+                let mut meanings = crate::value::resource::Forest::default();
+                self.checked_meanings(
+                    program,
+                    body,
+                    &mut meanings,
+                    shape.as_ref(),
+                    0,
+                    None,
+                )
+                .map_err(|reason| Self::fault(program, node, reason))?;
+                let work = self.resource_work().independent();
+                BodyFrame::reserve(program, body, &work)
+                    .and_then(|()| NativeFrame::reserve(&work))
+                    .map_err(|reason| Self::fault(program, node, reason))?;
+                self.frames.push(Frame::Native(NativeFrame {
+                    node,
+                    pending: Pending::Global(definition),
+                    back,
+                    result: shape,
+                }));
+                self.frames.push(Frame::Body(BodyFrame::new(
+                    program,
+                    body,
+                    Vec::new(),
+                    Vec::new(),
+                    core::mem::take(&mut meanings.0),
+                    Return::Store(definition),
+                )));
+                Ok(Flow::Continue)
+            }
             Invoke::Declared {
                 declaration,
                 args,

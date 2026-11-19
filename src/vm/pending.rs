@@ -94,6 +94,8 @@ pub(super) enum Pending {
     /// A native that hands its arguments to one written member: the
     /// call until made, then its answer passes through.
     Once(Option<Invoke>),
+    /// Deliver a global after its computation returned through `Return::Store`.
+    Global(usize),
 }
 
 /// Ordered guards retain the current value of every spot between tests.
@@ -377,6 +379,7 @@ impl Drop for Pending {
                         Invoke::Value(value) => {
                             crate::value::resource::Values::drain(value);
                         }
+                        Invoke::Global { .. } => (),
                         Invoke::Native(mut pending) => {
                             if let Self::Once(next) = &mut *pending {
                                 call = next.take();
@@ -475,6 +478,11 @@ impl Pending {
                 (None, Some(value)) => Step::Done(value),
                 _ => unreachable!("a once calls once"),
             },
+            Self::Global(definition) => Step::Done(
+                ctx.globals[*definition]
+                    .clone()
+                    .expect("the global's body stored its completed value"),
+            ),
             Self::Then(call) => {
                 if call.is_some() {
                     if let Err(reason) = ctx.work.allocation(1, 1, 1) {

@@ -22,11 +22,11 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/slots.rs` | `src/vm/assign.rs` | `776e8ad5685779af` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
 | `src/ops/slots.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | a field read, a switch's key, an unset global's body run first |
 | `src/ops/slots.rs` | `src/vm/globals.rs` | `47ec510212ffec20` | the globals a step reads, before it runs |
-| `src/ops/calls.rs` | `src/vm/calls.rs` | `a56b8fc6690e5ac4` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
+| `src/ops/calls.rs` | `src/vm/calls.rs` | `f41281e289a40301` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
 | `src/ops/calls.rs` | `src/vm/resource.rs` | `fe48801fbecfd5d4` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | a call terminator: its witnesses and result type substituted |
-| `src/ops/calls.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
-| `src/ops/calls.rs` | `src/vm/drive.rs` | `640c989d15d3fcc0` | what an invocation runs |
+| `src/ops/calls.rs` | `src/vm/pending.rs` | `0678d221429bdc55` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
+| `src/ops/calls.rs` | `src/vm/drive.rs` | `fcb0ad583a11b440` | what an invocation runs |
 | `src/ops/calls.rs` | `src/vm.rs` | `59de4cf9358b8cf6` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
 | `src/ops/mod.rs` | `src/vm.rs` | `59de4cf9358b8cf6` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `src/vm/step.rs` | `baa83ad9e3177a01` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
@@ -34,8 +34,8 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `6e9302f446f37315` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/walk.rs` | `src/vm/walk.rs` | `032f13b2ddf401bf` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
 | `src/ops/walk.rs` | `src/vm/defaults.rs` | `7fc65f45c5eed2bc` | the default of a type, a written `default` where met |
-| `src/ops/walk.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | a written row by a type or a value's tag, and its call |
-| `src/ops/higher.rs` | `src/vm/pending.rs` | `f72a31aa37cd5d0a` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
+| `src/ops/walk.rs` | `src/vm/pending.rs` | `0678d221429bdc55` | a written row by a type or a value's tag, and its call |
+| `src/ops/higher.rs` | `src/vm/pending.rs` | `0678d221429bdc55` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `src/vm/order.rs` | `83f11a039fe02236` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `d45113b4908bba08` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
 | `src/ops/predicates.rs` | `src/vm/resource.rs` | `fe48801fbecfd5d4` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |

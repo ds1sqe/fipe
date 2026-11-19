@@ -110,6 +110,11 @@ pub(super) enum Invoke {
         meanings: Vec<ir::Type>,
         shape: Option<super::admission::InvocationShape>,
     },
+    /// An unset monomorphic value member, computed into its global slot.
+    Global {
+        definition: usize,
+        shape: Option<super::admission::InvocationShape>,
+    },
     /// A supplied Host row with the exact result known by its native caller.
     Declared {
         declaration: usize,
@@ -129,7 +134,8 @@ impl Invoke {
     ) -> Self {
         match &mut self {
             Self::Function(_, _, current)
-            | Self::Body { shape: current, .. } => *current = shape,
+            | Self::Body { shape: current, .. }
+            | Self::Global { shape: current, .. } => *current = shape,
             Self::Value(_) | Self::Declared { .. } | Self::Native(_) => (),
         }
         self
@@ -1186,11 +1192,21 @@ pub(super) fn definition_invoke(
             shape: None,
         };
     }
-    // A value member no line stores, unset yet: its body computes it.
+    // Generic values need each use's witnesses; monomorphic ones share
+    // the same global slot as a statically selected read.
     if let (Some(None) | None, Some(body)) =
         (globals.get(index), program.globals[index])
     {
         if args.is_empty() {
+            let tables = program.tables.borrow();
+            let definition = &tables.definitions[index];
+            if definition.parameters.is_empty() && definition.hidden.is_empty()
+            {
+                return Invoke::Global {
+                    definition: index,
+                    shape: None,
+                };
+            }
             return Invoke::Body {
                 body,
                 args,
