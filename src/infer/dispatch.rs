@@ -126,29 +126,29 @@ impl Infer<'_> {
             root.variables(&mut variables);
             !variables.is_empty() || matches!(root, Type::Rigid(_))
         });
+        // Lowering interns a supplied declaration from its first row. Reserve
+        // receiver positions before visiting dynamic dependencies out of order.
+        let mut batches = Vec::new();
         let mut pending: Vec<_> = receivers
             .iter()
-            .rev()
             .map(|receiver| {
+                let receiver = self.apply(receiver);
                 let dynamic = all
-                    || roots
-                        .iter()
-                        .any(|root| self.apply(root) == self.apply(receiver));
-                (receiver.clone(), dynamic)
+                    || roots.iter().any(|root| self.apply(root) == receiver);
+                (receiver_position(&mut batches, receiver), dynamic)
             })
             .collect();
+        pending.reverse();
         pending.sort_by_key(|(_, dynamic)| *dynamic);
-        let mut rows = Vec::new();
-        let mut seen = Vec::new();
-        while let Some((receiver, dynamic)) = pending.pop() {
-            let receiver = self.apply(&receiver);
-            if seen.contains(&receiver) {
+        while let Some((position, dynamic)) = pending.pop() {
+            let (receiver, rows) = &batches[position];
+            if rows.is_some() {
                 continue;
             }
-            seen.push(receiver.clone());
-            let mut found = self.dispatch_rows(&receiver, name, receiverless);
+            let mut found = self.dispatch_rows(receiver, name, receiverless);
             if dynamic {
                 let saved = self.snapshot();
+                let mut children = Vec::new();
                 for row in &mut found {
                     if matches!(
                         row.selected,
@@ -171,11 +171,7 @@ impl Infer<'_> {
                             );
                         let value = self.dynamic_default_value(value);
                         // Structural defaults still dispatch their children.
-                        pending.extend(
-                            deferred_default_receivers(&value)
-                                .into_iter()
-                                .map(|ty| (ty, true)),
-                        );
+                        children.extend(deferred_default_receivers(&value));
                         row.default = value.has_expression().then_some(value);
                     }
                 }
@@ -184,10 +180,18 @@ impl Infer<'_> {
                 while self.state.subst.count() < count {
                     self.state.subst.fresh();
                 }
+                for child in children {
+                    let position =
+                        receiver_position(&mut batches, self.apply(&child));
+                    pending.push((position, true));
+                }
             }
-            rows.extend(found);
+            batches[position].1 = Some(found);
         }
-        rows
+        batches
+            .into_iter()
+            .flat_map(|(_, rows)| rows.unwrap())
+            .collect()
     }
 
     fn chain_receivers(
@@ -706,6 +710,18 @@ impl Infer<'_> {
             ty: self.apply(&callee.whole()),
         })
     }
+}
+
+fn receiver_position(
+    batches: &mut Vec<(Type, Option<Vec<crate::typed::DispatchRow>>)>,
+    receiver: Type,
+) -> usize {
+    if let Some(index) = batches.iter().position(|(ty, _)| *ty == receiver) {
+        return index;
+    }
+    let index = batches.len();
+    batches.push((receiver, None));
+    index
 }
 
 fn deferred_default_receivers(value: &crate::typed::DefaultValue) -> Vec<Type> {

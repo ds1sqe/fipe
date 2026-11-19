@@ -4374,6 +4374,67 @@ fn assert_written_default_dependency(
 }
 
 #[test]
+fn written_default_retains_its_binder_across_concrete_call_orders() {
+    use fipe::ir::{Implementation, Type};
+
+    for reads in [
+        "num.default.n, txt.default.n",
+        "txt.default.n, num.default.n",
+    ] {
+        let source = format!(
+            "use probe\nnum: probe.Key<Integer> = probe.Key 7\n\
+             txt: probe.Key<String> = probe.Key \"seven\"\n({reads})"
+        );
+        let (_, program) = Unit::new(
+            &source,
+            vec![("probe".into(), WRITTEN_DEFAULT_HEADER.into())],
+            vec![],
+        )
+        .unwrap();
+        let tables = program.tables.borrow();
+        let mut defaults =
+            tables.declarations.iter().enumerate().filter(|(_, decl)| {
+                decl.label == "default"
+                    && tables.namespaces[decl.namespace] == "probe"
+            });
+        let (target, declaration) = defaults.next().unwrap();
+        assert!(defaults.next().is_none(), "one shared declaration");
+        let Type::Meaning { index, arguments } = &declaration.ty else {
+            panic!("expected Key<T>");
+        };
+        assert_eq!(tables.meanings[*index].label, "Key");
+        assert!(matches!(arguments.as_slice(), [Type::Parameter(_)]));
+        let prelude = fipe::value::Prelude::new(&tables);
+        for (read, argument) in [
+            ("num.default.n", prelude.integer),
+            ("txt.default.n", prelude.string),
+        ] {
+            let actual = Type::Meaning {
+                index: *index,
+                arguments: vec![Type::Meaning {
+                    index: argument.unwrap(),
+                    arguments: Vec::new(),
+                }],
+            };
+            assert!(tables
+                .dispatch
+                .iter()
+                .filter(|member| member.label == "default")
+                .flat_map(|member| &member.rows)
+                .any(|row| row.receiver == actual
+                    && row.target == Implementation::Declared(target)));
+            let start = source.find(read).unwrap();
+            assert_written_default_dependency(
+                &program,
+                &tables,
+                &actual,
+                (start, start + read.len()),
+            );
+        }
+    }
+}
+
+#[test]
 fn intermediate_value_default_intercepts_the_written_host_default() {
     let (unit, program) = Unit::new(
         WRITTEN_DEFAULT_SOURCE,
