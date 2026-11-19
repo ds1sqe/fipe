@@ -319,7 +319,7 @@ fn build(args: &[String]) -> Ran {
         .iter()
         .map(|(name, text)| (String::from(*name), String::from(*text)))
         .collect();
-    let (unit, program) = Unit::new(&main.1, host, files.to_vec())
+    let (unit, program) = Unit::new_checked(&main.1, host, files.to_vec())
         .map_err(|error| (2, format!("fipe: {error}")))?;
     let failed = |error: String| (1, format!("fipe: {error}"));
     let runtime = options

@@ -20,7 +20,7 @@ use fipe::{
     parse::parse,
     token::{Magnitude, Span},
     value::{float::Float, BigInt, Closure, Packed, Reason, Record, Value},
-    vm::Fault,
+    vm::{Fault, Standalone},
 };
 use std::{collections::BTreeMap, fmt, rc::Rc};
 
@@ -70,6 +70,47 @@ pub fn ensure_resource_free(program: &Program) -> Result<(), String> {
     Ok(())
 }
 
+mod sealed {
+    pub trait Input {}
+    impl Input for fipe::mir::Program {}
+    impl Input for fipe::vm::Standalone {}
+}
+
+/// A backend can emit raw legacy MIR or a compiler-owned standalone artifact.
+pub trait NativeInput: sealed::Input {
+    /// Borrow the program while its native transport proof is valid.
+    ///
+    /// # Errors
+    /// A located transport refusal, or the legacy refusal for raw MIR.
+    fn with_native_transport<T>(
+        &self,
+        emit: impl FnOnce(&Program) -> T,
+    ) -> Result<T, String>;
+}
+impl NativeInput for Program {
+    fn with_native_transport<T>(
+        &self,
+        emit: impl FnOnce(&Self) -> T,
+    ) -> Result<T, String> {
+        ensure_resource_free(self)?;
+        Ok(emit(self))
+    }
+}
+impl NativeInput for Standalone {
+    fn with_native_transport<T>(
+        &self,
+        emit: impl FnOnce(&Program) -> T,
+    ) -> Result<T, String> {
+        self.for_native(fipe_host::Host::data_members(), emit).map_err(|(namespace, span)| {
+            self.inspect(|program| {
+                let tables = program.tables.borrow();
+                let source = tables.namespaces.get(namespace).map_or("main", String::as_str);
+                format!("native execution cannot carry this program's values at {source} bytes {}..{}", span.start, span.end)
+            })
+        })
+    }
+}
+
 /// The sources an executable carries and the fingerprint of the
 /// program they compile to.
 ///
@@ -95,15 +136,38 @@ impl Unit {
         host: Vec<(String, String)>,
         files: Vec<(String, String)>,
     ) -> Result<(Self, Program), String> {
+        let mut unit = Self::from_sources(main, host, files);
+        let program = unit.compile()?;
+        unit.fingerprint = fingerprint(&program);
+        Ok((unit, program))
+    }
+
+    fn from_sources(
+        main: &str,
+        host: Vec<(String, String)>,
+        files: Vec<(String, String)>,
+    ) -> Self {
         let mut sources = vec![(String::from("main"), String::from(main))];
         sources.extend(host);
-        let mut unit = Self {
+        Self {
             sources,
             files,
             fingerprint: 0,
-        };
-        let program = unit.compile()?;
-        unit.fingerprint = fingerprint(&program);
+        }
+    }
+
+    /// Compile a source-owned program for native emission.
+    ///
+    /// # Errors
+    /// A source diagnostic or a located native transport refusal.
+    pub fn new_checked(
+        main: &str,
+        host: Vec<(String, String)>,
+        files: Vec<(String, String)>,
+    ) -> Result<(Self, Standalone), String> {
+        let mut unit = Self::from_sources(main, host, files);
+        let program = unit.compile_checked()?;
+        unit.fingerprint = program.inspect(fingerprint);
         Ok((unit, program))
     }
 
@@ -122,6 +186,22 @@ impl Unit {
     ///
     /// The diagnostics of a source that does not check, or unsupported resource declarations.
     pub fn compile(&self) -> Result<Program, String> {
+        let program = self.check_sources()?.into_program();
+        ensure_resource_free(&program)?;
+        Ok(program)
+    }
+
+    /// Reconstruct a native artifact and verify transport before startup effects.
+    ///
+    /// # Errors
+    /// A source diagnostic or a located native transport refusal.
+    pub fn compile_checked(&self) -> Result<Standalone, String> {
+        let program = self.check_sources()?;
+        program.with_native_transport(|_| ())?;
+        Ok(program)
+    }
+
+    fn check_sources(&self) -> Result<Standalone, String> {
         let mut declarations = Declarations::new();
         let mut main = "";
         for (name, text) in &self.sources {
@@ -146,16 +226,14 @@ impl Unit {
                 Ok((stem.clone(), file))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let unit = check::check(
+        Standalone::check(
             &module,
             &declarations,
             &files,
             check::Options::default(),
+            None,
         )
-        .map_err(|errors| format!("main: {errors:?}"))?;
-        let program = fipe::compile::compile(&unit);
-        ensure_resource_free(&program)?;
-        Ok(program)
+        .map_err(|errors| format!("main: {errors:?}"))
     }
 
     #[must_use]

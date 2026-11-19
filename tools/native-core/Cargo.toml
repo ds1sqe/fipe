@@ -10,6 +10,7 @@ include = ["/src/**", "/build.rs", "/README.md", "/LICENSE-*", "/Cargo.lock"]
 
 [dependencies]
 fipe.workspace = true
+fipe-host.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"

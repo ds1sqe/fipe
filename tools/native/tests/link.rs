@@ -244,8 +244,12 @@ fn resource_cli_refuses_before_overwriting_an_object() {
     let host = dir.join("host");
     let output = dir.join("sentinel.o");
     std::fs::create_dir(&host).unwrap();
-    std::fs::write(&source, "1").unwrap();
-    std::fs::write(host.join("private.fipe"), "type resource Table").unwrap();
+    std::fs::write(&source, "use private\nprivate.get ()").unwrap();
+    std::fs::write(
+        host.join("private.fipe"),
+        "pub type resource Table\npub get: () -> Table",
+    )
+    .unwrap();
     std::fs::write(&output, b"preserved").unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_fipe-native"))
         .arg("build")
@@ -258,8 +262,9 @@ fn resource_cli_refuses_before_overwriting_an_object() {
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&result.stderr)
-        .contains("native execution does not support resource declarations"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains(
+        "native execution cannot carry this program's values at main bytes"
+    ));
     assert_eq!(std::fs::read(&output).unwrap(), b"preserved");
 }
 

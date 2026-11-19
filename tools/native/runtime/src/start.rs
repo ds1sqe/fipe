@@ -70,7 +70,7 @@ fn started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
     let started = Unit::decode(unit)
         .map_err(|error| error.to_string())
         .and_then(|unit| {
-            let program = unit.compile()?;
+            let program = unit.compile_checked()?.into_program();
             if codec::fingerprint(&program) == unit.fingerprint {
                 Ok((unit, program))
             } else {
@@ -238,10 +238,10 @@ mod tests {
         0
     }
 
-    fn raw_unit(header: &str) -> Unit {
+    fn raw_unit(source: &str, header: &str) -> Unit {
         let mut declarations = fipe::decl::Declarations::new();
         declarations.module("private", header).unwrap();
-        let main = fipe::parse::parse(fipe::lex::lex("1")).unwrap();
+        let main = fipe::parse::parse(fipe::lex::lex(source)).unwrap();
         let checked = fipe::check::check(
             &main,
             &declarations,
@@ -252,7 +252,7 @@ mod tests {
         let program = fipe::compile::compile(&checked);
         Unit {
             sources: vec![
-                ("main".into(), "1".into()),
+                ("main".into(), source.into()),
                 ("private".into(), header.into()),
             ],
             files: vec![],
@@ -264,22 +264,24 @@ mod tests {
     fn resource_reconstruction_refuses_a_matching_fingerprint_before_generated_code(
     ) {
         CALLS.store(0, Ordering::SeqCst);
-        let marked = raw_unit("type resource Table");
+        let source = "use private\nprivate.get ()";
+        let header = "pub type resource Table\npub get: () -> Table";
+        let marked = raw_unit(source, header);
         let decoded = Unit::decode(&marked.encode()).unwrap();
         assert_eq!(decoded, marked);
-        assert_eq!(
-            decoded.fingerprint,
-            raw_unit("type resource Table").fingerprint
-        );
-        assert_eq!(
-            decoded.compile().unwrap_err(),
-            "native execution does not support resource declarations"
-        );
+        assert_eq!(decoded.fingerprint, raw_unit(source, header).fingerprint);
+        assert!(decoded
+            .compile_checked()
+            .unwrap_err()
+            .contains("at main bytes"));
         assert_eq!(started(&decoded.encode(), generated), 2);
         assert_eq!(CALLS.load(Ordering::SeqCst), 0);
-        let ordinary = raw_unit("type Packet");
+        let ordinary = raw_unit("1", "type resource Table");
         assert_eq!(
-            codec::fingerprint(&ordinary.compile().unwrap()),
+            ordinary
+                .compile_checked()
+                .unwrap()
+                .inspect(codec::fingerprint),
             ordinary.fingerprint
         );
         assert_eq!(started(&ordinary.encode(), generated), 0);

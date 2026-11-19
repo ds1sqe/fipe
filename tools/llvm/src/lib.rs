@@ -51,9 +51,12 @@ declare i32 @rt_init(i64)
 /// carries, which the runtime compiles again at startup.
 ///
 /// # Errors
-/// When the program declares resources, including unused declarations.
-pub fn module(program: &Program, unit: &[u8]) -> Result<String, String> {
-    fipe_native_core::codec::ensure_resource_free(program)?;
+/// When native transport cannot carry the checked program or raw MIR declares resources.
+pub fn module(
+    program: &impl fipe_native_core::codec::NativeInput,
+    unit: &[u8],
+) -> Result<String, String> {
+    program.with_native_transport(|program| {
     let mut out = String::from("; Fipe program, LLVM backend\n");
     out.push_str(DECLARATIONS);
     for index in 0..program.bodies.len() {
@@ -80,7 +83,8 @@ pub fn module(program: &Program, unit: &[u8]) -> Result<String, String> {
         "@fipe_unit = constant <{{ i64, [{n} x i8] }}> <{{ i64 {n}, [{n} x i8] c\"{bytes}\" }}>, align 8",
         n = unit.len()
     );
-    Ok(out)
+    out
+    })
 }
 
 /// `i32 fipe_main(ptr out)`: each module's init body in file order, a

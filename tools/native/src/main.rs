@@ -82,7 +82,7 @@ fn build(build: &Build) -> Result<(), String> {
             Ok((stem.to_string_lossy().into_owned(), read(path)?))
         })
         .collect::<Result<_, String>>()?;
-    let (unit, program) = Unit::new(&main, host, files)?;
+    let (unit, program) = Unit::new_checked(&main, host, files)?;
     let object = lower::object(&program, &unit.encode())?;
     let bytes = elf::write(&object).map_err(|error| error.to_string())?;
     let write = |path: &Path| {

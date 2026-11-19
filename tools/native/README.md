@@ -339,14 +339,13 @@ artifacts and runtime to the exact Fipe version; this policy does not imply a
 mechanical mismatched-version rejection guard.
 
 
-Checked programs with resource declarations are refused by native execution,
-including private or unused declarations. Native `lower`, `object`, `listing`
-and LLVM `module` return `Result<_, String>`; callers must propagate refusal.
-`Unit::new` and `Unit::compile` also refuse. Raw `Unit` source metadata still
-encodes/decodes unchanged; transporting sources does not certify executable
-support. Startup refuses reconstructed marked sources before opening the Host,
-reading input or calling generated code. Raw assembler/ELF and LLVM text APIs
-remain low-level interfaces without a checked-program support guarantee.
+Native commands compile source with `Unit::new_checked`. Under a marked
+header, the checker must prove ordinary pricing and data transport for the
+program. An open Host result, function-typed input or materialized resource type
+produces a located refusal. Lowering, object output, listings, LLVM and
+source reconstruction check the same condition. Startup checks before opening
+the Host, reading input or calling generated code. The raw MIR APIs, including
+`Unit::new` and `Unit::compile`, retain the whole-header refusal.
 
 Receiver-first method adapters use the existing body/call ABI. Their active
 locators and immutable invocation contexts participate in the compiler/runtime

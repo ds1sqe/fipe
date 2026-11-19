@@ -243,6 +243,14 @@ backend's and is documented with it: the VM's is in the [MIR
 chapter](../api/08-mir.md) §Running. A unit common to every backend, and
 limits on memory or time, are open (H1).
 
+A compiler-owned standalone program keeps ordinary VM prices when its
+checked types, input and Host transport exclude resource-bearing values and
+witnesses. The compiler or admission meter pays for this proof. An open
+boundary, arbitrary mutable MIR or shared Session keeps full resource
+pricing under a marked header. The header alone selects no surcharge for a
+proved standalone run. Resource projection and callable guards retain their
+charges.
+
 The host also sets the compile budget and the strict session
 ([checks](07-checks.md) §Modes). The compile budget bounds each
 compile-time evaluation in the checker's own steps, 2^20 unless the host
@@ -269,10 +277,9 @@ may optimize only while preserving the observation. The checker emits one
 typed intermediate form. The VM is the first backend and the oracle; the
 native backend (`tools/native`, x86-64 Linux) is the second, and supported
 runs preserve the VM's observation, not necessarily its budget units. LLVM is
-a separate implementation in `tools/llvm`. Current native and LLVM entry
-points reject any program containing marked resource declarations, including
-private unused declarations, before execution. Raw Unit metadata can roundtrip
-without being executable. Ordinary unmarked data remains supported. This
-describes current refusal, not a promise of future resource support or a
-settled broader platform policy; scalar FFI does not gain a resource wire
-representation. Host nondeterminism is open in H1.
+a separate implementation in `tools/llvm`. Native and LLVM accept compiler-owned programs under a marked header when
+the compiler proves ordinary pricing and transport of their external values.
+Their emitters and startup reconstruction refuse an unproved program with a
+source location before reading input or invoking a provider. The trusted raw
+MIR entry points retain the whole-header refusal. The source packet carries
+no pricing permission. Host nondeterminism is open in H1.

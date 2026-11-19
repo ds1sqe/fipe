@@ -115,7 +115,7 @@ resource execution on that backend.
 | NEW composite issuance, caller-only generic arguments and checked Packed association | VM `resource_projection_generic_envelope_factory_uses_only_pending_witness`, `resource_projection_fresh_packed_factory_has_no_seed_witness` |
 | Paid paths, early data-only results, original-site pending Budget latch | VM `resource_projection_invalid_paths_keep_call_and_backend_untouched`, `resource_projection_proven_free_precedence_matches_ordinary_fastpath`, direct/stepped projection Budget tests |
 | Success retention; NEW-only fault/abandon; grants/lease/close/disposal | Seven `tests/resource_lifecycle.rs` scenarios and actual REPL `resource_owner_boundaries_commit_abandon_and_dispose_real_tables` test |
-| Current native/LLVM refusal; ordinary control; metadata not execution | Native `resource_program_emitters_refuse_private_unused_declarations`, `resource_unit_metadata_roundtrips_but_cannot_compile`, `resource_value_boundary_refuses_every_root_and_hidden_function_slot`; LLVM `resource_program_module_refuses_private_unused_declarations` |
+| Raw MIR and legacy unit refusal, standalone transport proof and startup reconstruction | Native `resource_program_emitters_refuse_private_unused_declarations`, `resource_unit_metadata_roundtrips_but_cannot_compile`, `resource_value_boundary_refuses_every_root_and_hidden_function_slot`; LLVM `resource_program_module_refuses_private_unused_declarations`, native `standalone_emitters_check_transport` |
 
 ### Finite recursive resource conformance
 
