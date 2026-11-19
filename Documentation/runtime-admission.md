@@ -712,9 +712,10 @@ not persistence or native-resource sharing.
 
 The allocation default is 512 MiB of conservative logical cumulative allowance,
 charged before allocation. It is not allocator bytes or resident memory. A
-small callable costs about 144 MB (138 MiB) of this allowance because a packet
-carries the complete checked source, type and catalog evidence of everything
-its build was checked against, including Prelude. The default is sized from
+callable packet includes the checked evidence the destination uses to prove and
+run it, including Prelude. The parser trivia, diagnostics, documentation and
+original catalog text stay with the producer. Compiled limit-test entries and
+their executable bodies travel with the program. The default is sized from
 the four measured builds below; callers transferring larger builds must raise
 it explicitly. The transfer defaults are 64 MiB each for packet bytes and
 decoded payload, 512 MiB for allocations, depth 256, and 65,536 roots. Ordinary

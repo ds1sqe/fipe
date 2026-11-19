@@ -1,14 +1,11 @@
 // Explicit field mappings of the original checked products.
 product_struct!(FrozenAstModule, crate::ast::Module, {
-    doc: Option<crate::documentation::Text>,
-    comments: Vec<crate::token::Span>,
     span: crate::token::Span,
     entries: Vec<crate::ast::Entry>,
-    malformed: Vec<crate::token::Span>,
-    errors: Vec<crate::parse::Error>,
     expressions: Vec<crate::ast::Expr>,
     patterns: Vec<crate::ast::Pattern>,
     types: Vec<crate::ast::Type>,
+    ; doc, comments, malformed, errors
 });
 
 product_enum!(FrozenAstEntry, crate::ast::Entry,
@@ -40,7 +37,7 @@ product_enum!(FrozenAstExprKind, crate::ast::ExprKind,
         Not { operator: crate::token::Span, value: crate::ast::ExprId },
         Binary { op: crate::ast::BinaryOp, operator: crate::token::Span, left: crate::ast::ExprId, right: crate::ast::ExprId },
         Pipe { op: crate::ast::PipeOp, operator: crate::token::Span, left: crate::ast::ExprId, right: crate::ast::ExprId },
-        Bind { doc: Option<crate::documentation::Text>, public: bool, pattern: crate::ast::PatternId, annotation: Option<crate::ast::TypeId>, value: crate::ast::ExprId },
+        Bind { public: bool, pattern: crate::ast::PatternId, annotation: Option<crate::ast::TypeId>, value: crate::ast::ExprId; doc },
         With { key: crate::ast::Name, value: crate::ast::ExprId, body: crate::ast::ExprId },
         If { condition: crate::ast::ExprId, then_body: crate::ast::ExprId, else_body: Option<crate::ast::ExprId> },
     },
@@ -80,10 +77,10 @@ product_struct!(FrozenAstFieldValue, crate::ast::FieldValue, {
 
 product_struct!(FrozenAstArm, crate::ast::Arm, {
     patterns: Vec<crate::ast::PatternId>,
-    documentation: Vec<crate::documentation::ParameterDocumentation>,
     guard: Option<crate::ast::ExprId>,
     body: crate::ast::ExprId,
     span: crate::token::Span,
+    ; documentation
 });
 
 product_struct!(FrozenAstPattern, crate::ast::Pattern, {
@@ -151,10 +148,10 @@ product_enum!(FrozenAstConstraintKind, crate::ast::ConstraintKind,
     {  });
 
 product_struct!(FrozenAstItem, crate::ast::Item, {
-    doc: Option<crate::documentation::Text>,
     kind: crate::ast::ItemKind,
     public: bool,
     span: crate::token::Span,
+    ; doc
 });
 
 product_struct!(FrozenAstImportName, crate::ast::ImportName, {
@@ -177,7 +174,7 @@ product_enum!(FrozenAstItemKind, crate::ast::ItemKind,
 
 product_enum!(FrozenAstMember, crate::ast::Member,
     {
-        Constructor { doc: Option<crate::documentation::Text>, name: crate::ast::Name, fields: Vec<crate::ast::Field>, span: crate::token::Span },
+        Constructor { name: crate::ast::Name, fields: Vec<crate::ast::Field>, span: crate::token::Span; doc },
     },
     {
         Field(v0: crate::ast::Field),
@@ -185,12 +182,12 @@ product_enum!(FrozenAstMember, crate::ast::Member,
     {  });
 
 product_struct!(FrozenAstField, crate::ast::Field, {
-    doc: Option<crate::documentation::Text>,
     public: bool,
     name: crate::ast::Name,
     ty: crate::ast::TypeId,
     default: Option<crate::ast::ExprId>,
     span: crate::token::Span,
+    ; doc
 });
 
 product_enum!(FrozenAstLimit, crate::ast::Limit,
@@ -204,8 +201,8 @@ product_enum!(FrozenAstLimit, crate::ast::Limit,
 
 product_enum!(FrozenAstImplMember, crate::ast::ImplMember,
     {
-        Named { doc: Option<crate::documentation::Text>, public: bool, name: crate::ast::Name, annotation: Option<crate::ast::TypeId>, value: Option<crate::ast::ExprId>, span: crate::token::Span },
-        Constructor { doc: Option<crate::documentation::Text>, arm: crate::ast::Arm },
+        Named { public: bool, name: crate::ast::Name, annotation: Option<crate::ast::TypeId>, value: Option<crate::ast::ExprId>, span: crate::token::Span; doc },
+        Constructor { arm: crate::ast::Arm; doc },
     },
     {
     },
@@ -223,7 +220,6 @@ product_struct!(FrozenTypedTyped, crate::typed::Typed, {
         crate::admission::UseSite,
         crate::admission::ContractUse,
     >,
-    documentation: Vec<crate::typed::DocumentationLink>,
     member_contracts: alloc::collections::BTreeMap<crate::typed::MemberContractUse, crate::typed::MemberContract>,
     member_contract_reads: alloc::collections::BTreeMap<
         (usize, usize),
@@ -234,7 +230,6 @@ product_struct!(FrozenTypedTyped, crate::typed::Typed, {
     conversions: alloc::collections::BTreeMap<(usize, usize), crate::typed::Conversion>,
     pattern_equals: alloc::collections::BTreeMap<usize, crate::typed::Comparison>,
     body_parameters: alloc::collections::BTreeMap<(usize, usize), Vec<crate::types::Type>>,
-    tests: Vec<crate::typed::Test>,
     dispatch: Vec<crate::typed::Dispatch>,
     accesses: alloc::collections::BTreeMap<(usize, usize), Vec<crate::typed::Access>>,
     roots: alloc::collections::BTreeMap<(usize, usize), crate::typed::Root>,
@@ -255,7 +250,6 @@ product_struct!(FrozenTypedTyped, crate::typed::Typed, {
     rebuilds: alloc::collections::BTreeMap<(usize, usize), crate::ir::Rebuild>,
     modes: alloc::collections::BTreeMap<(usize, usize), crate::ir::Mode>,
     casts: Vec<Option<alloc::boxed::Box<crate::typed::Cast>>>,
-    warnings: Vec<crate::typed::Warning>,
     bound: alloc::collections::BTreeMap<(usize, usize), crate::typed::Bound>,
     expressions: Vec<Option<crate::types::Type>>,
     bindings: Vec<Option<crate::types::Scheme>>,
@@ -269,31 +263,7 @@ product_struct!(FrozenTypedTyped, crate::typed::Typed, {
     facts: Vec<((usize, usize), crate::limits::known::Known)>,
     frozen: Vec<((usize, usize), crate::infer::Local)>,
     weak: crate::types::Subst,
-});
-
-product_struct!(FrozenTypedDocumentationLink, crate::typed::DocumentationLink, {
-    span: crate::token::Span,
-    members: Vec<crate::typed::DocumentationMember>,
-    issues: Vec<crate::typed::DocumentationIssue>,
-});
-
-product_struct!(FrozenTypedDocumentationMember, crate::typed::DocumentationMember, {
-    span: crate::token::Span,
-    destination: Option<(crate::resolve::Origin, crate::token::Span)>,
-});
-
-product_enum!(FrozenTypedDocumentationIssue, crate::typed::DocumentationIssue,
-    {
-    },
-    {
-        Inference(v0: crate::infer::Error),
-        NoWrittenProvider(v0: crate::token::Span),
-    },
-    {  });
-
-product_struct!(FrozenTypedWarning, crate::typed::Warning, {
-    span: crate::token::Span,
-    style: crate::ast::CallStyle,
+    ; documentation, tests, warnings
 });
 
 product_struct!(FrozenTypedBound, crate::typed::Bound, {
@@ -402,14 +372,6 @@ product_struct!(FrozenTypedDispatchRow, crate::typed::DispatchRow, {
     selected: crate::typed::Selected,
     meanings: Vec<crate::types::Type>,
     ty: crate::types::Type,
-});
-
-product_struct!(FrozenTypedTest, crate::typed::Test, {
-    origin: crate::resolve::Origin,
-    owner: crate::types::Type,
-    self_site: crate::token::Span,
-    value: crate::ast::ExprId,
-    expression: Option<crate::typed::DeclaredExpression>,
 });
 
 product_struct!(FrozenTypedComparison, crate::typed::Comparison, {
@@ -849,28 +811,6 @@ product_struct!(FrozenDeclSpot, crate::decl::Spot, {
     span: crate::token::Span,
 });
 
-product_struct!(FrozenDocumentationSourceText, crate::documentation::Text, {
-    text: String,
-    lines: Vec<crate::documentation::Line>,
-});
-
-product_enum!(FrozenDocumentationHeaderParameterTarget, crate::documentation::ParameterTarget,
-    {
-    },
-    {
-        Named(v0: String),
-        Slot(v0: usize),
-    },
-    {  });
-
-scalars!(crate::documentation::ParameterStyle);
-product_struct!(FrozenDocumentationHeaderParameterDocumentation, crate::documentation::ParameterDocumentation, {
-    target: crate::documentation::ParameterTarget,
-    style: crate::documentation::ParameterStyle,
-    text: crate::documentation::Text,
-    span: crate::token::Span,
-});
-
 product_enum!(FrozenLimitsPlanPlace, crate::limits::Place,
     {
         Field { owner: String, name: String },
@@ -1046,11 +986,6 @@ product_struct!(FrozenTypesScheme, crate::types::Scheme, {
     obligations: Vec<crate::types::Obligation>,
     literals: Vec<(crate::types::Type, crate::types::Lit, crate::token::Span)>,
     ty: crate::types::Type,
-});
-
-product_struct!(FrozenInferError, crate::infer::Error, {
-    span: crate::token::Span,
-    reason: crate::infer::Reason,
 });
 
 product_struct!(FrozenInferLocal, crate::infer::Local, {

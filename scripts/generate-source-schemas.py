@@ -14,9 +14,9 @@ GROUPS = {
     "ast": """Module Entry Name Expr ExprKind Argument ArgumentKind FieldValue Arm Pattern
         PatternKind PatternField Type TypeKind Constraint ConstraintKind Item ImportName
         ItemKind Member Field Limit ImplMember TypeParameter""",
-    "typed": """Typed DocumentationLink DocumentationMember DocumentationIssue Warning
+    "typed": """Typed
         Bound Supply Cast Selected DeclaredExpression DeclaredConstructor Shape ConstructorShape
-        FieldShape Root Access Dispatch DispatchRow Test Comparison Conversion MemberContractRead
+        FieldShape Root Access Dispatch DispatchRow Comparison Conversion MemberContractRead
         MemberContractUse MemberContract""",
     "ir": """Tables Instantiation InstantiationBindings Slot Meaning Constructor Field
         Definition Declaration Module Test Entry Projection Frequency Reason Node Kind Supply Arm
@@ -25,22 +25,30 @@ GROUPS = {
         ReceiverResult Body OpenBinding Local Block Statement Operand Rvalue Length Terminator
         Callee Witness""",
     "decl": "Declarations Namespace Declared Kind Spot",
-    "documentation/source": "Text",
-    "documentation/header": "ParameterTarget ParameterStyle ParameterDocumentation",
     "limits/plan": "Place Check",
     "limits/holding": "Holding",
     "admission": """Member SourceExpression Place Named SourceContract ContractUse IndexedUse
         IndexedTarget Operation BodyOperation BodyRecord IndexedRow Use Row Requirements""",
     "types": "TypeName Obligation Scheme",
-    "infer": "Error Local",
+    "infer": "Local",
     "compile/admission": "CallShape BodyShape",
     "limits/known": "Integer End Range Failure Take Feed",
 }
 SCALARS = set("""ir::Frequency ir::Reason mir::ReceiverComparison mir::Operand mir::Length
-    documentation::ParameterStyle limits::known::Failure limits::known::Feed""".split())
+    limits::known::Failure limits::known::Feed""".split())
 RELEASE = {"mir::Program": "program", "admission::Requirements": "drop"}
 REEXPORT = {file: file.split("/")[0] for file in
             ("documentation/header", "documentation/source", "limits/plan", "limits/holding")}
+
+# The destination rebuilds these parser and checker outputs as empty fields.
+OMIT = {
+    "ast::Module": {"comments", "doc", "malformed", "errors"},
+    "ast::Arm": {"documentation"},
+    "ast::Item": {"doc"}, "ast::Field": {"doc"},
+    "ast::ExprKind::Bind": {"doc"}, "ast::Member::Constructor": {"doc"},
+    "ast::ImplMember::Named": {"doc"}, "ast::ImplMember::Constructor": {"doc"},
+    "typed::Typed": {"documentation", "warnings", "tests"},
+}
 
 # Names imported at the definition site but referenced from the registry.
 IMPORTS = {
@@ -88,7 +96,7 @@ def definition(source, name):
 
 def generate():
     output = ["// Explicit field mappings of the original checked products.\n"]
-    for file, names in GROUPS.items():
+    for file, products in GROUPS.items():
         source = (ROOT / "src" / (file + ".rs")).read_text()
         source = re.sub(r"//[^\n]*|#\[[^\]]*\]", "", source)
         module = REEXPORT.get(file, file.replace("/", "::"))
@@ -109,7 +117,20 @@ def generate():
             item = re.sub(r"^pub(?:\([^)]*\))?\s+", "", item)
             key, ty = item.split(":", 1)
             return key.strip() + ": " + rust_type(ty)
-        for name in names.split():
+        def fields(path, body):
+            retained, omitted = [], []
+            for item in split_items(body):
+                declaration = field(item)
+                key = declaration.split(":", 1)[0]
+                if key in OMIT.get(path, ()):
+                    omitted.append(key)
+                else:
+                    retained.append(declaration)
+            if set(omitted) != OMIT.get(path, set()):
+                raise ValueError(f"unknown omitted field in {path}")
+            return retained, omitted
+
+        for name in products.split():
             path = module + "::" + name
             if path in SCALARS:
                 output.append(f"scalars!(crate::{path});\n")
@@ -118,7 +139,10 @@ def generate():
             header = f"product_{kind}!({prefix}{name}, crate::{path},"
             if kind == "struct":
                 output.append(header + " {\n")
-                output.extend("    " + field(item) + ",\n" for item in split_items(body))
+                kept, omitted = fields(path, body)
+                output.extend("    " + item + ",\n" for item in kept)
+                if omitted:
+                    output.append("    ; " + ", ".join(omitted) + "\n")
                 suffix = ", " + RELEASE[path] if path in RELEASE else ""
                 output.append("}" + suffix + ");\n\n")
                 continue
@@ -126,11 +150,14 @@ def generate():
             for item in split_items(body):
                 variant, args = re.fullmatch(r"(\w+)\s*(.*)", item, re.S).groups()
                 if args.startswith("{"):
-                    fields = ", ".join(field(f) for f in split_items(args[1:-1]))
-                    named.append(f"{variant} {{ {fields} }}")
+                    kept, omitted = fields(path + "::" + variant, args[1:-1])
+                    names = ", ".join(kept)
+                    if omitted:
+                        names += "; " + ", ".join(omitted)
+                    named.append(f"{variant} {{ {names} }}")
                 elif args.startswith("("):
-                    fields = ", ".join(f"v{i}: {rust_type(t)}" for i,t in enumerate(split_items(args[1:-1])))
-                    tuples.append(f"{variant}({fields})")
+                    names = ", ".join(f"v{i}: {rust_type(t)}" for i,t in enumerate(split_items(args[1:-1])))
+                    tuples.append(f"{variant}({names})")
                 elif not args:
                     units.append(variant)
                 else:

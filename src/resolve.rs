@@ -159,31 +159,6 @@ impl Resolved {
                 );
             }
         }
-        meter.grow(
-            &mut copied.documentation_links,
-            self.documentation_links.len(),
-        )?;
-        meter.payload::<DocumentationLink>(self.documentation_links.len())?;
-        for link in &self.documentation_links {
-            meter.node()?;
-            meter.add(TransferBound::Bytes, 33)?;
-            let mut errors = Vec::new();
-            meter.payload::<Error>(link.errors.len())?;
-            meter.grow(&mut errors, link.errors.len())?;
-            for error in &link.errors {
-                errors.push(transfer_error(error, meter)?);
-            }
-            copied.documentation_links.push(DocumentationLink {
-                span: link.span,
-                name_span: link.name_span,
-                target: link
-                    .target
-                    .as_ref()
-                    .map(|target| transfer_target(target, meter))
-                    .transpose()?,
-                errors,
-            });
-        }
         meter.payload::<Reference>(self.references.len())?;
         meter.grow(&mut copied.references, self.references.len())?;
         for reference in &self.references {
@@ -385,65 +360,6 @@ fn transfer_target(
         copied.0 = Some(target);
     }
     Ok(copied.0.take().expect("copied target"))
-}
-
-fn transfer_error(
-    source: &Error,
-    meter: &mut crate::admission::transfer::Meter,
-) -> Result<Error, crate::admission::TransferError> {
-    meter.node()?;
-    meter.add(crate::admission::TransferBound::Bytes, 17)?;
-    let reason = match &source.reason {
-        Reason::UnknownNameIn { module, name } => Reason::UnknownNameIn {
-            module: meter.text(module)?,
-            name: meter.text(name)?,
-        },
-        Reason::NoGate { name } => Reason::NoGate {
-            name: meter.text(name)?,
-        },
-        Reason::PrivateField { field } => Reason::PrivateField {
-            field: meter.text(field)?,
-        },
-        Reason::PrivateMember { member } => Reason::PrivateMember {
-            member: meter.text(member)?,
-        },
-        Reason::NumericName { upper } => Reason::NumericName {
-            upper: meter.text(upper)?,
-        },
-        Reason::CaseRule { uppercase } => {
-            meter.add(crate::admission::TransferBound::Bytes, 1)?;
-            Reason::CaseRule {
-                uppercase: *uppercase,
-            }
-        }
-        Reason::Duplicate { first } => {
-            meter.add(crate::admission::TransferBound::Bytes, 16)?;
-            Reason::Duplicate { first: *first }
-        }
-        Reason::DefaultScope => Reason::DefaultScope,
-        Reason::SelfDefault => Reason::SelfDefault,
-        Reason::UnknownName => Reason::UnknownName,
-        Reason::TimingForm => Reason::TimingForm,
-        Reason::UnknownType => Reason::UnknownType,
-        Reason::DeclarationForm => Reason::DeclarationForm,
-        Reason::SelfOutsideBody => Reason::SelfOutsideBody,
-        Reason::UnknownModule => Reason::UnknownModule,
-        Reason::NotExported => Reason::NotExported,
-        Reason::UnknownMember => Reason::UnknownMember,
-        Reason::ImplOutsideModule => Reason::ImplOutsideModule,
-        Reason::LimitedImpl => Reason::LimitedImpl,
-        Reason::UnknownField => Reason::UnknownField,
-        Reason::ImportCycle => Reason::ImportCycle,
-        Reason::NoMain => Reason::NoMain,
-        Reason::NotYetChecked { form } => {
-            meter.add(crate::admission::TransferBound::Bytes, 1)?;
-            Reason::NotYetChecked { form: *form }
-        }
-    };
-    Ok(Error {
-        span: source.span,
-        reason,
-    })
 }
 
 #[cfg(test)]

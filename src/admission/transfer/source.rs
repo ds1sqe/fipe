@@ -139,13 +139,7 @@ copied_scalar!(
     _ => 9
 );
 scalars!(());
-scalars!(
-    char,
-    crate::documentation::Line,
-    crate::parse::Reason,
-    crate::resolve::Unchecked,
-    crate::ir::Phase
-);
+scalars!(crate::ir::Phase);
 
 impl<T: Product, const N: usize> Product for [T; N] {
     type Owned = Vec<T::Owned>;
@@ -717,10 +711,10 @@ tuple!(A:0, B:1, C:2, D:3);
 // Explicit field schemas keep the compiler responsible for every original
 // field's type and for Send of its owned replacement.
 macro_rules! product_struct {
-    ($frozen:ident, $original:path, {$($field:ident: $ty:ty),* $(,)?}) => {
-        product_struct!($frozen, $original, {$($field: $ty,)*}, fields);
+    ($frozen:ident, $original:path, {$($field:ident: $ty:ty),* $(,)? $(; $($omitted:ident),+)?}) => {
+        product_struct!($frozen, $original, {$($field: $ty,)* $(; $($omitted),+)?}, fields);
     };
-    ($frozen:ident, $original:path, {$($field:ident: $ty:ty),* $(,)?}, $release:ident) => {
+    ($frozen:ident, $original:path, {$($field:ident: $ty:ty),* $(,)? $(; $($omitted:ident),+)?}, $release:ident) => {
         pub struct $frozen { $($field: <$ty as Product>::Owned,)* }
         impl Product for $original {
             type Owned = $frozen;
@@ -734,20 +728,20 @@ macro_rules! product_struct {
                 input.product(|input| {
                     input.meter.node()?;
                     $(let mut $field = Owner::new(<$ty as Product>::thaw(&value.$field, input)?);)*
-                    Ok(Self { $($field: $field.take(),)* })
+                    Ok(Self { $($field: $field.take(),)* $($($omitted: Default::default(),)+)? })
                 })
             }
             fn refs(value: &Self::Owned, visit: &mut dyn FnMut(Option<usize>) -> Result<()>) -> Result<()> {
         visit(None)?; $(<$ty as Product>::refs(&value.$field, visit)?;)* Ok(()) }
             fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> { $(<$ty as Product>::remap(&mut value.$field, indexes)?;)* Ok(()) }
-            fn release(self) { release_product!($release, self, {$($field,)*}); }
+            fn release(self) { release_product!($release, self, {$($field,)*} $([$($omitted),+])?); }
         }
     };
 }
 
 macro_rules! release_product {
-    (fields, $value:expr, {$($field:ident,)*}) => {
-        let Self { $($field,)* } = $value;
+    (fields, $value:expr, {$($field:ident,)*} $([$($omitted:ident),+])?) => {
+        let Self { $($field,)* $($($omitted: _,)+)? } = $value;
         $($field.release();)*
     };
     (drop, $value:expr, {$($field:ident,)*}) => { drop($value); };
@@ -759,7 +753,7 @@ macro_rules! release_product {
 
 macro_rules! product_enum {
     ($frozen:ident, $original:path,
-        {$($named:ident {$($field:ident: $field_ty:ty),* $(,)?}),* $(,)?},
+        {$($named:ident {$($field:ident: $field_ty:ty),* $(,)? $(; $($omitted:ident),+)?}),* $(,)?},
         {$($tuple:ident ($($item:ident: $item_ty:ty),+ $(,)?)),* $(,)?},
         {$($unit:ident),* $(,)?}) => {
         pub enum $frozen {
@@ -774,7 +768,7 @@ macro_rules! product_enum {
                 out.meter.node()?;
                 out.meter.add(super::TransferBound::Bytes, 1)?;
                 Ok(match self {
-                    $(Self::$named { $($field,)* } => $frozen::$named { $($field: $field.freeze(out)?,)* },)*
+                    $(Self::$named { $($field,)* $($($omitted: _,)+)? } => $frozen::$named { $($field: $field.freeze(out)?,)* },)*
                     $(Self::$tuple($($item,)+) => $frozen::$tuple($($item.freeze(out)?,)+),)*
                     $(Self::$unit => $frozen::$unit,)*
                 })
@@ -787,7 +781,7 @@ macro_rules! product_enum {
                 Ok(match value {
                     $($frozen::$named { $($field,)* } => {
                         $(let mut $field = Owner::new(<$field_ty as Product>::thaw($field, input)?);)*
-                        Self::$named { $($field: $field.take(),)* }
+                        Self::$named { $($field: $field.take(),)* $($($omitted: Default::default(),)+)? }
                     },)*
                     $($frozen::$tuple($($item,)+) => {
                         $(let mut $item = Owner::new(<$item_ty as Product>::thaw($item, input)?);)+
@@ -814,7 +808,7 @@ macro_rules! product_enum {
             }
             fn release(self) {
                 match self {
-                    $(Self::$named { $($field,)* } => { $($field.release();)* },)*
+                    $(Self::$named { $($field,)* $($($omitted: _,)+)? } => { $($field.release();)* },)*
                     $(Self::$tuple($($item,)+) => { $($item.release();)+ },)*
                     $(Self::$unit => (),)*
                 }
@@ -1365,7 +1359,6 @@ include!("schema.rs");
 mod constant;
 mod defaults;
 mod known;
-mod reason;
 
 pub enum FrozenValue {
     Unit,
@@ -1512,8 +1505,6 @@ product_struct!(FrozenGuard, crate::value::Guard, {
     spot: usize, entry: usize, predicate: crate::ir::Predicate, witnesses: Rc<Witnesses>,
 }, drop);
 product_struct!(FrozenAssociation, crate::value::PackAssociation, { bindings: Vec<(usize, Rc<()>)> });
-product_struct!(FrozenParseError, crate::parse::Error, { span: crate::token::Span, reason: crate::parse::Reason });
-product_enum!(FrozenProblem, crate::decl::SpotProblem, {}, { Duplicate(name: String), AmbiguousFlag(flag: char) }, { SelfNotLast });
 product_enum!(FrozenLit, crate::types::Lit, {
     Int { negative: bool, magnitude: crate::token::Magnitude },
     Float { whole: Option<(bool, crate::token::Magnitude)> },
@@ -1724,7 +1715,6 @@ pub struct FrozenCatalog {
     prelude_selectors: <Vec<Option<usize>> as Product>::Owned,
     generations: crate::admission::producer::Generations,
     revision: u64,
-    source: String,
 }
 impl Product for crate::admission::producer::Catalog {
     type Owned = FrozenCatalog;
@@ -1735,7 +1725,6 @@ impl Product for crate::admission::producer::Catalog {
             prelude_selectors: self.prelude_selectors.freeze(out)?,
             generations: self.generations.freeze(out)?,
             revision: self.revision.freeze(out)?,
-            source: out.meter.text(self.transfer_source())?,
         })
     }
     fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
@@ -1753,7 +1742,6 @@ impl Product for crate::admission::producer::Catalog {
             input,
         )?;
         let generations = value.generations.transfer_copy(input.meter)?;
-        let source = input.meter.text(&value.source)?;
         let revision = u64::thaw(&value.revision, input)?;
         Self::transfer_reconstruct(
             tables,
@@ -1761,7 +1749,6 @@ impl Product for crate::admission::producer::Catalog {
             prelude_selectors,
             generations,
             revision,
-            source,
             input.meter,
         )
     }
@@ -3519,5 +3506,62 @@ mod tests {
             Outcome::Done(Ok(Value::Int(7)))
         ));
         assert_eq!(counts(&destination.terminal_code().unwrap()), expected);
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+    use crate::{admission::TransferLimits, infer, typed};
+
+    #[test]
+    fn deep_diagnostic_causes_are_omitted_from_the_packet() {
+        let mut reason = infer::Reason::TypeDepth;
+        for _ in 0..10_000 {
+            reason = infer::Reason::Default {
+                name: String::new(),
+                cause: Some(Box::new(reason)),
+            };
+        }
+        let mut typed = typed::Typed::default();
+        typed.documentation.push(typed::DocumentationLink {
+            span: crate::token::Span::default(),
+            members: Vec::new(),
+            issues: alloc::vec![typed::DocumentationIssue::Inference(
+                infer::Error {
+                    span: crate::token::Span::default(),
+                    reason,
+                }
+            )],
+        });
+        let mut meter = Meter::new(TransferLimits::default()).unwrap();
+        let mut out = Export {
+            meter: &mut meter,
+            keys: BTreeMap::new(),
+            nodes: Vec::new(),
+            pending: Vec::new(),
+            depth: 0,
+        };
+        let frozen = typed.freeze(&mut out).unwrap();
+        let mut input = Import {
+            meter: &mut meter,
+            locals: Vec::new(),
+            depth: 0,
+        };
+        assert!(typed::Typed::thaw(&frozen, &mut input)
+            .unwrap()
+            .documentation
+            .is_empty());
+        let issue = typed.documentation.pop().unwrap().issues.pop().unwrap();
+        let typed::DocumentationIssue::Inference(error) = issue else {
+            unreachable!()
+        };
+        let mut reason = error.reason;
+        while let infer::Reason::Default {
+            cause: Some(next), ..
+        } = reason
+        {
+            reason = *next;
+        }
     }
 }

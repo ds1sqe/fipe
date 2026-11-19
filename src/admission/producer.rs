@@ -1668,10 +1668,6 @@ pub struct Catalog {
     source: String,
 }
 impl Catalog {
-    pub(crate) fn transfer_source(&self) -> &str {
-        &self.source
-    }
-
     /// Only sealed transfer reconstruction supplies these owned checked fields.
     /// The packet remains private; this is not a public Program admission API.
     pub(crate) fn transfer_reconstruct(
@@ -1680,7 +1676,6 @@ impl Catalog {
         prelude_selectors: Vec<Option<usize>>,
         generations: Generations,
         revision: u64,
-        source: String,
         meter: &mut super::transfer::Meter,
     ) -> Result<Self, super::TransferError> {
         let table = tables.borrow();
@@ -1701,7 +1696,7 @@ impl Catalog {
             prelude_selectors,
             generations,
             revision,
-            source,
+            source: String::new(),
         })
     }
 

@@ -34,7 +34,7 @@ pub mod source;
 /// Non-finite floats, non-canonical Big integers and malformed creation
 /// generation/revision counters refuse [`TransferError::InvalidPacket`].
 ///
-/// Measured with Rust 1.98.1, 64-bit release builds, including full checked
+/// Measured with Rust 1.98.1, 64-bit release builds, including checked
 /// Prelude evidence. Independent fresh export/import meters were checked
 /// against external cumulative allocator requests including reallocations;
 /// import excludes profile construction.
@@ -57,8 +57,8 @@ pub struct TransferLimits {
     pub payload: usize,
     /// Conservative logical cumulative allowance, reserved before allocation,
     /// including temporary storage; not allocator bytes or resident memory.
-    /// Even a small callable costs about 144 MB (138 MiB) because it retains
-    /// complete checked source, type and catalog evidence, including Prelude.
+    /// Callable packets retain checked type and catalog evidence used by the
+    /// destination gate and VM, including Prelude.
     pub allocations: usize,
     /// Maximum value, type or predicate path depth, including aliased paths.
     pub depth: usize,
