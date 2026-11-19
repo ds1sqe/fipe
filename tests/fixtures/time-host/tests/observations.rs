@@ -73,3 +73,62 @@ fn declaration_presence_does_not_grant_observation() {
     assert_eq!(run(&mut context, &mut host, "time.now () | { Err e => if e == time_types.Denied { 1 } else { 0 }, Ok _ => 0 }", None), Value::Int(1));
     assert_eq!(run(&mut context, &mut host, "time.add (time.Duration 19) (time.Duration 23) | { Ok d => time.nanoseconds d, Err _ => 0 }", None), Value::Int(42));
 }
+
+#[test]
+fn checked_read_sleep_read_elapsed_uses_the_supplied_clock() {
+    use fipe_time_host_proof::Progress;
+    use std::time::{Duration, Instant};
+
+    const WATCHDOG: Duration = Duration::from_secs(5);
+    let groups = TimeGroups {
+        timer: true,
+        ..MONOTONIC
+    };
+    let mut context = context(groups);
+    let mut host = Host::with_clock_source(
+        Limits::default(),
+        ClockSource::custom(100, 1000).unwrap(),
+    )
+    .unwrap();
+    host.grant_time(groups);
+    host.advance_clock(110).unwrap();
+    let program = context.prepare(
+        "time.now () | { Ok start => time.sleep (time.Duration 25000000) | { Ok _ => time.now () | { Ok end => time.elapsed start end | { Ok d => time.nanoseconds d, Err _ => -4 }, Err _ => -3 }, Err _ => -2 }, Err _ => -1 }",
+    ).unwrap();
+    let (mut execution, Progress::Pending(observer)) =
+        context.execute(&mut host, &program, None).unwrap()
+    else {
+        panic!("the checked program must suspend at sleep")
+    };
+    let retirement = host.retirement();
+    assert_eq!(host.physical(), 1);
+    assert!(matches!(
+        execution.observe(&mut host, &observer).unwrap(),
+        Progress::Pending(_)
+    ));
+    host.advance_clock(134).unwrap();
+    host.wait_for_event(Some(Duration::from_millis(5)));
+    assert!(matches!(
+        execution.observe(&mut host, &observer).unwrap(),
+        Progress::Pending(_)
+    ));
+    host.advance_clock(135).unwrap();
+    let deadline = Instant::now() + WATCHDOG;
+    let mut joined = 0;
+    loop {
+        let report = host.drive();
+        joined += report.retired;
+        match execution.observe(&mut host, &observer).unwrap() {
+            Progress::Done(result) => {
+                assert_eq!(result.unwrap(), Value::Int(25_000_000));
+                assert_eq!(joined, 1);
+                assert_eq!(retirement.physical(), 0);
+                break;
+            }
+            Progress::Pending(_) => {
+                assert!(Instant::now() < deadline, "checked sleep watchdog");
+                host.wait_for_event(Some(Duration::from_millis(10)));
+            }
+        }
+    }
+}
