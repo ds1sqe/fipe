@@ -59,6 +59,26 @@ pub(super) struct Data {
 ///     Ok(())
 /// }
 /// ```
+///
+/// The raw script checker expects source texts in its third argument.
+///
+/// ```compile_fail,E0308
+/// use fipe::{admission::Executable, decl::Declarations, library::Prepared};
+/// fn check(input: Prepared) {
+///     let _ = Executable::check_script("1", "main", input, &Declarations::new(),
+///         Default::default(), Default::default(), Default::default());
+/// }
+/// ```
+///
+/// The raw session constructor expects declarations in its first argument.
+///
+/// ```compile_fail,E0308
+/// use fipe::{admission::CheckedSession, library::Prepared};
+/// fn session(input: Prepared) {
+///     let _ = CheckedSession::new(input, Default::default(),
+///         Default::default(), Default::default());
+/// }
+/// ```
 #[derive(Clone, Debug)]
 pub struct Prepared(pub(super) Rc<Data>);
 

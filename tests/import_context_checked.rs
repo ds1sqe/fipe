@@ -129,11 +129,15 @@ fn checked_session_and_query_keep_original_path_identity() {
 }
 
 fn binding_input(declarations: &Declarations) -> Prepared {
+    bound_owner(declarations, "use leaf\npub value = leaf.value")
+}
+
+fn bound_owner(declarations: &Declarations, owner: &str) -> Prepared {
     library::prepare_bound(
         &[
             Source {
                 name: "owner",
-                text: "use leaf\npub value = leaf.value",
+                text: owner,
                 dependencies: &["target"],
             },
             Source {
@@ -178,6 +182,54 @@ fn adjacent_file_with_row_local_name_cannot_redirect_the_owner() {
         run(&mut machine(), &report),
         Value::Tuple(Rc::new(vec![Value::Int(7), Value::Int(99)]))
     );
+}
+
+#[test]
+fn projected_file_field_default_matches_the_direct_import() {
+    use fipe::admission::{Entry, Invocation, Transport};
+
+    let mut declarations = Declarations::new();
+    declarations
+        .module("h", "use owner.Box\npub take: Box -> ()")
+        .unwrap();
+    let input = bound_owner(
+        &declarations,
+        "use leaf.value\npub type Box { pub n: Integer = value }",
+    );
+    // The provider spells out the same import directly in its raw interface.
+    let files: Vec<_> = input
+        .sources()
+        .map(|(name, text)| {
+            let direct = text.replace("use leaf.value", "use target.value");
+            (
+                name.to_owned(),
+                fipe::parse::parse(fipe::lex::lex(&direct)).unwrap(),
+            )
+        })
+        .collect();
+    let interface =
+        Interface::check(&declarations, &files, Limits::default()).unwrap();
+    let take = interface
+        .members()
+        .iter()
+        .position(|m| m.member.name == "take")
+        .unwrap();
+    let entry = Entry::new(
+        interface.provider(take).unwrap(),
+        Transport::Value,
+        |(): &mut (), _: Invocation<'_>| Reply::Value(Ok(Value::Unit)),
+    );
+    let profile =
+        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap();
+    let mut machine = CheckedMachine::new(Rc::new(profile), Some(10_000_000));
+    let report =
+        script(&input, "use h\nuse owner\nh.take (owner.Box {})", vec![])
+            .unwrap();
+    machine
+        .begin(report.executable().unwrap(), RunLimits::default())
+        .expect(
+            "the bound field default must match the provider's direct import",
+        );
 }
 
 fn projected_input() -> Prepared {
