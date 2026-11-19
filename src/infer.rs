@@ -550,6 +550,7 @@ struct State {
     solving_dots: bool,
     dots_start: usize,
     claims: Vec<(Type, bool, Vec<Type>)>,
+    deriving: Vec<(crate::types::TypeName, Type)>,
     lowering: Vec<crate::types::TypeName>,
     lowered: BTreeMap<crate::types::TypeName, Type>,
     acyclic_types: alloc::collections::BTreeSet<String>,
@@ -617,6 +618,7 @@ impl State {
             solving_dots: false,
             dots_start: 0,
             claims: Vec::new(),
+            deriving: Vec::new(),
             lowering: Vec::new(),
             lowered: BTreeMap::new(),
             acyclic_types: alloc::collections::BTreeSet::new(),
@@ -1639,16 +1641,20 @@ impl Infer<'_> {
                 .map(|p| Type::Rigid(last(&p.name)))
                 .collect(),
         );
-        let mut vars = lower::Vars::new(lower::SelfKind::Type(named.clone()));
-        self.parameter_claims(&named, &mut vars, name.span);
         let mark = self.state.obligations.len();
+        self.assume_parameter_claims(&named, name.span);
+        (named, mark)
+    }
+
+    fn assume_parameter_claims(&mut self, named: &Type, span: Span) {
+        let mut vars = lower::Vars::new(lower::SelfKind::Type(named.clone()));
+        self.parameter_claims(named, &mut vars, span);
         for obligation in vars.obligations {
-            let mut owed = Owed::new(obligation, name.span);
+            let mut owed = Owed::new(obligation, span);
             owed.solved = true;
             owed.assumed = true;
             self.push_owed(owed);
         }
-        (named, mark)
     }
 
     /// A type's tests, each typed as a `Bool` with `self` bound.

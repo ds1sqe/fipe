@@ -36,10 +36,23 @@ pub enum Supply {
 impl Infer<'_> {
     /// The callee at `id`, with its spot list when it has one.
     pub(super) fn callee(&mut self, id: ExprId) -> Callee {
+        self.callee_expected(id, None)
+    }
+
+    pub(super) fn callee_expected(
+        &mut self,
+        id: ExprId,
+        expected: Option<&Type>,
+    ) -> Callee {
         let module = self.module;
         let span = self.span(id);
         let callee = match &module.expressions[id.0].kind {
             ExprKind::Name(_) => match self.resolved.expr(id) {
+                Some(Target::TypeMember { ty, member })
+                    if member == "default" && expected.is_some() =>
+                {
+                    self.type_member_expected(ty, member, span, expected)
+                }
                 Some(target) => self.target(target, span),
                 None => Callee::plain(self.fresh()),
             },

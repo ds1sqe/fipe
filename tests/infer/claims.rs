@@ -175,3 +175,24 @@ fn inherited_claim_members_can_be_derived_or_written_in_part_blocks() {
     declarations.commands("pub type W: Ord { x: F64 }\nimpl W: Ord { cmp: Self -> (self: Self) -> Ordering }").unwrap();
     declarations.commands("pub type W: Ord { x: F64 }\nimpl W: Eq { eq: Self -> (self: Self) -> Bool }\nimpl W: Ord { cmp: Self -> (self: Self) -> Ordering }").unwrap();
 }
+
+#[test]
+fn generic_derivation_uses_only_the_field_parameters_bounds() {
+    for class in ["Eq", "Ord", "Show", "Default"] {
+        for field in ["T", "[T; 1]", "Inner<T>", "Vec<T>", "Maybe<T>"] {
+            let inner =
+                format!("type Inner<T: {class}>: {class} {{ value: T }}");
+            let good = format!(
+                "{inner}\ntype Box<T: {class}>: {class} {{ part: {field} }}"
+            );
+            assert!(run(&good).1.is_ok(), "{good}");
+            let bad = format!(
+                "{inner}\ntype Box<T, U: {class}>: {class} {{ part: {field} }}"
+            );
+            // Empty Vec and Nothing need no element default.
+            if class != "Default" || !matches!(field, "Vec<T>" | "Maybe<T>") {
+                assert!(!errors(&bad).is_empty(), "{bad}");
+            }
+        }
+    }
+}

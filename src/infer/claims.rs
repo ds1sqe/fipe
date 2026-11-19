@@ -538,6 +538,71 @@ impl Infer<'_> {
         }
     }
 
+    /// Prove a generic declaration with only its own parameter bounds. A
+    /// concrete receiver may have more claims than the owner promises.
+    pub(super) fn generic_derivation_ready(
+        &mut self,
+        head: &Type,
+        class: &Type,
+        member: &str,
+        span: Span,
+    ) -> Option<bool> {
+        let Type::Named { name, .. } = head else {
+            return None;
+        };
+        // Prelude containers derive conditionally for their actual elements.
+        if name.origin == crate::resolve::Origin::Prelude {
+            return None;
+        }
+        let (parameters, _) = self
+            .owner(&name.origin)
+            .and_then(|module| self.type_item(module, &name.name))
+            .filter(|(params, members)| {
+                !params.is_empty() && members.is_some()
+            })?;
+        if self
+            .state
+            .deriving
+            .iter()
+            .any(|(n, c)| n == name && c == class)
+        {
+            return Some(true);
+        }
+        let obligations = core::mem::take(&mut self.state.obligations);
+        let snapshot = self.snapshot();
+        self.state.deriving.push((name.clone(), class.clone()));
+        let arguments = parameters
+            .iter()
+            .map(|_| {
+                Type::Rigid(alloc::format!(
+                    "$derive{}",
+                    self.state.subst.fresh().0
+                ))
+            })
+            .collect();
+        let owner = Type::named(name.origin.clone(), &name.name, arguments);
+        let errors = self.state.errors.len();
+        self.assume_parameter_claims(&owner, span);
+        let mut next = self.state.obligations.len();
+        let available = if member == "default" {
+            self.default_available(&owner)
+        } else {
+            self.require_derived_parts(&owner, class, span).is_some()
+        };
+        while self.state.errors.len() == errors
+            && next < self.state.obligations.len()
+        {
+            let owed = self.state.obligations[next].clone();
+            self.claim(&owed);
+            next += 1;
+        }
+        let ready = available && self.state.errors.len() == errors;
+        self.state.deriving.pop();
+        self.restore(snapshot);
+        self.state.obligations = obligations;
+        Some(ready)
+    }
+
     fn derive_claim(
         &mut self,
         head: &Type,
@@ -565,13 +630,26 @@ impl Infer<'_> {
         if self.claim_member_count(head, class, member) > 0 {
             return;
         }
+        match self.generic_derivation_ready(head, class, member, span) {
+            Some(false) => {
+                self.block_error(
+                    span,
+                    class,
+                    "cannot derive this member from the type parameter bounds",
+                );
+                return;
+            }
+            // A declaration has no concrete arguments to check after its proof.
+            Some(true) if arguments.is_empty() => return,
+            _ => {}
+        }
         if member == "default" {
             if !self.default_available(head) {
                 self.block_error(span, class, "has no type default");
             }
             return;
         }
-        let _ = self.derived_member(head, member, span);
+        let _ = self.require_derived_parts(head, class, span);
     }
 }
 
@@ -958,6 +1036,13 @@ impl Infer<'_> {
             return Some(Known::default());
         }
         match ty {
+            Type::Rigid(_)
+                if self
+                    .claim_candidates(ty)
+                    .contains(&super::prelude("Default")) =>
+            {
+                Some(Known::default())
+            }
             Type::Unit => Some(Known::default()),
             Type::Named { name, .. }
                 if name.origin == crate::resolve::Origin::Prelude
@@ -979,42 +1064,8 @@ impl Infer<'_> {
                     ..Known::default()
                 })
             }
-            Type::Named { name, .. } => {
-                if (name.origin == crate::resolve::Origin::Prelude
-                    && name.name == "String")
-                    || self.state.lowering.contains(name)
-                {
-                    return None;
-                }
-                self.state.lowering.push(name.clone());
-                let fields = self.fields(ty);
-                let result = fields.and_then(|fields| {
-                    let module = self.owner(&name.origin)?;
-                    let (_, members) = self.type_item(module, &name.name)?;
-                    let mut parts = Vec::new();
-                    for field in fields {
-                        let value = members?.iter().find_map(|m| match m {
-                            crate::ast::Member::Field(f)
-                                if super::last(&f.name) == field.name =>
-                            {
-                                f.default
-                            }
-                            _ => None,
-                        });
-                        let known = match value {
-                            Some(id) => crate::limits::default_fact(module, id),
-                            None => self.type_default(&field.ty)?,
-                        };
-                        parts.push((field.name, known));
-                    }
-                    Some(Known {
-                        parts,
-                        constructor: Some(name.name.clone()),
-                        ..Known::default()
-                    })
-                });
-                self.state.lowering.pop();
-                result
+            Type::Named { name, arguments } => {
+                self.record_type_default(ty, name, arguments)
             }
             Type::Array { element, length } => {
                 self.type_default(element)?;
@@ -1025,6 +1076,63 @@ impl Infer<'_> {
             }
             _ => None,
         }
+    }
+
+    fn record_type_default(
+        &mut self,
+        ty: &Type,
+        name: &crate::types::TypeName,
+        arguments: &[Type],
+    ) -> Option<crate::limits::known::Known> {
+        use crate::limits::known::Known;
+        if (name.origin == crate::resolve::Origin::Prelude
+            && name.name == "String")
+            || self.state.lowering.contains(name)
+        {
+            return None;
+        }
+        if !arguments.is_empty() {
+            let class = super::prelude("Default");
+            if self.claims(ty, false).contains(&class)
+                && self.generic_derivation_ready(
+                    ty,
+                    &class,
+                    "default",
+                    Span::default(),
+                ) == Some(false)
+            {
+                return None;
+            }
+        }
+        self.state.lowering.push(name.clone());
+        let fields = self.fields(ty);
+        let result = fields.and_then(|fields| {
+            let module = self.owner(&name.origin)?;
+            let (_, members) = self.type_item(module, &name.name)?;
+            let mut parts = Vec::new();
+            for field in fields {
+                let value = members?.iter().find_map(|m| match m {
+                    crate::ast::Member::Field(f)
+                        if super::last(&f.name) == field.name =>
+                    {
+                        f.default
+                    }
+                    _ => None,
+                });
+                let known = match value {
+                    Some(id) => crate::limits::default_fact(module, id),
+                    None => self.type_default(&field.ty)?,
+                };
+                parts.push((field.name, known));
+            }
+            Some(Known {
+                parts,
+                constructor: Some(name.name.clone()),
+                ..Known::default()
+            })
+        });
+        self.state.lowering.pop();
+        result
     }
 }
 

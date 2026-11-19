@@ -85,7 +85,11 @@ a variable with a limit into a packed type.
 `eq`, `cmp` and `show` are derived for a meaning that claims `Eq`, `Ord`
 or `Show` and writes no block for it, when its parts claim them, and for
 a tuple and an array from their parts; a function has none, an opaque
-meaning only what is supplied. A block replaces the derived member.
+meaning only what is supplied. For a generic meaning, its declared parameter
+bounds must suffice for the derivation. For example, `T: Ord` supplies
+both `cmp` and `eq` for a field of type `T` or `[T; 1]`. Selecting a
+member as a function value requires the same proof as calling it.
+A block replaces the derived member.
 Derived `cmp` orders constructors by declaration, then fields left to
 right. The REPL and a Fault print a value by its structure, whatever
 `show` is written, and text as text. `String` supplies its `show`.

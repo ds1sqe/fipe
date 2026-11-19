@@ -203,3 +203,10 @@ fn implied_literal_is_not_printed_again() {
         "Number a => a -> a"
     );
 }
+
+#[test]
+fn derived_equality_accepts_an_inherited_parameter_bound() {
+    let source =
+        "type Box<T: Ord>: Eq { values: [T; 1] }\n(Box [1]) == (Box [1])";
+    assert_eq!(ty(source), "Bool");
+}

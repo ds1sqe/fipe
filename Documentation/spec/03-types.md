@@ -211,6 +211,7 @@ default, so `utf8` is the only way in; its `len` counts its UTF-8 bytes.
 | `Integer`, floats, `String`, function, `Either`, sum, host types | none |
 | `Vec<T>`, `Deque<T>` | empty |
 | `[T; n]` | `n` copies of `T`'s default, if it has one |
+| type parameter with a `Default` bound | the argument's default |
 | record | its constructor applied to nothing, if every spot defaults |
 | `Maybe<T>` | `Nothing` |
 | limited type | its base's default, only when entry is proved by the static checks |

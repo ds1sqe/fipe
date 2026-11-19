@@ -602,7 +602,11 @@ is a sequence of lines, each checked against the definitions accepted before it,
 so a later definition of a name shadows for the lines after it and never changes
 an accepted line's lexical identity. Claim uses select the current member,
 including in earlier closure bodies, generated field expressions and written
-member bodies reached through stored callables. The checked session can still
+member bodies reached through stored callables. Script and session checking
+use the same derivation rule on both execution paths. With the same ready
+claims and visible implementations, they select the same members. A pending
+generic claim can acquire its written member on a later line.
+The checked session can still
 refuse some retained collection, repeated-call and generic written-member
 shapes as `Incomplete`.
 

@@ -184,8 +184,8 @@ impl Infer<'_> {
             ExprKind::Name(_)
             | ExprKind::Instance { .. }
             | ExprKind::Field { .. } => {
-                let callee = self.callee(id);
                 let expected = expected.map(|e| e.ty.clone());
+                let callee = self.callee_expected(id, expected.as_ref());
                 self.apply_callee(callee, &[], None, span, expected.as_ref())
             }
             ExprKind::Selector(name) => self.selector(name, expected, span),

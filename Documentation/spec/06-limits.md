@@ -45,9 +45,12 @@ The forms are `type_item` in [syntax.ebnf](02-syntax.ebnf):
   members, `eq` for an `Ord`, stand there, in the part's own block, or are
   derived. A limit the type line does not list is a check error there. A
   claim's members are written in its block or derived, `Default` from field
-  defaults, `Eq` from the parts; a claim left unmet is a check error at the
-  claim when its module ends; in a session it holds from the line that
-  writes its block, and a use before that is the error. Defaults inside
+  defaults, `Eq` from the parts. An unmet claim is a check error at the
+  claim when its module ends. A session may accept a pending claim. A
+  derived member is ready when the owner's declared bounds suffice for
+  all its parts. A written member is ready from the line supplying it.
+  Selecting a pending member is a check error even when this particular
+  receiver's parts would suffice. Defaults inside
   earlier closure bodies, generated field expressions and written member
   bodies select the current member at use, including through stored callables,
   while preserving the earlier line's lexical names and types. The first

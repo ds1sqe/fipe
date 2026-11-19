@@ -5926,3 +5926,16 @@ fn prelude_identity_follows_session_accept_query_and_withdraw() {
         (fipe::value::Prelude::new(&unit.tables()).bool, 1)
     );
 }
+
+#[test]
+fn a_pending_generic_member_cannot_be_selected_as_a_function() {
+    let mut session = Session::new(host());
+    ok(&mut session, "type Box<T>: Eq { leaf: T }");
+    ok(&mut session, "item: Box<Integer> = Box 13");
+    let rejected = done(session.line("fun = item.eq"));
+    assert!(!rejected.diagnostics.is_empty());
+    assert!(rejected.accepted.is_none());
+    ok(&mut session, "impl Box<a>: Eq { eq = other self => True }");
+    ok(&mut session, "fun = item.eq");
+    assert_eq!(query(&mut session, "fun item"), "Bool");
+}

@@ -791,6 +791,16 @@ impl<'a> Infer<'a> {
         member: &str,
         span: Span,
     ) -> Callee {
+        self.type_member_expected(ty, member, span, None)
+    }
+
+    pub(super) fn type_member_expected(
+        &mut self,
+        ty: &Target,
+        member: &str,
+        span: Span,
+        expected: Option<&Type>,
+    ) -> Callee {
         let named = match ty {
             Target::Type { origin, name } => {
                 let count = self
@@ -845,7 +855,17 @@ impl<'a> Infer<'a> {
             }
         }
         self.supplied_member(&owner.origin, &owner.name, &named, member, span)
-            .or_else(|| self.derived_member(&named, member, span))
+            .or_else(|| {
+                // A derived static default needs its concrete field types to
+                // select their declared defaults before lowering.
+                let expected = expected.map(|ty| self.apply(ty));
+                let receiver = match &expected {
+                    Some(ty @ Type::Named { name, arguments })
+                        if member == "default" && name == &owner && !arguments.is_empty() => ty,
+                    _ => &named,
+                };
+                self.derived_member(receiver, member, span)
+            })
             .unwrap_or_else(|| {
                 let missing = self.claims(&named, false).into_iter().find(|class| self.member_limits(class,&named,span,&mut Vec::new()).iter().any(|o| matches!(o,Obligation::Member { name, .. } if name == member)));
                 let reason = missing.map_or_else(|| Reason::MissingMember { ty: named.clone(), name: String::from(member) }, |claim| Reason::MissingClaim { ty: named.clone(), claim });
@@ -912,6 +932,21 @@ impl<'a> Infer<'a> {
         if *ty == Type::Unit {
             return Some(Self::derived_callee(ty, result, member, span));
         }
+        if self.generic_derivation_ready(ty, &class, member, span)
+            == Some(false)
+        {
+            return None;
+        }
+        self.require_derived_parts(ty, &class, span)?;
+        Some(Self::derived_callee(ty, result, member, span))
+    }
+
+    pub(super) fn require_derived_parts(
+        &mut self,
+        ty: &Type,
+        class: &Type,
+        span: Span,
+    ) -> Option<()> {
         let Type::Named { name, arguments } = ty else {
             return None;
         };
@@ -944,12 +979,12 @@ impl<'a> Infer<'a> {
             return None;
         };
         for field in fields {
-            let present = self.state.obligations.iter().any(|o| matches!(&o.obligation, Obligation::Claim { head, class: c, .. } if self.apply(head) == field && *c == class));
+            let present = self.state.obligations.iter().any(|o| matches!(&o.obligation, Obligation::Claim { head, class: c, .. } if self.apply(head) == field && c == class));
             if !present {
                 self.require_claim(field, class.clone(), span);
             }
         }
-        Some(Self::derived_callee(ty, result, member, span))
+        Some(())
     }
 
     fn derived_callee(
