@@ -127,6 +127,12 @@ impl<'a> SourceContext<'a> {
     pub const fn raw(files: &'a [(String, Module)]) -> Self {
         Self::new(files, None)
     }
+    pub(crate) fn fresh_cache(self) -> crate::infer::files::FileCache {
+        self.prepared.cloned().map_or_else(
+            crate::infer::files::FileCache::new,
+            crate::infer::files::FileCache::with_prepared,
+        )
+    }
     /// Only a module owning a retained row may change a raw-path decision.
     /// Carry this context through non-owners unchanged for downstream owners.
     pub fn owns_row(self, owner: Option<&str>) -> bool {

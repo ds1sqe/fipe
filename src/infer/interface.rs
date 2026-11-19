@@ -1,5 +1,5 @@
 //! Queries use original declarations and disposable inference/cache state.
-use super::{files::FileCache, Infer};
+use super::Infer;
 use crate::{
     admission::{
         Error, Interface, Limits, Meter, SourceContract, SourceExpression,
@@ -9,6 +9,7 @@ use crate::{
         TypeId, TypeKind,
     },
     decl::{Declarations, Kind},
+    library::SourceContext,
     resolve::{self, Origin, Resolved, Target},
     token::Span,
     typed::{self, Selected},
@@ -437,18 +438,18 @@ pub fn check(
     files: &[(String, ast::Module)],
     limits: Limits,
 ) -> Result<Interface, Error> {
-    check_mode(declarations, files, limits, false, None)
+    check_mode(declarations, SourceContext::raw(files), limits, false, None)
 }
 
 /// The same checked projector retains original Prelude entries only inside
 /// the source-owned boundary, under its independent preparation meter.
 pub fn check_context_bounded(
     declarations: &Declarations,
-    files: &[(String, ast::Module)],
+    context: SourceContext<'_>,
     limits: Limits,
     run: Rc<crate::admission::RunMeter>,
 ) -> Result<Interface, Error> {
-    check_mode(declarations, files, limits, true, Some(run))
+    check_mode(declarations, context, limits, true, Some(run))
 }
 
 #[cfg(test)]
@@ -460,7 +461,7 @@ std::thread_local! {
 
 fn check_mode(
     declarations: &Declarations,
-    files: &[(String, ast::Module)],
+    context: SourceContext<'_>,
     limits: Limits,
     capture_intrinsics: bool,
     run: Option<Rc<crate::admission::RunMeter>>,
@@ -474,7 +475,7 @@ fn check_mode(
     let mut probes = Probes::default();
     check_with(
         declarations,
-        files,
+        context,
         limits,
         capture_intrinsics,
         run,
@@ -488,12 +489,13 @@ fn check_mode(
 )]
 fn check_with(
     declarations: &Declarations,
-    files: &[(String, ast::Module)],
+    context: SourceContext<'_>,
     limits: Limits,
     capture_intrinsics: bool,
     run: Option<Rc<crate::admission::RunMeter>>,
     probes: &mut Probes,
 ) -> Result<Interface, Error> {
+    let files = context.files;
     let mut meter = run
         .map_or_else(|| Meter::new(limits), |run| Meter::with_run(limits, run));
     let declared_contexts = preflight_context(declarations, files, &mut meter)?;
@@ -503,7 +505,7 @@ fn check_with(
             return Err(invalid(index, error.span));
         }
     }
-    let cache = FileCache::new();
+    let cache = context.fresh_cache();
     let mut sources = Vec::new();
     let mut checked = Vec::new();
     for (module_index, (home, namespace)) in
@@ -531,17 +533,17 @@ fn check_with(
             resolve::resolve_declared_catalog
         };
         if let Some(error) =
-            resolve_catalog(module, declarations, &home, files).first()
+            resolve_catalog(module, declarations, &home, context).first()
         {
             return Err(invalid(module_index, error.span));
         }
         let resolve_source = if capture_intrinsics {
             resolve::resolve_original_context_source
         } else {
-            resolve::resolve_declared_source_in
+            resolve::resolve_declared_source_in_sources
         };
         let (source_resolved, errors) =
-            resolve_source(module, declarations, &home, files);
+            resolve_source(module, declarations, &home, context);
         if let Some((site, _)) =
             errors.iter().find(|(_, errors)| !errors.is_empty())
         {
@@ -718,7 +720,7 @@ fn check_with(
         meter.work(checked.len() as u64)?;
         let mut projector = Projector::new(
             declarations,
-            files,
+            context,
             &sources,
             &checked,
             &mut meter,
@@ -1061,7 +1063,7 @@ pub fn corresponding(
 
 fn project_builtin_type(
     declarations: &Declarations,
-    files: &[(String, ast::Module)],
+    context: SourceContext<'_>,
     interface: &Interface,
     label: &str,
     meter: &mut Meter,
@@ -1070,7 +1072,7 @@ fn project_builtin_type(
     let mut probes = Probes::default();
     let mut projector = Projector::new(
         declarations,
-        files,
+        context,
         &interface.members,
         &interface.checked,
         meter,
@@ -1086,7 +1088,7 @@ fn project_builtin_type(
 
 pub fn compatible_builtin_type(
     declarations: &Declarations,
-    files: &[(String, ast::Module)],
+    context: SourceContext<'_>,
     required: &Interface,
     canonical_declarations: &Declarations,
     canonical: &Interface,
@@ -1095,10 +1097,10 @@ pub fn compatible_builtin_type(
 ) -> Result<(), Error> {
     meter.members(1)?;
     let original =
-        project_builtin_type(declarations, files, required, label, meter)?;
+        project_builtin_type(declarations, context, required, label, meter)?;
     let builtin = project_builtin_type(
         canonical_declarations,
-        &[],
+        SourceContext::raw(&[]),
         canonical,
         label,
         meter,
@@ -1481,7 +1483,7 @@ fn validate(
 
 struct Projector<'a> {
     declarations: &'a Declarations,
-    files: &'a [(String, ast::Module)],
+    context: SourceContext<'a>,
     sources: &'a [Rc<SourceContract>],
     checked: Vec<typed::DeclaredExpression>,
     code_active: BTreeSet<(Origin, usize)>,
@@ -1538,10 +1540,10 @@ impl Probes {
         &mut self,
         empty: &ast::Module,
         declarations: &Declarations,
-        files: &[(String, ast::Module)],
+        context: SourceContext<'_>,
     ) -> Result<Rc<Resolved>, ()> {
         let resolve = || {
-            resolve::resolve(empty, declarations, files)
+            resolve::resolve_sources(empty, declarations, context)
                 .map(Rc::new)
                 .map_err(|_| ())
         };
@@ -1585,7 +1587,7 @@ struct Probed {
 impl<'a> Projector<'a> {
     fn new(
         declarations: &'a Declarations,
-        files: &'a [(String, ast::Module)],
+        context: SourceContext<'a>,
         sources: &'a [Rc<SourceContract>],
         checked: &'a [typed::DeclaredExpression],
         meter: &'a mut Meter,
@@ -1593,7 +1595,7 @@ impl<'a> Projector<'a> {
     ) -> Self {
         Self {
             declarations,
-            files,
+            context,
             sources,
             checked: checked.to_vec(),
             code_active: BTreeSet::new(),
@@ -1846,14 +1848,14 @@ impl<'a> Projector<'a> {
         let empty = ast::Module::default();
         let resolved = self
             .probes
-            .resolved(&empty, self.declarations, self.files)
+            .resolved(&empty, self.declarations, self.context)
             .map_err(|()| invalid(0, Span::default()))?;
-        let cache = FileCache::new();
+        let cache = self.context.fresh_cache();
         let mut query = Infer::new(
             &empty,
             &resolved,
             self.declarations,
-            self.files,
+            self.context.files,
             None,
             &[],
             &cache,
@@ -1896,7 +1898,7 @@ impl<'a> Projector<'a> {
                 return Ok(Rc::clone(resolved));
             }
         }
-        let (resolved, _) = resolve::resolve_declared_expression_in(
+        let (resolved, _) = resolve::resolve_declared_expression_in_sources(
             self.module(&source.origin)
                 .ok_or_else(|| invalid(0, source.module.span))?,
             self.declarations,
@@ -1904,7 +1906,7 @@ impl<'a> Projector<'a> {
             source.value,
             spots,
             owner,
-            self.files,
+            self.context,
         );
         let resolved = Rc::new(resolved);
         if !self.probes.bypass {
@@ -1969,9 +1971,12 @@ impl<'a> Projector<'a> {
             Origin::Host(name) => {
                 self.declarations.get_module(name).map(|n| &n.module)
             }
-            Origin::File(name) => {
-                self.files.iter().find(|(n, _)| n == name).map(|(_, m)| m)
-            }
+            Origin::File(name) => self
+                .context
+                .files
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, m)| m),
             _ => None,
         }
     }
@@ -1996,14 +2001,14 @@ impl<'a> Projector<'a> {
             let empty = ast::Module::default();
             let resolved = self
                 .probes
-                .resolved(&empty, self.declarations, self.files)
+                .resolved(&empty, self.declarations, self.context)
                 .map_err(|()| invalid(0, source.module.span))?;
-            let cache = FileCache::new();
+            let cache = self.context.fresh_cache();
             let mut query = Infer::new(
                 &empty,
                 &resolved,
                 self.declarations,
-                self.files,
+                self.context.files,
                 None,
                 &[],
                 &cache,
@@ -2276,7 +2281,7 @@ impl<'a> Projector<'a> {
         let empty = ast::Module::default();
         let resolved = self
             .probes
-            .resolved(&empty, self.declarations, self.files)
+            .resolved(&empty, self.declarations, self.context)
             .map_err(|()| invalid(0, source.module.span))?;
         let mut variables = Vec::new();
         ty.variables(&mut variables);
@@ -2330,12 +2335,12 @@ impl<'a> Projector<'a> {
             }
         }
         let checked_before = self.checked.len();
-        let cache = FileCache::new();
+        let cache = self.context.fresh_cache();
         let mut query = Infer::new(
             &empty,
             &resolved,
             self.declarations,
-            self.files,
+            self.context.files,
             None,
             &[],
             &cache,
@@ -2654,14 +2659,14 @@ impl<'a> Projector<'a> {
         let empty = ast::Module::default();
         let resolved = self
             .probes
-            .resolved(&empty, self.declarations, self.files)
+            .resolved(&empty, self.declarations, self.context)
             .map_err(|()| invalid(0, source.member.declaration))?;
-        let cache = FileCache::new();
+        let cache = self.context.fresh_cache();
         let mut query = Infer::new(
             &empty,
             &resolved,
             self.declarations,
-            self.files,
+            self.context.files,
             None,
             &[],
             &cache,
@@ -2746,14 +2751,14 @@ impl<'a> Projector<'a> {
         let empty = ast::Module::default();
         let resolved = self
             .probes
-            .resolved(&empty, self.declarations, self.files)
+            .resolved(&empty, self.declarations, self.context)
             .map_err(|()| invalid(0, Span::default()))?;
-        let cache = FileCache::new();
+        let cache = self.context.fresh_cache();
         let mut query = Infer::new(
             &empty,
             &resolved,
             self.declarations,
-            self.files,
+            self.context.files,
             None,
             &[],
             &cache,
@@ -2929,14 +2934,14 @@ impl<'a> Projector<'a> {
         let empty = ast::Module::default();
         let resolved = self
             .probes
-            .resolved(&empty, self.declarations, self.files)
+            .resolved(&empty, self.declarations, self.context)
             .map_err(|()| invalid(0, site))?;
-        let cache = FileCache::new();
+        let cache = self.context.fresh_cache();
         let mut query = Infer::new(
             &empty,
             &resolved,
             self.declarations,
-            self.files,
+            self.context.files,
             None,
             &[],
             &cache,
@@ -2948,7 +2953,7 @@ impl<'a> Projector<'a> {
                 let checked = super::files::check_file(
                     stem,
                     self.declarations,
-                    self.files,
+                    self.context.files,
                     &cache,
                     &[],
                 )
@@ -4805,7 +4810,7 @@ mod intrinsic_catalog_tests {
             .all(|source| source.member.origin != Origin::Prelude));
         let context = check_context_bounded(
             &declarations,
-            &[],
+            SourceContext::raw(&[]),
             Limits::default(),
             Rc::new(crate::admission::RunMeter::new(
                 crate::admission::RunLimits::default(),
@@ -4868,7 +4873,7 @@ mod probe_memo_tests {
         };
         let outcome = check_with(
             declarations,
-            files,
+            SourceContext::raw(files),
             interface_limits,
             capture,
             Some(Rc::clone(&meter)),
@@ -4927,7 +4932,7 @@ mod probe_memo_tests {
         let mut probes = Probes::default();
         check_with(
             declarations,
-            files,
+            SourceContext::raw(files),
             Limits::default(),
             capture,
             None,
@@ -5055,7 +5060,7 @@ mod probe_memo_tests {
             declarations.module("n", PROBED).unwrap();
             let interface = check_with(
                 &declarations,
-                &[],
+                SourceContext::raw(&[]),
                 Limits::default(),
                 false,
                 None,
@@ -5134,7 +5139,7 @@ mod probe_memo_tests {
         };
         let mut projector = Projector::new(
             &fixture.declarations,
-            &[],
+            SourceContext::raw(&[]),
             &fixture.interface.members,
             &fixture.interface.checked,
             &mut meter,
@@ -5276,7 +5281,7 @@ mod resolution_memo_tests {
         };
         let mut projector = Projector::new(
             declarations,
-            &[],
+            SourceContext::raw(&[]),
             &[],
             &[],
             &mut meter,

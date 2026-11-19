@@ -2,6 +2,7 @@
 use super::{RunBound, RunMeter};
 use crate::{
     ir,
+    library::SourceContext,
     value::resource::{Forest, Predicates},
 };
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
@@ -1928,7 +1929,7 @@ impl Producer {
         let canonical = crate::decl::Declarations::new();
         let intrinsics = crate::infer::interface::check_context_bounded(
             &canonical,
-            &[],
+            SourceContext::raw(&[]),
             interface_limits,
             Rc::clone(&meter),
         )
@@ -2879,7 +2880,7 @@ impl CheckedSession {
             None => Rc::new(
                 crate::infer::interface::check_context_bounded(
                     self.source.admission_declarations(),
-                    &preview.files,
+                    SourceContext::raw(&preview.files),
                     self.interface_limits,
                     Rc::clone(&meter),
                 )
@@ -4057,7 +4058,7 @@ impl CompileContext {
         }
         let interface = crate::infer::interface::check_context_bounded(
             declarations,
-            files,
+            SourceContext::raw(files),
             self.limits,
             Rc::clone(&self.meter),
         )
@@ -4206,7 +4207,7 @@ impl CompileContext {
             }
             crate::infer::interface::compatible_builtin_type(
                 declarations,
-                files,
+                SourceContext::raw(files),
                 &interface,
                 &self.owner.canonical,
                 &self.owner.intrinsics,
@@ -6833,7 +6834,7 @@ mod remembered_interface_tests {
             "{:?}",
             crate::infer::interface::check_context_bounded(
                 session.source.admission_declarations(),
-                session.source.admission_files(),
+                SourceContext::raw(session.source.admission_files()),
                 Limits::default(),
                 Rc::new(RunMeter::new(ProducerLimits::default())),
             )
@@ -6931,7 +6932,7 @@ mod remembered_interface_tests {
         for label in &builtins {
             crate::infer::interface::compatible_builtin_type(
                 warm.source.admission_declarations(),
-                warm.source.admission_files(),
+                SourceContext::raw(warm.source.admission_files()),
                 &interface,
                 &warm.owner.canonical,
                 intrinsics,
@@ -7317,7 +7318,7 @@ mod remembered_interface_tests {
         let other = Rc::new(
             crate::infer::interface::check_context_bounded(
                 &declarations,
-                &[],
+                SourceContext::raw(&[]),
                 Limits::default(),
                 Rc::new(RunMeter::new(ProducerLimits::default())),
             )
@@ -7395,7 +7396,7 @@ mod remembered_interface_tests {
         assert!(preview.files.is_empty());
         crate::infer::interface::check_context_bounded(
             session.source.admission_declarations(),
-            &preview.files,
+            SourceContext::raw(&preview.files),
             session.interface_limits,
             Rc::clone(&meter),
         )

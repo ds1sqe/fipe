@@ -788,7 +788,20 @@ pub fn resolve(
     declarations: &Declarations,
     files: &[(String, Module)],
 ) -> Result<Resolved, Vec<Error>> {
-    let mut unit = Resolver::new(module, declarations, files);
+    resolve_sources(
+        module,
+        declarations,
+        crate::library::SourceContext::raw(files),
+    )
+}
+
+pub(crate) fn resolve_sources<'a>(
+    module: &'a Module,
+    declarations: &'a Declarations,
+    sources: crate::library::SourceContext<'a>,
+) -> Result<Resolved, Vec<Error>> {
+    let mut unit = Resolver::new(module, declarations, sources.files);
+    unit.sources = sources;
     unit.mode = ImportMode::Unit;
     let (resolved, errors) = unit.run();
     if errors.is_empty() {
@@ -1240,13 +1253,13 @@ pub(crate) fn resolve_original_context_source(
     module: &Module,
     declarations: &Declarations,
     home: &Origin,
-    files: &[(String, Module)],
+    sources: crate::library::SourceContext<'_>,
 ) -> (Resolved, Vec<(Span, Vec<Error>)>) {
     resolve_declared_source_mode(
         module,
         declarations,
         home,
-        crate::library::SourceContext::raw(files),
+        sources,
         *home == Origin::Prelude,
     )
 }
@@ -1318,22 +1331,22 @@ pub(crate) fn resolve_declared_catalog(
     module: &Module,
     declarations: &Declarations,
     home: &Origin,
-    files: &[(String, Module)],
+    sources: crate::library::SourceContext<'_>,
 ) -> Vec<Error> {
-    resolve_declared_catalog_mode(module, declarations, home, files, false)
+    resolve_declared_catalog_mode(module, declarations, home, sources, false)
 }
 
 pub(crate) fn resolve_original_context_catalog(
     module: &Module,
     declarations: &Declarations,
     home: &Origin,
-    files: &[(String, Module)],
+    sources: crate::library::SourceContext<'_>,
 ) -> Vec<Error> {
     resolve_declared_catalog_mode(
         module,
         declarations,
         home,
-        files,
+        sources,
         *home == Origin::Prelude,
     )
 }
@@ -1342,16 +1355,11 @@ fn resolve_declared_catalog_mode(
     module: &Module,
     declarations: &Declarations,
     home: &Origin,
-    files: &[(String, Module)],
+    sources: crate::library::SourceContext<'_>,
     structural: bool,
 ) -> Vec<Error> {
-    let mut resolver = declared_resolver(
-        module,
-        declarations,
-        home,
-        None,
-        crate::library::SourceContext::raw(files),
-    );
+    let mut resolver =
+        declared_resolver(module, declarations, home, None, sources);
     for entry in &module.entries {
         let Entry::Item(item) = entry else { continue };
         match &item.kind {
@@ -1480,26 +1488,6 @@ fn resolve_declared_expression(
     spots: &[(String, Span)],
     owner: Option<&str>,
 ) -> (Resolved, Vec<Error>) {
-    resolve_declared_expression_in(
-        module,
-        declarations,
-        home,
-        value,
-        spots,
-        owner,
-        &[],
-    )
-}
-
-pub(crate) fn resolve_declared_expression_in(
-    module: &Module,
-    declarations: &Declarations,
-    home: &Origin,
-    value: ExprId,
-    spots: &[(String, Span)],
-    owner: Option<&str>,
-    files: &[(String, Module)],
-) -> (Resolved, Vec<Error>) {
     resolve_declared_expression_in_sources(
         module,
         declarations,
@@ -1507,7 +1495,7 @@ pub(crate) fn resolve_declared_expression_in(
         value,
         spots,
         owner,
-        crate::library::SourceContext::raw(files),
+        crate::library::SourceContext::raw(&[]),
     )
 }
 
@@ -4430,14 +4418,14 @@ mod original_context_tests {
             module,
             &declarations,
             &Origin::Prelude,
-            &[],
+            crate::library::SourceContext::raw(&[]),
         );
         assert!(original.is_empty(), "{original:?}");
         let (_, errors) = resolve_original_context_source(
             module,
             &declarations,
             &Origin::Prelude,
-            &[],
+            crate::library::SourceContext::raw(&[]),
         );
         assert!(
             errors.iter().all(|(_, errors)| errors.is_empty()),
@@ -4447,7 +4435,7 @@ mod original_context_tests {
             module,
             &declarations,
             &Origin::Prelude,
-            &[]
+            crate::library::SourceContext::raw(&[])
         )
         .is_empty());
     }
