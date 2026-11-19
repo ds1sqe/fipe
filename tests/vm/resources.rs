@@ -4951,3 +4951,41 @@ fn written_resource_member_refusals_stop_before_later_effect() {
 fn unused_written_resource_member_performs_no_host_effect() {
     written_resource_observe("()", WrittenResourceMode::Unused);
 }
+
+#[test]
+fn subsequent_session_host_call_accepts_a_saved_resource_packed_as_eq() {
+    let mut header = Declarations::new();
+    header.module("csv", "pub type resource Table\npub open: Table\npub echo: Eq -> Eq\npub get: () -> Eq\nimpl Table: Eq { eq: Self -> (self: Self) -> Bool }").unwrap();
+    let mut session = fipe::session::Session::new(header);
+    let mut line = |text| {
+        let Outcome::Done(report) = session.line(text) else {
+            panic!("unexpected file request")
+        };
+        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+        compile::compile(report.unit.as_ref().unwrap())
+    };
+    let issuer = line("use csv\ncsv.echo csv.open");
+    let consumer = line("csv.get ()");
+    let mut machine = Machine::new(None);
+    assert!(matches!(machine.run(&issuer), Outcome::Request(_)));
+    let stamp = machine.pending_resource_type().unwrap();
+    let reference =
+        ResourceDomain::new().issue(&stamp, Rc::from(&b"saved"[..]));
+    let Outcome::Request(fipe::embed::Request::Call { arguments, .. }) =
+        machine.reply(&issuer, Reply::Value(Ok(reference)))
+    else {
+        panic!("expected the echo call")
+    };
+    let saved = arguments[0].clone();
+    assert!(matches!(saved, Value::Packed(_)));
+    assert_eq!(
+        machine.reply(&issuer, Reply::Value(Ok(saved.clone()))),
+        Outcome::Done(Ok(saved.clone()))
+    );
+    assert!(matches!(machine.run(&consumer), Outcome::Request(_)));
+    assert_eq!(
+        machine.reply(&consumer, Reply::Value(Ok(saved.clone()))),
+        Outcome::Done(Ok(saved))
+    );
+    assert_eq!(machine.charged(), 42);
+}

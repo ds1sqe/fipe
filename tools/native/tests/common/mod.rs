@@ -1,7 +1,6 @@
 //! The runtime archive, scratch files and golden listings of the
 //! tests; each test binary uses a part.
 #![allow(dead_code)]
-use fipe::mir::Program;
 use fipe_native::{codec::Unit, elf, link, lower};
 use std::{
     path::{Path, PathBuf},
@@ -57,7 +56,11 @@ pub fn runtime() -> &'static Path {
 /// The executable of a unit, linked against the runtime: its object
 /// from this backend, or from the LLVM backend (`tools/llvm`) when
 /// `FIPE_BACKEND=llvm`, which runs every equivalence test on it.
-pub fn executable(name: &str, unit: &Unit, program: &Program) -> PathBuf {
+pub fn executable(
+    name: &str,
+    unit: &Unit,
+    program: &impl fipe_native::codec::NativeInput,
+) -> PathBuf {
     let dir = scratch(name);
     let path = dir.join(format!("{name}.o"));
     if std::env::var("FIPE_BACKEND").as_deref() == Ok("llvm") {

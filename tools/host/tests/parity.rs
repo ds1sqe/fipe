@@ -268,3 +268,158 @@ fn checked_runs_match_legacy_runs_byte_for_byte() {
         "refused or differing scripts: {mismatches:?}\n{table}"
     );
 }
+
+fn timed_header() -> fipe::decl::Declarations {
+    let mut header = fipe_host::declarations();
+    for &(name, source) in fipe::library::time::DECLARATIONS {
+        header.module(name, source).unwrap();
+    }
+    header
+}
+
+#[test]
+fn native_transport_of_standard_scripts_with_unused_time() {
+    let header = timed_header();
+    let mut refused = Vec::new();
+    for (group, name, _, _) in SCRIPTS {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Documentation")
+            .join(group)
+            .join(format!("{name}.fipe"));
+        let graph = fipe_host::Graph::read(&path).unwrap();
+        let (file, main) = graph.entry();
+        let code = fipe::vm::Standalone::check(
+            main,
+            &header,
+            graph.modules(),
+            fipe::check::Options::default(),
+            Some(file.stem()),
+        )
+        .unwrap();
+        if let Err(at) = code.for_native(Host::data_members(), |_| ()) {
+            refused.push((name, at));
+        }
+    }
+    assert!(refused.is_empty(), "{refused:?}");
+}
+
+fn script_fuel(
+    group: &str,
+    name: &str,
+    args: &[&str],
+    file: Option<&str>,
+    checked: bool,
+    header: &fipe::decl::Declarations,
+) -> u64 {
+    use fipe::{
+        admission::{CheckedMachine, Executable, InputDescriptor, RunLimits},
+        embed::Outcome,
+        value::Value,
+        vm::Standalone,
+    };
+    let dir = fresh(
+        group,
+        name,
+        if checked {
+            "checked-fuel"
+        } else {
+            "trusted-fuel"
+        },
+    );
+    let script = dir.join(format!("{name}.fipe"));
+    if (group, name) == ("examples", "01-files") {
+        // Pin the listings used by this example to the same data on every host.
+        let listing = dir.join("listing");
+        fs::create_dir(&listing).unwrap();
+        fs::File::create(listing.join("large.conf"))
+            .unwrap()
+            .set_len(1_000_001)
+            .unwrap();
+        fs::write(dir.join("notes.md"), "a note\n").unwrap();
+        let source = fs::read_to_string(&script).unwrap();
+        let source = source
+            .replace("/var/log", "./listing")
+            .replace("/tmp", "./listing")
+            .replace("/etc", "./listing");
+        fs::write(&script, source).unwrap();
+    }
+    let graph = fipe_host::Graph::read(&script).unwrap();
+    let (entry, main) = graph.entry();
+    let bytes = input(&dir, file);
+    let mut host = host(&dir, args);
+    if checked {
+        let files = graph
+            .files()
+            .map(|(file, _)| (file.stem().to_owned(), file.text().to_owned()))
+            .collect();
+        let code = Executable::check_script(
+            entry.text(),
+            entry.stem(),
+            files,
+            header,
+            fipe::check::Options::default(),
+            fipe::admission::Limits::default(),
+            RunLimits::default(),
+        )
+        .unwrap()
+        .into_executable()
+        .unwrap();
+        let profile = Host::profile(fipe_host::interface()).unwrap();
+        let mut machine = CheckedMachine::new(std::rc::Rc::new(profile), None);
+        let limits = RunLimits::default();
+        let mut outcome = machine
+            .run_with_input_from(&code, limits, |spot| -> Result<Value, ()> {
+                match spot {
+                    InputDescriptor::Text => {
+                        Ok(Value::text(std::str::from_utf8(&bytes).unwrap()))
+                    }
+                    InputDescriptor::Bytes => Ok(Value::bytes(&bytes)),
+                    _ => Err(()),
+                }
+            })
+            .unwrap();
+        while let Outcome::Request(_) = outcome {
+            let (call, reply) =
+                machine.dispatch(&mut host, limits).unwrap().into_parts();
+            outcome = machine.reply(&call, reply, limits).unwrap();
+        }
+        machine.charged()
+    } else {
+        let code = Standalone::check(
+            main,
+            header,
+            graph.modules(),
+            fipe::check::Options::default(),
+            Some(entry.stem()),
+        )
+        .unwrap();
+        code.with_data_machine(None, |program, machine| {
+            let input =
+                fipe_host::input(program, &mut bytes.as_slice()).unwrap();
+            let mut outcome = machine.start(input).unwrap();
+            while let Outcome::Request(request) = outcome {
+                outcome = machine
+                    .reply(host.answer(&request, &program.tables.borrow()));
+            }
+            machine.charged()
+        })
+    }
+}
+
+#[test]
+#[ignore = "real checked and trusted Standard runs in fresh directories"]
+fn standalone_scripts_keep_their_vm_fuel() {
+    let expected = [
+        32, 5420, 210, 2631, 8211, 361, 8185, 395, 116, 1015, 331, 83, 2181,
+        19, 13, 0, 49,
+    ];
+    for ((group, name, args, file), expected) in SCRIPTS.iter().zip(expected) {
+        for header in [fipe_host::declarations(), timed_header()] {
+            for checked in [false, true] {
+                let fuel =
+                    script_fuel(group, name, args, *file, checked, &header);
+                assert_eq!(fuel, expected, "{group}/{name} checked={checked}");
+            }
+        }
+    }
+}
