@@ -3969,3 +3969,47 @@ fn a_later_block_preserves_the_result_of_a_ready_generic_derivation() {
         );
     }
 }
+
+#[test]
+fn a_derived_default_at_a_generic_function_parameter_is_refused() {
+    const BOX: &str =
+        "type Box<T: Default>: Default { leaf: T, k: Integer = 7 }";
+    const DIRECT: &str = "direct: Box<Bool> = Box.default";
+    // Without a dictionary, the run-time default of `Box<a>` would lose the
+    // declared `k = 7`; each form is refused before lowering instead.
+    for (generic, read, script, session) in [
+        (
+            "mk: Default a => a -> Box<a> = v => Box.default",
+            "((mk True).k, direct.k)",
+            r#"[Type(Error { span: Span { start: 94, end: 105 }, reason: MissingClaim { ty: Named { name: TypeName { origin: This, name: "Box" }, arguments: [Var(Var(0))] }, claim: Named { name: TypeName { origin: Prelude, name: "Default" }, arguments: [] } } })]"#,
+            r#"[Type(Error { span: Span { start: 36, end: 47 }, reason: MissingClaim { ty: Named { name: TypeName { origin: Line(0), name: "Box" }, arguments: [Var(Var(0))] }, claim: Named { name: TypeName { origin: Prelude, name: "Default" }, arguments: [] } } })]"#,
+        ),
+        (
+            "mk: Default a => Box<a> -> Box<a> = b => b.default",
+            "((mk (Box True)).k, direct.k)",
+            r#"[Type(Error { span: Span { start: 99, end: 108 }, reason: NoField { ty: Named { name: TypeName { origin: This, name: "Box" }, arguments: [Rigid("a")] }, other: Span { start: 99, end: 108 } } })]"#,
+            r#"[Type(Error { span: Span { start: 41, end: 50 }, reason: NoField { ty: Named { name: TypeName { origin: Line(0), name: "Box" }, arguments: [Rigid("a")] }, other: Span { start: 100, end: 109 } } })]"#,
+        ),
+        (
+            "mk: Default a => a -> Box<Box<a>> = v => Box.default",
+            "((mk True).k, direct.k)",
+            r#"[Type(Error { span: Span { start: 80, end: 91 }, reason: ClaimBlock { claim: Named { name: TypeName { origin: Prelude, name: "Default" }, arguments: [] }, problem: "has no type default" } }), Type(Error { span: Span { start: 99, end: 110 }, reason: MissingClaim { ty: Named { name: TypeName { origin: This, name: "Box" }, arguments: [Var(Var(0))] }, claim: Named { name: TypeName { origin: Prelude, name: "Default" }, arguments: [] } } })]"#,
+            r#"[Type(Error { span: Span { start: 22, end: 33 }, reason: ClaimBlock { claim: Named { name: TypeName { origin: Prelude, name: "Default" }, arguments: [] }, problem: "has no type default" } }), Type(Error { span: Span { start: 41, end: 52 }, reason: MissingClaim { ty: Named { name: TypeName { origin: Line(0), name: "Box" }, arguments: [Var(Var(0))] }, claim: Named { name: TypeName { origin: Prelude, name: "Default" }, arguments: [] } } })]"#,
+        ),
+    ] {
+        let [ls, cs, ll, cl] = ends(&[BOX, generic, DIRECT, read]);
+        let script = End::Diagnostics(script.to_owned());
+        let session = End::Diagnostics(session.to_owned());
+        assert_eq!(ls, script, "{generic}");
+        assert_eq!(cs, script, "{generic}");
+        assert_eq!(ll, session, "{generic}");
+        assert_eq!(cl, session, "{generic}");
+        // A concrete selection beside the refused one keeps its field default.
+        for end in ends_interrupted(
+            &[BOX, DIRECT, "direct.k"],
+            Some((1, Interruption::Rejected(generic))),
+        ) {
+            assert_eq!(end, End::Value(int(7)), "{generic}");
+        }
+    }
+}

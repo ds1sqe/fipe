@@ -10,6 +10,10 @@ use crate::{
 };
 use alloc::vec::Vec;
 
+/// Prefix of the rigid parameters that only the generic derivation proof
+/// creates. A run-time default exists for no other rigid parameter.
+const DERIVE_RIGID: &str = "$derive";
+
 impl Infer<'_> {
     pub(super) fn trim_claims(&mut self, scheme: &mut Scheme) {
         for obligation in &mut scheme.obligations {
@@ -575,7 +579,7 @@ impl Infer<'_> {
             .iter()
             .map(|_| {
                 Type::Rigid(alloc::format!(
-                    "$derive{}",
+                    "{DERIVE_RIGID}{}",
                     self.state.subst.fresh().0
                 ))
             })
@@ -1036,10 +1040,14 @@ impl Infer<'_> {
             return Some(Known::default());
         }
         match ty {
-            Type::Rigid(_)
-                if self
-                    .claim_candidates(ty)
-                    .contains(&super::prelude("Default")) =>
+            // A bounded parameter defaults only inside its owner's proof.
+            // Elsewhere, such as a generic function's `Default a`, there is
+            // no dictionary to carry the argument's default at run time.
+            Type::Rigid(name)
+                if name.starts_with(DERIVE_RIGID)
+                    && self
+                        .claim_candidates(ty)
+                        .contains(&super::prelude("Default")) =>
             {
                 Some(Known::default())
             }

@@ -211,11 +211,21 @@ default, so `utf8` is the only way in; its `len` counts its UTF-8 bytes.
 | `Integer`, floats, `String`, function, `Either`, sum, host types | none |
 | `Vec<T>`, `Deque<T>` | empty |
 | `[T; n]` | `n` copies of `T`'s default, if it has one |
-| type parameter with a `Default` bound | the argument's default |
+| type parameter with a `Default` bound | the argument's default, once the parameter is instantiated with a concrete type |
 | record | its constructor applied to nothing, if every spot defaults |
 | `Maybe<T>` | `Nothing` |
 | limited type | its base's default, only when entry is proved by the static checks |
 
+A derived `Default` that needs the default of a still uninstantiated
+type parameter, through a field of that type directly or of a type
+whose own derived default needs it, is not available, whether it is
+selected or needed to prove a claim. For `type Box<T: Default>: Default
+{ leaf: T }`, a function generic over `Default a` can neither select
+`Box.default` at `Box<a>` nor have the signature `Box<a> ->
+Box<Box<a>>`, which needs `Box<a>: Default`; a limit test of `Box`
+cannot use `self.default`. Each is a check error. With `n: Integer = 5`
+or `xs: Vec<T>` in place of `leaf`, the default needs no default of `T`,
+so both the selection and the signature are accepted.
 A meaning that claims `Default` has the table's value as `Self.default`,
 or writes its own ([members](04-members.md) §Prelude). A zero is not a
 default: `Integer` claims `Zero` and has no default, and a type that wants
