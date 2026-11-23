@@ -391,6 +391,20 @@ impl Store {
         }
     }
 
+    /// Point this line's host uses recorded on node `from` at `to`, where
+    /// the call moved; an earlier line's uses never name a moved node.
+    pub fn retarget_host_uses(&self, from: usize, to: usize) {
+        let first = self
+            .journal
+            .as_ref()
+            .map_or(0, |journal| journal.mark.host_uses);
+        for usage in &mut self.tables.borrow_mut().host_uses[first..] {
+            if usage.node == from {
+                usage.node = to;
+            }
+        }
+    }
+
     /// A node to rewrite.
     pub fn node_mut(&mut self, index: usize) -> RefMut<'_, ir::Node> {
         self.note(|tables, mark| {

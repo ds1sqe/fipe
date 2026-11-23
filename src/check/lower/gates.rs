@@ -333,6 +333,7 @@ impl Index {
                 }
                 let saved = self.store.tables().nodes[*node].clone();
                 let value = self.store.push_node(saved);
+                self.store.retarget_host_uses(*node, value);
                 self.store.node_mut(*node).kind =
                     ir::Kind::Enter { entry, value };
             }

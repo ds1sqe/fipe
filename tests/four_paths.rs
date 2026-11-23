@@ -4465,3 +4465,74 @@ mod rigid_receiverless_member {
         );
     }
 }
+
+// A host value entering a limited field, local, argument or element is
+// tested where it enters; the checked paths once refused these with
+// `InvalidContract` because the entry moved the call's node away from
+// its recorded host use.
+mod limits_n3 {
+    use super::*;
+
+    const POS: &str = "type Pos: Integer where self > 0";
+
+    #[test]
+    fn a_host_value_entering_a_limited_place_runs_on_every_path() {
+        for (entries, value, calls) in [
+            (vec![POS, "p: Pos = host.good 7", "p"], int(7), 1),
+            (
+                vec![
+                    POS,
+                    "f: Pos -> Integer = y => host.good y",
+                    "f (host.good 11)",
+                ],
+                int(11),
+                2,
+            ),
+            (
+                vec![POS, "type R { n: Pos }", "b = R (host.good 5)", "b.n"],
+                int(5),
+                1,
+            ),
+            (
+                vec![
+                    "type Small: Integer where self < 10",
+                    "v: Vec<Small> = [host.good 3, host.good 4]",
+                    "v",
+                ],
+                ints(&[3, 4]),
+                2,
+            ),
+        ] {
+            for (path, end) in
+                ["script", "checked script", "session", "checked session"]
+                    .iter()
+                    .zip(ends_counted(&entries, None))
+            {
+                assert_eq!(
+                    end,
+                    (End::Value(value.clone()), calls),
+                    "{path}: {entries:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_refuted_host_value_fails_its_entry_on_every_path() {
+        for (path, (end, calls)) in
+            ["script", "checked script", "session", "checked session"]
+                .iter()
+                .zip(ends_counted(
+                    &[POS, "p: Pos = host.good (0 - 7)", "p"],
+                    None,
+                ))
+        {
+            assert!(
+                matches!(&end, End::Fault(fault)
+                    if fault.contains("Failed") && fault.contains("\"-7\"")),
+                "{path}: {end:?}"
+            );
+            assert_eq!(calls, 1, "{path}");
+        }
+    }
+}
