@@ -682,13 +682,20 @@ impl Infer<'_> {
             }
             _ => self.fresh(),
         };
+        // A known element place is where every element enters, so each
+        // meets its limits (07-checks); only an open one takes the first
+        // element's type for the rest.
+        let open = !matches!(
+            target.as_ref().map(super::meaning),
+            Some(head) if !matches!(head, Type::Var(_) | Type::Rigid(_))
+        );
         let mut sibling = Expected::new(element.clone(), span)
             .at(crate::typed::Place::Element);
         sibling.cast = expected.is_some_and(|e| e.cast);
         for (index, item) in items.iter().enumerate() {
             sibling.span = self.span(*item);
             let ty = self.expr(*item, Some(&sibling));
-            if index == 0 {
+            if index == 0 && open {
                 let cast = sibling.cast;
                 sibling = Expected::new(ty, self.span(*item))
                     .at(crate::typed::Place::Element);

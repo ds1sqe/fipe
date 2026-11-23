@@ -4757,3 +4757,40 @@ mod gate_g {
         assert_ends(&program, None, 2, |end| *end == End::Value(int(300)));
     }
 }
+
+// Each element of a list literal enters the element place (07-checks),
+// so an element out of range Faults wherever it stands; once only the
+// first element was tested and the rest entered the first's type.
+#[test]
+fn every_element_of_a_list_literal_enters_its_limit() {
+    const K: &str = "k: Integer -> Integer = x => x";
+    for place in ["v: Vec<U8>", "v: [U8; 3]"] {
+        for items in ["k 300, k 3, k 4", "k 3, k 300, k 4", "k 3, k 4, k 300"] {
+            assert_failed(&[K, &format!("{place} = [{items}]"), "v"]);
+        }
+        let line = format!("{place} = [k 3, k 4, k 5]");
+        assert_value(&[K, &line, "v"], &ints(&[3, 4, 5]));
+    }
+    let nested = "v: Vec<Vec<U8>> = [[k 3], [k 4, k 300]]";
+    assert_failed(&[K, nested, "v"]);
+    let nested = "v: Vec<Vec<U8>> = [[k 3], [k 4, k 5]]";
+    let value = Value::seq(vec![ints(&[3]), ints(&[4, 5])]);
+    assert_value(&[K, nested, "v"], &value);
+    // The same literal at a call argument, a field and a payload.
+    let f = "f: Vec<U8> -> Vec<U8> = v => v";
+    assert_failed(&[K, f, "f [k 3, k 300]"]);
+    assert_value(&[K, f, "f [k 3, k 4]"], &ints(&[3, 4]));
+    let r = "type R { v: Vec<U8> }";
+    assert_failed(&[K, r, "(R [k 3, k 300]).v"]);
+    assert_value(&[K, r, "(R [k 3, k 4]).v"], &ints(&[3, 4]));
+    assert_failed(&[K, "m: Maybe<Vec<U8>> = Just [k 3, k 300]", "m"]);
+    // A literal element proved out of range is refuted wherever it stands.
+    let line = "v: Vec<U8> = [k 3, 300]";
+    assert_diagnostic(&[K, line, "v"], &["refuted entry against U8"]);
+    // An element that fails stops the line before a later element's call.
+    let line = "v: Vec<U8> = [k 3, k 300, host.good 4]";
+    for (end, calls) in ends_counted(&[K, line, "v"], None) {
+        assert!(!matches!(end, End::Value(_)), "{end:?}");
+        assert_eq!(calls, 0, "{end:?}");
+    }
+}
