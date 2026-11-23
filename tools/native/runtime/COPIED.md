@@ -23,7 +23,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/slots.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a field read, a switch's key, an unset global's body run first |
 | `src/ops/slots.rs` | `src/vm/globals.rs` | `47ec510212ffec20` | the globals a step reads, before it runs |
 | `src/ops/calls.rs` | `src/vm/calls.rs` | `f41281e289a40301` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
-| `src/ops/calls.rs` | `src/vm/resource.rs` | `5b0ef27d48bc080f` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
+| `src/ops/calls.rs` | `src/vm/resource.rs` | `86d89a1d9e0f6b6c` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `src/vm/pending.rs` | `0678d221429bdc55` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `fcb0ad583a11b440` | what an invocation runs |
@@ -38,13 +38,13 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/higher.rs` | `src/vm/pending.rs` | `0678d221429bdc55` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `src/vm/order.rs` | `83f11a039fe02236` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `d45113b4908bba08` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
-| `src/ops/predicates.rs` | `src/vm/resource.rs` | `5b0ef27d48bc080f` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
-| `src/ops/predicates.rs` | `src/value/resource.rs` | `11c3e00960c21564` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
+| `src/ops/predicates.rs` | `src/vm/resource.rs` | `86d89a1d9e0f6b6c` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
+| `src/ops/predicates.rs` | `src/value/resource.rs` | `4f88e5ee1eae65d4` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/entries.rs` | `src/vm/entries.rs` | `6da22fee28e2ab33` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
 | `src/ops/entries.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | the `Enter` statement |
 | `src/ops/casts.rs` | `src/vm/casts.rs` | `aadbd4b5a7d742a4` | the casts' rows |
 | `src/ops/fits.rs` | `src/vm/fits.rs` | `d86cbef34a49d32b` | the shape a reply must have, whole |
-| `src/ops/fits.rs` | `src/value/resource.rs` | `11c3e00960c21564` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
+| `src/ops/fits.rs` | `src/value/resource.rs` | `4f88e5ee1eae65d4` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
 | `src/abi.rs` | `src/vm/frames.rs` | `3a2a072aac2d67b0` | a frame's locals as it opens |
 
 ## VM lifecycle/context review (2026-10-23)
@@ -267,6 +267,17 @@ logical traversal and iterative Type/Predicate cleanup APIs used by native
 `fits.rs` and `predicates.rs` are unchanged. None of these deltas needs a
 native code change or grants native resource authority. The refreshed hashes
 record review of all four complete source files, including their tests.
+
+## Resource identity cache review
+
+`src/value/resource.rs` indexes the private ResourceCache by meaning and by
+stamp and shares a copy-on-write snapshot of it with a pending expectation;
+transfer reconstruction prepays the shared store and both indexes.
+`src/vm/resource.rs` charges one unit per identity lookup and per snapshot
+membership test instead of the cache length. Only resource pricing reaches
+these sites; native runs ordinary pricing, has no identity cache, stamps or
+snapshot, and its copied walkers and the shared traversal and forest cleanup
+APIs are unchanged. No native code change is needed.
 
 Standalone resource pricing changes only the VM branches previously selected
 by the header's resource declaration flag. The native emitters and startup
