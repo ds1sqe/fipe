@@ -875,9 +875,11 @@ fn contextual_entry_does_not_answer_effectful_left_during_checking() {
     let module = parse(lex(&text)).unwrap();
     let unit =
         check::check(&module, &declarations, &[], Options::default()).unwrap();
+    // The value after the host call is exact but not ready at compile
+    // (07-checks §The plan), so its test stays open as unknown input.
     assert!(
         unit.plan.iter().any(|entry| entry.label == "Prime"
-            && entry.reason == fipe::ir::Reason::CompileTimeEvaluation),
+            && entry.reason == fipe::ir::Reason::UnknownInput),
         "{:?}",
         unit.plan
     );
@@ -897,7 +899,7 @@ fn contextual_entry_does_not_answer_effectful_left_during_checking() {
         };
         assert!(supplies.iter().any(|supply| matches!(tables.nodes[supply.value].kind,
             fipe::ir::Kind::Enter {entry,..} if tables.entries[entry].label=="Prime"
-                && tables.entries[entry].reason==fipe::ir::Reason::CompileTimeEvaluation)));
+                && tables.entries[entry].reason==fipe::ir::Reason::UnknownInput)));
     }
 
     let program = compile::compile(&unit);

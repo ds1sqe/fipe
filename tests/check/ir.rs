@@ -497,8 +497,16 @@ fn indexed_primitives_keep_declaration_order() {
 
 fn check_indices(unit: &ir::Unit) {
     let tables = unit.tables();
+    // A host reply's or host input's entry is carried by its declaration
+    // or by the unit and entered where the call returns or the input
+    // arrives, not by an `Enter` node.
     for (index, entry) in tables.entries.iter().enumerate() {
-        assert!(tables.nodes.iter().any(|node| matches!(node.kind, ir::Kind::Enter { entry, .. } if entry == index)), "unattached entry: {entry:?}");
+        let carried = unit.input == Some(index)
+            || tables
+                .declarations
+                .iter()
+                .any(|declaration| declaration.reply == Some(index));
+        assert!(carried || tables.nodes.iter().any(|node| matches!(node.kind, ir::Kind::Enter { entry, .. } if entry == index)), "unattached entry: {entry:?}");
     }
     for index in &unit.main {
         assert!(*index < tables.nodes.len());
