@@ -836,6 +836,14 @@ impl Pass<'_> {
             }
         }
     }
+    /// Whether an entry settles in the compile phase: demanded, or exact
+    /// while the entered value is ready then. A host value narrowed to
+    /// one value by a test or a condition is exact but not ready.
+    fn compile_entry(&self, known: &Known) -> bool {
+        known.demanded
+            || self.entry_phase == Some(Phase::Compile)
+            || (known.is_exact() && self.entry_ready)
+    }
     fn outcome(
         &mut self,
         (name, origin, limit): (String, Origin, Span),
@@ -885,20 +893,14 @@ impl Pass<'_> {
                     place,
                     place_kind: self.place_kind.clone(),
                     limit,
-                    phase: if known.is_exact()
-                        || known.demanded
-                        || self.entry_phase == Some(Phase::Compile)
-                    {
+                    phase: if self.compile_entry(known) {
                         Phase::Compile
                     } else if frequency == Frequency::PerCall {
                         Phase::Eval
                     } else {
                         self.site_phase(place)
                     },
-                    reason: if known.demanded
-                        || known.is_exact()
-                        || self.entry_phase == Some(Phase::Compile)
-                    {
+                    reason: if self.compile_entry(known) {
                         Reason::CompileTimeEvaluation
                     } else {
                         Reason::UnknownInput
@@ -1005,11 +1007,7 @@ impl Pass<'_> {
         for (limit, result, timing) in tests {
             if result.boolean.is_none() {
                 let blocked = match timing {
-                    Some(Phase::Compile) => {
-                        !known.is_exact()
-                            && !known.demanded
-                            && self.entry_phase != Some(Phase::Compile)
-                    }
+                    Some(Phase::Compile) => !self.compile_entry(known),
                     Some(Phase::Init) => {
                         frequency == Frequency::PerCall
                             || self.site_phase(place) == Phase::Eval

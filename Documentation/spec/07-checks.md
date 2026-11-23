@@ -106,9 +106,11 @@ The checker lists every entry left open: its place, its limit, its phase,
 the reason (an unknown input, no rule, the budget) and how often it runs:
 once, per call, per element. An open test is init at a module-level binding,
 eval inside an arm or on a bare expression line, and compile on an exact
-value or a value demanded at compile. Such a test runs in the compile
-phase: proved, it leaves the plan; refuted, or Faulting, it is a check
-error. It stays open as "compile budget exhausted" when the budget runs
+value ready at compile or a value demanded at compile; a host value
+narrowed to one value by a test or a condition is exact but not ready,
+so its test stays open as it would unnarrowed. Such a test runs in the
+compile phase: proved, it leaves the plan; refuted, or Faulting, it is a
+check error. It stays open as "compile budget exhausted" when the budget runs
 out, and as "compile-time evaluation" when its value reads a local or a
 parameter, which a single expression cannot be evaluated without. An
 open `Compile (test)` is a check error. The REPL shows it with `:checks`, and

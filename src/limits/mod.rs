@@ -390,6 +390,9 @@ struct Pass<'a> {
     place_kind: Place,
     path: Vec<crate::ir::Projection>,
     entry_phase: Option<Phase>,
+    /// Whether the value being entered is ready at compile time, so an
+    /// exact fact of it may be evaluated then (07-checks §The plan).
+    entry_ready: bool,
     purity: core::cell::RefCell<BTreeMap<Target, bool>>,
     purity_cycles: core::cell::Cell<usize>,
     /// The bindings of each module this pass looked into, by address.
@@ -440,6 +443,7 @@ impl<'a> Pass<'a> {
             place_kind,
             path: Vec::new(),
             entry_phase: None,
+            entry_ready: true,
             purity: core::cell::RefCell::new(BTreeMap::new()),
             purity_cycles: core::cell::Cell::new(0),
             bindings: core::cell::RefCell::new(BTreeMap::new()),
@@ -922,6 +926,13 @@ impl Pass<'_> {
     }
 
     fn construction_entry(&mut self, id: ExprId, known: &mut Known) {
+        let ready = known.demanded || known.phase == Phase::Compile;
+        let entry_ready = core::mem::replace(&mut self.entry_ready, ready);
+        self.construction_entries(id, known);
+        self.entry_ready = entry_ready;
+    }
+
+    fn construction_entries(&mut self, id: ExprId, known: &mut Known) {
         let span = self.module.expressions[id.0].span;
         let frequency = self.frequency(span);
         // A type default is its constructor applied to nothing
@@ -1604,7 +1615,10 @@ impl Pass<'_> {
             })
             .collect();
         let bound = annotated_bindings(module);
+        let entry = (self.entry_phase, self.entry_ready);
         for (id, ty, place, place_kind, variable, receiving_call) in entries {
+            // Each entry sets these from its own value; none sees the last.
+            (self.entry_phase, self.entry_ready) = entry;
             let (received, value_ty) =
                 self.receiving_fact(*id, *receiving_call);
             let payload = receiving_call.is_some()
@@ -1675,8 +1689,7 @@ impl Pass<'_> {
                 fact.demanded = true;
             }
             self.place_kind = place_kind.clone();
-            self.entry_phase =
-                (fact.demanded || fact.is_exact()).then_some(Phase::Compile);
+            self.entry_of(&fact);
             let start = self.typed.checks.len();
             self.value_ty = value_ty;
             let takes = self.takes.get(&id.0).cloned();
@@ -1703,6 +1716,19 @@ impl Pass<'_> {
                 check.receiving_call = *receiving_call;
             }
         }
+        (self.entry_phase, self.entry_ready) = entry;
+    }
+
+    /// Enter values known as `fact` from here on: in the compile phase
+    /// when demanded, or exact and ready then. Returns what it replaced.
+    fn entry_of(&mut self, fact: &Known) -> (Option<Phase>, bool) {
+        let ready = fact.demanded || fact.phase == Phase::Compile;
+        let phase = (fact.demanded || (fact.is_exact() && ready))
+            .then_some(Phase::Compile);
+        (
+            core::mem::replace(&mut self.entry_phase, phase),
+            core::mem::replace(&mut self.entry_ready, ready),
+        )
     }
 
     /// A function value entering a type variable, which drops its
@@ -2269,10 +2295,7 @@ impl Pass<'_> {
         let span = self.module.expressions[argument.0].span;
         let place_kind =
             core::mem::replace(&mut self.place_kind, Place::Parameter(None));
-        let entry_phase = core::mem::replace(
-            &mut self.entry_phase,
-            (known.demanded || known.is_exact()).then_some(Phase::Compile),
-        );
+        let entry = self.entry_of(&known);
         let value_ty = core::mem::replace(&mut self.value_ty, received_ty);
         let start = self.typed.checks.len();
         self.enter_value(limit, &known, span, self.frequency(span), None);
@@ -2281,7 +2304,7 @@ impl Pass<'_> {
             check.receiving_call = Some(receiving_call);
         }
         self.place_kind = place_kind;
-        self.entry_phase = entry_phase;
+        (self.entry_phase, self.entry_ready) = entry;
         self.value_ty = value_ty;
     }
     /// What comes out at a callee's result variable (07-checks §What is
