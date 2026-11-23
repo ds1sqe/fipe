@@ -2692,15 +2692,8 @@ fn session_default_chains_keep_concrete_nested_type_arguments() {
         "o = O bb",
         "(o.default).b.i.n",
     ]);
-    for (path, end) in results.into_iter().enumerate() {
-        if path < 2 {
-            assert!(
-                matches!(&end, End::Diagnostics(text) if text.contains("ClaimBlock")),
-                "{end:?}"
-            );
-        } else {
-            assert_eq!(end, End::Value(int(9)));
-        }
+    for end in results {
+        assert_eq!(end, End::Value(int(9)));
     }
 }
 
@@ -3064,7 +3057,7 @@ fn repeated_stored_claim_calls_keep_the_global_preservation_refusal() {
 fn generic_written_show_keeps_the_walk_instance_refusal() {
     for tail in ["g1 ()", "h1 ()", "(h1 (), h2 ())"] {
         let [script, checked_script, session, checked_session] = ends(&[
-            "type B<T>: Show { v: T }",
+            "type B<T: Show>: Show { v: T }",
             "g1: () -> String = u => (B 1).show",
             "g2: () -> String = u => (B \"s\").show",
             "h1 = g1",
@@ -3086,6 +3079,29 @@ fn generic_written_show_keeps_the_walk_instance_refusal() {
             "{tail}: {checked_session:?}"
         );
     }
+}
+
+#[test]
+fn unbounded_generic_show_is_not_selected() {
+    let [script, checked_script, session, checked_session] = ends(&[
+        "type B<T>: Show { v: T }",
+        "g1: () -> String = u => (B 1).show",
+        "g1 ()",
+    ]);
+    // Without a written block, a script rejects the claim.
+    let whole = End::Diagnostics(
+        r#"[Type(Error { span: Span { start: 11, end: 15 }, reason: ClaimBlock { claim: Named { name: TypeName { origin: Prelude, name: "Show" }, arguments: [] }, problem: "cannot derive this member from the type parameter bounds" } }), Type(Error { span: Span { start: 49, end: 59 }, reason: NoField { ty: Named { name: TypeName { origin: This, name: "B" }, arguments: [Var(Var(0))] }, other: Span { start: 49, end: 59 } } })]"#
+            .to_owned(),
+    );
+    // A session keeps the claim pending and refuses only the selection.
+    let pending = End::Diagnostics(
+        r#"[Type(Error { span: Span { start: 24, end: 34 }, reason: NoField { ty: Named { name: TypeName { origin: Line(0), name: "B" }, arguments: [Var(Var(0))] }, other: Span { start: 50, end: 60 } } })]"#
+            .to_owned(),
+    );
+    assert_eq!(script, whole);
+    assert_eq!(checked_script, whole);
+    assert_eq!(session, pending);
+    assert_eq!(checked_session, pending);
 }
 
 fn ahead_header() -> Declarations {

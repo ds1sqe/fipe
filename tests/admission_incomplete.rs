@@ -319,11 +319,8 @@ fn implicit_sort_key_projection_is_incomplete_before_effects() {
     let explicit = format!("{RECORD} --by (x => x)");
     let profile = profile_of(ECHO, &["echo", "good"]);
     for script in [false, true] {
-        let generic = if script {
-            "type B<T: Eq & Ord & Show>: Eq & Ord & Show { v: T }\n[B 2, B 1] | sort"
-        } else {
-            "type B<T>: Eq & Ord & Show { v: T }\n[B 2, B 1] | sort"
-        };
+        let generic =
+            "type B<T: Eq & Ord & Show>: Eq & Ord & Show { v: T }\n[B 2, B 1] | sort";
         let cases = [
             RECORD,
             generic,

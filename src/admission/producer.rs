@@ -5565,7 +5565,7 @@ mod nested_shape_tests {
             )
             .unwrap();
             let mut source = String::from(
-                "use host\ntype Box<T>: Eq & Ord & Show { value: T }\n",
+                "use host\ntype Box<T: Ord & Show>: Eq & Ord & Show { value: T }\n",
             );
             for (index, ty) in order.iter().enumerate() {
                 let _ = write!(source, "x{index}: host.Token<{ty}> = host.Token\ny{index}: host.Token<{ty}> = host.Token\nv{index} = (show ([Box x{index}], (x{index}, x{index})), (Box x{index}, 1) == (Box y{index}, 1), [Box x{index}] < [Box y{index}], [x{index}, y{index}] | sort --by (x => Box x), [x{index}, y{index}] | count)\n");
