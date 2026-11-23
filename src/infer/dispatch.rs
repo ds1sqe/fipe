@@ -140,6 +140,7 @@ impl Infer<'_> {
             .collect();
         pending.reverse();
         pending.sort_by_key(|(_, dynamic)| *dynamic);
+        let mut structural = Vec::new();
         while let Some((position, dynamic)) = pending.pop() {
             let (receiver, rows) = &batches[position];
             if rows.is_some() {
@@ -149,7 +150,7 @@ impl Infer<'_> {
             if dynamic {
                 let saved = self.snapshot();
                 let mut children = Vec::new();
-                for row in &mut found {
+                for (index, row) in found.iter_mut().enumerate() {
                     if matches!(
                         row.selected,
                         crate::typed::Selected::Derived {
@@ -172,7 +173,11 @@ impl Infer<'_> {
                         let value = self.dynamic_default_value(value);
                         // Structural defaults still dispatch their children.
                         children.extend(deferred_default_receivers(&value));
-                        row.default = value.has_expression().then_some(value);
+                        if value.has_expression() {
+                            row.default = Some(value);
+                        } else {
+                            structural.push((position, index, value));
+                        }
                     }
                 }
                 let count = self.state.subst.count();
@@ -188,10 +193,80 @@ impl Infer<'_> {
             }
             batches[position].1 = Some(found);
         }
+        self.tested_default_rows(&mut batches, structural);
         batches
             .into_iter()
             .flat_map(|(_, rows)| rows.unwrap())
             .collect()
+    }
+
+    /// Keep the value of each structural derived default that builds a
+    /// record with a test, directly or through another such default, so
+    /// lowering gives it a body that runs the test and the limits pass
+    /// can read what it builds (06-limits §Gates).
+    fn tested_default_rows(
+        &self,
+        batches: &mut [(Type, Option<Vec<crate::typed::DispatchRow>>)],
+        mut structural: Vec<(usize, usize, crate::typed::DefaultValue)>,
+    ) {
+        let mut kept: Vec<crate::types::TypeName> = Vec::new();
+        loop {
+            let before = structural.len();
+            let mut index = 0;
+            while index < structural.len() {
+                if self.builds_test(&structural[index].2, &kept) {
+                    let (position, row, value) = structural.remove(index);
+                    let rows = batches[position].1.as_mut().expect("rows");
+                    if let Type::Named { name, .. } = &rows[row].receiver {
+                        kept.push(name.clone());
+                    }
+                    rows[row].default = Some(value);
+                } else {
+                    index += 1;
+                }
+            }
+            if structural.len() == before {
+                break;
+            }
+        }
+    }
+
+    fn builds_test(
+        &self,
+        value: &crate::typed::DefaultValue,
+        kept: &[crate::types::TypeName],
+    ) -> bool {
+        use crate::typed::DefaultValue;
+        let tested = |ty: &Type| {
+            let Type::Named { name, .. } = ty else {
+                return false;
+            };
+            kept.contains(name)
+                || self.owner(&name.origin).is_some_and(|module| {
+                    self.type_entries(module, &name.name).iter().any(|entry| {
+                        matches!(entry, crate::ast::Entry::Item(item)
+                            if matches!(&item.kind,
+                                crate::ast::ItemKind::Type { limits, .. }
+                                    if limits.iter().any(|limit| matches!(
+                                        limit, crate::ast::Limit::Test(_)))))
+                    })
+                })
+        };
+        let mut pending = alloc::vec![value];
+        while let Some(value) = pending.pop() {
+            match value {
+                DefaultValue::Record { ty, fields } => {
+                    if tested(ty) {
+                        return true;
+                    }
+                    pending.extend(fields.iter().map(|(_, _, value)| value));
+                }
+                DefaultValue::Array { element, .. } => pending.push(element),
+                DefaultValue::Type(ty) if tested(ty) => return true,
+                _ => (),
+            }
+        }
+        false
     }
 
     fn chain_receivers(

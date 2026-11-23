@@ -372,12 +372,24 @@ impl Index {
             } else {
                 &step.callee
             };
-            let (kind, mut evidence) = self.selected_kind(
-                source,
-                &step.selected,
-                &step.meanings,
-                ty,
-                Some(receiver),
+            let own = match &step.selected {
+                crate::typed::Selected::Derived {
+                    kind: ir::Derived::Default,
+                    ty,
+                } => self.own_test_default(source, span, ty),
+                _ => None,
+            };
+            let (kind, mut evidence) = own.map_or_else(
+                || {
+                    self.selected_kind(
+                        source,
+                        &step.selected,
+                        &step.meanings,
+                        ty,
+                        Some(receiver),
+                    )
+                },
+                |kind| (kind, None),
             );
             let (kind, ty) = match &step.bound {
                 Some(bound) => {
@@ -1131,7 +1143,7 @@ impl Index {
     ) -> usize {
         let site = (span.start, span.end);
         if let Some(value) = source.typed.derived_defaults.get(&site) {
-            return self.default_node(source, span, value, &[], 0);
+            return self.default_node(source, span, value, &[], 0, false);
         }
 
         let conversion = source.typed.conversions.get(&site);

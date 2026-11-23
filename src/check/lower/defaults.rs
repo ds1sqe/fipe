@@ -20,13 +20,17 @@ impl Index {
                     .into_iter()
                     .map(|(index, site)| (site, slots[index]))
                     .collect();
-                let node =
-                    self.default_node(source, span, value, &earlier, *spot);
+                let node = self
+                    .default_node(source, span, value, &earlier, *spot, false);
                 (*spot, self.constant_default(node))
             })
             .collect()
     }
 
+    /// The node building `value`. In a derived default's body (`enter`)
+    /// each record with a test enters it: the body is what a default
+    /// reached through a member chain, a deferred default or another
+    /// default's field runs, with no site of its own to test it.
     pub(super) fn default_node(
         &mut self,
         source: &Source<'_>,
@@ -34,6 +38,7 @@ impl Index {
         value: &DefaultValue,
         earlier: &[(Span, usize)],
         spot: usize,
+        enter: bool,
     ) -> usize {
         match value {
             DefaultValue::Prepared {
@@ -63,14 +68,15 @@ impl Index {
                 self.default_expression(source, recorded, earlier)
             }
             DefaultValue::Record { ty, fields } => {
-                self.default_record(source, span, ty, fields)
+                self.default_record(source, span, ty, fields, enter)
             }
             DefaultValue::Array { ty, element } => {
                 let Type::Array { length, .. } = ty else {
                     unreachable!("array default")
                 };
                 let length = self.source_ty(source, length);
-                let value = self.default_node(source, span, element, &[], 0);
+                let value =
+                    self.default_node(source, span, element, &[], 0, enter);
                 self.source_node(
                     source,
                     span,
@@ -93,6 +99,34 @@ impl Index {
         }
     }
 
+    /// A derived default of `ty` read inside one of `ty`'s own tests is
+    /// the value under test, built here without entering `ty`: through
+    /// the body, which enters it, the test would enter itself.
+    pub(super) fn own_test_default(
+        &mut self,
+        source: &Source<'_>,
+        span: Span,
+        ty: &Type,
+    ) -> Option<ir::Kind> {
+        let Type::Named { name, .. } = ty else {
+            return None;
+        };
+        let inside = source.typed.tests.iter().any(|test| {
+            let test_span = source.module.expressions[test.value.0].span;
+            test.expression.is_none()
+                && matches!(&test.owner, Type::Named { name: owner, .. }
+                    if owner == name)
+                && test_span.start <= span.start
+                && span.end <= test_span.end
+        });
+        if !inside {
+            return None;
+        }
+        let value = source.typed.derived_body(ty)?;
+        let node = self.default_node(source, span, value, &[], 0, false);
+        Some(self.store.tables().nodes[node].kind.clone())
+    }
+
     pub(super) fn derived_default(
         &mut self,
         source: &Source<'_>,
@@ -112,7 +146,7 @@ impl Index {
             return index;
         }
         let span = source.module.span;
-        let result = self.default_node(source, span, value, &[], 0);
+        let result = self.default_node(source, span, value, &[], 0, true);
         let mut parameters = Vec::new();
         super::free_parameters(&signature, &mut parameters);
         let body = self.source_node(
@@ -160,6 +194,7 @@ impl Index {
         span: Span,
         ty: &Type,
         fields: &[(Span, Type, DefaultValue)],
+        enter: bool,
     ) -> usize {
         let mut slots = Vec::new();
         for (_, ty, _) in fields {
@@ -186,7 +221,8 @@ impl Index {
                 .take(spot)
                 .map(|((site, _, _), slot)| (*site, *slot))
                 .collect();
-            let node = self.default_node(source, span, value, &earlier, spot);
+            let node =
+                self.default_node(source, span, value, &earlier, spot, enter);
             defaults.push((spot, self.constant_default(node)));
         }
         let signature = fields
@@ -205,7 +241,7 @@ impl Index {
                 fields: (0..fields.len()).collect(),
             },
         );
-        self.source_node(
+        let value = self.source_node(
             source,
             span,
             ty,
@@ -216,7 +252,26 @@ impl Index {
                 defaults,
                 open: Vec::new(),
             },
-        )
+        );
+        let predicate = self.source_predicate(source, ty, &mut Vec::new());
+        if !enter || trivial(&predicate) {
+            return value;
+        }
+        let Type::Named { name, .. } = ty else {
+            unreachable!("record default")
+        };
+        let entry = ir::Entry {
+            path: Vec::new(),
+            namespace: self.namespace(&source.home),
+            span,
+            label: name.name.clone(),
+            predicate,
+            phase: ir::Phase::Eval,
+            frequency: ir::Frequency::PerCall,
+            reason: ir::Reason::UnknownInput,
+        };
+        let entry = self.store.push_entry(entry);
+        self.source_node(source, span, ty, ir::Kind::Enter { entry, value })
     }
 
     fn default_expression(
@@ -271,6 +326,11 @@ impl Index {
         self.entries(&instance, &scope, &mut Vec::new());
         scope.expression(recorded.value)
     }
+}
+
+/// Whether a predicate tests nothing.
+fn trivial(predicate: &ir::Predicate) -> bool {
+    matches!(predicate, ir::Predicate::All(parts) if parts.iter().all(trivial))
 }
 
 /// Earlier declaration sites available to this default, in physical field order.

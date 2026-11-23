@@ -891,6 +891,35 @@ impl Selected {
 }
 
 impl Typed {
+    /// What the derived default of `ty` builds, kept on its dispatch row
+    /// when it has field expressions or builds a record with a test;
+    /// `None` when a written member, tested in its own body, takes its
+    /// place.
+    pub(crate) fn derived_body(&self, ty: &Type) -> Option<&DefaultValue> {
+        let mut rows = self
+            .dispatch
+            .iter()
+            .filter(|dispatch| {
+                dispatch.name == "default" && dispatch.receiverless
+            })
+            .flat_map(|dispatch| &dispatch.rows)
+            .filter(|row| row.receiver == *ty);
+        let derived = |row: &DispatchRow| {
+            matches!(
+                row.selected,
+                Selected::Derived {
+                    kind: crate::ir::Derived::Default,
+                    ..
+                }
+            )
+        };
+        if rows.clone().all(derived) {
+            rows.find_map(|row| row.default.as_ref())
+        } else {
+            None
+        }
+    }
+
     /// Recursive uses were checked monomorphically before generalization.
     pub(crate) fn complete_references(&mut self, subst: &Subst) {
         for usage in self.host_uses.values_mut() {
