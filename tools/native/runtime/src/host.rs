@@ -78,8 +78,14 @@ impl Host {
             .skip(1)
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
+        // Native Std grants every time group, as `fipe run` does.
         let host = fipe_host::Host::new(policy)
             .with_args(args)
+            .with_time(fipe_host::TimeGroups {
+                monotonic: true,
+                wall: true,
+                timer: true,
+            })
             .streaming(io::stdout(), io::stderr());
         Ok(Self::Std(Box::new(host)))
     }

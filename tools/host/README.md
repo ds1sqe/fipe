@@ -55,6 +55,24 @@ result cannot carry, such as an unreadable directory, Faults `Host` at
 the call with its reason. Nothing else is declared until a script needs
 it.
 
+`time_types` and `time_effects`, registered after `decl/`'s files, are
+the canonical text of `fipe::library::time::DECLARATIONS`; a script
+names them directly.
+
+| Name | Shape | Answer |
+| --- | --- | --- |
+| `time_effects.monotonic_now` | `() -> Result<Instant, Error>` | a reading of the host's monotonic clock |
+| `time_effects.elapsed` | `Instant -> Instant -> Result<Duration, Error>` | the nanoseconds between two readings, without reading the clock; `Order` when reversed |
+| `time_effects.wall_now` | `() -> Result<Timestamp, Error>` | the wall clock in nanoseconds since the Unix epoch |
+| `time_effects.sleep` | `Duration -> Result<(), Error>` | blocks the run until the duration has passed on the monotonic clock; `Overflow` before any wait when the deadline cannot be held |
+
+Each call is granted by group (`monotonic_now` and `elapsed`, `wall_now`,
+`sleep`) through `Host::with_time`. `Host::new` grants none: a call
+answers `Err Denied` and reads no clock. `fipe run` and native
+executables grant all three; `fipe repl`, the debugger and `fipe test`
+grant none, so no line blocks in `sleep`. A native build refuses a
+program whose values carry an `Instant`, at its byte span, with exit 2.
+
 ## Runners
 
 `fipe run`, `fipe repl` and `fipe build` ([`tools/fipe`](../fipe/README.md))

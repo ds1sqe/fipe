@@ -353,6 +353,50 @@ fn repl_read_error_closes_before_retaining_exit_two() {
     assert!(stdout.ends_with("cannot read standard input\n"), "{stdout}");
 }
 
+/// `fipe run` and native Std grant every time group; a program whose
+/// values carry an `Instant` runs but has no native build.
+#[cfg(target_os = "linux")]
+#[test]
+fn time_is_granted_and_an_instant_has_no_native_build() {
+    let dir = scratch("time-standard");
+    let script = "start = time_effects.monotonic_now ()\n1\n";
+    fs::write(dir.join("instant.fipe"), script).unwrap();
+    assert_eq!(
+        shown(&fipe(&dir, &["run", "instant.fipe"], b"")),
+        ("1\n".into(), String::new(), 0)
+    );
+    let runtime = runtime().to_str().unwrap();
+    let args = ["build", "instant.fipe", "-o", "instant.exe"];
+    assert_eq!(
+        shown(&fipe(
+            &dir,
+            &[&args[..], &["--runtime", runtime]].concat(),
+            b""
+        )),
+        (
+            String::new(),
+            "fipe: native execution cannot carry this program's values at \
+             main bytes 38..39\n"
+                .into(),
+            2
+        )
+    );
+    assert!(!dir.join("instant.exe").exists());
+    assert!(!dir.join("instant.o").exists());
+    let script = "time_effects.sleep (time_types.Duration 1000000)\n\
+                  time_effects.wall_now ()\n";
+    fs::write(dir.join("wall.fipe"), script).unwrap();
+    let native = built(&dir, "wall.fipe");
+    for out in [
+        fipe(&dir, &["run", "wall.fipe"], b""),
+        run_exe(&dir, &native, &[], b"", &[]),
+    ] {
+        let (stdout, stderr, exit) = shown(&out);
+        assert_eq!((stderr.as_str(), exit), ("", 0), "{stdout}");
+        assert!(stdout.trim().parse::<i64>().unwrap() > 0, "{stdout}");
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn output_failure_stops_direct_native_and_llvm_before_the_next_effect() {

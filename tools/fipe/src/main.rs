@@ -213,6 +213,13 @@ fn policy(allow: &[PathBuf]) -> Result<Policy, (u8, String)> {
         .map_err(|error| (2, format!("fipe: the write roots: {error}")))
 }
 
+/// The time groups `fipe run` grants: all three.
+const STANDARD_TIME: fipe_host::TimeGroups = fipe_host::TimeGroups {
+    monotonic: true,
+    wall: true,
+    timer: true,
+};
+
 fn run(args: &[String]) -> Ran {
     let options =
         parse(args, &["--budget", "--allow-write", "--"]).map_err(usage)?;
@@ -225,8 +232,10 @@ fn run(args: &[String]) -> Ran {
     let file = one_file(&options)?;
     let script = load_checked(Path::new(file))
         .map_err(|error| (2, error.to_string()))?;
+    // The Standard CLI grants every time group; embedders grant their own.
     let mut host = Host::new(policy(&options.allow)?)
         .with_args(options.args)
+        .with_time(STANDARD_TIME)
         .streaming(io::stdout(), io::stderr());
     // A refusal is written and exits 2 before any effect; it never
     // falls back to the trusted path.
