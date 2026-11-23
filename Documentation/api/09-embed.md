@@ -191,7 +191,10 @@ the one open spot of the function the last top-level line makes, of the type
 `input_spot` gives; `run_with_input` runs as `run`, then applies it, its result
 the run's value and the line's in `lines`. Another open arity is `InputError`,
 before any effect; input without the spot's shape Faults `Host` "the input is
-not a T" at the line before the run starts, and its limits are the host's.
+not a T" at the line before the run starts. Once the modules have run, the
+input passes the spot's own limit before the function's body, as an argument
+would: a failure Faults `Failed` naming the entry (`Program::input`) and the
+value at the line. The limits of its parts stay the host's.
 
 ## Opaque resource references
 

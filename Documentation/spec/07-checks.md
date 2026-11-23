@@ -73,7 +73,7 @@ No mode skips a test; a trusted entry belongs to a hatch (T4).
 | a function entering a place | always, but at a callee's variable | at such a variable, per call (rule 8) | no |
 | a test: range, length, named test, record limit | proved or refuted | an open entry | yes |
 | `Integer` division by zero | refuted when the divisor is exactly zero | when its range holds zero | no |
-| a host reply against its declaration | never | always | no |
+| a host reply or host input against its declared type: its shape and the type's own limit, not its parts' | never | always | no |
 
 ## Timing
 

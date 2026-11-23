@@ -115,7 +115,14 @@ A host declares in Fipe, with the declaration forms of
 one for the command namespace, holding bare commands, bindings and the
 types they share. A declaration is a signature with labeled spots and
 defaults, an opaque type, a type, which may carry limits, or an impl; a
-name or impl member with no value is implemented by the host. A host
+name or impl member with no value is implemented by the host. Each reply
+is checked against the declared result's shape, then against that type's
+own limit where the call returns: `pub small: Integer -> U8` answering 300
+Faults `Failed` naming the entry and the value at the call. Only the
+result's own limit is tested, not its parts': the elements of a `Vec<U8>`,
+a record's fields and a `Maybe<U8>` payload stay untested, as do the
+results of a generic declaration and of the host's `show`, `eq`, `cmp` and
+`default` rows. A host
 declaration with a written value, such as `pub max_port = 65535`, is
 an exact compile-time constant and belongs to the checked unit. No Rust,
 kernel or transport type is part of Fipe type identity unless a
@@ -209,10 +216,13 @@ it sees the environment open at the call.
 A host provides optional byte input and success and error output. Host
 input enters the one open spot of the function the unit's last top-level
 line makes ([checks](07-checks.md)), decoded by the host to the spot's
-type and checked against it as a reply is: a misfit Faults `Host` "the
-input is not a T" at that line before the run starts. A last line of
-another open arity, or one that is not such a function, is refused before
-any effect.
+type and checked against its shape as a reply is: a misfit Faults `Host`
+"the input is not a T" at that line before the run starts. Once the
+modules have run, the input passes the spot's own limit as an argument
+would, before the function's body: a failure Faults `Failed` naming the
+entry and the value at that line. As for a reply, only the spot's own
+limit is tested. A last line of another open arity, or one that is not
+such a function, is refused before any effect.
 A host may reject implicit top-level output, as a callback-only module
 does.
 
