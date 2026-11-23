@@ -4535,6 +4535,48 @@ mod limits_n3 {
             assert_eq!(calls, 1, "{path}");
         }
     }
+
+    // A cast adapter moves the call node as an entry does.
+    #[test]
+    fn a_host_value_through_a_cast_runs_on_every_path() {
+        let f64s = |values: &[f64]| {
+            Value::seq(values.iter().copied().map(Value::F64).collect())
+        };
+        for (entries, value, calls) in [
+            (vec!["x: F64 = host.good 3", "x"], Value::F64(3.0), 1),
+            (
+                vec!["f: F64 -> F64 = y => y", "f (host.good 3)"],
+                Value::F64(3.0),
+                1,
+            ),
+            (
+                vec!["xs: Vec<F64> = [1.5, host.good 2]", "xs"],
+                f64s(&[1.5, 2.0]),
+                1,
+            ),
+            (
+                vec![
+                    "type PF: F64 where 1.0 < self",
+                    "x: PF = host.good 3",
+                    "x",
+                ],
+                Value::F64(3.0),
+                1,
+            ),
+        ] {
+            for (path, end) in
+                ["script", "checked script", "session", "checked session"]
+                    .iter()
+                    .zip(ends_counted(&entries, None))
+            {
+                assert_eq!(
+                    end,
+                    (End::Value(value.clone()), calls),
+                    "{path}: {entries:?}"
+                );
+            }
+        }
+    }
 }
 
 // Host input and host replies pass their declared type's own limit at run

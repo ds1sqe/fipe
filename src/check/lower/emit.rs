@@ -810,6 +810,9 @@ impl Index {
                 let mut original = self.store.tables().nodes[*node].clone();
                 original.ty = self.source_ty(source, &cast.from);
                 let value = self.store.push_node(original);
+                // The adapter takes the node: a host use recorded on it
+                // follows the call, as an entry's move does.
+                self.store.retarget_host_uses(*node, value);
                 let (to, kind) = self.cast_adapter(source, index, cast, value);
                 let mut node = self.store.node_mut(*node);
                 node.ty = to;
