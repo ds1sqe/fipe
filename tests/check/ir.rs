@@ -495,8 +495,20 @@ fn indexed_primitives_keep_declaration_order() {
     }
 }
 
+/// The host input's and each host reply's entry name an entry.
+fn check_carried_entries(unit: &ir::Unit, tables: &ir::Tables) {
+    let named = |entry: Option<usize>| {
+        entry.is_none_or(|entry| entry < tables.entries.len())
+    };
+    assert!(named(unit.input), "input entry {:?}", unit.input);
+    for declaration in &tables.declarations {
+        assert!(named(declaration.reply), "reply entry {declaration:?}");
+    }
+}
+
 fn check_indices(unit: &ir::Unit) {
     let tables = unit.tables();
+    check_carried_entries(unit, &tables);
     // A host reply's or host input's entry is carried by its declaration
     // or by the unit and entered where the call returns or the input
     // arrives, not by an `Enter` node.
@@ -595,6 +607,29 @@ fn check_indices(unit: &ir::Unit) {
             _ => (),
         }
     }
+}
+
+#[test]
+fn indexed_reply_and_input_entries_name_entries() {
+    let mut declarations = Declarations::new();
+    declarations.commands("small: Integer -> U8").unwrap();
+    let module =
+        parse(lex("z = small 1\nf: U8 -> Integer = n => n\nf")).unwrap();
+    let mut unit =
+        check::check(&module, &declarations, &[], check::Options::default())
+            .unwrap();
+    let entries = {
+        let tables = unit.tables();
+        assert!(tables.declarations.iter().any(|d| d.reply.is_some()));
+        tables.entries.len()
+    };
+    assert!(unit.input.is_some());
+    check_indices(&unit);
+    unit.input = Some(entries);
+    let forged = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        check_indices(&unit);
+    }));
+    assert!(forged.is_err(), "accepted an input past the entries");
 }
 
 #[test]

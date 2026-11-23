@@ -1524,8 +1524,24 @@ impl Snapshot {
         }
         for local in &input.locals {
             input.meter.work(1)?;
+            // The host input's and each host reply's entry must name an
+            // entry of its tables before compile or a run indexes it.
+            if let Local::Program(program) = local {
+                let entries = program.tables.borrow().entries.len();
+                if program.input.is_some_and(|entry| entry >= entries) {
+                    return Err(invalid());
+                }
+            }
             if let Local::Tables(table) = local {
                 let table = table.borrow();
+                input.meter.work(table.declarations.len())?;
+                if table.declarations.iter().any(|declaration| {
+                    declaration
+                        .reply
+                        .is_some_and(|entry| entry >= table.entries.len())
+                }) {
+                    return Err(invalid());
+                }
                 // Validate private nominal-cache coordinates before any staged
                 // source owner or machine can be published.
                 drop(input.meter.inspect(|meter| {
@@ -2778,6 +2794,99 @@ pub(super) mod tests {
                 .unwrap(),
             Outcome::Done(Ok(Value::Int(3)))
         ));
+    }
+
+    #[test]
+    fn forged_reply_and_input_entries_refuse_without_consuming_the_packet() {
+        use crate::{
+            admission::{Entry, Invocation, Transport},
+            embed::Reply,
+        };
+        let mut declarations = crate::decl::Declarations::new();
+        declarations
+            .module("io", "pub small: Integer -> U8")
+            .unwrap();
+        let interface =
+            Interface::check(&declarations, &[], Limits::default()).unwrap();
+        let entry = Entry::new(
+            interface.provider(0).unwrap(),
+            Transport::Value,
+            |(): &mut (), call: Invocation<'_>| {
+                Reply::Value(Ok(call.arguments()[0].clone()))
+            },
+        );
+        let profile = Rc::new(
+            Profile::new(
+                interface,
+                alloc::vec![entry],
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        let mut session = CheckedSession::new(
+            declarations,
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        // A declaration with a reply entry and a last line with an input
+        // entry, so each forgery only changes an index.
+        let Outcome::Done(Ok(report)) = session.line(
+            "use io\ng: Integer -> U8 = n => io.small n\nf: U8 -> Integer = n => n\nf",
+        ) else {
+            panic!("checked source")
+        };
+        let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+        let _ = machine
+            .run(report.executable().unwrap(), RunLimits::default())
+            .unwrap();
+        let root = machine.retain_result().unwrap();
+        for input in [false, true] {
+            let mut packet =
+                machine.export(&root, TransferLimits::default()).unwrap();
+            let charges = packet.charges();
+            let snapshot = packet.contents.source_mut();
+            let at = snapshot.root.program.0;
+            let FrozenNode::Program(program) = &snapshot.nodes[at] else {
+                panic!("program")
+            };
+            assert!(program.input.is_some());
+            let tables = program.tables.0;
+            let FrozenNode::Tables(tables) = &mut snapshot.nodes[tables] else {
+                panic!("tables")
+            };
+            // The first index past the entries names no entry.
+            let past = tables.entries.len();
+            if input {
+                let FrozenNode::Program(program) = &mut snapshot.nodes[at]
+                else {
+                    unreachable!()
+                };
+                program.input = Some(past);
+            } else {
+                let reply = tables
+                    .declarations
+                    .iter_mut()
+                    .find_map(|declaration| declaration.reply.as_mut())
+                    .expect("a reply entry");
+                *reply = past;
+            }
+            let Err(failure) = CheckedMachine::import(
+                packet,
+                Rc::clone(&profile),
+                None,
+                TransferLimits::default(),
+            ) else {
+                panic!("accepted a forged entry, input {input}")
+            };
+            let (packet, error) = failure.into_parts();
+            assert!(
+                matches!(error, TransferError::InvalidPacket { .. }),
+                "input {input}: {error:?}"
+            );
+            assert_eq!(packet.charges(), charges);
+        }
     }
 
     #[test]
