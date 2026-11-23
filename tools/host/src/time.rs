@@ -1,15 +1,15 @@
 //! The std host's `time_effects` rows over the engine's clock code: one
 //! monotonic domain made at the first granted use and the platform wall
 //! clock, each call under the grants of [`crate::Host::with_time`].
-use crate::answer::meaning;
+use crate::answer::constructor;
 use fipe::{
     ir::Tables,
-    value::{resource::ResourceType, Prelude, Record, Value},
+    value::{resource::ResourceType, Prelude, Value},
 };
 use fipe_host_runtime::time::{
     ClockDomain, ClockSource, Error, Failure, TimeGroups, WallSource,
 };
-use std::{rc::Rc, thread, time::Duration};
+use std::{thread, time::Duration};
 
 /// The time grants and the clock of the Instants issued so far.
 pub struct Time {
@@ -141,20 +141,9 @@ fn reply(
         Err(Failure::Error(error)) => {
             // The engine names each error after its constructor.
             let label = format!("{error:?}");
-            let error = meaning(tables, "time_types", "Error")
-                .and_then(|meaning| {
-                    tables.meanings[meaning]
-                        .constructors
-                        .iter()
-                        .position(|constructor| constructor.label == label)
-                        .map(|constructor| (meaning, constructor))
-                })
+            let error = constructor(tables, "time_types", "Error", &label)
                 .ok_or("the unit names no time_types.Error")?;
-            Ok(prelude.err(Value::Record(Rc::new(Record {
-                meaning: error.0,
-                constructor: error.1,
-                fields: Vec::new(),
-            }))))
+            Ok(prelude.err(error))
         }
     }
 }

@@ -1,6 +1,6 @@
 //! A host call's answer: each declaration of `decl/` performed on the
 //! real machine, its reply of the declared shape.
-use crate::Host;
+use crate::{environment, Host};
 use fipe::{
     admission::{
         Entry, Interface, Invocation, Profile, ProfileLimits, RunError,
@@ -170,6 +170,25 @@ fn find(key: &str) -> Option<&'static Member> {
     MEMBERS.iter().find(|member| member.key == key)
 }
 
+/// An `environment` member's body: it reads only the supplied
+/// environment, never the policy or the process.
+type EnvBody = fn(&environment::Environment, &Tables) -> Result<Value, String>;
+
+/// The `environment` members, by `namespace.label`. Only
+/// [`Host::profile`] binds them, each as `Value`: [`Host::answer`] and
+/// [`Host::data_members`] read [`MEMBERS`] alone, so the legacy and
+/// native routes still have no `environment` member.
+const ENV_MEMBERS: &[(&str, EnvBody)] = &[
+    ("environment.args", environment::Environment::args),
+    ("environment.get", |_, tables| {
+        environment::unavailable(tables)
+    }),
+    ("environment.vars", |_, tables| {
+        environment::unavailable(tables)
+    }),
+    ("environment.cwd", environment::Environment::cwd),
+];
+
 /// A host call as the member bodies read it, from a legacy request or
 /// a checked invocation alike.
 struct Call<'a> {
@@ -235,7 +254,9 @@ impl Host {
     /// row, so the profile is `'static` and receives the `Host` at each
     /// dispatch. Pass [`crate::interface`] for the std declarations; an
     /// interface with further members gets no entry for them, so a run
-    /// that reaches one is refused `MissingMember`.
+    /// that reaches one is refused `MissingMember`. The `environment`
+    /// members are bound here alone, answering from
+    /// [`Host::with_environment`].
     ///
     /// # Errors
     /// The [`Profile::new`] refusals, which a std interface never meets.
@@ -252,14 +273,31 @@ impl Host {
                     Origin::Commands => "commands",
                     _ => return None,
                 };
-                let member =
-                    find(&format!("{namespace}.{}", source.member.name))
-                        .filter(|_| source.member.provider)?;
+                if !source.member.provider {
+                    return None;
+                }
+                let key = format!("{namespace}.{}", source.member.name);
+                if let Some(member) = find(&key) {
+                    return Some(Entry::new(
+                        interface.provider(selector)?,
+                        member.transport,
+                        move |host: &mut Self, invocation: Invocation<'_>| {
+                            host.invoke(member, &invocation)
+                        },
+                    ));
+                }
+                let &(_, body) =
+                    ENV_MEMBERS.iter().find(|(row, _)| *row == key)?;
                 Some(Entry::new(
                     interface.provider(selector)?,
-                    member.transport,
+                    Transport::Value,
                     move |host: &mut Self, invocation: Invocation<'_>| {
-                        host.invoke(member, &invocation)
+                        host.failed_output().unwrap_or_else(|| {
+                            Reply::Value(body(
+                                &host.environment,
+                                invocation.tables(),
+                            ))
+                        })
                     },
                 ))
             })
@@ -275,10 +313,8 @@ impl Host {
         member: &Member,
         invocation: &Invocation<'_>,
     ) -> Reply {
-        if let Some((_, message)) = self.output_error.as_deref() {
-            return Reply::Value(Err(format!(
-                "cannot write output: {message}"
-            )));
+        if let Some(failed) = self.failed_output() {
+            return failed;
         }
         let call = self.call(
             invocation.tables(),
@@ -287,6 +323,13 @@ impl Host {
             invocation.environment(),
         );
         Reply::Value((member.body)(self, &call))
+    }
+
+    /// The reply of any call while the output streams are failed.
+    fn failed_output(&self) -> Option<Reply> {
+        self.output_error.as_deref().map(|(_, message)| {
+            Reply::Value(Err(format!("cannot write output: {message}")))
+        })
     }
 
     /// Answer a request: a host call performed, or a file module's
@@ -470,6 +513,25 @@ pub fn meaning(tables: &Tables, namespace: &str, label: &str) -> Option<usize> {
         meaning.label == label
             && tables.namespaces[meaning.namespace] == namespace
     })
+}
+
+/// The fieldless constructor `label` of `namespace.ty`.
+pub fn constructor(
+    tables: &Tables,
+    namespace: &str,
+    ty: &str,
+    label: &str,
+) -> Option<Value> {
+    let meaning = meaning(tables, namespace, ty)?;
+    let constructor = tables.meanings[meaning]
+        .constructors
+        .iter()
+        .position(|constructor| constructor.label == label)?;
+    Some(Value::Record(Rc::new(Record {
+        meaning,
+        constructor,
+        fields: Vec::new(),
+    })))
 }
 
 /// The label of the `Ok` side of a `String -> Result<T, _>` reader.

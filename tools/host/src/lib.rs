@@ -18,11 +18,16 @@
 pub mod format;
 
 mod answer;
+mod environment;
 mod load;
 mod policy;
 mod sink;
 mod time;
 
+pub use environment::{
+    ArgsError, EnvGrants, Environment, MAX_ARGS, MAX_ARGS_BYTES, MAX_ARG_BYTES,
+    MAX_CWD_SCALARS,
+};
 pub use fipe_host_runtime::time::TimeGroups;
 pub use load::{
     load, load_checked, CheckedScript, Diagnostic, File, Graph, LoadError,
@@ -148,6 +153,8 @@ pub struct Host {
     profile: OnceCell<Rc<Profile<'static, Self, Reply>>>,
     /// The time grants and the clock `time_effects` reads.
     time: time::Time,
+    /// What the `environment` rows answer; see [`Host::with_environment`].
+    environment: Environment,
 }
 
 impl Host {
@@ -163,6 +170,7 @@ impl Host {
             output_error: None,
             profile: OnceCell::new(),
             time: time::Time::new(),
+            environment: Environment::new(),
         }
     }
 
@@ -229,6 +237,22 @@ impl Host {
     pub const fn with_time(mut self, grants: TimeGroups) -> Self {
         self.time.grants = grants;
         self
+    }
+
+    /// The same host, the `environment` rows of [`Host::profile`]
+    /// answering from `environment`. A new host supplies nothing: each
+    /// row answers `Err Unavailable`. [`Host::answer`] has no
+    /// `environment` row.
+    #[must_use]
+    pub fn with_environment(mut self, environment: Environment) -> Self {
+        self.environment = environment;
+        self
+    }
+
+    /// The environment the next `environment` call reads, to supply or
+    /// revoke between calls.
+    pub const fn environment_mut(&mut self) -> &mut Environment {
+        &mut self.environment
     }
 
     /// Run a [`load`]ed script on the legacy trusted path, with no
