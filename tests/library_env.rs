@@ -477,9 +477,9 @@ fn path_free_facade_exposes_only_the_three_reads_and_original_errors() {
 }
 
 #[test]
-fn fresh_checked_session_currently_refuses_a_standalone_path_free_import() {
-    // Core defect: an import-only first entry over pure re-exports has an
-    // empty module initializer that checked execution refuses.
+fn fresh_checked_session_runs_a_standalone_path_free_import() {
+    // An import-only first entry over pure re-exports has an empty module
+    // initializer at the placeholder node 0, which admission exempts.
     let mut session = CheckedSession::with_prepared(
         path_free(),
         check::Options::default(),
@@ -496,7 +496,22 @@ fn fresh_checked_session_currently_refuses_a_standalone_path_free_import() {
     let mut machine = CheckedMachine::new(profile(&[]), FUEL);
     assert!(matches!(
         machine.run(report.executable().unwrap(), RunLimits::default()),
-        Err(RunError::InvalidReference { .. })
+        Ok(Outcome::Done(Ok(Value::Unit)))
+    ));
+}
+
+#[test]
+fn checked_script_runs_a_lone_path_free_import() {
+    let report = script("use std.env", &path_free());
+    assert!(
+        report.diagnostics().is_empty(),
+        "{:?}",
+        report.diagnostics()
+    );
+    let mut machine = CheckedMachine::new(profile(&[]), FUEL);
+    assert!(matches!(
+        machine.run(report.executable().unwrap(), RunLimits::default()),
+        Ok(Outcome::Done(Ok(Value::Unit)))
     ));
 }
 

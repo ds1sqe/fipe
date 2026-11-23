@@ -10256,10 +10256,24 @@ struct References<'a> {
 }
 impl References<'_> {
     /// A program of declaration-only lines has no node yet: the compiler
-    /// lowers its main, which only yields `Unit`, at the placeholder node 0.
-    /// The main's statements and terminator are still scanned.
-    const fn empty_main(&self, body: usize, tables: &ir::Tables) -> bool {
-        body == self.program.main && tables.nodes.is_empty()
+    /// lowers its main and each module init, which only yield `Unit`, at
+    /// the placeholder node 0. Their statements and terminators are still
+    /// scanned.
+    fn empty_unit_body(
+        &self,
+        body: usize,
+        tables: &ir::Tables,
+    ) -> Result<bool, crate::value::Reason> {
+        if !tables.nodes.is_empty() {
+            return Ok(false);
+        }
+        if body == self.program.main {
+            return Ok(true);
+        }
+        let inits = &self.program.inits;
+        self.work
+            .proof(u64::try_from(inits.len()).unwrap_or(u64::MAX))?;
+        Ok(inits.iter().any(|(_, init)| *init == body))
     }
     fn check(
         &self,
@@ -10616,7 +10630,7 @@ impl References<'_> {
             return Err(Self::invalid());
         }
         let tables = self.program.tables.borrow();
-        if !self.empty_main(index, &tables) {
+        if !self.empty_unit_body(index, &tables)? {
             self.check(index, Space::Node, body.node)?;
             if tables.nodes.get(body.node).is_none() {
                 return Err(Self::invalid());
@@ -10825,7 +10839,7 @@ impl References<'_> {
             for (index, node) in block.nodes.iter().enumerate() {
                 self.work.nodes(1)?;
                 let tables = program.tables.borrow();
-                if !self.empty_main(body_index, &tables) {
+                if !self.empty_unit_body(body_index, &tables)? {
                     self.check(body_index, Space::Node, *node)?;
                     let original =
                         tables.nodes.get(*node).ok_or_else(Self::invalid)?;
