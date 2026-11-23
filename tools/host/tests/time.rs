@@ -113,7 +113,7 @@ fn nanos(value: &Value) -> u64 {
 #[test]
 fn a_granted_run_measures_its_sleep_as_the_vm_route_does() {
     let path = script("measure", MEASURE);
-    let (value, _, calls) = vm(&path, ALL);
+    let (value, fuel, calls) = vm(&path, ALL);
     assert!(nanos(&value) >= 20_000_000, "{value:?}");
     assert_eq!(calls, 4);
     let (out, exit, trace, took) = checked(&path, ALL, None);
@@ -121,6 +121,13 @@ fn a_granted_run_measures_its_sleep_as_the_vm_route_does() {
     assert!(out.trim().parse::<u64>().unwrap() >= 20_000_000, "{out}");
     assert_eq!(trace.len(), 4);
     assert!(took >= Duration::from_millis(20));
+    // Carrying Instants, a checked run still charges the VM's fuel.
+    assert_eq!(checked(&path, ALL, Some(fuel)).1, 0);
+    let (out, exit, ..) = checked(&path, ALL, Some(fuel - 1));
+    assert!(
+        out.contains("the budget is exhausted") && exit == 1,
+        "{out}"
+    );
     // With no Instant in its values, a checked run charges the VM's fuel.
     let path = script(
         "measure-fuel",
@@ -158,6 +165,13 @@ fn ungranted_calls_are_denied_without_a_wait() {
     let (out, exit, ..) = checked(&wall, ALL, None);
     assert_eq!(exit, 0, "{out}");
     assert!(out.trim().parse::<i64>().unwrap() > 0, "{out}");
+    // A zero sleep is still checked against the timer grant.
+    let zero = script(
+        "denied-zero",
+        "time_effects.sleep (time_types.Duration 0)\n",
+    );
+    let (out, exit, ..) = checked(&zero, none, None);
+    assert_eq!((out.as_str(), exit), ("Denied\n", 1));
 }
 
 #[test]
