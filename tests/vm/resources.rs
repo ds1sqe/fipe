@@ -4987,5 +4987,5 @@ fn subsequent_session_host_call_accepts_a_saved_resource_packed_as_eq() {
         machine.reply(&consumer, Reply::Value(Ok(saved.clone()))),
         Outcome::Done(Ok(saved))
     );
-    assert_eq!(machine.charged(), 42);
+    assert_eq!(machine.charged(), 35);
 }

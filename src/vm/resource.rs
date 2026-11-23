@@ -727,7 +727,7 @@ pub(super) struct Frozen {
     ordinary: bool,
     exposes_resources: bool,
     association: Vec<(usize, Rc<()>)>,
-    issued: Vec<(usize, Rc<()>)>,
+    issued: crate::value::resource::Issued,
 }
 impl core::fmt::Debug for Frozen {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -854,7 +854,7 @@ impl Frozen {
                 ordinary: true,
                 exposes_resources: false,
                 association: Vec::new(),
-                issued: Vec::new(),
+                issued: crate::value::resource::Issued::default(),
             });
         }
         let root = materialize(ty, &[], &[], tables, work, &mut Ok)?;
@@ -876,7 +876,7 @@ impl Frozen {
             ordinary: false,
             exposes_resources: false,
             association: Vec::new(),
-            issued: Vec::new(),
+            issued: crate::value::resource::Issued::default(),
         };
         loop {
             let mut changed = false;
@@ -939,11 +939,7 @@ impl Frozen {
         self.exposes_resources = summary.resource;
         let required = self.required_stamps(work)?;
         for index in required {
-            work.pay(
-                u64::try_from(tables.resource_cache.len())
-                    .unwrap_or(u64::MAX)
-                    .saturating_add(1),
-            )?;
+            work.pay(1)?;
             self.templates.get_mut(&index).expect("template").stamp =
                 Some(tables.resource_cache.stamp(index));
         }
@@ -968,14 +964,8 @@ impl Frozen {
             capture_bindings(&roots, tables, work)?
         };
         self.association = association;
-        let entries = tables.resource_cache.entries();
-        work.pay(u64::try_from(entries.len()).unwrap_or(u64::MAX))?;
-        self.issued.reserve(entries.len());
-        for (index, stamp) in entries.iter() {
-            work.pay(1)?;
-            self.issued.push((*index, Rc::clone(stamp)));
-        }
-        drop(entries);
+        // A shared snapshot: later stamps copy the cache, not this capture.
+        self.issued = tables.resource_cache.issued();
         Ok(())
     }
     fn summary(
@@ -1944,11 +1934,7 @@ pub(super) fn current(
     work: &Work,
 ) -> Result<Forest, Reason> {
     materialize(&ty.0.root.0[0], &[], &[], tables, work, &mut |index| {
-        work.pay(
-            u64::try_from(tables.resource_cache.len())
-                .unwrap_or(u64::MAX)
-                .saturating_add(1),
-        )?;
+        work.pay(1)?;
         tables
             .resource_cache
             .index(&ty.0.stamps[index])
@@ -2065,11 +2051,7 @@ pub(super) fn capture_bindings(
             }
             work.pay(u64::try_from(bindings.len()).unwrap_or(u64::MAX))?;
             if !bindings.iter().any(|(known, _)| known == index) {
-                work.pay(
-                    u64::try_from(tables.resource_cache.len())
-                        .unwrap_or(u64::MAX)
-                        .saturating_add(1),
-                )?;
+                work.pay(1)?;
                 bindings.push((*index, tables.resource_cache.stamp(*index)));
             }
         }
@@ -2125,10 +2107,9 @@ pub(super) fn packed_type(
     materialize(ty, &[], &[], &ir::Tables::default(), work, &mut |index| {
         let current = if let Some(proof) = proof {
             work.pay(
-                u64::try_from(
-                    proof.bindings.len() + tables.resource_cache.len(),
-                )
-                .unwrap_or(u64::MAX),
+                u64::try_from(proof.bindings.len())
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(1),
             )?;
             let stamp = proof
                 .bindings
@@ -2232,13 +2213,8 @@ impl Frozen {
         stamp: &Rc<()>,
         work: &Work,
     ) -> Result<bool, Reason> {
-        for (_, known) in &self.issued {
-            work.pay(1)?;
-            if Rc::ptr_eq(stamp, known) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        work.pay(1)?;
+        Ok(self.issued.contains(stamp))
     }
     fn associated(
         &self,

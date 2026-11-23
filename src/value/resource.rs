@@ -4,8 +4,11 @@ use crate::{
     ir::{self, Type},
     value::Value,
 };
-use alloc::{rc::Rc, vec::Vec};
-use core::{cell::RefCell, fmt};
+use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
+use core::{
+    cell::{RefCell, RefMut},
+    fmt,
+};
 
 /// Iteratively release only last-owned value containers; shared aliases stay intact.
 #[derive(Default)]
@@ -196,9 +199,37 @@ impl fmt::Display for ResourceError {
 }
 impl core::error::Error for ResourceError {}
 
+/// Nominal identities indexed both ways, so a lookup never scans.
+#[derive(Clone, Default)]
+struct Store {
+    by_meaning: BTreeMap<usize, Rc<()>>,
+    /// Keyed by the address of a stamp that `by_meaning` keeps alive, so a
+    /// key address is never reused while it is a key. Never iterate this
+    /// map: its order is allocation order.
+    by_stamp: BTreeMap<*const (), usize>,
+}
+impl Store {
+    fn insert(&mut self, index: usize, stamp: Rc<()>) {
+        self.by_stamp.insert(Rc::as_ptr(&stamp), index);
+        self.by_meaning.insert(index, stamp);
+    }
+}
+
 /// Sparse nominal identities. Copying Tables deliberately starts a fresh context.
+/// An empty cache allocates nothing.
 #[derive(Default)]
-pub(crate) struct ResourceCache(RefCell<Vec<(usize, Rc<()>)>>);
+pub(crate) struct ResourceCache(RefCell<Option<Rc<Store>>>);
+
+/// The identities a cache held when a pending expectation was captured.
+#[derive(Default)]
+pub(crate) struct Issued(Option<Rc<Store>>);
+impl Issued {
+    pub(crate) fn contains(&self, stamp: &Rc<()>) -> bool {
+        self.0.as_ref().is_some_and(|store| {
+            store.by_stamp.contains_key(&Rc::as_ptr(stamp))
+        })
+    }
+}
 
 impl ResourceCache {
     /// Only the authenticated transfer exporter may inspect these existing
@@ -211,21 +242,23 @@ impl ResourceCache {
         use crate::admission::{Locator, TransferBound, TransferError};
         meter.node()?;
         meter.add(TransferBound::Bytes, 8)?;
-        let entries = self.0.borrow();
+        let store = self.0.borrow().clone();
+        let empty = BTreeMap::new();
+        let entries = store.as_ref().map_or(&empty, |store| &store.by_meaning);
         let mut copied = Vec::new();
-        let mut indexes = alloc::collections::BTreeSet::new();
         meter.grow(&mut copied, entries.len())?;
-        for (index, stamp) in entries.iter() {
+        // Meanings are unique keys; the meter still charges the identity
+        // check the wire form needs.
+        for (seen, (index, stamp)) in entries.iter().enumerate() {
             meter.node()?;
             meter.edges(1)?;
-            meter.identity_work(indexes.len())?;
-            if *index >= meanings || indexes.contains(index) {
+            meter.identity_work(seen)?;
+            if *index >= meanings {
                 return Err(TransferError::InvalidPacket {
                     at: Locator::default(),
                 });
             }
-            meter.identity_insert::<usize, ()>(indexes.len())?;
-            indexes.insert(*index);
+            meter.identity_insert::<usize, ()>(seen)?;
             meter.add(TransferBound::Bytes, 16)?;
             copied.push((*index, Rc::clone(stamp)));
         }
@@ -247,23 +280,31 @@ impl ResourceCache {
         };
         meter.node()?;
         meter.add(TransferBound::Bytes, 8)?;
-        let mut copied = Vec::new();
-        let mut indexes = alloc::collections::BTreeSet::new();
-        meter.grow(&mut copied, entries.len())?;
+        if entries.is_empty() {
+            return Ok(Self::default());
+        }
+        // The shared box: its two reference counts and the store.
+        meter.allocation::<(usize, usize, Store)>(1)?;
+        let mut store = Store::default();
         for (index, ordinal) in entries {
             meter.node()?;
             meter.edges(1)?;
-            meter.identity_work(indexes.len())?;
-            if *index >= meanings || indexes.contains(index) {
+            let seen = store.by_meaning.len();
+            meter.identity_work(seen)?;
+            if *index >= meanings || store.by_meaning.contains_key(index) {
                 return Err(invalid());
             }
-            meter.identity_insert::<usize, ()>(indexes.len())?;
-            indexes.insert(*index);
+            meter.identity_insert::<usize, Rc<()>>(seen)?;
+            meter.identity_insert::<*const (), usize>(seen)?;
             meter.add(TransferBound::Bytes, 16)?;
             let stamp = stamps.get(*ordinal).ok_or_else(invalid)?;
-            copied.push((*index, Rc::clone(stamp)));
+            // One stamp names one meaning; a genuine cache never shares one.
+            if store.by_stamp.contains_key(&Rc::as_ptr(stamp)) {
+                return Err(invalid());
+            }
+            store.insert(*index, Rc::clone(stamp));
         }
-        Ok(Self(RefCell::new(copied)))
+        Ok(Self(RefCell::new(Some(Rc::new(store)))))
     }
 }
 
@@ -367,6 +408,55 @@ mod transfer_cache_tests {
         );
     }
 }
+#[cfg(test)]
+mod cache_index_tests {
+    use super::*;
+    use crate::admission::{transfer::Meter, TransferError, TransferLimits};
+
+    #[test]
+    fn issued_snapshot_keeps_capture_time_membership() {
+        let cache = ResourceCache::default();
+        let old = cache.stamp(0);
+        let retired = cache.stamp(5);
+        let issued = cache.issued();
+        cache.truncate(3);
+        let new = cache.stamp(1);
+        let foreign = Rc::new(());
+        assert!(issued.contains(&old) && issued.contains(&retired));
+        assert!(!issued.contains(&new) && !issued.contains(&foreign));
+        assert_eq!(cache.index(&old), Some(0));
+        assert_eq!(cache.index(&new), Some(1));
+        assert_eq!(
+            (cache.index(&retired), cache.index(&foreign)),
+            (None, None)
+        );
+        assert!(!cache.issued().contains(&retired));
+        assert!(Rc::ptr_eq(&old, &cache.stamp(0)));
+    }
+
+    #[test]
+    fn reconstruction_refuses_one_stamp_for_two_meanings() {
+        crate::admission::transfer::source::test_fresh_stamps(2, |fresh| {
+            let rebuild = |entries: &[(usize, usize)]| {
+                let mut meter = Meter::new(TransferLimits::default()).unwrap();
+                ResourceCache::transfer_reconstruct(
+                    entries,
+                    fresh,
+                    usize::MAX,
+                    &mut meter,
+                )
+            };
+            let cache = rebuild(&[(7, 1), (3, 0)]).unwrap();
+            assert_eq!(cache.index(fresh.get(0).unwrap()), Some(3));
+            for entries in [[(0, 0), (1, 0)], [(0, 0), (0, 1)]] {
+                assert!(matches!(
+                    rebuild(&entries),
+                    Err(TransferError::InvalidPacket { .. })
+                ));
+            }
+        });
+    }
+}
 impl Clone for ResourceCache {
     fn clone(&self) -> Self {
         Self::default()
@@ -392,10 +482,9 @@ impl ResourceCache {
         meter: &crate::admission::RunMeter,
     ) -> Result<Self, crate::admission::RunBound> {
         use crate::admission::{Charges, RunBound};
-        let entries = self.0.borrow();
         let work = meanings
             .checked_mul(4)
-            .and_then(|n| n.checked_add(entries.len()))
+            .and_then(|n| n.checked_add(self.len()))
             .and_then(|n| u64::try_from(n).ok())
             .ok_or(RunBound::Work)?;
         let nodes = meanings.checked_mul(3).ok_or(RunBound::Nodes)?;
@@ -406,57 +495,58 @@ impl ResourceCache {
             members: 0,
             work,
         })?;
-        let mut ordered = alloc::vec![None; meanings];
-        for (index, stamp) in entries.iter() {
-            // Original journal truncation removes retired slots. A snapshot must
-            // never carry an identity outside its actual materialized meanings.
-            if let Some(slot) = ordered.get_mut(*index) {
-                *slot = Some(Rc::clone(stamp));
-            }
+        // Original journal truncation removes retired slots. A snapshot must
+        // never carry an identity outside its actual materialized meanings.
+        let mut copied = Store::default();
+        for index in 0..meanings {
+            copied.insert(index, self.stamp(index));
         }
-        drop(entries);
-        let mut original = self.0.borrow_mut();
-        for (index, slot) in ordered.iter_mut().enumerate() {
-            if slot.is_none() {
-                let stamp = Rc::new(());
-                original.push((index, Rc::clone(&stamp)));
-                *slot = Some(stamp);
-            }
-        }
-        let copied = ordered
-            .into_iter()
-            .enumerate()
-            .map(|(index, stamp)| {
-                (index, stamp.expect("every original meaning was seeded"))
-            })
-            .collect();
-        Ok(Self(RefCell::new(copied)))
+        Ok(Self(RefCell::new(Some(Rc::new(copied)))))
+    }
+    /// Copy-on-write: clones the store only while an `Issued` shares it.
+    // ponytail: that clone is O(meanings) and unmetered; only a sparse
+    // ordinary cache mutated under a pending Host call reaches it. Meter it
+    // or move to a persistent map if such a cache grows large.
+    fn store(&self) -> RefMut<'_, Store> {
+        RefMut::map(self.0.borrow_mut(), |store| {
+            Rc::make_mut(store.get_or_insert_with(Rc::default))
+        })
+    }
+    fn read<T>(&self, f: impl FnOnce(&Store) -> T) -> Option<T> {
+        self.0.borrow().as_deref().map(f)
     }
     pub(crate) fn len(&self) -> usize {
-        self.0.borrow().len()
+        self.read(|store| store.by_meaning.len()).unwrap_or(0)
     }
     pub(crate) fn stamp(&self, index: usize) -> Rc<()> {
-        let mut slots = self.0.borrow_mut();
-        if let Some((_, stamp)) = slots.iter().find(|(slot, _)| *slot == index)
+        if let Some(stamp) = self
+            .read(|store| store.by_meaning.get(&index).cloned())
+            .flatten()
         {
-            return Rc::clone(stamp);
+            return stamp;
         }
         let stamp = Rc::new(());
-        slots.push((index, Rc::clone(&stamp)));
+        self.store().insert(index, Rc::clone(&stamp));
         stamp
     }
     pub(crate) fn index(&self, stamp: &Rc<()>) -> Option<usize> {
-        self.0
-            .borrow()
-            .iter()
-            .find(|(_, known)| Rc::ptr_eq(known, stamp))
-            .map(|(index, _)| *index)
+        self.read(|store| store.by_stamp.get(&Rc::as_ptr(stamp)).copied())
+            .flatten()
     }
-    pub(crate) fn entries(&self) -> core::cell::Ref<'_, [(usize, Rc<()>)]> {
-        core::cell::Ref::map(self.0.borrow(), |entries| entries.as_slice())
+    pub(crate) fn issued(&self) -> Issued {
+        Issued(self.0.borrow().clone())
     }
     pub(crate) fn truncate(&self, length: usize) {
-        self.0.borrow_mut().retain(|(index, _)| *index < length);
+        let retiring =
+            |store: &Store| store.by_meaning.range(length..).next().is_some();
+        if self.read(retiring) != Some(true) {
+            return;
+        }
+        let mut store = self.store();
+        let retired = store.by_meaning.split_off(&length);
+        for stamp in retired.values() {
+            store.by_stamp.remove(&Rc::as_ptr(stamp));
+        }
     }
 }
 

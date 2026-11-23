@@ -256,13 +256,15 @@ entry has no `Enter` and costs nothing. A host call's bytes are not charged.
 Receiver adapters also charge the traversal and copying of their checked
 callable type, including partial and full invocation, and projection of the
 actual protocol result before the member executes. Resource admission charges
-its type/layout walks, identity lookup scans and captured identity snapshots
-before the pending call or input proceeds. These costs depend on the actual
-type trees and the current table identity-cache contents; repeating the same
-source after another call materializes identities need not cost the same.
-Calibrate a finite control against the same table state, rather than treating
-an earlier run's charge as a fixed source cost. These are logical work units,
-not a bound on elapsed time or external Host effects.
+its type/layout walks before the pending call or input proceeds. The table
+identity cache is indexed by meaning and by identity: each identity lookup or
+first materialization costs one unit, each membership test against the
+identities captured with a pending call costs one unit, and the capture itself
+costs nothing more. A packed association lookup also pays one unit per binding
+it scans. None of these depends on how many identities the cache holds, so a
+checked machine, whose cache holds every meaning of its catalog, pays what the
+ordinary Machine pays for the same lookups. These are logical work units, not
+a bound on elapsed time or external Host effects.
 
 An `Enter` tests every component its entry's path reaches from the value, in
 order; the first failure is `Reason::Failed { entry, value }`, which

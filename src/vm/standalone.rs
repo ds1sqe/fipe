@@ -307,12 +307,12 @@ mod tests {
 
     #[test]
     fn nested_instant_pays_for_projection_and_reply_at_the_exact_budget() {
-        for budget in [159, 201, 202] {
+        for budget in [147, 189, 190] {
             let code = checked(NOW);
             assert!(code.for_native(&[], |_| ()).is_err());
             code.with_data_machine(Some(budget), |program, vm| {
                 let outcome = vm.start(None).unwrap();
-                if budget == 159 {
+                if budget == 147 {
                     assert!(matches!(
                         outcome,
                         Done(Err(Fault {
@@ -322,14 +322,14 @@ mod tests {
                     ));
                 } else {
                     assert!(matches!(outcome, Request(_)));
-                    assert_eq!(vm.charged(), 160);
+                    assert_eq!(vm.charged(), 148);
                     let ty = vm.pending_resource_type_at(IN_OK).unwrap();
-                    assert_eq!(vm.charged(), 173);
+                    assert_eq!(vm.charged(), 161);
                     let value = ResourceDomain::new()
                         .issue(&ty, Rc::from(&b"clock"[..]));
                     let ok = Prelude::new(&program.tables.borrow()).ok(value);
                     let result = vm.reply(Reply::Value(Ok(ok.clone())));
-                    if budget == 202 {
+                    if budget == 190 {
                         assert_eq!(result, Done(Ok(ok)));
                     } else {
                         assert!(matches!(

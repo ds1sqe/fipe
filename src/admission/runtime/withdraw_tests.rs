@@ -407,12 +407,12 @@ fn ordinary(
     control: &mut Machine,
     host: &mut Host,
     program: &crate::mir::Program,
+    served: &crate::admission::profile::Profile<'_, Host, Reply>,
 ) -> Vec<(Run, u64)> {
-    let served = profile(ALL, &["read"], None);
     let mut outcome = control.run(program);
     let mut stops = vec![(outcome.clone(), control.charged())];
     while let Outcome::Request(request) = &outcome {
-        let reply = super::test_host::dispatch(&served, host, control, request);
+        let reply = super::test_host::dispatch(served, host, control, request);
         outcome = control.reply(program, reply);
         stops.push((outcome.clone(), control.charged()));
     }
@@ -433,9 +433,6 @@ fn checked(
     }
     stops
 }
-fn outcomes(stops: &[(Run, u64)]) -> Vec<Run> {
-    stops.iter().map(|(outcome, _)| outcome.clone()).collect()
-}
 
 #[test]
 fn session_line_withdraw_rerun_matches_the_ordinary_session() {
@@ -444,6 +441,7 @@ fn session_line_withdraw_rerun_matches_the_ordinary_session() {
         "g: Integer -> Integer = x => f (x * 2)\ng 3",
         "g: Integer -> Integer = x => f (x * 3)\ng 3",
         "(f 10, g 4)",
+        "use io\n(io.read ()) + 1",
     ];
     let fuel = Some(1_000_000);
     let mut source = session();
@@ -456,6 +454,7 @@ fn session_line_withdraw_rerun_matches_the_ordinary_session() {
     let mut ordinary_session = crate::session::Session::new(declarations(ALL));
     let mut legacy = Machine::new(fuel);
     let mut legacy_host = Host::default();
+    let served_profile = profile(ALL, &["read"], None);
     for (index, text) in lines.iter().enumerate() {
         let (code, accepted) = line(&mut source, text);
         let Outcome::Done(report) = ordinary_session.line(text) else {
@@ -466,12 +465,19 @@ fn session_line_withdraw_rerun_matches_the_ordinary_session() {
         let stops = checked(&mut owner, &mut host, &code);
         assert_eq!(
             stops,
-            ordinary(&mut control, &mut served, &code.0.program),
+            ordinary(
+                &mut control,
+                &mut served,
+                &code.0.program,
+                &served_profile
+            ),
             "{text}"
         );
+        // Identity lookups cost the same in the checked machine's dense
+        // cache as in the legacy Session's sparse one, so fuel agrees too.
         assert_eq!(
-            outcomes(&stops),
-            outcomes(&ordinary(&mut legacy, &mut legacy_host, &program)),
+            stops,
+            ordinary(&mut legacy, &mut legacy_host, &program, &served_profile),
             "{text}"
         );
         if index == 1 {
@@ -484,8 +490,65 @@ fn session_line_withdraw_rerun_matches_the_ordinary_session() {
             control.withdraw(&withdrawal.original);
             legacy.withdraw(&removed);
             assert_eq!(owner.machine.charged(), control.charged());
+            assert_eq!(owner.machine.charged(), legacy.charged());
         }
     }
     assert_eq!(owner.machine.charged(), control.charged());
-    assert_eq!((host.reads, served.reads, legacy_host.reads), (5, 5, 5));
+    assert_eq!(owner.machine.charged(), legacy.charged());
+    assert_eq!((host.reads, served.reads, legacy_host.reads), (6, 6, 6));
+}
+
+#[test]
+fn many_resource_types_price_the_checked_run_like_the_ordinary_one() {
+    use core::fmt::Write as _;
+    let mut header = String::new();
+    for index in 0..10 {
+        writeln!(header, "pub type resource R{index}").unwrap();
+    }
+    // `keep` puts every resource meaning into the line's tables.
+    header.push_str(concat!(
+        "pub open: () -> R0\n",
+        "pub keep: (R1 * R2 * R3 * R4 * R5 * R6 * R7 * R8 * R9) -> ()",
+    ));
+    let modules = [("many", header.as_str())];
+    let text = "use many\nkeep = many.keep\nmany.open ()";
+    let served = profile(&modules, &["open"], None);
+    let mut source = CheckedSession::new(
+        declarations(&modules),
+        crate::check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let (code, _) = line(&mut source, text);
+    let mut ordinary_session =
+        crate::session::Session::new(declarations(&modules));
+    let Outcome::Done(report) = ordinary_session.line(text) else {
+        panic!("ordinary line")
+    };
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    let program = crate::compile::compile(report.unit.as_ref().unwrap());
+    // The checked catalog seeds every meaning; the legacy cache stays sparse.
+    assert!(code.0.catalog.tables.borrow().resource_cache.len() >= 10);
+    let fuel = |stops: &[(Run, u64)]| -> Vec<u64> {
+        stops.iter().map(|(_, charged)| *charged).collect()
+    };
+    let mut legacy = Machine::new(Some(1_000_000));
+    let legacy_stops =
+        ordinary(&mut legacy, &mut Host::default(), &program, &served);
+    assert!(program.tables.borrow().resource_cache.len() < 3);
+    let mut owner = CheckedMachine::new(Rc::clone(&served), Some(1_000_000));
+    let stops = checked(&mut owner, &mut Host::default(), &code);
+    assert_eq!(fuel(&stops), fuel(&legacy_stops));
+    let total = legacy.charged();
+    for (budget, done) in [(total, true), (total - 1, false)] {
+        let mut owner = CheckedMachine::new(Rc::clone(&served), Some(budget));
+        let stops = checked(&mut owner, &mut Host::default(), &code);
+        let last = &stops.last().unwrap().0;
+        assert_eq!(
+            matches!(last, Outcome::Done(Ok(Value::Resource(_)))),
+            done,
+            "{budget}: {last:?}"
+        );
+    }
 }
