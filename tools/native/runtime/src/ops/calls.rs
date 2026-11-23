@@ -1359,6 +1359,7 @@ mod copy_work_tests {
                     inits: Vec::new(),
                     globals: Vec::new(),
                     main: 0,
+                    input: None,
                 };
                 let prefix_source = source(program.main, false);
                 let (prefix_copy, prefix_state) =
@@ -1456,6 +1457,7 @@ mod copy_work_tests {
             inits: Vec::new(),
             globals: Vec::new(),
             main: 0,
+            input: None,
         }
     }
 

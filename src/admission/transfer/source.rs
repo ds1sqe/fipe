@@ -3652,9 +3652,9 @@ pub(super) mod tests {
         assert_eq!(core::mem::size_of::<FrozenRun>(), 232);
         assert_eq!(
             core::mem::size_of::<crate::admission::producer::Code>(),
-            312
+            328
         );
-        assert_eq!(core::mem::size_of::<FrozenCode>(), 320);
+        assert_eq!(core::mem::size_of::<FrozenCode>(), 336);
     }
 
     #[test]

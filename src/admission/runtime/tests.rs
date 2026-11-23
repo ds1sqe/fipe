@@ -492,6 +492,7 @@ fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
         main: writer.0.roots.clone(),
         parameters: alloc::vec::Vec::new(),
         plan: alloc::vec::Vec::new(),
+        input: None,
     };
     let direct_meter =
         Rc::new(crate::admission::RunMeter::new(RunLimits::default()));

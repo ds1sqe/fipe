@@ -288,7 +288,7 @@ pub fn compile(
                 .map(|body| (module, body))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let program = lowering.program(unit, inits, main)?;
+    let program = lowering.program(unit, inits, main, unit.input)?;
     finish(program, &mut lowering)
 }
 

@@ -3231,6 +3231,26 @@ impl<'a> Trace<'a> {
         {
             return Ok(self.input_complete);
         }
+        // The VM tests the input against its spot's own limit before the
+        // call (`Machine::apply_input`); those test bodies run here.
+        if let Some(entry) = program.input {
+            let tables = program.tables.borrow();
+            let Some(ir::Predicate::Function { parameter, .. }) =
+                tables.entries.get(entry).map(|entry| &entry.predicate)
+            else {
+                return Err(RunError::InvalidReference {
+                    at: Locator::default(),
+                });
+            };
+            self.enter_tests(
+                program,
+                context,
+                (0, 0),
+                (Some(entry), parameter, None),
+                meter,
+            )?;
+        }
+        let owner = &self.contexts[context];
         let ty = crate::vm::admission::local_context(
             program,
             self.shapes,

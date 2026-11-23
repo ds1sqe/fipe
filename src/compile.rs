@@ -50,7 +50,7 @@ pub fn compile(unit: &ir::Unit) -> mir::Program {
                     .map(|body| (module, body))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        lowering.program(unit, inits, main)
+        lowering.program(unit, inits, main, unit.input)
     })()
     .expect("ordinary compiler has no admission quota")
 }
@@ -132,7 +132,7 @@ fn lower_evaluation(
         builder.terminate(Terminator::Return, node)?;
         builder.finish(None)?
     };
-    let mut program = lowering.program(unit, Vec::new(), main)?;
+    let mut program = lowering.program(unit, Vec::new(), main, None)?;
     if let Some(what) = lowering.unavailable.get() {
         if lowering.admission_meter.is_some() {
             admission::drain_program(&mut program);
@@ -497,8 +497,13 @@ impl<'a> Lowering<'a> {
         unit: &ir::Unit,
         inits: Vec<(usize, usize)>,
         main: usize,
+        input: Option<usize>,
     ) -> Lowered<mir::Program> {
         Ok({
+            if let Some(entry) = input {
+                let tables = self.tables;
+                self.reach_predicate(&tables.entries[entry].predicate)?;
+            }
             loop {
                 while let Some(pending) = self.pending.pop() {
                     match pending {
@@ -534,6 +539,7 @@ impl<'a> Lowering<'a> {
                 globals: core::mem::take(&mut self.globals),
                 inits,
                 main,
+                input,
             }
         })
     }

@@ -261,7 +261,28 @@ pub fn apply(
     input: Value,
     line: usize,
 ) -> Result<Value, Faulted> {
-    calls::call_value(&Ctx::get(), function, vec![input], line)
+    let ctx = Ctx::get();
+    // The input passes its spot's own limit first (`Machine::apply_input`).
+    let guarded = match (ctx.program.input, function) {
+        (Some(entry), Value::Function(closure)) => {
+            let predicate = ctx.tables().entries[entry].predicate.clone();
+            Some(entries::guard_with_witnesses(
+                &ctx,
+                closure,
+                entry,
+                &predicate,
+                line,
+                &Rc::from(Vec::new()),
+            )?)
+        }
+        _ => None,
+    };
+    calls::call_value(
+        &ctx,
+        guarded.as_ref().unwrap_or(function),
+        vec![input],
+        line,
+    )
 }
 
 /// The name of `ty` when `value` has not its shape.

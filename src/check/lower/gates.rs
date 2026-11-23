@@ -116,6 +116,58 @@ impl Index {
         }
     }
 
+    /// The entry a value from outside the program, a host reply or host
+    /// input, passes at run time: `ty`'s own tests, not those of its
+    /// parts, so a container's elements and fields stay untested
+    /// (09-host). Input is entered as the function its spot belongs to.
+    /// `None` when `ty` has no test.
+    pub(super) fn limit_entry(
+        &mut self,
+        source: &Source<'_>,
+        ty: &Type,
+        (span, namespace): (crate::token::Span, usize),
+        input: bool,
+    ) -> Option<usize> {
+        fn tests(predicate: &ir::Predicate) -> bool {
+            match predicate {
+                ir::Predicate::Test { .. } | ir::Predicate::Nonzero { .. } => {
+                    true
+                }
+                ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                    parts.iter().any(tests)
+                }
+                ir::Predicate::Not(inner) => tests(inner),
+                ir::Predicate::Function { .. } => false,
+            }
+        }
+        let mut predicate = self.source_predicate(source, ty, &mut Vec::new());
+        if !tests(&predicate) {
+            return None;
+        }
+        if input {
+            predicate = ir::Predicate::Function {
+                parameter: alloc::boxed::Box::new(predicate),
+                result: alloc::boxed::Box::new(ir::Predicate::All(Vec::new())),
+            };
+        }
+        let label = match ty {
+            Type::Limited { name, .. } => {
+                alloc::string::ToString::to_string(name)
+            }
+            other => alloc::string::ToString::to_string(other),
+        };
+        Some(self.store.push_entry(ir::Entry {
+            path: Vec::new(),
+            namespace,
+            span,
+            label,
+            predicate,
+            phase: ir::Phase::Eval,
+            frequency: ir::Frequency::PerCall,
+            reason: ir::Reason::UnknownInput,
+        }))
+    }
+
     pub(super) fn tests(
         &mut self,
         source: &Source<'_>,

@@ -21,6 +21,9 @@ pub struct Unit {
     /// Actual executable open entries. Caller diagnostic projections remain
     /// in `typed::Typed::checks` and do not add duplicate plan entries.
     pub plan: Vec<Entry>,
+    /// The entry testing host input against the limit of the last line's
+    /// one open spot, when that spot's type has a test.
+    pub input: Option<usize>,
 }
 
 impl Unit {
@@ -260,6 +263,10 @@ pub struct Declaration {
     pub index: usize,
     pub label: String,
     pub ty: Type,
+    /// The entry testing each host reply against the declared result's
+    /// own limit; `None` for a prelude native, a generic declaration or
+    /// a result without a test.
+    pub reply: Option<usize>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Module {

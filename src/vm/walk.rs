@@ -914,6 +914,7 @@ mod walk_owner_tests {
                         inits: Vec::new(),
                         globals: Vec::new(),
                         main: 0,
+                        input: None,
                     };
                     let meter = Rc::new(crate::admission::RunMeter::new(
                         crate::admission::RunLimits {

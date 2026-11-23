@@ -668,6 +668,20 @@ impl Index {
         for (source, scope) in sources.iter().zip(&scopes) {
             self.entries(source, scope, &mut plan);
         }
+        let input = match &sources[0].typed.main {
+            Some(Type::Function { parameter, result })
+                if !matches!(**result, Type::Function { .. }) =>
+            {
+                let namespace = self.namespace(&sources[0].home);
+                self.limit_entry(
+                    &sources[0],
+                    parameter,
+                    (sources[0].module.span, namespace),
+                    true,
+                )
+            }
+            _ => None,
+        };
         let mut parameters = Vec::new();
         if let Some(ty) = &sources[0].typed.main {
             free_parameters(&self.source_ty(&sources[0], ty), &mut parameters);
@@ -685,6 +699,7 @@ impl Index {
             parameters,
             main,
             plan,
+            input,
         }
     }
 

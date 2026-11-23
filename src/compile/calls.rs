@@ -4,7 +4,7 @@
 use super::{builder::Builder, thunks::argument_spot};
 use crate::{
     ir,
-    mir::{Callee, Operand, Rvalue, Terminator},
+    mir::{Callee, Operand, Rvalue, Statement, Terminator},
 };
 use alloc::vec::Vec;
 
@@ -296,6 +296,12 @@ impl Builder<'_, '_> {
                     return self.convert(*conversion, *value, dest);
                 }
             };
+            let reply = match callee {
+                Callee::Host(declaration) => {
+                    self.tables().declarations[declaration].reply
+                }
+                _ => None,
+            };
             let mut call = Terminator::Call {
                 callee,
                 args: arguments.args,
@@ -324,8 +330,31 @@ impl Builder<'_, '_> {
             *block = target;
             self.terminate(call, node)?;
             self.switch_to(target);
+            if let Some(entry) = reply {
+                self.enter_reply(entry, dest, node)?;
+            }
             Operand::Local(dest)
         })
+    }
+
+    /// A host reply passes its declared result's own limit where the
+    /// call returns (09-host).
+    fn enter_reply(
+        &mut self,
+        entry: usize,
+        dest: usize,
+        node: usize,
+    ) -> super::Lowered<()> {
+        let tables = self.tables();
+        self.lowering
+            .reach_predicate(&tables.entries[entry].predicate)?;
+        self.emit(
+            Statement::Enter {
+                entry,
+                value: Operand::Local(dest),
+            },
+            node,
+        )
     }
 
     fn lower_supplies(

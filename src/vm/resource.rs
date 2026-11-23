@@ -2764,6 +2764,7 @@ pub(super) mod tests {
                 inits: Vec::new(),
                 globals: Vec::new(),
                 main: 0,
+                input: None,
             };
             let tables = program.tables.borrow();
             let prefix_work = Work::new(None);
@@ -3476,6 +3477,7 @@ pub(super) mod tests {
             inits: Vec::new(),
             globals: Vec::new(),
             main: 0,
+            input: None,
         }
     }
 

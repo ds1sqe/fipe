@@ -330,12 +330,15 @@ impl Index {
                 } else {
                     let (ordinal, label) = declaration(source, &origin, *site);
                     let namespace = self.namespace(&origin);
+                    let reply =
+                        self.reply_entry(source, &origin, *site, ty, namespace);
                     let ty = self.source_ty(source, ty);
                     let index = self.store.push_declaration(ir::Declaration {
                         namespace,
                         index: ordinal,
                         label,
                         ty,
+                        reply,
                     });
                     self.declarations.insert(key, index);
                     index
@@ -512,6 +515,43 @@ impl Index {
             }
         }
     }
+    /// The entry each reply of a host declaration passes: its declared
+    /// result's own limit. A prelude native has none, and neither has a
+    /// generic declaration, whose one row serves every instantiation.
+    fn reply_entry(
+        &mut self,
+        source: &Source<'_>,
+        origin: &Origin,
+        site: crate::token::Span,
+        ty: &Type,
+        namespace: usize,
+    ) -> Option<usize> {
+        if *origin == Origin::Prelude {
+            return None;
+        }
+        let contract = &source
+            .typed
+            .host_uses
+            .values()
+            .find(|usage| {
+                let member = &usage.source.member;
+                member.declaration == site
+                    && home_origin(&source.home, &member.origin) == *origin
+            })?
+            .source;
+        if !contract.scheme.variables.is_empty() {
+            return None;
+        }
+        let mut result = ty;
+        for _ in 0..declaration_arity(source, origin, site) {
+            let Type::Function { result: next, .. } = result else {
+                return None;
+            };
+            result = next;
+        }
+        self.limit_entry(source, result, (site, namespace), false)
+    }
+
     fn declared_row_input_contract(
         &mut self,
         source: &Source<'_>,

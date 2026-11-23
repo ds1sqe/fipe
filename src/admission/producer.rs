@@ -1003,6 +1003,7 @@ impl Copier {
                 index: declaration.index,
                 label,
                 ty: self.ty(&declaration.ty)?,
+                reply: declaration.reply,
             });
         }
         for module in &original.modules {
@@ -2144,6 +2145,7 @@ impl Executable {
             main: roots,
             parameters: Vec::new(),
             plan: Vec::new(),
+            input: self.0.program.input,
         };
         let compiled =
             crate::compile::admission::compile(&unit, Rc::clone(meter))?;

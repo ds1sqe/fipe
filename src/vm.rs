@@ -464,7 +464,9 @@ impl Machine {
     /// its last line makes to host input: the run's value, and that
     /// line's in `lines`, is the function's result. Input without the
     /// shape of the spot's type ([`input_spot`]) Faults `Host` "the
-    /// input is not a T" at that line before the run starts.
+    /// input is not a T" at that line before the run starts; input that
+    /// fails the spot's own limit ([`mir::Program::input`]) Faults
+    /// `Failed` at that line once the modules have run, before the body.
     ///
     /// # Errors
     /// [`InputError`], before any effect, when the last line is not a
@@ -763,9 +765,33 @@ impl Machine {
     ) -> Option<Outcome<Result<Value, Fault>>> {
         self.clear_input();
         self.input = Some(Input::Applied { line });
+        // The input passes its spot's own limit as an argument would: the
+        // guarded copy tests it before the body runs (09-host).
+        let guarded = match (program.input, function) {
+            (Some(entry), Value::Function(closure)) => {
+                let predicate =
+                    program.tables.borrow().entries[entry].predicate.clone();
+                match self.guard_with_witnesses(
+                    program,
+                    closure,
+                    entry,
+                    &predicate,
+                    &Rc::from(Vec::new()),
+                ) {
+                    Ok(guarded) => Some(guarded),
+                    Err(reason) => {
+                        return self.settle(
+                            program,
+                            Err(Self::fault(program, line, reason)),
+                        );
+                    }
+                }
+            }
+            _ => None,
+        };
         let flow = self.call_value(
             program,
-            function,
+            guarded.as_ref().unwrap_or(function),
             alloc::vec![input],
             Return::Finish,
             line,
@@ -1079,6 +1105,7 @@ mod machine_owner_tests {
                                 inits: Vec::new(),
                                 globals: Vec::new(),
                                 main: 0,
+                                input: None,
                             });
                             let weak_program = Rc::downgrade(&program);
                             machine.program = Some(program);

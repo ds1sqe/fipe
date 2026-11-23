@@ -328,6 +328,7 @@ const fn skeleton(
         inits: Vec::new(),
         globals: Vec::new(),
         main: 0,
+        input: None,
     }
 }
 
@@ -393,6 +394,7 @@ pub(super) fn prepare(
         destination.globals = copier.mir_scalars(&kept.globals)?;
         destination.inits = copier.mir_scalars(&kept.inits)?;
         destination.main = kept.main;
+        destination.input = kept.input;
         meter.nodes(kept.receiver_adapters.len())?;
         meter.edges(kept.receiver_adapters.len())?;
         destination
@@ -778,6 +780,7 @@ impl<'a> Joining<'a> {
             .map(|(module, body)| (*module, at(*body, &self.bodies)))
             .collect();
         self.kept.main = at(program.main, &self.bodies);
+        self.kept.input = program.input;
         Ok(self.bodies)
     }
 

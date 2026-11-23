@@ -490,6 +490,7 @@ product_struct!(FrozenIrDeclaration, crate::ir::Declaration, {
     index: usize,
     label: String,
     ty: crate::ir::Type,
+    reply: Option<usize>,
 });
 
 product_struct!(FrozenIrModule, crate::ir::Module, {
@@ -644,6 +645,7 @@ product_struct!(FrozenMirProgram, crate::mir::Program, {
     inits: Vec<(usize, usize)>,
     globals: Vec<Option<usize>>,
     main: usize,
+    input: Option<usize>,
 }, program);
 
 product_enum!(FrozenMirReceiverTarget, crate::mir::ReceiverTarget,

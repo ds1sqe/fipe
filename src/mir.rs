@@ -41,6 +41,9 @@ pub struct Program {
     pub globals: Vec<Option<usize>>,
     /// The body of the unit's main lines.
     pub main: usize,
+    /// The entry host input passes before the main's function is applied
+    /// to it (`ir::Unit::input`).
+    pub input: Option<usize>,
 }
 
 /// The identity of the raw operation behind a receiver-first adapter.

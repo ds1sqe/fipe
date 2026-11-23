@@ -335,7 +335,7 @@ mod default_owner_tests {
                 let mut value=Value::Seq(leaf);
                 for _ in 0..20_000 {value=Value::Tuple(Rc::new(alloc::vec![value]));}
                 let tables=ir::Tables::default();
-                let program=mir::Program {host_contracts:None,tables:Rc::new(core::cell::RefCell::new(ir::Tables::default())),bodies:Vec::new(),receiver_adapters:Vec::new(),receiver_contexts:Vec::new(),constants:Vec::new(),definitions:Vec::new(),tests:Vec::new(),inits:Vec::new(),globals:Vec::new(),main:0};
+                let program=mir::Program {host_contracts:None,tables:Rc::new(core::cell::RefCell::new(ir::Tables::default())),bodies:Vec::new(),receiver_adapters:Vec::new(),receiver_contexts:Vec::new(),constants:Vec::new(),definitions:Vec::new(),tests:Vec::new(),inits:Vec::new(),globals:Vec::new(),main:0,input:None};
                 let meter=Rc::new(RunMeter::new(RunLimits {nodes:if refuse {0} else {32},..RunLimits::default()}));
                 let work=super::super::resource::Work::bounded(Rc::clone(&meter));
                 let prelude=crate::value::Prelude::new(&tables);
