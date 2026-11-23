@@ -221,6 +221,25 @@ impl ClockSource {
     }
 }
 
+/// Time effect groups, independent of declaration installation.
+///
+/// Monotonic observations, wall observations and sleep are independently
+/// selectable or granted. All false installs types only.
+/// In a `work::Context`, a reset creates new checked type witnesses: earlier
+/// Instants are refused at the input boundary before a handler runs. With the
+/// same original witness, a foreign clock issuer instead produces the time
+/// error `Domain`. Scoped tasks accept Work/View inputs only and obtain
+/// Instants by reading the clock inside the program; `Context::execute` can
+/// take Instant inputs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TimeGroups {
+    /// `monotonic_now` and `elapsed` (also `now` through its source alias).
+    pub monotonic: bool,
+    /// `wall_now`.
+    pub wall: bool,
+    /// `sleep`.
+    pub timer: bool,
+}
 /// An independent Unix-epoch wall source. It never supplies monotonic readings.
 #[derive(Debug)]
 pub struct WallSource(Option<i64>);
@@ -237,7 +256,9 @@ impl WallSource {
         Self(Some(nanoseconds))
     }
 
-    pub(crate) fn sample(&self) -> Result<i64, Error> {
+    /// Signed Unix-epoch nanoseconds: the custom reading, or the platform
+    /// wall clock now. Callers check grants and availability first.
+    pub fn sample(&self) -> Result<i64, Error> {
         self.0
             .map_or_else(|| wall_nanoseconds(SystemTime::now()), Ok)
     }
@@ -472,7 +493,8 @@ impl Clock {
 /// No per-reading registry or retired-domain table is needed.
 pub struct ClockDomain {
     clock: Clock,
-    witness: ResourceType,
+    /// `None` for a deadline-only domain, which issues no Instant.
+    witness: Option<ResourceType>,
 }
 impl ClockDomain {
     /// Associate an activated source with the exact checked Instant witness.
@@ -481,8 +503,23 @@ impl ClockDomain {
     pub fn new(source: ClockSource, witness: ResourceType) -> Self {
         Self {
             clock: Clock::new(source),
-            witness,
+            witness: Some(witness),
         }
+    }
+
+    /// A deadline-only domain, for a schema that names no Instant: its
+    /// deadlines are those of [`ClockDomain::new`]; a reading or `elapsed`
+    /// is malformed (`Failure::Fault`).
+    #[must_use]
+    pub fn deadlines(source: ClockSource) -> Self {
+        Self {
+            clock: Clock::new(source),
+            witness: None,
+        }
+    }
+
+    fn witness(&self) -> Result<&ResourceType, Failure> {
+        self.witness.as_ref().ok_or(Failure::Fault)
     }
 
     /// Supplier control only; this is not a language observation or a grant.
@@ -511,7 +548,8 @@ impl ClockDomain {
         granted: bool,
         available: bool,
     ) -> Result<Value, Failure> {
-        self.clock.monotonic_now(&self.witness, granted, available)
+        self.clock
+            .monotonic_now(self.witness()?, granted, available)
     }
 
     /// Validate original operands and subtract without sampling the source.
@@ -523,7 +561,7 @@ impl ClockDomain {
         available: bool,
     ) -> Result<u64, Failure> {
         self.clock
-            .elapsed(&self.witness, start, end, granted, available)
+            .elapsed(self.witness()?, start, end, granted, available)
     }
 
     /// Admit an absolute u64 nanosecond due offset, ceiling-rounded to custom
@@ -641,7 +679,7 @@ mod tests {
         domain
             .clock
             .issuer
-            .issue(&domain.witness, Rc::from(offset.to_le_bytes()))
+            .issue(domain.witness().unwrap(), Rc::from(offset.to_le_bytes()))
     }
 
     fn error(error: Error) -> Failure {
@@ -856,7 +894,7 @@ mod tests {
             let bad = clock
                 .clock
                 .issuer
-                .issue(&clock.witness, Rc::from(vec![0; length]));
+                .issue(clock.witness().unwrap(), Rc::from(vec![0; length]));
             assert_eq!(
                 clock.elapsed(reference(&bad), reference(&now), false, false),
                 Err(Failure::Fault)
@@ -947,18 +985,17 @@ mod tests {
                 let end = payload(&clock, if active(6) { 5 } else { 10 });
                 let mut end_ref = reference(&end).clone();
                 if active(1) {
-                    end_ref = reference(
-                        &ResourceDomain::new()
-                            .issue(&clock.witness, Rc::from(end_ref.key())),
-                    )
+                    end_ref = reference(&ResourceDomain::new().issue(
+                        clock.witness().unwrap(),
+                        Rc::from(end_ref.key()),
+                    ))
                     .clone();
                 }
                 if active(0) {
-                    end_ref = reference(
-                        &end_ref
-                            .domain()
-                            .issue(&clock.witness, Rc::from(&b"bad"[..])),
-                    )
+                    end_ref = reference(&end_ref.domain().issue(
+                        clock.witness().unwrap(),
+                        Rc::from(&b"bad"[..]),
+                    ))
                     .clone();
                 }
                 if active(4) {
@@ -1125,6 +1162,23 @@ mod tests {
         assert_eq!(
             clock.monotonic_now(true, true).unwrap_err(),
             error(Error::ClockRollback)
+        );
+    }
+
+    #[test]
+    fn a_deadline_only_domain_waits_but_issues_no_instant() {
+        let mut clock = ClockDomain::deadlines(ClockSource::standard());
+        assert_eq!(clock.monotonic_now(true, true), Err(Failure::Fault));
+        assert_eq!(
+            clock.due_after(1, false, true).unwrap_err(),
+            error(Error::Denied)
+        );
+        let due = clock.due_after(1_000, true, true).unwrap();
+        std::thread::sleep(Duration::from_micros(1));
+        assert_eq!(clock.is_due(&due, true, true), Ok(true));
+        assert_eq!(
+            clock.due_after(u64::MAX, true, true).unwrap_err(),
+            error(Error::Overflow)
         );
     }
 }

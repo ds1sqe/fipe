@@ -28,24 +28,7 @@ pub struct Selection<'a> {
     /// Legacy data members to omit; `Some(Withheld(&[]))` enters all of them.
     pub data: Option<Withheld<'a>>,
 }
-/// Time effect groups, independent of declaration installation.
-///
-/// Monotonic observations, wall observations and sleep are independently
-/// selectable. All false installs types only.
-/// A Context reset creates new checked type witnesses: earlier Instants are
-/// refused at the input boundary before a handler runs. With the same original
-/// witness, a foreign clock issuer instead produces the time error `Domain`.
-/// Scoped tasks accept Work/View inputs only and obtain Instants by reading
-/// the clock inside the program; `Context::execute` can take Instant inputs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TimeGroups {
-    /// `monotonic_now` and `elapsed` (also `now` through its source alias).
-    pub monotonic: bool,
-    /// `wall_now`.
-    pub wall: bool,
-    /// `sleep`.
-    pub timer: bool,
-}
+pub use crate::time::TimeGroups;
 /// Bare labels withheld from a selected legacy work or data facet.
 ///
 /// These labels never withhold members of another facet, including time.
