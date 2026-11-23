@@ -21,7 +21,9 @@ mod answer;
 mod load;
 mod policy;
 mod sink;
+mod time;
 
+pub use fipe_host_runtime::time::TimeGroups;
 pub use load::{
     load, load_checked, CheckedScript, Diagnostic, File, Graph, LoadError,
     Script,
@@ -55,6 +57,9 @@ const SOURCES: &[(&str, &str)] = &[
     ("sys", include_str!("../decl/sys.fipe")),
     ("cli", include_str!("../decl/cli.fipe")),
     ("text", include_str!("../decl/text.fipe")),
+    // The canonical time text, `time_types` before `time_effects`.
+    fipe::library::time::DECLARATIONS[0],
+    fipe::library::time::DECLARATIONS[1],
 ];
 
 /// The std host's declaration files by namespace, `commands` first.
@@ -141,6 +146,8 @@ pub struct Host {
     /// Nothing invalidates it: the std declarations are compiled in, so
     /// every build would be equal, and a profile is immutable.
     profile: OnceCell<Rc<Profile<'static, Self, Reply>>>,
+    /// The time grants and the clock `time_effects` reads.
+    time: time::Time,
 }
 
 impl Host {
@@ -155,6 +162,7 @@ impl Host {
             streams: None,
             output_error: None,
             profile: OnceCell::new(),
+            time: time::Time::new(),
         }
     }
 
@@ -212,6 +220,14 @@ impl Host {
     #[must_use]
     pub fn with_args(mut self, args: Vec<String>) -> Self {
         self.args = args;
+        self
+    }
+
+    /// The same host, `time_effects` calls granted by group. A new host
+    /// grants none: each call answers `Err Denied` and samples nothing.
+    #[must_use]
+    pub const fn with_time(mut self, grants: TimeGroups) -> Self {
+        self.time.grants = grants;
         self
     }
 

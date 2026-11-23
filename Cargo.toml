@@ -53,4 +53,4 @@ fipe-native = { version = "=0.2.2-dev", path = "tools/native" }
 fipe-repl-core = { version = "=0.2.2-dev", path = "tools/repl-core" }
 fipe-repl = { version = "=0.2.2-dev", path = "tools/repl" }
 fipe-io = { version = "=0.2.2-dev", path = "tools/io", default-features = false }
-fipe-host-runtime = { version = "=0.2.2-dev", path = "tools/host-runtime" }
+fipe-host-runtime = { version = "=0.2.2-dev", path = "tools/host-runtime", default-features = false }

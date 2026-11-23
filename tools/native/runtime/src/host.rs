@@ -50,7 +50,7 @@ pub enum Host {
         failed: bool,
     },
     /// The std host, its output streamed to stdout and stderr.
-    Std(fipe_host::Host),
+    Std(Box<fipe_host::Host>),
 }
 
 impl Host {
@@ -81,7 +81,7 @@ impl Host {
         let host = fipe_host::Host::new(policy)
             .with_args(args)
             .streaming(io::stdout(), io::stderr());
-        Ok(Self::Std(host))
+        Ok(Self::Std(Box::new(host)))
     }
 
     /// Whether a host pipe is connected.

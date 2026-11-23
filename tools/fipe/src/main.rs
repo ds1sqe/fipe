@@ -374,7 +374,8 @@ mod object_output_tests {
             .iter()
             .map(|(name, text)| (String::from(*name), String::from(*text)))
             .collect();
-        let (unit, program) = Unit::new("42\n", host, Vec::new()).unwrap();
+        let (unit, program) =
+            Unit::new_checked("42\n", host, Vec::new()).unwrap();
         let expected =
             elf::write(&lower::object(&program, &unit.encode()).unwrap())
                 .unwrap();

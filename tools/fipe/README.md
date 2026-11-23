@@ -220,11 +220,12 @@ ordinary comment alignment/content is kept with trailing whitespace trimmed.
 
 ## Export Standard declarations
 
-`fipe host-declarations DIR` writes the Standard host's five declaration files
-into a fresh directory. Its parent must already exist. Use the same installed
-Fipe version for the exporter and language server, then select that directory
-explicitly with `fipe-lsp --host DIR` or your editor's host setting. This exports
-metadata only; it does not run a script or load a provider. A destination
+`fipe host-declarations DIR` writes the Standard host's seven declaration files,
+`time_types` and `time_effects` among them, into a fresh directory. Its parent
+must already exist. Use the same installed Fipe version for the exporter and
+language server, then select that directory explicitly with
+`fipe-lsp --host DIR` or your editor's host setting. This exports metadata
+only; it does not run a script or load a provider. A destination
 starting with `-` must use an explicit relative or absolute spelling, such as
 `./-name`; option-like operands are rejected. Custom host selection
 replaces this directory, rather than merging with Standard declarations.

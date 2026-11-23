@@ -269,17 +269,23 @@ fn checked_runs_match_legacy_runs_byte_for_byte() {
     );
 }
 
-fn timed_header() -> fipe::decl::Declarations {
-    let mut header = fipe_host::declarations();
-    for &(name, source) in fipe::library::time::DECLARATIONS {
-        header.module(name, source).unwrap();
+/// The Standard header before time was registered: its first five
+/// namespaces, without `time_types` and `time_effects`.
+fn plain_header() -> fipe::decl::Declarations {
+    let mut header = fipe::decl::Declarations::new();
+    for &(name, source) in &fipe_host::sources()[..5] {
+        if name == "commands" {
+            header.commands(source).unwrap();
+        } else {
+            header.module(name, source).unwrap();
+        }
     }
     header
 }
 
 #[test]
 fn native_transport_of_standard_scripts_with_unused_time() {
-    let header = timed_header();
+    let header = fipe_host::declarations();
     let mut refused = Vec::new();
     for (group, name, _, _) in SCRIPTS {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -414,7 +420,7 @@ fn standalone_scripts_keep_their_vm_fuel() {
         19, 13, 0, 49,
     ];
     for ((group, name, args, file), expected) in SCRIPTS.iter().zip(expected) {
-        for header in [fipe_host::declarations(), timed_header()] {
+        for header in [plain_header(), fipe_host::declarations()] {
             for checked in [false, true] {
                 let fuel =
                     script_fuel(group, name, args, *file, checked, &header);

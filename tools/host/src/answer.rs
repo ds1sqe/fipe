@@ -136,6 +136,21 @@ const MEMBERS: &[Member] = &[
     member("text.wrap", Transport::Scalar, |_, call| {
         Ok(Value::text(&wrap(&call.text(1), call.number(0))))
     }),
+    // Ungranted calls answer `Err Denied` without sampling a clock.
+    member(
+        "time_effects.monotonic_now",
+        Transport::Value,
+        |host, call| host.time.monotonic_now(call.tables),
+    ),
+    member("time_effects.wall_now", Transport::Value, |host, call| {
+        host.time.wall_now(call.tables)
+    }),
+    member("time_effects.elapsed", Transport::Value, |host, call| {
+        host.time.elapsed(call.tables, call.arguments)
+    }),
+    member("time_effects.sleep", Transport::Value, |host, call| {
+        host.time.sleep(call.tables, call.arguments)
+    }),
 ];
 
 const fn member(
@@ -450,7 +465,7 @@ fn bytes(value: Option<&Value>) -> Result<Vec<u8>, String> {
 }
 
 /// A meaning by its namespace and label.
-fn meaning(tables: &Tables, namespace: &str, label: &str) -> Option<usize> {
+pub fn meaning(tables: &Tables, namespace: &str, label: &str) -> Option<usize> {
     tables.meanings.iter().position(|meaning| {
         meaning.label == label
             && tables.namespaces[meaning.namespace] == namespace
@@ -639,7 +654,7 @@ mod tests {
             keys.push(key);
         }
         // The three `read`s (`Src`, `Sink`, `Entry`) share one row.
-        assert_eq!(keys.len(), 21, "{keys:?}");
+        assert_eq!(keys.len(), 25, "{keys:?}");
         assert_eq!(
             keys.iter().filter(|key| *key == "commands.read").count(),
             3

@@ -620,7 +620,9 @@ fn assert_exported(directory: &Path) {
             "commands.fipe",
             "fs.fipe",
             "sys.fipe",
-            "text.fipe"
+            "text.fipe",
+            "time_effects.fipe",
+            "time_types.fipe"
         ]
         .map(std::ffi::OsString::from)
     );
