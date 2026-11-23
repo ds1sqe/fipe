@@ -119,10 +119,10 @@ impl Product for Constant {
             })?;
         Ok(Frozen(nodes))
     }
-    fn thaw(frozen: &Frozen, input: &mut Import<'_>) -> Result<Self> {
-        super::tree::thaw(&frozen.0, input, |node, child, input| {
+    fn thaw(frozen: &mut Frozen, input: &mut Import<'_>) -> Result<Self> {
+        super::tree::thaw(&mut frozen.0, input, |node, child, input| {
             input.meter.add(super::super::TransferBound::Bytes, 1)?;
-            match node {
+            match &*node {
                 Node::Sequence(parts)
                 | Node::Tuple(parts)
                 | Node::Record { fields: parts, .. } => {
@@ -238,10 +238,11 @@ mod tests {
             meter: &mut meter,
             locals: Vec::new(),
             depth: 0,
+            moving: false,
         };
-        let frozen = Frozen(alloc::vec![Node::Unit, Node::Unit]);
+        let mut frozen = Frozen(alloc::vec![Node::Unit, Node::Unit]);
         assert!(matches!(
-            Constant::thaw(&frozen, &mut input),
+            Constant::thaw(&mut frozen, &mut input),
             Err(crate::admission::TransferError::InvalidPacket { .. })
         ));
     }
@@ -262,16 +263,18 @@ mod tests {
                 };
                 let mut meter = Meter::new(limits).unwrap();
                 let mut out = Export::new(&mut meter);
-                let frozen = source.get().freeze(&mut out).unwrap();
+                let mut frozen = source.get().freeze(&mut out).unwrap();
                 assert_eq!(frozen.0.len(), 10_001);
                 let mut meter = Meter::new(limits).unwrap();
                 let mut input = Import {
                     meter: &mut meter,
                     locals: Vec::new(),
                     depth: 0,
+                    moving: false,
                 };
-                let restored =
-                    Owner::new(Constant::thaw(&frozen, &mut input).unwrap());
+                let restored = Owner::new(
+                    Constant::thaw(&mut frozen, &mut input).unwrap(),
+                );
                 let mut cursor = restored.get();
                 let mut count = 1;
                 while let Constant::Tuple(parts) = cursor {
@@ -299,9 +302,10 @@ mod tests {
                     meter: &mut meter,
                     locals: Vec::new(),
                     depth: 0,
+                    moving: false,
                 };
                 assert!(matches!(
-                    Constant::thaw(&frozen, &mut input),
+                    Constant::thaw(&mut frozen, &mut input),
                     Err(crate::admission::TransferError::LimitExceeded {
                         bound: crate::admission::TransferBound::Depth,
                         ..

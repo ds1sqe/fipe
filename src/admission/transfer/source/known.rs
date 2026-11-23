@@ -121,8 +121,8 @@ impl Product for Known {
             })?;
         Ok(Frozen { nodes })
     }
-    fn thaw(frozen: &Frozen, input: &mut Import<'_>) -> Result<Self> {
-        super::tree::thaw(&frozen.nodes, input, |node, child, input| {
+    fn thaw(frozen: &mut Frozen, input: &mut Import<'_>) -> Result<Self> {
+        super::tree::thaw(&mut frozen.nodes, input, |node, child, input| {
             input.meter.add(
                 super::super::TransferBound::Bytes,
                 10_usize
@@ -142,28 +142,31 @@ impl Product for Known {
                     .ok_or_else(invalid)?,
             )?;
             let mut value = Owner::new(Self {
-                failure: Option::<Failure>::thaw(&node.failure, input)?,
-                meaning: Option::<TypeName>::thaw(&node.meaning, input)?,
-                phase: crate::limits::Phase::thaw(&node.phase, input)?,
-                pure: bool::thaw(&node.pure, input)?,
-                demanded: bool::thaw(&node.demanded, input)?,
+                failure: Option::<Failure>::thaw(&mut node.failure, input)?,
+                meaning: Option::<TypeName>::thaw(&mut node.meaning, input)?,
+                phase: crate::limits::Phase::thaw(&mut node.phase, input)?,
+                pure: bool::thaw(&mut node.pure, input)?,
+                demanded: bool::thaw(&mut node.demanded, input)?,
                 holding: Option::<crate::limits::Holding>::thaw(
-                    &node.holding,
+                    &mut node.holding,
                     input,
                 )?,
-                range: Option::<Range>::thaw(&node.range, input)?,
-                exact: Option::<String>::thaw(&node.exact, input)?,
-                boolean: Option::<bool>::thaw(&node.boolean, input)?,
-                names: Vec::<TypeName>::thaw(&node.names, input)?,
+                range: Option::<Range>::thaw(&mut node.range, input)?,
+                exact: Option::<String>::thaw(&mut node.exact, input)?,
+                boolean: Option::<bool>::thaw(&mut node.boolean, input)?,
+                names: Vec::<TypeName>::thaw(&mut node.names, input)?,
                 parts: Vec::new(),
                 element: None,
-                constructor: Option::<String>::thaw(&node.constructor, input)?,
+                constructor: Option::<String>::thaw(
+                    &mut node.constructor,
+                    input,
+                )?,
                 function: None,
             });
             let known = value.0.as_mut().expect("known facts");
             input.meter.payload::<(String, Self)>(node.parts.len())?;
             input.meter.grow(&mut known.parts, node.parts.len())?;
-            for (name, index) in &node.parts {
+            for (name, index) in &mut node.parts {
                 let name = String::thaw(name, input)?;
                 let part = child(*index, input)?;
                 known.parts.push((name, part));
@@ -173,16 +176,17 @@ impl Product for Known {
                 input.meter.allocation::<Self>(1)?;
                 known.element = Some(Box::new(child(index, input)?));
             }
-            if let Some(function) = &node.function {
+            if let Some(function) = &mut node.function {
                 input.meter.payload::<Function>(1)?;
                 input.meter.node()?;
                 input.meter.allocation::<Function>(1)?;
                 let mut parameters = Owner::new(Vec::<Option<Type>>::thaw(
-                    &function.parameters,
+                    &mut function.parameters,
                     input,
                 )?);
-                let feeds = Option::<Vec<Feed>>::thaw(&function.feeds, input)?;
-                let takes = Vec::<Take>::thaw(&function.takes, input)?;
+                let feeds =
+                    Option::<Vec<Feed>>::thaw(&mut function.feeds, input)?;
+                let takes = Vec::<Take>::thaw(&mut function.takes, input)?;
                 let result = child(function.result, input)?;
                 known.function = Some(Box::new(Function {
                     parameters: parameters.take(),
@@ -254,7 +258,7 @@ mod tests {
                 };
                 let mut meter = Meter::new(limits).unwrap();
                 let mut out = Export::new(&mut meter);
-                let frozen = source.get().freeze(&mut out).unwrap();
+                let mut frozen = source.get().freeze(&mut out).unwrap();
                 assert_eq!(frozen.nodes.len(), 10_001);
                 let mut short = Meter::new(TransferLimits {
                     depth: 10_000,
@@ -274,9 +278,10 @@ mod tests {
                     meter: &mut meter,
                     locals: Vec::new(),
                     depth: 0,
+                    moving: false,
                 };
                 let restored =
-                    Owner::new(Known::thaw(&frozen, &mut input).unwrap());
+                    Owner::new(Known::thaw(&mut frozen, &mut input).unwrap());
                 let mut cursor = restored.get();
                 let mut count = 1;
                 while let Some(element) = &cursor.element {

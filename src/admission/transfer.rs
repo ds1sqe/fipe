@@ -314,6 +314,9 @@ pub struct Meter {
     // Data accounts for each backing once and each root/child occurrence once.
     // A scalar field or typed ordinal is part of that prepaid occurrence.
     data_only: bool,
+    // A cache meter charges nothing: the store is trusted like the binary.
+    // It still bounds depth, so whatever freezes also thaws.
+    trusted: bool,
     allocations: Rc<super::limits::TransferAllocations>,
 }
 impl Meter {
@@ -336,6 +339,7 @@ impl Meter {
             used: TransferCharges::default(),
             inspecting: false,
             data_only: false,
+            trusted: false,
             allocations,
         };
         meter.add(TransferBound::Allocations, allocation)?;
@@ -345,11 +349,19 @@ impl Meter {
         meter.add(TransferBound::Bytes, HEADER)?;
         Ok(meter)
     }
+    /// This meter, charging no transfer quota from now on.
+    pub(crate) const fn trusted(mut self) -> Self {
+        self.trusted = true;
+        self
+    }
     pub(crate) fn add(
         &mut self,
         bound: TransferBound,
         count: usize,
     ) -> Result<(), TransferError> {
+        if self.trusted {
+            return Ok(());
+        }
         if bound == TransferBound::Allocations {
             return self
                 .allocations
@@ -442,6 +454,9 @@ impl Meter {
         &self,
         length: usize,
     ) -> Result<(), TransferError> {
+        if self.trusted {
+            return Ok(());
+        }
         self.run.transfer_identity_work(length)?;
         Ok(())
     }
@@ -460,6 +475,10 @@ impl Meter {
         values: &mut Vec<T>,
         additional: usize,
     ) -> Result<(), TransferError> {
+        if self.trusted {
+            values.reserve(additional);
+            return Ok(());
+        }
         let needed = values
             .len()
             .checked_add(additional)
@@ -478,6 +497,9 @@ impl Meter {
         Ok(())
     }
     pub(crate) fn work(&self, amount: usize) -> Result<(), TransferError> {
+        if self.trusted {
+            return Ok(());
+        }
         self.run.transfer_charge(super::Charges {
             work: u64::try_from(amount).map_err(|_| super::RunBound::Work)?,
             ..super::Charges::default()
@@ -491,6 +513,9 @@ impl Meter {
     }
 
     pub(crate) fn node(&self) -> Result<(), TransferError> {
+        if self.trusted {
+            return Ok(());
+        }
         self.run.transfer_charge(super::Charges {
             nodes: 1,
             work: 1,
@@ -500,6 +525,9 @@ impl Meter {
     }
 
     pub(crate) fn edges(&self, count: usize) -> Result<(), TransferError> {
+        if self.trusted {
+            return Ok(());
+        }
         self.run.transfer_charge(super::Charges {
             edges: count,
             work: u64::try_from(count).unwrap_or(u64::MAX),
@@ -591,7 +619,7 @@ fn freeze_data(
 
 #[cfg(test)]
 fn thaw(
-    packet: &TransferPacket,
+    packet: &mut TransferPacket,
     limits: TransferLimits,
 ) -> Result<Value, TransferError> {
     if packet.schema != SCHEMA
@@ -604,10 +632,10 @@ fn thaw(
 }
 
 fn thaw_data(
-    packet: &TransferPacket,
+    packet: &mut TransferPacket,
     meter: &mut Meter,
 ) -> Result<Value, TransferError> {
-    let Contents::Data(data) = &packet.contents else {
+    let Contents::Data(data) = &mut packet.contents else {
         return Err(invalid());
     };
     let mut value = source::Owner::new(data.thaw_data(meter)?);
@@ -741,18 +769,21 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         reason = "return the original packet on failure without another allocation"
     )]
     pub fn import(
-        packet: TransferPacket,
+        mut packet: TransferPacket,
         profile: Rc<Profile<'p, H, R>>,
         fuel: Option<u64>,
         limits: TransferLimits,
     ) -> Result<(Self, TransferRoot), ImportFailure> {
-        if let Contents::Source(snapshot) = &packet.contents {
+        if matches!(packet.contents, Contents::Source(_)) {
             let staged = (|| {
                 if packet.schema != SCHEMA
                     || packet.build != core::any::TypeId::of::<TransferBuild>()
                 {
                     return Err(invalid());
                 }
+                let Contents::Source(snapshot) = &mut packet.contents else {
+                    return Err(invalid());
+                };
                 let mut meter = Meter::new(limits)?;
                 let run = source::Owner::new(snapshot.thaw(&mut meter)?);
                 if !packet.matches_content(&meter) {
@@ -782,7 +813,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
                 return Err(invalid());
             }
             let mut meter = Meter::new(limits)?;
-            let value = source::Owner::new(thaw_data(&packet, &mut meter)?);
+            let value = source::Owner::new(thaw_data(&mut packet, &mut meter)?);
             meter.allocation::<usize>(2)?;
             let machine = Self::new(profile, fuel);
             meter.edges(2)?;
@@ -857,7 +888,7 @@ mod tests {
             },
             ..TransferLimits::default()
         };
-        let packet = freeze(&value, limits).unwrap();
+        let mut packet = freeze(&value, limits).unwrap();
         assert_eq!(packet.charges().run.nodes, 2);
         assert_eq!(packet.charges().run.edges, 1001);
         let limits = TransferLimits {
@@ -867,7 +898,7 @@ mod tests {
             },
             ..limits
         };
-        assert_eq!(thaw(&packet, limits).unwrap(), value);
+        assert_eq!(thaw(&mut packet, limits).unwrap(), value);
     }
 
     #[test]
@@ -892,9 +923,9 @@ mod tests {
             Value::F64(-0.0),
             Value::F64(f64::MAX),
         ] {
-            let packet = freeze(&value, TransferLimits::default()).unwrap();
+            let mut packet = freeze(&value, TransferLimits::default()).unwrap();
             let mut meter = Meter::new(TransferLimits::default()).unwrap();
-            let restored = thaw_data(&packet, &mut meter).unwrap();
+            let restored = thaw_data(&mut packet, &mut meter).unwrap();
             match (value, restored) {
                 (Value::F32(a), Value::F32(b)) => {
                     assert_eq!(a.to_bits(), b.to_bits());
@@ -911,7 +942,7 @@ mod tests {
             source::FrozenValue::F64(f64::NAN.to_bits());
         let mut meter = Meter::new(TransferLimits::default()).unwrap();
         assert!(matches!(
-            thaw_data(&packet, &mut meter),
+            thaw_data(&mut packet, &mut meter),
             Err(TransferError::InvalidPacket { .. })
         ));
     }
@@ -1075,10 +1106,10 @@ mod tests {
             Value::Tuple(Rc::new(alloc::vec![Value::Int(7)]))
         ]);
         let make = || freeze(&value, TransferLimits::default()).unwrap();
-        let sample = make();
+        let mut sample = make();
         let mut meter = Meter::new(TransferLimits::default()).unwrap();
         let decoded =
-            source::Owner::new(thaw_data(&sample, &mut meter).unwrap());
+            source::Owner::new(thaw_data(&mut sample, &mut meter).unwrap());
         meter.allocation::<usize>(2).unwrap(); // destination identity
         meter.edges(2).unwrap(); // returned owner and value roots
         let charges = meter.finish();
@@ -1254,11 +1285,11 @@ mod tests {
             alloc::vec![shared.clone(), nested.clone()],
             alloc::vec![nested, shared],
         ] {
-            let packet =
+            let mut packet =
                 freeze(&Value::seq(parts), TransferLimits::default()).unwrap();
             assert_eq!(packet.charges().depth, 4);
             let mut meter = Meter::new(TransferLimits::default()).unwrap();
-            thaw_data(&packet, &mut meter).unwrap();
+            thaw_data(&mut packet, &mut meter).unwrap();
             assert_eq!(meter.finish().depth, 4);
         }
     }
@@ -1272,9 +1303,9 @@ mod tests {
             Value::text("same"),
             Value::text("same"),
         ]);
-        let packet = freeze(&original, TransferLimits::default()).unwrap();
+        let mut packet = freeze(&original, TransferLimits::default()).unwrap();
         let Value::Seq(result) =
-            thaw(&packet, TransferLimits::default()).unwrap()
+            thaw(&mut packet, TransferLimits::default()).unwrap()
         else {
             panic!("sequence")
         };
@@ -1291,7 +1322,7 @@ mod tests {
     #[test]
     fn real_packet_reconstructs_values_on_another_thread() {
         extern crate std;
-        let packet = std::thread::spawn(|| {
+        let mut packet = std::thread::spawn(|| {
             let value = Value::seq(alloc::vec![
                 Value::text("hello λ\0"),
                 Value::bytes(&[0, 255]),
@@ -1308,7 +1339,7 @@ mod tests {
         .join()
         .unwrap();
         std::thread::spawn(move || {
-            let value = thaw(&packet, TransferLimits::default()).unwrap();
+            let value = thaw(&mut packet, TransferLimits::default()).unwrap();
             let Value::Seq(parts) = &value else { panic!("sequence") };
             assert_eq!(parts[0], Value::text("hello λ\0"));
             assert_eq!(parts[1], Value::bytes(&[0, 255]));

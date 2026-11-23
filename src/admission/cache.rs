@@ -31,8 +31,10 @@ codec::codec_struct!(Side {
     written
 });
 
-// The cache is not a transfer quota: an entry is as large as its cold build.
-// The depth bound stays the transfer's, so whatever freezes also thaws.
+// The cache is not a transfer quota: an entry is as large as its cold build,
+// and the store is trusted like the binary, so nothing is charged. The run
+// limits stay unbounded for the encode-side copiers that charge the run
+// meter directly. The depth bound stays the transfer's.
 fn meter() -> Result<Meter, TransferError> {
     Meter::new(TransferLimits {
         run: super::RunLimits {
@@ -47,6 +49,7 @@ fn meter() -> Result<Meter, TransferError> {
         roots: usize::MAX,
         ..TransferLimits::default()
     })
+    .map(Meter::trusted)
 }
 
 /// Encode `value` with its side record over `base`, and the base that a
@@ -75,7 +78,7 @@ pub fn decode<T: Product>(
     let (graph, side) =
         Graph::<T::Owned>::decode::<Side>(bytes, base.map_or(0, Base::len))?;
     let mut meter = meter().map_err(DecodeError::Thaw)?;
-    let (value, next) = source::thaw_entry::<T>(&graph, base, &mut meter)
+    let (value, next) = source::thaw_entry::<T>(graph, base, &mut meter)
         .map_err(DecodeError::Thaw)?;
     Ok((value, side, next))
 }

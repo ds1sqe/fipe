@@ -62,10 +62,10 @@ impl<T: Product> Drop for Locals<T> {
 }
 
 pub(super) fn thaw<N, T: Product>(
-    nodes: &[N],
+    nodes: &mut [N],
     input: &mut Import<'_>,
     mut decode: impl FnMut(
-        &N,
+        &mut N,
         &mut dyn FnMut(usize, &mut Import<'_>) -> Result<T>,
         &mut Import<'_>,
     ) -> Result<T>,
@@ -79,7 +79,7 @@ pub(super) fn thaw<N, T: Product>(
     input.meter.grow(&mut heights, nodes.len())?;
     input.meter.work(nodes.len())?;
     heights.resize(nodes.len(), 0_usize);
-    for (index, node) in nodes.iter().enumerate().rev() {
+    for (index, node) in nodes.iter_mut().enumerate().rev() {
         input.meter.allocation::<T>(4)?;
         input.meter.node()?;
         let mut height = 1;

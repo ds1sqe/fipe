@@ -38,7 +38,9 @@ impl<T: ?Sized> Codec for Ref<T> {
 pub(crate) trait Product: Sized {
     type Owned: Send + Codec;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned>;
-    fn thaw(frozen: &Self::Owned, input: &mut Import<'_>) -> Result<Self>;
+    // A cache import may move owned leaves out of `frozen`; a transfer
+    // import copies them and leaves its packet unchanged.
+    fn thaw(frozen: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self>;
     // None visits a structural field; Some visits a shared ordinal. Both
     // events let callers pay before traversing metadata, including leaves.
     fn refs(
@@ -63,6 +65,18 @@ impl<T: Product> Owner<T> {
     }
     pub(super) const fn take(&mut self) -> T {
         self.0.take().expect("owned product")
+    }
+    // A cache import moves the frozen leaf out; a transfer import copies it.
+    fn thaw_leaf(
+        &mut self,
+        input: &mut Import<'_>,
+        copy: impl FnOnce(&T, &mut Meter) -> Result<T>,
+    ) -> Result<T> {
+        if input.moving {
+            self.0.take().ok_or_else(invalid)
+        } else {
+            copy(self.0.as_ref().ok_or_else(invalid)?, input.meter)
+        }
     }
 }
 impl<T: Product + Codec> Codec for Owner<T> {
@@ -93,11 +107,11 @@ macro_rules! copied_scalar {
                 out.meter.add(super::TransferBound::Bytes, $bytes)?;
                 Ok(*self)
             }
-            fn thaw(value: &Self, input: &mut Import<'_>) -> Result<Self> {
+            fn thaw(value: &mut Self, input: &mut Import<'_>) -> Result<Self> {
                 if !input.meter.data_only {
                     input.meter.work(1)?;
                 }
-                let $value = value;
+                let $value = &*value;
                 input.meter.add(super::TransferBound::Bytes, $bytes)?;
                 Ok(*value)
             }
@@ -176,7 +190,7 @@ impl<T: Product, const N: usize> Product for [T; N] {
         }
         Ok(result)
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         if value.len() != N {
             return Err(invalid());
         }
@@ -217,14 +231,18 @@ impl<T: Product, const N: usize> Product for [T; N] {
     }
 }
 
+// A cache import moves the decoded leaf out with `$take`.
 macro_rules! copied_product {
-    ($ty:ty, $method:ident) => {
+    ($ty:ty, $method:ident, $take:expr) => {
         impl Product for $ty {
             type Owned = Self;
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self> {
                 out.meter.$method(self)
             }
-            fn thaw(value: &Self, input: &mut Import<'_>) -> Result<Self> {
+            fn thaw(value: &mut Self, input: &mut Import<'_>) -> Result<Self> {
+                if input.moving {
+                    return Ok($take(value));
+                }
                 input.meter.$method(value)
             }
             fn refs(
@@ -243,29 +261,36 @@ macro_rules! copied_product {
         }
     };
 }
-copied_product!(crate::token::Magnitude, magnitude);
-copied_product!(crate::ast::Literal, literal);
-copied_product!(crate::resolve::Origin, origin);
-copied_product!(crate::types::Subst, substitution);
+copied_product!(crate::token::Magnitude, magnitude, core::mem::take);
+copied_product!(crate::ast::Literal, literal, |value| {
+    core::mem::replace(value, crate::ast::Literal::Unit)
+});
+copied_product!(crate::resolve::Origin, origin, |value| {
+    core::mem::replace(value, crate::resolve::Origin::This)
+});
+copied_product!(crate::types::Subst, substitution, core::mem::take);
 
 macro_rules! owner_copy {
     ($ty:ty) => {
         impl Product for $ty {
-            type Owned = Self;
-            fn freeze(&self, out: &mut Export<'_>) -> Result<Self> {
-                self.transfer_copy(out.meter)
+            type Owned = Owner<Self>;
+            fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+                Ok(Owner::new(self.transfer_copy(out.meter)?))
             }
-            fn thaw(value: &Self, input: &mut Import<'_>) -> Result<Self> {
-                value.transfer_copy(input.meter)
+            fn thaw(
+                value: &mut Self::Owned,
+                input: &mut Import<'_>,
+            ) -> Result<Self> {
+                value.thaw_leaf(input, Self::transfer_copy)
             }
             fn refs(
-                _: &Self,
+                _: &Self::Owned,
                 visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
             ) -> Result<()> {
                 visit(None)?;
                 Ok(())
             }
-            fn remap(_: &mut Self, _: &[usize]) -> Result<()> {
+            fn remap(_: &mut Self::Owned, _: &[usize]) -> Result<()> {
                 Ok(())
             }
             fn release(self) {
@@ -282,12 +307,8 @@ impl Product for crate::resolve::Resolved {
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         Ok(Owner::new(self.transfer_copy(out.meter)?))
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
-        value
-            .0
-            .as_ref()
-            .ok_or_else(invalid)?
-            .transfer_copy(input.meter)
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        value.thaw_leaf(input, Self::transfer_copy)
     }
     fn refs(
         _: &Self::Owned,
@@ -312,12 +333,17 @@ macro_rules! tree_product {
                 out.meter.$copy(self)
             }
             fn thaw(
-                value: &Self::Owned,
+                value: &mut Self::Owned,
                 input: &mut Import<'_>,
             ) -> Result<Self> {
                 let [root] = value.0.as_slice() else {
                     return Err(invalid());
                 };
+                // The codec bounds a decoded tree's depth below the
+                // transfer's, so a moved tree needs no second walk.
+                if input.moving {
+                    return value.0.pop().ok_or_else(invalid);
+                }
                 input.meter.$copy(root)?.0.pop().ok_or_else(invalid)
             }
             fn refs(
@@ -366,7 +392,7 @@ impl<T: Product> Product for core::cell::RefCell<T> {
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         self.borrow().freeze(out)
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         Ok(Self::new(T::thaw(value, input)?))
     }
     fn refs(
@@ -389,7 +415,7 @@ impl Product for crate::typed::TypedLink {
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         (**self).freeze(out)
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         Ok(<Rc<crate::typed::Typed> as Product>::thaw(value, input)?.into())
     }
     fn refs(
@@ -413,7 +439,7 @@ impl Product for crate::admission::ContractLink {
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         self.rc().freeze(out)
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         Ok(<Rc<crate::admission::SourceContract> as Product>::thaw(
             value, input,
         )?
@@ -440,7 +466,10 @@ impl Product for String {
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self> {
         out.meter.text(self)
     }
-    fn thaw(value: &Self, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self, input: &mut Import<'_>) -> Result<Self> {
+        if input.moving {
+            return Ok(core::mem::take(value));
+        }
         input.meter.text(value)
     }
     fn refs(
@@ -477,7 +506,7 @@ impl<T: Product> Product for Vec<T> {
         }
         Ok(values)
     }
-    fn thaw(values: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(values: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         input.meter.edges(values.len())?;
         input.meter.add(super::TransferBound::Bytes, 8)?;
         input.meter.payload::<T>(values.len())?;
@@ -523,11 +552,11 @@ impl<T: Product> Product for Option<T> {
         out.meter.add(super::TransferBound::Bytes, 1)?;
         self.as_ref().map(|value| value.freeze(out)).transpose()
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         input.meter.work(1)?;
         input.meter.add(super::TransferBound::Bytes, 1)?;
         value
-            .as_ref()
+            .as_mut()
             .map(|value| T::thaw(value, input))
             .transpose()
     }
@@ -561,7 +590,7 @@ impl<T: Product> Product for Box<T> {
         out.meter.allocation::<T::Owned>(1)?;
         Ok(Box::new((**self).freeze(out)?))
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         input.meter.payload::<T>(1)?;
         input.meter.allocation::<T>(1)?;
         Ok(Self::new(T::thaw(value, input)?))
@@ -649,7 +678,7 @@ impl<K: Product + Ord + MapKey, V: Product> Product for BTreeMap<K, V> {
         }
         Ok(values)
     }
-    fn thaw(values: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(values: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         input.meter.add(super::TransferBound::Bytes, 8)?;
         let mut owned = Owner::new(Self::new());
         for (key, value) in values {
@@ -726,8 +755,8 @@ macro_rules! tuple {
         impl<$($ty:Product),+> Product for ($($ty,)+) {
             type Owned = ($($ty::Owned,)+);
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> { Ok(($(self.$index.freeze(out)?,)+)) }
-            fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
-                let mut values = ($(Owner::new($ty::thaw(&value.$index, input)?),)+);
+            fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+                let mut values = ($(Owner::new($ty::thaw(&mut value.$index, input)?),)+);
                 Ok(($(values.$index.take(),)+))
             }
             fn refs(value: &Self::Owned, visit: &mut dyn FnMut(Option<usize>) -> Result<()>) -> Result<()> {
@@ -758,10 +787,10 @@ macro_rules! product_struct {
                     Ok($frozen { $($field: self.$field.freeze(out)?,)* })
                 })
             }
-            fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+            fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
                 input.product(|input| {
                     if !input.meter.data_only { input.meter.node()?; }
-                    $(let mut $field = Owner::new(<$ty as Product>::thaw(&value.$field, input)?);)*
+                    $(let mut $field = Owner::new(<$ty as Product>::thaw(&mut value.$field, input)?);)*
                     Ok(Self { $($field: $field.take(),)* $($($omitted: Default::default(),)+)? })
                 })
             }
@@ -837,7 +866,7 @@ macro_rules! product_enum {
                 })
                 })
             }
-            fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+            fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
                 input.product(|input| {
                 input.meter.node()?;
                 input.meter.add(super::TransferBound::Bytes, 1)?;
@@ -931,7 +960,7 @@ macro_rules! registry {
             fn remap(&mut self, indexes: &[usize]) -> Result<()> {
                 match self { Self::Vacant => Err(invalid()), $(Self::$kind(value) => <$original as Product>::remap(value, indexes),)+ Self::Witnesses(values) => <Vec<Witness> as Product>::remap(values, indexes) }
             }
-            fn thaw(&self, input: &mut Import<'_>) -> Result<Local> {
+            fn thaw(&mut self, input: &mut Import<'_>) -> Result<Local> {
                 if let Self::Big(value) = self {
                     if !input.meter.data_only { input.meter.work(1)?; }
                     if !super::canonical_big(value.negative, &value.magnitude) {
@@ -984,7 +1013,7 @@ macro_rules! registry {
                 out.schedule(index, Pending::$kind(Rc::clone(self)))?;
                 Ok(Ref(index, PhantomData))
             }
-            fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+            fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
                 if !input.meter.data_only { input.meter.edges(1)?; }
                 input.meter.add(super::TransferBound::Bytes, 8)?;
                 match input.locals.get(value.0) { Some(Local::$kind(value)) => Ok(Rc::clone(value)), _ => Err(invalid()) }
@@ -1380,19 +1409,21 @@ fn node_order(
 }
 
 impl<F> Graph<F> {
-    fn import<'m>(&self, meter: &'m mut Meter) -> Result<Import<'m>> {
-        self.import_from(meter, None)
+    fn import<'m>(&mut self, meter: &'m mut Meter) -> Result<Import<'m>> {
+        self.import_from(meter, None, false)
     }
     // A cache entry's first ordinals are the nodes of its decoded base.
     fn import_from<'m>(
-        &self,
+        &mut self,
         meter: &'m mut Meter,
         base: Option<&Base>,
+        moving: bool,
     ) -> Result<Import<'m>> {
         let mut input = Import {
             meter,
             locals: Vec::new(),
             depth: 0,
+            moving,
         };
         let offset = base.map_or(0, |base| base.locals.len());
         input.meter.grow(
@@ -1404,7 +1435,7 @@ impl<F> Graph<F> {
                 .locals
                 .push(local.as_ref().ok_or_else(invalid)?.share());
         }
-        for (index, node) in self.nodes.iter().enumerate() {
+        for (index, node) in self.nodes.iter_mut().enumerate() {
             let index = offset + index;
             // Data references already resolve against this child-first prefix
             // during Value::thaw. Source products can contain opaque ordinals.
@@ -1430,10 +1461,10 @@ impl<F> Graph<F> {
 }
 
 impl Snapshot {
-    pub fn thaw(&self, meter: &mut Meter) -> Result<Run> {
+    pub fn thaw(&mut self, meter: &mut Meter) -> Result<Run> {
         meter.payload::<Run>(1)?;
         let mut input = self.import(meter)?;
-        let mut run = Owner::new(Run::thaw(&self.root, &mut input)?);
+        let mut run = Owner::new(Run::thaw(&mut self.root, &mut input)?);
         let value = run.0.as_ref().expect("staged run");
         input.meter.value_depth(&value.root)?;
         for global in &value.globals {
@@ -1565,7 +1596,7 @@ impl Data {
     }
 
     pub(super) fn thaw_data(
-        &self,
+        &mut self,
         meter: &mut Meter,
     ) -> Result<crate::value::Value> {
         meter.data_only = true;
@@ -1574,7 +1605,8 @@ impl Data {
         meter.run.nodes(self.nodes.len())?;
         self.data_depth(meter)?;
         // Meter::new already reserved the root cleanup worklist.
-        crate::value::Value::thaw_prepaid(&self.root, &mut self.import(meter)?)
+        let mut input = self.import(meter)?;
+        crate::value::Value::thaw_prepaid(&mut self.root, &mut input)
     }
 
     // Each previously decoded backing allocation has one height, even when
@@ -1661,6 +1693,10 @@ pub struct Import<'m> {
     pub meter: &'m mut Meter,
     locals: Vec<Local>,
     depth: usize,
+    // A cache import consumes its decoded graph: owned leaves move out of
+    // it instead of being copied. A transfer import never sets this, so its
+    // packet is left unchanged for another attempt.
+    moving: bool,
 }
 impl Import<'_> {
     fn product<T>(
@@ -1865,16 +1901,17 @@ pub fn freeze_entry<T: Product>(
     Ok((graph, Base { keys, locals }))
 }
 
-/// Thaw a decoded cache entry over its decoded base. Its producers own its
-/// other new nodes, as an imported snapshot's producer does.
+/// Thaw a decoded cache entry over its decoded base, consuming it. Its
+/// producers own its other new nodes, as an imported snapshot's producer
+/// does.
 pub fn thaw_entry<T: Product>(
-    graph: &Graph<T::Owned>,
+    mut graph: Graph<T::Owned>,
     base: Option<&Base>,
     meter: &mut Meter,
 ) -> Result<(T, Base)> {
     let offset = base.map_or(0, Base::len);
-    let mut input = graph.import_from(meter, base)?;
-    let mut value = Owner::new(T::thaw(&graph.root, &mut input)?);
+    let mut input = graph.import_from(meter, base, true)?;
+    let mut value = Owner::new(T::thaw(&mut graph.root, &mut input)?);
     let next = Base::decoded(&input.locals);
     input.attach_entry(offset)?;
     Ok((value.take(), next))
@@ -1917,7 +1954,7 @@ codec::codec_enum!(FrozenValue {
 
 impl crate::value::Value {
     fn thaw_prepaid(
-        value: &FrozenValue,
+        value: &mut FrozenValue,
         input: &mut Import<'_>,
     ) -> Result<Self> {
         input.meter.add(super::TransferBound::Bytes, 1)?;
@@ -1998,7 +2035,7 @@ impl Product for crate::value::Value {
             Self::F32(_) | Self::F64(_) => return Err(invalid()),
         })
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         input.meter.allocation::<Self>(4)?;
         Self::thaw_prepaid(value, input)
     }
@@ -2078,7 +2115,7 @@ impl Product for Rc<Witnesses> {
         out.schedule(index, Pending::Witnesses(Self::clone(self)))?;
         Ok(Ref(index, PhantomData))
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         input.meter.add(super::TransferBound::Bytes, 8)?;
         input.meter.edges(1)?;
         match input.locals.get(value.0) {
@@ -2107,7 +2144,7 @@ impl Product for crate::value::Meaning {
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         out.meter.ir_type(self.as_type())
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         Ok(Self::new(<crate::ir::Type as Product>::thaw(value, input)?))
     }
     fn refs(
@@ -2170,20 +2207,24 @@ impl Product for crate::value::Packed {
             association,
         })
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         // Its private payload's iterative release uses one temporary Rc shell.
         input.meter.allocation::<Self>(1)?;
         input.meter.allocation::<usize>(2)?;
         input.meter.allocation::<crate::value::Value>(4)?;
-        let source =
-            <Rc<crate::value::Meaning> as Product>::thaw(&value.source, input)?;
-        let target =
-            <Rc<crate::value::Meaning> as Product>::thaw(&value.target, input)?;
+        let source = <Rc<crate::value::Meaning> as Product>::thaw(
+            &mut value.source,
+            input,
+        )?;
+        let target = <Rc<crate::value::Meaning> as Product>::thaw(
+            &mut value.target,
+            input,
+        )?;
         let mut payload =
-            Owner::new(crate::value::Value::thaw(&value.value, input)?);
+            Owner::new(crate::value::Value::thaw(&mut value.value, input)?);
         let association =
             <Option<Rc<crate::value::PackAssociation>> as Product>::thaw(
-                &value.association,
+                &mut value.association,
                 input,
             )?;
         Ok(Self::transfer_roots(
@@ -2230,7 +2271,7 @@ impl Product for crate::admission::Contracts {
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         self.0.freeze(out)
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         Ok(Self(
             <Vec<Rc<crate::admission::SourceContract>> as Product>::thaw(
                 value, input,
@@ -2266,7 +2307,7 @@ pub struct FrozenCatalog {
     tables: <Rc<core::cell::RefCell<crate::ir::Tables>> as Product>::Owned,
     interface: <Rc<crate::admission::Interface> as Product>::Owned,
     prelude_selectors: <Vec<Option<usize>> as Product>::Owned,
-    generations: crate::admission::producer::Generations,
+    generations: <crate::admission::producer::Generations as Product>::Owned,
     revision: u64,
 }
 codec::codec_struct!(FrozenCatalog {
@@ -2287,22 +2328,25 @@ impl Product for crate::admission::producer::Catalog {
             revision: self.revision.freeze(out)?,
         })
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         let tables =
             <Rc<core::cell::RefCell<crate::ir::Tables>> as Product>::thaw(
-                &value.tables,
+                &mut value.tables,
                 input,
             )?;
         let interface = <Rc<crate::admission::Interface> as Product>::thaw(
-            &value.interface,
+            &mut value.interface,
             input,
         )?;
         let prelude_selectors = <Vec<Option<usize>> as Product>::thaw(
-            &value.prelude_selectors,
+            &mut value.prelude_selectors,
             input,
         )?;
-        let generations = value.generations.transfer_copy(input.meter)?;
-        let revision = u64::thaw(&value.revision, input)?;
+        let generations = crate::admission::producer::Generations::thaw(
+            &mut value.generations,
+            input,
+        )?;
+        let revision = u64::thaw(&mut value.revision, input)?;
         Self::transfer_reconstruct(
             tables,
             interface,
@@ -2357,22 +2401,22 @@ impl Product for crate::admission::producer::Producer {
             canonical: view.canonical.freeze(out)?,
         })
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         let latest =
             <Option<Rc<crate::admission::producer::Catalog>> as Product>::thaw(
-                &value.latest,
+                &mut value.latest,
                 input,
             )?;
         let intrinsics = <Rc<crate::admission::Interface> as Product>::thaw(
-            &value.intrinsics,
+            &mut value.intrinsics,
             input,
         )?;
         let mut canonical = Owner::new(crate::decl::Declarations::thaw(
-            &value.canonical,
+            &mut value.canonical,
             input,
         )?);
-        let next_revision = u64::thaw(&value.next_revision, input)?;
-        let next_generation = u64::thaw(&value.next_generation, input)?;
+        let next_revision = u64::thaw(&mut value.next_revision, input)?;
+        let next_generation = u64::thaw(&mut value.next_generation, input)?;
         Ok(Self::transfer_reconstruct(
             latest,
             next_revision,
@@ -2422,7 +2466,7 @@ macro_rules! type_forest {
                 self.0.freeze(out)
             }
             fn thaw(
-                value: &Self::Owned,
+                value: &mut Self::Owned,
                 input: &mut Import<'_>,
             ) -> Result<Self> {
                 Ok(Self(<Vec<$ty> as Product>::thaw(value, input)?))
@@ -2453,7 +2497,7 @@ impl Product for crate::value::resource::ResourceCache {
             .inspect(|meter| self.transfer_snapshot(usize::MAX, meter))?
             .freeze(out)
     }
-    fn thaw(value: &Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         let mut entries =
             Owner::new(<Vec<(usize, Rc<()>)> as Product>::thaw(value, input)?);
         let mut ordinals = Vec::new();
@@ -2527,7 +2571,7 @@ pub(super) mod tests {
 
     #[test]
     fn malformed_numeric_source_nodes_refuse_before_reconstruction() {
-        for value in [
+        for mut value in [
             FrozenValue::F32(f32::NAN.to_bits()),
             FrozenValue::F32(f32::INFINITY.to_bits()),
             FrozenValue::F64(f64::NAN.to_bits()),
@@ -2538,9 +2582,10 @@ pub(super) mod tests {
                 meter: &mut meter,
                 locals: Vec::new(),
                 depth: 0,
+                moving: false,
             };
             assert!(matches!(
-                Value::thaw(&value, &mut input),
+                Value::thaw(&mut value, &mut input),
                 Err(TransferError::InvalidPacket { .. })
             ));
         }
@@ -2550,7 +2595,7 @@ pub(super) mod tests {
             (false, "9223372036854775808", true),
             (true, "9223372036854775809", true),
         ] {
-            let node = FrozenNode::Big(Box::new(FrozenBig {
+            let mut node = FrozenNode::Big(Box::new(FrozenBig {
                 negative,
                 magnitude: crate::token::Magnitude::parse(number, 10).unwrap(),
             }));
@@ -2559,6 +2604,7 @@ pub(super) mod tests {
                 meter: &mut meter,
                 locals: Vec::new(),
                 depth: 0,
+                moving: false,
             };
             let result = node.thaw(&mut input);
             if valid {
@@ -2627,7 +2673,12 @@ pub(super) mod tests {
             else {
                 panic!("catalog")
             };
-            let spaces = catalog.generations.transfer_test_spaces();
+            let spaces = catalog
+                .generations
+                .0
+                .as_mut()
+                .expect("generations")
+                .transfer_test_spaces();
             match mutation {
                 0 => spaces
                     .iter_mut()
@@ -2734,15 +2785,17 @@ pub(super) mod tests {
         fn roundtrip<T: Product + PartialEq + core::fmt::Debug>(value: T) {
             let mut meter = Meter::new(TransferLimits::default()).unwrap();
             let mut export = Export::new(&mut meter);
-            let frozen = value.freeze(&mut export).unwrap();
+            let mut frozen = value.freeze(&mut export).unwrap();
             assert!(export.finish().unwrap().is_empty());
             let mut meter = Meter::new(TransferLimits::default()).unwrap();
             let mut input = Import {
                 meter: &mut meter,
                 locals: Vec::new(),
                 depth: 0,
+                moving: false,
             };
-            let restored = Owner::new(T::thaw(&frozen, &mut input).unwrap());
+            let restored =
+                Owner::new(T::thaw(&mut frozen, &mut input).unwrap());
             assert_eq!(&value, restored.get());
             value.release();
         }
@@ -3040,7 +3093,7 @@ pub(super) mod tests {
                 )
                 .unwrap(),
         );
-        let snapshot =
+        let mut snapshot =
             Snapshot::freeze(run.0.as_ref().unwrap(), &mut meter).unwrap();
         let exported = meter.finish();
         assert!(exported.bytes > "hello λ".len());
@@ -3855,7 +3908,7 @@ pub(super) mod tests {
             Value::Meaning(target),
             Value::Function(Rc::new(function))
         ]));
-        let snapshot = Snapshot::freeze(run.get(), &mut meter).unwrap();
+        let mut snapshot = Snapshot::freeze(run.get(), &mut meter).unwrap();
         std::thread::spawn(move || {
             let mut meter = Meter::new(limits).unwrap();
             let restored = Owner::new(snapshot.thaw(&mut meter).unwrap());
@@ -3976,7 +4029,7 @@ pub(super) mod tests {
         ));
         let definitions = run.get().program.definitions.clone();
         let bodies = run.get().program.bodies.len();
-        let snapshot = Snapshot::freeze(run.get(), &mut meter).unwrap();
+        let mut snapshot = Snapshot::freeze(run.get(), &mut meter).unwrap();
         let mut meter = Meter::new(limits).unwrap();
         let restored = Owner::new(snapshot.thaw(&mut meter).unwrap());
         assert_eq!(restored.get().program.definitions, definitions);
@@ -4120,13 +4173,14 @@ mod diagnostic_tests {
         });
         let mut meter = Meter::new(TransferLimits::default()).unwrap();
         let mut out = Export::new(&mut meter);
-        let frozen = typed.freeze(&mut out).unwrap();
+        let mut frozen = typed.freeze(&mut out).unwrap();
         let mut input = Import {
             meter: &mut meter,
             locals: Vec::new(),
             depth: 0,
+            moving: false,
         };
-        assert!(typed::Typed::thaw(&frozen, &mut input)
+        assert!(typed::Typed::thaw(&mut frozen, &mut input)
             .unwrap()
             .documentation
             .is_empty());

@@ -70,7 +70,7 @@ impl Leaf {
             }
         })
     }
-    fn thaw(&self, input: &mut Import<'_>) -> Result<DefaultValue> {
+    fn thaw(&mut self, input: &mut Import<'_>) -> Result<DefaultValue> {
         Ok(match self {
             Self::Prepared {
                 contract,
@@ -223,8 +223,8 @@ impl Product for DefaultValue {
             })?;
         Ok(Frozen(nodes))
     }
-    fn thaw(frozen: &Frozen, input: &mut Import<'_>) -> Result<Self> {
-        super::tree::thaw(&frozen.0, input, |node, child, input| {
+    fn thaw(frozen: &mut Frozen, input: &mut Import<'_>) -> Result<Self> {
+        super::tree::thaw(&mut frozen.0, input, |node, child, input| {
             input.meter.add(super::super::TransferBound::Bytes, 1)?;
             let value = match node {
                 Node::Record { ty, fields } => {
@@ -352,7 +352,7 @@ mod tests {
                 };
                 let mut meter = Meter::new(limits).unwrap();
                 let mut out = Export::new(&mut meter);
-                let frozen = source.get().freeze(&mut out).unwrap();
+                let mut frozen = source.get().freeze(&mut out).unwrap();
                 assert_eq!(frozen.0.len(), 10_001);
                 let mut short = Meter::new(TransferLimits {
                     depth: 10_000,
@@ -372,9 +372,10 @@ mod tests {
                     meter: &mut meter,
                     locals: Vec::new(),
                     depth: 0,
+                    moving: false,
                 };
                 let restored = Owner::new(
-                    DefaultValue::thaw(&frozen, &mut input).unwrap(),
+                    DefaultValue::thaw(&mut frozen, &mut input).unwrap(),
                 );
                 let mut cursor = restored.get();
                 let mut count = 1;
