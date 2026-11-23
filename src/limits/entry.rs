@@ -1037,8 +1037,14 @@ impl Pass<'_> {
                 known,
                 &result,
             );
+            // The test's check enters a value of this type; a check with
+            // no target is a divisor's, lowered as a nonzero test.
             for check in &mut self.typed.checks[start..] {
                 check.test_count = test_count;
+                check.target.get_or_insert_with(|| Type::Named {
+                    name: name.clone(),
+                    arguments: arguments.to_vec(),
+                });
             }
             if result.boolean == Some(false)
                 || result.failure == Some(super::known::Failure::Fault)

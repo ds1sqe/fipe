@@ -4013,3 +4013,70 @@ fn a_derived_default_at_a_generic_function_parameter_is_refused() {
         }
     }
 }
+
+/// All four paths Fault with a failed entry.
+#[track_caller]
+fn assert_failed(entries: &[&str]) {
+    for (path, end) in
+        ["script", "checked script", "session", "checked session"]
+            .iter()
+            .zip(ends(entries))
+    {
+        assert!(
+            matches!(&end, End::Fault(fault) if fault.contains("Failed")),
+            "{path}: {entries:?}: {end:?}"
+        );
+    }
+}
+
+// A record's test that is not proved at its construction enters the
+// constructed value at run time (06-limits §Gates), whatever form the
+// test takes; it once lowered as a divisor test and panicked.
+#[test]
+fn an_unproved_record_test_enters_the_constructed_value() {
+    for (test, refuted) in [
+        ("self.n == 5", "refuted entry against R"),
+        ("(u => u.n == 5) self", "Failed"),
+    ] {
+        let ty = format!("type R {{ n: Integer }} where {test}");
+        assert_value(&[&ty, "b = R 5", "b.n"], &int(5));
+        assert_value(&[&ty, "b = R (host.good 5)", "b.n"], &int(5));
+        assert_failed(&[&ty, "b = R (host.good 4)", "b.n"]);
+        assert_failed(&[&ty, "b = R { n: host.good 4 }", "b.n"]);
+        assert_diagnostic(&[&ty, "b = R 4", "b.n"], &[refuted]);
+        let make = "mk: Integer -> R = x => R x";
+        assert_value(&[&ty, make, "(mk 5).n"], &int(5));
+        assert_failed(&[&ty, make, "(mk 4).n"]);
+    }
+}
+
+#[test]
+fn a_record_test_applying_a_function_to_self_runs() {
+    let phantom = "type P<T>: Default { n: Integer = 5 } where \
+                   (u => u.n == 5) self";
+    assert_value(&[phantom, "b: P<Bool> = P 5", "b.n"], &int(5));
+    assert_failed(&[phantom, "b: P<Bool> = P (host.good 4)", "b.n"]);
+    assert_diagnostic(&[phantom, "b: P<Bool> = P 4", "b.n"], &["Failed"]);
+    // These tests read only the default, so every value enters.
+    for (ty, place) in [
+        (
+            "type P<T>: Default { n: Integer = 5 } where \
+             (u => u.n == 5) self.default",
+            "b: P<Bool>",
+        ),
+        (
+            "type P: Default { n: Integer = 5 } where \
+             (u => u.n == 5) self.default",
+            "b",
+        ),
+    ] {
+        assert_value(&[ty, &format!("{place} = P 5"), "b.n"], &int(5));
+        let line = format!("{place} = P (host.good 4)");
+        assert_value(&[ty, &line, "b.n"], &int(4));
+    }
+    let generic = "type P<T: Eq> { n: T, m: T } where (u => u.n == u.m) self";
+    assert_value(&[generic, "b = P (host.good 4) 4", "b.n"], &int(4));
+    assert_failed(&[generic, "b = P (host.good 4) 3", "b.n"]);
+    assert_value(&[generic, "mk = x y => P x y", "(mk 3 3).n"], &int(3));
+    assert_failed(&[generic, "mk = x y => P x y", "(mk 3 4).n"]);
+}
