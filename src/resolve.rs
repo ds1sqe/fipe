@@ -2738,30 +2738,43 @@ impl<'a> Resolver<'a> {
         let mut fields = Vec::new();
         for member in members {
             match member {
-                Member::Field(field) => {
-                    self.documentation(field.doc.as_ref());
-                    self.ty(field.ty);
-                    if let Some(default) = field.default {
-                        self.scopes.push(fields.clone());
-                        self.default_expression(default);
-                        self.scopes.pop();
-                    }
-                    fields.push((
-                        last(&field.name),
-                        Target::Local {
-                            site: field.name.span,
-                        },
-                    ));
-                }
-                Member::Constructor { fields, doc, .. } => {
+                Member::Field(field) => self.walk_field(field, &mut fields),
+                // A constructor's defaults see its own earlier fields
+                // only.
+                Member::Constructor {
+                    fields: payload,
+                    doc,
+                    ..
+                } => {
                     self.documentation(doc.as_ref());
-                    for field in fields {
-                        self.documentation(field.doc.as_ref());
-                        self.ty(field.ty);
+                    let mut earlier = Vec::new();
+                    for field in payload {
+                        self.walk_field(field, &mut earlier);
                     }
                 }
             }
         }
+    }
+
+    /// One field: its default sees `earlier`, which it then joins.
+    fn walk_field(
+        &mut self,
+        field: &crate::ast::Field,
+        earlier: &mut Vec<(String, Target)>,
+    ) {
+        self.documentation(field.doc.as_ref());
+        self.ty(field.ty);
+        if let Some(default) = field.default {
+            self.scopes.push(earlier.clone());
+            self.default_expression(default);
+            self.scopes.pop();
+        }
+        earlier.push((
+            last(&field.name),
+            Target::Local {
+                site: field.name.span,
+            },
+        ));
     }
 
     fn structural_parameters(&mut self, target: TypeId) {

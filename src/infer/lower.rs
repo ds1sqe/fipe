@@ -1287,8 +1287,8 @@ impl<'a> Infer<'a> {
         (callee.ty, fields)
     }
 
-    /// Record field defaults, checked against their field's type with
-    /// the fields before them in scope.
+    /// Record and sum constructor field defaults, checked against their
+    /// field's type with the fields before them in scope.
     pub(super) fn field_defaults(
         &mut self,
         name: &Name,
@@ -1297,21 +1297,41 @@ impl<'a> Infer<'a> {
         let ty = Type::named(Origin::This, &super::last(name), Vec::new());
         self.self_type = Some(ty);
         for member in members.unwrap_or_default() {
-            if let Member::Field(field) = member {
-                let field_ty = self.lower_here(field.ty);
-                if let Some(default) = field.default {
-                    let expected =
-                        super::Expected::new(field_ty.clone(), field.name.span)
-                            .at(crate::typed::Place::Field {
-                                owner: super::last(name),
-                                name: super::last(&field.name),
-                            });
-                    self.expr(default, Some(&expected));
+            match member {
+                Member::Field(field) => {
+                    let place = crate::typed::Place::Field {
+                        owner: super::last(name),
+                        name: super::last(&field.name),
+                    };
+                    self.field_default(field, place);
                 }
-                self.bind_local(&field.name, field_ty);
+                // Locals are keyed by span, so one constructor's fields
+                // stay out of another's defaults.
+                Member::Constructor { fields, .. } => {
+                    for field in fields {
+                        self.field_default(field, crate::typed::Place::Payload);
+                    }
+                }
             }
         }
         self.self_type = None;
+    }
+
+    /// Type one field's default at `place`, then bring the field into
+    /// scope for the defaults after it.
+    fn field_default(
+        &mut self,
+        field: &crate::ast::Field,
+        place: crate::typed::Place,
+    ) {
+        let field_ty = self.lower_here(field.ty);
+        if let Some(default) = field.default {
+            let expected =
+                super::Expected::new(field_ty.clone(), field.name.span)
+                    .at(place);
+            self.expr(default, Some(&expected));
+        }
+        self.bind_local(&field.name, field_ty);
     }
 
     /// `Self`, or a type name in value position: its record constructor.
