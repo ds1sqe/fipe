@@ -1,5 +1,6 @@
 //! Constructor defaults retain their actual source links in a flat tree.
 use super::{invalid, Export, Import, Owner, Product, Result};
+use crate::admission::cache::codec::{codec_enum, codec_struct};
 use crate::{token::Span, typed::DefaultValue, types::Type};
 use alloc::{boxed::Box, vec::Vec};
 
@@ -30,6 +31,18 @@ enum Leaf {
     Expression(Owned<Box<crate::typed::DeclaredExpression>>),
     Type(Owned<Type>),
 }
+codec_struct!(Frozen { 0 });
+codec_enum!(Node {
+    Record { ty, fields },
+    Array { ty, element },
+    Leaf(a),
+});
+codec_enum!(Leaf {
+    Prepared { contract, selected, meanings, ty },
+    Declared { origin, value },
+    Expression(a),
+    Type(a),
+});
 impl Leaf {
     fn freeze(value: &DefaultValue, out: &mut Export<'_>) -> Result<Self> {
         Ok(match value {
@@ -338,13 +351,7 @@ mod tests {
                     ..TransferLimits::default()
                 };
                 let mut meter = Meter::new(limits).unwrap();
-                let mut out = Export {
-                    meter: &mut meter,
-                    keys: alloc::collections::BTreeMap::new(),
-                    nodes: Vec::new(),
-                    pending: Vec::new(),
-                    depth: 0,
-                };
+                let mut out = Export::new(&mut meter);
                 let frozen = source.get().freeze(&mut out).unwrap();
                 assert_eq!(frozen.0.len(), 10_001);
                 let mut short = Meter::new(TransferLimits {
@@ -352,13 +359,7 @@ mod tests {
                     ..limits
                 })
                 .unwrap();
-                let mut out = Export {
-                    meter: &mut short,
-                    keys: alloc::collections::BTreeMap::new(),
-                    nodes: Vec::new(),
-                    pending: Vec::new(),
-                    depth: 0,
-                };
+                let mut out = Export::new(&mut short);
                 assert!(matches!(
                     source.get().freeze(&mut out),
                     Err(crate::admission::TransferError::LimitExceeded {

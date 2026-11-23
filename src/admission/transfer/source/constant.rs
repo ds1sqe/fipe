@@ -1,6 +1,7 @@
 //! Prepared constants keep their nominal roots in the shared registry, while
 //! their owned children use a separate flat arena.
 use super::{invalid, Export, Import, Product, Ref, Result};
+use crate::admission::cache::codec::{codec_enum, codec_struct};
 use crate::{ir::Constant, token::Magnitude, value::Meaning};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 
@@ -27,6 +28,18 @@ enum Node {
         value: usize,
     },
 }
+codec_struct!(Frozen { 0 });
+codec_enum!(Node {
+    Unit,
+    Integer { negative, magnitude },
+    F32(a),
+    F64(a),
+    Text(a),
+    Sequence(a),
+    Tuple(a),
+    Record { meaning, constructor, fields },
+    Packed { source, target, value },
+});
 
 fn children(
     indices: &[usize],
@@ -248,13 +261,7 @@ mod tests {
                     ..TransferLimits::default()
                 };
                 let mut meter = Meter::new(limits).unwrap();
-                let mut out = Export {
-                    meter: &mut meter,
-                    keys: alloc::collections::BTreeMap::new(),
-                    nodes: Vec::new(),
-                    pending: Vec::new(),
-                    depth: 0,
-                };
+                let mut out = Export::new(&mut meter);
                 let frozen = source.get().freeze(&mut out).unwrap();
                 assert_eq!(frozen.0.len(), 10_001);
                 let mut meter = Meter::new(limits).unwrap();
@@ -279,13 +286,7 @@ mod tests {
                     ..limits
                 };
                 let mut meter = Meter::new(less).unwrap();
-                let mut out = Export {
-                    meter: &mut meter,
-                    keys: alloc::collections::BTreeMap::new(),
-                    nodes: Vec::new(),
-                    pending: Vec::new(),
-                    depth: 0,
-                };
+                let mut out = Export::new(&mut meter);
                 assert!(matches!(
                     source.get().freeze(&mut out),
                     Err(crate::admission::TransferError::LimitExceeded {

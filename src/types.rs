@@ -980,6 +980,26 @@ impl Drop for Subst {
         }
     }
 }
+// The saved equations and solutions, without live trial bookkeeping, as
+// `copied_using` keeps them.
+impl crate::admission::cache::Codec for Subst {
+    fn put(&self, out: &mut crate::admission::cache::Writer) {
+        self.bindings.put(out);
+        self.lengths.0.put(out);
+    }
+    fn get(
+        input: &mut crate::admission::cache::Reader<'_>,
+    ) -> crate::admission::cache::codec::Result<Self> {
+        let bindings = Vec::get(input)?;
+        let lengths = Lengths(Vec::get(input)?);
+        Ok(Self {
+            bindings,
+            lengths,
+            trail: Vec::new(),
+            marks: 0,
+        })
+    }
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Lengths(Vec<(Type, Type)>);
 impl Drop for Lengths {

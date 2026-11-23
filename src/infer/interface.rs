@@ -93,6 +93,45 @@ pub struct Projection {
     modules: Vec<Origin>,
     members: usize,
 }
+crate::admission::cache::codec::codec_struct!(Projection {
+    identity,
+    available,
+    atoms,
+    modules,
+    members
+});
+crate::admission::cache::codec::codec_struct!(Identity {
+    origin,
+    owner,
+    name,
+    claim,
+    shape,
+    owner_shape,
+    binders
+});
+crate::admission::cache::codec::codec_enum!(Atom {
+    Tag(a),
+    Count(a),
+    Bool(a),
+    Text(a),
+    Literal(a),
+    Binary(a),
+    Pipe(a),
+    Call(a),
+    Type(a),
+    Obligations(a),
+    Place(a),
+    Global(a),
+    Origin(a),
+    Local(a),
+    Derived(a),
+    Cast(a),
+    Forms(a),
+    Bounds(a),
+    Mode(a),
+    Rebuild(a),
+    Conversion(a),
+});
 
 impl Projection {
     /// The authenticated transfer owner may retain this actual projection.

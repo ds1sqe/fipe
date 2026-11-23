@@ -1,5 +1,6 @@
 //! Known facts are owned trees; their packet representation is a flat arena.
 use super::{invalid, Export, Import, Owner, Product, Result};
+use crate::admission::cache::codec::codec_struct;
 use crate::{
     limits::known::{Failure, Feed, Function, Known, Range, Take},
     types::{Type, TypeName},
@@ -33,6 +34,29 @@ struct FrozenFunction {
     feeds: Owned<Option<Vec<Feed>>>,
     takes: Owned<Vec<Take>>,
 }
+codec_struct!(Frozen { nodes });
+codec_struct!(Node {
+    failure,
+    meaning,
+    phase,
+    pure,
+    demanded,
+    holding,
+    range,
+    exact,
+    boolean,
+    names,
+    parts,
+    element,
+    constructor,
+    function,
+});
+codec_struct!(FrozenFunction {
+    parameters,
+    result,
+    feeds,
+    takes
+});
 
 impl Product for Known {
     type Owned = Frozen;
@@ -229,13 +253,7 @@ mod tests {
                     ..TransferLimits::default()
                 };
                 let mut meter = Meter::new(limits).unwrap();
-                let mut out = Export {
-                    meter: &mut meter,
-                    keys: alloc::collections::BTreeMap::new(),
-                    nodes: Vec::new(),
-                    pending: Vec::new(),
-                    depth: 0,
-                };
+                let mut out = Export::new(&mut meter);
                 let frozen = source.get().freeze(&mut out).unwrap();
                 assert_eq!(frozen.nodes.len(), 10_001);
                 let mut short = Meter::new(TransferLimits {
@@ -243,13 +261,7 @@ mod tests {
                     ..limits
                 })
                 .unwrap();
-                let mut out = Export {
-                    meter: &mut short,
-                    keys: alloc::collections::BTreeMap::new(),
-                    nodes: Vec::new(),
-                    pending: Vec::new(),
-                    depth: 0,
-                };
+                let mut out = Export::new(&mut short);
                 assert!(matches!(
                     source.get().freeze(&mut out),
                     Err(crate::admission::TransferError::LimitExceeded {

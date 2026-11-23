@@ -1504,6 +1504,7 @@ pub struct Generations {
     spaces: Vec<Vec<u64>>,
     rows: Vec<Vec<u64>>,
 }
+super::cache::codec::codec_struct!(Generations { spaces, rows });
 impl Generations {
     pub(crate) fn transfer_copy(
         &self,
@@ -1910,7 +1911,7 @@ impl Producer {
     }
 
     /// A fresh producer over valid `declarations`, with nothing published.
-    fn new(
+    pub(crate) fn new(
         declarations: &crate::decl::Declarations,
         prepared: Option<&crate::library::Prepared>,
         interface_limits: super::Limits,
@@ -2310,9 +2311,38 @@ impl Executable {
         interface_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<CheckedReport, super::PrepareError> {
+        let owner = Producer::new(input.0, None, interface_limits, limits)?;
+        Self::script_owned(
+            &owner,
+            source,
+            home,
+            files_text,
+            input,
+            options,
+            interface_limits,
+            limits,
+        )
+    }
+
+    /// Check a script as [`Self::check_script`] does, published by `owner`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the script inputs of check_script plus its owner"
+    )]
+    pub(crate) fn script_owned(
+        owner: &Rc<Producer>,
+        source: &str,
+        home: &str,
+        files_text: Vec<(String, String)>,
+        input: (
+            &crate::decl::Declarations,
+            Option<&crate::library::Prepared>,
+        ),
+        options: check::Options,
+        interface_limits: super::Limits,
+        limits: super::ProducerLimits,
+    ) -> Result<CheckedReport, super::PrepareError> {
         let (declarations, prepared) = input;
-        let owner =
-            Producer::new(declarations, None, interface_limits, limits)?;
         let meter = Rc::new(RunMeter::new(limits));
         if let Some(prepared) = prepared {
             charge_prepared(prepared, &meter)?;
@@ -2377,7 +2407,7 @@ impl Executable {
             return Ok(report(diagnostics, Vec::new(), None));
         };
         let context = CompileContext::new(
-            Rc::clone(&owner),
+            Rc::clone(owner),
             Rc::clone(&meter),
             interface_limits,
         );
@@ -2398,7 +2428,7 @@ impl Executable {
             Err(diagnostics) => return Ok(report(diagnostics, warnings, None)),
         };
         let prepared = prepare(
-            &owner,
+            owner,
             declarations,
             sources,
             Some(&unit.tables()),

@@ -1,6 +1,10 @@
 //! Owned source products. Shared ownership becomes typed private ordinals;
 //! source syntax, compiler bodies and handler proof remain distinct.
 use super::{invalid, Meter, TransferError};
+use crate::admission::cache::{
+    codec::{self, Result as Decoded},
+    Codec, DecodeError, Reader, Writer,
+};
 use alloc::{
     boxed::Box, collections::BTreeMap, rc::Rc, string::String, vec::Vec,
 };
@@ -15,15 +19,24 @@ impl<T: ?Sized> Clone for Ref<T> {
         *self
     }
 }
+impl<T: ?Sized> Codec for Ref<T> {
+    fn put(&self, out: &mut Writer) {
+        self.0.put(out);
+    }
+    fn get(input: &mut Reader<'_>) -> Decoded<Self> {
+        Ok(Self(usize::get(input)?, PhantomData))
+    }
+}
 
 // This trait maps only this crate's concrete checked products. There is no
-// dynamic type loader, byte format, public constructor or execution wrapper.
+// dynamic type loader, public constructor or execution wrapper; the only
+// byte form is the private compilation cache codec of each owned value.
 #[allow(
     clippy::redundant_pub_crate,
     reason = "associated products contain crate-private cleanup owners"
 )]
 pub(crate) trait Product: Sized {
-    type Owned: Send;
+    type Owned: Send + Codec;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned>;
     fn thaw(frozen: &Self::Owned, input: &mut Import<'_>) -> Result<Self>;
     // None visits a structural field; Some visits a shared ordinal. Both
@@ -50,6 +63,14 @@ impl<T: Product> Owner<T> {
     }
     pub(super) const fn take(&mut self) -> T {
         self.0.take().expect("owned product")
+    }
+}
+impl<T: Product + Codec> Codec for Owner<T> {
+    fn put(&self, out: &mut Writer) {
+        self.get().put(out);
+    }
+    fn get(input: &mut Reader<'_>) -> Decoded<Self> {
+        <T as Codec>::get(input).map(Self::new)
     }
 }
 impl<T: Product> Drop for Owner<T> {
@@ -728,6 +749,7 @@ macro_rules! product_struct {
     };
     ($frozen:ident, $original:path, {$($field:ident: $ty:ty),* $(,)? $(; $($omitted:ident),+)?}, $release:ident) => {
         pub struct $frozen { $($field: <$ty as Product>::Owned,)* }
+        codec::codec_struct!($frozen { $($field),* });
         impl Product for $original {
             type Owned = $frozen;
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
@@ -772,6 +794,35 @@ macro_rules! product_enum {
             $($named { $($field: <$field_ty as Product>::Owned,)* },)*
             $($tuple($(<$item_ty as Product>::Owned,)+),)*
             $($unit,)*
+        }
+        impl Codec for $frozen {
+            fn put(&self, out: &mut Writer) {
+                #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+                enum Tag { $($named,)* $($tuple,)* $($unit,)* }
+                out.nest(|out| match self {
+                    $($frozen::$named { $($field,)* } => { out.uint(Tag::$named as u64); $($field.put(out);)* },)*
+                    $($frozen::$tuple($($item,)+) => { out.uint(Tag::$tuple as u64); $($item.put(out);)+ },)*
+                    $($frozen::$unit => out.uint(Tag::$unit as u64),)*
+                });
+            }
+            fn get(input: &mut Reader<'_>) -> Decoded<Self> {
+                #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+                enum Tag { $($named,)* $($tuple,)* $($unit,)* }
+                input.nest(|input| {
+                    let tag = input.uint()?;
+                    $(if tag == Tag::$named as u64 {
+                        return Ok($frozen::$named { $($field: Codec::get(input)?,)* });
+                    })*
+                    $(if tag == Tag::$tuple as u64 {
+                        $(let $item = Codec::get(input)?;)+
+                        return Ok($frozen::$tuple($($item,)+));
+                    })*
+                    $(if tag == Tag::$unit as u64 {
+                        return Ok($frozen::$unit);
+                    })*
+                    Err(DecodeError::Malformed)
+                })
+            }
         }
         impl Product for $original {
             type Owned = $frozen;
@@ -852,6 +903,26 @@ macro_rules! registry {
                 })
             }
         }
+        impl Pending {
+            fn share(&self) -> Local {
+                match self { $(Self::$kind(value) => Local::$kind(Rc::clone(value)),)+ Self::Witnesses(value) => Local::Witnesses(Rc::clone(value)) }
+            }
+        }
+        impl Codec for FrozenNode {
+            fn put(&self, out: &mut Writer) {
+                match self {
+                    Self::Vacant => out.fail(),
+                    $(Self::$kind(value) => { out.uint(Kind::$kind as u64); value.put(out); },)+
+                    Self::Witnesses(values) => { out.uint(Kind::Witnesses as u64); values.put(out); }
+                }
+            }
+            fn get(input: &mut Reader<'_>) -> Decoded<Self> {
+                let tag = input.uint()?;
+                $(if tag == Kind::$kind as u64 { return Ok(Self::$kind(Codec::get(input)?)); })+
+                if tag == Kind::Witnesses as u64 { return Ok(Self::Witnesses(Codec::get(input)?)); }
+                Err(DecodeError::Malformed)
+            }
+        }
         impl FrozenNode {
             fn refs(&self, visit: &mut dyn FnMut(Option<usize>) -> Result<()>) -> Result<()> {
         visit(None)?;
@@ -885,6 +956,16 @@ macro_rules! registry {
             }
         }
         impl Local {
+            fn share(&self) -> Self {
+                match self { $(Self::$kind(value) => Self::$kind(Rc::clone(value)),)+ Self::Witnesses(value) => Self::Witnesses(Rc::clone(value)) }
+            }
+            // The same identity key an export gives the original allocation.
+            fn key(&self) -> (Kind, usize) {
+                match self {
+                    $(Self::$kind(value) => (Kind::$kind, Rc::as_ptr(value) as usize),)+
+                    Self::Witnesses(value) => (Kind::Witnesses, Rc::as_ptr(value).cast::<()>() as usize),
+                }
+            }
             fn release(self) {
                 match self {
                     $(Self::$kind(value) => { if let Ok(value) = Rc::try_unwrap(value) { value.release(); } },)+
@@ -955,6 +1036,11 @@ pub struct Export<'m> {
     nodes: Vec<FrozenNode>,
     pending: Vec<(usize, Pending)>,
     depth: usize,
+    // Ordinals below `base` name nodes of an already encoded cache entry.
+    base: usize,
+    // A cache export keeps each new node's original allocation alive, so
+    // its address cannot be reused while a later entry is keyed by it.
+    retained: Option<Vec<Option<Local>>>,
 }
 impl<'m> Export<'m> {
     const fn new(meter: &'m mut Meter) -> Self {
@@ -964,7 +1050,21 @@ impl<'m> Export<'m> {
             nodes: Vec::new(),
             pending: Vec::new(),
             depth: 0,
+            base: 0,
+            retained: None,
         }
+    }
+    fn seeded(meter: &'m mut Meter, base: Option<&Base>) -> Self {
+        let mut export = Self::new(meter);
+        if let Some(base) = base {
+            export.keys.clone_from(&base.keys);
+            export.base = base.locals.len();
+        }
+        export.retained = Some(Vec::new());
+        export
+    }
+    fn set(&mut self, index: usize, node: FrozenNode) {
+        self.nodes[index - self.base] = node;
     }
 
     fn product<T>(
@@ -988,18 +1088,25 @@ impl<'m> Export<'m> {
         self.meter
             .identity_insert::<(Kind, usize), usize>(self.keys.len())?;
         self.meter.grow(&mut self.nodes, 1)?;
-        let index = self.nodes.len();
+        let index = self.base + self.nodes.len();
         self.nodes.push(FrozenNode::Vacant);
+        if let Some(retained) = &mut self.retained {
+            retained.push(None);
+        }
         self.keys.insert(key, index);
         Ok(index)
     }
     fn schedule(&mut self, index: usize, value: Pending) -> Result<()> {
+        if let Some(retained) = &mut self.retained {
+            retained[index - self.base] = Some(value.share());
+        }
         // Leaf payloads cannot enqueue another identity. Copy them immediately
         // so a wide collection of strings needs no second queue of Rc owners.
         if matches!(value, Pending::Text(_))
             || (self.meter.data_only && matches!(value, Pending::Big(_)))
         {
-            self.nodes[index] = value.freeze(self)?;
+            let node = value.freeze(self)?;
+            self.set(index, node);
         } else {
             self.meter.grow(&mut self.pending, 1)?;
             self.pending.push((index, value));
@@ -1007,10 +1114,15 @@ impl<'m> Export<'m> {
         Ok(())
     }
     fn finish(mut self) -> Result<Vec<FrozenNode>> {
-        while let Some((index, value)) = self.pending.pop() {
-            self.nodes[index] = value.freeze(&mut self)?;
-        }
+        self.drain()?;
         Ok(self.nodes)
+    }
+    fn drain(&mut self) -> Result<()> {
+        while let Some((index, value)) = self.pending.pop() {
+            let node = value.freeze(self)?;
+            self.set(index, node);
+        }
+        Ok(())
     }
 }
 
@@ -1103,9 +1215,26 @@ fn freeze_graph<T: Product>(
     meter: &mut Meter,
 ) -> Result<Graph<T::Owned>> {
     let mut export = Export::new(meter);
-    let mut root = value.freeze(&mut export)?;
-    let mut nodes = export.finish()?;
-    if nodes.len() <= 1 {
+    let root = value.freeze(&mut export)?;
+    let nodes = export.finish()?;
+    order_graph::<T>(root, nodes, 0, None, meter)
+}
+
+// A cache entry's identity keys and retained owners follow its nodes into
+// their final ordinals.
+type Retained<'a> = (
+    &'a mut BTreeMap<(Kind, usize), usize>,
+    &'a mut Vec<Option<Local>>,
+);
+
+fn order_graph<T: Product>(
+    mut root: T::Owned,
+    mut nodes: Vec<FrozenNode>,
+    base: usize,
+    mut cache: Option<Retained<'_>>,
+    meter: &mut Meter,
+) -> Result<Graph<T::Owned>> {
+    if base == 0 && nodes.len() <= 1 {
         if let Some(node) = nodes.first() {
             node.refs(&mut |child| {
                 meter.work(1)?;
@@ -1118,7 +1247,7 @@ fn freeze_graph<T: Product>(
         }
         return Ok(Graph { root, nodes });
     }
-    let mut indexes = node_order(&nodes, meter)?;
+    let mut indexes = node_order(&nodes, base, meter)?;
     for node in &mut nodes {
         let mut work = 0_usize;
         node.refs(&mut |_| {
@@ -1137,35 +1266,49 @@ fn freeze_graph<T: Product>(
     })?;
     meter.work(work)?;
     T::remap(&mut root, &indexes)?;
+    if let Some((keys, _)) = &mut cache {
+        for index in keys.values_mut() {
+            *index = indexes[*index];
+        }
+    }
     // Each swap installs one node at its final ordinal. Keep the permutation
     // aligned with the nodes until its remaining cycles are empty.
     meter.work(nodes.len())?;
     for start in 0..nodes.len() {
-        while indexes[start] != start {
+        while indexes[base + start] != base + start {
             meter.work(1)?;
-            let destination = indexes[start];
-            indexes.swap(start, destination);
+            let destination = indexes[base + start] - base;
+            indexes.swap(base + start, base + destination);
             nodes.swap(start, destination);
+            if let Some((_, retained)) = &mut cache {
+                retained.swap(start, destination);
+            }
         }
     }
     Ok(Graph { root, nodes })
 }
 
 // A registry built parent-first often already provides reverse topological
-// order. In that case every edge is acyclic by its ordinal alone.
-fn node_order(nodes: &[FrozenNode], meter: &mut Meter) -> Result<Vec<usize>> {
+// order. In that case every edge is acyclic by its ordinal alone. Ordinals
+// below `base` are already placed nodes of an earlier cache entry.
+fn node_order(
+    nodes: &[FrozenNode],
+    base: usize,
+    meter: &mut Meter,
+) -> Result<Vec<usize>> {
+    let end = base.checked_add(nodes.len()).ok_or_else(invalid)?;
     let mut indexes = Vec::new();
-    meter.grow(&mut indexes, nodes.len())?;
+    meter.grow(&mut indexes, end)?;
     meter.work(nodes.len())?;
     let mut forward = true;
     for (index, node) in nodes.iter().enumerate() {
         node.refs(&mut |child| {
             meter.work(1)?;
             if let Some(child) = child {
-                if child >= nodes.len() {
+                if child >= end {
                     return Err(invalid());
                 }
-                forward &= index < child;
+                forward &= child < base || base + index < child;
             }
             Ok(())
         })?;
@@ -1174,7 +1317,8 @@ fn node_order(nodes: &[FrozenNode], meter: &mut Meter) -> Result<Vec<usize>> {
         }
     }
     if forward {
-        indexes.extend((0..nodes.len()).rev());
+        indexes.extend(0..base);
+        indexes.extend((base..end).rev());
         return Ok(indexes);
     }
     let mut colors = Vec::new();
@@ -1214,33 +1358,54 @@ fn node_order(nodes: &[FrozenNode], meter: &mut Meter) -> Result<Vec<usize>> {
                     return Ok(());
                 };
                 meter.edges(1)?;
-                if child >= nodes.len() {
+                if child >= end {
                     return Err(invalid());
                 }
+                if child < base {
+                    return Ok(());
+                }
                 meter.grow(&mut pending, 1)?;
-                pending.push((child, false));
+                pending.push((child - base, false));
                 Ok(())
             })?;
         }
     }
 
-    indexes.resize(nodes.len(), 0);
+    indexes.extend(0..end);
     meter.work(order.len())?;
     for (destination, source) in order.iter().copied().enumerate() {
-        indexes[source] = destination;
+        indexes[base + source] = base + destination;
     }
     Ok(indexes)
 }
 
 impl<F> Graph<F> {
     fn import<'m>(&self, meter: &'m mut Meter) -> Result<Import<'m>> {
+        self.import_from(meter, None)
+    }
+    // A cache entry's first ordinals are the nodes of its decoded base.
+    fn import_from<'m>(
+        &self,
+        meter: &'m mut Meter,
+        base: Option<&Base>,
+    ) -> Result<Import<'m>> {
         let mut input = Import {
             meter,
             locals: Vec::new(),
             depth: 0,
         };
-        input.meter.grow(&mut input.locals, self.nodes.len())?;
+        let offset = base.map_or(0, |base| base.locals.len());
+        input.meter.grow(
+            &mut input.locals,
+            offset.checked_add(self.nodes.len()).ok_or_else(invalid)?,
+        )?;
+        for local in base.iter().flat_map(|base| &base.locals) {
+            input
+                .locals
+                .push(local.as_ref().ok_or_else(invalid)?.share());
+        }
         for (index, node) in self.nodes.iter().enumerate() {
+            let index = offset + index;
             // Data references already resolve against this child-first prefix
             // during Value::thaw. Source products can contain opaque ordinals.
             if !input.meter.data_only {
@@ -1544,6 +1709,41 @@ impl Import<'_> {
         Ok(())
     }
 }
+impl Import<'_> {
+    fn attach_entry(&mut self, offset: usize) -> Result<()> {
+        let producers: Vec<_> = self.locals[offset..]
+            .iter()
+            .filter_map(|local| match local {
+                Local::Producer(value) => Some(Rc::clone(value)),
+                _ => None,
+            })
+            .collect();
+        if producers.is_empty() {
+            return Ok(());
+        }
+        for local in &self.locals[offset..] {
+            if let Local::Catalog(catalog) = local {
+                for producer in &producers {
+                    if !producer.transfer_catalog_valid(catalog, self.meter)? {
+                        return Err(invalid());
+                    }
+                }
+            }
+        }
+        let metadata: Vec<_> = self
+            .locals
+            .drain(offset..)
+            .filter(|local| {
+                !matches!(local, Local::Producer(_) | Local::Code(_))
+            })
+            .collect();
+        let owner = Rc::new(SourceOwner(metadata));
+        for producer in producers {
+            producer.transfer_attach(Rc::clone(&owner));
+        }
+        Ok(())
+    }
+}
 impl Drop for Import<'_> {
     fn drop(&mut self) {
         while let Some(value) = self.locals.pop() {
@@ -1561,6 +1761,123 @@ impl Drop for SourceOwner {
             value.release();
         }
     }
+}
+
+/// The nodes of already decoded or encoded cache entries. A later entry
+/// seeded with it refers to these nodes by ordinal instead of copying them,
+/// so sharing with the base survives a round trip.
+pub struct Base {
+    keys: BTreeMap<(Kind, usize), usize>,
+    // Encode-side bases keep the original allocations their keys name. An
+    // inline pack association has no owner of its own and stays None there.
+    locals: Vec<Option<Local>>,
+}
+impl Base {
+    pub const fn len(&self) -> usize {
+        self.locals.len()
+    }
+    fn decoded(locals: &[Local]) -> Self {
+        Self {
+            keys: locals
+                .iter()
+                .enumerate()
+                .map(|(index, local)| (local.key(), index))
+                .collect(),
+            locals: locals.iter().map(|local| Some(local.share())).collect(),
+        }
+    }
+}
+impl Drop for Base {
+    fn drop(&mut self) {
+        while let Some(value) = self.locals.pop() {
+            if let Some(value) = value {
+                value.release();
+            }
+        }
+    }
+}
+
+impl<F: Codec> Graph<F> {
+    /// The entry payload: format, base length, nodes and root.
+    pub fn encode(&self, base: usize, side: &impl Codec) -> Option<Vec<u8>> {
+        let mut out = Writer::new();
+        out.uint(codec::FORMAT);
+        side.put(&mut out);
+        base.put(&mut out);
+        self.nodes.put(&mut out);
+        self.root.put(&mut out);
+        out.finish()
+    }
+
+    /// # Errors
+    ///
+    /// Any byte that `encode` would not write for a graph over `base`.
+    pub fn decode<S: Codec>(bytes: &[u8], base: usize) -> Decoded<(Self, S)> {
+        let mut input = Reader::new(bytes);
+        if input.uint()? != codec::FORMAT {
+            return Err(DecodeError::Format);
+        }
+        let side = S::get(&mut input)?;
+        if input.size()? != base {
+            return Err(DecodeError::Base);
+        }
+        let nodes = Vec::get(&mut input)?;
+        let root = F::get(&mut input)?;
+        if !input.is_empty() {
+            return Err(DecodeError::Trailing);
+        }
+        Ok((Self { root, nodes }, side))
+    }
+}
+
+/// Freeze a cache entry. Allocations already in `base` become base ordinals;
+/// the returned base adds this entry's nodes after them.
+pub fn freeze_entry<T: Product>(
+    value: &T,
+    base: Option<&Base>,
+    meter: &mut Meter,
+) -> Result<(Graph<T::Owned>, Base)> {
+    let mut export = Export::seeded(meter, base);
+    let root = value.freeze(&mut export)?;
+    export.drain()?;
+    let Export {
+        mut keys,
+        nodes,
+        retained,
+        base: offset,
+        ..
+    } = export;
+    let mut retained = retained.unwrap_or_default();
+    let graph = order_graph::<T>(
+        root,
+        nodes,
+        offset,
+        Some((&mut keys, &mut retained)),
+        meter,
+    )?;
+    let mut locals = Vec::with_capacity(offset + retained.len());
+    locals.extend(
+        base.iter()
+            .flat_map(|base| &base.locals)
+            .map(|local| local.as_ref().map(Local::share)),
+    );
+    locals.append(&mut retained);
+    Ok((graph, Base { keys, locals }))
+}
+
+/// Thaw a decoded cache entry over its decoded base. Its producers own its
+/// other new nodes, as an imported snapshot's producer does.
+pub fn thaw_entry<T: Product>(
+    graph: &Graph<T::Owned>,
+    base: Option<&Base>,
+    meter: &mut Meter,
+) -> Result<(T, Base)> {
+    let offset = base.map_or(0, Base::len);
+    let mut input = graph.import_from(meter, base)?;
+    let mut value = Owner::new(T::thaw(&graph.root, &mut input)?);
+    let next = Base::decoded(&input.locals);
+    input.attach_entry(offset)?;
+    Ok((value.take(), next))
 }
 
 include!("schema.rs");
@@ -1583,6 +1900,20 @@ pub enum FrozenValue {
     Meaning(Ref<crate::value::Meaning>),
     Packed(Ref<crate::value::Packed>),
 }
+codec::codec_enum!(FrozenValue {
+    Unit,
+    Int(a),
+    F32(a),
+    F64(a),
+    Big(a),
+    Text(a),
+    Seq(a),
+    Tuple(a),
+    Record(a),
+    Closure(a),
+    Meaning(a),
+    Packed(a),
+});
 
 impl crate::value::Value {
     fn thaw_prepaid(
@@ -1800,6 +2131,12 @@ pub struct FrozenPacked {
     value: FrozenValue,
     association: Option<Ref<crate::value::PackAssociation>>,
 }
+codec::codec_struct!(FrozenPacked {
+    source,
+    target,
+    value,
+    association
+});
 impl Product for crate::value::Packed {
     type Owned = FrozenPacked;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
@@ -1814,7 +2151,7 @@ impl Product for crate::value::Packed {
                 out.meter.allocation::<FrozenAssociation>(1)?;
                 out.meter.payload::<crate::value::PackAssociation>(1)?;
                 let copied = association.freeze(out)?;
-                out.nodes[index] = FrozenNode::Association(Box::new(copied));
+                out.set(index, FrozenNode::Association(Box::new(copied)));
                 index
             };
             Some(Ref(index, PhantomData))
@@ -1932,6 +2269,13 @@ pub struct FrozenCatalog {
     generations: crate::admission::producer::Generations,
     revision: u64,
 }
+codec::codec_struct!(FrozenCatalog {
+    tables,
+    interface,
+    prelude_selectors,
+    generations,
+    revision
+});
 impl Product for crate::admission::producer::Catalog {
     type Owned = FrozenCatalog;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
@@ -1994,6 +2338,13 @@ pub struct FrozenProducer {
     intrinsics: <Rc<crate::admission::Interface> as Product>::Owned,
     canonical: <crate::decl::Declarations as Product>::Owned,
 }
+codec::codec_struct!(FrozenProducer {
+    latest,
+    next_revision,
+    next_generation,
+    intrinsics,
+    canonical
+});
 impl Product for crate::admission::producer::Producer {
     type Owned = FrozenProducer;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
@@ -2382,13 +2733,7 @@ pub(super) mod tests {
     fn derived_defaults_and_bound_roots_roundtrip() {
         fn roundtrip<T: Product + PartialEq + core::fmt::Debug>(value: T) {
             let mut meter = Meter::new(TransferLimits::default()).unwrap();
-            let mut export = Export {
-                meter: &mut meter,
-                keys: BTreeMap::new(),
-                nodes: Vec::new(),
-                pending: Vec::new(),
-                depth: 0,
-            };
+            let mut export = Export::new(&mut meter);
             let frozen = value.freeze(&mut export).unwrap();
             assert!(export.finish().unwrap().is_empty());
             let mut meter = Meter::new(TransferLimits::default()).unwrap();
@@ -3774,13 +4119,7 @@ mod diagnostic_tests {
             )],
         });
         let mut meter = Meter::new(TransferLimits::default()).unwrap();
-        let mut out = Export {
-            meter: &mut meter,
-            keys: BTreeMap::new(),
-            nodes: Vec::new(),
-            pending: Vec::new(),
-            depth: 0,
-        };
+        let mut out = Export::new(&mut meter);
         let frozen = typed.freeze(&mut out).unwrap();
         let mut input = Import {
             meter: &mut meter,

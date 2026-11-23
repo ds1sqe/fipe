@@ -965,6 +965,12 @@ pub(crate) struct Head {
     value: Option<ExprId>,
     site: Span,
 }
+crate::admission::cache::codec::codec_struct!(Head {
+    name,
+    default,
+    value,
+    site
+});
 
 impl Head {
     /// Only the authenticated transfer snapshot may copy this checked head.

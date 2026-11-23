@@ -415,6 +415,53 @@ mod transfer_resolved_tests {
 /// out; this storage drains its member chains iteratively instead.
 #[derive(Clone, PartialEq, Eq)]
 struct Targets(Vec<Option<Target>>);
+// A copied resolution keeps no documentation links; see `transfer_copy`.
+crate::admission::cache::codec::codec_struct!(Resolved {
+    context_owner,
+    references,
+    expressions,
+    patterns,
+    types,
+    exports,
+    imports,
+    definitions;
+    documentation_links
+});
+crate::admission::cache::codec::codec_struct!(Targets { 0 });
+crate::admission::cache::codec::codec_struct!(Alias { origin, site });
+crate::admission::cache::codec::codec_struct!(Reference {
+    span,
+    target,
+    alias
+});
+crate::admission::cache::codec::codec_struct!(Export { name, target, span });
+crate::admission::cache::codec::codec_struct!(Import {
+    root,
+    module,
+    module_span,
+    module_spans,
+    name_span,
+    alias_span,
+    targets
+});
+crate::admission::cache::codec::codec_struct!(Definition {
+    name,
+    ty,
+    target,
+    site
+});
+crate::admission::cache::codec::codec_enum!(Target {
+    Local { site },
+    Value { origin, name },
+    Constructor { origin, ty, name },
+    Type { origin, name },
+    Module(a),
+    Variable(a),
+    SelfType,
+    Members { head, members },
+    TypeMember { ty, member },
+    Word,
+});
 impl core::ops::Deref for Targets {
     type Target = Vec<Option<Target>>;
     fn deref(&self) -> &Self::Target {
