@@ -569,10 +569,9 @@ fn refinement_tests_over_intrinsics_are_admitted() {
 }
 
 // The generic `value.default`: `v.default` on a receiver of generic type
-// `a: Default`. Admission does not trace the row choice at a generic
-// receiver, so every instantiation is refused as incomplete. There is no
-// ordinary control: the ordinary Machine panics on this shape ("a value row
-// has a receiver", vm/calls.rs), already at the base.
+// `a: Default`. A bound's `Self.default` is not reached through a value of
+// a type parameter (04-members), so each shape is a check error at the dot
+// and never reaches admission.
 
 const MK: &str = "mk: Default a => a -> a = v => v.default\n";
 const T_WRITTEN: &str =
@@ -592,7 +591,18 @@ fn generic_value_default_receiver_refuses() {
         format!("{T_WRITTEN}type H: Default {{ inner: T }}\n{MK}g = methods.good 1\n(mk (H (T 1))).inner.n"),
         format!("{T_WRITTEN}{MK}outer: Default a => a -> a = v => mk v\ng = methods.good 1\n(outer (T 1)).n"),
     ] {
-        assert_refused(ECHO, &text);
+        let text = format!("use methods\n{text}");
+        let mut session = session();
+        let Outcome::Done(report) = session.line(&text) else {
+            panic!("no file modules are used")
+        };
+        let diagnostics = format!("{:?}", report.unwrap().diagnostics());
+        assert!(
+            diagnostics.contains("MissingMember")
+                && diagnostics.contains("Rigid")
+                && diagnostics.contains("\"default\""),
+            "{text}: {diagnostics}"
+        );
     }
 }
 
@@ -606,19 +616,14 @@ fn concrete_value_default_receiver_is_admitted() {
 }
 
 #[test]
-fn generic_value_default_refusal_keeps_the_owed_call() {
+fn an_incomplete_refusal_keeps_the_owed_call() {
     let limits = RunLimits::default();
     let mut machine = CheckedMachine::new(profile(ECHO), Some(10_000_000));
     let owed = compile(ECHO, "use methods\nmethods.good 5");
     let Outcome::Request(request) = machine.run(&owed, limits).unwrap() else {
         panic!("the run asks for good")
     };
-    let generic = compile(
-        ECHO,
-        &format!(
-            "use methods\n{T_WRITTEN}{MK}g = methods.good 1\n(mk (T 1)).n"
-        ),
-    );
+    let generic = compile(ECHO, &format!("use methods\n{WITNESS_WRITTEN}"));
     let refused = machine.begin(&generic, limits);
     assert!(
         matches!(refused, Err(RunError::Incomplete { .. })),
@@ -670,11 +675,10 @@ fn witness_selected_intrinsics_are_installed() {
 /// graph does not trace from that site: refused, and `good` never runs.
 #[test]
 fn witness_selected_written_rows_refuse() {
-    assert_refused(
-        ECHO,
-        "type V: Add & Literal { n: Integer }\nimpl V: Add { add = self other => V (self.n + other.n) }\nimpl V: Literal { literal = f => V 5 }\nf = x => x + 1\ng = methods.good 1\n(f (V 2)).n",
-    );
+    assert_refused(ECHO, WITNESS_WRITTEN);
 }
+
+const WITNESS_WRITTEN: &str = "type V: Add & Literal { n: Integer }\nimpl V: Add { add = self other => V (self.n + other.n) }\nimpl V: Literal { literal = f => V 5 }\nf = x => x + 1\ng = methods.good 1\n(f (V 2)).n";
 
 /// The ordinary Session and Machine over `lines`, replying 1 to requests.
 fn ordinary_lines(lines: &[&str]) -> Vec<Outcome<Result<Value, Fault>>> {

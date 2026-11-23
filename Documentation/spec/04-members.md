@@ -219,6 +219,11 @@ impl Integer: Add { add: Self -> (self: Self) -> Self }  # supplied
 impl Maybe   { map: (a -> b) -> (self: Maybe<a>) -> Maybe<b> }
 ```
 
+A `Self` member of a bound is not reached through a value of a type
+parameter: under `Default a`, `v.default` on `v: a` is a check error at
+the dot, as are `v.read`, `v.literal`, `v.from` and `v.zero` under their
+bounds, while `v.show` under `Show a` reaches its `self` member.
+
 ## Examples
 
 ```fipe

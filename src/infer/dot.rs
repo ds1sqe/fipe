@@ -502,7 +502,20 @@ impl<'a> Infer<'a> {
         site: Span,
     ) {
         let supplied = self.assumed_member(&head, name, dot);
-        if let Some(supplied) = supplied {
+        if let Some((supplied, claimed)) = supplied {
+            // A bound's `Self.name` member (`Self.default`) has no row a
+            // value of a type parameter selects at run time (P1b): only a
+            // `self` member of some assumed bound is reached through it.
+            if claimed && !self.bound_receiver(&head, name) {
+                self.error(
+                    dot,
+                    Reason::MissingMember {
+                        ty: head,
+                        name: String::from(name),
+                    },
+                );
+                return;
+            }
             self.unify(ty, &supplied, dot, site);
             return;
         }
@@ -603,12 +616,34 @@ impl<'a> Infer<'a> {
         }
     }
 
+    /// Whether an assumed bound of `head` declares `name` with a `self`
+    /// receiver.
+    fn bound_receiver(&mut self, head: &Type, name: &str) -> bool {
+        let classes: Vec<_> = self
+            .state
+            .obligations
+            .iter()
+            .filter(|o| o.assumed)
+            .filter_map(|o| match &o.obligation {
+                Obligation::Claim { head: h, class, .. } if h == head => {
+                    Some(class.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        classes
+            .iter()
+            .any(|class| self.claim_receiver(class, head, name))
+    }
+
+    /// The member type `head`'s assumptions supply for `name`, and whether
+    /// only its assumed claims (no direct member assumption) supply it.
     fn assumed_member(
         &mut self,
         head: &Type,
         name: &str,
         dot: Span,
-    ) -> Option<Type> {
+    ) -> Option<(Type, bool)> {
         let assumed: Vec<_> = self
             .state
             .obligations
@@ -619,27 +654,29 @@ impl<'a> Infer<'a> {
         let mut members = Vec::new();
         for obligation in assumed {
             match obligation {
-                Obligation::Member { .. } => members.push(obligation),
+                Obligation::Member { .. } => members.push((obligation, false)),
                 Obligation::Claim { head: h, class, .. } if h == *head => {
-                    members.extend(self.member_limits(
-                        &class,
-                        head,
-                        dot,
-                        &mut Vec::new(),
-                    ));
+                    members.extend(
+                        self.member_limits(&class, head, dot, &mut Vec::new())
+                            .into_iter()
+                            .map(|member| (member, true)),
+                    );
                 }
                 Obligation::Claim { .. } => {}
             }
         }
-        members.into_iter().find_map(|o| match o {
-            Obligation::Member {
-                head: h,
-                name: n,
-                ty: t,
-                ..
-            } if h == *head && n == *name => Some(t),
-            _ => None,
-        })
+        let mut found =
+            members.into_iter().filter_map(|(o, claimed)| match o {
+                Obligation::Member {
+                    head: h,
+                    name: n,
+                    ty: t,
+                    ..
+                } if h == *head && n == *name => Some((t, claimed)),
+                _ => None,
+            });
+        let (ty, claimed) = found.next()?;
+        Some((ty, claimed && found.all(|(_, claimed)| claimed)))
     }
 
     /// A readable field of a record type.
