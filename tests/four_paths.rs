@@ -4536,6 +4536,51 @@ mod limits_n3 {
         }
     }
 
+    // A pipe's grouped or block left side enters the callee's
+    // parameter limit by its last value, as `8 | take` does.
+    #[test]
+    fn a_grouped_pipe_input_enters_the_parameter_limit_on_every_path() {
+        const ODD: &str = "type Odd: Integer where self % 2 == 1";
+        const TAKE: &str = "take: Odd -> Integer = n => n";
+        for entries in [
+            vec![ODD, TAKE, "(8) | take"],
+            vec![ODD, TAKE, "{\n    y = 1\n    8\n} | take"],
+            vec!["f: U8 -> Integer = n => n", "k = n => n", "(k 300) | f"],
+        ] {
+            assert_diagnostic(&entries, &["refuted entry"]);
+        }
+        for (entries, fault) in [
+            (vec![ODD, TAKE, "(host.good 8) | take"], "\"8\""),
+            (
+                vec![
+                    ODD,
+                    TAKE,
+                    "{\n    y = host.good 1\n    host.good 8\n} | take",
+                ],
+                "\"8\"",
+            ),
+        ] {
+            for (path, (end, _)) in
+                ["script", "checked script", "session", "checked session"]
+                    .iter()
+                    .zip(ends_counted(&entries, None))
+            {
+                assert!(
+                    matches!(&end, End::Fault(text)
+                        if text.contains("Failed") && text.contains(fault)),
+                    "{path}: {entries:?}: {end:?}"
+                );
+            }
+        }
+        for (path, end) in
+            ["script", "checked script", "session", "checked session"]
+                .iter()
+                .zip(ends_counted(&[ODD, TAKE, "(host.good 7) | take"], None))
+        {
+            assert_eq!(end, (End::Value(int(7)), 1), "{path}");
+        }
+    }
+
     // A cast adapter moves the call node as an entry does.
     #[test]
     fn a_host_value_through_a_cast_runs_on_every_path() {

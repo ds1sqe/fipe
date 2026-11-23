@@ -1619,10 +1619,9 @@ impl Pass<'_> {
         for (id, ty, place, place_kind, variable, receiving_call) in entries {
             // Each entry sets these from its own value; none sees the last.
             (self.entry_phase, self.entry_ready) = entry;
+            let (ref id, payload) = self.supplied_value(*id, *receiving_call);
             let (received, value_ty) =
                 self.receiving_fact(*id, *receiving_call);
-            let payload = receiving_call.is_some()
-                && self.marked_payload(*id, *receiving_call).is_some();
             if !has_limits(ty)
                 && !value_ty.as_ref().is_some_and(has_limits)
                 && (bound.get(&id.0) == Some(&false) || !received.carries())
@@ -1717,6 +1716,35 @@ impl Pass<'_> {
             }
         }
         (self.entry_phase, self.entry_ready) = entry;
+    }
+
+    /// The value a supply enters by, and whether it is a marked
+    /// payload. A checked group, block or `with` checks its own last
+    /// value; one supplied already typed, as a pipe's left side, has no
+    /// such check, so its last value enters here, unless the whole is
+    /// cast or a marked payload.
+    fn supplied_value(
+        &self,
+        id: ExprId,
+        receiving: Option<Span>,
+    ) -> (ExprId, bool) {
+        if receiving.is_none() {
+            return (id, false);
+        }
+        if self.marked_payload(id, receiving).is_some() {
+            return (id, true);
+        }
+        let mut id = id;
+        while self.typed.casts.get(id.0).is_none_or(Option::is_none) {
+            let next = match &self.module.expressions[id.0].kind {
+                ExprKind::Group(ids) | ExprKind::Block(ids) => ids.last(),
+                ExprKind::With { body, .. } => Some(body),
+                _ => None,
+            };
+            let Some(next) = next else { break };
+            id = *next;
+        }
+        (id, false)
     }
 
     /// Enter values known as `fact` from here on: in the compile phase
