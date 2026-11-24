@@ -43,10 +43,13 @@ impl Policy {
         Ok(self)
     }
 
-    /// No working directory and no write root: every write is outside
-    /// the roots. Nothing is resolved on disk, so it is the policy of a
-    /// host whose scripts reach no legacy file member (`fipe run
-    /// --host-profile standard`).
+    /// No write root: every write, append and removal is outside the
+    /// roots. Nothing is resolved on disk, so it is the policy of a host
+    /// whose scripts reach no legacy file member (`fipe run
+    /// --host-profile standard`). Reads are not refused: the working
+    /// directory is the empty path, so a Legacy read through this host
+    /// (`cat ./x`, a file module's source) resolves against the process's
+    /// working directory.
     #[must_use]
     pub const fn none() -> Self {
         Self {
