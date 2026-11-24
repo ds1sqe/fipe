@@ -421,8 +421,11 @@ fn run(args: &[OsString]) -> Ran {
     let mut host = host.streaming(io::stdout(), io::stderr());
     // A refusal is written and exits 2 before any effect; it never
     // falls back to the trusted path.
-    let (_, exit) = host.run(&script, &mut io::stdin().lock(), options.budget);
-    Ok(exit)
+    let ran = host.run(&script, &mut io::stdin().lock(), options.budget);
+    // The process ends here and the run flushed its output; freeing the
+    // checked graphs would only add tens of milliseconds to every run.
+    std::mem::forget((script, host, ran.0));
+    Ok(ran.1)
 }
 
 fn check(args: &[OsString]) -> Ran {
