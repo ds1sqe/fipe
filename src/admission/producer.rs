@@ -2611,19 +2611,137 @@ impl Executable {
             options,
             interface_limits,
         );
-        if let Ok((executable, warnings)) = keys
+        if let Some(report) = Self::reused(&keys, store, source, limits) {
+            return Ok(report);
+        }
+        Self::stored(
+            &keys,
+            store,
+            (source, home, files_text),
+            (declarations, None),
+            options,
+            interface_limits,
+            limits,
+        )
+    }
+
+    /// Check a script as [`Self::check_prepared_script`] does over
+    /// `library::prepare_bound(sources, roots, declarations, limits,
+    /// bindings)`, reusing its entries in `store` as
+    /// [`Self::check_script_cached`] does. The key covers every input,
+    /// and a hit does not prepare.
+    ///
+    /// The sources are the caller's own, so only their count bounds the
+    /// preparation (`modules` is `sources.len()`, `source_bytes`
+    /// unbounded); `limits` charges their text as
+    /// [`Self::check_prepared_script`] does.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::check_prepared_script`]. A library that does not
+    /// prepare is refused as a raw stem that names a prepared source is,
+    /// with `InvalidSource` at no site; `prepare_bound` names its error.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of prepare_bound and check_prepared_script plus \
+                  the store"
+    )]
+    pub fn check_bound_script_cached(
+        source: &str,
+        home: &str,
+        files_text: Vec<(String, String)>,
+        sources: &[crate::library::Source<'_>],
+        roots: &[&str],
+        bindings: &[crate::library::Binding<'_>],
+        declarations: &crate::decl::Declarations,
+        options: check::Options,
+        interface_limits: super::Limits,
+        limits: super::ProducerLimits,
+        store: &dyn super::Store,
+    ) -> Result<CheckedReport, super::PrepareError> {
+        let keys = super::cache::Keys::bound(
+            declarations,
+            (sources, roots, bindings),
+            &files_text,
+            source,
+            home,
+            options,
+            interface_limits,
+        );
+        if let Some(report) = Self::reused(&keys, store, source, limits) {
+            return Ok(report);
+        }
+        let refused = super::PrepareError::InvalidSource {
+            site: crate::token::Span::default(),
+        };
+        let library = crate::library::Limits {
+            modules: sources.len(),
+            source_bytes: usize::MAX,
+        };
+        let prepared = crate::library::prepare_bound(
+            sources,
+            roots,
+            declarations,
+            library,
+            bindings,
+        )
+        .map_err(|_| refused.clone())?;
+        let selected: alloc::collections::BTreeSet<_> =
+            prepared.sources().map(|(name, _)| name).collect();
+        if files_text
+            .iter()
+            .any(|(name, _)| selected.contains(name.as_str()))
+        {
+            return Err(refused);
+        }
+        Self::stored(
+            &keys,
+            store,
+            (source, home, files_text),
+            (prepared.declarations(), Some(&prepared)),
+            options,
+            interface_limits,
+            limits,
+        )
+    }
+
+    /// The report of the cold check `keys` names in `store`, when every
+    /// entry is there and fits `limits`.
+    fn reused(
+        keys: &super::cache::Keys,
+        store: &dyn super::Store,
+        source: &str,
+        limits: super::ProducerLimits,
+    ) -> Option<CheckedReport> {
+        let (executable, warnings) = keys
             .load(store)
             .and_then(|decoded| Self::cached(decoded, source, limits))
-        {
-            return Ok(script_report(
-                source,
-                Vec::new(),
-                warnings,
-                Some(executable),
-            ));
-        }
+            .ok()?;
+        Some(script_report(
+            source,
+            Vec::new(),
+            warnings,
+            Some(executable),
+        ))
+    }
+
+    /// The cold check of a script on a fresh producer, its entries put
+    /// under `keys`: the producer's always, the context and script ones
+    /// when it has no diagnostic.
+    fn stored(
+        keys: &super::cache::Keys,
+        store: &dyn super::Store,
+        (source, home, files_text): (&str, &str, Vec<(String, String)>),
+        input: (
+            &crate::decl::Declarations,
+            Option<&crate::library::Prepared>,
+        ),
+        options: check::Options,
+        interface_limits: super::Limits,
+        limits: super::ProducerLimits,
+    ) -> Result<CheckedReport, super::PrepareError> {
         let (owner, totals) =
-            Producer::charged(declarations, None, interface_limits, limits)?;
+            Producer::charged(input.0, None, interface_limits, limits)?;
         // Before the script publishes into it.
         let producing = keys.put_producer(store, &owner, totals);
         let report = Self::script_owned(
@@ -2631,7 +2749,7 @@ impl Executable {
             source,
             home,
             files_text,
-            (declarations, None),
+            input,
             options,
             interface_limits,
             limits,

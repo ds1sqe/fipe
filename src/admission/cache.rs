@@ -354,6 +354,14 @@ pub(super) struct Producing {
     sum: u64,
 }
 
+/// The inputs a bound script prepares its library from: sources, roots
+/// and bindings.
+pub(super) type Library<'a> = (
+    &'a [crate::library::Source<'a>],
+    &'a [&'a str],
+    &'a [crate::library::Binding<'a>],
+);
+
 /// The names of a script check's three entries.
 pub(super) struct Keys {
     build: Digest,
@@ -374,6 +382,42 @@ impl Keys {
         options: crate::check::Options,
         limits: Limits,
     ) -> Self {
+        Self::new(declarations, None, files, source, home, options, limits)
+    }
+
+    /// As [`Self::script`] over a library prepared from `library`: the
+    /// context and script keys also take its sources with their
+    /// dependencies, its roots and its bindings, in order. The producer
+    /// is built from the declarations alone, so its key is the same.
+    pub(super) fn bound(
+        declarations: &crate::decl::Declarations,
+        library: Library<'_>,
+        files: &[(String, String)],
+        source: &str,
+        home: &str,
+        options: crate::check::Options,
+        limits: Limits,
+    ) -> Self {
+        Self::new(
+            declarations,
+            Some(library),
+            files,
+            source,
+            home,
+            options,
+            limits,
+        )
+    }
+
+    fn new(
+        declarations: &crate::decl::Declarations,
+        library: Option<Library<'_>>,
+        files: &[(String, String)],
+        source: &str,
+        home: &str,
+        options: crate::check::Options,
+        limits: Limits,
+    ) -> Self {
         let build = build();
         let declarations = debug_digest(declarations);
         let producer = |kind| {
@@ -384,6 +428,30 @@ impl Keys {
         };
         let context = |kind| {
             let mut key = producer(kind);
+            if let Some((sources, roots, bindings)) = library {
+                // No file count is `u64::MAX`, so a bound key never
+                // shares a prefix with an unbound one.
+                key.uint(u64::MAX);
+                key.uint(sources.len() as u64);
+                for source in sources {
+                    key.bytes(source.name.as_bytes());
+                    key.bytes(source.text.as_bytes());
+                    key.uint(source.dependencies.len() as u64);
+                    for name in source.dependencies {
+                        key.bytes(name.as_bytes());
+                    }
+                }
+                key.uint(roots.len() as u64);
+                for root in roots {
+                    key.bytes(root.as_bytes());
+                }
+                key.uint(bindings.len() as u64);
+                for row in bindings {
+                    for name in [row.owner, row.local, row.target] {
+                        key.bytes(name.as_bytes());
+                    }
+                }
+            }
             key.uint(files.len() as u64);
             for (stem, text) in files {
                 key.bytes(stem.as_bytes());
