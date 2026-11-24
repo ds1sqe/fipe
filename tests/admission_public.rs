@@ -196,3 +196,77 @@ fn home_script_with_stdin_through_run_with_input_from() {
     ));
     assert_eq!(host.reads, 1);
 }
+
+/// An external engine (here a plain `vm::Machine`) runs the program
+/// `begin_external` admitted, which is the one `Executable::for_native`
+/// emits, and hands each Host call to `dispatch_external`.
+#[test]
+fn external_engine_through_public_paths() {
+    use fipe::admission::ExternalCall;
+    use fipe::{embed::Request, mir::Terminator, vm::Frame, vm::Machine};
+
+    let report = Executable::check_script(
+        "use io\ndouble: Integer -> Integer = n => n + n\ngo: String -> Integer = s => double (io.read ())\ngo",
+        "",
+        Vec::new(),
+        &header(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let code = report.into_executable().unwrap();
+    let limits = RunLimits::default();
+    let debug = |program: &fipe::mir::Program| format!("{:?}", program.bodies);
+    let emitted = code.for_native(&[], debug).unwrap();
+    let mut host = Counter { reads: 0 };
+    let mut owner = CheckedMachine::new(profile(&["read"]), None);
+    let input = owner
+        .begin_external(&code, limits, |_| Ok::<_, ()>(Value::text("in")))
+        .unwrap()
+        .expect("the last line takes input");
+    let program = owner.external_program().unwrap();
+    assert_eq!(debug(program), emitted, "body for body");
+    let mut machine = Machine::new(None);
+    let mut outcome = machine.run_with_input(program, input).unwrap();
+    while let Outcome::Request(Request::Call {
+        declaration,
+        arguments,
+        environment,
+    }) = outcome
+    {
+        let Some(Frame::Body(frame)) = machine.frames().last() else {
+            panic!("a Host call waits in a body frame")
+        };
+        let body = &program.bodies[frame.body];
+        let block = &body.blocks[frame.block];
+        let Terminator::Call { dest, .. } = &block.terminator else {
+            panic!("the frame waits at a call")
+        };
+        let node = *block.nodes.last().unwrap();
+        let result = body.locals[*dest].ty.clone();
+        let call = |node| {
+            ExternalCall::new(
+                declaration,
+                node,
+                &arguments,
+                &environment,
+                &[],
+                &result,
+                &[],
+            )
+        };
+        assert_eq!(
+            owner
+                .dispatch_external(&mut host, call(node + 1), limits)
+                .err(),
+            Some(RunError::InvalidCall),
+            "not that declaration's call node"
+        );
+        assert_eq!(host.reads, 0);
+        let reply = owner.dispatch_external(&mut host, call(node), limits);
+        outcome = machine.reply(program, reply.unwrap());
+    }
+    assert!(matches!(outcome, Outcome::Done(Ok(Value::Int(2)))));
+    assert_eq!(host.reads, 1);
+}

@@ -4116,12 +4116,33 @@ pub fn pending_scalar(
     arguments: &[crate::value::Value],
     parameter: Option<usize>,
 ) -> bool {
+    machine
+        .waiting
+        .as_ref()
+        .and_then(|owed| owed.shape.as_ref())
+        .is_some_and(|shape| {
+            scalar_transport(
+                machine,
+                arguments,
+                shape.parameters(),
+                shape.result(),
+                parameter,
+            )
+        })
+}
+
+/// Whether a deferred generic scalar transport fits a call of the
+/// installed program with these instantiated `parameters` and `result`,
+/// as [`pending_scalar`] checks the owed call.
+pub fn scalar_transport(
+    machine: &super::Machine,
+    arguments: &[crate::value::Value],
+    parameters: &[Type],
+    result: &Type,
+    parameter: Option<usize>,
+) -> bool {
     use crate::value::Value;
-    let (Some(owed), Some((_, prelude))) = (&machine.waiting, &machine.prelude)
-    else {
-        return false;
-    };
-    let Some(shape) = &owed.shape else {
+    let Some((_, prelude)) = &machine.prelude else {
         return false;
     };
     let scalar = [
@@ -4139,7 +4160,7 @@ pub fn pending_scalar(
         _ => false,
     };
     let Some(position) = parameter else {
-        return scalar_type(shape.result());
+        return scalar_type(result);
     };
     let value = match arguments.get(position) {
         Some(
@@ -4153,7 +4174,46 @@ pub fn pending_scalar(
         Some(Value::Record(record)) => Some(record.meaning) == prelude.bool,
         _ => false,
     };
-    value && shape.parameters().get(position).is_none_or(scalar_type)
+    value && parameters.get(position).is_none_or(scalar_type)
+}
+
+/// The resource type at `path` of an external call's `result`, frozen
+/// afresh under the installed run's pricing and paid on `meter`; no owed
+/// VM call is read or charged.
+pub fn external_projection(
+    machine: &super::Machine,
+    result: &Type,
+    path: &[crate::value::resource::ResourceStep],
+    meter: &Rc<RunMeter>,
+) -> Result<
+    crate::value::resource::ResourceType,
+    crate::value::resource::ResourceError,
+> {
+    use crate::value::resource::ResourceError;
+    let (Some(program), Some((_, prelude))) =
+        (&machine.program, &machine.prelude)
+    else {
+        return Err(ResourceError::NoPendingCall);
+    };
+    meter.work(1).map_err(|_| ResourceError::Budget)?;
+    let work = super::resource::Work::bounded(Rc::clone(meter))
+        .with_pricing(machine.ordinary_resources);
+    let expected = super::resource::Frozen::capture(
+        result,
+        &program.tables.borrow(),
+        Rc::clone(prelude),
+        &work,
+    )
+    .map_err(|_| {
+        meter
+            .exhausted()
+            .map_or(ResourceError::NotResourceResult, |_| ResourceError::Budget)
+    })?;
+    if path.is_empty() {
+        expected.direct()
+    } else {
+        expected.project(path, &work)
+    }
 }
 
 /// Proof-only projection from the original owed expectation. Unlike the public

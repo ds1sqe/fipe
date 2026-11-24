@@ -169,6 +169,50 @@ impl RunView<'_> {
     }
 }
 
+/// One Host call an external engine reached while running the program of
+/// [`CheckedMachine::external_program`], for
+/// [`CheckedMachine::dispatch_external`].
+///
+/// `declaration` and `node` name the call; dispatch refuses a pair the
+/// admitted program does not contain. `parameters`, `result` and `meanings`
+/// are the call's instantiated contract as the engine knows it (empty
+/// slices when it knows only the result); the engine checks the reply
+/// against `result` itself.
+#[non_exhaustive]
+#[derive(Clone, Copy)]
+pub struct ExternalCall<'call> {
+    pub declaration: usize,
+    /// The IR node of the call terminator.
+    pub node: usize,
+    pub arguments: &'call [Value],
+    pub environment: &'call [(usize, Value)],
+    pub parameters: &'call [crate::ir::Type],
+    pub result: &'call crate::ir::Type,
+    pub meanings: &'call [crate::ir::Type],
+}
+impl<'call> ExternalCall<'call> {
+    #[must_use]
+    pub const fn new(
+        declaration: usize,
+        node: usize,
+        arguments: &'call [Value],
+        environment: &'call [(usize, Value)],
+        parameters: &'call [crate::ir::Type],
+        result: &'call crate::ir::Type,
+        meanings: &'call [crate::ir::Type],
+    ) -> Self {
+        Self {
+            declaration,
+            node,
+            arguments,
+            environment,
+            parameters,
+            result,
+            meanings,
+        }
+    }
+}
+
 /// Original VM state and the authentic owners of its installed body map.
 /// Every run entry is admitted against one immutable [`Profile`] first.
 pub struct CheckedMachine<'binding, H, R> {
@@ -197,6 +241,9 @@ struct Installed<'binding, H, R> {
     epoch: u64,
     /// Admitted Host declaration -> profile selector.
     hosts: Vec<(usize, usize)>,
+    /// For a run an external engine executes: each direct call site of an
+    /// admitted Host declaration, as (call node, declaration, selector).
+    external: Option<Vec<(usize, usize, usize)>>,
     /// Intrinsic declarations whose natives are installed.
     natives: Vec<usize>,
     /// Generic scalar transports the gate could only check at the actual call.
@@ -252,6 +299,7 @@ impl<'binding, H, R> Installed<'binding, H, R> {
             profile,
             epoch: 0,
             hosts: Vec::new(),
+            external: None,
             natives: Vec::new(),
             deferred: Vec::new(),
             input: None,
@@ -1020,6 +1068,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             profile: Rc::clone(&machine.profile),
             epoch: 0,
             hosts: Vec::new(),
+            external: None,
             natives: Vec::new(),
             deferred: Vec::new(),
             input: None,
@@ -1327,6 +1376,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             profile: Rc::clone(&self.profile),
             epoch,
             hosts,
+            external: None,
             natives,
             deferred,
             input: input.as_ref().map(|input| input.0.clone()),
@@ -1365,7 +1415,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         code: &Executable,
         limits: super::RunLimits,
     ) -> Result<(), RunError> {
-        self.enter(code, None, limits)
+        self.enter(code, None, limits, false)
     }
 
     /// Begin a stepped run whose last line is applied to `input`, after the
@@ -1379,16 +1429,18 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         input: crate::value::Value,
         limits: super::RunLimits,
     ) -> Result<(), RunError> {
-        self.enter(code, Some(input), limits)
+        self.enter(code, Some(input), limits, false)
     }
 
     /// Every step before `install` borrows the Machine immutably, so a refusal
     /// cannot alter its waiting call, queued stops, caches or charged fuel.
+    /// An external run is installed but never begun on the Machine.
     fn enter(
         &mut self,
         code: &Executable,
         input: Option<crate::value::Value>,
         limits: super::RunLimits,
+        external_run: bool,
     ) -> Result<(), RunError> {
         // C9: each execution-entry attempt pays a fresh, independent meter.
         let meter = Rc::new(RunMeter::new(limits));
@@ -1426,13 +1478,18 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             Some(&facts),
             &meter,
         )?;
+        let external = if external_run {
+            Some(external_sites(program, &hosts, &meter)?)
+        } else {
+            None
+        };
         let ready = prepared.finish(&natives, &meter)?;
         let fresh = self
             .installed
             .as_ref()
             .is_none_or(|old| !Rc::ptr_eq(&old.code.0.owner, &code.0.owner));
         let ordinary = fresh
-            && match code.2 {
+            && match code.2.map(|proof| proof.ingress) {
                 Some(Ingress::Ordinary) => true,
                 Some(Ingress::Data) => {
                     self.profile.data_bindings(&hosts, &meter)?
@@ -1470,6 +1527,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             profile: Rc::clone(&self.profile),
             epoch,
             hosts,
+            external,
             natives,
             deferred,
             input: input.clone(),
@@ -1478,10 +1536,12 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             coverage,
             root: None,
         });
-        crate::vm::admission::begin_installed_with_input(
-            &mut self.machine,
-            input,
-        );
+        if !external_run {
+            crate::vm::admission::begin_installed_with_input(
+                &mut self.machine,
+                input,
+            );
+        }
         Ok(())
     }
 
@@ -2238,6 +2298,149 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         Ok(self.begin_with_input(code, input, limits)?)
     }
 
+    /// Admit `code` for an external engine, in the order of
+    /// [`Self::begin_with_input_from`] (the pure gate, then at most one
+    /// `read`, then the complete gate), and install it without running it:
+    /// the engine runs [`Self::external_program`] and hands each Host call
+    /// it reaches to [`Self::dispatch_external`]. Returns the input `read`
+    /// supplied, for the engine to apply; `None` when the last line takes
+    /// no input.
+    ///
+    /// # Errors
+    /// As [`Self::begin_with_input_from`]; every refusal precedes any
+    /// install, and no handler runs here.
+    pub fn begin_external<E>(
+        &mut self,
+        code: &Executable,
+        limits: super::RunLimits,
+        read: impl FnOnce(InputDescriptor) -> Result<Value, E>,
+    ) -> Result<Option<Value>, AcquireError<E>> {
+        let input = match self.input_gate(code, limits)? {
+            Some(descriptor) => {
+                Some(read(descriptor).map_err(AcquireError::Reader)?)
+            }
+            None => None,
+        };
+        self.enter(code, input.clone(), limits, true)?;
+        Ok(input)
+    }
+
+    /// The program [`Self::begin_external`] installed, body for body as
+    /// admitted; `None` without an external run.
+    #[must_use]
+    pub fn external_program(&self) -> Option<&crate::mir::Program> {
+        self.installed.as_ref()?.external.as_ref()?;
+        self.machine.program()
+    }
+
+    /// The resource pricing the admission gate chose for the installed run,
+    /// as the VM applies it: true for ordinary prices, false for the full
+    /// resource price. A program without resource declarations pays the
+    /// same either way.
+    #[must_use]
+    pub const fn ordinary_resources(&self) -> bool {
+        self.machine.ordinary_resources
+    }
+
+    /// Invoke the admitted handler for one Host call of the external run,
+    /// once per call the engine reaches: `call` must name a direct call
+    /// node of an admitted Host declaration in [`Self::external_program`],
+    /// and its deferred generic transports must fit the actual arguments.
+    /// Resource witnesses are projected from `call.result` on this call's
+    /// meter, charged per projection. Grants stay the handler's policy.
+    ///
+    /// # Errors
+    /// `InvalidCall` without an external run, or for a declaration or node
+    /// the admitted program does not pair; `UnsupportedTransport` for an
+    /// actual non-scalar deferred transport; a limit refusal. No handler
+    /// runs on any refusal.
+    pub fn dispatch_external(
+        &self,
+        host: &mut H,
+        call: ExternalCall<'_>,
+        limits: super::RunLimits,
+    ) -> Result<R, RunError> {
+        let meter = Rc::new(RunMeter::new(limits));
+        let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
+        let sites = installed.external.as_ref().ok_or(RunError::InvalidCall)?;
+        let program = self.machine.program().ok_or(RunError::InvalidCall)?;
+        meter.work(
+            u64::try_from(sites.len())
+                .map_err(|_| meter.refuse(super::RunBound::Work))?,
+        )?;
+        let selector = sites
+            .iter()
+            .find(|(node, declaration, _)| {
+                (*node, *declaration) == (call.node, call.declaration)
+            })
+            .map(|(_, _, selector)| *selector)
+            .ok_or(RunError::InvalidCall)?;
+        let tables = program.tables.borrow();
+        let (namespace, site) = tables
+            .nodes
+            .get(call.node)
+            .map(|node| (node.namespace, node.span))
+            .ok_or(RunError::InvalidCall)?;
+        let at = Locator {
+            span: site,
+            ..Locator::default()
+        };
+        for obligation in &installed.deferred {
+            meter.work(1)?;
+            if obligation.declaration != call.declaration {
+                continue;
+            }
+            let parameter = match obligation.place {
+                TransportPlace::Parameter(position) => Some(position),
+                TransportPlace::Result => None,
+            };
+            if !crate::vm::admission::scalar_transport(
+                &self.machine,
+                call.arguments,
+                call.parameters,
+                call.result,
+                parameter,
+            ) {
+                return Err(RunError::UnsupportedTransport {
+                    required: obligation.required,
+                    at,
+                });
+            }
+        }
+        let entry = installed
+            .profile
+            .entry(selector, &meter)?
+            .ok_or(RunError::InvalidContract { at })?;
+        let machine = &self.machine;
+        let mut project = |path: &[crate::value::resource::ResourceStep]| {
+            crate::vm::admission::external_projection(
+                machine,
+                call.result,
+                path,
+                &meter,
+            )
+        };
+        let reply = entry.invoke(
+            host,
+            Invocation {
+                declaration: call.declaration,
+                selector,
+                site,
+                namespace,
+                tables: &tables,
+                arguments: call.arguments,
+                environment: call.environment,
+                parameters: call.parameters,
+                result: call.result,
+                meanings: call.meanings,
+                project: &mut project,
+            },
+        );
+        drop(tables);
+        self.spent(&meter);
+        Ok(reply)
+    }
+
     /// The pure gate before any input is read: code, then arity, then the
     /// graph. For a text or bytes spot the graph includes main's result
     /// applied to an empty input of that kind; otherwise it covers what the
@@ -2548,6 +2751,42 @@ fn lookup(
     meter.work(count(deferred)?)?;
     meter.edges(deferred)?;
     Ok(())
+}
+
+/// Each block of `program` whose terminator calls an admitted Host
+/// declaration directly, as (terminator node, declaration, selector).
+fn external_sites(
+    program: &crate::mir::Program,
+    hosts: &[(usize, usize)],
+    meter: &RunMeter,
+) -> Result<Vec<(usize, usize, usize)>, RunError> {
+    let mut sites = Vec::new();
+    for block in program.bodies.iter().flat_map(|body| &body.blocks) {
+        meter.work(1)?;
+        let crate::mir::Terminator::Call {
+            callee:
+                crate::mir::Callee::Host(declaration)
+                | crate::mir::Callee::Native(declaration),
+            ..
+        } = &block.terminator
+        else {
+            continue;
+        };
+        let Some(node) = block.nodes.last() else {
+            continue;
+        };
+        meter.work(
+            u64::try_from(hosts.len())
+                .map_err(|_| meter.refuse(super::RunBound::Work))?,
+        )?;
+        if let Some((_, selector)) =
+            hosts.iter().find(|(admitted, _)| admitted == declaration)
+        {
+            meter.edges(1)?;
+            sites.push((*node, *declaration, *selector));
+        }
+    }
+    Ok(sites)
 }
 
 /// What an accepted reply adds to the current run's bindings.
@@ -3088,6 +3327,8 @@ mod bounds_tests;
 mod caller_tests;
 #[cfg(test)]
 mod dispatch_tests;
+#[cfg(test)]
+mod external_tests;
 #[cfg(test)]
 mod replace_tests;
 #[cfg(test)]

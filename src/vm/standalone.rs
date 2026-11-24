@@ -142,35 +142,10 @@ impl Standalone {
                 return supported;
             }
         }
-        let meter = crate::compile::resources::local_meter();
-        let tables = self.program.tables.borrow();
-        let supported = tables.declarations.iter().all(|decl| {
-            if meter.work(1).is_err() {
-                return false;
-            }
-            if Some(decl.namespace) == tables.prelude_namespace {
-                return true;
-            }
-            let namespace = tables.namespaces[decl.namespace].as_str();
-            for key in members {
-                if meter
-                    .work(
-                        u64::try_from(key.len())
-                            .unwrap_or(u64::MAX)
-                            .saturating_add(1),
-                    )
-                    .is_err()
-                {
-                    return false;
-                }
-                if key.rsplit_once('.')
-                    == Some((namespace, decl.label.as_str()))
-                {
-                    return true;
-                }
-            }
-            false
-        });
+        let supported = crate::compile::resources::data_members(
+            &self.program.tables.borrow(),
+            members,
+        );
         self.native_route.set(Some((members, supported)));
         supported
     }

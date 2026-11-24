@@ -20,7 +20,9 @@ pub use producer::{
     Executable,
 };
 pub use profile::{CallId, Dispatched, Entry, Invocation, Profile, Transport};
-pub use runtime::{CheckedMachine, Locator, PrepareError, RunError, RunView};
+pub use runtime::{
+    CheckedMachine, ExternalCall, Locator, PrepareError, RunError, RunView,
+};
 pub use transfer::{
     ImportFailure, TransferBound, TransferCharges, TransferError,
     TransferLimits, TransferPacket, TransferRoot,

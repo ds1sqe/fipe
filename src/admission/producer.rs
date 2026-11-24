@@ -2086,12 +2086,76 @@ pub struct Executable(
     /// Source-only lowering input; transfer snapshots can hold only Code.
     pub(crate) Option<Rc<Vec<usize>>>,
     /// Fresh script evidence. Retained and reconstructed code has none.
-    pub(super) Option<crate::compile::resources::Ingress>,
+    pub(super) Option<crate::compile::resources::Assessment>,
 );
 impl Executable {
     #[must_use]
     pub fn source(&self) -> &str {
         &self.0.catalog.source
+    }
+
+    /// Borrow the program for a native backend whose data members are
+    /// `members` (`namespace.label` keys), as
+    /// [`crate::vm::Standalone::for_native`] does: an ordinary program, or
+    /// a data program whose every Host declaration is a member.
+    ///
+    /// The program is the join a [`super::CheckedMachine`] installs for
+    /// this code when no earlier run of its producer is installed, as
+    /// [`super::CheckedMachine::begin_external`] does on a fresh machine:
+    /// body for body the program admission proves. It is joined under
+    /// [`super::RunLimits::default`], and no owned program escapes the
+    /// borrow.
+    ///
+    /// # Errors
+    /// The source namespace and byte span of an open, carried or unproved
+    /// transport position, or of a data position the members do not
+    /// cover. Code without fresh script evidence, and code whose join is
+    /// refused, is refused at main.
+    pub fn for_native<T>(
+        &self,
+        members: &'static [&'static str],
+        emit: impl FnOnce(&crate::mir::Program) -> T,
+    ) -> Result<T, (usize, crate::token::Span)> {
+        use crate::compile::resources::{data_members, Ingress};
+        let main = || {
+            let program = &self.0.program;
+            let tables = program.tables.borrow();
+            let node = &tables.nodes[program.bodies[program.main].node];
+            (node.namespace, node.span)
+        };
+        let tables = self.0.program.tables.borrow();
+        if tables.has_resources {
+            let admitted = self.2.filter(|proof| match proof.ingress {
+                Ingress::Ordinary => true,
+                Ingress::Data => data_members(&tables, members),
+                Ingress::Carried | Ingress::Unknown => false,
+            });
+            if admitted.is_none() {
+                drop(tables);
+                return Err(self
+                    .2
+                    .map_or_else(main, |proof| (proof.namespace, proof.span)));
+            }
+        }
+        drop(tables);
+        let meter = Rc::new(RunMeter::new(super::RunLimits::default()));
+        let prepared = self
+            .in_latest(&meter)
+            .and_then(|code| {
+                crate::vm::admission::prepare_program(
+                    &crate::vm::Machine::new(None),
+                    &code,
+                    &[],
+                    None,
+                    true,
+                    &meter,
+                )
+            })
+            .map_err(|_| main())?;
+        let program = prepared.program();
+        // The shared read borrow stays held: `emit` cannot write the tables.
+        let _tables = program.tables.borrow();
+        Ok(emit(program))
     }
     #[must_use]
     pub fn preparation_charges(&self) -> super::Charges {
@@ -2458,7 +2522,7 @@ impl Executable {
         )?;
         let mut executable = owner.publish(prepared, Some(&unit), &meter);
         if let Some(code) = &mut executable {
-            code.2 = unit.assessment.map(|proof| proof.ingress);
+            code.2 = unit.assessment;
         }
         Ok(report(Vec::new(), warnings, executable))
     }
