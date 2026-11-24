@@ -5422,4 +5422,23 @@ mod phantom_witness {
             5,
         );
     }
+
+    #[test]
+    fn a_refuted_phantom_assumption_is_computed_again() {
+        // The first pass assumes `S` phantom in both parameters, which
+        // reads `U` as phantom; the swap in `S<V, U>` refutes that.
+        let swapped = "type S<U, V> { Mk(v: V, s: S<V, U>), End }";
+        let leave = ["(b, c) = (End, 1)", "d: S<Bool, Integer> = b", "c"];
+        for end in ends_counted(&[&[swapped][..], &leave].concat(), None) {
+            assert_eq!(end, (End::Value(int(1)), 0));
+        }
+        // `B` settles while reading `A`'s refuted assumption, so it is
+        // computed again with `A`.
+        let mutual = "type A<U> { Mk(v: U, b: B<U>), AEnd }\n\
+                      type B<U> { Wrap(a: A<U>), BEnd }";
+        let leave = ["(a, b, c) = (AEnd, BEnd, 1)", "d: B<Bool> = b", "c"];
+        for end in ends_counted(&[&[mutual][..], &leave].concat(), None) {
+            assert_eq!(end, (End::Value(int(1)), 0));
+        }
+    }
 }
