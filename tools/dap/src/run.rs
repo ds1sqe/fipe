@@ -147,8 +147,8 @@ pub fn begin(
             let profile = replay_profile(interface)?;
             hosted(code, profile, replay, input, budget)
         }
-        Host::Live(live) => {
-            let profile = fipe_host::Host::profile(fipe_host::interface())?;
+        Host::Live(live, interface) => {
+            let profile = fipe_host::Host::profile(interface)?;
             hosted(code, profile, *live, input, budget)
         }
     }
@@ -159,8 +159,9 @@ pub enum Host {
     /// A trace, under the interface of the declarations the program was
     /// checked against.
     Replay(Replay, Interface),
-    /// The std host on this machine.
-    Live(Box<fipe_host::Host>),
+    /// The std host on this machine, bound over the interface of its
+    /// source profile.
+    Live(Box<fipe_host::Host>, Interface),
 }
 
 fn hosted<H: Answers>(

@@ -989,3 +989,211 @@ fn compile_diagnostics_keep_file_main_separate_from_the_entry() {
 fn compile_diagnostics_keep_file_prelude_separate_from_builtin_prelude() {
     assert_compile_source_role("prelude");
 }
+
+/// A fresh directory under the test target for `name`.
+fn scratch(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Every message as its JSON text, to compare two sessions byte for
+/// byte.
+fn texts(sent: &[Value]) -> Vec<String> {
+    sent.iter().map(Value::to_string).collect()
+}
+
+#[test]
+fn an_explicit_legacy_profile_sends_what_the_default_sends() {
+    let dir = scratch("legacy-profile");
+    let program = dir.join("live.fipe");
+    std::fs::write(
+        &program,
+        "use cli\n\"first\"\n\"written\\n\" | put ./live.txt\ncli.args | join \" \"\n\
+         s => Err (s | text.trim)\n",
+    )
+    .unwrap();
+    let mut live = json!({
+        "program": program,
+        "cwd": dir,
+        "args": ["a", "b"],
+        "input": " in \n",
+    });
+    let default = launch(live.clone());
+    live["hostProfile"] = json!("legacy");
+    let explicit = launch(live);
+    assert_eq!(texts(&default), texts(&explicit));
+    assert_eq!(outputs(&explicit, "stdout").concat(), "first\na b\n");
+    let root = root();
+    let mut replayed = json!({
+        "program": root.join("Documentation/examples/02-outcomes.fipe"),
+        "trace": root.join("tests/fixtures/traces/02-outcomes.txt"),
+    });
+    let default = launch(replayed.clone());
+    replayed["hostProfile"] = json!("legacy");
+    assert_eq!(texts(&default), texts(&launch(replayed)));
+}
+
+#[test]
+fn a_standard_launch_answers_env_args_from_its_args() {
+    let dir = scratch("standard-args");
+    let program = dir.join("args.fipe");
+    std::fs::write(&program, "use std.env\nenv.args ()\n").unwrap();
+    let sent = launch(json!({
+        "program": program,
+        "hostProfile": "standard",
+        "args": ["input.csv"],
+    }));
+    for message in sent.iter().filter(|m| m["type"] == "response") {
+        assert_eq!(message["success"], true, "{message}");
+    }
+    assert_eq!(
+        outputs(&sent, "console").last().copied(),
+        Some("value Ok [\"input.csv\"]\n")
+    );
+    // Without args the list is known empty, as `fipe run` gives it.
+    let sent = launch(json!({ "program": program, "hostProfile": "standard" }));
+    assert_eq!(
+        outputs(&sent, "console").last().copied(),
+        Some("value Ok []\n")
+    );
+}
+
+#[test]
+fn profile_launch_arguments_are_refused_before_any_effect() {
+    let dir = scratch("profile-refusals");
+    let program = dir.join("args.fipe");
+    std::fs::write(&program, "use std.env\nenv.args ()\n").unwrap();
+    let root = root();
+    for (arguments, message) in [
+        (
+            json!({ "program": program, "hostProfile": "standard",
+                    "args": ["a\u{0}b"] }),
+            "launch: the script's arguments: argument 0 contains NUL",
+        ),
+        (
+            json!({ "program": program, "hostProfile": "standard",
+                    "host": root.join("tests/fixtures/host") }),
+            "launch: host and hostProfile are not accepted together",
+        ),
+        (
+            json!({ "program": program, "hostProfile": "standard",
+                    "allowWrite": [dir] }),
+            "launch: allowWrite is not accepted with hostProfile standard",
+        ),
+        (
+            json!({ "program": program, "hostProfile": "native" }),
+            "launch: hostProfile is legacy, standard or none, not \"native\"",
+        ),
+    ] {
+        let (response, events) = refused_launch(arguments);
+        assert_eq!(response["success"], false, "{response}");
+        assert_eq!(response["message"], message);
+        assert!(events.is_empty(), "{events:?}");
+    }
+    let path = dir.join("path.fipe");
+    std::fs::write(&path, "use std.path\n\"a\"\n").unwrap();
+    let (response, _) = refused_launch(
+        json!({ "program": path, "hostProfile": "none", "args": ["a"] }),
+    );
+    assert_eq!(
+        response["message"],
+        "launch: script arguments are not accepted with hostProfile none"
+    );
+}
+
+#[test]
+fn a_none_launch_does_not_check_use_std_env() {
+    let dir = scratch("none-env");
+    let program = dir.join("env.fipe");
+    std::fs::write(&program, "use std.env\nenv.args ()\n").unwrap();
+    let (response, events) =
+        refused_launch(json!({ "program": program, "hostProfile": "none" }));
+    assert_eq!(response["success"], false, "{response}");
+    let message = response["message"].as_str().unwrap();
+    assert!(message.contains("does not check"), "{message}");
+    assert!(
+        message.contains("the module exports no such name"),
+        "{message}"
+    );
+    assert!(events.is_empty(), "{events:?}");
+    // The path library runs under None.
+    let path = dir.join("path.fipe");
+    std::fs::write(
+        &path,
+        "use std.path\npath.parse \"a/b\" | {\n    Ok p => path.components p,\n    Err _ => []\n}\n",
+    )
+    .unwrap();
+    let sent = launch(json!({ "program": path, "hostProfile": "none" }));
+    assert_eq!(
+        outputs(&sent, "console").last().copied(),
+        Some("value [\"a\", \"b\"]\n")
+    );
+}
+
+#[test]
+fn a_standard_replay_answers_env_from_its_record() {
+    let dir = scratch("standard-replay");
+    let program = dir.join("env.fipe");
+    std::fs::write(&program, "use std.env\nenv.args ()\nenv.get \"PATH\"\n")
+        .unwrap();
+    std::fs::write(
+        dir.join("trace.txt"),
+        "call environment.args (()) -> Ok [\"traced\"]\n\
+         call environment.get (\"PATH\") -> Ok (Just \"recorded\")\n",
+    )
+    .unwrap();
+    // PATH is set in the test's process; the replay never reads it.
+    let sent = launch(json!({
+        "program": program,
+        "hostProfile": "standard",
+        "trace": dir.join("trace.txt"),
+        "args": ["live"],
+    }));
+    for message in sent.iter().filter(|m| m["type"] == "response") {
+        assert_eq!(message["success"], true, "{message}");
+    }
+    let console = outputs(&sent, "console");
+    assert_eq!(
+        console.last().copied(),
+        Some("value Ok (Just \"recorded\")\n"),
+        "{console:?}"
+    );
+    assert!(
+        console.iter().any(|line| line.contains("Ok [\"traced\"]")),
+        "{console:?}"
+    );
+}
+
+#[test]
+fn a_relaunch_with_the_same_arguments_keeps_the_profile() {
+    let dir = scratch("standard-relaunch");
+    let program = dir.join("args.fipe");
+    std::fs::write(&program, "use std.env\nenv.args ()\n").unwrap();
+    let launch = json!({ "seq": 2, "type": "request", "command": "launch",
+        "arguments": {
+            "program": program,
+            "hostProfile": "standard",
+            "args": ["input.csv"],
+        } });
+    let done =
+        json!({ "seq": 3, "type": "request", "command": "configurationDone" });
+    // A client without a restart request launches again with the same
+    // configuration.
+    let sent = drive(&[
+        json!({ "seq": 1, "type": "request", "command": "initialize" }),
+        launch.clone(),
+        done.clone(),
+        launch,
+        done,
+    ]);
+    for message in sent.iter().filter(|m| m["type"] == "response") {
+        assert_eq!(message["success"], true, "{message}");
+    }
+    let values: Vec<&str> = outputs(&sent, "console")
+        .into_iter()
+        .filter(|line| line.starts_with("value "))
+        .collect();
+    assert_eq!(values, ["value Ok [\"input.csv\"]\n"; 2]);
+}

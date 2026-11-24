@@ -5,7 +5,8 @@ package beside the crate. It depends on `fipe` and `fipe-host` by path
 and on `serde_json`; the crate depends on nothing of it. Every value
 the adapter shows is the VM's and every stop is one the VM took, on
 the guarded runtime (`fipe::admission`): the program is checked by
-`Executable::check_script`, and `CheckedMachine::begin` (or
+`Executable::check_script` (or `check_prepared_script` under a
+host profile with a library), and `CheckedMachine::begin` (or
 `begin_with_input_from`) admits the whole run against a profile before
 any effect or input. Each host call is then `dispatch`ed to the entry
 admission bound it to and `answer`ed; frames, locals, globals, lines
@@ -37,6 +38,7 @@ fragment for a refusal that may come from a used module or the prelude.
   "type": "fipe",
   "request": "launch",
   "program": "/path/to/program.fipe",
+  "hostProfile": "legacy",
   "host": "/path/to/host-declarations",
   "trace": "/path/to/trace.txt",
   "cwd": "/path/to/run/in",
@@ -49,7 +51,23 @@ fragment for a refusal that may come from a used module or the prelude.
 
 - `program`: the file to run. File modules it `use`s are read from its
   directory by stem.
-- `host`: a directory of host declaration files; `commands.fipe` is the
+- `hostProfile`: `legacy` (the default), `standard` or `none`, the
+  source profile `fipe run --host-profile` selects. Legacy checks the
+  program against the std host's declarations (or `host`'s) with its
+  file modules read beside it, as before. `standard` and `none` read
+  the program's file modules as `fipe run` does, refuse an adjacent
+  `std.fipe` it imports, and check it over the profile's prepared `std`
+  (`std.path`, `std.codec.json`, `std.env` and `std.time` for
+  `standard`; the path-and-JSON library over no host declarations for
+  `none`). Live, the host is built as `fipe run` builds it: no write
+  roots (`allowWrite` is refused), and under `standard` `args` is
+  `env.args` (a NUL, or more than `fipe run`'s bounds, fails the launch)
+  and every clock is granted; `env.get`, `env.vars` and `env.cwd`
+  answer `Unavailable`. `none` takes no `args`. Under a trace, the
+  replay binds the profile's declarations, so `env.*` calls are answered
+  from the trace's record. `host` together with `hostProfile` fails the
+  launch.
+- `host`: Legacy only. A directory of host declaration files; `commands.fipe` is the
   command namespace, every other `*.fipe` a host module by its stem.
   Without one, the std host's own declarations (`tools/host/decl`).
 - `trace`: a trace fixture of the crate's conformance host

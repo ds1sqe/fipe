@@ -167,7 +167,7 @@ impl Debuggee {
         input: Option<String>,
         budget: Option<u64>,
     ) -> Result<Self, AcquireError<String>> {
-        let live = matches!(host, Host::Live(_));
+        let live = matches!(host, Host::Live(..));
         let run = run::begin(code, host, input, budget)?;
         let pipes = {
             let view = installed(run.machine());

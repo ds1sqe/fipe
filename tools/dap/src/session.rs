@@ -12,8 +12,8 @@ use crate::{
 };
 use fipe::{
     admission::{
-        AcquireError, Executable, Interface, Limits, ProducerLimits, RunBound,
-        RunError,
+        AcquireError, CheckedReport, Executable, Interface, Limits,
+        PrepareError, ProducerLimits, RunBound, RunError,
     },
     check,
     decl::Declarations,
@@ -22,6 +22,7 @@ use fipe::{
     resolve::Origin,
     token::{Source, Span},
 };
+use fipe_host::{Environment, Graph, SourceProfile, TimeGroups};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -370,12 +371,15 @@ fn number(value: &Value) -> usize {
 /// Check the program `launch` names and admit and begin its run on the
 /// checked machine; a refusal fails the launch before any effect, in
 /// `fipe run`'s words. Arguments: `program`
-/// (a path), `host` (a directory of host declaration files:
-/// `commands.fipe` is the command namespace, every other file a module
-/// by its stem; the std host's own without one), `trace` (a trace
-/// fixture to replay; without one the std host answers live, under
-/// `cwd`, `allowWrite`, `args` and `input`), `budget` (units; without
-/// one the run is unbounded) and `stopOnEntry`.
+/// (a path), `hostProfile` (`legacy`, the default, `standard` or
+/// `none`: which host declarations and library the program is checked
+/// against, as `fipe run --host-profile` selects them), `host` (Legacy
+/// only: a directory of host declaration files: `commands.fipe` is the
+/// command namespace, every other file a module by its stem; the std
+/// host's own without one), `trace` (a trace fixture to replay; without
+/// one the std host answers live, under `cwd`, `allowWrite`, `args` and
+/// `input`), `budget` (units; without one the run is unbounded) and
+/// `stopOnEntry`.
 fn launch(arguments: &Value) -> Result<Debuggee, String> {
     let budget = match &arguments["budget"] {
         Value::Null => None,
@@ -385,53 +389,32 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
             )
         })?),
     };
+    let profile = match &arguments["hostProfile"] {
+        Value::Null => SourceProfile::Legacy,
+        Value::String(name) if name == "legacy" => SourceProfile::Legacy,
+        Value::String(name) if name == "standard" => SourceProfile::Standard,
+        Value::String(name) if name == "none" => SourceProfile::None,
+        other => {
+            return Err(format!(
+                "launch: hostProfile is legacy, standard or none, not {other}"
+            ))
+        }
+    };
+    if !arguments["hostProfile"].is_null() && !arguments["host"].is_null() {
+        return Err(String::from(
+            "launch: host and hostProfile are not accepted together",
+        ));
+    }
     let path = arguments["program"]
         .as_str()
         .map(PathBuf::from)
         .ok_or("launch: no program")?;
-    let text = read(&path)?;
-    let mut files = Files::default();
-    files.push_origin(Origin::This, Some(path.clone()), text.clone());
-    let mut declarations = Declarations::new();
-    if let Some(host) = arguments["host"].as_str() {
-        load_host(Path::new(host), &mut declarations, &mut files)?;
+    let (report, files, declarations) = if profile == SourceProfile::Legacy {
+        check_legacy(arguments, &path)?
     } else {
-        declarations = fipe_host::declarations();
-        for (name, text) in fipe_host::sources() {
-            let origin = if *name == "commands" {
-                Origin::Commands
-            } else {
-                Origin::Host(String::from(*name))
-            };
-            files.push_origin(origin, None, String::from(*text));
-        }
-    }
-    let module = parse_partial(lex(&text));
-    let home = path
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    let mut modules = Vec::new();
-    load_uses(
-        path.parent().unwrap_or_else(|| Path::new(".")),
-        &path,
-        &home,
-        &module,
-        &mut modules,
-        &mut files,
-        &declarations,
-    )?;
-    let report = Executable::check_script(
-        &text,
-        &home,
-        modules,
-        &declarations,
-        check::Options::default(),
-        Limits::default(),
-        ProducerLimits::default(),
-    )
-    .map_err(|error| {
+        check_in(&path, profile)?
+    };
+    let report = report.map_err(|error| {
         format!("{} is refused by the checker: {error:?}", path.display())
     })?;
     let errors = report.diagnostics();
@@ -449,13 +432,17 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
         .ok_or("launch: a report without diagnostics has no executable")?;
     let (host, input) = if let Some(trace) = arguments["trace"].as_str() {
         let replay = Replay::parse(&read(Path::new(trace))?)?;
-        let interface = Interface::check(&declarations, &[], Limits::default())
-            .map_err(|error| {
-                format!("launch: the host declarations: {error:?}")
-            })?;
-        (Host::Replay(replay, interface), None)
+        (Host::Replay(replay, interface(&declarations)?), None)
     } else {
-        live(arguments)?
+        let (host, input) = live(arguments, profile)?;
+        // Legacy binds the std host's own interface, whatever `host`
+        // declared; a profile binds the declarations it checked with.
+        let interface = if profile == SourceProfile::Legacy {
+            fipe_host::interface()
+        } else {
+            interface(&declarations)?
+        };
+        (Host::Live(Box::new(host), interface), input)
     };
     Debuggee::new(&code, files, host, input, budget).map_err(
         |error| match error {
@@ -465,9 +452,124 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
     )
 }
 
-/// The std host live, under `launch`'s `cwd`, `allowWrite` and `args`,
-/// and the host input `input` holds.
-fn live(arguments: &Value) -> Result<(Host, Option<String>), String> {
+/// What the checker made of a launched program, its sources and the
+/// host declarations it was checked against.
+type Checked = (Result<CheckedReport, PrepareError>, Files, Declarations);
+
+/// Check `path` under Legacy: the std host's declarations or `host`'s,
+/// and the file modules it uses beside it.
+fn check_legacy(arguments: &Value, path: &Path) -> Result<Checked, String> {
+    let text = read(path)?;
+    let mut files = Files::default();
+    files.push_origin(Origin::This, Some(path.to_path_buf()), text.clone());
+    let mut declarations = Declarations::new();
+    if let Some(host) = arguments["host"].as_str() {
+        load_host(Path::new(host), &mut declarations, &mut files)?;
+    } else {
+        declarations = fipe_host::declarations();
+        push_declarations(&mut files, fipe_host::sources());
+    }
+    let module = parse_partial(lex(&text));
+    let home = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let mut modules = Vec::new();
+    load_uses(
+        path.parent().unwrap_or_else(|| Path::new(".")),
+        path,
+        &home,
+        &module,
+        &mut modules,
+        &mut files,
+        &declarations,
+    )?;
+    let report = Executable::check_script(
+        &text,
+        &home,
+        modules,
+        &declarations,
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    );
+    Ok((report, files, declarations))
+}
+
+/// Check `path` under a profile with a library, as `fipe run` does: its
+/// file modules discovered by [`Graph::read_in`], checked over the
+/// profile's prepared `std`.
+fn check_in(path: &Path, profile: SourceProfile) -> Result<Checked, String> {
+    let graph =
+        Graph::read_in(path, profile).map_err(|error| error.to_string())?;
+    let prepared = profile
+        .prepared()
+        .ok_or("launch: a host profile without a library")?;
+    let (entry, _) = graph.entry();
+    let mut files = Files::default();
+    files.push_origin(
+        Origin::This,
+        Some(entry.path().to_path_buf()),
+        entry.text().to_string(),
+    );
+    push_declarations(&mut files, profile.declaration_sources());
+    let mut modules = Vec::new();
+    for (file, _) in graph.files() {
+        modules.push((file.stem().to_string(), file.text().to_string()));
+        files.push_origin(
+            Origin::File(file.stem().to_string()),
+            Some(file.path().to_path_buf()),
+            file.text().to_string(),
+        );
+    }
+    for (name, text) in prepared.sources() {
+        files.push_origin(
+            Origin::File(String::from(name)),
+            None,
+            String::from(text),
+        );
+    }
+    let report = Executable::check_prepared_script(
+        entry.text(),
+        entry.stem(),
+        modules,
+        &prepared,
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    );
+    Ok((report, files, profile.declarations()))
+}
+
+/// Add host declaration files by namespace, `commands` the command
+/// namespace.
+fn push_declarations(files: &mut Files, sources: &[(&str, &str)]) {
+    for (name, text) in sources {
+        let origin = if *name == "commands" {
+            Origin::Commands
+        } else {
+            Origin::Host(String::from(*name))
+        };
+        files.push_origin(origin, None, String::from(*text));
+    }
+}
+
+/// `declarations` as the header a profile binds.
+fn interface(declarations: &Declarations) -> Result<Interface, String> {
+    Interface::check(declarations, &[], Limits::default())
+        .map_err(|error| format!("launch: the host declarations: {error:?}"))
+}
+
+/// The std host live and the host input `input` holds. Legacy runs
+/// under `launch`'s `cwd` and `allowWrite` with `args` as `cli.args`.
+/// Standard and None build the host as `fipe run` does: no write roots;
+/// Standard supplies and grants `args` to `env.args` and grants every
+/// clock, and None takes no arguments.
+fn live(
+    arguments: &Value,
+    profile: SourceProfile,
+) -> Result<(fipe_host::Host, Option<String>), String> {
     let strings = |key: &str| -> Result<Vec<String>, String> {
         match &arguments[key] {
             Value::Null => Ok(Vec::new()),
@@ -482,21 +584,59 @@ fn live(arguments: &Value) -> Result<(Host, Option<String>), String> {
             other => Err(format!("launch: {key} is a list, not {other}")),
         }
     };
-    let cwd = arguments["cwd"].as_str().unwrap_or(".");
     let allow: Vec<PathBuf> = strings("allowWrite")?
         .into_iter()
         .map(PathBuf::from)
         .collect();
-    let policy = fipe_host::Policy::new(Path::new(cwd), &allow)
-        .map_err(|error| format!("launch: the write roots: {error}"))?;
-    let host = fipe_host::Host::new(policy).with_args(strings("args")?);
+    let refused = |what: &str| {
+        let name = if profile == SourceProfile::Standard {
+            "standard"
+        } else {
+            "none"
+        };
+        Err(format!("launch: {what} with hostProfile {name}"))
+    };
+    let host = match profile {
+        SourceProfile::Legacy => {
+            let cwd = arguments["cwd"].as_str().unwrap_or(".");
+            let policy = fipe_host::Policy::new(Path::new(cwd), &allow)
+                .map_err(|error| format!("launch: the write roots: {error}"))?;
+            fipe_host::Host::new(policy).with_args(strings("args")?)
+        }
+        _ if !allow.is_empty() => {
+            return refused("allowWrite is not accepted");
+        }
+        SourceProfile::Standard => {
+            let mut environment =
+                Environment::new().with_args(strings("args")?).map_err(
+                    |error| format!("launch: the script's arguments: {error}"),
+                )?;
+            environment.grants.args = true;
+            fipe_host::Host::new(fipe_host::Policy::none())
+                .with_environment(environment)
+                .with_time(STANDARD_TIME)
+        }
+        SourceProfile::None => {
+            if !strings("args")?.is_empty() {
+                return refused("script arguments are not accepted");
+            }
+            fipe_host::Host::new(fipe_host::Policy::none())
+        }
+    };
     let input = match &arguments["input"] {
         Value::Null => None,
         Value::String(text) => Some(text.clone()),
         other => return Err(format!("launch: input is text, not {other}")),
     };
-    Ok((Host::Live(Box::new(host)), input))
+    Ok((host, input))
 }
+
+/// The clocks `fipe run` grants under Standard.
+const STANDARD_TIME: TimeGroups = TimeGroups {
+    monotonic: true,
+    wall: true,
+    timer: true,
+};
 
 /// A run Core's gate refused, with the program path as run context.
 fn not_admitted(path: &Path, error: &RunError) -> String {
