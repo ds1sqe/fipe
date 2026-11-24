@@ -72,10 +72,12 @@ fn answer(
 fn profile_for(declarations: &Declarations) -> Rc<Profile<'static, (), Reply>> {
     let interface =
         Interface::check(declarations, &[], Limits::default()).unwrap();
+    // A member with a written body has no provider.
     let entries = (0..interface.members().len())
-        .map(|selector| {
+        .filter_map(|selector| interface.provider(selector))
+        .map(|provider| {
             Entry::new(
-                interface.provider(selector).unwrap(),
+                provider,
                 Transport::Value,
                 |(): &mut (), call: Invocation<'_>| {
                     answer(call.tables(), call.declaration(), call.arguments())
@@ -5540,6 +5542,101 @@ mod written_rows {
             let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
             for (end, calls) in ends_counted(&kept, None) {
                 assert_eq!((end, calls), (End::Value(int(9)), 1), "{kept:?}");
+            }
+        }
+    }
+}
+
+// A `Vec` of a host opaque type runs alike on every path: an opaque
+// value holds no callable code can apply, so a reader needs no source.
+// A walk over it still selects its row by the tag the Host built, so the
+// checked paths keep refusing one.
+mod vec_opaque {
+    use super::*;
+
+    fn header(rows: &str) -> Declarations {
+        let mut declarations = Declarations::new();
+        declarations
+            .module(
+                "host",
+                &format!(
+                    "pub type P\n\
+                     impl P: Read {{ read: String -> Result<Self, ParseError> }}\n\
+                     {rows}\n\
+                     pub take: P -> String\npub mk: Integer -> P"
+                ),
+            )
+            .unwrap();
+        declarations
+    }
+
+    const SHOW: &str = "impl P: Show { show: (self: Self) -> String }";
+
+    #[test]
+    fn a_vec_of_a_host_opaque_type_runs_on_every_path() {
+        let p = r#"p: host.P = "a""#;
+        for (entries, value, calls) in [
+            (vec![p, "[p] | len"], int(1), 1),
+            (
+                vec![p, "f: host.P -> Integer = q => [q] | len", "f p"],
+                int(1),
+                1,
+            ),
+            (
+                vec![p, "[p] | map host.take"],
+                Value::Seq(Rc::new(vec![Value::text("a")])),
+                2,
+            ),
+        ] {
+            for (path, end) in
+                ["script", "checked script", "session", "checked session"]
+                    .iter()
+                    .zip(ends_counted_with_header(&entries, None, || {
+                        header(SHOW)
+                    }))
+            {
+                assert_eq!(
+                    end,
+                    (End::Value(value.clone()), calls),
+                    "{path}: {entries:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_walk_into_a_host_opaque_type_stays_refused() {
+        let p = r#"p: host.P = "a""#;
+        let written_show =
+            "impl P: Show { show: (self: Self) -> String = self => take self }";
+        let written_sum = "impl P: Add { add: Self -> (self: Self) -> Self \
+                           = other self => self }\n\
+                           impl P: Zero { zero: Self = mk 0 }";
+        for (rows, walk) in [
+            (SHOW, vec![p, "[p] | show"]),
+            (SHOW, vec![p, "[p] | map show"]),
+            (written_show, vec![p, "[p] | show"]),
+            (written_show, vec![p, "[p] | map show"]),
+            (written_sum, vec![p, "s = [p] | sum", "1"]),
+        ] {
+            let [script, checked_script, session, checked_session] =
+                ends_counted_with_header(&walk, None, || header(rows));
+            for (path, (end, _)) in [("script", script), ("session", session)] {
+                assert!(
+                    matches!(end, End::Value(_)),
+                    "{path}: {walk:?} {rows:?}: {end:?}"
+                );
+            }
+            for (path, (end, calls), expected) in [
+                ("checked script", checked_script, 0),
+                ("checked session", checked_session, 1),
+            ] {
+                assert!(
+                    matches!(&end, End::Refused(refusal)
+                        if refusal.starts_with("Incomplete")),
+                    "{path}: {walk:?} {rows:?}: {end:?}"
+                );
+                assert_eq!(calls, expected, "{path}: {walk:?} {rows:?}");
             }
         }
     }

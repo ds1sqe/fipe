@@ -1506,6 +1506,14 @@ const fn collection_parameter(
     }
 }
 
+/// Whether `ty` is a meaning without constructors: its values are the
+/// Host's, tagged as the Host built them, not by this type.
+fn opaque_meaning(program: &crate::mir::Program, ty: &ir::Type) -> bool {
+    matches!(ty, ir::Type::Meaning { index, .. }
+        if program.tables.borrow().meanings.get(*index)
+            .is_some_and(|meaning| meaning.constructors.is_empty()))
+}
+
 fn primitive_type(ty: &ir::Type, prelude: &Prelude) -> bool {
     matches!(ty, ir::Type::Unit)
         || matches!(ty, ir::Type::Meaning {index, arguments} if arguments.is_empty()
@@ -8895,6 +8903,7 @@ impl<'a> Trace<'a> {
         }
         if !matches!(result, ir::Type::Meaning { arguments, .. } if arguments.is_empty())
             || !self.data_only(program, result, meter)?
+            || opaque_meaning(program, result)
             || !Self::prelude_arguments(program, shape.parameters(), meter)?
         {
             return Ok((Vec::new(), false));
@@ -9196,7 +9205,9 @@ impl<'a> Trace<'a> {
                             return Ok((targets, false));
                         }
                         WalkedComparison::Definition(body, meanings, _) => {
-                            if !self.data_only(program, &ty, meter)? {
+                            if !self.data_only(program, &ty, meter)?
+                                || opaque_meaning(program, &ty)
+                            {
                                 return Ok((targets, false));
                             }
                             let Some(target) = self.enter_row(
@@ -9416,12 +9427,15 @@ impl<'a> Trace<'a> {
     }
 
     /// Whether every value of the concrete type `ty` is plain data: built
-    /// only from scalars, tuples, arrays, `Vec`/`Deque` and non-resource
-    /// meanings with constructors, so no part of it is a callable, a
-    /// packed witness, a resource or an opaque Host-owned value. Such a
-    /// value selects no code, so a reader of it needs no value source:
-    /// the reply gate refuses any value that does not fit its result type.
-    /// A parameter (an open generic) is not data-only.
+    /// only from scalars, tuples, arrays, `Vec`/`Deque`, non-resource
+    /// meanings with constructors and opaque non-resource meanings outside
+    /// the prelude, so no part of it is a callable, a packed witness or a
+    /// resource that code can reach. Such a value selects no code, so a
+    /// reader of it needs no value source: the reply gate refuses any
+    /// value that does not fit its result type. An opaque value is the
+    /// Host's own and no code can open it, but its tag is whatever the
+    /// Host built, so a row selected by tag needs [`opaque_meaning`]
+    /// excluded too. A parameter (an open generic) is not data-only.
     fn data_only(
         &self,
         program: &crate::mir::Program,
@@ -9482,7 +9496,9 @@ impl<'a> Trace<'a> {
                         for argument in arguments {
                             push(argument, &[], &[])?;
                         }
-                    } else if meaning.constructors.is_empty() {
+                    } else if meaning.constructors.is_empty()
+                        && Some(meaning.namespace) == tables.prelude_namespace
+                    {
                         return Ok(false);
                     }
                     for constructor in &meaning.constructors {
