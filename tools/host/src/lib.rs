@@ -31,8 +31,8 @@ pub use environment::{
 };
 pub use fipe_host_runtime::time::TimeGroups;
 pub use load::{
-    load, load_checked, CheckedScript, Diagnostic, File, Graph, LoadError,
-    Script,
+    load, load_checked, load_checked_in, CheckedScript, Diagnostic, File,
+    Graph, LoadError, Script,
 };
 pub use policy::Policy;
 pub use sink::{located, Sink};
@@ -45,6 +45,7 @@ use fipe::{
     decl::Declarations,
     embed::{Outcome, Reply},
     ir,
+    library::{Prepared, Source},
     mir::Program,
     value::{Prelude, Reason, Value},
     vm::{self, Execution, Fault, Observation},
@@ -74,8 +75,122 @@ pub const fn sources() -> &'static [(&'static str, &'static str)] {
     SOURCES
 }
 
-// Only the fixed compiled sources populate this template; callers own deep clones.
-static DECLARATIONS: OnceLock<Declarations> = OnceLock::new();
+/// Which host declarations and prepared library sources a script is
+/// checked against, and so which handler table runs it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SourceProfile {
+    /// The std host's own declarations, [`sources`]; no library.
+    #[default]
+    Legacy,
+    /// The portable library `std` (`std.path`, `std.codec.json`,
+    /// `std.env`, `std.time`) over the time and environment declarations.
+    Standard,
+    /// The path-and-JSON library [`fipe::library::SOURCES`] over no host
+    /// declarations.
+    None,
+}
+
+const STANDARD_DECLARATIONS: &[(&str, &str)] = &[
+    fipe::library::time::DECLARATIONS[0],
+    fipe::library::time::DECLARATIONS[1],
+    fipe::library::env::DECLARATIONS[0],
+];
+
+const STANDARD_SOURCES: &[Source<'static>] = &[
+    Source {
+        name: "std",
+        text: "pub use self.path\npub use self.codec\npub use self.env\npub use self.time",
+        dependencies: &["std.path", "std.codec", "std.env", "std.time"],
+    },
+    fipe::library::path::PATH,
+    fipe::library::json::CODEC,
+    fipe::library::json::JSON,
+    fipe::library::env::ENV,
+    fipe::library::time::TIME,
+];
+
+// Only the fixed compiled sources populate these templates, one per
+// profile; callers own deep clones.
+static DECLARATIONS: [OnceLock<Declarations>; 3] =
+    [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+
+thread_local! {
+    // A `Prepared` shares its data through an `Rc`, so each thread
+    // prepares its own and none leaves it.
+    static PREPARED: [OnceCell<Prepared>; 2] =
+        const { [OnceCell::new(), OnceCell::new()] };
+}
+
+impl SourceProfile {
+    /// The host declaration files by namespace, as [`sources`] gives
+    /// Legacy's.
+    #[must_use]
+    pub const fn declaration_sources(
+        self,
+    ) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Legacy => SOURCES,
+            Self::Standard => STANDARD_DECLARATIONS,
+            Self::None => &[],
+        }
+    }
+
+    /// The host declarations, loaded from [`Self::declaration_sources`].
+    ///
+    /// # Panics
+    /// When a declaration file does not load, a defect the tests catch.
+    #[must_use]
+    pub fn declarations(self) -> Declarations {
+        DECLARATIONS[self as usize]
+            .get_or_init(|| parse_declarations(self.declaration_sources()))
+            .clone()
+    }
+
+    /// The library prepared over [`Self::declarations`], once per thread;
+    /// Legacy has none.
+    ///
+    /// # Panics
+    /// When the compiled library does not prepare, a defect the tests
+    /// catch.
+    #[must_use]
+    pub fn prepared(self) -> Option<Prepared> {
+        let (at, sources, bindings) = match self {
+            Self::Legacy => return None,
+            Self::Standard => {
+                (0, STANDARD_SOURCES, fipe::library::env::BINDINGS)
+            }
+            Self::None => (1, fipe::library::SOURCES, &[][..]),
+        };
+        Some(PREPARED.with(|cells| {
+            cells[at]
+                .get_or_init(|| {
+                    // The sources are compiled in and trusted, so only
+                    // their own size bounds them.
+                    let limits = fipe::library::Limits {
+                        modules: sources.len(),
+                        source_bytes: usize::MAX,
+                    };
+                    fipe::library::prepare_bound(
+                        sources,
+                        &["std"],
+                        &self.declarations(),
+                        limits,
+                        bindings,
+                    )
+                    .unwrap_or_else(|error| {
+                        panic!("the {self:?} library: {error:?}")
+                    })
+                })
+                .clone()
+        }))
+    }
+
+    /// The declarations as the guarded runtime's header.
+    fn interface(self) -> Interface {
+        Interface::check(&self.declarations(), &[], Limits::default())
+            .unwrap_or_else(|error| panic!("the {self:?} interface: {error:?}"))
+    }
+}
 
 /// The std host's declarations, loaded from [`sources`].
 ///
@@ -83,12 +198,12 @@ static DECLARATIONS: OnceLock<Declarations> = OnceLock::new();
 /// When a declaration file does not load, a defect the tests catch.
 #[must_use]
 pub fn declarations() -> Declarations {
-    DECLARATIONS.get_or_init(parse_declarations).clone()
+    SourceProfile::Legacy.declarations()
 }
 
-fn parse_declarations() -> Declarations {
+fn parse_declarations(sources: &[(&str, &str)]) -> Declarations {
     let mut declarations = Declarations::new();
-    for (name, text) in SOURCES {
+    for (name, text) in sources {
         let loaded = if *name == "commands" {
             declarations.commands(text)
         } else {
@@ -109,8 +224,7 @@ fn parse_declarations() -> Declarations {
 /// catch.
 #[must_use]
 pub fn interface() -> Interface {
-    Interface::check(&declarations(), &[], Limits::default())
-        .unwrap_or_else(|error| panic!("the std host's interface: {error:?}"))
+    SourceProfile::Legacy.interface()
 }
 
 /// Why a checked run was refused before any effect or output.
@@ -148,10 +262,11 @@ pub struct Host {
     streams: Option<(Box<dyn Write>, Box<dyn Write>)>,
     /// The first stream failure; only explicit replacement writers repair it.
     output_error: Option<Box<(io::ErrorKind, String)>>,
-    /// [`Host::profile`] of [`interface`], built by the first checked run.
-    /// Nothing invalidates it: the std declarations are compiled in, so
-    /// every build would be equal, and a profile is immutable.
-    profile: OnceCell<Rc<Profile<'static, Self, Reply>>>,
+    /// [`Host::profile`] of each [`SourceProfile`]'s interface, built
+    /// by the first checked run of a script of that profile. Nothing
+    /// invalidates them: the declarations are compiled in, so every
+    /// build would be equal, and a profile is immutable.
+    profiles: [OnceCell<Rc<Profile<'static, Self, Reply>>>; 3],
     /// The time grants and the clock `time_effects` reads.
     time: time::Time,
     /// What the `environment` rows answer; see [`Host::with_environment`].
@@ -169,7 +284,7 @@ impl Host {
             sink: Sink::new(),
             streams: None,
             output_error: None,
-            profile: OnceCell::new(),
+            profiles: [OnceCell::new(), OnceCell::new(), OnceCell::new()],
             time: time::Time::new(),
             environment: Environment::new(),
         }
@@ -421,6 +536,10 @@ impl Host {
     /// the final flush turns only a successful result into that Fault; a
     /// secondary output failure preserves a primary Fault.
     ///
+    /// The script's [`SourceProfile`] picks the interface and so the
+    /// handler table; a member this host does not implement for it is
+    /// refused `MissingMember`.
+    ///
     /// # Panics
     /// When the std profile does not bind its own interface, a defect
     /// the tests catch.
@@ -434,11 +553,12 @@ impl Host {
             let reason = format!("cannot write output: {message}");
             return self.refuse_checked(script, Refusal::Output(reason));
         }
+        let source = script.profile;
         let profile =
-            Rc::clone(self.profile.get_or_init(|| {
-                Rc::new(Self::profile(interface()).unwrap_or_else(|error| {
-                    panic!("the std profile: {error:?}")
-                }))
+            Rc::clone(self.profiles[source as usize].get_or_init(|| {
+                Rc::new(Self::profile(source.interface()).unwrap_or_else(
+                    |error| panic!("the std profile: {error:?}"),
+                ))
             }));
         let limits = RunLimits::default();
         let mut machine = CheckedMachine::new(profile, budget);
@@ -798,13 +918,17 @@ mod profile_cache_tests {
             .join("../../Documentation/examples");
         let script = load_checked(&dir.join("hello.fipe")).unwrap();
         let mut host = Host::new(Policy::new(&dir, &[]).unwrap());
-        assert!(host.profile.get().is_none());
+        let cell = &host.profiles[SourceProfile::Legacy as usize];
+        assert!(cell.get().is_none());
         let (first, exit) = host.run(&script, &mut io::empty(), None);
         assert_eq!(exit, 0);
-        let built = Rc::clone(host.profile.get().unwrap());
+        let cell = &host.profiles[SourceProfile::Legacy as usize];
+        let built = Rc::clone(cell.get().unwrap());
         let (second, again) = host.run(&script, &mut io::empty(), None);
         assert_eq!(again, 0);
-        assert!(Rc::ptr_eq(&built, host.profile.get().unwrap()));
+        let cell = &host.profiles[SourceProfile::Legacy as usize];
+        assert!(Rc::ptr_eq(&built, cell.get().unwrap()));
+        assert!(host.profiles[1..].iter().all(|cell| cell.get().is_none()));
         let (first, second) = (first.unwrap(), second.unwrap());
         assert_eq!(first.success, second.success);
         assert_eq!(first.success, b"12\n");
@@ -827,8 +951,8 @@ mod declaration_tests {
         assert_eq!(expected, declarations());
         assert_eq!(expected, std::thread::spawn(declarations).join().unwrap());
         assert!(core::ptr::eq(
-            DECLARATIONS.get().unwrap(),
-            std::thread::spawn(|| DECLARATIONS.get().unwrap())
+            DECLARATIONS[0].get().unwrap(),
+            std::thread::spawn(|| DECLARATIONS[0].get().unwrap())
                 .join()
                 .unwrap(),
         ));

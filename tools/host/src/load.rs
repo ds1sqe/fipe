@@ -1,5 +1,6 @@
 //! A script and the file modules it `use`s, read, checked against the
 //! std host's declarations and compiled.
+use crate::SourceProfile;
 use fipe::{
     admission::{Executable, Limits, PrepareError, ProducerLimits},
     ast::{Entry, Module},
@@ -35,6 +36,8 @@ pub struct CheckedScript {
     pub(crate) last_line: (usize, usize),
     /// The entry's path as it was read, used as run context in a gate refusal.
     pub(crate) path: PathBuf,
+    /// The profile it was checked against, which picks its handler table.
+    pub(crate) profile: SourceProfile,
 }
 
 /// A diagnostic located in the file it is about.
@@ -131,7 +134,23 @@ pub fn load(path: &Path) -> Result<Script, LoadError> {
     Ok(Script { program, sources })
 }
 
-/// Load a script as [`load`] does, checked for the guarded runtime.
+/// Load a script as [`load`] does, checked for the guarded runtime
+/// against the Legacy profile, as [`load_checked_in`] does.
+///
+/// # Errors
+/// As for [`load_checked_in`].
+pub fn load_checked(path: &Path) -> Result<CheckedScript, LoadError> {
+    load_checked_in(path, SourceProfile::Legacy)
+}
+
+/// Load a script as [`load`] does, checked for the guarded runtime
+/// against `profile`.
+///
+/// Legacy checks with [`Executable::check_script`] over the std host's
+/// declarations; a profile with a library checks with
+/// [`Executable::check_prepared_script`] over its prepared `std`, whose
+/// sources then join [`CheckedScript::sources`]. An adjacent `std.fipe`
+/// that a script imports is refused there, located at the import.
 ///
 /// [`Executable::check_script`] checks it with the same `check_at`
 /// semantics (the entry is `main`, its stem the home of `self.child`),
@@ -144,22 +163,37 @@ pub fn load(path: &Path) -> Result<Script, LoadError> {
 ///
 /// # Panics
 /// When a report without diagnostics has no executable, a Core defect.
-pub fn load_checked(path: &Path) -> Result<CheckedScript, LoadError> {
-    let graph = Graph::read(path)?;
+pub fn load_checked_in(
+    path: &Path,
+    profile: SourceProfile,
+) -> Result<CheckedScript, LoadError> {
+    let graph = Graph::read_in(path, profile)?;
     let files = graph
         .files
         .iter()
         .map(|file| (file.stem.clone(), file.text.clone()))
         .collect();
-    let report = Executable::check_script(
-        &graph.entry.text,
-        &graph.home,
-        files,
-        &crate::declarations(),
-        check::Options::default(),
-        Limits::default(),
-        ProducerLimits::default(),
-    )
+    let prepared = profile.prepared();
+    let report = match &prepared {
+        None => Executable::check_script(
+            &graph.entry.text,
+            &graph.home,
+            files,
+            &crate::declarations(),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        ),
+        Some(prepared) => Executable::check_prepared_script(
+            &graph.entry.text,
+            &graph.home,
+            files,
+            prepared,
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        ),
+    }
     .map_err(LoadError::Prepare)?;
     if !report.diagnostics().is_empty() {
         return Err(LoadError::Check(
@@ -188,11 +222,17 @@ pub fn load_checked(path: &Path) -> Result<CheckedScript, LoadError> {
         .line_col(last.map_or(0, |span| span.start));
     let mut sources = vec![(String::from("main"), graph.entry.text)];
     sources.extend(graph.files.into_iter().map(|file| (file.stem, file.text)));
+    sources.extend(prepared.iter().flat_map(|prepared| {
+        prepared
+            .sources()
+            .map(|(name, text)| (String::from(name), String::from(text)))
+    }));
     Ok(CheckedScript {
         executable,
         sources,
         last_line,
         path: graph.entry.path,
+        profile,
     })
 }
 
@@ -223,14 +263,30 @@ pub struct Graph {
     home: String,
     files: Vec<File>,
     modules: Vec<(String, Module)>,
+    profile: SourceProfile,
 }
 
 impl Graph {
-    /// Read and parse the entry and reachable imports using ordinary load rules.
+    /// Read and parse the entry and reachable imports using ordinary load
+    /// rules, under the Legacy profile.
     ///
     /// # Errors
     /// An unreadable file or syntax diagnostics in the original graph.
     pub fn read(path: &Path) -> Result<Self, LoadError> {
+        Self::read_in(path, SourceProfile::Legacy)
+    }
+
+    /// Read as [`Self::read`] does under `profile`: its host modules and
+    /// prepared `std` are not read from disk, and an adjacent `std.fipe`
+    /// that a file imports is refused at that import.
+    ///
+    /// # Errors
+    /// An unreadable file, syntax diagnostics in the original graph, or
+    /// an adjacent file that a prepared root would shadow.
+    pub fn read_in(
+        path: &Path,
+        profile: SourceProfile,
+    ) -> Result<Self, LoadError> {
         let text = read(path)?;
         let main = parsed(path, &text)?;
         let home = path
@@ -252,13 +308,20 @@ impl Graph {
             home,
             files: Vec::new(),
             modules: Vec::new(),
+            profile,
         };
         graph.discover(
             graph.home.clone(),
             path.to_path_buf(),
-            uses(&graph.main).collect(),
+            fipe::resolve::imported_modules(&graph.main),
         )?;
         Ok(graph)
+    }
+
+    /// The profile the graph was read under.
+    #[must_use]
+    pub const fn profile(&self) -> SourceProfile {
+        self.profile
     }
 
     /// The entry's original source and parsed module.
@@ -308,7 +371,7 @@ impl Graph {
         };
         let (prior, errors) = fipe::resolve::resolve_partial_at(
             module,
-            &crate::declarations(),
+            &self.profile.declarations(),
             &self.modules,
             Some(&file.stem),
         );
@@ -327,10 +390,7 @@ impl Graph {
                     .collect(),
             ));
         }
-        let roots = fipe::resolve::imported_modules_after(fragment, &prior)
-            .into_iter()
-            .map(|(root, _)| root)
-            .collect();
+        let roots = fipe::resolve::imported_modules_after(fragment, &prior);
         let mut overlay = self.clone();
         overlay.discover(file.stem.clone(), file.path.clone(), roots)?;
         Ok(overlay)
@@ -340,15 +400,28 @@ impl Graph {
         &mut self,
         owner: String,
         path: PathBuf,
-        roots: Vec<String>,
+        roots: Vec<(String, Span)>,
     ) -> Result<(), LoadError> {
-        let declarations = crate::declarations();
+        let declarations = self.profile.declarations();
+        let prepared = self.profile.prepared();
         let mut pending = vec![(owner, path, roots)];
         while let Some((owner, path, roots)) = pending.pop() {
-            for root in roots {
+            for (root, span) in roots {
                 if !root.starts_with("self.")
                     && declarations.get_module(&root).is_some()
                 {
+                    continue;
+                }
+                // Prepared names are never read from disk; only the
+                // bare `std` root can name an adjacent file to refuse.
+                if prepared
+                    .as_ref()
+                    .is_some_and(|p| p.sources().any(|(name, _)| name == root))
+                {
+                    let shadow = self.directory.join(format!("{root}.fipe"));
+                    if shadow.exists() {
+                        return Err(self.shadowed(&path, span, &root));
+                    }
                     continue;
                 }
                 let Some(stem) = fipe::resolve::module_key(Some(&owner), &root)
@@ -373,7 +446,7 @@ impl Graph {
                 pending.push((
                     stem.clone(),
                     file.clone(),
-                    uses(&module).collect(),
+                    fipe::resolve::imported_modules(&module),
                 ));
                 self.modules.push((stem.clone(), module));
                 self.files.push(File {
@@ -386,10 +459,35 @@ impl Graph {
         Ok(())
     }
 
+    /// The refusal of an import of `root` at `span` in the file read
+    /// from `owner` while an adjacent `root.fipe` exists.
+    fn shadowed(&self, owner: &Path, span: Span, root: &str) -> LoadError {
+        let text = std::iter::once(&self.entry)
+            .chain(&self.files)
+            .find(|file| file.path == owner)
+            .map_or("", |file| file.text.as_str());
+        LoadError::Check(vec![located(
+            owner,
+            text,
+            span,
+            format!(
+                "the {:?} profile supplies `{root}`; the adjacent {root}.fipe \
+                 would shadow it, so rename it",
+                self.profile
+            ),
+        )])
+    }
+
     /// Locate an ordinary Core diagnostic in this graph.
     #[must_use]
     pub fn diagnostic(&self, error: &check::Error) -> Diagnostic {
-        diagnostic(error, &self.entry.path, &self.entry.text, &self.files)
+        diagnostic(
+            error,
+            &self.entry.path,
+            &self.entry.text,
+            &self.files,
+            self.profile,
+        )
     }
 }
 
@@ -414,13 +512,6 @@ fn parsed(path: &Path, text: &str) -> Result<Module, LoadError> {
     })
 }
 
-/// The stems a module's `use` lines name.
-fn uses(module: &Module) -> impl Iterator<Item = String> {
-    fipe::resolve::imported_modules(module)
-        .into_iter()
-        .map(|(root, _)| root)
-}
-
 fn located(path: &Path, text: &str, span: Span, message: String) -> Diagnostic {
     let (line, column) = Source::new(text).line_col(span.start);
     Diagnostic {
@@ -431,19 +522,34 @@ fn located(path: &Path, text: &str, span: Span, message: String) -> Diagnostic {
     }
 }
 
-/// A checker diagnostic in the file it names: the script, or a file
-/// module by its stem.
+/// A checker diagnostic in the file it names: the script, a file
+/// module by its stem, or a prepared library source by its name.
 fn diagnostic(
     error: &check::Error,
     path: &Path,
     text: &str,
     files: &[File],
+    profile: SourceProfile,
 ) -> Diagnostic {
     let in_file = |stem: &str, span: Span, message: String| {
-        files.iter().find(|file| file.stem == stem).map_or_else(
-            || located(path, text, span, message.clone()),
-            |file| located(&file.path, &file.text, span, message.clone()),
-        )
+        if let Some(file) = files.iter().find(|file| file.stem == stem) {
+            return located(&file.path, &file.text, span, message);
+        }
+        profile
+            .prepared()
+            .and_then(|prepared| {
+                prepared.sources().find(|(name, _)| *name == stem).map(
+                    |(name, source)| {
+                        located(
+                            Path::new(&format!("{name}.fipe")),
+                            source,
+                            span,
+                            message.clone(),
+                        )
+                    },
+                )
+            })
+            .unwrap_or_else(|| located(path, text, span, message.clone()))
     };
     match error {
         check::Error::Syntax(error) => {
@@ -485,11 +591,13 @@ fn diagnostic(
                         Origin::Host(name) => name.as_str(),
                         _ => "commands",
                     };
-                    let source = crate::sources()
+                    // At offset zero should a name have no source, as a
+                    // Fault in an unknown namespace is located.
+                    let source = profile
+                        .declaration_sources()
                         .iter()
                         .find(|(key, _)| *key == name)
-                        .expect("loaded std declaration source")
-                        .1;
+                        .map_or("", |(_, source)| source);
                     located(
                         Path::new(&format!("{name}.fipe")),
                         source,
