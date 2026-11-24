@@ -10,11 +10,13 @@ use crate::{
 use alloc::{collections::BTreeMap, vec};
 
 /// A closed transport can supply data at an opaque nominal position. An
-/// arbitrary Value provider can also return a packed value there.
+/// arbitrary Value provider can also return a packed value there. Carried
+/// marks a resource meaning at closed positions only; it is priced in full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Ingress {
     Ordinary,
     Data,
+    Carried,
     Unknown,
 }
 
@@ -75,13 +77,15 @@ fn layout(
                 let Some(meaning) = tables.meanings.get(*index) else {
                     return Ok(Ingress::Unknown);
                 };
-                if meaning.resource
-                    || arguments.len() != meaning.parameters.len()
-                {
+                if arguments.len() != meaning.parameters.len() {
                     return Ok(Ingress::Unknown);
                 }
                 meter.edges(arguments.len())?;
                 pending.extend(arguments.iter().map(|ty| (ty, field)));
+                if meaning.resource {
+                    mode = mode.max(Ingress::Carried);
+                    continue;
+                }
                 if core::mem::replace(&mut visited[*index], true) {
                     continue;
                 }
@@ -97,7 +101,7 @@ fn layout(
                     if builtin {
                         return Ok(Ingress::Unknown);
                     }
-                    mode = Ingress::Data;
+                    mode = mode.max(Ingress::Data);
                 }
                 meter.work(width(meaning.constructors.len()))?;
                 for constructor in &meaning.constructors {
@@ -187,18 +191,18 @@ pub fn assess_unit(
         || (&ir::Type::Unit, (0, Span::default())),
         |node| (&node.ty, (node.namespace, node.span)),
     );
-    let mut result = assess(&tables, ty, location, meter)?;
+    let (mut result, carried) = assess(&tables, ty, location, meter)?;
     if result.ingress != Ingress::Unknown && !tables.declarations.is_empty() {
         for node in &tables.nodes {
             meter.work(1)?;
             if let ir::Kind::With { value, .. } = node.kind {
                 let mode = layout(&tables.nodes[value].ty, &tables, meter)?;
                 if mode > result.ingress {
-                    result = Assessment {
-                        ingress: mode,
-                        namespace: node.namespace,
-                        span: node.span,
-                    };
+                    result.ingress = mode;
+                    if !carried {
+                        result.namespace = node.namespace;
+                        result.span = node.span;
+                    }
                 }
             }
         }
@@ -206,12 +210,14 @@ pub fn assess_unit(
     Ok(result)
 }
 
+/// The flag reports a resource meaning in the tables. Such a program keeps
+/// its main location whatever raises its ingress, as before Carried existed.
 fn assess(
     tables: &ir::Tables,
     main: &ir::Type,
     location: (usize, Span),
     meter: &RunMeter,
-) -> Result<Assessment, RunBound> {
+) -> Result<(Assessment, bool), RunBound> {
     let at = |ingress, (namespace, span)| Assessment {
         ingress,
         namespace,
@@ -219,12 +225,18 @@ fn assess(
     };
     let mut result = at(Ingress::Ordinary, location);
     if !tables.has_resources {
-        return Ok(result);
+        return Ok((result, false));
     }
     meter.work(width(tables.meanings.len()))?;
-    if tables.meanings.iter().any(|meaning| meaning.resource) {
-        return Ok(at(Ingress::Unknown, location));
+    let carried = tables.meanings.iter().any(|meaning| meaning.resource);
+    if carried && resource_rows(tables, meter)? {
+        return Ok((at(Ingress::Unknown, location), true));
     }
+    let base = if carried {
+        Ingress::Carried
+    } else {
+        Ingress::Ordinary
+    };
     result.ingress = match main {
         ir::Type::Function { parameter, .. } => {
             match layout(parameter, tables, meter)? {
@@ -234,9 +246,10 @@ fn assess(
         }
         ir::Type::Parameter(_) | ir::Type::Session(_) => Ingress::Unknown,
         _ => Ingress::Ordinary,
-    };
+    }
+    .max(base);
     if result.ingress == Ingress::Unknown {
-        return Ok(result);
+        return Ok((result, carried));
     }
     // Multiple checked uses can instantiate one provider differently. Accumulate
     // the least permissive result for its original source identity.
@@ -269,7 +282,7 @@ fn assess(
             continue;
         };
         let Some(decl) = tables.declarations.get(index) else {
-            return Ok(at(Ingress::Unknown, location));
+            return Ok((at(Ingress::Unknown, location), carried));
         };
         covered[index] = true;
         if Some(decl.namespace) == tables.prelude_namespace {
@@ -281,7 +294,8 @@ fn assess(
             .copied()
             .unwrap_or(Ingress::Unknown);
         if mode > result.ingress {
-            result = at(mode, (decl.namespace, target.site));
+            let site = (decl.namespace, target.site);
+            result = at(mode, if carried { location } else { site });
         }
     }
     meter.work(width(covered.len()))?;
@@ -291,9 +305,28 @@ fn assess(
         .zip(covered)
         .any(|(d, seen)| !seen && Some(d.namespace) != tables.prelude_namespace)
     {
-        return Ok(at(Ingress::Unknown, location));
+        return Ok((at(Ingress::Unknown, location), carried));
     }
-    Ok(result)
+    Ok((result, carried))
+}
+
+/// A resource with an impl row can stand behind a packed trait value, which
+/// this classification does not follow, so it stays open.
+fn resource_rows(
+    tables: &ir::Tables,
+    meter: &RunMeter,
+) -> Result<bool, RunBound> {
+    meter.work(width(tables.dispatch.len()))?;
+    for dispatch in &tables.dispatch {
+        meter.work(width(dispatch.rows.len()))?;
+        if dispatch.rows.iter().any(|row| {
+            matches!(&row.receiver, ir::Type::Meaning { index, .. }
+                if tables.meanings.get(*index).is_some_and(|m| m.resource))
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn index_work(
@@ -348,15 +381,63 @@ mod tests {
             assert_eq!(classify(source, header), mode, "{source}");
         }
     }
+    fn classify_time(source: &str, extra: &str) -> Ingress {
+        let mut declarations = Declarations::new();
+        for &(name, text) in crate::library::time::DECLARATIONS {
+            declarations.module(name, text).unwrap();
+        }
+        declarations.module("api", extra).unwrap();
+        let checked = check::check(
+            &parse(lex(source)).unwrap(),
+            &declarations,
+            &[],
+            check::Options::default(),
+        )
+        .unwrap();
+        checked.assessment.expect("resource header").ingress
+    }
+
+    #[test]
+    fn closed_resource_positions_are_carried_and_open_ones_stay_unknown() {
+        let header = "use time_types.[Instant, Error]\npub type Box<T> { pub value: T }\npub boxed: () -> Box<Result<Instant, Error>>\npub later: () -> ((() -> Instant) * Integer)\npub generic: () -> a\npub callback: (Instant -> Integer) -> Integer\npub number: () -> Integer";
+        for (source, mode) in [
+            ("1 + 2", Ingress::Ordinary),
+            ("use api\napi.number ()", Ingress::Ordinary),
+            (
+                "use time_effects\ntime_effects.monotonic_now ()",
+                Ingress::Carried,
+            ),
+            (
+                "f: time_types.Instant -> Integer = _ => 1\n1",
+                Ingress::Carried,
+            ),
+            ("use api\napi.boxed ()", Ingress::Carried),
+            ("f = x => x\nf", Ingress::Unknown),
+            ("use api\napi.later ()", Ingress::Unknown),
+            (
+                "use api\nx: time_types.Instant = api.generic ()\n7",
+                Ingress::Unknown,
+            ),
+            ("use api\napi.callback (_ => 1)", Ingress::Unknown),
+        ] {
+            assert_eq!(classify_time(source, header), mode, "{source}");
+        }
+        // A resource with an impl row can be packed (the P4 hole).
+        let packed = "pub type resource Table\npub get: () -> Eq\nimpl Table: Eq { eq: Self -> (self: Self) -> Bool }";
+        let source = "use api\nx = api.get ()\n7";
+        assert_eq!(classify_time(source, packed), Ingress::Unknown);
+    }
+
     #[test]
     fn owned_function_and_resource_results_need_full_pricing() {
         let header = "pub type resource Rd<T>\npub type Envelope<T> { value: T }\npub result: () -> ((() -> Integer) * ())\npub wrapped: Envelope<Rd<Integer>>\npub callback: (Integer -> Integer) -> Integer";
-        for source in [
-            "use api\napi.result ()",
-            "use api\napi.wrapped",
-            "use api\napi.callback (x => x + 1)",
+        // Carried is priced in full like Unknown.
+        for (source, mode) in [
+            ("use api\napi.result ()", Ingress::Unknown),
+            ("use api\napi.wrapped", Ingress::Carried),
+            ("use api\napi.callback (x => x + 1)", Ingress::Unknown),
         ] {
-            assert_eq!(classify(source, header), Ingress::Unknown, "{source}");
+            assert_eq!(classify(source, header), mode, "{source}");
         }
     }
 }

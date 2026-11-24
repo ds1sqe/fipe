@@ -16,6 +16,19 @@ use core::{
     ops::{Deref, DerefMut},
 };
 
+/// The transport a native backend needs for a checked standalone program.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeRoute {
+    /// No Host reply can carry a resource or a packed value.
+    Ordinary,
+    /// Every reached Host declaration is a data member of the route.
+    Data,
+    /// Resource meanings appear only at closed positions. The program pays
+    /// the full resource price.
+    Carried,
+}
+
 /// A standalone source checked and compiled together. Access to the raw MIR
 /// transfers responsibility for its mutable tables to the caller.
 #[derive(Debug)]
@@ -81,22 +94,46 @@ impl Standalone {
         members: &'static [&'static str],
         emit: impl FnOnce(&Program) -> T,
     ) -> Result<T, (usize, Span)> {
-        if self.marked || self.program.tables.borrow().has_resources {
-            match self.assessment.get() {
-                Some(proof) if proof.ingress == Ingress::Ordinary => {}
-                Some(proof)
-                    if proof.ingress == Ingress::Data
-                        && self.data_route(members) => {}
-                Some(proof) => return Err((proof.namespace, proof.span)),
-                None => {
-                    let tables = self.program.tables.borrow();
-                    let node = &tables.nodes
-                        [self.program.bodies[self.program.main].node];
-                    return Err((node.namespace, node.span));
-                }
-            }
+        match self.native_route(members)? {
+            NativeRoute::Ordinary | NativeRoute::Data => Ok(self.inspect(emit)),
+            NativeRoute::Carried => Err(self.refusal()),
         }
-        Ok(self.inspect(emit))
+    }
+
+    /// Classify the program for a native backend whose data members are
+    /// `members` (`namespace.label` keys). The verdict for one member table
+    /// is cached.
+    ///
+    /// # Errors
+    /// The source namespace and byte span of an open or unproved transport
+    /// position, or of a data position the members do not cover.
+    pub fn native_route(
+        &self,
+        members: &'static [&'static str],
+    ) -> Result<NativeRoute, (usize, Span)> {
+        if !self.marked && !self.program.tables.borrow().has_resources {
+            return Ok(NativeRoute::Ordinary);
+        }
+        match self.assessment.get().map(|proof| proof.ingress) {
+            Some(Ingress::Ordinary) => Ok(NativeRoute::Ordinary),
+            Some(Ingress::Data) if self.data_route(members) => {
+                Ok(NativeRoute::Data)
+            }
+            Some(Ingress::Carried) => Ok(NativeRoute::Carried),
+            _ => Err(self.refusal()),
+        }
+    }
+
+    fn refusal(&self) -> (usize, Span) {
+        self.assessment.get().map_or_else(
+            || {
+                let tables = self.program.tables.borrow();
+                let node =
+                    &tables.nodes[self.program.bodies[self.program.main].node];
+                (node.namespace, node.span)
+            },
+            |proof| (proof.namespace, proof.span),
+        )
     }
 
     fn data_route(&self, members: &'static [&'static str]) -> bool {
@@ -408,11 +445,65 @@ pub generic: () -> Wrap<Integer -> Integer>",
     }
 
     #[test]
+    fn carried_routes_natively_but_for_native_still_refuses_it() {
+        const MEMBERS: &[&str] = &["time_effects.wall_now"];
+        let unused = "f: time_types.Instant -> Integer = _ => 1\n1";
+        for source in [NOW, unused] {
+            let code = checked(source);
+            let proof = code.assessment.get().unwrap();
+            assert_eq!(proof.ingress, Ingress::Carried, "{source}");
+            assert_eq!(code.native_route(MEMBERS), Ok(NativeRoute::Carried));
+            assert_eq!(
+                code.for_native(MEMBERS, |_| ()),
+                Err((proof.namespace, proof.span)),
+                "{source}"
+            );
+            // Refused at the main line, as before the Carried class.
+            let main = code.inspect(|program| {
+                let tables = program.tables.borrow();
+                let node = &tables.nodes[program.bodies[program.main].node];
+                (node.namespace, node.span)
+            });
+            assert_eq!((proof.namespace, proof.span), main, "{source}");
+        }
+        assert_eq!(
+            checked("1 + 2").native_route(MEMBERS),
+            Ok(NativeRoute::Ordinary)
+        );
+        let open = checked("f = x => x\nf");
+        assert!(open.native_route(MEMBERS).is_err());
+        assert_eq!(
+            open.native_route(MEMBERS).err(),
+            open.for_native(MEMBERS, |_| ()).err()
+        );
+    }
+
+    #[test]
+    fn carried_pays_the_full_price_as_before() {
+        // Before Carried this program was Unknown, and both machines charged
+        // the full price pinned by the data machine test above.
+        let code = checked(NOW);
+        code.with_machine(None, |program, vm| {
+            assert!(!vm.machine.ordinary_resources);
+            assert!(matches!(vm.start(None).unwrap(), Request(_)));
+            assert_eq!(vm.charged(), 148);
+            let ty = vm.pending_resource_type_at(IN_OK).unwrap();
+            assert_eq!(vm.charged(), 161);
+            let value =
+                ResourceDomain::new().issue(&ty, Rc::from(&b"clock"[..]));
+            let ok = Prelude::new(&program.tables.borrow()).ok(value);
+            assert_eq!(vm.reply(Reply::Value(Ok(ok.clone()))), Done(Ok(ok)));
+            assert_eq!(vm.charged(), 190);
+        });
+    }
+
+    #[test]
     fn escaping_the_tables_invalidates_only_that_artifact() {
         let code = checked("1 + 2");
         assert!(code.for_native(&[], |_| ()).is_ok());
         drop(code.inspect(|program| Rc::clone(&program.tables)));
         assert!(code.for_native(&[], |_| ()).is_err());
+        assert!(code.native_route(&[]).is_err());
         code.with_machine(None, |_, vm| {
             assert!(!vm.machine.ordinary_resources);
         });
