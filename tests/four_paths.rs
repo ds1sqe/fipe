@@ -3001,25 +3001,17 @@ fn other_written_members_deliver_through_stored_aliases() {
 }
 
 #[test]
-fn stored_len_receives_body_with_checked_walk_refusal() {
-    let [script, checked_script, session, checked_session] = ends(&[
-        "type P: Len { n: Integer }",
-        "g: Len a => a -> Natural = x => len x",
-        "h = g",
-        "impl P: Len { len = self => 7 }",
-        "h (P 1)",
-    ]);
-    for end in [script, session] {
-        assert_eq!(end, End::Value(Value::Int(7)));
-    }
-    // The checked generic native len walk cannot prove written rows yet,
-    // in scripts or sessions; delivery does not change that gate limitation.
-    for end in [checked_script, checked_session] {
-        assert!(
-            matches!(&end, End::Refused(text) if text.starts_with("Incomplete")),
-            "{end:?}"
-        );
-    }
+fn stored_len_receives_body_on_every_path() {
+    assert_value(
+        &[
+            "type P: Len { n: Integer }",
+            "g: Len a => a -> Natural = x => len x",
+            "h = g",
+            "impl P: Len { len = self => 7 }",
+            "h (P 1)",
+        ],
+        &Value::Int(7),
+    );
 }
 
 #[test]
@@ -4842,7 +4834,7 @@ mod gate_g {
     /// checked path pays the fuel of its ordinary twin (a session stops
     /// at a faulting line, so it may skip a later line's fuel).
     #[track_caller]
-    fn assert_ends(
+    pub fn assert_ends(
         entries: &[&str],
         input: Option<i64>,
         calls: usize,
@@ -5450,4 +5442,41 @@ fn a_comment_only_source_runs_as_a_script_does() {
     assert_value(&["## only a comment"], &Value::Unit);
     assert_value(&["## only a comment", "x = 1", "x + 1"], &int(2));
     assert_value(&["## a note\nx = 1", "x + 1"], &int(2));
+}
+
+// A program's `Len` row is what the Prelude's `len` enters for its value,
+// called, piped or handed on as a value: the row's answer on every path,
+// each checked path at its ordinary fuel.
+mod written_rows {
+    use super::*;
+
+    const LEN: &str = "type K: Len { n: Integer }";
+
+    #[test]
+    fn a_written_len_row_answers_the_prelude_word() {
+        let row = "impl K: Len { len = self => 7 }";
+        for (tail, value) in [
+            (&["Just (K 1) | map len"][..], None),
+            (&["[K 1] | map len"], Some(ints(&[7]))),
+            (&["len (K 1)"], Some(int(7))),
+            (
+                &["ap: (K -> Integer) -> Integer = g => g (K 1)", "ap len"],
+                Some(int(7)),
+            ),
+        ] {
+            let mut entries = vec!["use host", LEN, row];
+            entries.extend(tail);
+            gate_g::assert_ends(&entries, None, 0, |end| {
+                value.as_ref().map_or_else(
+                    // `Just 7`: the session's meaning index differs.
+                    || {
+                        matches!(end, End::Value(Value::Record(record))
+                            if record.constructor == 0
+                                && record.fields == [int(7)])
+                    },
+                    |value| end == &End::Value(value.clone()),
+                )
+            });
+        }
+    }
 }

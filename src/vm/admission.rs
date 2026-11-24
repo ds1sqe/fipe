@@ -930,7 +930,7 @@ pub fn walked_labels(
         Callee::Native(declaration) => {
             match native_members(program, *declaration, shape, meter)? {
                 NativeMembers::Walk(labels) => labels,
-                NativeMembers::Len => &["len"],
+                NativeMembers::Member(member) => member.labels(),
                 NativeMembers::Sort => &["cmp"],
                 NativeMembers::Read(_) => &["read"],
                 // An unmodeled native leaves the graph incomplete.
@@ -2573,9 +2573,9 @@ pub enum NativeMembers {
     None,
     /// Walks its parameters' values, entering written rows of these members.
     Walk(&'static [&'static str]),
-    /// `len`: a sequence or text extent directly, any other value its `len`
-    /// row.
-    Len,
+    /// `len`: one call of this member's row, selected by the receiver
+    /// (the last parameter). `len` of an extent reads it directly.
+    Member(WalkedMember),
     /// `sort`: orders its keys through `cmp`; the sort callback models it.
     Sort,
     /// `read`: enters the written `read` row of this type, if it has one.
@@ -2604,7 +2604,7 @@ pub fn native_members(
         // pending.rs Sum: `add` per pair, `zero` of the result when empty.
         N::Sum => NativeMembers::Walk(&["add", "zero"]),
         // immediate.rs Len: `member_call(len)` off a non-extent.
-        N::Len => NativeMembers::Len,
+        N::Len => NativeMembers::Member(WalkedMember::Len),
         // order.rs Sort: `Walk::cmp` over the keys.
         N::Sort => NativeMembers::Sort,
         // immediate.rs Read: `written_read` when `T` is a program meaning.
@@ -5272,14 +5272,16 @@ pub fn walked_comparison(
 
 /// A member a native calls on a value with a written row: a structural walk
 /// (`walk.rs`) calls `show` with the receiver alone, `eq` and `cmp` with one
-/// other value; the free `read` (`written_read`) calls `read` with the text.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// other value; the free `read` (`written_read`) calls `read` with the text;
+/// `len` (`member_call`) calls its row on the receiver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WalkedMember {
     Eq,
     Cmp,
     Show,
     Read,
     Add,
+    Len,
 }
 
 impl WalkedMember {
@@ -5292,20 +5294,26 @@ impl WalkedMember {
             _ => None,
         }
     }
-    const fn arity(self) -> usize {
+    /// The row's parameters; the native's receiver is the last.
+    pub(crate) const fn arity(self) -> usize {
         match self {
-            Self::Show | Self::Read => 1,
+            Self::Show | Self::Read | Self::Len => 1,
             Self::Eq | Self::Cmp | Self::Add => 2,
         }
     }
-    const fn label(self) -> &'static str {
+    /// The member's label, alone.
+    pub const fn labels(self) -> &'static [&'static str] {
         match self {
-            Self::Eq => "eq",
-            Self::Cmp => "cmp",
-            Self::Show => "show",
-            Self::Read => "read",
-            Self::Add => "add",
+            Self::Eq => &["eq"],
+            Self::Cmp => &["cmp"],
+            Self::Show => &["show"],
+            Self::Read => &["read"],
+            Self::Add => &["add"],
+            Self::Len => &["len"],
         }
+    }
+    const fn label(self) -> &'static str {
+        self.labels()[0]
     }
     /// The fixed result meaning `member_invoke` gives a walk's row; `read`
     /// has the call's own result.
@@ -5314,7 +5322,7 @@ impl WalkedMember {
             Self::Eq => prelude.bool,
             Self::Cmp => prelude.ordering,
             Self::Show => prelude.string,
-            Self::Read | Self::Add => None,
+            Self::Read | Self::Add | Self::Len => None,
         }?;
         Some(Type::Meaning {
             index,
@@ -5347,10 +5355,7 @@ pub fn walked_row(
         let index = match member {
             WalkedMember::Cmp => super::natives::cmp_member(&tables, &work)?,
             // The member `Natives::members` finds by the same label.
-            WalkedMember::Eq
-            | WalkedMember::Show
-            | WalkedMember::Read
-            | WalkedMember::Add => {
+            member => {
                 let label = member.label();
                 work.proof(
                     u64::try_from(tables.dispatch.len())

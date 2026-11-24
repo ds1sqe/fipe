@@ -8716,7 +8716,7 @@ impl<'a> Trace<'a> {
         call: usize,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, bool), RunError> {
-        use crate::vm::admission::NativeMembers;
+        use crate::vm::admission::{NativeMembers, WalkedMember};
         let owner = &self.calls[call];
         let site = owner.site;
         let shape = Rc::clone(&owner.shape);
@@ -8746,7 +8746,7 @@ impl<'a> Trace<'a> {
                 self.walk_rows(program, live, labels, parameters, meter)
             }
             // A sequence or text extent is read without a member.
-            NativeMembers::Len
+            NativeMembers::Member(WalkedMember::Len)
                 if parameters.first().is_some_and(|ty| {
                     matches!(ty, ir::Type::Array { .. })
                         || matches!(ty, ir::Type::Meaning { index, .. }
@@ -8755,10 +8755,9 @@ impl<'a> Trace<'a> {
             {
                 Ok((Vec::new(), true))
             }
-            NativeMembers::Len => Ok((
-                Vec::new(),
-                self.walk_modeled(program, &["len"], parameters, meter)?,
-            )),
+            NativeMembers::Member(member) => {
+                self.member_row(program, live, member, &shape, meter)
+            }
             // `written_read` selects the target's row by its type and
             // calls it with the text, a primitive needing no source.
             NativeMembers::Read(target) => {
@@ -8798,6 +8797,67 @@ impl<'a> Trace<'a> {
                         ))
                     }
                 }
+            }
+        }
+    }
+
+    /// The one row `len` calls on its receiver (`member_call`
+    /// in immediate.rs), selected by the receiver's type as the value's
+    /// tag selects it: a meaning without arguments, every argument
+    /// data-only. Any other receiver type falls back to
+    /// [`Self::walk_modeled`].
+    fn member_row(
+        &mut self,
+        program: &crate::mir::Program,
+        live: bool,
+        member: crate::vm::admission::WalkedMember,
+        shape: &crate::vm::admission::InvocationShape,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<usize>, bool), RunError> {
+        use crate::vm::admission::WalkedComparison;
+        let labels = member.labels();
+        let parameters = shape.parameters();
+        let Some(written) = Self::written_receivers(program, labels, meter)?
+        else {
+            return Ok((Vec::new(), false));
+        };
+        let receiver = parameters.get(member.arity() - 1).filter(|ty| {
+            matches!(ty, ir::Type::Meaning { index, arguments }
+                if arguments.is_empty() && written.contains(index))
+        });
+        let Some(receiver) = receiver else {
+            return Ok((
+                Vec::new(),
+                self.walk_modeled(program, labels, parameters, meter)?,
+            ));
+        };
+        if !crate::vm::admission::concrete_type(shape.result(), meter)? {
+            return Ok((Vec::new(), false));
+        }
+        // The row is entered with no argument sources.
+        for ty in parameters {
+            if !self.data_only(program, ty, meter)? {
+                return Ok((Vec::new(), false));
+            }
+        }
+        match crate::vm::admission::walked_row(
+            program,
+            self.shapes,
+            (member, shape.result()),
+            receiver,
+            None,
+            &self.prelude,
+            meter,
+        )? {
+            WalkedComparison::Structural => Ok((Vec::new(), true)),
+            WalkedComparison::Unmodeled => Ok((Vec::new(), false)),
+            WalkedComparison::Definition(body, meanings, _) => {
+                let entered =
+                    self.enter_row(program, live, body, meanings, meter)?;
+                Ok(entered.map_or_else(
+                    || (Vec::new(), false),
+                    |target| (alloc::vec![target], true),
+                ))
             }
         }
     }
