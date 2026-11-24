@@ -7,8 +7,16 @@
 //!   stdin as host input when the last line takes it; exit 0 a value, 1
 //!   an `Err` or a Fault, 2 when it could not run or was refused before
 //!   any effect.
-//! - `fipe check FILE...` checks each file; exit 0 when all check, 1
-//!   when one does not, 2 when one cannot be read.
+//! - `--host-profile legacy|standard|none` (once) selects the source
+//!   profile; legacy is the default and unchanged. `standard` checks
+//!   against the portable `std` and grants `env.args` (the arguments
+//!   after `--`, or unavailable with `--no-args`) and every clock, with
+//!   no write root and no `get`, `vars` or `cwd`; `none` grants nothing
+//!   and takes no script arguments. Both refuse `--allow-write`, a
+//!   repeated `--budget`, FILE `-` and text that is not UTF-8 with
+//!   exit 2 before loading.
+//! - `fipe check [--host-profile ...] FILE...` checks each file; exit 0
+//!   when all check, 1 when one does not, 2 when one cannot be read.
 //! - `fipe repl [--strict] [--budget N] [--compile-budget N]
 //!   [--allow-write DIR]...` is the REPL over the std host.
 //! - `fipe doc FILE -o DIR` creates Markdown API pages in a fresh directory,
@@ -27,9 +35,13 @@ mod doc;
 mod doctest;
 mod format;
 
-use fipe_host::{load, load_checked, Host, LoadError, Policy};
+use fipe_host::{
+    load, load_checked_in, EnvGrants, Environment, Host, LoadError, Policy,
+    SourceProfile,
+};
 use fipe_native::{codec::Unit, elf, link, lower};
 use std::{
+    ffi::OsString,
     fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
@@ -38,10 +50,12 @@ use std::{
 
 const USAGE: &str = "\
 usage: fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
+       fipe run FILE --host-profile standard|none [--budget N] [--no-args] \
+[-- ARG...]
        fipe host-declarations DIR
        fipe test FILE [--budget N] [--compile-budget N] [--host none|standard]
        fipe doc FILE -o DIR
-       fipe check FILE...
+       fipe check [--host-profile legacy|standard|none] FILE...
        fipe fmt --generate-config
        fipe fmt [--check] [--declarations] [LAYOUT...] FILE...
        fipe repl [--strict] [--budget N] [--compile-budget N] \
@@ -62,37 +76,73 @@ struct Options {
     output: Option<PathBuf>,
     runtime: Option<PathBuf>,
     llvm: bool,
-    /// The script's arguments, after `--`.
-    args: Vec<String>,
+    /// `--host-profile`, when given.
+    profile: Option<SourceProfile>,
+    /// `--no-args`: the script's arguments are unavailable.
+    no_args: bool,
+    /// How many `--budget` options there were; the last one wins.
+    budgets: usize,
+    /// The script's arguments, after `--`, as the OS gave them.
+    args: Vec<OsString>,
 }
 
-/// The options among `allowed`, files as the rest.
-fn parse(args: &[String], allowed: &[&str]) -> Result<Options, String> {
+/// The options among `allowed`, files as the rest. Everything before
+/// `--` is read lossily, as it always was; a guarded profile refuses
+/// text that is not UTF-8 itself ([`utf8`]).
+fn parse(args: &[OsString], allowed: &[&str]) -> Result<Options, String> {
     let mut options = Options::default();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        if !allowed.contains(&arg.as_str()) {
+        let arg = arg.to_string_lossy();
+        if !allowed.contains(&&*arg) {
             if arg.starts_with('-') && arg != "-" {
                 return Err(format!("unknown option {arg}\n{USAGE}"));
             }
-            options.files.push(arg.clone());
+            options.files.push(arg.into_owned());
             continue;
         }
         let mut value = || {
             args.next()
+                .map(|value| value.to_string_lossy().into_owned())
                 .ok_or_else(|| format!("{arg} takes a value\n{USAGE}"))
         };
-        let number = |value: &str| {
+        let number = |value: String| {
             value
                 .parse()
                 .map_err(|_| format!("{arg} takes a number\n{USAGE}"))
         };
-        match arg.as_str() {
-            "--budget" => options.budget = Some(number(value()?)?),
+        let once = || format!("{arg} is accepted once\n{USAGE}");
+        match &*arg {
+            "--budget" => {
+                options.budget = Some(number(value()?)?);
+                options.budgets += 1;
+            }
             "--compile-budget" => {
                 options.compile_budget = Some(number(value()?)?);
             }
             "--allow-write" => options.allow.push(PathBuf::from(value()?)),
+            "--host-profile" => {
+                if options.profile.is_some() {
+                    return Err(once());
+                }
+                options.profile = Some(match value()?.as_str() {
+                    "legacy" => SourceProfile::Legacy,
+                    "standard" => SourceProfile::Standard,
+                    "none" => SourceProfile::None,
+                    other => {
+                        return Err(format!(
+                            "--host-profile takes legacy, standard or none, \
+                             not {other}\n{USAGE}"
+                        ))
+                    }
+                });
+            }
+            "--no-args" => {
+                if options.no_args {
+                    return Err(once());
+                }
+                options.no_args = true;
+            }
             "--strict" => options.strict = true,
             "--llvm" => options.llvm = true,
             "-o" => options.output = Some(PathBuf::from(value()?)),
@@ -130,19 +180,15 @@ fn main() -> ExitCode {
     if raw.first().is_some_and(|command| command == "fmt") {
         return ExitCode::from(format::run(&raw[1..]));
     }
-    let args: Vec<String> = raw
-        .into_iter()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    let ran = match args.first().map(String::as_str) {
-        Some("--version") if args.len() == 1 => {
+    let ran = match raw.first().and_then(|command| command.to_str()) {
+        Some("--version") if raw.len() == 1 => {
             println!("fipe {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
-        Some("run") => run(&args[1..]),
-        Some("check") => check(&args[1..]),
-        Some("repl") => repl(&args[1..]),
-        Some("build") => build(&args[1..]),
+        Some("run") => run(&raw[1..]),
+        Some("check") => check(&raw[1..]),
+        Some("repl") => repl(&raw[1..]),
+        Some("build") => build(&raw[1..]),
         Some("help" | "--help" | "-h") => {
             print!("{USAGE}");
             Ok(0)
@@ -220,9 +266,97 @@ const STANDARD_TIME: fipe_host::TimeGroups = fipe_host::TimeGroups {
     timer: true,
 };
 
-fn run(args: &[String]) -> Ran {
-    let options =
-        parse(args, &["--budget", "--allow-write", "--"]).map_err(usage)?;
+/// The name `--host-profile` takes for `profile`.
+const fn profile_name(profile: SourceProfile) -> &'static str {
+    match profile {
+        SourceProfile::Legacy => "legacy",
+        SourceProfile::Standard => "standard",
+        SourceProfile::None => "none",
+    }
+}
+
+/// A guarded profile's refusal of a command line that is not UTF-8,
+/// before anything is read lossily into a script or a path.
+fn utf8(args: &[OsString]) -> Result<(), (u8, String)> {
+    args.iter()
+        .find(|arg| arg.to_str().is_none())
+        .map_or(Ok(()), |arg| {
+            let shown = arg.as_encoded_bytes().escape_ascii();
+            Err(usage(format!("fipe: argument {shown} is not UTF-8")))
+        })
+}
+
+/// What a guarded run (`standard` or `none`) supplies to its script,
+/// or its exit 2 before loading. Standard supplies and grants the
+/// arguments only: `get`, `vars` and `cwd` stay unavailable.
+fn guarded(
+    args: &[OsString],
+    options: &Options,
+    file: &str,
+    profile: SourceProfile,
+) -> Result<Environment, (u8, String)> {
+    let refuse = |what: &str| {
+        usage(format!(
+            "fipe: {what} with --host-profile {}",
+            profile_name(profile)
+        ))
+    };
+    utf8(args)?;
+    if !options.allow.is_empty() {
+        return Err(refuse("--allow-write is not accepted"));
+    }
+    if options.budgets > 1 {
+        return Err(refuse("--budget is accepted once"));
+    }
+    if file == "-" {
+        return Err(refuse("FILE - is not accepted"));
+    }
+    if profile == SourceProfile::None {
+        if options.no_args || !options.args.is_empty() {
+            return Err(refuse("script arguments are not accepted"));
+        }
+        return Ok(Environment::new());
+    }
+    if options.no_args {
+        if !options.args.is_empty() {
+            return Err(usage(
+                "fipe: --no-args conflicts with script arguments".into(),
+            ));
+        }
+        // Granted but not supplied: `env.args` answers `Unavailable`.
+        let mut environment = Environment::new();
+        environment.grants.args = true;
+        return Ok(environment);
+    }
+    // Every argument is UTF-8 here, so nothing is lost.
+    let script_args = options
+        .args
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let mut environment =
+        Environment::new().with_args(script_args).map_err(|error| {
+            usage(format!("fipe: the script's arguments: {error}"))
+        })?;
+    environment.grants = EnvGrants {
+        args: true,
+        ..EnvGrants::default()
+    };
+    Ok(environment)
+}
+
+fn run(args: &[OsString]) -> Ran {
+    let options = parse(
+        args,
+        &[
+            "--budget",
+            "--allow-write",
+            "--host-profile",
+            "--no-args",
+            "--",
+        ],
+    )
+    .map_err(usage)?;
     if let [_, extra, ..] = options.files.as_slice() {
         return Err(usage(format!(
             "fipe: unexpected operand {extra}; the script's arguments \
@@ -230,28 +364,64 @@ fn run(args: &[String]) -> Ran {
         )));
     }
     let file = one_file(&options)?;
-    let script = load_checked(Path::new(file))
+    let profile = options.profile.unwrap_or_default();
+    let environment = match profile {
+        SourceProfile::Legacy if options.no_args => {
+            return Err(usage(
+                "fipe: --no-args needs --host-profile standard".into(),
+            ));
+        }
+        SourceProfile::Legacy => None,
+        _ => Some(guarded(args, &options, file, profile)?),
+    };
+    let script = load_checked_in(Path::new(file), profile)
         .map_err(|error| (2, error.to_string()))?;
-    // The Standard CLI grants every time group; embedders grant their own.
-    let mut host = Host::new(policy(&options.allow)?)
-        .with_args(options.args)
-        .with_time(STANDARD_TIME)
-        .streaming(io::stdout(), io::stderr());
+    // Standard grants every time group; embedders grant their own.
+    let host = match environment {
+        None => Host::new(policy(&options.allow)?)
+            .with_args(
+                options
+                    .args
+                    .iter()
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .collect(),
+            )
+            .with_time(STANDARD_TIME),
+        Some(environment) if profile == SourceProfile::Standard => {
+            Host::new(Policy::none())
+                .with_environment(environment)
+                .with_time(STANDARD_TIME)
+        }
+        Some(environment) => {
+            Host::new(Policy::none()).with_environment(environment)
+        }
+    };
+    let mut host = host.streaming(io::stdout(), io::stderr());
     // A refusal is written and exits 2 before any effect; it never
     // falls back to the trusted path.
     let (_, exit) = host.run(&script, &mut io::stdin().lock(), options.budget);
     Ok(exit)
 }
 
-fn check(args: &[String]) -> Ran {
-    let options = parse(args, &[]).map_err(usage)?;
+fn check(args: &[OsString]) -> Ran {
+    let options = parse(args, &["--host-profile"]).map_err(usage)?;
     if options.files.is_empty() {
         return Err(usage(String::from(USAGE)));
     }
+    let profile = options.profile.unwrap_or_default();
+    if profile != SourceProfile::Legacy {
+        utf8(args)?;
+    }
     let mut code = 0;
     for file in &options.files {
-        match load(Path::new(file)) {
-            Ok(_) => {}
+        // Legacy keeps its unguarded check; a guarded profile checks and
+        // admits as `run` would, and runs nothing.
+        let loaded = match profile {
+            SourceProfile::Legacy => load(Path::new(file)).map(drop),
+            _ => load_checked_in(Path::new(file), profile).map(drop),
+        };
+        match loaded {
+            Ok(()) => {}
             Err(error @ LoadError::Check(_)) => {
                 eprintln!("{error}");
                 code = code.max(1);
@@ -273,7 +443,7 @@ fn repl_flush(host: &mut Host) -> Result<(), String> {
         .map_err(|error| format!("cannot write output: {error}"))
 }
 
-fn repl(args: &[String]) -> Ran {
+fn repl(args: &[OsString]) -> Ran {
     let options = parse(
         args,
         &["--strict", "--budget", "--compile-budget", "--allow-write"],
@@ -305,8 +475,17 @@ fn repl(args: &[String]) -> Ran {
     Ok(0)
 }
 
-fn build(args: &[String]) -> Ran {
-    let options = parse(args, &["-o", "--runtime", "--llvm"]).map_err(usage)?;
+fn build(args: &[OsString]) -> Ran {
+    let options = parse(args, &["-o", "--runtime", "--llvm", "--host-profile"])
+        .map_err(usage)?;
+    if let Some(profile @ (SourceProfile::Standard | SourceProfile::None)) =
+        options.profile
+    {
+        return Err(usage(format!(
+            "fipe: --host-profile {} is not yet supported natively",
+            profile_name(profile)
+        )));
+    }
     let file = one_file(&options)?;
     let output = options
         .output
@@ -389,11 +568,11 @@ mod object_output_tests {
             elf::write(&lower::object(&program, &unit.encode()).unwrap())
                 .unwrap();
         let error = build(&[
-            source.display().to_string(),
+            source.into(),
             "-o".into(),
-            output.display().to_string(),
+            output.clone().into(),
             "--runtime".into(),
-            dir.join("missing.a").display().to_string(),
+            dir.join("missing.a").into(),
         ])
         .unwrap_err();
         assert_eq!(error.0, 1);
@@ -413,11 +592,11 @@ mod object_output_tests {
         fs::write(object.join("sentinel"), b"untouched").unwrap();
         let expected = fs::write(&object, b"object").unwrap_err();
         let error = build(&[
-            source.display().to_string(),
+            source.into(),
             "-o".into(),
-            output.display().to_string(),
+            output.into(),
             "--runtime".into(),
-            dir.join("missing.a").display().to_string(),
+            dir.join("missing.a").into(),
         ])
         .unwrap_err();
         assert_eq!(

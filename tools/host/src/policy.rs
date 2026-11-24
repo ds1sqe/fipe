@@ -26,6 +26,18 @@ impl Policy {
         Ok(Self { cwd, roots })
     }
 
+    /// No working directory and no write root: every write is outside
+    /// the roots. Nothing is resolved on disk, so it is the policy of a
+    /// host whose scripts reach no legacy file member (`fipe run
+    /// --host-profile standard`).
+    #[must_use]
+    pub const fn none() -> Self {
+        Self {
+            cwd: PathBuf::new(),
+            roots: Vec::new(),
+        }
+    }
+
     /// The canonical working directory paths resolve against.
     #[must_use]
     pub fn cwd(&self) -> &Path {
