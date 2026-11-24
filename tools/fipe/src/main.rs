@@ -47,7 +47,7 @@ mod doc;
 mod doctest;
 mod format;
 
-use fipe::vm::Standalone;
+use fipe::admission::Executable;
 use fipe_host::{
     cache::Cache, load, load_checked_cached, load_checked_in, EnvGrants,
     Environment, Host, LoadError, Policy, SourceProfile,
@@ -593,7 +593,7 @@ fn build(args: &[OsString]) -> Ran {
 fn carried(
     path: &Path,
     profile: SourceProfile,
-) -> Result<(Vec<u8>, Standalone), String> {
+) -> Result<(Vec<u8>, Executable), String> {
     if profile == SourceProfile::Legacy {
         let script = load(path).map_err(|error| error.to_string())?;
         let (main, files) = script

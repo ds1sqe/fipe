@@ -212,8 +212,14 @@ impl SourceProfile {
     }
 
     /// The declarations as the guarded runtime's header, reused from
-    /// `store` when it holds this build's entry.
-    fn interface(self, store: Option<&dyn Store>) -> Interface {
+    /// `store` when it holds this build's entry; [`Host::profile`] binds
+    /// it.
+    ///
+    /// # Panics
+    /// When the declarations do not form an interface, a defect the
+    /// tests catch.
+    #[must_use]
+    pub fn interface(self, store: Option<&dyn Store>) -> Interface {
         let declarations = self.declarations();
         let limits = Limits::default();
         store
@@ -616,13 +622,7 @@ impl Host {
         let started = machine.run_with_input_from(
             &script.executable,
             limits,
-            |descriptor| match descriptor {
-                InputDescriptor::Text => decode(input, true),
-                InputDescriptor::Bytes => decode(input, false),
-                _ => Err(String::from(
-                    "host input enters only a String or Vec<U8> spot",
-                )),
-            },
+            |descriptor| read_input(descriptor, input),
         );
         let outcome = match started {
             Ok(outcome) => outcome,
@@ -783,8 +783,10 @@ fn bound<P>(
         .unwrap_or_else(|error| panic!("the std profile: {error:?}"))
 }
 
-/// What a gate refusal means to a script's author.
-fn admission_words(error: &RunError) -> String {
+/// What a gate refusal means to a script's author, as [`Host::run`]
+/// words it.
+#[must_use]
+pub fn admission_words(error: &RunError) -> String {
     match error {
         RunError::Incomplete { .. } => {
             "admission cannot follow every host call this code may make".into()
@@ -868,6 +870,25 @@ pub fn input(
         }
     };
     decode(input, text).map(Some)
+}
+
+/// The host input for the spot admission describes, read once from
+/// `input`: text or bytes. [`Host::run`] reads its input this way.
+///
+/// # Errors
+/// The refusal's reason: any other spot, input that cannot be read, or
+/// input that is not UTF-8 for a text spot.
+pub fn read_input(
+    descriptor: InputDescriptor,
+    input: &mut dyn Read,
+) -> Result<Value, String> {
+    match descriptor {
+        InputDescriptor::Text => decode(input, true),
+        InputDescriptor::Bytes => decode(input, false),
+        _ => Err(String::from(
+            "host input enters only a String or Vec<U8> spot",
+        )),
+    }
 }
 
 /// The whole input read once, as text or as bytes.

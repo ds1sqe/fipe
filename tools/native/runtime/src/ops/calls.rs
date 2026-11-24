@@ -905,7 +905,8 @@ pub fn definition_invoke(
 }
 
 /// Hand a host call to the host and wait for its reply, whose value
-/// must have the shape of `ty`, the call's result type.
+/// must have the shape of `ty`, the call's result type; `node` is the
+/// call terminator's, which the std host's machine admitted.
 fn host(
     ctx: &Ctx,
     declaration: usize,
@@ -927,7 +928,7 @@ fn host(
         };
         let program = Rc::clone(&state.program);
         let tables = program.tables.borrow();
-        state.host.call(&request, &state.lines, &tables)
+        state.host.call(&request, (node, ty), &state.lines, &tables)
     });
     match reply {
         Ok(Ok(value)) => {
@@ -1314,7 +1315,7 @@ mod copy_work_tests {
             .iter()
             .position(Option::is_some)
             .expect("the written value has a global computation");
-        let state = State::new(program, None, Host::open().unwrap());
+        let state = State::new(program, None, Host::unreached());
         start::test_with_state(state, || {
             let ctx = Ctx::get();
             assert!(matches!(
@@ -1396,14 +1397,14 @@ mod copy_work_tests {
         source: &Closure,
         budget: Option<u64>,
     ) -> (Result<Closure, Faulted>, State) {
-        let state = State::new(program.clone(), budget, Host::open().unwrap());
+        let state = State::new(program.clone(), budget, Host::unreached());
         start::test_with_state(state, || {
             copied_guarded_closure(&Ctx::get(), source, 0)
         })
     }
 
     fn guard_cost(program: &fipe::mir::Program, guard: &Guard) -> u64 {
-        let state = State::new(program.clone(), None, Host::open().unwrap());
+        let state = State::new(program.clone(), None, Host::unreached());
         let (copy, state) = start::test_with_state(state, || {
             predicates::copy_guard(&Ctx::get(), guard, 0)
         });
@@ -1589,7 +1590,7 @@ mod copy_work_tests {
                 "fixed={fixed}, exact semantic-copy events"
             );
             let raw_state =
-                State::new(program.clone(), None, Host::open().unwrap());
+                State::new(program.clone(), None, Host::unreached());
             let (raw_copy, raw_state) =
                 start::test_with_state(raw_state, || {
                     predicates::copy_predicate(

@@ -254,7 +254,7 @@ mod tests {
     fn payer(allowance: u64) -> State {
         let (_, program) =
             fipe_native_core::codec::Unit::new("()", vec![], vec![]).unwrap();
-        State::new(program, Some(allowance), crate::host::Host::open().unwrap())
+        State::new(program, Some(allowance), crate::host::Host::unreached())
     }
 
     #[test]

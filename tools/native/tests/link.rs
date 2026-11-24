@@ -211,22 +211,20 @@ fn the_cli_builds_an_object_and_an_executable_of_a_file() {
         std::fs::read(&modules).unwrap(),
         elf::write(&expected).unwrap()
     );
-    // Linked and run with no host pipe, the std host answers in the
-    // process: the main lines go to stdout under its sink policy, and
-    // the conformance host's constant has no answer.
+    // Linked and run with no host pipe, the std host admits the run
+    // first, as `fipe run` does: the conformance host's constant is no
+    // member it implements, so the run is refused before any output.
     let executable = dir.join("first");
     let runtime = common::runtime().to_str().unwrap();
     let built = cli(&executable, &["--runtime", runtime]);
     assert!(built.status.success(), "{built:?}");
     let run = Command::new(&executable).output().unwrap();
-    assert_eq!(run.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "15511210043330985984000000\n33\n"
-    );
+    assert_eq!(run.status.code(), Some(2));
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&run.stderr),
-        "fault in main at 20:5: host: the std host has no cli.port\n"
+        "fipe: the run is not admitted: the std host does not implement \
+         this member\n"
     );
     // A request it cannot read is refused with the usage.
     let refused = Command::new(env!("CARGO_BIN_EXE_fipe-native"))

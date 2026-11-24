@@ -11,6 +11,7 @@
 //! Both backends and the runtime use this crate, so each format has
 //! one implementation.
 use fipe::{
+    admission::{Executable, Limits, ProducerLimits},
     check,
     decl::Declarations,
     embed::Request,
@@ -76,9 +77,10 @@ mod sealed {
     pub trait Input {}
     impl Input for fipe::mir::Program {}
     impl Input for fipe::vm::Standalone {}
+    impl Input for fipe::admission::Executable {}
 }
 
-/// A backend can emit raw legacy MIR or a compiler-owned standalone artifact.
+/// A backend can emit raw legacy MIR or a compiler-owned checked artifact.
 pub trait NativeInput: sealed::Input {
     /// Borrow the program while its native transport proof is valid.
     ///
@@ -112,11 +114,52 @@ impl NativeInput for Standalone {
         self.for_native(members, emit).map_err(|(namespace, span)| {
             self.inspect(|program| {
                 let tables = program.tables.borrow();
-                let source = tables.namespaces.get(namespace).map_or("main", String::as_str);
-                format!("native execution cannot carry this program's values at {source} bytes {}..{}", span.start, span.end)
+                let source = tables
+                    .namespaces
+                    .get(namespace)
+                    .map_or("main", String::as_str);
+                untransported(source, span)
             })
         })
     }
+}
+/// The join a [`fipe::admission::CheckedMachine`] installs for the code,
+/// which the native std host admits and runs; see
+/// [`Executable::for_native`]. Its refusal does not name the namespace,
+/// as only the code's own tables do; [`Unit::compile_checked`] and
+/// [`Envelope::compile_checked`] name it.
+impl NativeInput for Executable {
+    fn with_native_transport<T>(
+        &self,
+        emit: impl FnOnce(&Program) -> T,
+    ) -> Result<T, String> {
+        self.for_native(fipe_host::Host::data_members(), emit)
+            .map_err(|(_, span)| untransported("its source", span))
+    }
+}
+
+fn untransported(source: &str, span: Span) -> String {
+    format!(
+        "native execution cannot carry this program's values at {source} bytes {}..{}",
+        span.start, span.end
+    )
+}
+
+/// The transport check of `code`, the program's fingerprint, refused in
+/// the words [`NativeInput`] for `standalone` gives: the same program
+/// checked by `Standalone`, whose tables name the namespace. A refusal
+/// it does not share is the code's own, at main.
+fn transported(
+    code: &Executable,
+    standalone: impl FnOnce() -> Result<Standalone, String>,
+) -> Result<u64, String> {
+    let members = fipe_host::Host::data_members();
+    code.for_native(members, fingerprint).map_err(|(_, span)| {
+        standalone()
+            .and_then(|standalone| standalone.with_native_transport(|_| ()))
+            .err()
+            .unwrap_or_else(|| untransported("main", span))
+    })
 }
 
 /// Whether a checked program pays the full resource price natively: a
@@ -160,11 +203,13 @@ pub struct Unit {
 
 impl Unit {
     /// The unit of a main source under a host's declaration files,
-    /// with the file modules it may `use`, and its program.
+    /// with the file modules it may `use`, and its program, the join
+    /// startup runs.
     ///
     /// # Errors
     ///
-    /// The diagnostics of a source that does not check, or unsupported resource declarations.
+    /// The diagnostics of a source that does not check, a native
+    /// transport refusal, or unsupported resource declarations.
     pub fn new(
         main: &str,
         host: Vec<(String, String)>,
@@ -190,7 +235,8 @@ impl Unit {
         }
     }
 
-    /// Compile a source-owned program for native emission.
+    /// Check a source-owned program for native emission; the unit's
+    /// fingerprint is the one of the join it emits.
     ///
     /// # Errors
     /// A source diagnostic or a located native transport refusal.
@@ -198,11 +244,11 @@ impl Unit {
         main: &str,
         host: Vec<(String, String)>,
         files: Vec<(String, String)>,
-    ) -> Result<(Self, Standalone), String> {
+    ) -> Result<(Self, Executable), String> {
         let mut unit = Self::from_sources(main, host, files);
-        let program = unit.compile_checked()?;
-        unit.fingerprint = program.inspect(fingerprint);
-        Ok((unit, program))
+        let (code, fingerprint) = unit.checked()?;
+        unit.fingerprint = fingerprint;
+        Ok((unit, code))
     }
 
     /// The source of a namespace: a host's, a file module's or the
@@ -214,28 +260,70 @@ impl Unit {
         found.map(|(_, text)| text.as_str())
     }
 
-    /// The program of the sources, checked and lowered.
+    /// The program of the sources, checked and joined as startup runs
+    /// it, with tables of its own: the code's own tables are emptied
+    /// when the code is dropped.
     ///
     /// # Errors
     ///
-    /// The diagnostics of a source that does not check, or unsupported resource declarations.
+    /// The diagnostics of a source that does not check, unsupported
+    /// resource declarations, or a native transport refusal.
     pub fn compile(&self) -> Result<Program, String> {
-        let program = self.check_sources()?.into_program();
-        ensure_resource_free(&program)?;
-        Ok(program)
+        ensure_resource_free(&self.standalone()?.into_program())?;
+        self.compile_checked()?.with_native_transport(|program| {
+            let tables = program.tables.borrow().clone();
+            Program {
+                tables: Rc::new(std::cell::RefCell::new(tables)),
+                ..program.clone()
+            }
+        })
     }
 
     /// Reconstruct a native artifact and verify transport before startup effects.
     ///
     /// # Errors
     /// A source diagnostic or a located native transport refusal.
-    pub fn compile_checked(&self) -> Result<Standalone, String> {
-        let program = self.check_sources()?;
-        program.with_native_transport(|_| ())?;
-        Ok(program)
+    pub fn compile_checked(&self) -> Result<Executable, String> {
+        self.checked().map(|(code, _)| code)
     }
 
-    fn check_sources(&self) -> Result<Standalone, String> {
+    /// The checked code and the fingerprint of the join it emits.
+    fn checked(&self) -> Result<(Executable, u64), String> {
+        let (declarations, main) = self.declarations()?;
+        let report = Executable::check_script(
+            main,
+            "",
+            self.files.clone(),
+            &declarations,
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        );
+        let code = executable(report)?;
+        let fingerprint = transported(&code, || self.standalone())?;
+        Ok((code, fingerprint))
+    }
+
+    /// The same sources checked by `Standalone`, as a VM runs them: the
+    /// program in source order, not the join.
+    ///
+    /// # Errors
+    /// A source diagnostic.
+    pub fn standalone(&self) -> Result<Standalone, String> {
+        let (declarations, main) = self.declarations()?;
+        let module = parsed("main", main)?;
+        let files = parsed_files(&self.files)?;
+        Standalone::check(
+            &module,
+            &declarations,
+            &files,
+            check::Options::default(),
+            None,
+        )
+        .map_err(|errors| format!("main: {errors:?}"))
+    }
+
+    fn declarations(&self) -> Result<(Declarations, &str), String> {
         let mut declarations = Declarations::new();
         let mut main = "";
         for (name, text) in &self.sources {
@@ -249,16 +337,7 @@ impl Unit {
             };
             declared.map_err(|errors| format!("{name}: {errors:?}"))?;
         }
-        let module = parsed("main", main)?;
-        let files = parsed_files(&self.files)?;
-        Standalone::check(
-            &module,
-            &declarations,
-            &files,
-            check::Options::default(),
-            None,
-        )
-        .map_err(|errors| format!("main: {errors:?}"))
+        Ok((declarations, main))
     }
 
     #[must_use]
@@ -294,6 +373,22 @@ impl Unit {
             fingerprint,
         })
     }
+}
+
+/// The code of a checked script, or its diagnostics as `main: ...`.
+fn executable(
+    report: Result<
+        fipe::admission::CheckedReport,
+        fipe::admission::PrepareError,
+    >,
+) -> Result<Executable, String> {
+    let report = report.map_err(|error| format!("main: {error:?}"))?;
+    if !report.diagnostics().is_empty() {
+        return Err(format!("main: {:?}", report.diagnostics()));
+    }
+    report
+        .into_executable()
+        .ok_or_else(|| String::from("main: no executable"))
 }
 
 fn parsed(name: &str, text: &str) -> Result<fipe::ast::Module, String> {
@@ -346,7 +441,7 @@ impl Envelope {
         profile: SourceProfile,
         main: &str,
         files: Vec<(String, String)>,
-    ) -> Result<(Self, Standalone), String> {
+    ) -> Result<(Self, Executable), String> {
         let prepared = profile
             .prepared()
             .ok_or("the legacy profile builds a unit, not an envelope")?;
@@ -378,16 +473,15 @@ impl Envelope {
             files,
             fingerprint: 0,
         };
-        let program = envelope.compile_checked()?;
-        envelope.fingerprint =
-            program.inspect(|program| envelope.seal(program));
-        Ok((envelope, program))
+        let (code, program) = envelope.checked()?;
+        envelope.fingerprint = envelope.seal(program);
+        Ok((envelope, code))
     }
 
-    /// The program's fingerprint sealed with every byte before the
+    /// A program fingerprint sealed with every byte before the
     /// envelope's own fingerprint.
-    fn seal(&self, program: &Program) -> u64 {
-        let mut bytes = fingerprint(program).to_le_bytes().to_vec();
+    fn seal(&self, program: u64) -> u64 {
+        let mut bytes = program.to_le_bytes().to_vec();
         bytes.extend(self.body());
         fnv(&bytes)
     }
@@ -398,7 +492,47 @@ impl Envelope {
     /// # Errors
     /// Declarations or a library that do not prepare, a source
     /// diagnostic, or a located native transport refusal.
-    pub fn compile_checked(&self) -> Result<Standalone, String> {
+    pub fn compile_checked(&self) -> Result<Executable, String> {
+        self.checked().map(|(code, _)| code)
+    }
+
+    /// The checked code and the fingerprint of the join it emits.
+    fn checked(&self) -> Result<(Executable, u64), String> {
+        let prepared = self.prepared()?;
+        let report = Executable::check_prepared_script(
+            &self.main,
+            "",
+            self.files.clone(),
+            &prepared,
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        );
+        let code = executable(report)?;
+        let fingerprint = transported(&code, || self.standalone())?;
+        Ok((code, fingerprint))
+    }
+
+    /// The same sources checked by `Standalone` over the prepared
+    /// library, as a VM runs them.
+    ///
+    /// # Errors
+    /// As [`Self::compile_checked`], without the transport check.
+    pub fn standalone(&self) -> Result<Standalone, String> {
+        let prepared = self.prepared()?;
+        let module = parsed("main", &self.main)?;
+        let files = parsed_files(&self.files)?;
+        Standalone::check_prepared(
+            &module,
+            &prepared,
+            &files,
+            check::Options::default(),
+            None,
+        )
+        .map_err(|errors| format!("main: {errors:?}"))
+    }
+
+    fn prepared(&self) -> Result<library::Prepared, String> {
         let mut declarations = Declarations::new();
         for (name, text) in &self.declarations {
             let declared = if name == "commands" {
@@ -438,26 +572,14 @@ impl Envelope {
             modules: sources.len(),
             source_bytes: usize::MAX,
         };
-        let prepared = library::prepare_bound(
+        library::prepare_bound(
             &sources,
             &roots,
             &declarations,
             limits,
             &bindings,
         )
-        .map_err(|error| format!("the library: {error:?}"))?;
-        let module = parsed("main", &self.main)?;
-        let files = parsed_files(&self.files)?;
-        let program = Standalone::check_prepared(
-            &module,
-            &prepared,
-            &files,
-            check::Options::default(),
-            None,
-        )
-        .map_err(|errors| format!("main: {errors:?}"))?;
-        program.with_native_transport(|_| ())?;
-        Ok(program)
+        .map_err(|error| format!("the library: {error:?}"))
     }
 
     /// The source of each namespace a Fault may name: `main`, its file
@@ -586,13 +708,22 @@ fn unique<'a>(mut names: impl Iterator<Item = &'a String>) -> bool {
     names.all(|name| seen.insert(name))
 }
 
-/// A rebuilt program, the source of each namespace a Fault may name,
-/// and whether the program is [`carried`].
-pub type Rebuilt = (Program, Vec<(String, String)>, bool);
+/// A program an executable carries, rebuilt.
+///
+/// It is the checked code; the join that code emits, which the
+/// generated code was lowered from; the profile whose host runs it; and
+/// the source of each namespace a Fault may name.
+pub struct Rebuilt {
+    pub code: Executable,
+    /// The join, sharing the code's tables: read it only while `code`
+    /// lives, as dropping the code empties them.
+    pub program: Program,
+    pub profile: SourceProfile,
+    pub sources: Vec<(String, String)>,
+}
 
 /// The program an executable carries, a [`Unit`] or an [`Envelope`] by
-/// its magic, rebuilt and matched with its fingerprint; the source of
-/// each namespace a Fault may name; and whether it is [`carried`].
+/// its magic, rebuilt and matched with its fingerprint.
 ///
 /// # Errors
 /// Bytes that do not decode, sources that do not rebuild, or a program
@@ -603,26 +734,53 @@ pub fn rebuild(bytes: &[u8]) -> Result<Rebuilt, String> {
             "the program does not match the one this executable was built from",
         )
     };
-    if bytes.starts_with(&ENVELOPE_MAGIC) {
+    let (code, profile, sources, sealed) = if bytes.starts_with(&ENVELOPE_MAGIC)
+    {
         let envelope =
             Envelope::decode(bytes).map_err(|error| error.to_string())?;
-        let checked = envelope.compile_checked()?;
-        let carried = carried(&checked);
-        let program = checked.into_program();
-        if envelope.seal(&program) != envelope.fingerprint {
-            return Err(mismatch());
-        }
-        return Ok((program, envelope.sources(), carried));
-    }
-    let unit = Unit::decode(bytes).map_err(|error| error.to_string())?;
-    let checked = unit.compile_checked()?;
-    let carried = carried(&checked);
-    let program = checked.into_program();
-    if fingerprint(&program) != unit.fingerprint {
+        let (code, program) = envelope.checked()?;
+        let sealed = envelope.seal(program) == envelope.fingerprint;
+        (code, envelope.profile, envelope.sources(), sealed)
+    } else {
+        let unit = Unit::decode(bytes).map_err(|error| error.to_string())?;
+        let (code, program) = unit.checked()?;
+        let sources = unit.sources.iter().chain(&unit.files).cloned().collect();
+        (
+            code,
+            SourceProfile::Legacy,
+            sources,
+            program == unit.fingerprint,
+        )
+    };
+    if !sealed {
         return Err(mismatch());
     }
-    let sources = unit.sources.iter().chain(&unit.files).cloned().collect();
-    Ok((program, sources, carried))
+    let program = code.with_native_transport(Program::clone)?;
+    Ok(Rebuilt {
+        code,
+        program,
+        profile,
+        sources,
+    })
+}
+
+/// Whether the program an executable carries is [`carried`], for a host
+/// that does not price resources as the checked route does; checked
+/// again by `Standalone`.
+///
+/// # Errors
+/// As [`rebuild`].
+pub fn carried_bytes(bytes: &[u8]) -> Result<bool, String> {
+    let standalone = if bytes.starts_with(&ENVELOPE_MAGIC) {
+        Envelope::decode(bytes)
+            .map_err(|error| error.to_string())?
+            .standalone()?
+    } else {
+        Unit::decode(bytes)
+            .map_err(|error| error.to_string())?
+            .standalone()?
+    };
+    Ok(carried(&standalone))
 }
 
 /// The fingerprint of a program: FNV-1a over its bodies' `Debug`, so a
@@ -2410,8 +2568,8 @@ mod envelope_tests {
             ..unit
         };
         assert_eq!(
-            rebuild(&disguised.encode()).unwrap_err(),
-            Error::Malformed.to_string()
+            rebuild(&disguised.encode()).err(),
+            Some(Error::Malformed.to_string())
         );
     }
 

@@ -429,9 +429,13 @@ fn the_admitted_program_is_the_one_for_native_emits() {
         );
         assert_eq!(emitted, admitted, "{source}");
     }
-    // A carried program is refused at the location `Standalone::for_native`
-    // gives; `wall_now ()` is ordinary.
-    let carried = "f: time_types.Instant -> Integer = _ => 1\n1";
+    // A carried program that reaches a declaration the members do not
+    // cover is refused at the location `Standalone::for_native` gives; one
+    // whose every declaration is a member is emitted, which `Standalone`
+    // refuses. `wall_now ()` is ordinary.
+    let carried =
+        "use time_effects\nf: time_types.Instant -> Integer = _ => 1\n\
+        time_effects.wall_now ()";
     let standalone = crate::vm::Standalone::check(
         &crate::parse::parse(crate::lex::lex(carried)).unwrap(),
         &declarations(),
@@ -442,12 +446,20 @@ fn the_admitted_program_is_the_one_for_native_emits() {
     .unwrap();
     let refusal = standalone.for_native(&[], |_| ()).unwrap_err();
     assert_eq!(code(carried).for_native(&[], |_| ()), Err(refusal));
+    let members = &["time_effects.wall_now"];
+    assert_eq!(standalone.for_native(members, |_| ()), Err(refusal));
+    assert_eq!(code(carried).for_native(members, |_| ()), Ok(()));
+    let unused = "f: time_types.Instant -> Integer = _ => 1\n1";
+    assert_eq!(code(unused).for_native(&[], |_| ()), Ok(()));
     assert_eq!(code(WALL).for_native(&[], |_| ()), Ok(()));
 }
 
 #[test]
 fn for_native_keeps_the_checked_route_when_an_engine_writes_the_tables() {
-    let carried = code("f: time_types.Instant -> Integer = _ => 1\n1");
+    let carried = code(
+        "use time_effects\nf: time_types.Instant -> Integer = _ => 1\n\
+         time_effects.wall_now ()",
+    );
     let refusal = carried.for_native(&[], |_| ()).unwrap_err();
     let mut owner: Owner = CheckedMachine::new(profile(&["wall_now"]), None);
     owner

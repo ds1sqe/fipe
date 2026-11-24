@@ -1,17 +1,23 @@
-//! Startup: the unit or envelope the executable carries is compiled
-//! again with `fipe`, its fingerprint compared with the one recorded,
-//! and the program runs on a thread of its own, whose stack
-//! (`FIPE_STACK` bytes, 256 MiB by default) holds its recursion. The
-//! budget is `FIPE_BUDGET` units, unbounded when unset. Without a host
-//! pipe the std host answers in the process (`host`): the standard
-//! input is host input when the last line takes it, and the output
-//! follows the std host's sink policy and exit codes.
+//! Startup: the unit or envelope the executable carries is checked
+//! again with `fipe`, the fingerprint of the program it joins compared
+//! with the one recorded, and the program runs on a thread of its own,
+//! whose stack (`FIPE_STACK` bytes, 256 MiB by default) holds its
+//! recursion. The budget is `FIPE_BUDGET` units, unbounded when unset.
+//! Without a host pipe the std host answers in the process (`host`), as
+//! `fipe run` does: the whole run is admitted against its profile
+//! before any handler, input read or generated code, the standard input
+//! is host input when the last line takes it, and the output follows
+//! the std host's sink policy and exit codes.
 use crate::{
     codec::{self, Frame},
     host::Host,
     ops::{self, State},
 };
-use fipe::value::Value;
+use fipe::{
+    admission::{AcquireError, RunError, RunLimits},
+    mir::Program,
+    value::Value,
+};
 use std::{cell::RefCell, thread};
 
 const STACK: usize = 256 << 20;
@@ -67,8 +73,22 @@ pub fn main(unit: &'static [u8], run: fn(&mut Value) -> u32) -> i32 {
 }
 
 fn started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
-    let (program, sources, carried) = match codec::rebuild(unit) {
-        Ok(started) => started,
+    started_on(unit, run, Host::open)
+}
+
+/// Start the run on the host `open` gives for the program's profile.
+fn started_on(
+    unit: &[u8],
+    run: fn(&mut Value) -> u32,
+    open: fn(fipe_host::SourceProfile) -> Result<Host, String>,
+) -> i32 {
+    let codec::Rebuilt {
+        code,
+        program,
+        profile,
+        sources,
+    } = match codec::rebuild(unit) {
+        Ok(rebuilt) => rebuilt,
         Err(error) => {
             eprintln!("fipe: {error}");
             return 2;
@@ -77,40 +97,46 @@ fn started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
     let budget = std::env::var("FIPE_BUDGET")
         .ok()
         .and_then(|units| units.parse().ok());
-    let host = match Host::open() {
+    let mut host = match open(profile) {
         Ok(host) => host,
         Err(error) => {
             eprintln!("fipe: {error}");
             return 2;
         }
     };
-    // The pipe's peer may not price resources as this program does.
-    if carried && host.connected() {
-        eprintln!(
-            "fipe: a resource-priced program cannot run over the host pipe"
-        );
-        return 2;
-    }
-    // Under the std host the input is read before the run, so a refusal
-    // leaves no effect.
-    let input = if host.connected() {
-        None
-    } else {
-        let read = fipe_host::input(&program, &mut std::io::stdin().lock());
-        match read {
-            Ok(input) => input,
-            Err(reason) => {
-                let fault = fipe_host::refusal(&program, &reason);
-                let tables = program.tables.borrow();
-                eprintln!("{}", fipe_host::located(&fault, &tables, &sources));
-                return 2;
+    let (program, input, ordinary) = match &mut host {
+        // The pipe runs the same program unadmitted, and its peer may
+        // not price resources as a carried program does.
+        Host::Pipe { .. } => {
+            if program.tables.borrow().has_resources {
+                match codec::carried_bytes(unit) {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        eprintln!("fipe: a resource-priced program cannot run over the host pipe");
+                        return 2;
+                    }
+                    Err(error) => {
+                        eprintln!("fipe: {error}");
+                        return 2;
+                    }
+                }
+            }
+            (program, None, true)
+        }
+        // The whole run is admitted, and its input read inside the gate,
+        // before any handler or generated code, so a refusal leaves no
+        // effect.
+        Host::Std(_, machine) => {
+            match admitted(machine, &code, &program, &sources) {
+                Ok(admitted) => admitted,
+                Err(code) => return code,
             }
         }
     };
     let line = program.bodies[program.main].node;
     let spot = fipe::vm::input_spot(&program).ok();
     let mut state = State::new(program, budget, host);
-    state.ordinary_resources = !carried;
+    state.ordinary_resources = ordinary;
     STATE.set(Some(state));
     let result = ran(run, input, spot.as_ref(), line);
     let mut state = STATE.take().expect("the run's state");
@@ -134,7 +160,7 @@ fn started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
             }
             code
         }
-        Host::Std(host) => {
+        Host::Std(host, _) => {
             let tables = state.program.tables.borrow();
             host.sink.lines(&state.lines, &tables);
             match &result {
@@ -147,6 +173,58 @@ fn started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
             i32::from(fipe_host::exit_code(&result, &tables))
         }
     }
+}
+
+/// Admit the run on the std host's machine, reading its input inside
+/// the gate: the admitted program, the input and the pricing; or the
+/// exit code of a refusal, written before any effect.
+fn admitted(
+    machine: &mut crate::host::Machine,
+    code: &fipe::admission::Executable,
+    program: &Program,
+    sources: &[(String, String)],
+) -> Result<(Program, Option<Value>, bool), i32> {
+    let read =
+        machine.begin_external(code, RunLimits::default(), |descriptor| {
+            fipe_host::read_input(descriptor, &mut std::io::stdin().lock())
+        });
+    let input = match read {
+        Ok(input) => input,
+        Err(AcquireError::Reader(reason)) => {
+            return Err(refused(program, sources, &reason));
+        }
+        Err(AcquireError::Refused(RunError::InputArity { spots })) => {
+            let reason = fipe::vm::InputError { spots }.to_string();
+            return Err(refused(program, sources, &reason));
+        }
+        Err(AcquireError::Refused(error)) => {
+            let words = fipe_host::admission_words(&error);
+            eprintln!("fipe: the run is not admitted: {words}");
+            return Err(2);
+        }
+    };
+    let admitted = machine
+        .external_program()
+        .expect("an admitted external run");
+    // The generated code was lowered from `program`.
+    if codec::fingerprint(admitted) != codec::fingerprint(program) {
+        eprintln!("fipe: the admitted program is not the one this executable was built from");
+        return Err(2);
+    }
+    Ok((admitted.clone(), input, machine.ordinary_resources()))
+}
+
+/// A run refused before any effect: a located `Host` Fault at the
+/// program's last line on the error output, and exit 2.
+fn refused(
+    program: &Program,
+    sources: &[(String, String)],
+    reason: &str,
+) -> i32 {
+    let fault = fipe_host::refusal(program, reason);
+    let tables = program.tables.borrow();
+    eprintln!("{}", fipe_host::located(&fault, &tables, sources));
+    2
 }
 
 /// The run on this thread's state: the generated main, then its value
@@ -221,7 +299,7 @@ fn applied(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::Unit;
+    use crate::codec::{NativeInput, Unit};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -266,8 +344,7 @@ mod tests {
         assert_eq!(decoded.fingerprint, raw_unit(source, header).fingerprint);
         assert!(decoded
             .compile_checked()
-            .unwrap_err()
-            .contains("at main bytes"));
+            .is_err_and(|error| error.contains("at main bytes")));
         assert_eq!(started(&decoded.encode(), generated), 2);
         assert_eq!(CALLS.load(Ordering::SeqCst), 0);
         let ordinary = raw_unit("1", "type resource Table");
@@ -275,8 +352,8 @@ mod tests {
             ordinary
                 .compile_checked()
                 .unwrap()
-                .inspect(codec::fingerprint),
-            ordinary.fingerprint
+                .with_native_transport(codec::fingerprint),
+            Ok(ordinary.fingerprint)
         );
         assert_eq!(started(&ordinary.encode(), generated), 0);
         assert_eq!(CALLS.load(Ordering::SeqCst), 1);
@@ -313,7 +390,7 @@ mod input_work_tests {
             STATE.set(Some(State::new(
                 program.clone(),
                 Some(allowance),
-                Host::open().unwrap(),
+                Host::open(fipe_host::SourceProfile::Legacy).unwrap(),
             )));
             let result = ran(
                 body_must_not_start,
@@ -333,7 +410,11 @@ mod input_work_tests {
             assert_eq!(state.charged, allowance);
             assert!(state.lines.is_empty());
         }
-        STATE.set(Some(State::new(program, Some(5), Host::open().unwrap())));
+        STATE.set(Some(State::new(
+            program,
+            Some(5),
+            Host::open(fipe_host::SourceProfile::Legacy).unwrap(),
+        )));
         let admitted = ops::misfit(&input, &spot);
         let state = STATE.take().unwrap();
         assert_eq!(admitted, Ok(None));
@@ -401,5 +482,135 @@ mod envelope_tests {
         assert_eq!(CALLS.load(Ordering::SeqCst), 0);
         assert_eq!(started(&bytes, generated), 0);
         assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+    use crate::codec::Unit;
+    use fipe::{
+        embed::Request,
+        mir::{Callee, Terminator},
+    };
+    use fipe_host::SourceProfile;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    fn generated(out: &mut Value) -> u32 {
+        CALLS.fetch_add(1, Ordering::SeqCst);
+        *out = Value::Int(1);
+        0
+    }
+
+    fn std_sources() -> Vec<(String, String)> {
+        fipe_host::sources()
+            .iter()
+            .map(|(name, text)| (String::from(*name), String::from(*text)))
+            .collect()
+    }
+
+    #[test]
+    fn a_refused_run_or_program_starts_no_generated_code() {
+        CALLS.store(0, Ordering::SeqCst);
+        // A member the std host does not implement: the gate refuses it.
+        let mut host = std_sources();
+        host.push(("private".into(), "pub get: () -> Integer".into()));
+        let (unit, _) =
+            Unit::new_checked("use private\nprivate.get ()", host, vec![])
+                .unwrap();
+        let rebuilt = codec::rebuild(&unit.encode()).unwrap();
+        let Host::Std(_, mut machine) =
+            Host::std(SourceProfile::Legacy).unwrap()
+        else {
+            panic!("the std host");
+        };
+        let refused =
+            machine.begin_external(&rebuilt.code, RunLimits::default(), |_| {
+                Err::<Value, ()>(())
+            });
+        assert!(matches!(
+            refused,
+            Err(AcquireError::Refused(RunError::MissingMember { .. }))
+        ));
+        assert_eq!(started_on(&unit.encode(), generated, Host::std), 2);
+        // The fingerprint of another program.
+        let (mut unit, _) = Unit::new_checked(
+            "f: Integer -> Integer = n => n + 1\nf 2",
+            std_sources(),
+            vec![],
+        )
+        .unwrap();
+        let intact = unit.encode();
+        unit.fingerprint ^= 1;
+        assert_eq!(started_on(&unit.encode(), generated, Host::std), 2);
+        assert_eq!(CALLS.load(Ordering::SeqCst), 0);
+        assert_eq!(started_on(&intact, generated, Host::std), 0);
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_forged_call_reaches_no_handler() {
+        let (unit, _) = Unit::new_checked(
+            "use time_effects\ntime_effects.wall_now ()",
+            std_sources(),
+            vec![],
+        )
+        .unwrap();
+        let rebuilt = codec::rebuild(&unit.encode()).unwrap();
+        let mut host = Host::std(SourceProfile::Legacy).unwrap();
+        let Host::Std(_, machine) = &mut host else {
+            panic!("the std host");
+        };
+        machine
+            .begin_external(&rebuilt.code, RunLimits::default(), |_| {
+                Err::<Value, ()>(())
+            })
+            .unwrap();
+        let program = machine.external_program().unwrap().clone();
+        // The call terminator the generated code reaches, as `ops::call`
+        // names it.
+        let (declaration, node, result) = program
+            .bodies
+            .iter()
+            .flat_map(|body| body.blocks.iter().map(move |block| (body, block)))
+            .find_map(|(body, block)| match &block.terminator {
+                Terminator::Call {
+                    callee: Callee::Host(declaration),
+                    dest,
+                    ..
+                } => Some((
+                    *declaration,
+                    block.nodes[block.statements.len()],
+                    body.locals[*dest].ty.clone(),
+                )),
+                _ => None,
+            })
+            .unwrap();
+        let tables = program.tables.borrow();
+        let call = |declaration| Request::Call {
+            declaration,
+            arguments: vec![Value::Unit],
+            environment: Vec::new(),
+        };
+        let forged = [
+            (declaration, node + 1),
+            (declaration, usize::MAX),
+            (declaration + 1, node),
+            (usize::MAX, node),
+        ];
+        for (declaration, node) in forged {
+            let reply =
+                host.call(&call(declaration), (node, &result), &[], &tables);
+            assert!(
+                matches!(&reply, Ok(Err(reason))
+                    if reason == "the run cannot continue: InvalidCall"),
+                "{declaration} at {node}"
+            );
+        }
+        let reply =
+            host.call(&call(declaration), (node, &result), &[], &tables);
+        assert!(matches!(reply, Ok(Ok(_))));
     }
 }

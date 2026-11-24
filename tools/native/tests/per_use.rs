@@ -44,11 +44,20 @@ fn vm(
     })
 }
 
+/// The drift fixtures whose host calls admission cannot follow: the
+/// std host refuses them at startup, as `fipe run` does, and the pipe,
+/// unadmitted, still runs them.
+const INCOMPLETE: [&str; 4] = ["dispatch", "higher-order", "sequences", "sums"];
+
+/// The refusal of an [`INCOMPLETE`] fixture on the std host.
+const NOT_ADMITTED: &[u8] = b"fipe: the run is not admitted: \
+    admission cannot follow every host call this code may make\n";
+
 /// The native executable's charge over the pipe, every call refused.
 fn native(
     name: &str,
     unit: &Unit,
-    program: &fipe::vm::Standalone,
+    program: &impl fipe_native::codec::NativeInput,
 ) -> (String, u64, usize) {
     let executable = common::executable(name, unit, program);
     let mut child = Command::new("sh")
@@ -120,17 +129,17 @@ fn drift_prices_survive_an_unused_time_header() {
         )
         .unwrap();
         for dir in ["../host/decl", "../../tests/fixtures/host"] {
-            let (_, plain) =
+            let (plain, _) =
                 Unit::new_checked(&main, header(dir, false), vec![]).unwrap();
-            let (unit, timed) =
+            let (unit, code) =
                 Unit::new_checked(&main, header(dir, true), vec![]).unwrap();
-            let baseline = vm(&plain, None);
-            let measured = vm(&timed, Some(expected));
+            let baseline = vm(&plain.standalone().unwrap(), None);
+            let measured = vm(&unit.standalone().unwrap(), Some(expected));
             assert_eq!(baseline, measured, "{name}");
             assert_eq!(measured.1, expected);
-            assert_eq!(native(name, &unit, &timed), measured);
-            let (_, short) =
-                Unit::new_checked(&main, header(dir, true), vec![]).unwrap();
+            // The pipe runs every fixture, INCOMPLETE ones too.
+            assert_eq!(native(name, &unit, &code), measured);
+            let short = unit.standalone().unwrap();
             let (fault, charged, _) = vm(&short, Some(expected - 1));
             assert!(fault.contains("Budget"), "{name}: {fault}");
             assert_eq!(charged, expected - 1);
@@ -162,7 +171,9 @@ fn standalone_emitters_check_transport() {
         None,
     )
     .unwrap();
-    let expected = Unit::new_checked(source, host, vec![]).unwrap_err();
+    let Err(expected) = Unit::new_checked(source, host, vec![]) else {
+        panic!("a refused transport");
+    };
     assert!(expected.contains(" at api bytes "), "{expected}");
     assert_eq!(code.with_native_transport(|_| ()).unwrap_err(), expected);
     assert_eq!(lower::lower(&code).unwrap_err(), expected);
@@ -214,8 +225,9 @@ fn carried_drift_fixtures_pay_the_full_price_natively() {
         .unwrap();
         let main = format!("{UNUSED}{plain}");
         for dir in ["../host/decl", "../../tests/fixtures/host"] {
-            let (_, code) =
+            let (unit, _) =
                 Unit::new_checked(&main, header(dir, true), vec![]).unwrap();
+            let code = unit.standalone().unwrap();
             assert_eq!(
                 code.native_route(&[]),
                 Ok(fipe::vm::NativeRoute::Carried),
@@ -235,9 +247,10 @@ fn carried_drift_fixtures_pay_the_full_price_natively() {
         let (ordinary, plain) =
             Unit::new_checked(&format!("{plain}{tail}"), header, vec![])
                 .unwrap();
+        let checked = unit.standalone().unwrap();
         // `functions` reads `./` and lists it, empty, on the std host.
         let replies = if name == "functions" {
-            code.inspect(|program| {
+            checked.inspect(|program| {
                 let tables = program.tables.borrow();
                 let prelude = fipe::value::Prelude::new(&tables);
                 let read = prelude.ok(fipe::value::Value::text("./"));
@@ -246,17 +259,25 @@ fn carried_drift_fixtures_pay_the_full_price_natively() {
         } else {
             Vec::new()
         };
-        let price = answered(&code, None, replies);
+        let price = answered(&checked, None, replies);
         let executable = common::executable(name, &unit, &code);
         let unbounded = standalone(&executable, u64::MAX / 4);
-        assert_eq!(standalone(&executable, price), unbounded, "{name}");
-        assert_ne!(standalone(&executable, price - 1), unbounded, "{name}");
         let baseline = standalone(
             &common::executable(name, &ordinary, &plain),
             u64::MAX / 4,
         );
-        assert_eq!(unbounded.0, baseline.0, "{name}");
-        assert_eq!(unbounded.1, baseline.1, "{name}");
+        if INCOMPLETE.contains(&name) {
+            // Refused at startup, before the budget or any output.
+            let refused = (Some(2), Vec::new(), NOT_ADMITTED.to_vec());
+            assert_eq!(unbounded, refused, "{name}");
+            assert_eq!(standalone(&executable, 0), refused, "{name}");
+            assert_eq!(baseline, refused, "{name}");
+        } else {
+            assert_eq!(standalone(&executable, price), unbounded, "{name}");
+            assert_ne!(standalone(&executable, price - 1), unbounded, "{name}");
+            assert_eq!(unbounded.0, baseline.0, "{name}");
+            assert_eq!(unbounded.1, baseline.1, "{name}");
+        }
         assert_eq!(
             native(name, &unit, &code),
             (String::from("<no frame>"), 0, 0),
@@ -299,8 +320,12 @@ fn carried_replies_and_input_pay_the_full_price_natively() {
     for (name, main) in [("replies", replies), ("input", input)] {
         let (unit, code) =
             Unit::new_checked(main, header.clone(), vec![]).unwrap();
-        assert_eq!(code.native_route(&[]), Ok(fipe::vm::NativeRoute::Carried));
-        let price = code.inspect(|program| {
+        let checked = unit.standalone().unwrap();
+        assert_eq!(
+            checked.native_route(&[]),
+            Ok(fipe::vm::NativeRoute::Carried)
+        );
+        let price = checked.inspect(|program| {
             let tables = program.tables.borrow();
             let prelude = fipe::value::Prelude::new(&tables);
             if name == "replies" {
@@ -310,9 +335,9 @@ fn carried_replies_and_input_pay_the_full_price_natively() {
             }
         });
         let price = if name == "replies" {
-            answered(&code, None, price)
+            answered(&checked, None, price)
         } else {
-            answered(&code, Some(Value::text("abc")), price)
+            answered(&checked, Some(Value::text("abc")), price)
         };
         let executable = common::executable(name, &unit, &code);
         let run = |budget: u64| {

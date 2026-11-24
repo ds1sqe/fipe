@@ -1451,6 +1451,7 @@ fn library_profile_builds_run_natively_and_legacy_is_unchanged() {
     );
     write("m.fipe", "use std.time\ntime.monotonic_now ()\n");
     write("e.fipe", "use std.env\nenv.args ()\n");
+    write("g.fipe", "use std.env\nenv.get \"HOME\"\n");
     write("hello.fipe", "42\n");
     let ok = |out: &str| (String::from(out), String::new(), 0);
     for profile in ["standard", "none"] {
@@ -1484,19 +1485,19 @@ fn library_profile_builds_run_natively_and_legacy_is_unchanged() {
         )
     );
     assert!(!dir.join("m.exe").exists());
-    // The native std host answers no `environment` member yet: the call
-    // Faults, located, instead of answering as `run` does.
-    let exe = built_with(&dir, "e.fipe", &["--host-profile", "standard"]);
-    assert_eq!(
-        shown(&run_exe(&dir, &exe, &["x"], b"", &[])),
-        (
-            String::new(),
-            "fault in main at 2:1: host: the std host has no \
-             environment.args\n"
-                .into(),
-            1
-        )
-    );
+    // The native std host answers the `environment` members through the
+    // Standard profile, as `run` does: the arguments are granted, the
+    // variables unavailable.
+    for (file, expected) in [
+        ("e.fipe", ("[\"x\"]\n".into(), String::new(), 0)),
+        ("g.fipe", (String::new(), "Unavailable\n".into(), 1)),
+    ] {
+        let exe = built_with(&dir, file, &["--host-profile", "standard"]);
+        let native = shown(&run_exe(&dir, &exe, &["x"], b"", &[]));
+        assert_eq!(native, expected, "{file}");
+        let run = ["run", "--host-profile", "standard", file, "--", "x"];
+        assert_eq!(shown(&fipe(&dir, &run, b"")), native, "{file}");
+    }
     // One output path, since the linker records the object's name.
     let [default, legacy] = ["", "legacy"].map(|profile| {
         let mut args = vec!["build", "hello.fipe", "-o", "hello.exe"];

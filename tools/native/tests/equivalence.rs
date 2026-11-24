@@ -2431,13 +2431,14 @@ fn shared_size_case(test_name: &str, depth: usize) {
     .expect("public recursive Tree with its written Show is admitted");
     if std::env::var("FIPE_SIZE_PROBE_CHILD").as_deref() != Ok(test_name) {
         // Build outside the execution deadline; the worker does not compile native code.
+        // It and the native startup each check the program again, seconds in a debug build.
         let executable = common::executable(
             &format!("size-preflight-{depth}"),
             &unit,
             &program,
         );
         let status = Command::new("timeout")
-            .arg("15")
+            .arg("60")
             .arg(std::env::current_exe().unwrap())
             .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
             .env("FIPE_SIZE_PROBE_CHILD", test_name)
@@ -3710,7 +3711,6 @@ fn row_native_case(
     input: &Value,
     healthy: bool,
     partial: bool,
-    sorted: bool,
 ) {
     let (methods, source, host) = sources;
     let (unit, program) = Unit::new(
@@ -3740,7 +3740,7 @@ fn row_native_case(
     if healthy {
         assert_eq!(
             whole.0,
-            Ok(if sorted || partial {
+            Ok(if partial {
                 Value::Int(7)
             } else {
                 Value::Int(3)
@@ -3761,32 +3761,7 @@ fn row_native_case(
             ["host.after", "host.arg"],
             "refusal precedes sentinel and operation callbacks"
         );
-        if sorted {
-            let tables = program.tables.borrow();
-            let tests: Vec<_> = tables
-                .tests
-                .iter()
-                .enumerate()
-                .filter_map(|(index, test)| {
-                    (tables.namespaces[test.namespace] == "methods"
-                        && methods.get(test.span.start..test.span.end)
-                            == Some("is_sorted self"))
-                    .then_some(index)
-                })
-                .collect();
-            let [test] = tests.as_slice() else {
-                panic!("one real methods Sorted predicate")
-            };
-            drop(tables);
-            native_sorted_failed_at(
-                &program,
-                whole.0.as_ref().unwrap_err(),
-                *test,
-            );
-            assert_eq!(whole.4, 1);
-        } else {
-            row_native_u8_failed(&program, source, &whole);
-        }
+        row_native_u8_failed(&program, source, &whole);
     }
     let executable = common::executable(name, &unit, &program);
     let on_native = |budget| {
@@ -3804,40 +3779,33 @@ fn row_native_u8(argument: i64) {
         &Value::Int(argument),
         argument == 3,
         false,
-        false,
     );
 }
 
-fn row_native_sorted(strings: bool, healthy: bool) {
-    let (source, ty, values) = if strings {
-        (
-            ROW_NATIVE_SORTED_STRING,
-            "String",
-            if healthy {
-                vec![Value::text("a"), Value::text("b")]
-            } else {
-                vec![Value::text("b"), Value::text("a")]
-            },
-        )
+/// The checked producer refuses the `Sorted` refinement, whose predicate
+/// is a definition of its host module, so no native start, which checks
+/// the program again, runs it: the unit is refused before any host
+/// operation, healthy input or not.
+fn row_native_sorted(strings: bool, _healthy: bool) {
+    let (source, ty) = if strings {
+        (ROW_NATIVE_SORTED_STRING, "String")
     } else {
-        (
-            ROW_NATIVE_SORTED_INTEGER,
-            "Integer",
-            if healthy {
-                vec![Value::Int(1), Value::Int(2)]
-            } else {
-                vec![Value::Int(2), Value::Int(1)]
-            },
-        )
+        (ROW_NATIVE_SORTED_INTEGER, "Integer")
     };
     let host = format!("pub after: () -> Integer\npub arg: () -> Vec<{ty}>\n");
-    row_native_case(
-        &format!("bodyless-sorted-{ty}-{healthy}"),
-        (ROW_NATIVE_SORTED_METHODS, source, &host),
-        &Value::seq(values),
-        healthy,
-        false,
-        true,
+    let refused = Unit::new(
+        source,
+        vec![
+            ("host".into(), host),
+            ("methods".into(), ROW_NATIVE_SORTED_METHODS.into()),
+        ],
+        vec![],
+    )
+    .err();
+    assert!(
+        refused.as_deref().is_some_and(|error| error
+            .starts_with("main: InvalidDeclarations(InvalidContract")),
+        "{refused:?}"
     );
 }
 
@@ -3857,7 +3825,6 @@ fn row_native_partial_sentinel(argument: i64) {
         &Value::Int(argument),
         argument == 3,
         true,
-        false,
     );
 }
 
