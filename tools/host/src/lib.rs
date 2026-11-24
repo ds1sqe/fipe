@@ -15,6 +15,7 @@
 //! [`Host::streaming`] the output reaches its writers as it is made.
 #![forbid(unsafe_code)]
 
+pub mod cache;
 pub mod format;
 
 mod answer;
