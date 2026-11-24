@@ -22,7 +22,7 @@ use super::{
     },
     Charges, Interface, Limits,
 };
-use crate::compile::resources::Ingress;
+use crate::compile::resources::Assessment;
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use sha256::Sha256;
 
@@ -50,7 +50,7 @@ pub struct Side {
     pub totals: super::Charges,
     pub warnings: Vec<crate::typed::Warning>,
     pub written: Option<Vec<usize>>,
-    pub ingress: Option<Ingress>,
+    pub ingress: Option<Assessment>,
     pub next_generation: u64,
 }
 codec::codec_struct!(Side {

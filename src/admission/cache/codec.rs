@@ -552,7 +552,13 @@ codec_enum!(crate::mir::ReceiverComparison { Other, Eq, Cmp });
 codec_enum!(crate::compile::resources::Ingress {
     Ordinary,
     Data,
+    Carried,
     Unknown
+});
+codec_struct!(crate::compile::resources::Assessment {
+    ingress,
+    namespace,
+    span
 });
 codec_enum!(crate::mir::Operand {
     Local(a),

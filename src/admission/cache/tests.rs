@@ -304,7 +304,11 @@ fn numbers_texts_and_nesting_are_canonical_and_bounded() {
             style: crate::ast::CallStyle::Parenthesized,
         }],
         written: Some(vec![7]),
-        ingress: Some(crate::compile::resources::Ingress::Data),
+        ingress: Some(crate::compile::resources::Assessment {
+            ingress: crate::compile::resources::Ingress::Data,
+            namespace: 9,
+            span: crate::token::Span { start: 10, end: 11 },
+        }),
         next_generation: 8,
     };
     assert_eq!(read::<Side>(&bytes(&side)), Ok(side));
@@ -820,7 +824,7 @@ fn hit_equals_cold_and_misfit_falls_back() {
         if name == "hello" {
             // Without its ingress evidence the hit would cost more fuel.
             assert_eq!(
-                plain.2,
+                plain.2.map(|proof| proof.ingress),
                 Some(crate::compile::resources::Ingress::Ordinary)
             );
             let bare = Executable(Rc::clone(&hit.0), hit.1.clone(), None);
