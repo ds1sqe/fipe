@@ -190,7 +190,8 @@ fn debug_digest(value: &impl core::fmt::Debug) -> Digest {
 }
 
 /// This build: the build script's digest of the crate's sources, compiler,
-/// target, profile and features, plus the configuration it cannot see.
+/// target, profile, flags, cfg and features, plus the configuration it
+/// cannot see.
 fn build() -> Digest {
     let mut digest = Sha256::new();
     digest.update(env!("FIPE_BUILD_ID").as_bytes());

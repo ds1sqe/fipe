@@ -1,6 +1,7 @@
 //! The compilation cache's build id: a digest of everything that decides
 //! what this crate compiles to. Cache entries carry it, so an entry from
-//! another source tree, compiler, target, profile or feature set misses.
+//! another source tree, compiler, target, profile, flag set or feature set
+//! misses.
 #[path = "src/admission/cache/sha256.rs"]
 mod sha256;
 
@@ -50,16 +51,31 @@ fn main() {
         .map(|output| output.stdout)
         .unwrap_or_default();
     text(&mut digest, &version);
-    let mut features: Vec<_> = env::vars()
-        .filter(|(name, _)| name.starts_with("CARGO_FEATURE_"))
-        .map(|(name, _)| name)
-        .collect();
-    features.sort();
     for name in ["TARGET", "PROFILE", "OPT_LEVEL", "DEBUG"] {
         text(&mut digest, env::var(name).unwrap_or_default().as_bytes());
     }
-    for name in features {
-        text(&mut digest, name.as_bytes());
+    // The configuration that changes behaviour without changing a source:
+    // features, every cfg (target, debug assertions, panic, `--cfg`), the
+    // rustc flags (`-C overflow-checks`, `target-cpu`) and profile
+    // overrides from the environment. Cargo runs this script afresh for
+    // each of them. Cargo.toml's profiles reach the id through its text.
+    // ponytail: a `[profile]` table in a Cargo config file is invisible
+    // here, so its `overflow-checks` alone does not change the id; hash
+    // the config files if such builds ever share a store.
+    let mut configuration: Vec<_> = env::vars_os()
+        .filter(|(name, _)| {
+            name.to_str().is_some_and(|name| {
+                name == "CARGO_ENCODED_RUSTFLAGS"
+                    || ["CARGO_FEATURE_", "CARGO_CFG_", "CARGO_PROFILE_"]
+                        .iter()
+                        .any(|prefix| name.starts_with(prefix))
+            })
+        })
+        .collect();
+    configuration.sort();
+    for (name, value) in configuration {
+        text(&mut digest, name.as_encoded_bytes());
+        text(&mut digest, value.as_encoded_bytes());
     }
     let id = sha256::hex(&digest.finish());
     println!(
