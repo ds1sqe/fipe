@@ -2201,18 +2201,21 @@ impl Infer<'_> {
                 .variables(&mut named);
             kept.extend(named);
         }
-        let mut types: Vec<&Type> = self.state.types.iter().flatten().collect();
-        types.extend(&self.state.env);
-        types.extend(self.state.entries.iter().map(|entry| &entry.1));
-        types.extend(self.state.deferred.iter().map(|used| &used.ty));
-        types.extend(self.items.iter().map(|item| &item.ty));
-        types.extend(self.state.bindings.iter().flatten().map(|s| &s.ty));
-        for local in self.state.locals.values() {
-            types.push(&local.scheme.ty);
-            types.extend(&local.owner);
-        }
-        let types: Vec<Type> =
-            types.into_iter().map(|ty| self.apply(ty)).collect();
+        let types: Vec<Type> = self
+            .state
+            .types
+            .iter()
+            .flatten()
+            .chain(&self.state.env)
+            .chain(self.state.entries.iter().map(|entry| &entry.1))
+            .chain(self.state.deferred.iter().map(|used| &used.ty))
+            .chain(self.items.iter().map(|item| &item.ty))
+            .chain(self.state.bindings.iter().flatten().map(|s| &s.ty))
+            .chain(self.state.locals.values().flat_map(|local| {
+                core::iter::once(&local.scheme.ty).chain(&local.owner)
+            }))
+            .map(|ty| self.apply(ty))
+            .collect();
         let mut walk = Phantoms::default();
         let mut positions = Positions::new();
         for ty in &types {
@@ -2309,7 +2312,7 @@ impl Infer<'_> {
         name: &crate::types::TypeName,
         positions: &mut Positions,
     ) -> Vec<bool> {
-        use crate::ast::{ConstraintKind, Limit, Member, TypeKind as K};
+        use crate::ast::{Limit, Member};
         let (Some(module), Some(scope)) =
             (self.owner(&name.origin), self.scope(&name.origin))
         else {
@@ -2353,62 +2356,7 @@ impl Infer<'_> {
                 held.push(*ty);
             }
         }
-        // A bound or default names a parameter outright; a constraint
-        // anywhere does too.
-        let mut used = alloc::collections::BTreeSet::new();
-        let mut roots: Vec<(crate::ast::TypeId, bool)> =
-            held.iter().map(|id| (*id, false)).collect();
-        for parameter in parameters {
-            roots.extend(
-                parameter
-                    .bound
-                    .iter()
-                    .chain(&parameter.default)
-                    .map(|id| (*id, true)),
-            );
-        }
-        while let Some((id, named)) = roots.pop() {
-            match &module.types[id.0].kind {
-                K::Unit | K::Number(_) => {}
-                K::Named { name, arguments } => {
-                    if named {
-                        used.insert(last(name));
-                    }
-                    roots.extend(arguments.iter().map(|id| (*id, named)));
-                }
-                K::Sum(parts)
-                | K::Tuple(parts)
-                | K::Both(parts)
-                | K::Either(parts) => {
-                    roots.extend(parts.iter().map(|id| (*id, named)));
-                }
-                K::Not(inner) | K::Labeled { ty: inner, .. } => {
-                    roots.push((*inner, named));
-                }
-                K::Array {
-                    element: first,
-                    length: second,
-                }
-                | K::Function {
-                    parameter: first,
-                    result: second,
-                } => roots.extend([(*first, named), (*second, named)]),
-                K::Qualified { constraints, ty } => {
-                    roots.push((*ty, named));
-                    for constraint in constraints {
-                        match &constraint.kind {
-                            ConstraintKind::Named { class, variable } => {
-                                used.insert(last(variable));
-                                roots.push((*class, named));
-                            }
-                            ConstraintKind::Member { ty, .. } => {
-                                roots.push((*ty, named));
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        let used = named_parameters(module, parameters, &held);
         // Each held type, lowered with every parameter as a marker no
         // written name can spell, then walked for markers outside a
         // phantom argument. The lowering is a trial: it leaves nothing.
@@ -2509,6 +2457,72 @@ impl Infer<'_> {
         }
         errors
     }
+}
+
+/// The parameter names a bound or default of `parameters` names
+/// outright, and those a constraint anywhere in them or in `held`
+/// names.
+fn named_parameters(
+    module: &Module,
+    parameters: &[crate::ast::TypeParameter],
+    held: &[crate::ast::TypeId],
+) -> alloc::collections::BTreeSet<String> {
+    use crate::ast::{ConstraintKind, TypeKind as K};
+    let mut used = alloc::collections::BTreeSet::new();
+    let mut roots: Vec<(crate::ast::TypeId, bool)> =
+        held.iter().map(|id| (*id, false)).collect();
+    for parameter in parameters {
+        roots.extend(
+            parameter
+                .bound
+                .iter()
+                .chain(&parameter.default)
+                .map(|id| (*id, true)),
+        );
+    }
+    while let Some((id, named)) = roots.pop() {
+        match &module.types[id.0].kind {
+            K::Unit | K::Number(_) => {}
+            K::Named { name, arguments } => {
+                if named {
+                    used.insert(last(name));
+                }
+                roots.extend(arguments.iter().map(|id| (*id, named)));
+            }
+            K::Sum(parts)
+            | K::Tuple(parts)
+            | K::Both(parts)
+            | K::Either(parts) => {
+                roots.extend(parts.iter().map(|id| (*id, named)));
+            }
+            K::Not(inner) | K::Labeled { ty: inner, .. } => {
+                roots.push((*inner, named));
+            }
+            K::Array {
+                element: first,
+                length: second,
+            }
+            | K::Function {
+                parameter: first,
+                result: second,
+            } => roots.extend([(*first, named), (*second, named)]),
+            K::Qualified { constraints, ty } => {
+                roots.push((*ty, named));
+                for constraint in constraints {
+                    match &constraint.kind {
+                        ConstraintKind::Named { class, variable } => {
+                            used.insert(last(variable));
+                            roots.push((*class, named));
+                        }
+                        ConstraintKind::Member { ty, .. } => {
+                            roots.push((*ty, named));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    used
 }
 
 /// Each declared type's phantom positions, `None` while pending.
