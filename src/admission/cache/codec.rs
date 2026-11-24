@@ -1,7 +1,7 @@
 //! A total byte codec for frozen transfer graphs. Numbers and lengths are
 //! LEB128, strings are interned per entry in first-use order, and every
 //! read is bounds-checked: malformed input is an error, never a panic.
-use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
+use alloc::{boxed::Box, string::String, vec::Vec};
 
 /// The entry layout version, header and payload; another is refused.
 pub const FORMAT: u64 = 3;
@@ -34,7 +34,12 @@ pub struct Writer {
     bytes: Vec<u8>,
     depth: usize,
     failed: bool,
-    strings: BTreeMap<String, usize>,
+    /// The texts written so far, in first-use order.
+    strings: Vec<String>,
+    /// An open-addressed index into `strings`: zero is empty, else the
+    /// position plus one. Its length is a power of two, at least twice
+    /// the number of texts.
+    slots: Vec<usize>,
 }
 impl Writer {
     pub const fn new() -> Self {
@@ -42,7 +47,8 @@ impl Writer {
             bytes: Vec::new(),
             depth: 0,
             failed: false,
-            strings: BTreeMap::new(),
+            strings: Vec::new(),
+            slots: Vec::new(),
         }
     }
     pub fn byte(&mut self, value: u8) {
@@ -71,14 +77,35 @@ impl Writer {
     /// A repeated text is written as its table index plus one; zero
     /// introduces a new text.
     pub fn text(&mut self, value: &str) {
-        if let Some(index) = self.strings.get(value) {
-            self.uint(*index as u64 + 1);
-            return;
+        if self.slots.len() < 2 * (self.strings.len() + 1) {
+            self.rehash();
         }
+        let mask = self.slots.len() - 1;
+        let mut at = text_hash(value) & mask;
+        while let Some(index) = self.slots[at].checked_sub(1) {
+            if self.strings[index] == value {
+                self.uint(index as u64 + 1);
+                return;
+            }
+            at = (at + 1) & mask;
+        }
+        self.slots[at] = self.strings.len() + 1;
         self.uint(0);
         self.uint(value.len() as u64);
         self.bytes.extend_from_slice(value.as_bytes());
-        self.strings.insert(String::from(value), self.strings.len());
+        self.strings.push(String::from(value));
+    }
+    fn rehash(&mut self) {
+        let size = (4 * (self.strings.len() + 1)).next_power_of_two();
+        self.slots.clear();
+        self.slots.resize(size, 0);
+        for (index, text) in (1..).zip(&self.strings) {
+            let mut at = text_hash(text) & (size - 1);
+            while self.slots[at] != 0 {
+                at = (at + 1) & (size - 1);
+            }
+            self.slots[at] = index;
+        }
     }
     /// Bytes another writer finished, behind their length.
     pub fn blob(&mut self, bytes: &[u8]) {
@@ -93,6 +120,18 @@ impl Writer {
     pub fn finish(self) -> Option<Vec<u8>> {
         (!self.failed).then_some(self.bytes)
     }
+}
+
+/// FNV-1a; the index only spreads texts, equality decides.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a hash may drop its high bits"
+)]
+fn text_hash(text: &str) -> usize {
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+    });
+    (hash ^ (hash >> 32)) as usize
 }
 
 pub struct Reader<'a> {
