@@ -1,10 +1,9 @@
 //! The Standard and None source profiles on the checked path: the
 //! prepared `std` resolves and runs, the handler table follows the
 //! profile, and an adjacent `std.fipe` is refused at its import.
-use fipe::admission::RunError;
 use fipe_host::{
     load_checked, load_checked_in, Diagnostic, Host, LoadError, Policy,
-    Refusal, SourceProfile, TimeGroups,
+    SourceProfile, TimeGroups,
 };
 use std::{
     fs,
@@ -92,20 +91,10 @@ fn std_time_reads_the_wall_clock_only_when_granted() {
 }
 
 #[test]
-fn std_env_checks_on_standard_but_has_no_handler_yet() {
+fn std_env_checks_on_standard_and_is_unavailable_without_a_provider() {
     let path = script(&[("main.fipe", ENV)]);
-    let script = load_checked_in(&path, SourceProfile::Standard).unwrap();
-    let mut host = Host::new(Policy::new(path.parent().unwrap(), &[]).unwrap());
-    let (result, exit) = host.run(&script, &mut &b""[..], None);
-    assert_eq!(exit, 2);
-    let refused = result.unwrap_err();
-    assert!(
-        matches!(
-            refused.refusal,
-            Refusal::Admission(RunError::MissingMember { .. })
-        ),
-        "{refused:?}"
-    );
+    let ran = run(&path, SourceProfile::Standard, TimeGroups::default());
+    assert_eq!(ran, (String::new(), "Unavailable\n".into(), 1));
     // None prepares only path and codec; Legacy has no `std`.
     for profile in [SourceProfile::None, SourceProfile::Legacy] {
         assert!(!check_error(&path, profile).is_empty());
