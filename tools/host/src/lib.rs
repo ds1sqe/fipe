@@ -25,8 +25,9 @@ mod sink;
 mod time;
 
 pub use environment::{
-    ArgsError, EnvGrants, Environment, MAX_ARGS, MAX_ARGS_BYTES, MAX_ARG_BYTES,
-    MAX_CWD_SCALARS,
+    ArgsError, EnvGrants, EnvScope, Environment, MAX_ARGS, MAX_ARGS_BYTES,
+    MAX_ARG_BYTES, MAX_CWD_SCALARS, MAX_NAME_BYTES, MAX_VALUE_BYTES, MAX_VARS,
+    MAX_VARS_BYTES,
 };
 pub use fipe_host_runtime::time::TimeGroups;
 pub use load::{

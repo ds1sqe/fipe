@@ -1,12 +1,17 @@
-//! The std host's `environment` rows: the script's arguments and working
-//! context as the embedder supplies and grants them. The rows are bound
+//! The std host's `environment` rows: the script's arguments, variables
+//! and working context as the embedder supplies and grants them. The rows are bound
 //! only by [`crate::Host::profile`]; [`crate::Host::answer`] has none.
 use crate::answer::constructor;
 use fipe::{
     ir::Tables,
     value::{Prelude, Value},
 };
-use std::{fmt, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    rc::Rc,
+};
 
 /// At most this many arguments.
 pub const MAX_ARGS: usize = 4096;
@@ -17,13 +22,43 @@ pub const MAX_ARGS_BYTES: usize = 1 << 20;
 /// At most this many Unicode scalars in the working context, a portable
 /// path's limit.
 pub const MAX_CWD_SCALARS: usize = 4096;
+/// At most this many variables in the provider.
+pub const MAX_VARS: usize = 4096;
+/// At most this many bytes in one variable's name.
+pub const MAX_NAME_BYTES: usize = 4096;
+/// At most this many bytes in one variable's value.
+pub const MAX_VALUE_BYTES: usize = 65_536;
+/// At most this many bytes in the names and values `env.vars` answers.
+pub const MAX_VARS_BYTES: usize = 1 << 20;
+
+/// The variable names `env.get` may read or `env.vars` may list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum EnvScope {
+    /// None: the member answers `Err Denied`.
+    #[default]
+    Nothing,
+    Everything,
+    Names(BTreeSet<String>),
+}
+
+impl EnvScope {
+    fn admits(&self, name: &str) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Everything => true,
+            Self::Names(names) => names.contains(name),
+        }
+    }
+}
 
 /// Which `environment` members answer; a supplied but ungranted member
 /// answers `Err Denied`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EnvGrants {
     pub args: bool,
     pub cwd: bool,
+    pub get: EnvScope,
+    pub vars: EnvScope,
 }
 
 /// Why [`Environment::with_args`] refused the arguments.
@@ -63,6 +98,8 @@ pub struct Environment {
     /// The validated `Vec<String>`, built once; each reply shares it.
     args: Option<Value>,
     cwd: Option<Rc<String>>,
+    /// The application's variables, read and validated at each call.
+    variables: Option<Rc<RefCell<BTreeMap<String, String>>>>,
     pub grants: EnvGrants,
 }
 
@@ -73,9 +110,12 @@ impl Environment {
         Self {
             args: None,
             cwd: None,
+            variables: None,
             grants: EnvGrants {
                 args: false,
                 cwd: false,
+                get: EnvScope::Nothing,
+                vars: EnvScope::Nothing,
             },
         }
     }
@@ -118,6 +158,18 @@ impl Environment {
         self
     }
 
+    /// The same environment reading `env.get` and `env.vars` from
+    /// `variables`. The embedder keeps a clone to change them between
+    /// calls; one it drops leaves a snapshot.
+    #[must_use]
+    pub fn with_variables(
+        mut self,
+        variables: Rc<RefCell<BTreeMap<String, String>>>,
+    ) -> Self {
+        self.variables = Some(variables);
+        self
+    }
+
     /// `environment.args`.
     pub(crate) fn args(&self, tables: &Tables) -> Result<Value, String> {
         let outcome = match &self.args {
@@ -141,12 +193,107 @@ impl Environment {
         };
         reply(tables, outcome)
     }
+
+    /// `environment.get`.
+    pub(crate) fn get(
+        &self,
+        tables: &Tables,
+        arguments: &[Value],
+    ) -> Result<Value, String> {
+        let [Value::Text(name)] = arguments else {
+            return Err(String::from("environment.get takes one name"));
+        };
+        reply(tables, self.lookup(name, &Prelude::new(tables)))
+    }
+
+    /// Availability, the scope (so an unreadable name is `Denied` even
+    /// when malformed, and the provider is not read), the name, then
+    /// the read; the borrow ends before the reply is built.
+    fn lookup(
+        &self,
+        name: &str,
+        prelude: &Prelude,
+    ) -> Result<Value, &'static str> {
+        let variables = self.variables.as_ref().ok_or("Unavailable")?;
+        if !self.grants.get.admits(name) {
+            return Err("Denied");
+        }
+        valid_name(name)?;
+        let variables =
+            variables.try_borrow().map_err(|_| "ProviderFailure")?;
+        count(&variables)?;
+        match variables.get(name) {
+            None => Ok(prelude.nothing()),
+            Some(value) => {
+                valid_value(value)?;
+                Ok(prelude.just(Value::text(value)))
+            }
+        }
+    }
+
+    /// `environment.vars`.
+    pub(crate) fn vars(&self, tables: &Tables) -> Result<Value, String> {
+        reply(tables, self.list())
+    }
+
+    /// The readable variables by name, each checked as it is read; any
+    /// failure discards the whole vector.
+    fn list(&self) -> Result<Value, &'static str> {
+        let variables = self.variables.as_ref().ok_or("Unavailable")?;
+        if self.grants.vars == EnvScope::Nothing {
+            return Err("Denied");
+        }
+        let variables =
+            variables.try_borrow().map_err(|_| "ProviderFailure")?;
+        count(&variables)?;
+        let mut total = 0;
+        let mut rows = Vec::new();
+        for (name, value) in variables
+            .iter()
+            .filter(|(name, _)| self.grants.vars.admits(name))
+        {
+            total += name.len() + value.len();
+            if total > MAX_VARS_BYTES {
+                return Err("LimitExceeded");
+            }
+            valid_name(name)?;
+            valid_value(value)?;
+            rows.push(Value::Tuple(Rc::new(vec![
+                Value::text(name),
+                Value::text(value),
+            ])));
+        }
+        Ok(Value::seq(rows))
+    }
 }
 
-/// `environment.get` and `environment.vars`: no variables are supplied
-/// yet.
-pub fn unavailable(tables: &Tables) -> Result<Value, String> {
-    reply(tables, Err("Unavailable"))
+/// The provider's size, checked before anything in it is read.
+fn count(variables: &BTreeMap<String, String>) -> Result<(), &'static str> {
+    if variables.len() > MAX_VARS {
+        Err("LimitExceeded")
+    } else {
+        Ok(())
+    }
+}
+
+fn valid_name(name: &str) -> Result<(), &'static str> {
+    if name.len() > MAX_NAME_BYTES {
+        Err("LimitExceeded")
+    } else if name.is_empty() || name.contains(['\0', '=']) {
+        Err("InvalidName")
+    } else {
+        Ok(())
+    }
+}
+
+fn valid_value(value: &str) -> Result<(), &'static str> {
+    if value.len() > MAX_VALUE_BYTES {
+        Err("LimitExceeded")
+    } else if value.contains('\0') {
+        Err("InvalidText")
+    } else {
+        Ok(())
+    }
 }
 
 /// The declared `Result<_, environment.Error>` of an outcome, the error

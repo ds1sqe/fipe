@@ -17,7 +17,7 @@ mod e2a {
         vm::Machine,
     };
     use fipe_host::{
-        ArgsError, EnvGrants, Environment, Host, Policy, MAX_ARGS,
+        ArgsError, EnvGrants, EnvScope, Environment, Host, Policy, MAX_ARGS,
         MAX_ARGS_BYTES, MAX_ARG_BYTES, MAX_CWD_SCALARS,
     };
     use std::{path::Path, rc::Rc};
@@ -26,6 +26,8 @@ mod e2a {
     const ALL: EnvGrants = EnvGrants {
         args: true,
         cwd: true,
+        get: EnvScope::Everything,
+        vars: EnvScope::Everything,
     };
 
     fn declarations() -> Declarations {
@@ -50,7 +52,7 @@ mod e2a {
         .unwrap()
     }
 
-    fn host(environment: Environment) -> Host {
+    pub fn host(environment: Environment) -> Host {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
         Host::new(Policy::new(dir, &[]).unwrap()).with_environment(environment)
     }
@@ -58,7 +60,7 @@ mod e2a {
     /// Run `text` on the checked route against the std host's profile,
     /// calling `between` with the host and the call's number before
     /// each dispatch.
-    fn run_with(
+    pub fn run_with(
         host: &mut Host,
         text: &str,
         mut between: impl FnMut(&mut Host, usize),
@@ -102,22 +104,22 @@ mod e2a {
         }
     }
 
-    fn run(environment: Environment, text: &str) -> Value {
+    pub fn run(environment: Environment, text: &str) -> Value {
         run_with(&mut host(environment), text, |_, _| {})
     }
 
-    fn shown(environment: Environment, expression: &str) -> Value {
+    pub fn shown(environment: Environment, expression: &str) -> Value {
         run(
             environment,
             &format!("use std.env\nuse environment\nshow ({expression})"),
         )
     }
 
-    fn text(value: &str) -> Value {
+    pub fn text(value: &str) -> Value {
         Value::text(value)
     }
 
-    const fn granted() -> Environment {
+    pub fn granted() -> Environment {
         let mut environment = Environment::new();
         environment.grants = ALL;
         environment
@@ -281,5 +283,227 @@ mod e2a {
         assert!(!Host::data_members()
             .iter()
             .any(|key| key.starts_with("environment.")));
+    }
+}
+
+mod e2b {
+    use super::e2a::{granted, host, run, run_with, shown, text};
+    use fipe::value::Value;
+    use fipe_host::{
+        EnvScope, Environment, MAX_NAME_BYTES, MAX_VALUE_BYTES, MAX_VARS,
+        MAX_VARS_BYTES,
+    };
+    use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+
+    type Provider = Rc<RefCell<BTreeMap<String, String>>>;
+
+    fn provider(rows: &[(&str, &str)]) -> Provider {
+        Rc::new(RefCell::new(
+            rows.iter()
+                .map(|&(name, value)| (name.into(), value.into()))
+                .collect(),
+        ))
+    }
+
+    /// Every member granted, reading `provider`.
+    fn supplied(provider: &Provider) -> Environment {
+        granted().with_variables(Rc::clone(provider))
+    }
+
+    fn names(names: &[&str]) -> EnvScope {
+        EnvScope::Names(names.iter().map(|&name| name.into()).collect())
+    }
+
+    fn get(environment: Environment, name: &str) -> Value {
+        shown(environment, &format!("env.get \"{name}\""))
+    }
+
+    fn vars(environment: Environment) -> Value {
+        shown(environment, "env.vars ()")
+    }
+
+    #[test]
+    fn get_answers_present_empty_and_missing() {
+        let rows = provider(&[("HOME", "/home/u"), ("EMPTY", "")]);
+        assert_eq!(
+            get(supplied(&rows), "HOME"),
+            text(r#"Ok (Just "/home/u")"#)
+        );
+        assert_eq!(get(supplied(&rows), "EMPTY"), text(r#"Ok (Just "")"#));
+        assert_eq!(get(supplied(&rows), "PATH"), text("Ok Nothing"));
+        // Availability, then the scope.
+        assert_eq!(get(granted(), "HOME"), text("Err Unavailable"));
+        let mut ungranted = supplied(&rows);
+        ungranted.grants.get = EnvScope::Nothing;
+        assert_eq!(get(ungranted, "HOME"), text("Err Denied"));
+    }
+
+    #[test]
+    fn get_refuses_out_of_scope_names_before_checking_them() {
+        let rows = provider(&[("HOME", "h"), ("PATH", "p")]);
+        let scoped = || {
+            let mut environment = supplied(&rows);
+            environment.grants.get = names(&["HOME"]);
+            environment
+        };
+        assert_eq!(get(scoped(), "HOME"), text(r#"Ok (Just "h")"#));
+        let long = "x".repeat(MAX_NAME_BYTES + 1);
+        for name in ["PATH", "", "A=B", long.as_str()] {
+            assert_eq!(get(scoped(), name), text("Err Denied"), "{name}");
+        }
+        // In scope, the name is checked: size, then content.
+        assert_eq!(get(supplied(&rows), ""), text("Err InvalidName"));
+        assert_eq!(get(supplied(&rows), "A=B"), text("Err InvalidName"));
+        assert_eq!(get(supplied(&rows), &long), text("Err LimitExceeded"));
+        let exact = "x".repeat(MAX_NAME_BYTES);
+        assert_eq!(get(supplied(&rows), &exact), text("Ok Nothing"));
+    }
+
+    #[test]
+    fn get_validates_the_provider_at_each_read() {
+        let value = |bytes| "v".repeat(bytes);
+        let at = |bytes| {
+            let rows = provider(&[("V", &value(bytes))]);
+            run(
+                supplied(&rows),
+                r#"use std.env
+env.get "V" | { Ok (Just v) => show (len v), Ok Nothing => "none", Err e => show e }"#,
+            )
+        };
+        assert_eq!(at(MAX_VALUE_BYTES - 1), text("65535"));
+        assert_eq!(at(MAX_VALUE_BYTES), text("65536"));
+        assert_eq!(at(MAX_VALUE_BYTES + 1), text("LimitExceeded"));
+        let rows = provider(&[("V", "a\0b")]);
+        assert_eq!(get(supplied(&rows), "V"), text("Err InvalidText"));
+
+        let filled = |count| {
+            Rc::new(RefCell::new(
+                (0..count)
+                    .map(|n| (format!("K{n}"), String::new()))
+                    .collect::<BTreeMap<_, _>>(),
+            ))
+        };
+        let rows = filled(MAX_VARS);
+        assert_eq!(get(supplied(&rows), "K0"), text(r#"Ok (Just "")"#));
+        let rows = filled(MAX_VARS + 1);
+        assert_eq!(get(supplied(&rows), "K0"), text("Err LimitExceeded"));
+        assert_eq!(vars(supplied(&rows)), text("Err LimitExceeded"));
+    }
+
+    #[test]
+    fn vars_lists_the_readable_variables_by_name() {
+        let rows = provider(&[]);
+        rows.borrow_mut().insert("B".into(), "2".into());
+        rows.borrow_mut().insert("A".into(), "1".into());
+        assert_eq!(
+            vars(supplied(&rows)),
+            text(r#"Ok [("A", "1"), ("B", "2")]"#)
+        );
+        let mut scoped = supplied(&rows);
+        scoped.grants.vars = names(&["B", "C"]);
+        assert_eq!(vars(scoped), text(r#"Ok [("B", "2")]"#));
+        let mut ungranted = supplied(&rows);
+        ungranted.grants.vars = EnvScope::Nothing;
+        assert_eq!(vars(ungranted), text("Err Denied"));
+        assert_eq!(vars(granted()), text("Err Unavailable"));
+        // The get and vars scopes are independent.
+        let mut listed = supplied(&rows);
+        listed.grants.get = EnvScope::Nothing;
+        assert_eq!(get(listed.clone(), "A"), text("Err Denied"));
+        assert_eq!(vars(listed), text(r#"Ok [("A", "1"), ("B", "2")]"#));
+    }
+
+    #[test]
+    fn vars_discards_the_vector_at_a_late_failure() {
+        // Sixteen one-byte names: values of 65,535 bytes fill 1 MiB.
+        let fill = |last: usize| {
+            let rows = (b'a'..=b'p')
+                .map(|name| {
+                    let bytes = if name == b'p' {
+                        last
+                    } else {
+                        MAX_VALUE_BYTES - 1
+                    };
+                    (char::from(name).to_string(), "v".repeat(bytes))
+                })
+                .collect::<BTreeMap<_, _>>();
+            assert_eq!(rows.len(), MAX_VARS_BYTES / MAX_VALUE_BYTES);
+            Rc::new(RefCell::new(rows))
+        };
+        let count =
+            "use std.env\nenv.vars () | { Ok rows => show (len rows), Err e => show e }";
+        let listed = |rows: &Provider| run(supplied(rows), count);
+        assert_eq!(listed(&fill(MAX_VALUE_BYTES - 2)), text("16"));
+        assert_eq!(listed(&fill(MAX_VALUE_BYTES - 1)), text("16"));
+        assert_eq!(listed(&fill(MAX_VALUE_BYTES)), text("LimitExceeded"));
+
+        // Checked as read: the last row's fault refuses every row.
+        for (name, value, error) in [
+            ("z", "a\0b", "InvalidText"),
+            ("z=", "v", "InvalidName"),
+            ("z\0", "v", "InvalidName"),
+            ("z", &"v".repeat(MAX_VALUE_BYTES + 1), "LimitExceeded"),
+        ] {
+            let rows = provider(&[("a", "1"), (name, value)]);
+            assert_eq!(listed(&rows), text(error), "{name:?}");
+        }
+        let rows = provider(&[("a", "1"), ("", "v")]);
+        assert_eq!(listed(&rows), text("InvalidName"));
+    }
+
+    /// A refusal before the read never touches the provider: under a
+    /// held `borrow_mut`, a read would answer `ProviderFailure`.
+    #[test]
+    fn a_held_provider_fails_only_a_permitted_read() {
+        let rows = provider(&[("HOME", "h")]);
+        let mut scoped = supplied(&rows);
+        scoped.grants.get = names(&["HOME"]);
+        scoped.grants.vars = EnvScope::Nothing;
+        let held = rows.borrow_mut();
+        assert_eq!(get(scoped.clone(), "PATH"), text("Err Denied"));
+        assert_eq!(get(scoped.clone(), ""), text("Err Denied"));
+        assert_eq!(vars(scoped.clone()), text("Err Denied"));
+        assert_eq!(get(scoped, "HOME"), text("Err ProviderFailure"));
+        assert_eq!(get(supplied(&rows), "A=B"), text("Err InvalidName"));
+        assert_eq!(vars(supplied(&rows)), text("Err ProviderFailure"));
+        drop(held);
+        assert_eq!(get(supplied(&rows), "HOME"), text(r#"Ok (Just "h")"#));
+    }
+
+    /// Each call reads the provider as it is then, and holds no borrow
+    /// once it has answered.
+    #[test]
+    fn the_provider_is_live_between_dispatches() {
+        let rows = provider(&[]);
+        let mut host = host(supplied(&rows));
+        let value = run_with(
+            &mut host,
+            "use std.env\n[show (env.get \"K\"), show (env.get \"K\"), show (env.vars ())]",
+            |_, call| {
+                if call == 1 {
+                    rows.borrow_mut().insert("K".into(), "v".into());
+                }
+                if call == 2 {
+                    rows.borrow_mut().clear();
+                }
+            },
+        );
+        assert_eq!(
+            value,
+            Value::seq(vec![
+                text("Ok Nothing"),
+                text(r#"Ok (Just "v")"#),
+                text("Ok []"),
+            ])
+        );
+        // An environment whose embedder dropped its clone is a snapshot.
+        let snapshot = supplied(&provider(&[("K", "v")]));
+        assert_eq!(
+            run(
+                snapshot,
+                "use std.env\nenv.get \"K\" | { Ok (Just v) => v, _ => \"\" }"
+            ),
+            text("v")
+        );
     }
 }

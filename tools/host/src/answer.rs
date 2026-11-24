@@ -172,21 +172,26 @@ fn find(key: &str) -> Option<&'static Member> {
 
 /// An `environment` member's body: it reads only the supplied
 /// environment, never the policy or the process.
-type EnvBody = fn(&environment::Environment, &Tables) -> Result<Value, String>;
+type EnvBody =
+    fn(&environment::Environment, &Invocation<'_>) -> Result<Value, String>;
 
 /// The `environment` members, by `namespace.label`. Only
 /// [`Host::profile`] binds them, each as `Value`: [`Host::answer`] and
 /// [`Host::data_members`] read [`MEMBERS`] alone, so the legacy and
 /// native routes still have no `environment` member.
 const ENV_MEMBERS: &[(&str, EnvBody)] = &[
-    ("environment.args", environment::Environment::args),
-    ("environment.get", |_, tables| {
-        environment::unavailable(tables)
+    ("environment.args", |environment, call| {
+        environment.args(call.tables())
     }),
-    ("environment.vars", |_, tables| {
-        environment::unavailable(tables)
+    ("environment.get", |environment, call| {
+        environment.get(call.tables(), call.arguments())
     }),
-    ("environment.cwd", environment::Environment::cwd),
+    ("environment.vars", |environment, call| {
+        environment.vars(call.tables())
+    }),
+    ("environment.cwd", |environment, call| {
+        environment.cwd(call.tables())
+    }),
 ];
 
 /// A host call as the member bodies read it, from a legacy request or
@@ -293,10 +298,7 @@ impl Host {
                     Transport::Value,
                     move |host: &mut Self, invocation: Invocation<'_>| {
                         host.failed_output().unwrap_or_else(|| {
-                            Reply::Value(body(
-                                &host.environment,
-                                invocation.tables(),
-                            ))
+                            Reply::Value(body(&host.environment, &invocation))
                         })
                     },
                 ))
