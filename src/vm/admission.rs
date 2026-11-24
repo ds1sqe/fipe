@@ -10258,7 +10258,7 @@ impl References<'_> {
     /// A program of declaration-only lines has no node yet: the compiler
     /// lowers its main and each module init, which only yield `Unit`, at
     /// the placeholder node 0. Their statements and terminators are still
-    /// scanned.
+    /// scanned, and each must be a [`Self::unit_placeholder`].
     fn empty_unit_body(
         &self,
         body: usize,
@@ -10274,6 +10274,19 @@ impl References<'_> {
         self.work
             .proof(u64::try_from(inits.len()).unwrap_or(u64::MAX))?;
         Ok(inits.iter().any(|(_, init)| *init == body))
+    }
+    /// Whether the part at `index` of an exempt body's `block` is one the
+    /// compiler's unit body holds: a constant copy, an empty charge or a
+    /// `Return`. None of them can fault, so no node is needed to locate a
+    /// fault there.
+    fn unit_placeholder(block: &crate::mir::Block, index: usize) -> bool {
+        use crate::mir::{Operand, Rvalue, Statement, Terminator};
+        match block.statements.get(index) {
+            None => matches!(block.terminator, Terminator::Return),
+            Some(Statement::Assign(_, Rvalue::Use(Operand::Const(_)))) => true,
+            Some(Statement::Charge(nodes)) => nodes.is_empty(),
+            Some(_) => false,
+        }
     }
     fn check(
         &self,
@@ -10850,6 +10863,8 @@ impl References<'_> {
                     )?;
                     self.at.node = Some(*node);
                     self.at.span = original.span;
+                } else if !Self::unit_placeholder(block, index) {
+                    return Err(Self::invalid());
                 }
                 let Some(statement) = block.statements.get(index) else {
                     break;
@@ -11185,6 +11200,62 @@ mod code_reference_tests {
         assert!(matches!(
             closure.captures.as_slice(),
             [crate::value::Value::Int(7)]
+        ));
+        crate::compile::admission::drain_program(&mut program);
+    }
+    // A program of declarations only has no node, so its main is exempt
+    // from the node lookup; a forged statement there has no node to fault
+    // at and is refused.
+    #[test]
+    fn an_exempt_main_holds_only_what_cannot_fault() {
+        let module =
+            crate::parse::parse(crate::lex::lex("type X { n: Integer }"))
+                .unwrap();
+        let unit = crate::check::check(
+            &module,
+            &crate::decl::Declarations::new(),
+            &[],
+            crate::check::Options::default(),
+        )
+        .unwrap();
+        let compiled = crate::compile::admission::compile(
+            &unit,
+            Rc::new(RunMeter::new(RunLimits::default())),
+        )
+        .unwrap();
+        assert!(compiled.program.tables.borrow().nodes.is_empty());
+        let shapes = compiled
+            .shapes
+            .iter()
+            .map(|shape| Some(Rc::clone(shape)))
+            .collect::<Vec<_>>();
+        let main = compiled.program.main;
+        let scan = |program: &crate::mir::Program| {
+            program_references(
+                program,
+                &shapes,
+                &[main],
+                &Rc::new(RunMeter::new(RunLimits::default())),
+            )
+        };
+        assert!(scan(&compiled.program).is_ok());
+        let block = &compiled.program.bodies[main].blocks[0];
+        let unit_constant = block
+            .statements
+            .iter()
+            .find_map(|statement| match statement {
+                Statement::Assign(_, Rvalue::Use(operand)) => Some(*operand),
+                _ => None,
+            })
+            .expect("the unit body copies its constant");
+        let mut program = compiled.program.clone();
+        program.bodies[main].blocks[0]
+            .statements
+            .insert(0, Statement::Line(unit_constant));
+        program.bodies[main].blocks[0].nodes.insert(0, 0);
+        assert!(matches!(
+            scan(&program),
+            Err(RunError::InvalidReference { .. })
         ));
         crate::compile::admission::drain_program(&mut program);
     }
