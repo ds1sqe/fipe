@@ -9,6 +9,9 @@ use std::{
 pub struct Policy {
     cwd: PathBuf,
     roots: Vec<PathBuf>,
+    /// A directory no write lands at or under, whatever the roots say:
+    /// the compilation cache.
+    deny: Option<PathBuf>,
 }
 
 impl Policy {
@@ -23,7 +26,21 @@ impl Policy {
         for dir in allow_write {
             roots.push(fs::canonicalize(dir)?);
         }
-        Ok(Self { cwd, roots })
+        Ok(Self {
+            cwd,
+            roots,
+            deny: None,
+        })
+    }
+
+    /// The same policy refusing every write, append and removal at or
+    /// under `dir`, even inside a write root.
+    ///
+    /// # Errors
+    /// When `dir` does not exist or cannot be resolved.
+    pub fn deny(mut self, dir: &Path) -> io::Result<Self> {
+        self.deny = Some(fs::canonicalize(dir)?);
+        Ok(self)
     }
 
     /// No working directory and no write root: every write is outside
@@ -35,6 +52,7 @@ impl Policy {
         Self {
             cwd: PathBuf::new(),
             roots: Vec::new(),
+            deny: None,
         }
     }
 
@@ -81,10 +99,15 @@ impl Policy {
         Ok(target)
     }
 
-    /// Whether a resolved path is strictly below a write root.
+    /// Whether a resolved path is strictly below a write root and not
+    /// at or under the denied directory.
     fn inside(&self, path: &Path) -> bool {
-        self.roots
-            .iter()
-            .any(|root| path != root && path.starts_with(root))
+        self.deny
+            .as_ref()
+            .is_none_or(|deny| !path.starts_with(deny))
+            && self
+                .roots
+                .iter()
+                .any(|root| path != root && path.starts_with(root))
     }
 }

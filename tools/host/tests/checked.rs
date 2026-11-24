@@ -11,7 +11,9 @@ use fipe::{
     value::Reason,
     vm::Fault,
 };
-use fipe_host::{load, load_checked, Host, Policy, Refusal, Refused};
+use fipe_host::{
+    cache::Cache, load, load_checked, Host, Policy, Refusal, Refused,
+};
 use std::{
     cell::{Cell, RefCell},
     fs,
@@ -571,4 +573,71 @@ fn a_script_that_does_not_check_is_located_alike() {
     let legacy = load(&path).unwrap_err().to_string();
     let checked = load_checked(&path).err().expect("refused").to_string();
     assert_eq!(checked, legacy);
+}
+
+/// A policy denying the cache root refuses every write, append and
+/// removal under it, though a write root holds it, directly, through a
+/// linked parent or through a followed link; nothing else is denied.
+#[test]
+fn writes_into_a_denied_cache_are_refused() {
+    let temp = Temp::new();
+    fs::create_dir(temp.path("work")).unwrap();
+    let allowed = temp.path("allowed");
+    let cache = Cache::at(&allowed.join("cache")).unwrap();
+    let name = format!("0123456789abcdef/script-{}", "a".repeat(64));
+    cache.put(&name, b"payload");
+    let entry = cache.root().join("v1").join(&name);
+    let before = fs::read(&entry).unwrap();
+    std::os::unix::fs::symlink(cache.root(), temp.path("work/linked")).unwrap();
+    std::os::unix::fs::symlink(&entry, temp.path("work/entry")).unwrap();
+    let policy =
+        Policy::new(&temp.path("work"), std::slice::from_ref(&allowed))
+            .unwrap()
+            .deny(cache.root())
+            .unwrap();
+    let root = cache.root().display().to_string();
+    let run = |script: &str| {
+        let path = temp.file("work/script.fipe", script);
+        let (observation, exit) = Host::new(policy.clone()).run_trusted(
+            &load(&path).unwrap(),
+            &mut &b""[..],
+            None,
+        );
+        (String::from_utf8(observation.error).unwrap(), exit)
+    };
+    for script in [
+        format!("put {root}/v1/{name} \"x\""),
+        format!("append {root}/v1/{name} \"x\""),
+        format!("put {root}/v1/new \"x\""),
+        format!("put {root}/new \"x\""),
+        format!("rm {root}/v1/{name}"),
+        format!("rm {root}/v1/0123456789abcdef"),
+        format!("rm {root}"),
+        format!("put ./linked/v1/{name} \"x\""),
+        String::from("put ./linked/new \"x\""),
+        format!("rm ./linked/v1/{name}"),
+        String::from("put ./entry \"x\""),
+        String::from("append ./entry \"x\""),
+    ] {
+        let (error, exit) = run(&script);
+        assert_eq!(exit, 1, "{script}: {error}");
+        assert!(
+            error.contains("outside the write roots"),
+            "{script}: {error}"
+        );
+    }
+    assert_eq!(fs::read(&entry).unwrap(), before);
+    assert_eq!(cache.get(&name).unwrap(), b"payload");
+    assert!(!cache.root().join("new").exists());
+    assert!(!cache.root().join("v1/new").exists());
+    // The rest of the write root, and removing a link to the cache,
+    // stay allowed.
+    let (error, exit) = run(&format!(
+        "put {} \"x\"\nrm ./entry\nrm ./linked\n",
+        allowed.join("beside").display()
+    ));
+    assert_eq!(exit, 0, "{error}");
+    assert_eq!(fs::read(allowed.join("beside")).unwrap(), b"x");
+    assert!(!temp.path("work/entry").exists());
+    assert_eq!(cache.get(&name).unwrap(), b"payload");
 }
