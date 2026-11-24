@@ -5319,4 +5319,51 @@ mod phantom_witness {
             &int(5),
         );
     }
+
+    #[test]
+    fn a_recursive_holder_settles_its_phantom_parameter() {
+        let list = "type L<U> { Cons(p: P<U>, rest: L<U>), Nil }";
+        assert_once(
+            &[RECORD, list, "f = l => 1", "f (Cons (P (host.good 5)) Nil)"],
+            1,
+        );
+        // One entry, so a session declares both types at once.
+        let mutual = "type A<U> { b: B<U> }\n\
+                      type B<U> { Wrap(a: A<U>), Leaf(p: P<U>) }";
+        assert_once(
+            &[
+                RECORD,
+                mutual,
+                "f = l => 1",
+                "f (A (Leaf (P (host.good 5))))",
+            ],
+            1,
+        );
+        assert_once(
+            &[
+                RECORD,
+                mutual,
+                "(A (Leaf (P (host.good 5)))).b | { Leaf p => p.n, Wrap _ => 0 }",
+            ],
+            5,
+        );
+        // A session settles a phantom parameter on the line that leaves
+        // it, so a later line cannot fix it; a used one stays open.
+        let leave = ["(b, c) = (Nil, 1)", "d: L<Bool> = b", "c"];
+        let [script, checked_script, session, checked_session] =
+            ends_counted(&[&[RECORD, list][..], &leave].concat(), None);
+        assert_eq!(script, (End::Value(int(1)), 0));
+        assert_eq!(checked_script, (End::Value(int(1)), 0));
+        for (end, _) in [session, checked_session] {
+            assert!(
+                matches!(&end, End::Diagnostics(text)
+                    if text.contains("Mismatch") && text.contains("[Unit]")),
+                "{end:?}"
+            );
+        }
+        let used = "type L<U> { Cons(v: U, rest: L<U>), Nil }";
+        for end in ends_counted(&[&[used][..], &leave].concat(), None) {
+            assert_eq!(end, (End::Value(int(1)), 0));
+        }
+    }
 }

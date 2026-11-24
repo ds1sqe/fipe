@@ -2217,7 +2217,7 @@ impl Infer<'_> {
             .map(|ty| self.apply(ty))
             .collect();
         let mut walk = Phantoms::default();
-        let mut positions = Positions::new();
+        let mut positions = Positions::default();
         for ty in &types {
             self.phantom_occurrences(ty, false, &mut walk, &mut positions);
         }
@@ -2253,7 +2253,8 @@ impl Infer<'_> {
             }
             Type::Unit | Type::Number(_) | Type::Rigid(_) => {}
             Type::Named { name, arguments } => {
-                let phantoms = self.phantom_positions(name, positions);
+                let phantoms =
+                    self.phantom_positions(name, arguments.len(), positions);
                 for (index, argument) in arguments.iter().enumerate() {
                     let phantom = phantom || phantoms.get(index) == Some(&true);
                     self.phantom_occurrences(
@@ -2290,21 +2291,42 @@ impl Infer<'_> {
     /// no bound, default or constraint names it, and each field,
     /// constructor field, base and member limit holds it only under
     /// another type's phantom parameter, through any depth of fields.
-    /// An opaque or resource type has none: its data is not written. A
-    /// type met again while its own answer is pending has none either,
-    /// which only keeps a parameter.
+    /// An opaque or resource type has none: its data is not written.
+    /// The answer is the greatest fixpoint: a type met again while its
+    /// own answer is pending is assumed phantom in each of its `arity`
+    /// parameters, and a refuted assumption is computed again from the
+    /// refuted answer, with what settled meanwhile settled again.
     fn phantom_positions(
         &mut self,
         name: &crate::types::TypeName,
+        arity: usize,
         positions: &mut Positions,
     ) -> Vec<bool> {
-        if let Some(known) = positions.get(name) {
-            return known.clone().unwrap_or_default();
+        if let Some(known) = positions.done.get(name) {
+            return known.clone();
         }
-        positions.insert(name.clone(), None);
-        let found = self.declared_phantoms(name, positions);
-        positions.insert(name.clone(), Some(found.clone()));
-        found
+        if let Some((assumed, read)) = positions.pending.get_mut(name) {
+            *read = true;
+            return assumed.clone();
+        }
+        let settled = positions.order.len();
+        let mut assumed = alloc::vec![true; arity];
+        loop {
+            positions
+                .pending
+                .insert(name.clone(), (assumed.clone(), false));
+            let found = self.declared_phantoms(name, positions);
+            let read = positions.pending.remove(name).is_some_and(|p| p.1);
+            if !read || found == assumed {
+                positions.done.insert(name.clone(), found.clone());
+                positions.order.push(name.clone());
+                return found;
+            }
+            for stale in positions.order.drain(settled..) {
+                positions.done.remove(&stale);
+            }
+            assumed = found;
+        }
     }
 
     fn declared_phantoms(
@@ -2525,8 +2547,15 @@ fn named_parameters(
     used
 }
 
-/// Each declared type's phantom positions, `None` while pending.
-type Positions = BTreeMap<crate::types::TypeName, Option<Vec<bool>>>;
+/// Each declared type's phantom positions: those settled, in the order
+/// they settled, and those pending, with the assumed answer and whether
+/// a use read it.
+#[derive(Default)]
+struct Positions {
+    done: BTreeMap<crate::types::TypeName, Vec<bool>>,
+    order: Vec<crate::types::TypeName>,
+    pending: BTreeMap<crate::types::TypeName, (Vec<bool>, bool)>,
+}
 
 /// A phantom walk's state: the variables seen under a phantom argument
 /// and elsewhere, and the rigid names seen outside every one.
