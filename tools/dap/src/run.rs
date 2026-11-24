@@ -149,7 +149,7 @@ pub fn begin(
         }
         Host::Live(live) => {
             let profile = fipe_host::Host::profile(fipe_host::interface())?;
-            hosted(code, profile, live, input, budget)
+            hosted(code, profile, *live, input, budget)
         }
     }
 }
@@ -160,7 +160,7 @@ pub enum Host {
     /// checked against.
     Replay(Replay, Interface),
     /// The std host on this machine.
-    Live(fipe_host::Host),
+    Live(Box<fipe_host::Host>),
 }
 
 fn hosted<H: Answers>(

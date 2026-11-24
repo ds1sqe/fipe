@@ -495,7 +495,7 @@ fn live(arguments: &Value) -> Result<(Host, Option<String>), String> {
         Value::String(text) => Some(text.clone()),
         other => return Err(format!("launch: input is text, not {other}")),
     };
-    Ok((Host::Live(host), input))
+    Ok((Host::Live(Box::new(host)), input))
 }
 
 /// A run Core's gate refused, with the program path as run context.
