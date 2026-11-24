@@ -5385,5 +5385,41 @@ mod phantom_witness {
             &[RECORD, "b = (x => P x) (host.good 5)", "b.n"],
             "b",
         );
+        let curried = "mk = (x => (y => P x)) (host.good 5)";
+        assert_once(&[RECORD, curried, "(mk 1).n"], 5);
+        let applied = "mk = (f => f) (x => P x)";
+        assert_once(&[RECORD, applied, "(mk (host.good 5)).n"], 5);
+        // A local function value is not given its call's meanings, so
+        // the same shapes bound in a block keep the check.
+        let local =
+            |lines: &[&str]| format!("r = {{\n  {}\n}}", lines.join("\n  "));
+        for (outer, inner) in [
+            ("", [applied, "(mk (host.good 5)).n"].as_slice()),
+            (
+                "",
+                &["g = x => x", "mk = g (x => P x)", "(mk (host.good 5)).n"],
+            ),
+            ("g = x => x", &["mk = g (x => P x)", "(mk (host.good 5)).n"]),
+            ("", &[curried, "(mk 1).n"]),
+            (
+                "g = x => x",
+                &["mk = g (x => P x)", "c: P<Bool> = mk (host.good 5)", "c.n"],
+            ),
+        ] {
+            let block = local(inner);
+            let program: Vec<&str> = [RECORD, outer, &block, "r"]
+                .into_iter()
+                .filter(|line| !line.is_empty())
+                .collect();
+            assert_generic_value(&program, "mk");
+        }
+        assert_once(
+            &[
+                RECORD,
+                &local(&["mk = x => P x", "(mk (host.good 5)).n"]),
+                "r",
+            ],
+            5,
+        );
     }
 }

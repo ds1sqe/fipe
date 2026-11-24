@@ -2420,10 +2420,12 @@ impl Infer<'_> {
     /// with no meaning for a variable its scheme quantifies. A test the
     /// value runs on a type holding such a variable has no witness for
     /// it, so the binding is refused at its name, before lowering. When
-    /// the value is itself a function, a test inside a lambda nested in
-    /// it runs only when that function is called, with the call's
-    /// meanings, so it is left. Any other value may call such a lambda
-    /// while it is built, or keep it where no use gives it meanings.
+    /// a top-level value is itself a function, a test inside a lambda
+    /// nested in it runs only when that function is called, with the
+    /// call's meanings, so it is left. Any other value may call such a
+    /// lambda while it is built, or keep it where no use gives it
+    /// meanings; a local function value is not given its call's
+    /// meanings.
     fn generic_value_tests(&self, typed: &Typed) -> Vec<Error> {
         let mut errors = Vec::new();
         let lambdas: Vec<_> = self
@@ -2433,7 +2435,7 @@ impl Infer<'_> {
             .filter(|expression| matches!(expression.kind, ExprKind::Arms(_)))
             .map(|expression| expression.span)
             .collect();
-        for expression in &self.module.expressions {
+        for (index, expression) in self.module.expressions.iter().enumerate() {
             let ExprKind::Bind { pattern, value, .. } = expression.kind else {
                 continue;
             };
@@ -2461,12 +2463,17 @@ impl Infer<'_> {
                 continue;
             };
             let span = self.module.expressions[value.0].span;
-            let function = typed
-                .schemes
-                .get(&(name.span.start, name.span.end))
-                .is_some_and(|scheme| {
-                    matches!(scheme.ty, Type::Function { .. })
-                });
+            let top =
+                self.module.entries.iter().any(
+                    |entry| matches!(entry, Entry::Line(id) if id.0 == index),
+                );
+            let function = top
+                && typed
+                    .schemes
+                    .get(&(name.span.start, name.span.end))
+                    .is_some_and(|scheme| {
+                        matches!(scheme.ty, Type::Function { .. })
+                    });
             let tested = typed.checks.iter().any(|check| {
                 let Some(target) = &check.target else {
                     return false;
