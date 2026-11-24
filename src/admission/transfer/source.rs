@@ -3064,6 +3064,45 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_program_index_scan_is_charged_per_index() {
+        // A module init, a global, a definition and a limit test.
+        let code = crate::admission::Executable::check_source(
+            "use state\nstate.f",
+            crate::decl::Declarations::new(),
+            alloc::vec![(
+                "state".into(),
+                "pub type Pos: Integer where self > 0\npub saved = 2\npub f: Integer -> Pos = n => Pos (n + saved)".into(),
+            )],
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let program = &code.0.program;
+        let indices = 1
+            + program.inits.len()
+            + program.globals.len()
+            + program.definitions.len()
+            + program.tests.len();
+        assert!(indices > 4, "{indices}");
+        for (work, admitted) in [(indices - 1, false), (indices, true)] {
+            let meter = Meter::new(TransferLimits {
+                run: RunLimits {
+                    work: u64::try_from(work).unwrap(),
+                    ..RunLimits::default()
+                },
+                ..TransferLimits::default()
+            })
+            .unwrap();
+            assert_eq!(
+                check_program_indices(program, &meter).is_ok(),
+                admitted,
+                "work {work} of {indices}"
+            );
+        }
+    }
+
+    #[test]
     fn derived_defaults_and_bound_roots_roundtrip() {
         fn roundtrip<T: Product + PartialEq + core::fmt::Debug>(value: T) {
             let mut meter = Meter::new(TransferLimits::default()).unwrap();
