@@ -227,46 +227,18 @@ impl RunMeter {
         Ok(())
     }
 
+    /// Whether `reserve(amount)` would succeed. Unlike a failed reserve,
+    /// a misfit leaves the meter usable.
+    pub(crate) fn fits(&self, amount: Charges) -> bool {
+        self.exhausted.get().is_none() && self.proposed(amount).is_ok()
+    }
+
     /// Reserve every counter atomically, before the operation or allocation.
     pub(crate) fn reserve(&self, amount: Charges) -> Result<(), RunBound> {
         if let Some(bound) = self.exhausted.get() {
             return Err(bound);
         }
-        let current = self.charges.get();
-        let add = |current: usize, amount: usize, maximum: usize, bound| {
-            current
-                .checked_add(amount)
-                .filter(|n| *n <= maximum)
-                .ok_or(bound)
-        };
-        let proposed = (|| {
-            Ok(Charges {
-                nodes: add(
-                    current.nodes,
-                    amount.nodes,
-                    self.limits.nodes,
-                    RunBound::Nodes,
-                )?,
-                edges: add(
-                    current.edges,
-                    amount.edges,
-                    self.limits.edges,
-                    RunBound::Edges,
-                )?,
-                members: add(
-                    current.members,
-                    amount.members,
-                    self.limits.members,
-                    RunBound::Members,
-                )?,
-                work: current
-                    .work
-                    .checked_add(amount.work)
-                    .filter(|n| *n <= self.limits.work)
-                    .ok_or(RunBound::Work)?,
-            })
-        })();
-        match proposed {
+        match self.proposed(amount) {
             Ok(charges) => {
                 if let Some(observer) = &self.transfer_allocations {
                     observer
@@ -278,6 +250,40 @@ impl RunMeter {
             }
             Err(bound) => Err(self.refuse(bound)),
         }
+    }
+    fn proposed(&self, amount: Charges) -> Result<Charges, RunBound> {
+        let current = self.charges.get();
+        let add = |current: usize, amount: usize, maximum: usize, bound| {
+            current
+                .checked_add(amount)
+                .filter(|n| *n <= maximum)
+                .ok_or(bound)
+        };
+        Ok(Charges {
+            nodes: add(
+                current.nodes,
+                amount.nodes,
+                self.limits.nodes,
+                RunBound::Nodes,
+            )?,
+            edges: add(
+                current.edges,
+                amount.edges,
+                self.limits.edges,
+                RunBound::Edges,
+            )?,
+            members: add(
+                current.members,
+                amount.members,
+                self.limits.members,
+                RunBound::Members,
+            )?,
+            work: current
+                .work
+                .checked_add(amount.work)
+                .filter(|n| *n <= self.limits.work)
+                .ok_or(RunBound::Work)?,
+        })
     }
     pub(crate) fn refuse(&self, bound: RunBound) -> RunBound {
         let bound = self.exhausted.get().unwrap_or(bound);
@@ -388,6 +394,26 @@ mod tests {
             })
             .unwrap();
         assert_eq!(meter.nodes(1), Err(RunBound::Nodes));
+    }
+
+    #[test]
+    fn fits_neither_reserves_nor_poisons() {
+        let meter = RunMeter::new(RunLimits {
+            work: 10,
+            ..RunLimits::default()
+        });
+        meter.work(4).unwrap();
+        let six = Charges {
+            work: 6,
+            ..Charges::default()
+        };
+        assert!(meter.fits(six));
+        assert!(!meter.fits(Charges { work: 7, ..six }));
+        assert_eq!(meter.charges().work, 4);
+        assert_eq!(meter.exhausted(), None);
+        assert_eq!(meter.reserve(six), Ok(()));
+        assert_eq!(meter.work(1), Err(RunBound::Work));
+        assert!(!meter.fits(Charges::default()));
     }
 }
 

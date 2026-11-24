@@ -1,41 +1,71 @@
-//! The byte layer of the compilation cache: frozen transfer graphs written
-//! as bytes and read back over the nodes of earlier entries.
+//! The compilation cache: frozen transfer graphs written as bytes, read
+//! back over the nodes of earlier entries, and kept in a [`Store`] under
+//! names derived from everything the cold check reads.
 //!
 //! An entry is the narrowed graph a transfer would freeze, plus a [`Side`]
 //! record of what a cached report returns that the graph omits. An entry
 //! encoded over a [`Base`] (the producer's, then the source context's)
 //! refers to the base's nodes by ordinal, so a script entry does not copy
 //! the Prelude and a decoded script shares its producer and interface.
-//! Headers, checksums, keys and the build id belong to the store, not here.
+//! The stored form adds a header: kind, build id, key, and the digests of
+//! the payload and of the base entries it was encoded over.
 pub mod codec;
+mod sha256;
 pub use super::transfer::source::Base;
 pub use codec::{Codec, DecodeError, Reader, Writer};
 
-use super::transfer::{
-    source::{self, Graph, Product},
-    Meter, TransferError, TransferLimits,
+use super::{
+    producer::{Code, Producer},
+    transfer::{
+        source::{self, Graph, Product},
+        Meter, TransferError, TransferLimits,
+    },
+    Charges, Interface, Limits,
 };
-use alloc::vec::Vec;
+use crate::compile::resources::Ingress;
+use alloc::{format, rc::Rc, string::String, vec::Vec};
+use sha256::Sha256;
+
+/// Opaque named bytes that a compilation cache keeps for one build.
+///
+/// The store is trusted like the binary that uses it: `get` must return
+/// only bytes this build gave to `put` under the same name. Every entry
+/// names its kind, build, key and payload digest, so a stale, foreign,
+/// swapped, torn or corrupt entry misses and the source is checked cold.
+/// Anyone who can write the store can still forge an entry, exactly as
+/// they could replace the binary. A hit is charged the totals its cold
+/// check was charged, so it admits and refuses exactly as a miss does.
+pub trait Store {
+    /// The bytes last put under `name`, if any.
+    fn get(&self, name: &str) -> Option<Vec<u8>>;
+    /// Keep `bytes` under `name`. A store may drop a put silently.
+    fn put(&self, name: &str, bytes: &[u8]);
+}
 
 /// What a cached report returns beside its graph: the phase's meter totals
-/// and, for a script, its warnings and written members.
+/// and, for a script, its warnings, written members, ingress evidence and
+/// the generation its producer continues from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Side {
     pub totals: super::Charges,
     pub warnings: Vec<crate::typed::Warning>,
     pub written: Option<Vec<usize>>,
+    pub ingress: Option<Ingress>,
+    pub next_generation: u64,
 }
 codec::codec_struct!(Side {
     totals,
     warnings,
-    written
+    written,
+    ingress,
+    next_generation
 });
 
 // The cache is not a transfer quota: an entry is as large as its cold build,
 // and the store is trusted like the binary, so nothing is charged. The run
 // limits stay unbounded for the encode-side copiers that charge the run
 // meter directly. The depth bound stays the transfer's.
-fn meter() -> Result<Meter, TransferError> {
+pub(super) fn meter() -> Result<Meter, TransferError> {
     Meter::new(TransferLimits {
         run: super::RunLimits {
             nodes: usize::MAX,
@@ -81,6 +111,432 @@ pub fn decode<T: Product>(
     let (value, next) = source::thaw_entry::<T>(graph, base, &mut meter)
         .map_err(DecodeError::Thaw)?;
     Ok((value, side, next))
+}
+
+/// Why a stored entry was not used. Every miss checks cold; none is a
+/// diagnostic.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Miss {
+    /// The store has nothing under the name.
+    Absent,
+    /// Shorter than its header, or not a cache entry.
+    Header,
+    /// Written by another layout version.
+    Format,
+    /// An entry of another kind.
+    Kind,
+    /// Written by another build.
+    Build,
+    /// Written for other inputs.
+    Key,
+    /// Encoded over base entries other than the ones it was read over.
+    Base,
+    /// The payload is not as long as its header says.
+    Length,
+    /// The payload does not match its digest.
+    Checksum,
+    /// The payload does not decode.
+    Decode(DecodeError),
+    /// The decoded script does not share its producer and context, or is
+    /// not solely owned.
+    Shared,
+    /// The catalog is not one a cold publish into a fresh producer makes.
+    Catalog,
+    /// A stored total does not fit the limits; the cold check refuses.
+    Misfit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    Producer = 1,
+    Context = 2,
+    Script = 3,
+    Interface = 4,
+}
+impl Kind {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Producer => "producer",
+            Self::Context => "context",
+            Self::Script => "script",
+            Self::Interface => "interface",
+        }
+    }
+}
+
+type Digest = [u8; 32];
+
+fn digest(bytes: &[u8]) -> Digest {
+    let mut digest = Sha256::new();
+    digest.update(bytes);
+    digest.finish()
+}
+
+/// Feeds `Debug` text into a digest without building the text.
+struct Feed(Sha256);
+impl core::fmt::Write for Feed {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        self.0.update(text.as_bytes());
+        Ok(())
+    }
+}
+// The derived `Debug` of declarations and syntax trees writes every field,
+// documentation and parse errors included, which the transfer codec omits.
+fn debug_digest(value: &impl core::fmt::Debug) -> Digest {
+    let mut feed = Feed(Sha256::new());
+    // `Feed` never fails, and derived `Debug` fails only through it.
+    let _ = core::fmt::write(&mut feed, format_args!("{value:?}"));
+    feed.0.finish()
+}
+
+/// This build: the build script's digest of the crate's sources, compiler,
+/// target, profile and features, plus the configuration it cannot see.
+fn build() -> Digest {
+    let mut digest = Sha256::new();
+    digest.update(env!("FIPE_BUILD_ID").as_bytes());
+    digest.update(&[u8::from(cfg!(test)), u8::from(cfg!(debug_assertions))]);
+    digest.finish()
+}
+
+/// A key over the kind, layout, build and then the inputs, field by field.
+struct Key(Sha256);
+impl Key {
+    fn new(kind: Kind, build: &Digest) -> Self {
+        let mut key = Self(Sha256::new());
+        key.bytes(b"fipe-cache");
+        key.uint(codec::FORMAT);
+        key.uint(kind as u64);
+        key.0.update(build);
+        key
+    }
+    fn uint(&mut self, value: u64) {
+        self.0.update(&value.to_le_bytes());
+    }
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.uint(bytes.len() as u64);
+        self.0.update(bytes);
+    }
+    fn limits(&mut self, limits: Limits) {
+        let Limits {
+            modules,
+            members,
+            nodes,
+            work,
+        } = limits;
+        for value in [modules as u64, members as u64, nodes as u64, work] {
+            self.uint(value);
+        }
+    }
+    fn finish(self) -> Digest {
+        self.0.finish()
+    }
+}
+
+// Header: magic, format, kind, build, key, base count and digests, payload
+// length and payload digest.
+const MAGIC: &[u8; 8] = b"FIPECACH";
+
+fn name(build: &Digest, kind: Kind, key: &Digest) -> String {
+    let (build, key) = (sha256::hex(build), sha256::hex(key));
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    format!("{}/{}-{}", text(&build[..16]), kind.label(), text(&key))
+}
+
+/// The stored form of `payload`, and the payload's digest.
+pub(super) fn seal(
+    kind: Kind,
+    build: &Digest,
+    key: &Digest,
+    bases: &[Digest],
+    payload: &[u8],
+) -> (Vec<u8>, Digest) {
+    let payload_digest = digest(payload);
+    let mut bytes = Vec::with_capacity(payload.len() + 160);
+    bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(&codec::FORMAT.to_le_bytes());
+    bytes.push(kind as u8);
+    bytes.extend_from_slice(build);
+    bytes.extend_from_slice(key);
+    bytes.push(u8::try_from(bases.len()).unwrap_or(u8::MAX));
+    for base in bases {
+        bytes.extend_from_slice(base);
+    }
+    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(&payload_digest);
+    bytes.extend_from_slice(payload);
+    (bytes, payload_digest)
+}
+
+/// The payload of a stored entry and its digest, after every header field
+/// matched the lookup and the payload matched its digest.
+pub(super) fn open<'a>(
+    bytes: &'a [u8],
+    kind: Kind,
+    build: &Digest,
+    key: &Digest,
+    bases: &[Digest],
+) -> Result<(&'a [u8], Digest), Miss> {
+    let mut rest = bytes;
+    let mut take = |length: usize| {
+        if rest.len() < length {
+            return Err(Miss::Header);
+        }
+        let (head, tail) = rest.split_at(length);
+        rest = tail;
+        Ok(head)
+    };
+    if take(MAGIC.len())? != MAGIC {
+        return Err(Miss::Header);
+    }
+    if take(8)? != codec::FORMAT.to_le_bytes() {
+        return Err(Miss::Format);
+    }
+    if take(1)? != [kind as u8] {
+        return Err(Miss::Kind);
+    }
+    if take(32)? != build {
+        return Err(Miss::Build);
+    }
+    if take(32)? != key {
+        return Err(Miss::Key);
+    }
+    if take(1)? != [u8::try_from(bases.len()).unwrap_or(u8::MAX)] {
+        return Err(Miss::Base);
+    }
+    for base in bases {
+        if take(32)? != base {
+            return Err(Miss::Base);
+        }
+    }
+    let length = take(8)?;
+    let stored: Digest = take(32)?.try_into().map_err(|_| Miss::Header)?;
+    if length != (rest.len() as u64).to_le_bytes() {
+        return Err(Miss::Length);
+    }
+    if digest(rest) != stored {
+        return Err(Miss::Checksum);
+    }
+    Ok((rest, stored))
+}
+
+/// A script check's entries decoded over each other, not yet validated
+/// against the limits or the producer's state.
+pub(super) struct Decoded {
+    pub(super) producer: Rc<Producer>,
+    pub(super) producer_totals: Charges,
+    pub(super) context: Rc<Interface>,
+    pub(super) code: Rc<Code>,
+    pub(super) side: Side,
+}
+
+/// The producer entry's encode base and payload digest, which the context
+/// and script entries of the same cold check are encoded over.
+pub(super) struct Producing {
+    base: Base,
+    digest: Digest,
+}
+
+/// The names of a script check's three entries.
+pub(super) struct Keys {
+    build: Digest,
+    producer: Digest,
+    context: Digest,
+    script: Digest,
+}
+impl Keys {
+    /// Producer: the declarations and interface limits. Context: also the
+    /// files by stem and text, in order. Script: also the source, its home
+    /// and the check options. Producer limits are not inputs: a hit is
+    /// charged its stored totals against them instead.
+    pub(super) fn script(
+        declarations: &crate::decl::Declarations,
+        files: &[(String, String)],
+        source: &str,
+        home: &str,
+        options: crate::check::Options,
+        limits: Limits,
+    ) -> Self {
+        let build = build();
+        let declarations = debug_digest(declarations);
+        let producer = |kind| {
+            let mut key = Key::new(kind, &build);
+            key.0.update(&declarations);
+            key.limits(limits);
+            key
+        };
+        let context = |kind| {
+            let mut key = producer(kind);
+            key.uint(files.len() as u64);
+            for (stem, text) in files {
+                key.bytes(stem.as_bytes());
+                key.bytes(text.as_bytes());
+            }
+            key
+        };
+        let mut script = context(Kind::Script);
+        let crate::check::Options {
+            strict,
+            compile_budget,
+        } = options;
+        script.bytes(source.as_bytes());
+        script.bytes(home.as_bytes());
+        script.uint(u64::from(strict));
+        script.uint(compile_budget);
+        Self {
+            producer: producer(Kind::Producer).finish(),
+            context: context(Kind::Context).finish(),
+            script: script.finish(),
+            build,
+        }
+    }
+    const fn key(&self, kind: Kind) -> &Digest {
+        match kind {
+            Kind::Producer => &self.producer,
+            Kind::Context => &self.context,
+            Kind::Script | Kind::Interface => &self.script,
+        }
+    }
+    pub(super) fn name(&self, kind: Kind) -> String {
+        name(&self.build, kind, self.key(kind))
+    }
+    fn open<'a>(
+        &self,
+        bytes: &'a [u8],
+        kind: Kind,
+        bases: &[Digest],
+    ) -> Result<(&'a [u8], Digest), Miss> {
+        open(bytes, kind, &self.build, self.key(kind), bases)
+    }
+    fn put(
+        &self,
+        store: &dyn Store,
+        kind: Kind,
+        bases: &[Digest],
+        payload: &[u8],
+    ) -> Digest {
+        let (bytes, digest) =
+            seal(kind, &self.build, self.key(kind), bases, payload);
+        store.put(&self.name(kind), &bytes);
+        digest
+    }
+
+    /// Read and decode the three entries, each over the ones before it.
+    pub(super) fn load(&self, store: &dyn Store) -> Result<Decoded, Miss> {
+        let get = |kind| store.get(&self.name(kind)).ok_or(Miss::Absent);
+        let bytes = get(Kind::Producer)?;
+        let (payload, producer_digest) =
+            self.open(&bytes, Kind::Producer, &[])?;
+        let (producer, side, base) =
+            decode::<Rc<Producer>>(payload, None).map_err(Miss::Decode)?;
+        let producer_totals = side.totals;
+        let bytes = get(Kind::Context)?;
+        let (payload, context_digest) =
+            self.open(&bytes, Kind::Context, &[producer_digest])?;
+        let (context, _, base) = decode::<Rc<Interface>>(payload, Some(&base))
+            .map_err(Miss::Decode)?;
+        let bytes = get(Kind::Script)?;
+        let (payload, _) = self.open(
+            &bytes,
+            Kind::Script,
+            &[producer_digest, context_digest],
+        )?;
+        let (code, side, _) =
+            decode::<Rc<Code>>(payload, Some(&base)).map_err(Miss::Decode)?;
+        Ok(Decoded {
+            producer,
+            producer_totals,
+            context,
+            code,
+            side,
+        })
+    }
+
+    /// Put a fresh producer's entry, before anything publishes into it.
+    pub(super) fn put_producer(
+        &self,
+        store: &dyn Store,
+        producer: &Rc<Producer>,
+        totals: Charges,
+    ) -> Option<Producing> {
+        let side = Side {
+            totals,
+            ..Side::default()
+        };
+        let (payload, base) = encode(producer, &side, None)?;
+        let digest = self.put(store, Kind::Producer, &[], &payload);
+        Some(Producing { base, digest })
+    }
+
+    /// Put the context and script entries of a diagnostic-free publish
+    /// into the producer `producing` was encoded from.
+    pub(super) fn put_script(
+        &self,
+        store: &dyn Store,
+        producing: &Producing,
+        code: &Rc<Code>,
+        side: &Side,
+    ) {
+        let Some((context, base)) = encode(
+            &code.catalog.interface,
+            &Side::default(),
+            Some(&producing.base),
+        ) else {
+            return;
+        };
+        let Some((script, _)) = encode(code, side, Some(&base)) else {
+            return;
+        };
+        let context =
+            self.put(store, Kind::Context, &[producing.digest], &context);
+        self.put(store, Kind::Script, &[producing.digest, context], &script);
+    }
+}
+
+/// The name of an [`Interface::check`] result: the declarations, the
+/// files by stem and syntax tree, in order, and the limits.
+pub(super) struct InterfaceKey {
+    build: Digest,
+    key: Digest,
+}
+impl InterfaceKey {
+    pub(super) fn new(
+        declarations: &crate::decl::Declarations,
+        files: &[(String, crate::ast::Module)],
+        limits: Limits,
+    ) -> Self {
+        let build = build();
+        let mut key = Key::new(Kind::Interface, &build);
+        key.0.update(&debug_digest(declarations));
+        key.limits(limits);
+        key.uint(files.len() as u64);
+        for (stem, module) in files {
+            key.bytes(stem.as_bytes());
+            key.0.update(&debug_digest(module));
+        }
+        Self {
+            key: key.finish(),
+            build,
+        }
+    }
+    pub(super) fn name(&self) -> String {
+        name(&self.build, Kind::Interface, &self.key)
+    }
+    pub(super) fn load(&self, store: &dyn Store) -> Result<Interface, Miss> {
+        let bytes = store.get(&self.name()).ok_or(Miss::Absent)?;
+        let (payload, _) =
+            open(&bytes, Kind::Interface, &self.build, &self.key, &[])?;
+        let (interface, ..) =
+            decode::<Rc<Interface>>(payload, None).map_err(Miss::Decode)?;
+        Ok(Interface::clone(&interface))
+    }
+    pub(super) fn put(&self, store: &dyn Store, interface: &Interface) {
+        let interface = Rc::new(interface.clone());
+        if let Some((payload, _)) = encode(&interface, &Side::default(), None) {
+            let (bytes, _) =
+                seal(Kind::Interface, &self.build, &self.key, &[], &payload);
+            store.put(&self.name(), &bytes);
+        }
+    }
 }
 
 #[cfg(test)]

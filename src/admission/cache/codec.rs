@@ -4,7 +4,7 @@
 use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
 
 /// The payload layout version; a different version is refused.
-pub const FORMAT: u64 = 1;
+pub const FORMAT: u64 = 2;
 /// Nested products and trees deeper than this neither encode nor decode, so
 /// the recursive codec cannot exhaust the stack.
 const DEPTH: usize = 128;
@@ -498,6 +498,11 @@ codec_enum!(crate::ir::Reason {
     CompileBudget,
 });
 codec_enum!(crate::mir::ReceiverComparison { Other, Eq, Cmp });
+codec_enum!(crate::compile::resources::Ingress {
+    Ordinary,
+    Data,
+    Unknown
+});
 codec_enum!(crate::mir::Operand {
     Local(a),
     Const(a),

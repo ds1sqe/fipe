@@ -1917,6 +1917,17 @@ impl Producer {
         interface_limits: super::Limits,
         limits: super::ProducerLimits,
     ) -> Result<Rc<Self>, super::PrepareError> {
+        Self::charged(declarations, prepared, interface_limits, limits)
+            .map(|(producer, _)| producer)
+    }
+
+    /// As [`Self::new`], with the totals its own meter was charged.
+    fn charged(
+        declarations: &crate::decl::Declarations,
+        prepared: Option<&crate::library::Prepared>,
+        interface_limits: super::Limits,
+        limits: super::ProducerLimits,
+    ) -> Result<(Rc<Self>, super::Charges), super::PrepareError> {
         let meter = Rc::new(RunMeter::new(limits));
         if let Some(prepared) = prepared {
             charge_prepared(prepared, &meter)?;
@@ -1935,7 +1946,7 @@ impl Producer {
             Rc::clone(&meter),
         )
         .map_err(|error| prepare_error(error, &meter))?;
-        Ok(Rc::new(Self {
+        let producer = Rc::new(Self {
             published: RefCell::new(Published {
                 latest: None,
                 next_revision: 1,
@@ -1947,7 +1958,8 @@ impl Producer {
             transfer_owner: RefCell::new(None),
             #[cfg(test)]
             reuse: core::cell::Cell::new(true),
-        }))
+        });
+        Ok((producer, meter.charges()))
     }
 
     /// The committed interface for exactly these inputs, if any.
@@ -2011,11 +2023,36 @@ impl Producer {
                 None,
             )
         });
+        self.adopt(catalog, next_generation);
+        executable
+    }
+    fn adopt(&self, catalog: Rc<Catalog>, next_generation: u64) {
         let mut published = self.published.borrow_mut();
         published.next_revision = catalog.revision + 1;
         published.next_generation = next_generation;
         published.latest = Some(catalog);
-        executable
+    }
+    /// Adopt a cached script's catalog as its cold publish did: only into
+    /// a producer that has published nothing, at the first revision, with
+    /// every generation below `next_generation`.
+    fn adopt_cached(
+        &self,
+        catalog: &Rc<Catalog>,
+        next_generation: u64,
+    ) -> bool {
+        let fresh = {
+            let published = self.published.borrow();
+            published.latest.is_none()
+                && published.next_revision == 1
+                && published.next_generation == 1
+        };
+        if !fresh || catalog.revision != 1 || next_generation == 0 {
+            return false;
+        }
+        self.adopt(Rc::clone(catalog), next_generation);
+        super::cache::meter()
+            .and_then(|meter| self.transfer_catalog_valid(catalog, &meter))
+            .unwrap_or(false)
     }
 
     pub(crate) fn latest(
@@ -2361,24 +2398,7 @@ impl Executable {
         charged
             .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
         let report = |diagnostics, warnings, executable| {
-            CheckedReport::new(
-                String::from(source),
-                session::Report {
-                    warnings,
-                    module: None,
-                    offset: 0,
-                    diagnostics,
-                    resolved: None,
-                    typed: None,
-                    checks: Vec::new(),
-                    settled: Vec::new(),
-                    unit: None,
-                    accepted: None,
-                },
-                executable,
-                None,
-                None,
-            )
+            script_report(source, diagnostics, warnings, executable)
         };
         let mut diagnostics = Vec::new();
         let module = crate::parse::parse(crate::lex::lex(source))
@@ -2441,6 +2461,153 @@ impl Executable {
             code.2 = unit.assessment.map(|proof| proof.ingress);
         }
         Ok(report(Vec::new(), warnings, executable))
+    }
+}
+
+/// A script's report: it has no parsed line and no accepted ticket.
+fn script_report(
+    source: &str,
+    diagnostics: Vec<session::Diagnostic>,
+    warnings: Vec<crate::typed::Warning>,
+    executable: Option<Executable>,
+) -> CheckedReport {
+    CheckedReport::new(
+        String::from(source),
+        session::Report {
+            warnings,
+            module: None,
+            offset: 0,
+            diagnostics,
+            resolved: None,
+            typed: None,
+            checks: Vec::new(),
+            settled: Vec::new(),
+            unit: None,
+            accepted: None,
+        },
+        executable,
+        None,
+        None,
+    )
+}
+
+impl Executable {
+    /// Check a script as [`Self::check_script`] does, reusing its entries
+    /// in `store` from an earlier check with equal inputs on this build.
+    ///
+    /// A hit returns the report of the cold check that stored it, charged
+    /// that check's totals: when they do not fit `limits`, or any entry is
+    /// missing, stale, foreign or corrupt, the script is checked cold, so
+    /// the result is always the cold one. A cold check stores the fresh
+    /// producer's entry, and the context and script entries only when it
+    /// has no diagnostic.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::check_script`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the script inputs of check_script plus its store"
+    )]
+    pub fn check_script_cached(
+        source: &str,
+        home: &str,
+        files_text: Vec<(String, String)>,
+        declarations: &crate::decl::Declarations,
+        options: check::Options,
+        interface_limits: super::Limits,
+        limits: super::ProducerLimits,
+        store: &dyn super::Store,
+    ) -> Result<CheckedReport, super::PrepareError> {
+        let keys = super::cache::Keys::script(
+            declarations,
+            &files_text,
+            source,
+            home,
+            options,
+            interface_limits,
+        );
+        if let Ok((executable, warnings)) = keys
+            .load(store)
+            .and_then(|decoded| Self::cached(decoded, source, limits))
+        {
+            return Ok(script_report(
+                source,
+                Vec::new(),
+                warnings,
+                Some(executable),
+            ));
+        }
+        let (owner, totals) =
+            Producer::charged(declarations, None, interface_limits, limits)?;
+        // Before the script publishes into it.
+        let producing = keys.put_producer(store, &owner, totals);
+        let report = Self::script_owned(
+            &owner,
+            source,
+            home,
+            files_text,
+            (declarations, None),
+            options,
+            interface_limits,
+            limits,
+        )?;
+        if let (Some(producing), Some(executable), true) = (
+            producing,
+            &report.executable,
+            report.diagnostics().is_empty(),
+        ) {
+            let side = super::cache::Side {
+                totals: executable.0.charges,
+                warnings: report.warnings().to_vec(),
+                written: executable.1.as_deref().cloned(),
+                ingress: executable.2,
+                next_generation: owner.published.borrow().next_generation,
+            };
+            keys.put_script(store, &producing, &executable.0, &side);
+        }
+        Ok(report)
+    }
+
+    /// The executable a cold check published, from its decoded entries.
+    pub(super) fn cached(
+        decoded: super::cache::Decoded,
+        source: &str,
+        limits: super::ProducerLimits,
+    ) -> Result<(Self, Vec<crate::typed::Warning>), super::cache::Miss> {
+        use super::cache::Miss;
+        let super::cache::Decoded {
+            producer,
+            producer_totals,
+            context,
+            mut code,
+            side,
+        } = decoded;
+        // A cold check charges `Producer::new` and the script on two fresh
+        // meters; a misfit refuses there, so the hit is dropped.
+        if !RunMeter::new(limits).fits(producer_totals)
+            || !RunMeter::new(limits).fits(code.charges)
+        {
+            return Err(Miss::Misfit);
+        }
+        if !Rc::ptr_eq(&code.owner, &producer)
+            || !Rc::ptr_eq(&code.catalog.interface, &context)
+        {
+            return Err(Miss::Shared);
+        }
+        drop(context);
+        // The entry omits the catalog's source; the key holds it.
+        Rc::get_mut(&mut code)
+            .and_then(|code| Rc::get_mut(&mut code.catalog))
+            .ok_or(Miss::Shared)?
+            .source = String::from(source);
+        if !producer.adopt_cached(&code.catalog, side.next_generation) {
+            return Err(Miss::Catalog);
+        }
+        Ok((
+            Self(code, side.written.map(Rc::new), side.ingress),
+            side.warnings,
+        ))
     }
 }
 

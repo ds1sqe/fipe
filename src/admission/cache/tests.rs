@@ -65,6 +65,8 @@ fn entries(
         totals: code.charges,
         warnings,
         written: executable.1.as_deref().cloned(),
+        ingress: executable.2,
+        ..Side::default()
     };
     let (script, _) = encode(&code, &side, Some(&base)).unwrap();
     Entries {
@@ -302,6 +304,8 @@ fn numbers_texts_and_nesting_are_canonical_and_bounded() {
             style: crate::ast::CallStyle::Parenthesized,
         }],
         written: Some(vec![7]),
+        ingress: Some(crate::compile::resources::Ingress::Data),
+        next_generation: 8,
     };
     assert_eq!(read::<Side>(&bytes(&side)), Ok(side));
     assert_eq!(
@@ -536,5 +540,642 @@ fn measure_entries_against_the_gates() {
     println!(
         "flips accepted (producer, context, script): {accepted:?} in {:.1} s",
         start.elapsed().as_secs_f64()
+    );
+}
+
+// The store path. Entries are written by `check_script_cached` and
+// `Interface::check_cached` into an in-memory store that counts puts.
+
+use super::{sha256, InterfaceKey, Keys, Kind, Miss, Store};
+use crate::admission::{CheckedReport, PrepareError, RunLimits};
+use alloc::{collections::BTreeMap, format};
+use core::cell::{Cell, RefCell};
+
+#[derive(Default)]
+struct Memory {
+    entries: RefCell<BTreeMap<String, Vec<u8>>>,
+    puts: Cell<usize>,
+}
+impl Store for Memory {
+    fn get(&self, name: &str) -> Option<Vec<u8>> {
+        self.entries.borrow().get(name).cloned()
+    }
+    fn put(&self, name: &str, bytes: &[u8]) {
+        self.puts.set(self.puts.get() + 1);
+        self.entries
+            .borrow_mut()
+            .insert(String::from(name), bytes.to_vec());
+    }
+}
+impl Memory {
+    fn snapshot(&self) -> BTreeMap<String, Vec<u8>> {
+        self.entries.borrow().clone()
+    }
+    fn edit(&self, name: &str, edit: impl FnOnce(&mut Vec<u8>)) {
+        edit(self.entries.borrow_mut().get_mut(name).unwrap());
+    }
+}
+
+#[test]
+fn sha256_matches_the_standard_vectors() {
+    let hex = |bytes: &[u8]| {
+        let mut digest = sha256::Sha256::new();
+        // Uneven pieces cross the block boundary.
+        for piece in bytes.chunks(37) {
+            digest.update(piece);
+        }
+        String::from_utf8(sha256::hex(&digest.finish()).to_vec()).unwrap()
+    };
+    assert_eq!(
+        hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(
+        hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+    assert_eq!(
+        hex(&vec![b'a'; 1_000_000]),
+        "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+    );
+}
+
+/// A Host header with a resource type, so the VM prices a run fully
+/// unless the script's ingress evidence selects ordinary pricing.
+fn resource_declarations() -> Declarations {
+    let mut declarations = Declarations::new();
+    declarations
+        .module("io", "pub type resource File\npub read: () -> Integer")
+        .unwrap();
+    declarations
+}
+
+struct Script {
+    name: &'static str,
+    source: &'static str,
+    files: Vec<(String, String)>,
+}
+fn scripts() -> Vec<Script> {
+    vec![
+        Script {
+            name: "hello",
+            source: "[1, 2, 3] | map (n => n * 2) | fold 0 (a b => a + b)",
+            files: Vec::new(),
+        },
+        Script {
+            name: "import",
+            source: "use geo\ngeo.double 21",
+            files: vec![(
+                String::from("geo"),
+                String::from("pub double: Integer -> Integer = n => n * 2"),
+            )],
+        },
+        Script {
+            name: "warnings",
+            source: "g = x (y = 0) => x\ng (1, 2)",
+            files: Vec::new(),
+        },
+    ]
+}
+
+fn check(
+    declarations: &Declarations,
+    script: &Script,
+    limits: ProducerLimits,
+    store: Option<&Memory>,
+) -> Result<CheckedReport, PrepareError> {
+    let options = crate::check::Options::default();
+    let files = script.files.clone();
+    match store {
+        None => Executable::check_script(
+            script.source,
+            script.name,
+            files,
+            declarations,
+            options,
+            Limits::default(),
+            limits,
+        ),
+        Some(store) => Executable::check_script_cached(
+            script.source,
+            script.name,
+            files,
+            declarations,
+            options,
+            Limits::default(),
+            limits,
+            store,
+        ),
+    }
+}
+
+fn keys(declarations: &Declarations, script: &Script) -> Keys {
+    Keys::script(
+        declarations,
+        &script.files,
+        script.source,
+        script.name,
+        crate::check::Options::default(),
+        Limits::default(),
+    )
+}
+
+// The gate verdict and outcome of a run of `executable` with `fuel`.
+fn run(
+    declarations: &Declarations,
+    executable: &Executable,
+    fuel: u64,
+) -> Result<
+    crate::embed::Outcome<Result<crate::value::Value, crate::vm::Fault>>,
+    crate::admission::RunError,
+> {
+    let interface =
+        Interface::check(declarations, &[], Limits::default()).unwrap();
+    let profile: crate::admission::Profile<'static, (), crate::embed::Reply> =
+        crate::admission::Profile::new(
+            interface,
+            Vec::new(),
+            crate::admission::ProfileLimits::default(),
+        )
+        .unwrap();
+    crate::admission::CheckedMachine::new(Rc::new(profile), Some(fuel))
+        .run(executable, RunLimits::default())
+}
+
+// The least fuel with which the run finishes with a value.
+fn fuel(declarations: &Declarations, executable: &Executable) -> u64 {
+    let done = |fuel| {
+        matches!(
+            run(declarations, executable, fuel),
+            Ok(crate::embed::Outcome::Done(Ok(_)))
+        )
+    };
+    let (mut low, mut high) = (0, 1_000_000);
+    assert!(done(high));
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if done(middle) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    low
+}
+
+// Everything a caller can observe of a script check, its run included.
+fn summary(
+    declarations: &Declarations,
+    result: &Result<CheckedReport, PrepareError>,
+) -> String {
+    let report = match result {
+        Ok(report) => report,
+        Err(error) => return format!("Err({error:?})"),
+    };
+    let executable = report.executable().map(|executable| {
+        format!(
+            "{:?}",
+            (
+                executable.source(),
+                executable.preparation_charges(),
+                &executable.1,
+                executable.2,
+                run(declarations, executable, 1_000_000),
+            )
+        )
+    });
+    format!(
+        "{:?}",
+        (
+            report.source(),
+            report.offset(),
+            report.diagnostics(),
+            report.warnings(),
+            report.entries(),
+            executable,
+        )
+    )
+}
+
+fn set(limits: &mut ProducerLimits, counter: usize, value: u64) {
+    let value_size = usize::try_from(value).unwrap();
+    match counter {
+        0 => limits.nodes = value_size,
+        1 => limits.edges = value_size,
+        2 => limits.members = value_size,
+        _ => limits.work = value,
+    }
+}
+fn counters(charges: crate::admission::Charges) -> [u64; 4] {
+    [
+        charges.nodes as u64,
+        charges.edges as u64,
+        charges.members as u64,
+        charges.work,
+    ]
+}
+
+#[test]
+fn hit_equals_cold_and_misfit_falls_back() {
+    let declarations = resource_declarations();
+    for script in scripts() {
+        let name = script.name;
+        let plain =
+            check(&declarations, &script, ProducerLimits::default(), None);
+        let expected = summary(&declarations, &plain);
+        let plain = plain.unwrap().into_executable().unwrap();
+        let store = Memory::default();
+        let cold = check(
+            &declarations,
+            &script,
+            ProducerLimits::default(),
+            Some(&store),
+        );
+        assert_eq!(summary(&declarations, &cold), expected, "{name} cold");
+        assert_eq!(store.puts.get(), 3, "{name}: three entries");
+        let hit = check(
+            &declarations,
+            &script,
+            ProducerLimits::default(),
+            Some(&store),
+        );
+        assert_eq!(store.puts.get(), 3, "{name}: a hit puts nothing");
+        assert_eq!(summary(&declarations, &hit), expected, "{name} hit");
+        let hit = hit.unwrap().into_executable().unwrap();
+        // The hit is a real decode, not a fallback with equal results.
+        let decoded = keys(&declarations, &script).load(&store).unwrap();
+        let producer = counters(decoded.producer_totals);
+        Executable::cached(decoded, script.source, ProducerLimits::default())
+            .unwrap();
+        assert_eq!(hit.2, plain.2, "{name} ingress");
+        assert_eq!(
+            fuel(&declarations, &hit),
+            fuel(&declarations, &plain),
+            "{name} fuel"
+        );
+        if name == "hello" {
+            // Without its ingress evidence the hit would cost more fuel.
+            assert_eq!(
+                plain.2,
+                Some(crate::compile::resources::Ingress::Ordinary)
+            );
+            let bare = Executable(Rc::clone(&hit.0), hit.1.clone(), None);
+            assert!(fuel(&declarations, &bare) > fuel(&declarations, &plain));
+        }
+        if name != "hello" {
+            continue;
+        }
+        // Each producer limit at either phase's total admits the hit; one
+        // less makes the cold check refuse, and the hit is dropped for it.
+        let script_totals = counters(plain.preparation_charges());
+        for counter in 0..4 {
+            for total in [producer[counter], script_totals[counter]] {
+                for limit in [Some(total), total.checked_sub(1)] {
+                    let Some(limit) = limit else { continue };
+                    let mut limits = ProducerLimits::default();
+                    set(&mut limits, counter, limit);
+                    let fits =
+                        limit >= producer[counter].max(script_totals[counter]);
+                    let expected = summary(
+                        &declarations,
+                        &check(&declarations, &script, limits, None),
+                    );
+                    let direct = keys(&declarations, &script)
+                        .load(&store)
+                        .and_then(|decoded| {
+                            Executable::cached(decoded, script.source, limits)
+                        });
+                    assert_eq!(
+                        direct.err(),
+                        (!fits).then_some(Miss::Misfit),
+                        "{name} counter {counter} limit {limit}"
+                    );
+                    let got =
+                        check(&declarations, &script, limits, Some(&store));
+                    assert_eq!(
+                        summary(&declarations, &got),
+                        expected,
+                        "{name} counter {counter} limit {limit}"
+                    );
+                    assert_eq!(got.is_ok(), fits);
+                }
+            }
+        }
+    }
+}
+
+/// An edit of a stored entry, given the length of its header.
+type Corrupt = fn(&mut Vec<u8>, usize);
+/// The inputs of a script check's keys.
+type Input<'a> = (
+    &'a Declarations,
+    Vec<(String, String)>,
+    &'a str,
+    &'a str,
+    crate::check::Options,
+    Limits,
+);
+type Change = fn(&mut Input<'_>);
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one walk over every way an entry can be wrong"
+)]
+fn corrupt_stale_and_swapped_entries_check_cold() {
+    let declarations = resource_declarations();
+    let [hello, _, warnings] = <[Script; 3]>::try_from(scripts()).ok().unwrap();
+    let limits = ProducerLimits::default();
+    let expected =
+        summary(&declarations, &check(&declarations, &hello, limits, None));
+    let store = Memory::default();
+    check(&declarations, &hello, limits, Some(&store)).unwrap();
+    let good = store.snapshot();
+    let keys = keys(&declarations, &hello);
+    let names = [Kind::Producer, Kind::Context, Kind::Script]
+        .map(|kind| keys.name(kind));
+    // Header: magic 8, format 8, kind 1, build 32, key 32, base count 1,
+    // then 32 per base, payload length 8 and payload digest 32.
+    let header = |bases: usize| 82 + 32 * bases + 40;
+    let corruptions: [(&str, Corrupt, Miss); 10] = [
+        ("empty", |bytes, _| bytes.clear(), Miss::Header),
+        ("cut header", |bytes, _| bytes.truncate(40), Miss::Header),
+        ("magic", |bytes, _| bytes[0] ^= 1, Miss::Header),
+        ("format", |bytes, _| bytes[8] ^= 1, Miss::Format),
+        ("kind", |bytes, _| bytes[16] ^= 7, Miss::Kind),
+        ("build", |bytes, _| bytes[17] ^= 1, Miss::Build),
+        ("key", |bytes, _| bytes[49] ^= 1, Miss::Key),
+        (
+            "cut payload",
+            |bytes, h| bytes.truncate(h + 3),
+            Miss::Length,
+        ),
+        ("oversized", |bytes, _| bytes.push(0), Miss::Length),
+        ("payload", |bytes, h| bytes[h + 5] ^= 0x40, Miss::Checksum),
+    ];
+    let mut cases: Vec<(String, usize, Corrupt, Miss)> = Vec::new();
+    for (entry, _) in names.iter().enumerate() {
+        for (label, edit, miss) in corruptions.clone() {
+            cases.push((String::from(label), entry, edit, miss));
+        }
+        if entry > 0 {
+            // The last base digest: the entry was encoded over another
+            // producer or context entry than the one it is read over.
+            cases.push((
+                String::from("base"),
+                entry,
+                |bytes, h| bytes[h - 41] ^= 1,
+                Miss::Base,
+            ));
+        }
+    }
+    for (label, entry, edit, miss) in cases {
+        let case = format!("{label} in {}", names[entry]);
+        store.edit(&names[entry], |bytes| edit(bytes, header(entry)));
+        assert_eq!(keys.load(&store).err(), Some(miss), "{case}");
+        let got = check(&declarations, &hello, limits, Some(&store));
+        assert_eq!(summary(&declarations, &got), expected, "{case}");
+        // The cold check put every entry back, byte for byte.
+        assert!(store.snapshot() == good, "{case}: entries rewritten");
+    }
+    // A missing entry, and the other script's entries under hello's names.
+    store.entries.borrow_mut().remove(&names[1]);
+    assert_eq!(keys.load(&store).err(), Some(Miss::Absent));
+    check(&declarations, &warnings, limits, Some(&store)).unwrap();
+    let other = super::Keys::script(
+        &declarations,
+        &warnings.files,
+        warnings.source,
+        warnings.name,
+        crate::check::Options::default(),
+        Limits::default(),
+    );
+    let swapped = store.get(&other.name(Kind::Script)).unwrap();
+    store.put(&names[1], &good[&names[1]]);
+    store.put(&names[2], &swapped);
+    assert_eq!(keys.load(&store).err(), Some(Miss::Key));
+    let context = good[&names[1]].clone();
+    store.put(&names[2], &context);
+    assert_eq!(keys.load(&store).err(), Some(Miss::Kind));
+    assert_eq!(
+        summary(
+            &declarations,
+            &check(&declarations, &hello, limits, Some(&store))
+        ),
+        expected
+    );
+    assert!(store.snapshot()[&names[2]] == good[&names[2]], "rewritten");
+
+    // Stale: every input the cold check reads is in some key, and only in
+    // the keys of the entries that depend on it.
+    let name_of = |input: &Input<'_>| {
+        let keys = super::Keys::script(
+            input.0, &input.1, input.2, input.3, input.4, input.5,
+        );
+        [Kind::Producer, Kind::Context, Kind::Script]
+            .map(|kind| keys.name(kind))
+    };
+    let mut documented = Declarations::new();
+    documented
+        .module(
+            "io",
+            "pub type resource File\n## Reads.\npub read: () -> Integer",
+        )
+        .unwrap();
+    let base: Input<'_> = (
+        &declarations,
+        vec![
+            (String::from("a"), String::from("pub x = 1")),
+            (String::from("b"), String::from("pub y = 2")),
+        ],
+        hello.source,
+        hello.name,
+        crate::check::Options::default(),
+        Limits::default(),
+    );
+    let reference = name_of(&base);
+    let context = [false, true, true];
+    let script = [false, false, true];
+    let all = [true; 3];
+    let variants: [(&str, Change, [bool; 3]); 13] = [
+        ("no files", |input| input.1.clear(), context),
+        ("file order", |input| input.1.swap(0, 1), context),
+        ("stem", |input| input.1[0].0 = String::from("c"), context),
+        ("file text", |input| input.1[0].1.push(' '), context),
+        ("source", |input| input.2 = "1", script),
+        ("home", |input| input.3 = "other", script),
+        ("strict", |input| input.4.strict = true, script),
+        ("budget", |input| input.4.compile_budget = 7, script),
+        ("modules", |input| input.5.modules -= 1, all),
+        ("members", |input| input.5.members -= 1, all),
+        ("nodes", |input| input.5.nodes -= 1, all),
+        ("work", |input| input.5.work -= 1, all),
+        ("declarations", |_| {}, all),
+    ];
+    let mut seen = alloc::collections::BTreeSet::new();
+    for (label, change, changed) in variants {
+        let mut input = base.clone();
+        change(&mut input);
+        if label == "declarations" {
+            input.0 = &documented;
+        }
+        let names = name_of(&input);
+        for kind in 0..3 {
+            assert_eq!(
+                names[kind] != reference[kind],
+                changed[kind],
+                "{label}: entry {kind}"
+            );
+        }
+        assert!(seen.insert(names[2].clone()), "{label}");
+    }
+    let build = sha256::hex(&super::build());
+    assert!(names
+        .iter()
+        .all(|name| name.as_bytes()[..16] == build[..16]));
+    let producer = String::from_utf8(sha256::hex(&keys.producer).to_vec());
+    assert!(names[0].ends_with(&producer.unwrap()));
+}
+
+#[test]
+fn foreign_producer_and_catalog_states_are_refused() {
+    let declarations = resource_declarations();
+    let [hello, ..] = <[Script; 3]>::try_from(scripts()).ok().unwrap();
+    let limits = ProducerLimits::default();
+    let keys = keys(&declarations, &hello);
+    let cold = |owner: &Rc<Producer>| {
+        Executable::script_owned(
+            owner,
+            hello.source,
+            hello.name,
+            Vec::new(),
+            (&declarations, None),
+            crate::check::Options::default(),
+            Limits::default(),
+            limits,
+        )
+        .unwrap()
+        .into_executable()
+        .unwrap()
+    };
+    let side = |executable: &Executable, next_generation| Side {
+        totals: executable.0.charges,
+        written: executable.1.as_deref().cloned(),
+        ingress: executable.2,
+        next_generation,
+        ..Side::default()
+    };
+    // A script whose stored next generation does not cover its catalog.
+    let store = Memory::default();
+    let owner =
+        Producer::new(&declarations, None, Limits::default(), limits).unwrap();
+    let producing = keys
+        .put_producer(&store, &owner, crate::admission::Charges::default())
+        .unwrap();
+    let executable = cold(&owner);
+    keys.put_script(&store, &producing, &executable.0, &side(&executable, 1));
+    let decoded = keys.load(&store).unwrap();
+    assert_eq!(
+        Executable::cached(decoded, hello.source, limits).err(),
+        Some(Miss::Catalog)
+    );
+    // A producer encoded after the script published into it: its entry
+    // holds the catalog, so the hit cannot own it as a cold publish does.
+    let store = Memory::default();
+    check(&declarations, &hello, limits, Some(&store)).unwrap();
+    let next_generation = keys.load(&store).unwrap().side.next_generation;
+    let owner =
+        Producer::new(&declarations, None, Limits::default(), limits).unwrap();
+    let executable = cold(&owner);
+    let producing = keys
+        .put_producer(&store, &owner, crate::admission::Charges::default())
+        .unwrap();
+    keys.put_script(
+        &store,
+        &producing,
+        &executable.0,
+        &side(&executable, next_generation),
+    );
+    let decoded = keys.load(&store).unwrap();
+    assert_eq!(
+        Executable::cached(decoded, hello.source, limits).err(),
+        Some(Miss::Shared)
+    );
+    // Staging: a diagnosed script stores only its producer, and a refused
+    // producer stores nothing.
+    let store = Memory::default();
+    let typo = Script {
+        name: "typo",
+        source: "1 + \"x\"",
+        files: Vec::new(),
+    };
+    let report = check(&declarations, &typo, limits, Some(&store)).unwrap();
+    assert!(!report.diagnostics().is_empty());
+    assert_eq!(store.puts.get(), 1);
+    let store = Memory::default();
+    let tight = ProducerLimits { work: 1, ..limits };
+    assert!(check(&declarations, &hello, tight, Some(&store)).is_err());
+    assert_eq!(store.puts.get(), 0);
+}
+
+#[test]
+fn interface_entries_hit_and_refuse_corruption() {
+    let declarations = resource_declarations();
+    let files = vec![(
+        String::from("geo"),
+        crate::parse::parse(crate::lex::lex("pub double: Integer -> Integer"))
+            .unwrap(),
+    )];
+    let plain =
+        Interface::check(&declarations, &files, Limits::default()).unwrap();
+    let store = Memory::default();
+    let check = || {
+        Interface::check_cached(
+            &declarations,
+            &files,
+            Limits::default(),
+            &store,
+        )
+        .unwrap()
+    };
+    // Compared in the narrowed form an entry keeps: the decoded interface
+    // drops documentation and comments that nothing checked reads.
+    let narrowed = |interface: Interface| {
+        encode(&Rc::new(interface), &Side::default(), None)
+            .unwrap()
+            .0
+    };
+    let expected = narrowed(plain);
+    let cold = check();
+    assert_eq!(store.puts.get(), 1);
+    let hit = check();
+    assert_eq!(store.puts.get(), 1, "a hit puts nothing");
+    assert_eq!(hit.members().len(), cold.members().len());
+    assert!(narrowed(cold) == expected, "cold differs");
+    assert!(narrowed(hit) == expected, "hit differs");
+    let key = InterfaceKey::new(&declarations, &files, Limits::default());
+    let good = store.snapshot();
+    store.edit(&key.name(), |bytes| {
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+    });
+    assert_eq!(key.load(&store).err(), Some(Miss::Checksum));
+    assert!(narrowed(check()) == expected, "fallback differs");
+    assert!(store.snapshot() == good, "entry rewritten");
+    // Another file tree, documentation included, is another entry.
+    let documented = vec![(
+        String::from("geo"),
+        crate::parse::parse(crate::lex::lex(
+            "## Doubles.\npub double: Integer -> Integer",
+        ))
+        .unwrap(),
+    )];
+    assert_ne!(
+        InterfaceKey::new(&declarations, &documented, Limits::default()).name(),
+        key.name()
     );
 }

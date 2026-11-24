@@ -63,6 +63,29 @@ impl Interface {
     ) -> Result<Self, Error> {
         crate::infer::interface::check(declarations, files, limits)
     }
+    /// As [`Self::check`], reusing the interface `store` keeps for equal
+    /// inputs on this build. The check charges only its own limits, which
+    /// are part of the entry's key, so a hit cannot refuse what a cold
+    /// check accepts. A missing, stale, foreign or corrupt entry checks
+    /// cold; a successful cold check stores its interface.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::check`].
+    pub fn check_cached(
+        declarations: &Declarations,
+        files: &[(String, ast::Module)],
+        limits: Limits,
+        store: &dyn super::Store,
+    ) -> Result<Self, Error> {
+        let key = super::cache::InterfaceKey::new(declarations, files, limits);
+        if let Ok(interface) = key.load(store) {
+            return Ok(interface);
+        }
+        let interface = Self::check(declarations, files, limits)?;
+        key.put(store, &interface);
+        Ok(interface)
+    }
     #[must_use]
     pub fn members(&self) -> &[Rc<SourceContract>] {
         &self.members

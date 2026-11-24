@@ -1,12 +1,5 @@
 //! Immutable source Host-contract capture. This is metadata, not admission proof.
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the compilation cache path is its first caller"
-    )
-)]
 pub(crate) mod cache;
 mod graph;
 mod input;
@@ -16,6 +9,7 @@ pub(crate) mod producer;
 mod profile;
 mod runtime;
 pub(crate) mod transfer;
+pub use cache::Store;
 pub use input::{AcquireError, InputDescriptor};
 pub(crate) use interface::Meter;
 pub use interface::{Bound, Error, Interface, Limits, ProviderMember};
