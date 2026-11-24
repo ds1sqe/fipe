@@ -1947,6 +1947,29 @@ pub(super) fn current(
     })
 }
 
+impl ResourceType {
+    /// This type over the current meanings of `tables`, as the VM reads a
+    /// resource value's type, and the units the VM pays for it: at most
+    /// `left` when given, where a `Budget` reason stops the copy. An
+    /// external engine pays these units to keep the VM's price.
+    ///
+    /// The reason is a `Host` one when an identity belongs to a retired or
+    /// different context.
+    ///
+    /// # Panics
+    /// Never: a copy of one type has one root.
+    pub fn current_type(
+        &self,
+        tables: &ir::Tables,
+        left: Option<u64>,
+    ) -> (Result<Type, Reason>, u64) {
+        let work = Work::new(left);
+        let ty = current(self, tables, &work)
+            .map(|mut copied| copied.0.pop().expect("current type"));
+        (ty, work.spent())
+    }
+}
+
 pub(super) fn materialize_borrowed(
     ty: &Type,
     bindings: &[(usize, &Type)],
@@ -2886,6 +2909,67 @@ pub(super) mod tests {
         let unlimited = Work::new(None);
         assert!(unlimited.pay(8).is_ok());
         assert_eq!(unlimited.spent(), 8);
+    }
+    #[test]
+    fn current_type_is_the_vm_current_at_its_price() {
+        let check = || {
+            let mut declarations = crate::decl::Declarations::new();
+            declarations
+                .module(
+                    "io",
+                    "pub type resource File<T>\npub open: () -> File<Integer>",
+                )
+                .unwrap();
+            crate::check::check(
+                &crate::parse::parse(crate::lex::lex("use io\nio.open ()"))
+                    .unwrap(),
+                &declarations,
+                &[],
+                crate::check::Options::default(),
+            )
+            .unwrap()
+        };
+        let unit = check();
+        let tables = unit.tables();
+        let file = tables
+            .meanings
+            .iter()
+            .position(|meaning| meaning.label == "File")
+            .unwrap();
+        let integer = crate::value::Prelude::new(&tables).integer.unwrap();
+        let ty = Type::Meaning {
+            index: file,
+            arguments: vec![Type::Meaning {
+                index: integer,
+                arguments: vec![],
+            }],
+        };
+        // A witness as a pending result freezes it, over local identities.
+        let work = Work::new(None);
+        let frozen = Frozen::capture(
+            &ty,
+            &tables,
+            Rc::new(crate::value::Prelude::new(&tables)),
+            &work,
+        )
+        .unwrap();
+        let witness = frozen.direct().unwrap();
+        let reference = Work::new(None);
+        let expected = current(&witness, &tables, &reference).unwrap();
+        let price = reference.spent();
+        assert!(price > 0);
+        let (copied, spent) = witness.current_type(&tables, None);
+        let equal = crate::value::resource::type_equal;
+        assert!(equal(&copied.unwrap(), &expected.0[0]));
+        assert!(equal(&expected.0[0], &ty));
+        assert_eq!(spent, price);
+        assert_eq!(witness.current_type(&tables, Some(price)).1, price);
+        let (short, spent) = witness.current_type(&tables, Some(price - 1));
+        assert_eq!((short.err(), spent), (Some(Reason::Budget), price - 1));
+        // Another check's tables know none of its identities.
+        let other = check();
+        let (foreign, _) = witness.current_type(&other.tables(), None);
+        assert!(matches!(foreign, Err(Reason::Host(_))));
     }
     #[test]
     fn resource_data_scan_meters_shared_allocations_without_expanding_paths() {

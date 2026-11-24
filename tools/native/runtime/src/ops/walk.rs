@@ -197,7 +197,8 @@ pub fn eq(
         if matches!(
             (&a, &b),
             (Value::Record(_), Value::Record(_))
-                | (Value::Packed(_), Value::Packed(_))
+                | (Value::Resource(_), Value::Resource(_))
+                | (Value::Packed(_), _)
         ) && written_row(ctx, member, &a, None, node)?.is_some()
         {
             let answer = written(ctx, member, &a, vec![b], node)?;
@@ -206,8 +207,17 @@ pub fn eq(
             }
             continue;
         }
-        if ctx.charges {
-            priced::resource_pair(&a, &b, node)?;
+        if ctx.charges
+            && priced::resource_pair(&a, &b, &ctx.tables(), node)?
+                == Some(false)
+        {
+            return Ok(ctx.prelude.bool(false));
+        }
+        if matches!(a, Value::Resource(_)) || matches!(b, Value::Resource(_)) {
+            return Err(fail(
+                node,
+                Reason::Message("resource has no intrinsic equality".into()),
+            ));
         }
         match children(&a, &b) {
             None => return Ok(ctx.prelude.bool(false)),
@@ -235,6 +245,10 @@ pub fn ordering_of(value: &Value) -> Ordering {
 }
 
 /// Order by tag, a written `cmp` where a record's meaning has one.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one comparison walk with an arm per value pair, as the VM's"
+)]
 pub fn cmp(
     ctx: &Ctx,
     a: Value,
@@ -267,9 +281,45 @@ pub fn cmp(
                     .map(|(a, b)| Order::Pair(a, b)),
             );
         };
-        // The VM's order: a pack's written row, then the resource pair.
-        if ctx.charges && !matches!(a, Value::Packed(_)) {
-            priced::resource_pair(&a, &b, node)?;
+        // The VM's order: a pack's written row, the resource pair, then
+        // two resources' written row.
+        if matches!(a, Value::Packed(_))
+            && written_row(ctx, member, &a, None, node)?.is_some()
+        {
+            let answer = written(ctx, member, &a, vec![b], node)?;
+            let ordering = ordering_of(&answer);
+            if ordering != Ordering::Equal {
+                return decided(ordering);
+            }
+            continue;
+        }
+        if ctx.charges
+            && priced::resource_pair(&a, &b, &ctx.tables(), node)?
+                == Some(false)
+        {
+            return Err(fail(
+                node,
+                Reason::Message(
+                    "different resource types have no intrinsic ordering"
+                        .into(),
+                ),
+            ));
+        }
+        if matches!((&a, &b), (Value::Resource(_), Value::Resource(_))) {
+            if written_row(ctx, member, &a, None, node)?.is_none() {
+                return Err(fail(
+                    node,
+                    Reason::Message(
+                        "resource has no intrinsic ordering".into(),
+                    ),
+                ));
+            }
+            let answer = written(ctx, member, &a, vec![b], node)?;
+            let ordering = ordering_of(&answer);
+            if ordering != Ordering::Equal {
+                return decided(ordering);
+            }
+            continue;
         }
         match (&a, &b) {
             (Value::Record(x), Value::Record(y)) => {
@@ -298,17 +348,6 @@ pub fn cmp(
                 children(x, y, x.len().cmp(&y.len()), &mut work);
             }
             (Value::Packed(x), Value::Packed(y)) => {
-                if written_row(ctx, member, &a, None, node)?.is_some() {
-                    let answer = written(ctx, member, &a, vec![b], node)?;
-                    let ordering = ordering_of(&answer);
-                    if ordering != Ordering::Equal {
-                        return decided(ordering);
-                    }
-                    continue;
-                }
-                if ctx.charges {
-                    priced::resource_pair(&a, &b, node)?;
-                }
                 let ordering = match (x.source_type(), y.source_type()) {
                     (
                         ir::Type::Meaning { index: a, .. },
@@ -362,8 +401,10 @@ pub fn show(ctx: &Ctx, value: Value, node: usize) -> Result<Value, Faulted> {
             }
             Piece::Value(value, is_argument) => (value, is_argument),
         };
-        if matches!(value, Value::Record(_) | Value::Packed(_))
-            && written_row(ctx, member, &value, None, node)?.is_some()
+        if matches!(
+            value,
+            Value::Resource(_) | Value::Record(_) | Value::Packed(_)
+        ) && written_row(ctx, member, &value, None, node)?.is_some()
         {
             let answer = written(ctx, member, &value, vec![], node)?;
             let Value::Text(shown) = answer else {
@@ -379,15 +420,7 @@ pub fn show(ctx: &Ctx, value: Value, node: usize) -> Result<Value, Faulted> {
             continue;
         }
         match &value {
-            Value::Resource(_) => {
-                return Err(fail(
-                    node,
-                    Reason::Message(
-                        "native execution does not support resource values"
-                            .into(),
-                    ),
-                ))
-            }
+            Value::Resource(_) => out.push_str("<resource>"),
             Value::Record(record) => {
                 let parenthesize = is_argument && !record.fields.is_empty();
                 if parenthesize {
@@ -598,16 +631,16 @@ fn default(ctx: &Ctx, ty: ir::Type, node: usize) -> Result<Value, Faulted> {
             let meaning = tables.meanings.get(*index).ok_or_else(|| {
                 at(Reason::Message("invalid witness meaning".into()))
             })?;
-            if meaning.resource {
-                return Err(at(Reason::Message(
-                    "native execution does not support resource values".into(),
-                )));
-            }
             if known || meaning.constructors.len() != 1 {
                 let value = structural::default(&ty.0[0], &tables, prelude)
                     .map_err(at)?;
                 build.built.push(value);
                 continue;
+            }
+            if meaning.resource {
+                return Err(at(Reason::Message(
+                    "resource has no intrinsic default".into(),
+                )));
             }
             let parts = meaning.constructors[0]
                 .fields

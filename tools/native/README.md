@@ -163,8 +163,9 @@ index and list of type arguments; 5 Tuple, 8 Packed alternatives, 9 All, and 11 
 followed by a list of types; 6 Array followed by element and length; 7 Function
 followed by parameter and result; 10 Not followed by its inner type. These types
 describe a value in its source index context. Arbitrary indices are not authority
-to execute a resource-bearing member. Native execution still refuses resource
-programs and genuine resource values.
+to execute a resource-bearing member. The pipe still refuses resource-priced
+programs and genuine resource values; only the std host's admitted run issues
+resources natively.
 
 A function crosses only where the host shows it: in a main line or the
 run's result, as tag 10. In a request's arguments or `with`
@@ -340,9 +341,11 @@ mechanical mismatched-version rejection guard.
 
 
 Native commands compile source with `Unit::new_checked`. Under a marked
-header, the checker must prove ordinary pricing and data transport for the
-program. An open Host result, function-typed input or materialized resource type
-produces a located refusal. Lowering, object output, listings, LLVM and
+header, the checker must assess the program's transport: ordinary, data the
+std host's data members answer, or carried, whose resources sit at closed
+positions. The std host's admitted run issues a carried program's resources
+and the runtime prices them in full; the pipe refuses it at startup. An open
+Host result or function-typed input produces a located refusal. Lowering, object output, listings, LLVM and
 source reconstruction check the same condition. Startup checks before opening
 the Host, reading input or calling generated code. The raw MIR APIs, including
 `Unit::new` and `Unit::compile`, retain the whole-header refusal.

@@ -114,13 +114,13 @@ impl Host {
     }
 
     /// Ask the host a call, with the main lines kept so far; its reply.
-    /// `node` is the call terminator's node and `result` the call's
-    /// result type, which the std host's machine checks the call
-    /// against before any handler runs.
+    /// `node` is the call terminator's node, `result` the call's result
+    /// type and `meanings` the calling frame's witnesses, which the std
+    /// host's machine checks the call against before any handler runs.
     pub fn call(
         &mut self,
         request: &Request,
-        (node, result): (usize, &ir::Type),
+        (node, result, meanings): (usize, &ir::Type, &[ir::Type]),
         lines: &[(usize, Value)],
         tables: &Tables,
     ) -> Result<Result<Value, String>, Error> {
@@ -145,7 +145,7 @@ impl Host {
                     environment,
                     &[],
                     result,
-                    &[],
+                    meanings,
                 );
                 // Admission bound every call the program makes, so only a
                 // call it did not admit is refused here, with no effect.

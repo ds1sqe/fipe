@@ -488,16 +488,15 @@ mod tests {
         assert_eq!(super::super::dispatch::tag(&resource, &ctx.prelude), None);
         let node = ctx.program.bodies[ctx.program.main].node;
         drop(tables);
-        assert!(super::super::walk::show(&ctx, resource, node).is_err());
-        crate::start::with(|state| {
-            assert!(
-                matches!(&state.fault, Some(fipe::vm::Fault { reason: fipe::value::Reason::Message(message), .. }) if message == "native execution does not support resource values")
-            );
-        });
-        1
+        // Shown as the VM shows one without a written `show`.
+        assert_eq!(
+            super::super::walk::show(&ctx, resource, node),
+            Ok(Value::text("<resource>"))
+        );
+        0
     }
     #[test]
-    fn resource_value_boundary_actual_native_fits_tag_and_show_refusal() {
+    fn resource_value_boundary_actual_native_fits_tag_and_show() {
         let (unit, _) = fipe_native_core::codec::Unit::new(
             "use plain\nf = _ => plain.get\n1",
             vec![("plain".into(), "pub type Opaque\npub get: Opaque".into())],
@@ -505,7 +504,7 @@ mod tests {
         )
         .unwrap();
         let bytes = Box::leak(unit.encode().into_boxed_slice());
-        assert_eq!(crate::start::main(bytes, native_refusal), 1);
+        assert_eq!(crate::start::main(bytes, native_refusal), 0);
     }
     #[test]
     fn resource_value_boundary_native_scan_memoizes_shared_capture_edges() {

@@ -23,7 +23,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/slots.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a field read, a switch's key, an unset global's body run first |
 | `src/ops/slots.rs` | `src/vm/globals.rs` | `47ec510212ffec20` | the globals a step reads, before it runs |
 | `src/ops/calls.rs` | `src/vm/calls.rs` | `f41281e289a40301` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
-| `src/ops/calls.rs` | `src/vm/resource.rs` | `a975c96b4d7c7330` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
+| `src/ops/calls.rs` | `src/vm/resource.rs` | `4da5551ce34a447f` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `src/vm/pending.rs` | `bd8a7498c5a4d85f` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `fcb0ad583a11b440` | what an invocation runs |
@@ -38,7 +38,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/higher.rs` | `src/vm/pending.rs` | `bd8a7498c5a4d85f` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `src/vm/order.rs` | `83f11a039fe02236` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `d45113b4908bba08` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
-| `src/ops/predicates.rs` | `src/vm/resource.rs` | `a975c96b4d7c7330` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
+| `src/ops/predicates.rs` | `src/vm/resource.rs` | `4da5551ce34a447f` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
 | `src/ops/predicates.rs` | `src/value/resource.rs` | `4f88e5ee1eae65d4` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/entries.rs` | `src/vm/entries.rs` | `6da22fee28e2ab33` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
 | `src/ops/entries.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | the `Enter` statement |
@@ -46,7 +46,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/fits.rs` | `src/vm/fits.rs` | `d86cbef34a49d32b` | the shape a reply must have, whole |
 | `src/ops/fits.rs` | `src/value/resource.rs` | `4f88e5ee1eae65d4` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
 | `src/abi.rs` | `src/vm/frames.rs` | `3a2a072aac2d67b0` | a frame's locals as it opens |
-| `src/ops/priced.rs` | `src/vm/resource.rs` | `a975c96b4d7c7330` | the full resource price: type copies, selection, packed metadata, the frozen reply and input expectation |
+| `src/ops/priced.rs` | `src/vm/resource.rs` | `4da5551ce34a447f` | the full resource price: type copies, selection, packed metadata, the frozen reply and input expectation |
 | `src/ops/priced.rs` | `src/vm/fits.rs` | `d86cbef34a49d32b` | a source or retained receiver fitted at the full price |
 | `src/ops/priced.rs` | `src/vm/dispatch.rs` | `e7c05c37b0a9ee69` | charged selection and unpacking, the resource pair |
 
@@ -348,3 +348,41 @@ receiver at spot 1, where it was unreachable; `src/vm/natives.rs` adds
 `concat` to the members. The native copies take the same branch and
 member. The `src/vm/pending.rs` delta is a comment naming `Concat` among
 the complete callers; its copied code is unchanged.
+
+## Resource values review (2026-11-24)
+
+The std host's machine now issues resource values to a Carried run on
+the native Std route. `src/vm/resource.rs` adds
+`ResourceType::current_type`, the VM's `current` with the units it
+pays; the copies call it wherever the VM reads a resource value's
+type, and pay those units:
+
+- `fits.rs` nominal arm (`priced::fit`): a resource fits a resource
+  meaning when its current type equals the expected one.
+- `dispatch.rs` `select_for`: a resource receiver selects by its
+  current type; `resource_pair` compares two current types (a
+  resource's or a pack's source) after `validate_current`.
+- `resource.rs` `validate_current`: the full walk, each resource's
+  type read, each pack's metadata and layers checked.
+- `resource.rs` `Frozen::fits`: a reply's resource is compared with
+  the expected witness (the direct one, or one paid for its type).
+  The VM compares identities; one native run has one context, where
+  an identity is a current meaning. An identity of another or a
+  retired context fails the type at once, where the VM pays the walk
+  to it (unreachable from the std host).
+- `walk.rs`: equality and order of two resources take their written
+  row, else Fault as the VM does; a pair of different resource types
+  is unequal or unordered; a resource shows as `<resource>` unless a
+  row is written. Equality takes a pack's written row whatever the
+  other operand, and order does so before the resource pair, in the
+  VM's order. `defaults.rs`: the known-type check precedes the
+  resource refusal. `step.rs` `leaf`: a resource is not a leaf.
+
+A native pack's payload is data (`Packed::from_data`); no public
+constructor packs a resource with its association, so packing a
+resource value Faults and the arms that read a pack's resource
+association stay refused, unreachable. The host call passes the
+calling frame's witnesses, with which `dispatch_external` checks the
+result type before any handler. The drift fixtures, the carried and
+issued-resource `per_use` tests and the runtime's resource-arm test
+cover these on both backends.

@@ -306,15 +306,20 @@ fn forged_calls_are_refused_before_any_handler() {
     assert!(owner.external_program().is_none());
     owner.begin_external(&wall, limits, |_| Err(())).unwrap();
     let program = owner.external_program().unwrap();
-    let (node, declaration) = program
-        .bodies
+    let main = &program.bodies[program.main];
+    let (node, declaration, result) = main
+        .blocks
         .iter()
-        .flat_map(|body| &body.blocks)
-        .find_map(|block| match block.terminator {
+        .find_map(|block| match &block.terminator {
             Terminator::Call {
                 callee: crate::mir::Callee::Host(declaration),
+                dest,
                 ..
-            } => Some((*block.nodes.last().unwrap(), declaration)),
+            } => Some((
+                *block.nodes.last().unwrap(),
+                *declaration,
+                main.locals[*dest].ty.clone(),
+            )),
             _ => None,
         })
         .unwrap();
@@ -339,9 +344,23 @@ fn forged_calls_are_refused_before_any_handler() {
             "({declaration}, {node})"
         );
     }
+    // The real pair with a result type other than the site's.
+    let tuple = crate::ir::Type::Tuple(vec![result.clone(), result.clone()]);
+    let real = |result| {
+        ExternalCall::new(declaration, node, &[], &[], &[], result, &[])
+    };
+    for forged in [&unit, &tuple] {
+        assert_eq!(
+            owner
+                .dispatch_external(&mut clock, real(forged), limits)
+                .err(),
+            Some(RunError::InvalidCall),
+            "{forged:?}"
+        );
+    }
     assert!(clock.seen.is_empty(), "no handler ran");
     let reply = owner
-        .dispatch_external(&mut clock, call(declaration, node), limits)
+        .dispatch_external(&mut clock, real(&result), limits)
         .unwrap();
     assert!(matches!(reply, Reply::Value(Ok(_))));
     assert_eq!(clock.seen.len(), 1);
@@ -349,7 +368,7 @@ fn forged_calls_are_refused_before_any_handler() {
     owner.begin(&wall, limits).unwrap();
     assert_eq!(
         owner
-            .dispatch_external(&mut clock, call(declaration, node), limits)
+            .dispatch_external(&mut clock, real(&result), limits)
             .err(),
         Some(RunError::InvalidCall)
     );
@@ -429,10 +448,9 @@ fn the_admitted_program_is_the_one_for_native_emits() {
         );
         assert_eq!(emitted, admitted, "{source}");
     }
-    // A carried program that reaches a declaration the members do not
-    // cover is refused at the location `Standalone::for_native` gives; one
-    // whose every declaration is a member is emitted, which `Standalone`
-    // refuses. `wall_now ()` is ordinary.
+    // A carried program is emitted whatever the members, which
+    // `Standalone` refuses: its engine runs it against the admitted run
+    // that issues its resources. `wall_now ()` is ordinary.
     let carried =
         "use time_effects\nf: time_types.Instant -> Integer = _ => 1\n\
         time_effects.wall_now ()";
@@ -444,11 +462,11 @@ fn the_admitted_program_is_the_one_for_native_emits() {
         None,
     )
     .unwrap();
-    let refusal = standalone.for_native(&[], |_| ()).unwrap_err();
-    assert_eq!(code(carried).for_native(&[], |_| ()), Err(refusal));
     let members = &["time_effects.wall_now"];
-    assert_eq!(standalone.for_native(members, |_| ()), Err(refusal));
-    assert_eq!(code(carried).for_native(members, |_| ()), Ok(()));
+    for members in [&[][..], members] {
+        assert!(standalone.for_native(members, |_| ()).is_err());
+        assert_eq!(code(carried).for_native(members, |_| ()), Ok(()));
+    }
     let unused = "f: time_types.Instant -> Integer = _ => 1\n1";
     assert_eq!(code(unused).for_native(&[], |_| ()), Ok(()));
     assert_eq!(code(WALL).for_native(&[], |_| ()), Ok(()));
@@ -456,30 +474,43 @@ fn the_admitted_program_is_the_one_for_native_emits() {
 
 #[test]
 fn for_native_keeps_the_checked_route_when_an_engine_writes_the_tables() {
-    let carried = code(
-        "use time_effects\nf: time_types.Instant -> Integer = _ => 1\n\
-         time_effects.wall_now ()",
-    );
-    let refusal = carried.for_native(&[], |_| ()).unwrap_err();
-    let mut owner: Owner = CheckedMachine::new(profile(&["wall_now"]), None);
+    use super::test_host::{self, GEN, IO};
+    // An open host result under a resource header: the route is Unknown.
+    let modules = &[("io", IO), ("gen", GEN)];
+    let unknown = Executable::check_script(
+        "use gen\nx: Integer = gen.echo 3\nx",
+        "",
+        Vec::new(),
+        &test_host::declarations(modules),
+        crate::check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap()
+    .into_executable()
+    .unwrap();
+    let refusal = unknown.for_native(&[], |_| ()).unwrap_err();
+    let mut owner =
+        CheckedMachine::new(test_host::profile(modules, &["echo"], None), None);
     owner
-        .begin_external(&carried, RunLimits::default(), |_| Err(()))
+        .begin_external(&unknown, RunLimits::default(), |_| Err(()))
         .unwrap();
     // An engine keeps the shared tables past the borrow and clears the
     // resource flag checking set.
     let escaped = Rc::clone(&owner.external_program().unwrap().tables);
     escaped.borrow_mut().has_resources = false;
-    assert_eq!(carried.for_native(&[], |_| ()), Err(refusal));
+    assert_eq!(unknown.for_native(&[], |_| ()), Err(refusal));
     escaped.borrow_mut().has_resources = true;
 }
 
-#[test]
-fn deferred_scalar_transports_are_checked_against_the_external_call() {
+type Relay = CheckedMachine<'static, super::test_host::Host, Reply>;
+
+/// An external run of a program whose `gen.echo` is called from main and,
+/// generic, from `relay`'s body, which defers its transports.
+fn relay() -> Relay {
     use super::test_host::{self, GEN};
-    use crate::ir::Type;
-    let limits = RunLimits::default();
     let modules = &[("gen", GEN)];
-    let report = Executable::check_script(
+    let code = Executable::check_script(
         "use gen\nrelay: a -> a = v => gen.echo v\n(relay, gen.echo 3)",
         "",
         Vec::new(),
@@ -488,20 +519,28 @@ fn deferred_scalar_transports_are_checked_against_the_external_call() {
         Limits::default(),
         ProducerLimits::default(),
     )
+    .unwrap()
+    .into_executable()
     .unwrap();
-    let code = report.into_executable().unwrap();
     let mut owner =
         CheckedMachine::new(test_host::profile(modules, &["echo"], None), None);
-    owner.begin_external(&code, limits, |_| Err(())).unwrap();
+    owner
+        .begin_external(&code, RunLimits::default(), |_| Err(()))
+        .unwrap();
     assert_eq!(
         owner.installed.as_ref().unwrap().deferred.len(),
         2,
         "the retained relay defers its argument and result"
     );
-    let program = owner.external_program().unwrap();
-    let main = &program.bodies[program.main];
-    let (node, declaration, result) = main
-        .blocks
+    owner
+}
+
+/// The first direct Host call of `body`: its node, declaration and result
+/// type in the body.
+fn host_site(
+    body: &crate::mir::Body,
+) -> Option<(usize, usize, crate::ir::Type)> {
+    body.blocks
         .iter()
         .find_map(|block| match &block.terminator {
             Terminator::Call {
@@ -511,49 +550,89 @@ fn deferred_scalar_transports_are_checked_against_the_external_call() {
             } => Some((
                 *block.nodes.last().unwrap(),
                 *declaration,
-                main.locals[*dest].ty.clone(),
+                body.locals[*dest].ty.clone(),
             )),
             _ => None,
         })
-        .unwrap();
-    let mut host = test_host::Host::default();
-    let tuple = Type::Tuple(vec![result.clone(), result.clone()]);
+}
+
+#[test]
+fn deferred_scalar_transports_are_checked_against_the_external_call() {
+    let limits = RunLimits::default();
+    let owner = relay();
+    let program = owner.external_program().unwrap();
+    let (node, declaration, result) =
+        host_site(&program.bodies[program.main]).unwrap();
+    let mut host = super::test_host::Host::default();
+    let tuple = crate::ir::Type::Tuple(vec![result.clone(), result.clone()]);
     let sequence = [Value::Seq(Rc::new(vec![Value::Int(1)]))];
-    for (arguments, result) in
-        [(&sequence[..], &result), (&[Value::Int(3)][..], &tuple)]
-    {
-        assert!(matches!(
-            owner.dispatch_external(
-                &mut host,
-                ExternalCall::new(
-                    declaration,
-                    node,
-                    arguments,
-                    &[],
-                    &[],
-                    result,
-                    &[]
-                ),
-                limits,
-            ),
-            Err(RunError::UnsupportedTransport { .. })
-        ));
-    }
-    assert!(host.seen.is_empty(), "no handler ran");
-    let reply = owner.dispatch_external(
-        &mut host,
-        ExternalCall::new(
-            declaration,
-            node,
-            &[Value::Int(3)],
-            &[],
-            &[],
-            &result,
-            &[],
-        ),
-        limits,
+    let three = [Value::Int(3)];
+    let call = |arguments, result| {
+        ExternalCall::new(declaration, node, arguments, &[], &[], result, &[])
+    };
+    assert!(matches!(
+        owner.dispatch_external(&mut host, call(&sequence, &result), limits),
+        Err(RunError::UnsupportedTransport { .. })
+    ));
+    // A tuple result at main's site is not the site's: refused before the
+    // transport check.
+    assert_eq!(
+        owner
+            .dispatch_external(&mut host, call(&three, &tuple), limits)
+            .err(),
+        Some(RunError::InvalidCall)
     );
+    assert!(host.seen.is_empty(), "no handler ran");
+    let reply =
+        owner.dispatch_external(&mut host, call(&three, &result), limits);
     assert_eq!(reply, Ok(Reply::Value(Ok(Value::Int(3)))));
+    assert_eq!(host.seen.len(), 1);
+}
+
+#[test]
+fn a_generic_site_takes_its_frame_witnesses() {
+    use crate::ir::Type;
+    let limits = RunLimits::default();
+    let owner = relay();
+    let program = owner.external_program().unwrap();
+    let (body, (node, declaration, ty)) = program
+        .bodies
+        .iter()
+        .enumerate()
+        .filter(|(body, _)| *body != program.main)
+        .find_map(|(_, body)| Some((body, host_site(body)?)))
+        .unwrap();
+    let Type::Parameter(parameter) = ty else {
+        panic!("relay's echo returns its parameter");
+    };
+    assert_eq!(body.hidden, [parameter], "one witness, the parameter's");
+    let integer = host_site(&program.bodies[program.main]).unwrap().2;
+    let tuple = Type::Tuple(vec![integer.clone(), integer.clone()]);
+    let three = [Value::Int(3)];
+    let call = |result, meanings| {
+        ExternalCall::new(declaration, node, &three, &[], &[], result, meanings)
+    };
+    let mut host = super::test_host::Host::default();
+    assert_eq!(
+        owner
+            .dispatch_external(&mut host, call(&tuple, &[]), limits)
+            .err(),
+        Some(RunError::InvalidCall),
+        "without the frame's witness the site's type is the parameter"
+    );
+    // A tuple witness makes a tuple the site's own result, and its
+    // deferred transport is refused.
+    let witness = core::slice::from_ref(&tuple);
+    assert!(matches!(
+        owner.dispatch_external(&mut host, call(&tuple, witness), limits),
+        Err(RunError::UnsupportedTransport { .. })
+    ));
+    assert!(host.seen.is_empty(), "no handler ran");
+    let witness = core::slice::from_ref(&integer);
+    assert_eq!(
+        owner.dispatch_external(&mut host, call(&integer, witness), limits),
+        Ok(Reply::Value(Ok(Value::Int(3))))
+    );
     assert_eq!(host.seen.len(), 1);
 }
 

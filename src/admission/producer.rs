@@ -2103,11 +2103,13 @@ impl Executable {
     }
 
     /// Borrow the program for a native backend whose data members are
-    /// `members` (`namespace.label` keys): an ordinary program, or a data
-    /// or carried program whose every Host declaration is a member. A
-    /// carried program's resources then sit only at closed positions and
-    /// no member issues one, so the backend pays their full price and
-    /// never meets one; [`crate::vm::Standalone::for_native`] refuses it.
+    /// `members` (`namespace.label` keys): an ordinary program, a data
+    /// program whose every Host declaration is a member, or a carried
+    /// program, whose resources sit only at closed positions. A backend
+    /// runs a carried program at the full resource price, and only
+    /// against an admitted run that issues its resources
+    /// ([`super::CheckedMachine::begin_external`]);
+    /// [`crate::vm::Standalone::for_native`] refuses it.
     ///
     /// The program is the join a [`super::CheckedMachine`] installs for
     /// this code when no earlier run of its producer is installed, as
@@ -2118,8 +2120,8 @@ impl Executable {
     ///
     /// # Errors
     /// The source namespace and byte span of an open or unproved
-    /// transport position, or of a data or carried position the members
-    /// do not cover. Code without fresh script evidence, and code whose join is
+    /// transport position, or of a data position the members do not
+    /// cover. Code without fresh script evidence, and code whose join is
     /// refused, is refused at main.
     pub fn for_native<T>(
         &self,
@@ -2137,8 +2139,8 @@ impl Executable {
         // declarations, which `emit` reads as they are, are read here.
         if self.3 {
             let admitted = self.2.filter(|proof| match proof.ingress {
-                Ingress::Ordinary => true,
-                Ingress::Data | Ingress::Carried => {
+                Ingress::Ordinary | Ingress::Carried => true,
+                Ingress::Data => {
                     data_members(&self.0.program.tables.borrow(), members)
                 }
                 Ingress::Unknown => false,

@@ -50,7 +50,7 @@ impl State {
     }
 
     /// The units the run may still spend; without a budget, all.
-    const fn left(&self) -> u64 {
+    pub(super) const fn left(&self) -> u64 {
         match self.budget {
             Some(budget) => budget.saturating_sub(self.charged),
             None => u64::MAX,

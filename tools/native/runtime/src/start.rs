@@ -175,6 +175,13 @@ fn started_on(
     }
 }
 
+/// Start `unit` on the std host, never the pipe: cargo can hand a test
+/// process the pipe's descriptors.
+#[cfg(test)]
+pub fn test_started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
+    started_on(unit, run, Host::std)
+}
+
 /// Admit the run on the std host's machine, reading its input inside
 /// the gate: the admitted program, the input and the pricing; or the
 /// exit code of a refusal, written before any effect.
@@ -342,9 +349,9 @@ mod tests {
         let decoded = Unit::decode(&marked.encode()).unwrap();
         assert_eq!(decoded, marked);
         assert_eq!(decoded.fingerprint, raw_unit(source, header).fingerprint);
-        assert!(decoded
-            .compile_checked()
-            .is_err_and(|error| error.contains("at main bytes")));
+        // A carried program checks; the recorded fingerprint is the raw
+        // program's, not the join's, so startup refuses it.
+        assert!(decoded.compile_checked().is_ok());
         assert_eq!(started(&decoded.encode(), generated), 2);
         assert_eq!(CALLS.load(Ordering::SeqCst), 0);
         let ordinary = raw_unit("1", "type resource Table");
@@ -600,17 +607,37 @@ mod admission_tests {
             (declaration + 1, node),
             (usize::MAX, node),
         ];
+        let refused = |reply: &Result<Result<Value, String>, _>| {
+            matches!(reply, Ok(Err(reason))
+                if reason == "the run cannot continue: InvalidCall")
+        };
         for (declaration, node) in forged {
-            let reply =
-                host.call(&call(declaration), (node, &result), &[], &tables);
-            assert!(
-                matches!(&reply, Ok(Err(reason))
-                    if reason == "the run cannot continue: InvalidCall"),
-                "{declaration} at {node}"
+            let reply = host.call(
+                &call(declaration),
+                (node, &result, &[]),
+                &[],
+                &tables,
             );
+            assert!(refused(&reply), "{declaration} at {node}");
+        }
+        // The real pair with a result type other than the site's: the
+        // handler would issue, and a projection price, what the engine
+        // chose.
+        let forged_results = [
+            fipe::ir::Type::Unit,
+            fipe::ir::Type::Tuple(vec![result.clone(), result.clone()]),
+        ];
+        for forged in &forged_results {
+            let reply = host.call(
+                &call(declaration),
+                (node, forged, &[]),
+                &[],
+                &tables,
+            );
+            assert!(refused(&reply), "{forged:?}");
         }
         let reply =
-            host.call(&call(declaration), (node, &result), &[], &tables);
+            host.call(&call(declaration), (node, &result, &[]), &[], &tables);
         assert!(matches!(reply, Ok(Ok(_))));
     }
 }

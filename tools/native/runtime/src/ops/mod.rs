@@ -270,6 +270,16 @@ impl Frame {
         }
     }
 
+    /// The frame's witnesses, copied.
+    fn witnesses(&self) -> dispatch::Types {
+        dispatch::Types(
+            self.meanings
+                .iter()
+                .map(|meaning| dispatch::copy(meaning.as_type()))
+                .collect(),
+        )
+    }
+
     /// The type of a local, witnesses in place (`Machine::local_type`),
     /// charged at the full resource price.
     fn local_type_priced(
@@ -324,7 +334,8 @@ pub fn misfit(value: &Value, ty: &ir::Type) -> Result<Option<String>, Reason> {
         let line = ctx.program.bodies[ctx.program.main].node;
         let fitted =
             priced::Frozen::capture(&ctx, ty, line).and_then(|expected| {
-                Ok((!expected.fits(value, line)?).then(|| expected.named()))
+                let fits = expected.fits(value, &ctx.tables(), line)?;
+                Ok((!fits).then(|| expected.named()))
             });
         return fitted.map_err(|Faulted| {
             start::with(|state| state.fault.take().expect("the Fault").reason)

@@ -6,21 +6,26 @@
 //! `charges_resources` holds; the admission meter and transfer layout do
 //! not exist natively, so only `pay` and `layout_pay` are copied.
 //!
-//! A Carried program reaches only data members, so no resource value
-//! exists natively: every data-only scan answers true after its price,
-//! and the arms that read a resource or a pack's association proof are
-//! unreachable. The VM's packs are checked and carry an association,
-//! the distinct meanings of their two types; a native pack stands for
-//! one, so the scan enters its payload and an association comparison
-//! pays that count.
+//! A resource value is one the std host's machine issued, whose type
+//! names the run's meanings through identities of the tables' resource
+//! cache: `ResourceType::current_type` reads it back over the current
+//! meanings at the VM's price, and a reply's resource fits when that type
+//! equals the expected one, as the VM compares identities. The VM's packs
+//! are checked and carry an association, the distinct meanings of their
+//! two types; a native pack stands for one, so the scan enters its payload
+//! and an association comparison pays that count. A native pack's payload
+//! is data (`Packed::from_data`): no public constructor packs a resource,
+//! so the arms that read a pack's resource association are unreachable
+//! and refuse.
 use super::{
     calls,
     dispatch::{self, Selected, Types},
     fail, pay, Ctx, Faulted,
 };
+use crate::start;
 use fipe::{
     ir::{self, Type},
-    value::{Packed, Prelude, Reason, Value},
+    value::{resource::ResourceRef, Packed, Prelude, Reason, Value},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,6 +44,19 @@ fn resource_value(node: usize) -> Faulted {
             "native execution does not support resource values".into(),
         ),
     )
+}
+
+/// `resource::current`: a resource value's type over the run's meanings,
+/// paid as the VM pays it, within what the run may still spend.
+fn current(
+    reference: &ResourceRef,
+    tables: &ir::Tables,
+    node: usize,
+) -> Result<Type, Faulted> {
+    let left = start::with(|state| state.budget.map(|_| state.left()));
+    let (ty, spent) = reference.resource_type().current_type(tables, left);
+    pay(spent, node)?;
+    ty.map_err(|reason| fail(node, reason))
 }
 
 /// A row by `dispatch::select_for`, at the run's price.
@@ -510,8 +528,9 @@ pub(super) fn select_for(
     if let Some(value @ Value::Packed(_)) = value {
         return packed_select(tables, prelude, member, ty, value, node);
     }
-    if let Some(Value::Resource(_)) = value {
-        return Err(resource_value(node));
+    if let Some(Value::Resource(reference)) = value {
+        let current = Types(vec![current(reference, tables, node)?]);
+        return select(tables, member, &current.0[0], None, node);
     }
     if let Some(ty) = ty {
         if concrete(ty, node)? {
@@ -647,17 +666,55 @@ fn data_only(value: &Value, node: usize) -> Result<bool, Faulted> {
     Ok(true)
 }
 
-/// `validate_current`: a data-only value is valid.
+/// `validate_current`: a data-only value is valid; otherwise each
+/// resource's type is read over the current meanings and each pack's
+/// metadata and layers checked, each shared allocation once.
 fn validate_current(
     value: &Value,
-    _tables: &ir::Tables,
+    tables: &ir::Tables,
     node: usize,
 ) -> Result<(), Faulted> {
     if data_only(value, node)? {
-        Ok(())
-    } else {
-        Err(resource_value(node))
+        return Ok(());
     }
+    let mut pending = vec![value];
+    let mut seen = BTreeSet::new();
+    while let Some(value) = pending.pop() {
+        pay(1, node)?;
+        if allocation(value).is_some_and(|key| !seen.insert(key)) {
+            continue;
+        }
+        match value {
+            Value::Resource(reference) => {
+                drop(current(reference, tables, node)?);
+            }
+            Value::Packed(packed) => {
+                drop(packed_type(packed, false, tables, node)?);
+                drop(packed_type(packed, true, tables, node)?);
+                if let Value::Packed(inner) = packed.value() {
+                    if !packed_link(packed, inner, node)? {
+                        return Err(host(node, "packed layers do not agree"));
+                    }
+                }
+                pending.push(packed.value());
+            }
+            Value::Seq(x) | Value::Tuple(x) => {
+                pay(units(x.len()), node)?;
+                pending.extend(x.iter());
+            }
+            Value::Record(x) => {
+                pay(units(x.fields.len()), node)?;
+                pending.extend(&x.fields);
+            }
+            Value::Function(x) => {
+                pay(units(x.captures.len() + x.filled.len()), node)?;
+                pending.extend(&x.captures);
+                pending.extend(&x.filled);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// `packed_type`: a pack's source or target copied without session
@@ -820,7 +877,7 @@ fn fit(
             }
             (Type::Meaning { index, arguments }, value) => fit_nominal(
                 value,
-                (*index, arguments),
+                (ty, *index, arguments),
                 (tables, prelude),
                 &mut queue,
                 node,
@@ -834,11 +891,12 @@ fn fit(
     Ok(true)
 }
 
-/// A nominal arm of `fit`: a scalar by its kind, a sequence by its
-/// elements, an opaque type as data, a record by its fields.
+/// A nominal arm of `fit`: a resource by its current type, a scalar by
+/// its kind, a sequence by its elements, an opaque type as data, a record
+/// by its fields.
 fn fit_nominal<'v>(
     value: &'v Value,
-    (index, arguments): (usize, &[Type]),
+    (ty, index, arguments): (&Type, usize, &[Type]),
     (tables, prelude): (&ir::Tables, &Prelude),
     queue: &mut impl FnMut(
         &'v Value,
@@ -851,7 +909,13 @@ fn fit_nominal<'v>(
     let index = &index;
     Ok(match tables.meanings.get(*index) {
         None => false,
-        Some(meaning) if meaning.resource => false,
+        Some(meaning) if meaning.resource => match value {
+            Value::Resource(reference) => {
+                let current = Types(vec![current(reference, tables, node)?]);
+                equal_current(ty, &current.0[0], node)?
+            }
+            _ => false,
+        },
         Some(_) if Some(*index) == prelude.integer => {
             matches!(value, Value::Int(_) | Value::Big(_))
         }
@@ -1045,7 +1109,7 @@ fn comparison_operands(
         if index == spot {
             continue;
         }
-        if resource_pair(value, other, node)? == Some(false) {
+        if resource_pair(value, other, tables, node)? == Some(false) {
             return if eq {
                 Ok(false)
             } else {
@@ -1090,17 +1154,34 @@ fn comparison_operands(
     Ok(true)
 }
 
-/// `dispatch::resource_pair`: two data-only values have no resource
-/// order to compare.
+/// `dispatch::resource_pair`: whether two values that are not both
+/// data have the same current resource type, a resource's or a pack's
+/// source; `None` when neither has one.
 pub(super) fn resource_pair(
     a: &Value,
     b: &Value,
+    tables: &ir::Tables,
     node: usize,
 ) -> Result<Option<bool>, Faulted> {
     if data_only(a, node)? && data_only(b, node)? {
         return Ok(None);
     }
-    Err(resource_value(node))
+    validate_current(a, tables, node)?;
+    validate_current(b, tables, node)?;
+    let current = |value: &Value| -> Result<Option<Types>, Faulted> {
+        match value {
+            Value::Resource(x) => {
+                Ok(Some(Types(vec![current(x, tables, node)?])))
+            }
+            Value::Packed(x) => packed_type(x, false, tables, node).map(Some),
+            _ => Ok(None),
+        }
+    };
+    match (current(a)?, current(b)?) {
+        (Some(a), Some(b)) => equal_current(&a.0[0], &b.0[0], node).map(Some),
+        (None, None) => Ok(None),
+        _ => Ok(Some(false)),
+    }
 }
 
 /// `Machine::field_value` of a pack: the payload must fit its source.
@@ -1220,6 +1301,8 @@ pub(super) struct Frozen {
     templates: BTreeMap<usize, Template>,
     prelude: std::rc::Rc<Prelude>,
     label: String,
+    /// The root is a resource type, whose witness capture paid.
+    direct: bool,
     association: Vec<usize>,
 }
 
@@ -1304,6 +1387,7 @@ impl Frozen {
             root,
             templates,
             prelude: std::rc::Rc::clone(&ctx.prelude),
+            direct: false,
             association: Vec::new(),
         };
         loop {
@@ -1358,6 +1442,7 @@ impl Frozen {
         if let Type::Meaning { index, .. } = &self.root.0[0] {
             if self.templates[index].resource {
                 self.witness(&self.root.0[0], node)?;
+                self.direct = true;
             }
         }
         pay(1, node)?;
@@ -1601,10 +1686,12 @@ impl Frozen {
         format!("{} {}", if vowel { "an" } else { "a" }, self.label)
     }
 
-    /// `Frozen::fits` when the run charges resources.
+    /// `Frozen::fits` when the run charges resources; a resource value's
+    /// identities are read over `tables`, the run's.
     pub(super) fn fits(
         &self,
         value: &Value,
+        tables: &ir::Tables,
         node: usize,
     ) -> Result<bool, Faulted> {
         let empty = ir::Tables::default();
@@ -1638,7 +1725,12 @@ impl Frozen {
             };
             match (ty, value) {
                 (Type::Meaning { .. }, value) => {
-                    if !self.fits_nominal(ty, value, &mut pending, node)? {
+                    if !self.fits_nominal(
+                        ty,
+                        (value, tables),
+                        &mut pending,
+                        node,
+                    )? {
                         return Ok(false);
                     }
                 }
@@ -1692,7 +1784,7 @@ impl Frozen {
     fn fits_nominal<'v>(
         &self,
         ty: &Type,
-        value: &'v Value,
+        (value, tables): (&'v Value, &ir::Tables),
         pending: &mut Vec<(&'v Value, Types)>,
         node: usize,
     ) -> Result<bool, Faulted> {
@@ -1703,8 +1795,27 @@ impl Frozen {
         let template = &self.templates[index];
         let prelude = &self.prelude;
         if template.resource {
-            // Only a resource value fits, and none crosses natively.
-            return Ok(false);
+            let Value::Resource(reference) = value else {
+                return Ok(false);
+            };
+            // The expected witness: the root's, paid at capture, or this
+            // type's now.
+            if !self.direct {
+                self.witness(ty, node)?;
+            }
+            // The VM compares the two witnesses identity by identity; one
+            // run has one context, where an identity is a current meaning.
+            // ponytail: an identity of another or a retired context fails
+            // the whole type at once, unpaid, where the VM pays the walk
+            // to it; the std host issues none. A per-identity answer from
+            // `current_type` would close it.
+            let Ok(actual) =
+                reference.resource_type().current_type(tables, None).0
+            else {
+                return Ok(false);
+            };
+            let actual = Types(vec![actual]);
+            return equal_current(ty, &actual.0[0], node);
         } else if Some(*index) == prelude.integer {
             return Ok(matches!(value, Value::Int(_) | Value::Big(_)));
         } else if Some(*index) == prelude.f32 {
@@ -1727,7 +1838,12 @@ impl Frozen {
             }
         } else if template.constructors.is_empty() {
             if !data_only(value, node)? {
-                return Err(resource_value(node));
+                // A pack would be checked against its association; a
+                // native pack holds only data.
+                return match value {
+                    Value::Packed(_) => Err(resource_value(node)),
+                    _ => Ok(false),
+                };
             }
         } else {
             let Value::Record(record) = value else {
@@ -1776,5 +1892,152 @@ impl Frozen {
             return Err(resource_value(node));
         }
         Ok(Some(part))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fipe::value::resource::{ResourceDomain, ResourceType};
+    use std::rc::Rc;
+
+    /// An `Instant` of another check's tables: none of its identities is
+    /// the run's.
+    fn foreign() -> Value {
+        let mut declarations = fipe::decl::Declarations::new();
+        for (name, text) in fipe::library::time::DECLARATIONS {
+            declarations.module(name, text).unwrap();
+        }
+        let module = fipe::parse::parse(fipe::lex::lex(
+            "use time_types\nf: time_types.Instant -> Integer = _ => 1\n1",
+        ))
+        .unwrap();
+        let unit = fipe::check::check(
+            &module,
+            &declarations,
+            &[],
+            fipe::check::Options::default(),
+        )
+        .unwrap();
+        let ty =
+            ResourceType::registered(&unit.tables(), "time_types", "Instant")
+                .unwrap();
+        ResourceDomain::new().issue(&ty, Rc::from(&b"foreign"[..]))
+    }
+
+    fn fault() -> Option<Reason> {
+        start::with(|state| state.fault.take()).map(|fault| fault.reason)
+    }
+
+    fn message(text: &str) -> Reason {
+        Reason::Message(text.into())
+    }
+
+    /// The resource arms of a carried run, on Instants the run's tables
+    /// issue: fitting, the pair, selection, the walks and a reply.
+    fn resource_arms(out: &mut Value) -> u32 {
+        use super::super::walk;
+        let ctx = Ctx::get();
+        assert!(ctx.charges, "a carried run pays the full price");
+        let node = ctx.program.bodies[ctx.program.main].node;
+        let tables = ctx.tables();
+        let issued =
+            ResourceType::registered(&tables, "time_types", "Instant").unwrap();
+        let instant = issued.current_type(&tables, None).0.unwrap();
+        let domain = ResourceDomain::new();
+        let a = domain.issue(&issued, Rc::from(&b"a"[..]));
+        let b = domain.issue(&issued, Rc::from(&b"b"[..]));
+        let other = foreign();
+        let int = Value::Int(1);
+        let prelude = &ctx.prelude;
+        // A resource's type costs what the VM's `current` costs; it fits
+        // that type, and a foreign one Faults there.
+        let before = start::with(|state| state.charged);
+        let price = issued.current_type(&tables, None).1;
+        let read = Types(vec![current(
+            match &a {
+                Value::Resource(reference) => reference,
+                _ => unreachable!(),
+            },
+            &tables,
+            node,
+        )
+        .unwrap()]);
+        assert!(dispatch::equal(&read.0[0], &instant));
+        assert_eq!(start::with(|state| state.charged) - before, price);
+        assert!(fit(&a, &instant, &tables, prelude, node).unwrap());
+        assert!(!fit(&int, &instant, &tables, prelude, node).unwrap());
+        assert!(fit(&other, &instant, &tables, prelude, node).is_err());
+        assert!(matches!(fault(), Some(Reason::Host(_))));
+        // The pair compares current types.
+        assert_eq!(resource_pair(&a, &b, &tables, node), Ok(Some(true)));
+        assert_eq!(resource_pair(&a, &int, &tables, node), Ok(Some(false)));
+        assert_eq!(resource_pair(&int, &int, &tables, node), Ok(None));
+        assert!(resource_pair(&a, &other, &tables, node).is_err());
+        assert!(matches!(fault(), Some(Reason::Host(_))));
+        // A resource receiver selects by its current type, among the
+        // member's rows: one the tables lack is refused there.
+        assert!(
+            select_for(&tables, prelude, usize::MAX, None, Some(&a), node)
+                .is_err()
+        );
+        assert_eq!(
+            fault(),
+            Some(Reason::Host("invalid dispatch reference".into()))
+        );
+        // The reply expectation: only a resource of its type fits.
+        drop(tables);
+        let expected = Frozen::capture(&ctx, &instant, node).unwrap();
+        let tables = ctx.tables();
+        assert!(expected.fits(&a, &tables, node).unwrap());
+        assert!(!expected.fits(&int, &tables, node).unwrap());
+        assert!(!expected.fits(&other, &tables, node).unwrap());
+        drop(tables);
+        // The walks: no intrinsic equality or order, `<resource>` shown.
+        assert!(walk::eq(&ctx, a.clone(), b.clone(), node).is_err());
+        assert_eq!(
+            fault(),
+            Some(message("resource has no intrinsic equality"))
+        );
+        assert_eq!(
+            walk::eq(&ctx, a.clone(), int.clone(), node),
+            Ok(prelude.bool(false))
+        );
+        assert!(walk::cmp(&ctx, a.clone(), b, node).is_err());
+        assert_eq!(
+            fault(),
+            Some(message("resource has no intrinsic ordering"))
+        );
+        assert!(walk::cmp(&ctx, a.clone(), int, node).is_err());
+        assert_eq!(
+            fault(),
+            Some(message(
+                "different resource types have no intrinsic ordering"
+            ))
+        );
+        let pair = Value::Tuple(Rc::new(vec![a, Value::Int(2)]));
+        assert_eq!(
+            walk::show(&ctx, pair, node),
+            Ok(Value::text("(<resource>, 2)"))
+        );
+        *out = Value::Int(1);
+        0
+    }
+
+    #[test]
+    fn issued_resources_take_the_vm_resource_arms() {
+        let host = fipe_host::sources()
+            .iter()
+            .map(|(name, text)| (String::from(*name), String::from(*text)))
+            .collect();
+        let (unit, _) = fipe_native_core::codec::Unit::new_checked(
+            "use time_effects\nf: time_types.Instant -> Integer = _ => 1\n\
+             1 == 1",
+            host,
+            vec![],
+        )
+        .unwrap();
+        let bytes = unit.encode();
+        assert_eq!(start::test_started(&bytes, resource_arms), 0);
     }
 }

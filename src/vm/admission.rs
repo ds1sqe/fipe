@@ -4201,6 +4201,34 @@ pub fn scalar_transport(
     value && parameters.get(position).is_none_or(scalar_type)
 }
 
+/// The result type of an external call site in `body`: its `dest` local's
+/// type with the calling frame's `meanings` in place of the body's hidden
+/// parameters, as the VM's frame substitutes it, paid on `meter`; `None`
+/// for an index the program does not have.
+pub fn external_site_result(
+    program: &crate::mir::Program,
+    (body, dest): (usize, usize),
+    meanings: &[Type],
+    meter: &Rc<RunMeter>,
+) -> Result<Option<Type>, crate::value::Reason> {
+    let Some(body) = program.bodies.get(body) else {
+        return Ok(None);
+    };
+    let Some(local) = body.locals.get(dest) else {
+        return Ok(None);
+    };
+    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let mut copied = super::resource::materialize(
+        &local.ty,
+        &body.hidden,
+        meanings,
+        &program.tables.borrow(),
+        &work,
+        &mut Ok,
+    )?;
+    Ok(copied.0.pop())
+}
+
 /// The resource type at `path` of an external call's `result`, frozen
 /// afresh under the installed run's pricing and paid on `meter`; no owed
 /// VM call is read or charged.

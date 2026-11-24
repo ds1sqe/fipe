@@ -359,3 +359,74 @@ fn carried_replies_and_input_pay_the_full_price_natively() {
         assert_ne!(run(price - 1), unbounded, "{name}");
     }
 }
+
+/// Resource values the std host issues: an `Instant` held in a global,
+/// a tuple and a sequence, fitted as a reply and passed back to the
+/// host, at the VM's full price natively.
+#[test]
+fn issued_resources_run_natively_at_the_vm_price() {
+    use fipe::value::{
+        resource::{ResourceDomain, ResourceType},
+        Value,
+    };
+    let header = header("../host/decl", true);
+    let global = "use time_effects\nstart = time_effects.monotonic_now ()\n\
+        start | { Ok i => time_effects.elapsed i i, Err e => Err e }\n";
+    let aliases = "use time_effects\npair = time_effects.monotonic_now () \
+        | { Ok i => Ok (i, [i]), Err e => Err e }\n\
+        pair | { Ok (i, j) => time_effects.elapsed i i, Err e => Err e }\n";
+    for (name, main) in [("global", global), ("aliases", aliases)] {
+        let (unit, code) =
+            Unit::new_checked(main, header.clone(), vec![]).unwrap();
+        let checked = unit.standalone().unwrap();
+        assert_eq!(
+            checked.native_route(&[]),
+            Ok(fipe::vm::NativeRoute::Carried)
+        );
+        // The VM's price with the std host's answers: an Instant of the
+        // registered type, as its clock issues one, then a zero Duration.
+        let price = checked.with_machine(None, |program, machine| {
+            let mut outcome = machine.start(None).unwrap();
+            let mut calls = 0;
+            loop {
+                match outcome {
+                    Outcome::Done(result) => {
+                        assert!(result.is_ok(), "{name}: {result:?}");
+                        break machine.charged();
+                    }
+                    Outcome::Request(_) => {
+                        let tables = program.tables.borrow();
+                        let prelude = fipe::value::Prelude::new(&tables);
+                        let reply = if calls == 0 {
+                            let ty = ResourceType::registered(
+                                &tables,
+                                "time_types",
+                                "Instant",
+                            )
+                            .unwrap();
+                            ResourceDomain::new()
+                                .issue(&ty, std::rc::Rc::from(&b"t"[..]))
+                        } else {
+                            Value::Int(0)
+                        };
+                        drop(tables);
+                        calls += 1;
+                        outcome =
+                            machine.reply(Reply::Value(Ok(prelude.ok(reply))));
+                    }
+                }
+            }
+        });
+        let executable = common::executable(name, &unit, &code);
+        let unbounded = standalone(&executable, u64::MAX / 4);
+        assert_eq!(unbounded, (Some(0), b"0\n".to_vec(), Vec::new()), "{name}");
+        assert_eq!(standalone(&executable, price), unbounded, "{name}");
+        assert_ne!(standalone(&executable, price - 1), unbounded, "{name}");
+        // The pipe's peer prices nothing: refused before any frame.
+        assert_eq!(
+            native(name, &unit, &code),
+            (String::from("<no frame>"), 0, 0),
+            "{name}"
+        );
+    }
+}

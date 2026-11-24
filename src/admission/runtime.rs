@@ -174,10 +174,13 @@ impl RunView<'_> {
 /// [`CheckedMachine::dispatch_external`].
 ///
 /// `declaration` and `node` name the call; dispatch refuses a pair the
-/// admitted program does not contain. `parameters`, `result` and `meanings`
-/// are the call's instantiated contract as the engine knows it (empty
-/// slices when it knows only the result); the engine checks the reply
-/// against `result` itself.
+/// admitted program does not contain. `parameters` are the call's
+/// instantiated parameter types as the engine knows them (empty when it
+/// knows only the result). `result` must be the site's own result type:
+/// the type of the terminator's destination local with `meanings`, the
+/// calling frame's witnesses, in place of its body's hidden parameters;
+/// dispatch refuses any other. The engine checks the reply against
+/// `result` itself.
 #[non_exhaustive]
 #[derive(Clone, Copy)]
 pub struct ExternalCall<'call> {
@@ -188,6 +191,8 @@ pub struct ExternalCall<'call> {
     pub environment: &'call [(usize, Value)],
     pub parameters: &'call [crate::ir::Type],
     pub result: &'call crate::ir::Type,
+    /// The calling frame's witnesses, in the order of its body's hidden
+    /// parameters (empty for a frame without any).
     pub meanings: &'call [crate::ir::Type],
 }
 impl<'call> ExternalCall<'call> {
@@ -242,8 +247,8 @@ struct Installed<'binding, H, R> {
     /// Admitted Host declaration -> profile selector.
     hosts: Vec<(usize, usize)>,
     /// For a run an external engine executes: each direct call site of an
-    /// admitted Host declaration, as (call node, declaration, selector).
-    external: Option<Vec<(usize, usize, usize)>>,
+    /// admitted Host declaration.
+    external: Option<Vec<ExternalSite>>,
     /// Intrinsic declarations whose natives are installed.
     natives: Vec<usize>,
     /// Generic scalar transports the gate could only check at the actual call.
@@ -2351,8 +2356,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// meter, charged per projection. Grants stay the handler's policy.
     ///
     /// # Errors
-    /// `InvalidCall` without an external run, or for a declaration or node
-    /// the admitted program does not pair; `UnsupportedTransport` for an
+    /// `InvalidCall` without an external run, for a declaration or node
+    /// the admitted program does not pair, or for a `result` other than
+    /// the site's own under `meanings`; `UnsupportedTransport` for an
     /// actual non-scalar deferred transport; a limit refusal. No handler
     /// runs on any refusal.
     pub fn dispatch_external(
@@ -2369,13 +2375,33 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             u64::try_from(sites.len())
                 .map_err(|_| meter.refuse(super::RunBound::Work))?,
         )?;
-        let selector = sites
+        let site = sites
             .iter()
-            .find(|(node, declaration, _)| {
-                (*node, *declaration) == (call.node, call.declaration)
+            .find(|site| {
+                (site.node, site.declaration) == (call.node, call.declaration)
             })
-            .map(|(_, _, selector)| *selector)
             .ok_or(RunError::InvalidCall)?;
+        let selector = site.selector;
+        // The engine cannot choose the result type a handler issues or a
+        // projection prices: it must be the site's own.
+        let result = crate::vm::admission::external_site_result(
+            program,
+            (site.body, site.dest),
+            call.meanings,
+            &meter,
+        )
+        .map_err(|_| {
+            meter
+                .exhausted()
+                .map_or(RunError::InvalidCall, RunError::from)
+        })?;
+        let result =
+            crate::value::resource::Forest(result.into_iter().collect());
+        if !result.0.first().is_some_and(|result| {
+            crate::value::resource::type_equal(result, call.result)
+        }) {
+            return Err(RunError::InvalidCall);
+        }
         let tables = program.tables.borrow();
         let (namespace, site) = tables
             .nodes
@@ -2433,7 +2459,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 environment: call.environment,
                 parameters: call.parameters,
                 result: call.result,
-                meanings: call.meanings,
+                // The callee's selected witnesses, which the VM's checked
+                // call shape carries, are not the engine's to name.
+                meanings: &[],
                 project: &mut project,
             },
         );
@@ -2754,20 +2782,36 @@ fn lookup(
     Ok(())
 }
 
+/// One direct call site of an admitted Host declaration in an external run.
+struct ExternalSite {
+    /// The IR node of the call terminator.
+    node: usize,
+    declaration: usize,
+    selector: usize,
+    /// The body of the block and the terminator's destination local, whose
+    /// type is the call's result type.
+    body: usize,
+    dest: usize,
+}
+
 /// Each block of `program` whose terminator calls an admitted Host
-/// declaration directly, as (terminator node, declaration, selector).
+/// declaration directly.
 fn external_sites(
     program: &crate::mir::Program,
     hosts: &[(usize, usize)],
     meter: &RunMeter,
-) -> Result<Vec<(usize, usize, usize)>, RunError> {
+) -> Result<Vec<ExternalSite>, RunError> {
     let mut sites = Vec::new();
-    for block in program.bodies.iter().flat_map(|body| &body.blocks) {
+    let blocks = program.bodies.iter().enumerate().flat_map(|(body, code)| {
+        code.blocks.iter().map(move |block| (body, block))
+    });
+    for (body, block) in blocks {
         meter.work(1)?;
         let crate::mir::Terminator::Call {
             callee:
                 crate::mir::Callee::Host(declaration)
                 | crate::mir::Callee::Native(declaration),
+            dest,
             ..
         } = &block.terminator
         else {
@@ -2784,7 +2828,13 @@ fn external_sites(
             hosts.iter().find(|(admitted, _)| admitted == declaration)
         {
             meter.edges(1)?;
-            sites.push((*node, *declaration, *selector));
+            sites.push(ExternalSite {
+                node: *node,
+                declaration: *declaration,
+                selector: *selector,
+                body,
+                dest: *dest,
+            });
         }
     }
     Ok(sites)

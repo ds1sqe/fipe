@@ -381,35 +381,20 @@ fn repl_read_error_closes_before_retaining_exit_two() {
 }
 
 /// `fipe run` and native Std grant every time group; a program whose
-/// values carry an `Instant` runs but has no native build.
+/// values carry an `Instant` runs natively as it runs.
 #[cfg(target_os = "linux")]
 #[test]
-fn time_is_granted_and_an_instant_has_no_native_build() {
+fn time_is_granted_and_an_instant_runs_natively() {
     let dir = scratch("time-standard");
     let script = "start = time_effects.monotonic_now ()\n1\n";
     fs::write(dir.join("instant.fipe"), script).unwrap();
-    assert_eq!(
-        shown(&fipe(&dir, &["run", "instant.fipe"], b"")),
-        ("1\n".into(), String::new(), 0)
-    );
-    let runtime = runtime().to_str().unwrap();
-    let args = ["build", "instant.fipe", "-o", "instant.exe"];
-    assert_eq!(
-        shown(&fipe(
-            &dir,
-            &[&args[..], &["--runtime", runtime]].concat(),
-            b""
-        )),
-        (
-            String::new(),
-            "fipe: native execution cannot carry this program's values at \
-             main bytes 38..39\n"
-                .into(),
-            2
-        )
-    );
-    assert!(!dir.join("instant.exe").exists());
-    assert!(!dir.join("instant.o").exists());
+    let native = built(&dir, "instant.fipe");
+    for out in [
+        fipe(&dir, &["run", "instant.fipe"], b""),
+        run_exe(&dir, &native, &[], b"", &[]),
+    ] {
+        assert_eq!(shown(&out), ("1\n".into(), String::new(), 0));
+    }
     let script = "time_effects.sleep (time_types.Duration 1000000)\n\
                   time_effects.wall_now ()\n";
     fs::write(dir.join("wall.fipe"), script).unwrap();
@@ -1436,9 +1421,8 @@ fn host_profile_refusals_exit_two_before_loading() {
 }
 
 /// `build --host-profile standard|none` carries the profile's library,
-/// so the executable prints what `run` prints; a program whose values
-/// native transport cannot carry is refused at build, located; Legacy
-/// is unchanged.
+/// so the executable prints what `run` prints, a program holding an
+/// `Instant` too; Legacy is unchanged.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn library_profile_builds_run_natively_and_legacy_is_unchanged() {
@@ -1450,6 +1434,10 @@ fn library_profile_builds_run_natively_and_legacy_is_unchanged() {
         "use std.path\npath.parse \"a/b\" | { Ok p => path.components p, Err _ => [] }\n",
     );
     write("m.fipe", "use std.time\ntime.monotonic_now ()\n");
+    write(
+        "f.fipe",
+        "use std.time\nf: time.Instant -> Integer = _ => 1\n1\n",
+    );
     write("e.fipe", "use std.env\nenv.args ()\n");
     write("g.fipe", "use std.env\nenv.get \"HOME\"\n");
     write("hello.fipe", "42\n");
@@ -1460,31 +1448,14 @@ fn library_profile_builds_run_natively_and_legacy_is_unchanged() {
         assert_eq!(shown(&ran), ok("[\"a\", \"b\"]\n"), "{profile}");
     }
     let runtime = runtime().to_str().unwrap();
-    let refused = fipe(
-        &dir,
-        &[
-            "build",
-            "m.fipe",
-            "-o",
-            "m.exe",
-            "--runtime",
-            runtime,
-            "--host-profile",
-            "standard",
-        ],
-        b"",
-    );
-    assert_eq!(
-        shown(&refused),
-        (
-            String::new(),
-            "fipe: native execution cannot carry this program's values at \
-             main bytes 13..34\n"
-                .into(),
-            2
-        )
-    );
-    assert!(!dir.join("m.exe").exists());
+    // An issued `Instant` and a carried program: what `run` prints.
+    for (file, expected) in [("m.fipe", "<resource>\n"), ("f.fipe", "1\n")] {
+        let exe = built_with(&dir, file, &["--host-profile", "standard"]);
+        let native = shown(&run_exe(&dir, &exe, &[], b"", &[]));
+        assert_eq!(native, ok(expected), "{file}");
+        let run = ["run", "--host-profile", "standard", file];
+        assert_eq!(shown(&fipe(&dir, &run, b"")), native, "{file}");
+    }
     // The native std host answers the `environment` members through the
     // Standard profile, as `run` does: the arguments are granted, the
     // variables unavailable.

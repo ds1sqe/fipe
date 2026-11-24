@@ -27,7 +27,11 @@ pub const fn is_float(value: &Value) -> bool {
 pub const fn leaf(value: &Value) -> bool {
     !matches!(
         value,
-        Value::Record(_) | Value::Seq(_) | Value::Tuple(_) | Value::Packed(_)
+        Value::Resource(_)
+            | Value::Record(_)
+            | Value::Seq(_)
+            | Value::Tuple(_)
+            | Value::Packed(_)
     )
 }
 

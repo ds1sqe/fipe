@@ -58,7 +58,7 @@ pub fn invoke(
             declaration,
             args,
             mut result,
-        } => native(ctx, declaration, args, result.0.pop(), node),
+        } => native(ctx, (declaration, None), args, result.0.pop(), node),
         Invoke::Value(value) => Ok(value),
         Invoke::Global(definition) => super::slots::global(definition),
     }
@@ -152,10 +152,17 @@ pub fn call(
     let args = values;
     match callee {
         Callee::Body(body) => enter(*body, &args, &[], &copied.0),
-        Callee::Native(op) => native(&ctx, *op, args, result.0.pop(), node),
-        Callee::Host(declaration) => {
-            host(&ctx, *declaration, args, &result.0[0], node)
+        Callee::Native(op) => {
+            native(&ctx, (*op, Some(&frame)), args, result.0.pop(), node)
         }
+        Callee::Host(declaration) => host(
+            &ctx,
+            &frame.witnesses().0,
+            *declaration,
+            args,
+            &result.0[0],
+            node,
+        ),
         Callee::Derived { kind, ty } => {
             let ty = frame.substitute_priced(&ctx, ty, node)?;
             walk::derived(&ctx, *kind, args, ty, node)
@@ -349,10 +356,12 @@ fn adapter_call(
     call_value(ctx, &function, args, node)
 }
 
-/// A native: its value, a host's declaration among them a host call.
+/// A native: its value, a host's declaration among them a host call,
+/// made from `frame` at a call terminator (none elsewhere, where the std
+/// host's machine admits no call).
 pub fn native(
     ctx: &Ctx,
-    op: usize,
+    (op, frame): (usize, Option<&Frame>),
     args: Vec<Value>,
     result: Option<ir::Type>,
     node: usize,
@@ -362,6 +371,7 @@ pub fn native(
     let Some(native) = ctx.natives.get(op) else {
         return host(
             ctx,
+            &frame.map(Frame::witnesses).unwrap_or_default().0,
             op,
             args,
             result.0.first().expect("a host call has a result type"),
@@ -412,7 +422,7 @@ fn row(
             }
         }
         ir::Implementation::Declared(declaration) => {
-            native(ctx, declaration, args, result.0.pop(), node)
+            native(ctx, (declaration, None), args, result.0.pop(), node)
         }
         ir::Implementation::Derived { kind, ty } => {
             let ty = priced::bound(ctx, &ty, &selected.bindings, node)?;
@@ -906,9 +916,11 @@ pub fn definition_invoke(
 
 /// Hand a host call to the host and wait for its reply, whose value
 /// must have the shape of `ty`, the call's result type; `node` is the
-/// call terminator's, which the std host's machine admitted.
+/// call terminator's, which the std host's machine admitted, and
+/// `meanings` the calling frame's witnesses, with which it checks `ty`.
 fn host(
     ctx: &Ctx,
+    meanings: &[ir::Type],
     declaration: usize,
     arguments: Vec<Value>,
     ty: &ir::Type,
@@ -928,12 +940,14 @@ fn host(
         };
         let program = Rc::clone(&state.program);
         let tables = program.tables.borrow();
-        state.host.call(&request, (node, ty), &state.lines, &tables)
+        state
+            .host
+            .call(&request, (node, ty, meanings), &state.lines, &tables)
     });
     match reply {
         Ok(Ok(value)) => {
             if let Some(expected) = &expected {
-                if !expected.fits(&value, node)? {
+                if !expected.fits(&value, &ctx.tables(), node)? {
                     let message =
                         format!("the reply is not {}", expected.named());
                     return Err(fail(node, Reason::Host(message)));

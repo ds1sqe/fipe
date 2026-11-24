@@ -91,7 +91,7 @@ pub fn assign(
             let mut result = dispatch::Types(vec![
                 frame.local_type_priced(&ctx, *dest, node)?
             ]);
-            calls::native(&ctx, *op, args, result.0.pop(), node)?
+            calls::native(&ctx, (*op, None), args, result.0.pop(), node)?
         }
         Rvalue::Repeat { length, .. } => {
             let value = args.pop().expect("the repeated value");
