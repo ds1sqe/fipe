@@ -940,6 +940,42 @@ fn named_member_folds_span_session_lines() {
 }
 
 #[test]
+fn a_line_of_docs_alone_checks_as_a_script_does() {
+    let mut session = Session::new(host());
+    for text in ["## only a comment", "## one\n## two\n", "# plain", ""] {
+        let report = ok(&mut session, text);
+        assert!(report.entries().is_empty(), "{text:?}");
+    }
+    // A gap ends the leading docs; what follows has no owner, as in a
+    // script.
+    let text = "## one\n\n## two";
+    assert!(fipe::parse::parse(fipe::lex::lex(text)).is_err());
+    let report = done(session.line(text));
+    assert!(
+        matches!(
+            report.diagnostics.as_slice(),
+            [Diagnostic::Syntax(fipe::parse::Error {
+                reason: fipe::parse::Reason::UnattachedDoc,
+                ..
+            })]
+        ),
+        "{:?}",
+        report.diagnostics
+    );
+    // A doc alone documents no later line; a doc before code does.
+    ok(&mut session, "## alone");
+    ok(&mut session, "x = 1");
+    ok(&mut session, "## Owned\ny = 2");
+    for (name, doc) in [("x", None), ("y", Some("Owned"))] {
+        let report = ok(&mut session, name);
+        let Entry::Line(id) = report.entries()[0] else {
+            panic!()
+        };
+        assert_eq!(session.documentation(&report, id), doc, "{name}");
+    }
+}
+
+#[test]
 fn documentation_follows_resolved_owners_and_shadowing() {
     let mut session = Session::new(host());
     ok(&mut session, "## Original\nx = 1");

@@ -5442,3 +5442,12 @@ mod phantom_witness {
         }
     }
 }
+
+// A source of only a doc comment has nothing to document; a session
+// takes it as a script does (W3), and a doc before code still attaches.
+#[test]
+fn a_comment_only_source_runs_as_a_script_does() {
+    assert_value(&["## only a comment"], &Value::Unit);
+    assert_value(&["## only a comment", "x = 1", "x + 1"], &int(2));
+    assert_value(&["## a note\nx = 1", "x + 1"], &int(2));
+}

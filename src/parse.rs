@@ -115,6 +115,7 @@ pub fn parse(input: Lexed) -> Result<Module, Vec<Error>> {
 }
 
 /// Parse interactive input: documentation belongs to the next definition.
+/// Input of documentation alone parses as [`parse`] reads it.
 ///
 /// # Errors
 /// Returns lexical or syntax diagnostics, like [`parse`].
@@ -375,6 +376,12 @@ struct Parser {
 impl Parser {
     fn file(mut self, module_docs: bool) -> Module {
         self.newlines();
+        // Interactive docs belong to the next definition. Input of docs
+        // alone has none, so it reads as a file's leading docs do.
+        let module_docs = module_docs
+            || self.tokens.iter().all(|token| {
+                matches!(token.kind, Kind::Doc(_) | Kind::Newline | Kind::Eof)
+            });
         if module_docs && matches!(self.peek(), Kind::Doc(_)) {
             match self.docs(true) {
                 Ok(doc) => self.module.doc = doc,
