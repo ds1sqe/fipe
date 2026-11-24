@@ -36,6 +36,11 @@
 //! `:ir [line]`, `:mir [line]`, `:load <stem or path>`, `:checks [name]`,
 //! `:host [dir]`, `:help [name]`, `:q`; any other line goes to the
 //! session. `:help` lists them, one line each.
+//!
+//! [`Repl::with_prepared_host`] starts the session over a prepared
+//! library, such as `std`, and its declarations; replay, `:ir`, `:mir`
+//! and completion keep it, and `:host` replaces it with the host's
+//! declarations alone.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -72,6 +77,7 @@ use fipe::{
     decl::{self, Declarations},
     embed::{Outcome, Reply, Request},
     lex::{lex, Lexed},
+    library::Prepared,
     session::{Diagnostic, Session},
     token::{Kind, Source, Span, Symbol},
     value::Value,
@@ -271,6 +277,9 @@ pub struct Repl<H = ()> {
     session: CheckedSession,
     /// The session's declarations, for completion.
     declarations: Declarations,
+    /// The library the session was started over, until `:host`
+    /// replaces it ([`Repl::with_prepared_host`]).
+    prepared: Option<Prepared>,
     strict: bool,
     /// The host's compile budget, kept across a host reload.
     compile_budget: u64,
@@ -423,7 +432,7 @@ impl Repl {
     /// Never: the prelude alone checks within the default limits.
     #[must_use]
     pub fn new() -> Self {
-        Self::over((), None)
+        Self::over((), None, None)
     }
 }
 
@@ -439,20 +448,50 @@ impl<H> Repl<H> {
     /// If `profile` fails to build the host's profile.
     #[must_use]
     pub fn with_host(host: H, profile: ProfileOf<H>) -> Self {
-        Self::over(host, Some(profile))
+        Self::over(host, Some(profile), None)
     }
 
-    fn over(host: H, hosted: Option<ProfileOf<H>>) -> Self {
-        let declarations = Declarations::new();
+    /// As [`Repl::with_host`], over `declarations`, which `prepared`
+    /// was prepared over, with its library modules in scope for `use`,
+    /// such as `use std.env`. The library stays across withdrawn lines;
+    /// `:host` replaces it with the host's declarations alone. Runs are
+    /// refused when `declarations` are not `prepared`'s.
+    ///
+    /// # Panics
+    /// If `profile` fails to build the host's profile.
+    #[must_use]
+    pub fn with_prepared_host(
+        host: H,
+        profile: ProfileOf<H>,
+        declarations: Declarations,
+        prepared: Prepared,
+    ) -> Self {
+        Self::over(host, Some(profile), Some((declarations, prepared)))
+    }
+
+    fn over(
+        host: H,
+        hosted: Option<ProfileOf<H>>,
+        library: Option<(Declarations, Prepared)>,
+    ) -> Self {
+        let (declarations, prepared) = match library {
+            Some((declarations, prepared)) => (declarations, Some(prepared)),
+            None => (Declarations::new(), None),
+        };
         let Parts {
             session,
             mut machine,
             profile,
             refusing,
-        } = checked(&declarations, false, COMPILE_BUDGET, hosted, Some(BUDGET))
-            .unwrap_or_else(|reason| {
-                panic!("cannot create the REPL: {reason}")
-            });
+        } = checked(
+            &declarations,
+            prepared.as_ref(),
+            false,
+            COMPILE_BUDGET,
+            hosted,
+            Some(BUDGET),
+        )
+        .unwrap_or_else(|reason| panic!("cannot create the REPL: {reason}"));
         if let Some(profile) = &profile {
             machine
                 .replace_profile(Rc::clone(profile), RunLimits::default())
@@ -461,6 +500,7 @@ impl<H> Repl<H> {
         Self {
             session,
             declarations,
+            prepared,
             strict: false,
             compile_budget: COMPILE_BUDGET,
             input: Vec::new(),
@@ -1098,7 +1138,7 @@ impl<H> Repl<H> {
             if counts.get(line).is_some_and(|count| *count > 1) {
                 let (source, prefix, offset) = match &check.place_origin {
                     fipe::resolve::Origin::File(stem) => (
-                        self.cached(stem).unwrap_or_default(),
+                        self.shown(stem).unwrap_or_default(),
                         format!("{stem}:"),
                         0,
                     ),
@@ -1133,7 +1173,7 @@ impl<H> Repl<H> {
         }
         let source = match &check.limit_origin {
             Origin::This | Origin::Line(_) => self.session.source(),
-            Origin::File(stem) => self.cached(stem)?,
+            Origin::File(stem) => self.shown(stem)?,
             Origin::Prelude => fipe::decl::prelude_source(),
             Origin::Commands => self
                 .host_texts
@@ -1570,13 +1610,13 @@ impl<H> Repl<H> {
                 located("", line, error.span, &reason, out);
             }
             Diagnostic::File { stem, error } => {
-                let text = self.cached(stem).unwrap_or_default();
+                let text = self.shown(stem).unwrap_or_default();
                 let path = format!("{}:", self.path(stem));
                 let reason = render::syntax(error.reason);
                 located(&path, text, error.span, &reason, out);
             }
             Diagnostic::FileResolve { stem, error } => {
-                let text = self.cached(stem).unwrap_or_default();
+                let text = self.shown(stem).unwrap_or_default();
                 let path = format!("{}:", self.path(stem));
                 let at = Context {
                     source: "",
@@ -1586,7 +1626,7 @@ impl<H> Repl<H> {
                 located(&path, text, error.span, &reason, out);
             }
             Diagnostic::FileType { stem, error } => {
-                let text = self.cached(stem).unwrap_or_default();
+                let text = self.shown(stem).unwrap_or_default();
                 let path = format!("{}:", self.path(stem));
                 let reason = render::infer(&error.reason);
                 located(&path, text, error.span, &reason, out);
@@ -1626,7 +1666,7 @@ impl<H> Repl<H> {
                 let path = format!("{}:", self.path(stem));
                 located(
                     &path,
-                    self.cached(stem).unwrap_or_default(),
+                    self.shown(stem).unwrap_or_default(),
                     span,
                     reason,
                     out,
@@ -1668,7 +1708,7 @@ impl<H> Repl<H> {
         {
             return Some((host_path(&self.host_dir, namespace), text));
         }
-        let text = self.cached(namespace)?;
+        let text = self.shown(namespace)?;
         Some((self.path(namespace), text))
     }
 
@@ -1679,6 +1719,18 @@ impl<H> Repl<H> {
             .rev()
             .find(|(cached, _)| cached == stem)
             .map(|(_, text)| text.as_str())
+    }
+
+    /// The text of a module to show: a replied file's, or a prepared
+    /// library module's. File requests are answered from replies alone.
+    fn shown(&self, stem: &str) -> Option<&str> {
+        self.cached(stem).or_else(|| {
+            self.prepared
+                .as_ref()?
+                .sources()
+                .find(|(name, _)| *name == stem)
+                .map(|(_, text)| text)
+        })
     }
 
     fn ast(&self, out: &mut Outs) {
@@ -1721,6 +1773,7 @@ impl<H> Repl<H> {
         }
         let checked = checked(
             &declarations,
+            None,
             self.strict,
             self.compile_budget,
             self.hosted,
@@ -1752,6 +1805,8 @@ impl<H> Repl<H> {
         self.host_texts = replacement.texts;
         self.host_dir = replacement.dir;
         self.declarations = replacement.declarations;
+        // A full replacement: the library goes with the declarations.
+        self.prepared = None;
         self.session = replacement.parts.session;
         self.machine = replacement.parts.machine;
         self.profile = replacement.parts.profile;
@@ -1788,7 +1843,10 @@ impl<H> Repl<H> {
     /// to display, never run; the line or query itself was checked by
     /// the session first, which asked for any file it reads.
     fn display(&self, query: Option<&str>) -> Option<fipe::ir::Unit> {
-        let mut session = Session::new(self.declarations.clone());
+        let mut session = self.prepared.clone().map_or_else(
+            || Session::new(self.declarations.clone()),
+            Session::with_prepared,
+        );
         session.strict(self.strict);
         session.compile_budget(self.compile_budget);
         let mut unit = None;
@@ -1852,9 +1910,11 @@ struct Parts<H> {
     refusing: Rc<Profile<'static, H, Reply>>,
 }
 
-/// The [`Parts`] of a session over `declarations`.
+/// The [`Parts`] of a session over `declarations`, which are
+/// `prepared`'s when it is given.
 fn checked<H>(
     declarations: &Declarations,
+    prepared: Option<&Prepared>,
     strict: bool,
     compile_budget: u64,
     hosted: Option<ProfileOf<H>>,
@@ -1864,14 +1924,28 @@ fn checked<H>(
         strict,
         compile_budget,
     };
-    let session = CheckedSession::new(
-        declarations.clone(),
-        options,
-        Limits::default(),
-        ProducerLimits::default(),
-    )
-    .map_err(|error| format!("the declarations are refused: {error:?}"))?;
-    let interface = Interface::check(declarations, &[], Limits::default())
+    let (limits, producer) = (Limits::default(), ProducerLimits::default());
+    let session = prepared
+        .map_or_else(
+            || {
+                CheckedSession::new(
+                    declarations.clone(),
+                    options,
+                    limits,
+                    producer,
+                )
+            },
+            |prepared| {
+                CheckedSession::with_prepared(
+                    prepared.clone(),
+                    options,
+                    limits,
+                    producer,
+                )
+            },
+        )
+        .map_err(|error| format!("the declarations are refused: {error:?}"))?;
+    let interface = Interface::check(declarations, &[], limits)
         .map_err(|error| format!("the declarations are refused: {error:?}"))?;
     let profile = hosted
         .map(|profile| profile(interface.clone()).map(Rc::new))

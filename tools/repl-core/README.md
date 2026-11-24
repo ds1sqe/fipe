@@ -26,6 +26,12 @@ call comes out as `Out::Call { id }`; `answer(&id)` dispatches it to its entry
 with the host and delivers the reply. `host_mut()` reaches the host between
 calls, for example to write its output before and after each.
 
+`Repl::with_prepared_host(host, profile, declarations, prepared)` starts over a
+prepared library (`fipe::library::Prepared`) and the declarations it was
+prepared over, such as `fipe_host::SourceProfile::Standard`'s. Withdrawn lines,
+replay, `:ir`/`:mir` and completion keep the library; `:host` replaces it with
+the host's declarations alone.
+
 Without a host, and for the lines replayed after a reload, every declared
 provider member has an entry that refuses its call with `no host for
 <namespace>.<name>`, which Faults at the call as before.

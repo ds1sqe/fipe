@@ -92,8 +92,12 @@ impl<H> Repl<H> {
         names.extend(
             self.files
                 .iter()
-                .filter(|(stem, _)| !stem.contains('.'))
-                .map(|(stem, _)| stem.clone()),
+                .map(|(stem, _)| stem.as_str())
+                .chain(
+                    self.prepared.iter().flat_map(|p| p.sources().map(|s| s.0)),
+                )
+                .filter(|stem| !stem.contains('.'))
+                .map(String::from),
         );
         let declarations = &self.declarations;
         names.extend(declarations.modules.iter().map(|ns| ns.name.clone()));
@@ -117,7 +121,7 @@ impl<H> Repl<H> {
         {
             match origin {
                 fipe::resolve::Origin::File(key) => {
-                    return self.cached(key).map_or_else(Vec::new, |text| {
+                    return self.shown(key).map_or_else(Vec::new, |text| {
                         exports(&parse_partial(lex(text)))
                     })
                 }

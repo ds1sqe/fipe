@@ -21,7 +21,11 @@
 //! - `fipe check [--host-profile ...] FILE...` checks each file; exit 0
 //!   when all check, 1 when one does not, 2 when one cannot be read.
 //! - `fipe repl [--strict] [--budget N] [--compile-budget N]
-//!   [--allow-write DIR]...` is the REPL over the std host.
+//!   [--allow-write DIR]...` is the REPL over the std host. With
+//!   `--host-profile standard|none` it starts over that profile's library
+//!   with no write root and no time group; standard grants `env.args`,
+//!   known empty (`Ok []`), or unavailable with `--no-args`, and no
+//!   `get`, `vars` or `cwd`. `:host` replaces the library.
 //! - `fipe doc FILE -o DIR` creates Markdown API pages in a fresh directory,
 //!   without running code or documentation tests.
 //! - `fipe help` (`--help`, `-h`) prints this usage.
@@ -69,6 +73,8 @@ usage: fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
        fipe fmt [--check] [--declarations] [LAYOUT...] FILE...
        fipe repl [--strict] [--budget N] [--compile-budget N] \
 [--allow-write DIR]...
+       fipe repl --host-profile standard|none [--no-args] [--strict] \
+[--budget N] [--compile-budget N]
        fipe build FILE -o EXE [--runtime LIB] [--llvm] \
 [--host-profile legacy|standard|none]
        fipe help
@@ -297,12 +303,13 @@ fn utf8(args: &[OsString]) -> Result<(), (u8, String)> {
 }
 
 /// What a guarded run (`standard` or `none`) supplies to its script,
-/// or its exit 2 before loading. Standard supplies and grants the
-/// arguments only: `get`, `vars` and `cwd` stay unavailable.
+/// or to the REPL when there is no `file`, or its exit 2 before
+/// loading. Standard supplies and grants the arguments only: `get`,
+/// `vars` and `cwd` stay unavailable.
 fn guarded(
     args: &[OsString],
     options: &Options,
-    file: &str,
+    file: Option<&str>,
     profile: SourceProfile,
 ) -> Result<Environment, (u8, String)> {
     let refuse = |what: &str| {
@@ -318,7 +325,7 @@ fn guarded(
     if options.budgets > 1 {
         return Err(refuse("--budget is accepted once"));
     }
-    if file == "-" {
+    if file == Some("-") {
         return Err(refuse("FILE - is not accepted"));
     }
     if profile == SourceProfile::None {
@@ -382,7 +389,7 @@ fn run(args: &[OsString]) -> Ran {
             ));
         }
         SourceProfile::Legacy => None,
-        _ => Some(guarded(args, &options, file, profile)?),
+        _ => Some(guarded(args, &options, Some(file), profile)?),
     };
     // A disabled, missing or unsafe cache runs cold, silently.
     let cache = Cache::user().ok().flatten();
@@ -471,14 +478,32 @@ fn repl_flush(host: &mut Host) -> Result<(), String> {
 fn repl(args: &[OsString]) -> Ran {
     let options = parse(
         args,
-        &["--strict", "--budget", "--compile-budget", "--allow-write"],
+        &[
+            "--strict",
+            "--budget",
+            "--compile-budget",
+            "--allow-write",
+            "--host-profile",
+            "--no-args",
+        ],
     )
     .map_err(usage)?;
     if !options.files.is_empty() {
         return Err(usage(String::from(USAGE)));
     }
-    let host = Host::new(policy(&options.allow)?)
-        .streaming(io::stdout(), io::stderr());
+    let profile = options.profile.unwrap_or_default();
+    let host = match profile {
+        SourceProfile::Legacy if options.no_args => {
+            return Err(usage(
+                "fipe: --no-args needs --host-profile standard".into(),
+            ));
+        }
+        SourceProfile::Legacy => Host::new(policy(&options.allow)?),
+        // As the legacy REPL, no time group: no line blocks in `sleep`.
+        _ => Host::new(Policy::none())
+            .with_environment(guarded(args, &options, None, profile)?),
+    }
+    .streaming(io::stdout(), io::stderr());
     let defaults = fipe_repl::Options::default();
     fipe_repl::run(
         &fipe_repl::Options {
@@ -492,6 +517,9 @@ fn repl(args: &[OsString]) -> Ran {
         Some(fipe_repl::Host {
             name: "tools/host/decl",
             sources: fipe_host::sources(),
+            prepared: profile
+                .prepared()
+                .map(|library| (profile.declarations(), library)),
             host,
             profile: Host::profile,
             around: repl_flush,
@@ -688,5 +716,45 @@ mod repl_output_tests {
         let mut healthy = Host::new(policy()).streaming(io::sink(), io::sink());
         healthy.sink.success.extend_from_slice(b"payload");
         assert!(repl_flush(&mut healthy).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod repl_profile_tests {
+    use super::*;
+
+    fn refused(args: &[&str]) -> (u8, String) {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        repl(&args).unwrap_err()
+    }
+
+    /// Each refusal comes before the REPL reads anything.
+    #[test]
+    fn repl_profile_options_are_refused_as_run_refuses_them() {
+        assert_eq!(
+            refused(&["--no-args"]),
+            (2, "fipe: --no-args needs --host-profile standard".into())
+        );
+        assert_eq!(
+            refused(&["--host-profile", "none", "--no-args"]),
+            (
+                2,
+                "fipe: script arguments are not accepted with \
+                 --host-profile none"
+                    .into()
+            )
+        );
+        assert_eq!(
+            refused(&["--host-profile", "standard", "--allow-write", "."]),
+            (
+                2,
+                "fipe: --allow-write is not accepted with \
+                 --host-profile standard"
+                    .into()
+            )
+        );
+        let (code, message) = refused(&["--host-profile", "other"]);
+        assert_eq!(code, 2);
+        assert!(message.starts_with("--host-profile takes"), "{message}");
     }
 }

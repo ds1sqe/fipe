@@ -32,6 +32,7 @@ mod platform;
 
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use core::fmt::Write as _;
+use fipe::{decl::Declarations, library::Prepared};
 use fipe_repl_core::{
     edit::{Editor, Event, Keys, View},
     highlight::Class,
@@ -64,15 +65,21 @@ impl Default for Options {
 /// A host answering the session's calls.
 ///
 /// Its declaration sources by namespace, `commands` first; `name`, where
-/// a Fault in one is located, as `:host` names a directory; the host
-/// itself and its profile, whose entries answer each call
-/// ([`Repl::with_host`]); and what runs before and after each call.
+/// a Fault in one is located, as `:host` names a directory; or instead a
+/// prepared library, whose own declarations the session starts over
+/// ([`Repl::with_prepared_host`]); the host itself and its profile,
+/// whose entries answer each call ([`Repl::with_host`]); and what runs
+/// before and after each call.
 ///
 /// This adapter acknowledges boundaries immediately, without owner cleanup hooks.
 /// Resource-owning hosts must use a lifecycle-aware `fipe-repl-core` driver.
 pub struct Host<'a, H> {
     pub name: &'a str,
     pub sources: &'a [(&'a str, &'a str)],
+    /// A prepared library and the declarations it was prepared over:
+    /// when given, the session starts over them and `sources` are not
+    /// loaded.
+    pub prepared: Option<(Declarations, Prepared)>,
     pub host: H,
     /// An entry's `Reply::Value(Err(_))` is a recoverable script fault.
     pub profile: ProfileOf<H>,
@@ -111,11 +118,23 @@ pub fn run<H>(options: &Options, host: Option<Host<'_, H>>) {
     let output = &mut Output::new(platform::write);
     let failed = match host {
         Some(host) => {
-            let mut repl = Repl::with_host(host.host, host.profile);
+            let prepared = host.prepared.is_some();
+            let mut repl = match host.prepared {
+                Some((declarations, library)) => Repl::with_prepared_host(
+                    host.host,
+                    host.profile,
+                    declarations,
+                    library,
+                ),
+                None => Repl::with_host(host.host, host.profile),
+            };
             configure(&mut repl, options);
-            let outs = repl
-                .host_sources(host.name, host.sources)
-                .expect("a new REPL has no pending request");
+            let outs = if prepared {
+                repl.feed(&[])
+            } else {
+                repl.host_sources(host.name, host.sources)
+                    .expect("a new REPL has no pending request")
+            };
             run_driver(repl, outs, Some(host.around), output)
         }
         None => run_unhosted(options, output),

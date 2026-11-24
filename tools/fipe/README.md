@@ -9,6 +9,7 @@ fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
 fipe check FILE...
 fipe doc FILE -o DIR
 fipe repl [--strict] [--budget N] [--compile-budget N] [--allow-write DIR]...
+fipe repl --host-profile standard|none [--no-args] [--strict] [--budget N] [--compile-budget N]
 fipe build FILE -o EXE [--runtime LIB] [--llvm]
 fipe help
 ```
@@ -50,7 +51,12 @@ read or the usage is wrong.
 over the std host: each host call is answered on this machine, `put
 out` writes to stdout in order with the lines, and a Fault in a
 declaration is located under `tools/host/decl`. `:host DIR` still
-switches to a directory's declarations, whose calls then Fault.
+switches to a directory's declarations, whose calls then Fault. With
+`--host-profile standard` or `none` the session starts over that
+profile's library instead (`use std.env`, `use std.path`), with no write
+root and no time group; under `standard`, `env.args ()` is `Ok []`, or
+`Err Unavailable` with `--no-args`. `:host DIR` replaces the library
+with the directory's declarations alone.
 
 `build` compiles the script with `fipe-native`
 ([`tools/native/README.md`](../native/README.md)) into an x86-64

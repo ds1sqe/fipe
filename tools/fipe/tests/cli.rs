@@ -228,6 +228,32 @@ fn the_repl_shows_values_and_performs_effects_through_the_std_host() {
 }
 
 #[test]
+fn the_repl_starts_over_the_selected_profile_library() {
+    let dir = scratch("repl-profile");
+    let input = b"use std.env\n\nenv.args ()\n\n:q\n";
+    let ran =
+        shown(&fipe(&dir, &["repl", "--host-profile", "standard"], input));
+    assert_eq!(
+        ran,
+        (
+            "fipe> ....> fipe> ....> Ok []\nfipe> ".into(),
+            String::new(),
+            0
+        )
+    );
+    let args = ["repl", "--host-profile", "standard", "--no-args"];
+    let ran = shown(&fipe(&dir, &args, input));
+    assert_eq!(
+        ran,
+        (
+            "fipe> ....> fipe> ....> Err Unavailable\nfipe> ".into(),
+            String::new(),
+            0,
+        )
+    );
+}
+
+#[test]
 fn check_exits_by_the_worst_file() {
     let dir = scratch("check");
     fs::write(dir.join("ok.fipe"), "1 + 1\n").unwrap();
