@@ -4011,12 +4011,16 @@ mod host_profile {
     fn host_replaces_the_library() {
         let mut repl = standard(Some(Vec::new()));
         run(&mut repl, b"use std.env\n\n");
+        assert!(repl.complete("st").candidates.contains(&"std".into()));
         let outs = test_feed(&mut repl, b":host\n");
         let text = host(&mut repl, outs);
         assert!(
             text.ends_with("host: tests/fixtures/host\nfipe> "),
             "{text}"
         );
+        // Completion no longer offers the retired library.
+        let candidates = repl.complete("st").candidates;
+        assert!(!candidates.contains(&"std".into()), "{candidates:?}");
         let outs = test_feed(&mut repl, b"use std.env\n\n");
         let id = file_request(&outs, "std.fipe");
         let text =
