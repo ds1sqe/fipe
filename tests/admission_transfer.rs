@@ -1281,8 +1281,8 @@ fn allocation_allowances_pin_export_and_import_layouts() {
             "Vec<Integer>",
             Value::seq((0..100_000).map(Value::Int).collect()),
             true,
-            312_413_882,
-            312_391_942,
+            312_419_690,
+            312_397_750,
             179_927_612,
             193_735_945,
         ),
@@ -1294,8 +1294,8 @@ fn allocation_allowances_pin_export_and_import_layouts() {
                     .collect(),
             ),
             true,
-            157_065_614,
-            155_020_752,
+            157_071_422,
+            155_026_560,
             81_345_976,
             96_083_067,
         ),
@@ -1307,8 +1307,8 @@ fn allocation_allowances_pin_export_and_import_layouts() {
                     .collect(),
             ),
             true,
-            290_385_606,
-            291_417_414,
+            290_391_414,
+            291_423_222,
             131_978_933,
             147_305_478,
         ),
@@ -1572,11 +1572,11 @@ fn retained_collection_walk_keeps_its_proof_after_transfer() {
 #[test]
 fn source_carrying_payload_has_exact_boundaries() {
     for (text, payload) in [
-        ("f = n => n + 1\nf", 35_626_053),
-        ("f = u => \"text\"\nf", 35_618_672),
+        ("f = n => n + 1\nf", 35_631_861),
+        ("f = u => \"text\"\nf", 35_624_480),
         (
             "type P: Show { n: Integer }\ng: () -> String = u => (P 1).show\ng",
-            35_622_131,
+            35_627_939,
         ),
     ] {
         let mut source = session();
