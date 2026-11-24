@@ -477,3 +477,119 @@ fn file_prelude_keeps_native_execution_and_bool_identity_in_both_orders() {
         assert!(!Prelude::new(&program.tables.borrow()).is_true(&value));
     }
 }
+
+fn library() -> fipe::library::Prepared {
+    fipe::library::prepare_bound(
+        fipe::library::SOURCES,
+        &["std"],
+        &Declarations::new(),
+        fipe::library::Limits {
+            modules: 4,
+            source_bytes: usize::MAX,
+        },
+        &[],
+    )
+    .unwrap()
+}
+
+/// The refusal of a file that would shadow the prepared `std.path`.
+fn shadowed(errors: &[check::Error]) -> bool {
+    matches!(
+        errors,
+        [check::Error::FileResolve { stem, error }]
+            if stem == "std.path"
+                && error.span == fipe::token::Span::default()
+                && matches!(
+                    error.reason,
+                    fipe::resolve::Reason::Duplicate { .. }
+                )
+    )
+}
+
+#[test]
+fn prepared_checks_compose_program_files_after_the_library() {
+    let prepared = library();
+    let program = files(&[
+        ("helper", "pub text = \"a/b\""),
+        ("lib", "use std.path\nuse helper\nparts = path.parse helper.text | { Ok p => path.components p, Err _ => [] }"),
+    ]);
+    let main = module("use std.path\nuse helper\npath.parse helper.text | { Ok p => (path.text p) == \"a/b\", Err _ => False }");
+    let unit = check::check_prepared_files_at(
+        &main,
+        &prepared,
+        &program,
+        Options::default(),
+        None,
+    )
+    .unwrap();
+    assert_true(&ContextUnit {
+        unit,
+        origins: Vec::new(),
+    });
+    let fragment = module("parts == [\"a\", \"b\"]");
+    let checked = check::check_context_prepared(
+        Context::File {
+            stem: "lib",
+            fragment: &fragment,
+        },
+        &prepared,
+        &program,
+        Options::default(),
+    )
+    .unwrap();
+    assert_true(&checked);
+    // Without the program's files the owner is missing, as before.
+    assert_eq!(
+        check::check_context_prepared(
+            Context::File {
+                stem: "lib",
+                fragment: &fragment,
+            },
+            &prepared,
+            &[],
+            Options::default(),
+        )
+        .unwrap_err(),
+        ContextError::MissingOwner("lib".into())
+    );
+}
+
+#[test]
+fn prepared_checks_refuse_a_file_that_names_a_prepared_source() {
+    let prepared = library();
+    let shadow = files(&[("std.path", "pub x = 1")]);
+    let main = module("use std.path\n1");
+    let errors = check::check_prepared_files_at(
+        &main,
+        &prepared,
+        &shadow,
+        Options::default(),
+        None,
+    )
+    .unwrap_err();
+    assert!(shadowed(&errors), "{errors:?}");
+    let entry = module("use std.path\n\n1");
+    for context in [
+        Context::File {
+            stem: "std.path",
+            fragment: &main,
+        },
+        Context::Entry {
+            module: &entry,
+            fragment_start: 14,
+            home: None,
+        },
+    ] {
+        match check::check_context_prepared(
+            context,
+            &prepared,
+            &shadow,
+            Options::default(),
+        ) {
+            Err(ContextError::Diagnostics(errors)) => {
+                assert!(shadowed(&errors), "{errors:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}

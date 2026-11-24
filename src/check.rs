@@ -550,23 +550,54 @@ pub fn check_prepared_at(
 
 /// [`check_prepared_at`] with the program's own file modules after the
 /// prepared ones, as the guarded producer composes a prepared script.
-pub(crate) fn check_prepared_files_at(
+///
+/// # Errors
+/// Located resolution, typing and compile-phase diagnostics, or a
+/// `Duplicate` at offset 0 of a file whose stem names a prepared source,
+/// so that no file of the program shadows a library source.
+///
+/// # Panics
+/// Only if an internal checker invariant is broken.
+pub fn check_prepared_files_at(
     module: &Module,
     prepared: &crate::library::Prepared,
     files: &[(String, Module)],
     options: Options,
     home: Option<&str>,
 ) -> Result<crate::ir::Unit, Vec<Error>> {
-    let mut all = prepared.modules().to_vec();
-    all.extend_from_slice(files);
     check_with_cache(
         module,
         prepared.declarations(),
-        &all,
+        &prepared_files(prepared, files)?,
         options,
         home,
         &infer::files::FileCache::with_prepared(prepared.clone()),
     )
+}
+
+/// The prepared modules followed by `files`, or the refusal of the first
+/// file whose stem names a prepared source.
+fn prepared_files(
+    prepared: &crate::library::Prepared,
+    files: &[(String, Module)],
+) -> Result<Vec<(String, Module)>, Vec<Error>> {
+    if let Some((stem, _)) = files
+        .iter()
+        .find(|(stem, _)| prepared.sources().any(|(name, _)| name == stem))
+    {
+        return Err(alloc::vec![Error::FileResolve {
+            stem: stem.clone(),
+            error: resolve::Error {
+                span: Span::default(),
+                reason: resolve::Reason::Duplicate {
+                    first: Span::default(),
+                },
+            },
+        }]);
+    }
+    let mut all = prepared.modules().to_vec();
+    all.extend_from_slice(files);
+    Ok(all)
 }
 
 fn check_with_cache(

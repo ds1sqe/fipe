@@ -70,20 +70,6 @@ impl Standalone {
         options: check::Options,
         home: Option<&str>,
     ) -> Result<Self, Vec<check::Error>> {
-        if let Some((stem, _)) = files
-            .iter()
-            .find(|(stem, _)| prepared.sources().any(|(name, _)| name == stem))
-        {
-            return Err(alloc::vec![check::Error::FileResolve {
-                stem: stem.clone(),
-                error: crate::resolve::Error {
-                    span: Span::default(),
-                    reason: crate::resolve::Reason::Duplicate {
-                        first: Span::default(),
-                    },
-                },
-            }]);
-        }
         let unit = check::check_prepared_files_at(
             module, prepared, files, options, home,
         )?;

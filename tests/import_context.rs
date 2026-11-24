@@ -135,6 +135,7 @@ fn original_path_identity_in_script_session_alias_and_private_fragment() {
             fragment: &fragment,
         },
         &input,
+        &[],
         check::Options::default(),
     )
     .unwrap();
@@ -190,6 +191,7 @@ fn home_string_and_unimported_spelling_do_not_grant_rows() {
             fragment: &fragment
         },
         &input,
+        &[],
         check::Options::default()
     )
     .is_ok());
@@ -933,6 +935,7 @@ fn nonowner_facade_carries_context_to_bound_owner() {
             fragment: &fragment,
         },
         input,
+        &[],
         check::Options::default(),
     ) {
         Err(error) => format!("{error:?}"),
@@ -995,6 +998,7 @@ fn owner_prefixes_never_grant_another_modules_row() {
                 fragment: &fragment,
             },
             input,
+            &[],
             check::Options::default(),
         )
     };

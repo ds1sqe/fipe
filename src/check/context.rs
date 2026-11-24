@@ -65,22 +65,27 @@ pub fn check_context(
     )
 }
 
-/// Check a fragment using the original prepared owner's private scope.
+/// Check a fragment using the original prepared owner's private scope,
+/// with the program's own file modules after the prepared ones.
 ///
 /// # Errors
-/// The same context and checking refusals as [`check_context`].
+/// The same context and checking refusals as [`check_context`], and the
+/// refusal [`super::check_prepared_files_at`] gives a file whose stem
+/// names a prepared source.
 ///
 /// # Panics
 /// Only if an internal checker invariant is broken.
 pub fn check_context_prepared(
     context: Context<'_>,
     prepared: &crate::library::Prepared,
+    files: &[(String, Module)],
     options: Options,
 ) -> Result<ContextUnit, ContextError> {
     check_context_inner(
         context,
         prepared.declarations(),
-        prepared.modules(),
+        &super::prepared_files(prepared, files)
+            .map_err(ContextError::Diagnostics)?,
         options,
         &infer::files::FileCache::with_prepared(prepared.clone()),
     )
