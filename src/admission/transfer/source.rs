@@ -1527,10 +1527,7 @@ impl Snapshot {
             // The host input's and each host reply's entry must name an
             // entry of its tables before compile or a run indexes it.
             if let Local::Program(program) = local {
-                let entries = program.tables.borrow().entries.len();
-                if program.input.is_some_and(|entry| entry >= entries) {
-                    return Err(invalid());
-                }
+                check_program_indices(program, input.meter)?;
             }
             if let Local::Tables(table) = local {
                 let table = table.borrow();
@@ -1554,6 +1551,45 @@ impl Snapshot {
         input.attach(&value.code.owner)?;
         Ok(run.take())
     }
+}
+
+/// Refuses a program whose host input names no entry of its tables, or
+/// whose main, init, global, definition or test names no body of its own,
+/// or whose init names no module of its tables.
+fn check_program_indices(
+    program: &crate::mir::Program,
+    meter: &Meter,
+) -> Result<()> {
+    let tables = program.tables.borrow();
+    if program
+        .input
+        .is_some_and(|entry| entry >= tables.entries.len())
+    {
+        return Err(invalid());
+    }
+    meter.work(
+        1 + program.inits.len()
+            + program.globals.len()
+            + program.definitions.len()
+            + program.tests.len(),
+    )?;
+    let body = |index: usize| index < program.bodies.len();
+    if !body(program.main)
+        || !program
+            .inits
+            .iter()
+            .all(|&(module, init)| module < tables.modules.len() && body(init))
+        || !program
+            .globals
+            .iter()
+            .chain(&program.definitions)
+            .chain(&program.tests)
+            .flatten()
+            .all(|&index| body(index))
+    {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 impl Data {
@@ -2887,6 +2923,114 @@ pub(super) mod tests {
             );
             assert_eq!(packet.charges(), charges);
         }
+    }
+
+    #[test]
+    fn forged_body_indices_refuse_without_consuming_the_packet() {
+        let declarations = crate::decl::Declarations::new();
+        let profile = Rc::new(
+            Profile::<(), ()>::new(
+                Interface::check(&declarations, &[], Limits::default())
+                    .unwrap(),
+                Vec::new(),
+                ProfileLimits::default(),
+            )
+            .unwrap(),
+        );
+        // A module init, a stored global, an impl value member no line
+        // stores, a function and a limit test, so each index kind exists.
+        let code = crate::admission::Executable::check_source(
+            "use state\nstate.f",
+            declarations,
+            alloc::vec![(
+                "state".into(),
+                "pub type Pos: Integer where self > 0\npub type P { n: Integer }\nimpl P { zero = P 0 }\npub saved = 2\npub f: Integer -> Pos = n => Pos (n + P.zero.n + saved)".into(),
+            )],
+            crate::check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+        )
+        .unwrap();
+        let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+        let _ = machine.run(&code, RunLimits::default()).unwrap();
+        let root = machine.retain_result().unwrap();
+        for kind in [
+            "main",
+            "init",
+            "init module",
+            "global",
+            "definition",
+            "test",
+        ] {
+            let mut packet =
+                machine.export(&root, TransferLimits::default()).unwrap();
+            let charges = packet.charges();
+            let snapshot = packet.contents.source_mut();
+            let at = snapshot.root.program.0;
+            let FrozenNode::Program(program) = &snapshot.nodes[at] else {
+                panic!("program")
+            };
+            let FrozenNode::Tables(tables) = &snapshot.nodes[program.tables.0]
+            else {
+                panic!("tables")
+            };
+            let modules = tables.modules.len();
+            let FrozenNode::Program(program) = &mut snapshot.nodes[at] else {
+                unreachable!()
+            };
+            // The first index past the bodies (or modules) names none.
+            let past = program.bodies.len();
+            let some = |indexes: &mut Vec<Option<usize>>| {
+                indexes
+                    .iter_mut()
+                    .flatten()
+                    .next()
+                    .map(|index| *index = past)
+            };
+            let forged = match kind {
+                "main" => {
+                    program.main = past;
+                    Some(())
+                }
+                "init" => program.inits.first_mut().map(|init| init.1 = past),
+                "init module" => {
+                    program.inits.first_mut().map(|init| init.0 = modules)
+                }
+                "global" => some(&mut program.globals),
+                "definition" => some(&mut program.definitions),
+                _ => some(&mut program.tests),
+            };
+            assert!(forged.is_some(), "no {kind} index to forge");
+            let Err(failure) = CheckedMachine::import(
+                packet,
+                Rc::clone(&profile),
+                None,
+                TransferLimits::default(),
+            ) else {
+                panic!("accepted a forged {kind} index")
+            };
+            let (packet, error) = failure.into_parts();
+            assert!(
+                matches!(error, TransferError::InvalidPacket { .. }),
+                "{kind}: {error:?}"
+            );
+            assert_eq!(packet.charges(), charges);
+        }
+        // The unforged packet still imports and runs.
+        let packet = machine.export(&root, TransferLimits::default()).unwrap();
+        let (mut destination, root) = CheckedMachine::import(
+            packet,
+            profile,
+            None,
+            TransferLimits::default(),
+        )
+        .unwrap_or_else(|failure| panic!("{:?}", failure.into_parts().1));
+        assert!(matches!(
+            destination
+                .run_root(&root, Some(Value::Int(1)), RunLimits::default())
+                .unwrap(),
+            Outcome::Done(Ok(Value::Int(3)))
+        ));
     }
 
     #[test]
