@@ -1511,8 +1511,8 @@ fn library_profile_builds_run_natively_and_legacy_is_unchanged() {
     assert!(default == legacy, "legacy executables differ");
 }
 
-/// A selector repeated or misspelt, or given to the REPL, is a usage
-/// error; legacy scalar flags keep their last-wins meaning.
+/// A selector repeated or misspelt, in the REPL too, is a usage error;
+/// legacy scalar flags keep their last-wins meaning.
 #[test]
 fn host_profile_is_one_known_selector_and_legacy_budgets_are_unchanged() {
     let dir = scratch("host-profile-selector");
@@ -1537,8 +1537,18 @@ fn host_profile_is_one_known_selector_and_legacy_budgets_are_unchanged() {
             "--host-profile takes legacy, standard or none, not native\n",
         ),
         (
-            shown(&fipe(&dir, &["repl", "--host-profile", "standard"], b"")),
-            "unknown option --host-profile\n",
+            shown(&fipe(
+                &dir,
+                &[
+                    "repl",
+                    "--host-profile",
+                    "standard",
+                    "--host-profile",
+                    "none",
+                ],
+                b"",
+            )),
+            "--host-profile is accepted once\n",
         ),
     ] {
         let (stdout, stderr, exit) = ran;
