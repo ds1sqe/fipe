@@ -417,6 +417,64 @@ impl Pass<'_> {
         }
     }
 
+    /// The purity of the Prelude word `name` at `id`: the rows of the
+    /// members it performs, of the owner its signature there names, or
+    /// every written row of them without one.
+    fn walked_word_pure(
+        &self,
+        module: &Module,
+        id: ExprId,
+        name: &str,
+        visited: &mut Vec<Target>,
+    ) -> bool {
+        let span = module.expressions[id.0].span;
+        let signature = self.type_in(module, |typed| {
+            typed.callee_types.get(&(span.start, span.end))
+        });
+        let owner = match (name, signature.as_ref()) {
+            ("show", Some(Type::Function { parameter, .. })) => {
+                Some(&**parameter)
+            }
+            ("sum", Some(Type::Function { result, .. })) => Some(&**result),
+            ("read", Some(Type::Function { result, .. })) => {
+                first_argument(result)
+            }
+            // concat performs the member of its second parameter.
+            ("concat", Some(Type::Function { result, .. })) => {
+                match &**result {
+                    Type::Function { parameter, .. } => Some(&**parameter),
+                    _ => None,
+                }
+            }
+            // sort compares the result of its by function.
+            ("sort", Some(Type::Function { parameter, .. })) => {
+                match &**parameter {
+                    Type::Function { result, .. } => Some(&**result),
+                    _ => None,
+                }
+            }
+            // count returns Vec<Count<a>>, even for a generic Items input.
+            ("count", Some(Type::Function { result, .. })) => {
+                first_argument(result).and_then(first_argument)
+            }
+            ("len", Some(Type::Function { parameter, .. })) => {
+                if matches!(
+                    crate::infer::meaning(parameter),
+                    Type::Array { .. }
+                ) {
+                    return true;
+                }
+                Some(&**parameter)
+            }
+            _ => None,
+        };
+        crate::infer::walked_members(name)
+            .iter()
+            .all(|(member, _)| {
+                self.pure_member_of(member, owner.and_then(type_head), visited)
+            })
+    }
+
     fn form_purity(
         &self,
         module: &Module,
@@ -429,43 +487,11 @@ impl Pass<'_> {
             name,
         }) = resolved.expr(id)
         {
-            if matches!(name.as_str(), "sort" | "count" | "len") {
-                let span = module.expressions[id.0].span;
-                let signature = self.type_in(module, |typed| {
-                    typed.callee_types.get(&(span.start, span.end))
-                });
-                let owner = match (name.as_str(), signature.as_ref()) {
-                    // sort compares the result of its by function.
-                    ("sort", Some(Type::Function { parameter, .. })) => {
-                        match &**parameter {
-                            Type::Function { result, .. } => Some(&**result),
-                            _ => None,
-                        }
-                    }
-                    // count returns Vec<Count<a>>, even for a generic Items input.
-                    ("count", Some(Type::Function { result, .. })) => {
-                        first_argument(result).and_then(first_argument)
-                    }
-                    ("len", Some(Type::Function { parameter, .. })) => {
-                        if matches!(
-                            crate::infer::meaning(parameter),
-                            Type::Array { .. }
-                        ) {
-                            return true;
-                        }
-                        Some(&**parameter)
-                    }
-                    _ => None,
-                };
-                return crate::infer::walked_members(name).iter().all(
-                    |(member, _)| {
-                        self.pure_member_of(
-                            member,
-                            owner.and_then(type_head),
-                            visited,
-                        )
-                    },
-                );
+            // A word performing members is judged where its name is, so a
+            // call, a pipe and the bare value handed to a higher-order
+            // function (`map show`) all meet the rows it enters.
+            if !crate::infer::walked_members(name).is_empty() {
+                return self.walked_word_pure(module, id, name, visited);
             }
         }
         let output_type = self.expression_type(module, id);

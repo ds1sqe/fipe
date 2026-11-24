@@ -5105,4 +5105,46 @@ mod vec_purity {
             }
         }
     }
+
+    // A member word handed on as a value enters the rows a call would.
+    #[test]
+    fn a_member_word_passed_as_a_value_is_judged_on_every_path() {
+        let entries = |show: &str, value: &str, test: &str| {
+            vec![
+                String::from("use host"),
+                String::from("type K: Show { n: Integer }"),
+                format!("impl K: Show {{ show = self => {show} }}"),
+                String::from(value),
+                String::from("ap: (K -> String) -> K -> String = g k => g k"),
+                format!("type Gate: Integer where {test}"),
+                String::from("f: Gate -> Integer = n => n"),
+                String::from("n = host.good 9"),
+                String::from("f n"),
+            ]
+        };
+        for (value, test) in [
+            (
+                "v: Integer -> Maybe<K> = n => Just (K n)",
+                "(v self | map show) != Nothing",
+            ),
+            (
+                "v: Integer -> Vec<K> = n => [K n]",
+                "(len (v self | map show)) > 0",
+            ),
+            (
+                "v: Integer -> Vec<K> = n => [K n]",
+                "(len (ap show (K self))) > 0",
+            ),
+        ] {
+            let refused = entries("(host.good self.n).show", value, test);
+            let refused: Vec<&str> =
+                refused.iter().map(String::as_str).collect();
+            assert_diagnostic(&refused, &["a limit test must be pure"]);
+            let kept = entries("self.n.show", value, test);
+            let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
+            for (end, calls) in ends_counted(&kept, None) {
+                assert_eq!((end, calls), (End::Value(int(9)), 1), "{kept:?}");
+            }
+        }
+    }
 }
