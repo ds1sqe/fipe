@@ -568,8 +568,8 @@ impl Host {
     /// refused `MissingMember`.
     ///
     /// # Panics
-    /// When the std profile does not bind its own interface, a defect
-    /// the tests catch.
+    /// When the std profile does not bind its own cold interface, a
+    /// defect the tests catch.
     pub fn run(
         &mut self,
         script: &CheckedScript,
@@ -584,9 +584,9 @@ impl Host {
         let profile =
             Rc::clone(self.profiles[source as usize].get_or_init(|| {
                 let store = self.cache.as_ref().map(|cache| cache as _);
-                Rc::new(Self::profile(source.interface(store)).unwrap_or_else(
-                    |error| panic!("the std profile: {error:?}"),
-                ))
+                Rc::new(bound(Self::profile, source.interface(store), || {
+                    source.interface(None)
+                }))
             }));
         let limits = RunLimits::default();
         let mut machine = CheckedMachine::new(profile, budget);
@@ -745,6 +745,19 @@ fn not_admitted(script: &CheckedScript, error: &RunError) -> String {
         script.path.display(),
         admission_words(error)
     )
+}
+
+/// The profile `bind` makes over `interface`, which may come from the
+/// cache; when it does not bind, as a forged entry might not, the one
+/// over `cold`, the interface checked again without the cache.
+fn bound<P>(
+    bind: impl Fn(Interface) -> Result<P, RunError>,
+    interface: Interface,
+    cold: impl FnOnce() -> Interface,
+) -> P {
+    bind(interface)
+        .or_else(|_| bind(cold()))
+        .unwrap_or_else(|error| panic!("the std profile: {error:?}"))
 }
 
 /// What a gate refusal means to a script's author.
@@ -960,6 +973,37 @@ mod profile_cache_tests {
         let (first, second) = (first.unwrap(), second.unwrap());
         assert_eq!(first.success, second.success);
         assert_eq!(first.success, b"12\n");
+    }
+
+    #[test]
+    fn an_interface_that_does_not_bind_is_checked_again_cold() {
+        // A forged cached interface is refused by `Profile::new`; the
+        // binder here refuses every interface but the cold one.
+        let mut declarations = Declarations::new();
+        declarations
+            .module("host", "pub good: Integer -> Integer")
+            .unwrap();
+        let forged =
+            Interface::check(&declarations, &[], Limits::default()).unwrap();
+        let cold = SourceProfile::Standard.interface(None);
+        let members = cold.members().len();
+        let bind = |interface: Interface| {
+            if interface.members().len() == members {
+                Host::profile(interface)
+            } else {
+                Err(RunError::InvalidProfile { selector: 0 })
+            }
+        };
+        let rebuilt = std::cell::Cell::new(0);
+        let cold = || {
+            rebuilt.set(rebuilt.get() + 1);
+            SourceProfile::Standard.interface(None)
+        };
+        bound(bind, forged, cold);
+        assert_eq!(rebuilt.get(), 1);
+        // An interface that binds is kept.
+        bound(bind, SourceProfile::Standard.interface(None), cold);
+        assert_eq!(rebuilt.get(), 1);
     }
 }
 
