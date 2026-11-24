@@ -300,7 +300,33 @@ macro_rules! owner_copy {
     };
 }
 owner_copy!(crate::infer::Head);
-owner_copy!(crate::infer::interface::Projection);
+
+impl Product for crate::infer::interface::Projection {
+    type Owned = Owner<Self>;
+    fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
+        Ok(Owner::new(if out.caching() {
+            self.cache_copy(out.meter)?
+        } else {
+            self.transfer_copy(out.meter)?
+        }))
+    }
+    fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
+        value.thaw_leaf(input, Self::transfer_copy)
+    }
+    fn refs(
+        _: &Self::Owned,
+        visit: &mut dyn FnMut(Option<usize>) -> Result<()>,
+    ) -> Result<()> {
+        visit(None)?;
+        Ok(())
+    }
+    fn remap(_: &mut Self::Owned, _: &[usize]) -> Result<()> {
+        Ok(())
+    }
+    fn release(self) {
+        drop(self);
+    }
+}
 
 impl Product for crate::resolve::Resolved {
     type Owned = Owner<Self>;
@@ -1094,6 +1120,10 @@ impl<'m> Export<'m> {
     }
     fn set(&mut self, index: usize, node: FrozenNode) {
         self.nodes[index - self.base] = node;
+    }
+    /// A compilation cache entry, which only `seeded` starts.
+    const fn caching(&self) -> bool {
+        self.retained.is_some()
     }
 
     fn product<T>(

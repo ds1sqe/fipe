@@ -89,9 +89,83 @@ enum Work {
 pub struct Projection {
     identity: Identity,
     available: bool,
-    atoms: Vec<Atom>,
+    atoms: Atoms,
     modules: Vec<Origin>,
     members: usize,
+}
+/// A projection's atoms. A check builds them; a compilation cache hit keeps
+/// their stored bytes and decodes them on first use, as a run compares only
+/// the projections its host calls select.
+#[derive(Clone)]
+struct Atoms {
+    ready: core::cell::OnceCell<Vec<Atom>>,
+    /// The entry's bytes for these atoms; empty when they were built.
+    stored: Vec<u8>,
+}
+impl Atoms {
+    fn built(atoms: Vec<Atom>) -> Self {
+        Self {
+            ready: core::cell::OnceCell::from(atoms),
+            stored: Vec::new(),
+        }
+    }
+    /// The atoms, decoded from the stored bytes on first use. The entry
+    /// passed its checksum before anything here was read, so only a forged
+    /// entry, which the trusted store excludes, can fail to decode; it reads
+    /// as no atoms rather than a panic.
+    fn get(&self) -> &[Atom] {
+        self.ready.get_or_init(|| {
+            use crate::admission::cache::{Codec, Reader};
+            let mut input = Reader::new(&self.stored);
+            <Vec<Atom> as Codec>::get(&mut input)
+                .ok()
+                .filter(|_| input.is_empty())
+                .unwrap_or_default()
+        })
+    }
+}
+impl Atoms {
+    /// The atoms as an entry stores them, behind their own text table;
+    /// `None` when they nest too deeply to encode.
+    fn encoded(&self) -> Option<Vec<u8>> {
+        if !self.stored.is_empty() {
+            return Some(self.stored.clone());
+        }
+        let atoms = self.get();
+        let mut inner = crate::admission::cache::Writer::new();
+        inner.uint(atoms.len() as u64);
+        for atom in atoms {
+            crate::admission::cache::Codec::put(atom, &mut inner);
+        }
+        inner.finish()
+    }
+}
+impl core::fmt::Debug for Atoms {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.get().fmt(f)
+    }
+}
+// Encoded apart, with their own text table, so a decode can keep the bytes
+// and leave them for `Atoms::get`.
+impl crate::admission::cache::Codec for Atoms {
+    fn put(&self, out: &mut crate::admission::cache::Writer) {
+        if !self.stored.is_empty() {
+            out.blob(&self.stored);
+            return;
+        }
+        match self.encoded() {
+            Some(bytes) => out.blob(&bytes),
+            None => out.fail(),
+        }
+    }
+    fn get(
+        input: &mut crate::admission::cache::Reader<'_>,
+    ) -> crate::admission::cache::codec::Result<Self> {
+        Ok(Self {
+            ready: core::cell::OnceCell::new(),
+            stored: input.blob()?.to_vec(),
+        })
+    }
 }
 crate::admission::cache::codec::codec_struct!(Projection {
     identity,
@@ -134,6 +208,33 @@ crate::admission::cache::codec::codec_enum!(Atom {
 });
 
 impl Projection {
+    /// The copy a compilation cache entry freezes: as
+    /// [`Self::transfer_copy`] on the cache's uncharged meter, but with the
+    /// atoms already in their stored form, so they are neither copied nor
+    /// dropped again before they are written.
+    pub(crate) fn cache_copy(
+        &self,
+        meter: &mut crate::admission::transfer::Meter,
+    ) -> Result<Self, crate::admission::TransferError> {
+        let Some(stored) = self.atoms.encoded() else {
+            // Too deep to store; the entry is refused when it is written.
+            return self.transfer_copy(meter);
+        };
+        Ok(Self {
+            identity: self.identity.transfer_copy(meter)?,
+            available: self.available,
+            atoms: Atoms {
+                ready: core::cell::OnceCell::new(),
+                stored,
+            },
+            modules: self
+                .modules
+                .iter()
+                .map(|module| meter.origin(module))
+                .collect::<Result<_, _>>()?,
+            members: self.members,
+        })
+    }
     /// The authenticated transfer owner may retain this actual projection.
     /// Copying it does not certify MIR, host membership or a destination run.
     #[expect(
@@ -150,13 +251,15 @@ impl Projection {
         let mut copied = Self {
             identity: self.identity.transfer_copy(meter)?,
             available: self.available,
-            atoms: Vec::new(),
+            atoms: Atoms::built(Vec::new()),
             modules: Vec::new(),
             members: self.members,
         };
-        meter.payload::<Atom>(self.atoms.len())?;
-        meter.grow(&mut copied.atoms, self.atoms.len())?;
-        for atom in &self.atoms {
+        let source = self.atoms.get();
+        let mut atoms = Vec::new();
+        meter.payload::<Atom>(source.len())?;
+        meter.grow(&mut atoms, source.len())?;
+        for atom in source {
             meter.node()?;
             meter.add(TransferBound::Bytes, 1)?;
             let atom = match atom {
@@ -316,8 +419,9 @@ impl Projection {
                     atom.clone()
                 }
             };
-            copied.atoms.push(atom);
+            atoms.push(atom);
         }
+        copied.atoms = Atoms::built(atoms);
         meter.payload::<Origin>(self.modules.len())?;
         meter.grow(&mut copied.modules, self.modules.len())?;
         for module in &self.modules {
@@ -382,6 +486,47 @@ mod transfer_projection_tests {
     };
 
     #[test]
+    fn stored_atoms_decode_on_first_use_as_they_were_built() {
+        let mut declarations = Declarations::new();
+        declarations
+            .module(
+                "io",
+                "pub good: Integer -> Integer\npub show: Integer -> String",
+            )
+            .unwrap();
+        let built =
+            Interface::check(&declarations, &[], Limits::default()).unwrap();
+        let side = crate::admission::cache::Side::default();
+        let (bytes, _) = crate::admission::cache::encode(
+            &Rc::new(built.clone()),
+            &side,
+            None,
+        )
+        .unwrap();
+        let (stored, ..) =
+            crate::admission::cache::decode::<Rc<Interface>>(&bytes, None)
+                .unwrap();
+        assert_eq!(stored.projections.len(), 2);
+        for (stored, built) in
+            stored.projections.iter().zip(&*built.projections)
+        {
+            assert!(stored.atoms.ready.get().is_none(), "decoded eagerly");
+            assert!(!built.atoms.get().is_empty());
+            assert_eq!(stored.atoms.get(), built.atoms.get());
+        }
+        // Encoded again, the stored atoms keep their bytes.
+        let (again, _) =
+            crate::admission::cache::encode(&stored, &side, None).unwrap();
+        assert_eq!(again, bytes);
+        // Bytes that do not decode read as no atoms, not a panic.
+        let forged = Atoms {
+            ready: core::cell::OnceCell::new(),
+            stored: vec![3, 0],
+        };
+        assert!(forged.get().is_empty());
+    }
+
+    #[test]
     fn actual_projection_copy_has_exact_bound_and_same_correspondence() {
         let mut declarations = Declarations::new();
         declarations
@@ -408,7 +553,10 @@ mod transfer_projection_tests {
             let mut meter = Meter::new(limits).unwrap();
             let result = source.transfer_copy(&mut meter);
             if nodes == required {
-                assert_eq!(result.unwrap().atoms.len(), source.atoms.len());
+                assert_eq!(
+                    result.unwrap().atoms.get().len(),
+                    source.atoms.get().len()
+                );
             } else {
                 assert!(matches!(
                     result,
@@ -423,7 +571,10 @@ mod transfer_projection_tests {
 }
 impl Drop for Projection {
     fn drop(&mut self) {
-        for atom in self.atoms.drain(..) {
+        let Some(atoms) = self.atoms.ready.get_mut() else {
+            return;
+        };
+        for atom in atoms.drain(..) {
             match atom {
                 Atom::Type(ty) => drop(crate::types::SourceTypes(vec![ty])),
                 Atom::Bounds(types) => drop(crate::types::SourceTypes(types)),
@@ -770,7 +921,7 @@ fn check_with(
         projections.push(Projection {
             identity: Identity::new(source),
             available: source_available(source, declarations),
-            atoms: projector.atoms,
+            atoms: Atoms::built(projector.atoms),
             modules: projector
                 .modules
                 .into_iter()
@@ -1064,7 +1215,7 @@ fn matching_projection(
         if required.available && !candidate.available {
             continue;
         }
-        if equivalent(&candidate.atoms, &required.atoms, meter)? {
+        if equivalent(candidate.atoms.get(), required.atoms.get(), meter)? {
             ambiguous |= matched.replace(candidate_index).is_some();
         }
     }
@@ -4364,8 +4515,8 @@ mod interface_projection_tests {
         .unwrap();
         let a = check(&a, &[], Limits::default()).unwrap();
         let b = check(&b, &[], Limits::default()).unwrap();
-        let a = &a.projections[0].atoms;
-        let b = &b.projections[1].atoms;
+        let a = a.projections[0].atoms.get();
+        let b = b.projections[1].atoms.get();
         for (i, (x, y)) in a.iter().zip(b).enumerate() {
             assert_eq!(
                 x,

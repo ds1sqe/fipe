@@ -80,6 +80,11 @@ impl Writer {
         self.bytes.extend_from_slice(value.as_bytes());
         self.strings.insert(String::from(value), self.strings.len());
     }
+    /// Bytes another writer finished, behind their length.
+    pub fn blob(&mut self, bytes: &[u8]) {
+        self.uint(bytes.len() as u64);
+        self.bytes.extend_from_slice(bytes);
+    }
     /// Mark the entry as not encodable, as an unfinished graph node is.
     pub const fn fail(&mut self) {
         self.failed = true;
@@ -153,6 +158,13 @@ impl<'a> Reader<'a> {
         let value = get(self);
         self.depth -= 1;
         value
+    }
+    /// The bytes [`Writer::blob`] wrote, undecoded.
+    pub fn blob(&mut self) -> Result<&'a [u8]> {
+        let length = self.length()?;
+        let (bytes, rest) = self.bytes.split_at(length);
+        self.bytes = rest;
+        Ok(bytes)
     }
     pub fn text(&mut self) -> Result<String> {
         let index = self.size()?;
