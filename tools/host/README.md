@@ -97,6 +97,14 @@ elsewhere or a link leaving a root, is refused: `Err fs.Error` where the
 declaration returns a `Result` (`rm`, `fs.remove`), a `Host` Fault
 otherwise (`put`, `append`). The host spawns no process.
 
+`fipe run` reuses a legacy script's check from the compilation cache
+(`load_checked_cached` + `Host::with_cache`): `FIPE_CACHE_DIR`, else
+`$XDG_CACHE_HOME/fipe` or `~/.cache/fipe`; an empty `FIPE_CACHE_DIR`
+disables it, and a root another user could write into runs cold. A
+hit gives the cold result and is charged the cold totals. No write,
+append or removal lands at or under the cache root, even inside a
+write root.
+
 ## Sink policy
 
 Each main expression line's value, when its line ends, goes to an output

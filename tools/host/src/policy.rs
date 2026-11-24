@@ -38,9 +38,14 @@ impl Policy {
     ///
     /// # Errors
     /// When `dir` does not exist or cannot be resolved.
-    pub fn deny(mut self, dir: &Path) -> io::Result<Self> {
-        self.deny = Some(fs::canonicalize(dir)?);
-        Ok(self)
+    pub fn deny(self, dir: &Path) -> io::Result<Self> {
+        Ok(self.deny_canonical(fs::canonicalize(dir)?))
+    }
+
+    /// As [`Policy::deny`], for a directory already canonical.
+    pub(crate) fn deny_canonical(mut self, dir: PathBuf) -> Self {
+        self.deny = Some(dir);
+        self
     }
 
     /// No write root: every write, append and removal is outside the

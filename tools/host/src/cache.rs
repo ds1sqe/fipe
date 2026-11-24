@@ -242,6 +242,18 @@ impl Cache {
     }
 }
 
+/// The store Core's cached checks read and write, under Core's own
+/// `<build16>/<kind>-<key64>` names.
+impl fipe::admission::Store for Cache {
+    fn get(&self, name: &str) -> Option<Vec<u8>> {
+        Self::get(self, name)
+    }
+
+    fn put(&self, name: &str, bytes: &[u8]) {
+        Self::put(self, name, bytes);
+    }
+}
+
 /// Remove the entries and temporary files older than [`MAX_AGE`] from
 /// one build directory; any other file is left alone.
 fn prune(dir: &Path, now: SystemTime) {

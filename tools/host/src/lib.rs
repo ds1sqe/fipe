@@ -32,16 +32,18 @@ pub use environment::{
 };
 pub use fipe_host_runtime::time::TimeGroups;
 pub use load::{
-    load, load_checked, load_checked_in, CheckedScript, Diagnostic, File,
-    Graph, LoadError, Script,
+    load, load_checked, load_checked_cached, load_checked_in, CheckedScript,
+    Diagnostic, File, Graph, LoadError, Script,
 };
 pub use policy::Policy;
 pub use sink::{located, Sink};
 
+use cache::Cache;
+
 use fipe::{
     admission::{
         AcquireError, CheckedMachine, InputDescriptor, Interface, Limits,
-        Profile, RunBound, RunError, RunLimits, RunView,
+        Profile, RunBound, RunError, RunLimits, RunView, Store,
     },
     decl::Declarations,
     embed::{Outcome, Reply},
@@ -186,9 +188,18 @@ impl SourceProfile {
         }))
     }
 
-    /// The declarations as the guarded runtime's header.
-    fn interface(self) -> Interface {
-        Interface::check(&self.declarations(), &[], Limits::default())
+    /// The declarations as the guarded runtime's header, reused from
+    /// `store` when it holds this build's entry.
+    fn interface(self, store: Option<&dyn Store>) -> Interface {
+        let declarations = self.declarations();
+        let limits = Limits::default();
+        store
+            .map_or_else(
+                || Interface::check(&declarations, &[], limits),
+                |store| {
+                    Interface::check_cached(&declarations, &[], limits, store)
+                },
+            )
             .unwrap_or_else(|error| panic!("the {self:?} interface: {error:?}"))
     }
 }
@@ -225,7 +236,7 @@ fn parse_declarations(sources: &[(&str, &str)]) -> Declarations {
 /// catch.
 #[must_use]
 pub fn interface() -> Interface {
-    SourceProfile::Legacy.interface()
+    SourceProfile::Legacy.interface(None)
 }
 
 /// Why a checked run was refused before any effect or output.
@@ -272,6 +283,9 @@ pub struct Host {
     time: time::Time,
     /// What the `environment` rows answer; see [`Host::with_environment`].
     environment: Environment,
+    /// Where the profiles' interfaces are reused from; see
+    /// [`Host::with_cache`].
+    cache: Option<Cache>,
 }
 
 impl Host {
@@ -288,6 +302,7 @@ impl Host {
             profiles: [OnceCell::new(), OnceCell::new(), OnceCell::new()],
             time: time::Time::new(),
             environment: Environment::new(),
+            cache: None,
         }
     }
 
@@ -363,6 +378,17 @@ impl Host {
     #[must_use]
     pub fn with_environment(mut self, environment: Environment) -> Self {
         self.environment = environment;
+        self
+    }
+
+    /// The same host reusing each profile's interface from `cache`, and
+    /// refusing every script write, append and removal at or under the
+    /// cache's root, even inside a write root. Load the script with
+    /// [`load_checked_cached`] over the same cache.
+    #[must_use]
+    pub fn with_cache(mut self, cache: Cache) -> Self {
+        self.policy = self.policy.deny_canonical(cache.root().to_path_buf());
+        self.cache = Some(cache);
         self
     }
 
@@ -557,7 +583,8 @@ impl Host {
         let source = script.profile;
         let profile =
             Rc::clone(self.profiles[source as usize].get_or_init(|| {
-                Rc::new(Self::profile(source.interface()).unwrap_or_else(
+                let store = self.cache.as_ref().map(|cache| cache as _);
+                Rc::new(Self::profile(source.interface(store)).unwrap_or_else(
                     |error| panic!("the std profile: {error:?}"),
                 ))
             }));

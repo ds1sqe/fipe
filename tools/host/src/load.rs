@@ -2,7 +2,7 @@
 //! std host's declarations and compiled.
 use crate::SourceProfile;
 use fipe::{
-    admission::{Executable, Limits, PrepareError, ProducerLimits},
+    admission::{Executable, Limits, PrepareError, ProducerLimits, Store},
     ast::{Entry, Module},
     check,
     lex::lex,
@@ -167,6 +167,34 @@ pub fn load_checked_in(
     path: &Path,
     profile: SourceProfile,
 ) -> Result<CheckedScript, LoadError> {
+    checked(path, profile, None)
+}
+
+/// Load a script as [`load_checked_in`] does, reusing its check from
+/// `store` when it is Legacy.
+///
+/// [`Executable::check_script_cached`] gives the cold result either
+/// way. Standard and None check cold, as there is no cached check over
+/// a prepared library yet.
+///
+/// # Errors
+/// As for [`load_checked_in`].
+///
+/// # Panics
+/// As for [`load_checked_in`].
+pub fn load_checked_cached(
+    path: &Path,
+    profile: SourceProfile,
+    store: &dyn Store,
+) -> Result<CheckedScript, LoadError> {
+    checked(path, profile, Some(store))
+}
+
+fn checked(
+    path: &Path,
+    profile: SourceProfile,
+    store: Option<&dyn Store>,
+) -> Result<CheckedScript, LoadError> {
     let graph = Graph::read_in(path, profile)?;
     let files = graph
         .files
@@ -174,8 +202,8 @@ pub fn load_checked_in(
         .map(|file| (file.stem.clone(), file.text.clone()))
         .collect();
     let prepared = profile.prepared();
-    let report = match &prepared {
-        None => Executable::check_script(
+    let report = match (&prepared, store) {
+        (None, None) => Executable::check_script(
             &graph.entry.text,
             &graph.home,
             files,
@@ -184,7 +212,17 @@ pub fn load_checked_in(
             Limits::default(),
             ProducerLimits::default(),
         ),
-        Some(prepared) => Executable::check_prepared_script(
+        (None, Some(store)) => Executable::check_script_cached(
+            &graph.entry.text,
+            &graph.home,
+            files,
+            &crate::declarations(),
+            check::Options::default(),
+            Limits::default(),
+            ProducerLimits::default(),
+            store,
+        ),
+        (Some(prepared), _) => Executable::check_prepared_script(
             &graph.entry.text,
             &graph.home,
             files,
