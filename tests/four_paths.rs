@@ -5366,4 +5366,24 @@ mod phantom_witness {
             assert_eq!(end, (End::Value(int(1)), 0));
         }
     }
+
+    #[test]
+    fn a_test_inside_a_nested_lambda_waits_for_its_call() {
+        assert_once(
+            &[
+                RECORD,
+                "g = x => x",
+                "mk = g (x => P x)",
+                "(mk (host.good 5)).n",
+            ],
+            5,
+        );
+        assert_generic_value(&[RECORD, "b = P (host.good 5)", "b.n"], "b");
+        // A lambda the value calls runs its test while the value is
+        // built.
+        assert_generic_value(
+            &[RECORD, "b = (x => P x) (host.good 5)", "b.n"],
+            "b",
+        );
+    }
 }

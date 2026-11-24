@@ -2419,9 +2419,20 @@ impl Infer<'_> {
     /// A name binding whose value is no function runs that value once,
     /// with no meaning for a variable its scheme quantifies. A test the
     /// value runs on a type holding such a variable has no witness for
-    /// it, so the binding is refused at its name, before lowering.
+    /// it, so the binding is refused at its name, before lowering. When
+    /// the value is itself a function, a test inside a lambda nested in
+    /// it runs only when that function is called, with the call's
+    /// meanings, so it is left. Any other value may call such a lambda
+    /// while it is built, or keep it where no use gives it meanings.
     fn generic_value_tests(&self, typed: &Typed) -> Vec<Error> {
         let mut errors = Vec::new();
+        let lambdas: Vec<_> = self
+            .module
+            .expressions
+            .iter()
+            .filter(|expression| matches!(expression.kind, ExprKind::Arms(_)))
+            .map(|expression| expression.span)
+            .collect();
         for expression in &self.module.expressions {
             let ExprKind::Bind { pattern, value, .. } = expression.kind else {
                 continue;
@@ -2450,6 +2461,12 @@ impl Infer<'_> {
                 continue;
             };
             let span = self.module.expressions[value.0].span;
+            let function = typed
+                .schemes
+                .get(&(name.span.start, name.span.end))
+                .is_some_and(|scheme| {
+                    matches!(scheme.ty, Type::Function { .. })
+                });
             let tested = typed.checks.iter().any(|check| {
                 let Some(target) = &check.target else {
                     return false;
@@ -2467,6 +2484,13 @@ impl Infer<'_> {
                         Type::Rigid(name) => written.contains(name),
                         _ => false,
                     })
+                    && !(function
+                        && lambdas.iter().any(|lambda| {
+                            span.start <= lambda.start
+                                && lambda.end <= span.end
+                                && lambda.start <= check.place.start
+                                && check.place.end <= lambda.end
+                        }))
             });
             if tested {
                 errors.push(Error {
