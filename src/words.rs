@@ -366,6 +366,11 @@ impl fmt::Display for infer::Reason {
             Self::Ambiguous { class } => {
                 write!(f, "ambiguous: `{class}` on an unknown type")
             }
+            Self::GenericValue { name } => write!(
+                f,
+                "`{name}` leaves generic a type its value tests: annotate \
+                 `{name}` with that type fixed"
+            ),
             Self::ImportCycle => f.write_str("import cycle"),
             Self::PrivateMember { member } => {
                 write!(f, "member `{member}` is private")

@@ -112,6 +112,7 @@ const fn typing(reason: &infer::Reason) -> &'static str {
         infer::Reason::MissingPayload { .. } => "type.missing-payload",
         infer::Reason::Limit { .. } => "type.limit",
         infer::Reason::Ambiguous { .. } => "type.ambiguous",
+        infer::Reason::GenericValue { .. } => "type.generic-value",
         infer::Reason::ImportCycle => "type.import-cycle",
         infer::Reason::PrivateMember { .. } => "type.private-member",
         infer::Reason::PrivateField { .. } => "type.private-field",
@@ -712,6 +713,12 @@ mod catalog_tests {
                     class: String::new(),
                 },
                 "type.ambiguous",
+            ),
+            (
+                infer::Reason::GenericValue {
+                    name: String::new(),
+                },
+                "type.generic-value",
             ),
             (infer::Reason::ImportCycle, "type.import-cycle"),
             (

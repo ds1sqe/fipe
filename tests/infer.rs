@@ -127,6 +127,7 @@ const fn kind(reason: &Reason) -> &'static str {
         Reason::NoPayload { .. } => "NoPayload",
         Reason::MissingPayload { .. } => "MissingPayload",
         Reason::Ambiguous { .. } => "Ambiguous",
+        Reason::GenericValue { .. } => "GenericValue",
         Reason::ImportCycle => "ImportCycle",
         Reason::PrivateMember { .. } => "PrivateMember",
         Reason::PrivateField { .. } => "PrivateField",

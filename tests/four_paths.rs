@@ -5216,6 +5216,81 @@ mod phantom_witness {
 
     const HOLDER: &str = "type R<U> { p: P<U> }";
 
+    /// Every path refuses `entries` with one check error, located at
+    /// the binding's name `name`, before any host call.
+    #[track_caller]
+    fn assert_generic_value(entries: &[&str], name: &str) {
+        let script = entries.join("\n");
+        for (index, (end, calls)) in
+            ends_counted(entries, None).iter().enumerate()
+        {
+            let End::Diagnostics(text) = end else {
+                panic!("{entries:?}: {end:?}")
+            };
+            assert!(
+                text.contains(&format!("GenericValue {{ name: {name:?} }}"))
+                    && text.matches("Error {").count() == 1,
+                "{entries:?}: {text}"
+            );
+            assert_eq!(*calls, 0, "{entries:?}");
+            // A session locates it in its own line; a script in the
+            // whole text.
+            let number = |key: &str| -> usize {
+                let at = text.find(key).unwrap() + key.len();
+                let digits: String = text[at..]
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                digits.parse().unwrap()
+            };
+            let span = number("start: ")..number("end: ");
+            if index < 2 {
+                assert_eq!(&script[span], name, "{entries:?}: {text}");
+            } else {
+                assert_eq!(span.len(), name.len(), "{entries:?}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_generic_value_that_runs_a_test_is_a_check_error() {
+        assert_generic_value(&[RECORD, "b = P (host.good 5)", "b.n"], "b");
+        assert_generic_value(
+            &[RECORD, "b: P<a> = P (host.good 5)", "b.n"],
+            "b",
+        );
+        assert_generic_value(
+            &[RECORD, "g = x => x", "b = g (P (host.good 5))", "b.n"],
+            "b",
+        );
+        assert_generic_value(
+            &[RECORD, "f = u => {\n  b = P (host.good u)\n  b.n\n}\nf 5"],
+            "b",
+        );
+        assert_generic_value(
+            &[RECORD, HOLDER, "b = R (P (host.good 5))", "b.p.n"],
+            "b",
+        );
+    }
+
+    #[test]
+    fn a_fixed_or_proved_generic_value_still_runs() {
+        assert_value(&[RECORD, "b = P 5", "b.n"], &int(5));
+        assert_value(&[RECORD, "b = P 5", "c: P<Bool> = b", "c.n"], &int(5));
+        assert_once(&[RECORD, "b: P<Bool> = P (host.good 5)", "b.n"], 5);
+        assert_once(&[RECORD, "(P (host.good 5)).n"], 5);
+        assert_once(&[RECORD, "mk = x => P x", "(mk (host.good 5)).n"], 5);
+        assert_once(
+            &[RECORD, "mk = (x => P x)", "b = mk", "(b (host.good 5)).n"],
+            5,
+        );
+        assert_once(
+            &[RECORD, "r = {\n  c: P<Bool> = P (host.good 5)\n  c.n\n}\nr"],
+            5,
+        );
+        assert_once(&[LIMITED, "b = Q (host.good 5)", "b"], 5);
+    }
+
     #[test]
     fn a_parameter_held_only_by_phantom_fields_settles_to_unit() {
         assert_once(&[RECORD, HOLDER, "(R (P (host.good 5))).p.n"], 5);

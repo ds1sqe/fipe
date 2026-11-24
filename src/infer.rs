@@ -199,6 +199,12 @@ pub enum Reason {
     Ambiguous {
         class: String,
     },
+    /// A binding whose value is no function, generic in a type its
+    /// value runs a test on: the value runs once, with no meaning for
+    /// that type. An annotation that fixes the type is needed.
+    GenericValue {
+        name: String,
+    },
     /// A value of a file module reached again through its own `use`
     /// lines, which has no type; resolve reports the cycle at its `use`.
     ImportCycle,
@@ -1995,6 +2001,7 @@ impl Infer<'_> {
         let mut errors = core::mem::take(&mut self.state.errors);
         errors
             .extend(crate::limits::check(&inputs, &entries, None, &mut typed));
+        errors.extend(self.generic_value_tests(&typed));
         typed.hidden = self.record_hidden(&typed.schemes, &typed);
         import_checks(self.file_cache, &mut typed);
         errors.sort_by_key(|error| (error.span.start, error.span.end));
@@ -2435,6 +2442,72 @@ impl Infer<'_> {
                     && !walk.rigid.contains(marker)
             })
             .collect()
+    }
+}
+
+impl Infer<'_> {
+    /// A name binding whose value is no function runs that value once,
+    /// with no meaning for a variable its scheme quantifies. A test the
+    /// value runs on a type holding such a variable has no witness for
+    /// it, so the binding is refused at its name, before lowering.
+    fn generic_value_tests(&self, typed: &Typed) -> Vec<Error> {
+        let mut errors = Vec::new();
+        for expression in &self.module.expressions {
+            let ExprKind::Bind { pattern, value, .. } = expression.kind else {
+                continue;
+            };
+            let crate::ast::PatternKind::Name(name) =
+                &self.module.patterns[pattern.0].kind
+            else {
+                continue;
+            };
+            let mut body = value;
+            while let ExprKind::Group(parts) =
+                &self.module.expressions[body.0].kind
+            {
+                let [part] = parts.as_slice() else { break };
+                body = *part;
+            }
+            if matches!(self.module.expressions[body.0].kind, ExprKind::Arms(_))
+            {
+                continue;
+            }
+            // Its body parameters: each quantified variable, or the
+            // written name an annotation quantifies.
+            let Some(parameters) =
+                typed.body_parameters.get(&(name.span.start, name.span.end))
+            else {
+                continue;
+            };
+            let span = self.module.expressions[value.0].span;
+            let tested = typed.checks.iter().any(|check| {
+                let Some(target) = &check.target else {
+                    return false;
+                };
+                let (mut variables, mut written) = (Vec::new(), Vec::new());
+                target.variables(&mut variables);
+                bind::rigids(target, &mut written);
+                check.role == crate::limits::CheckRole::Local
+                    && !check.gate
+                    && check.place_origin == Origin::This
+                    && span.start <= check.place.start
+                    && check.place.end <= span.end
+                    && parameters.iter().any(|parameter| match parameter {
+                        Type::Var(var) => variables.contains(var),
+                        Type::Rigid(name) => written.contains(name),
+                        _ => false,
+                    })
+            });
+            if tested {
+                errors.push(Error {
+                    span: name.span,
+                    reason: Reason::GenericValue {
+                        name: name.segments.join("."),
+                    },
+                });
+            }
+        }
+        errors
     }
 }
 
