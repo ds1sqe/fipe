@@ -548,6 +548,27 @@ pub fn check_prepared_at(
     )
 }
 
+/// [`check_prepared_at`] with the program's own file modules after the
+/// prepared ones, as the guarded producer composes a prepared script.
+pub(crate) fn check_prepared_files_at(
+    module: &Module,
+    prepared: &crate::library::Prepared,
+    files: &[(String, Module)],
+    options: Options,
+    home: Option<&str>,
+) -> Result<crate::ir::Unit, Vec<Error>> {
+    let mut all = prepared.modules().to_vec();
+    all.extend_from_slice(files);
+    check_with_cache(
+        module,
+        prepared.declarations(),
+        &all,
+        options,
+        home,
+        &infer::files::FileCache::with_prepared(prepared.clone()),
+    )
+}
+
 fn check_with_cache(
     module: &Module,
     declarations: &Declarations,

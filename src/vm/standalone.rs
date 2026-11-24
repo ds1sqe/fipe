@@ -53,14 +53,51 @@ impl Standalone {
         home: Option<&str>,
     ) -> Result<Self, Vec<check::Error>> {
         let unit = check::check_at(module, declarations, files, options, home)?;
-        let marked = unit.tables().has_resources;
-        Ok(Self {
-            marked,
+        Ok(Self::compiled(&unit))
+    }
+
+    /// Check and compile `module` over one prepared library and the
+    /// program's own file modules; a file whose stem names a prepared
+    /// source is refused at offset 0.
+    ///
+    /// # Errors
+    /// The located diagnostics from whole-file checking, or the refusal
+    /// of a file that would shadow a prepared source.
+    pub fn check_prepared(
+        module: &Module,
+        prepared: &crate::library::Prepared,
+        files: &[(String, Module)],
+        options: check::Options,
+        home: Option<&str>,
+    ) -> Result<Self, Vec<check::Error>> {
+        if let Some((stem, _)) = files
+            .iter()
+            .find(|(stem, _)| prepared.sources().any(|(name, _)| name == stem))
+        {
+            return Err(alloc::vec![check::Error::FileResolve {
+                stem: stem.clone(),
+                error: crate::resolve::Error {
+                    span: Span::default(),
+                    reason: crate::resolve::Reason::Duplicate {
+                        first: Span::default(),
+                    },
+                },
+            }]);
+        }
+        let unit = check::check_prepared_files_at(
+            module, prepared, files, options, home,
+        )?;
+        Ok(Self::compiled(&unit))
+    }
+
+    fn compiled(unit: &crate::ir::Unit) -> Self {
+        Self {
+            marked: unit.tables().has_resources,
             native_route: Cell::new(None),
-            program: crate::compile::compile(&unit),
+            program: crate::compile::compile(unit),
             assessment: Cell::new(unit.assessment),
             escaped: Cell::new(false),
-        })
+        }
     }
 
     /// Consume the checked owner and return the usual mutable MIR.
@@ -470,6 +507,48 @@ pub generic: () -> Wrap<Integer -> Integer>",
             assert_eq!(vm.reply(Reply::Value(Ok(ok.clone()))), Done(Ok(ok)));
             assert_eq!(vm.charged(), 190);
         });
+    }
+
+    #[test]
+    fn check_prepared_composes_files_after_the_library_and_refuses_shadowing() {
+        let prepared = crate::library::prepare_bound(
+            crate::library::SOURCES,
+            &["std"],
+            &Declarations::new(),
+            crate::library::Limits {
+                modules: 4,
+                source_bytes: usize::MAX,
+            },
+            &[],
+        )
+        .unwrap();
+        let parse =
+            |text: &str| crate::parse::parse(crate::lex::lex(text)).unwrap();
+        let main = parse("use std.path\nuse helper\npath.parse helper.text | { Ok p => path.components p, Err _ => [] }");
+        let files = [(String::from("helper"), parse("pub text = \"a/b\""))];
+        let code = Standalone::check_prepared(
+            &main,
+            &prepared,
+            &files,
+            check::Options::default(),
+            None,
+        )
+        .unwrap();
+        assert!(code.for_native(&[], |_| ()).is_ok());
+        let shadow = [(String::from("std.path"), parse("pub x = 1"))];
+        let refused = Standalone::check_prepared(
+            &main,
+            &prepared,
+            &shadow,
+            check::Options::default(),
+            None,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            refused.as_slice(),
+            [check::Error::FileResolve { stem, error }]
+                if stem == "std.path" && error.span == Span::default()
+        ));
     }
 
     #[test]
