@@ -47,7 +47,28 @@ fn header() -> Declarations {
     declarations
 }
 
-/// Every member answers with its argument.
+/// A member's answer on every path: `read` wraps its text in `Ok`, `name`
+/// shows its integer after an `n`, `len` gives a text's length, and every
+/// other member answers with its argument.
+fn answer(
+    tables: &fipe::ir::Tables,
+    declaration: usize,
+    arguments: &[Value],
+) -> Reply {
+    count_call(arguments);
+    let argument = arguments[0].clone();
+    Reply::Value(Ok(
+        match (tables.declarations[declaration].label.as_str(), &argument) {
+            ("read", _) => fipe::value::Prelude::new(tables).ok(argument),
+            ("name", Value::Int(n)) => Value::text(&format!("n{n}")),
+            ("len", Value::Text(text)) => {
+                Value::Int(i64::try_from(text.len()).unwrap())
+            }
+            _ => argument,
+        },
+    ))
+}
+
 fn profile_for(declarations: &Declarations) -> Rc<Profile<'static, (), Reply>> {
     let interface =
         Interface::check(declarations, &[], Limits::default()).unwrap();
@@ -57,8 +78,7 @@ fn profile_for(declarations: &Declarations) -> Rc<Profile<'static, (), Reply>> {
                 interface.provider(selector).unwrap(),
                 Transport::Value,
                 |(): &mut (), call: Invocation<'_>| {
-                    count_call(call.arguments());
-                    Reply::Value(Ok(call.arguments()[0].clone()))
+                    answer(call.tables(), call.declaration(), call.arguments())
                 },
             )
         })
@@ -79,9 +99,13 @@ enum End {
 
 fn ordinary(machine: &mut Machine, program: &fipe::mir::Program) -> End {
     let mut outcome = machine.run(program);
-    while let Outcome::Request(Request::Call { arguments, .. }) = &outcome {
-        count_call(arguments);
-        let reply = Reply::Value(Ok(arguments[0].clone()));
+    while let Outcome::Request(Request::Call {
+        declaration,
+        arguments,
+        ..
+    }) = &outcome
+    {
+        let reply = answer(&program.tables.borrow(), *declaration, arguments);
         outcome = machine.reply(program, reply);
     }
     match outcome {
@@ -4613,6 +4637,46 @@ mod limits_n3 {
                 ["script", "checked script", "session", "checked session"]
                     .iter()
                     .zip(ends_counted(&entries, None))
+            {
+                assert_eq!(
+                    end,
+                    (End::Value(value.clone()), calls),
+                    "{path}: {entries:?}"
+                );
+            }
+        }
+    }
+
+    // A host type's `read` is the cast's own host use, kept beside the
+    // call uses on the same and on enclosing nodes.
+    #[test]
+    fn a_host_member_cast_runs_on_every_path() {
+        let header = || {
+            let mut declarations = Declarations::new();
+            declarations
+                .module(
+                    "host",
+                    "pub type P\n\
+                     impl P: Read { read: String -> Result<Self, ParseError> }\n\
+                     pub name: Integer -> String\n\
+                     pub take: P -> String\npub len: P -> Integer",
+                )
+                .unwrap();
+            declarations
+        };
+        for (entries, value, calls) in [
+            (vec![r#"host.take "abc""#], Value::text("abc"), 2),
+            (vec!["host.take (host.name 3)"], Value::text("n3"), 3),
+            (
+                vec!["x: F64 = host.len (host.name 3)", "x"],
+                Value::F64(2.0),
+                3,
+            ),
+        ] {
+            for (path, end) in
+                ["script", "checked script", "session", "checked session"]
+                    .iter()
+                    .zip(ends_counted_with_header(&entries, None, header))
             {
                 assert_eq!(
                     end,
