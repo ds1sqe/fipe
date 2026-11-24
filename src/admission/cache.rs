@@ -30,7 +30,7 @@ use sha256::Sha256;
 ///
 /// The store is trusted like the binary that uses it: `get` must return
 /// only bytes this build gave to `put` under the same name. Every entry
-/// names its kind, build, key and payload digest, so a stale, foreign,
+/// names its kind, build, key and payload checksum, so a stale, foreign,
 /// swapped, torn or corrupt entry misses and the source is checked cold.
 /// Anyone who can write the store can still forge an entry, exactly as
 /// they could replace the binary. A hit is charged the totals its cold
@@ -133,7 +133,7 @@ pub enum Miss {
     Base,
     /// The payload is not as long as its header says.
     Length,
-    /// The payload does not match its digest.
+    /// The payload does not match its checksum.
     Checksum,
     /// The payload does not decode.
     Decode(DecodeError),
@@ -166,10 +166,26 @@ impl Kind {
 
 type Digest = [u8; 32];
 
-fn digest(bytes: &[u8]) -> Digest {
-    let mut digest = Sha256::new();
-    digest.update(bytes);
-    digest.finish()
+/// The payload checksum: a multiply-rotate sum over 64-bit words, seeded
+/// with the length. Each step is a bijection of the sum and of the word,
+/// so a change confined to one word always changes the checksum. It only
+/// rejects torn and corrupt payloads; a forger who can write the store
+/// can recompute any unkeyed checksum, so a cryptographic one would add
+/// nothing there. Keys stay SHA-256, where a chosen collision would swap
+/// programs between inputs.
+fn checksum(bytes: &[u8]) -> u64 {
+    const ODD: u64 = 0x9e37_79b9_7f4a_7c15;
+    let (words, tail) = bytes.as_chunks::<8>();
+    let mut last = [0; 8];
+    last[..tail.len()].copy_from_slice(tail);
+    words
+        .iter()
+        .chain([&last])
+        .fold(bytes.len() as u64, |sum, word| {
+            (sum ^ u64::from_le_bytes(*word))
+                .wrapping_mul(ODD)
+                .rotate_left(29)
+        })
 }
 
 /// Feeds `Debug` text into a digest without building the text.
@@ -233,8 +249,8 @@ impl Key {
     }
 }
 
-// Header: magic, format, kind, build, key, base count and digests, payload
-// length and payload digest.
+// Header: magic, format, kind, build, key, base count and checksums,
+// payload length and payload checksum.
 const MAGIC: &[u8; 8] = b"FIPECACH";
 
 fn name(build: &Digest, kind: Kind, key: &Digest) -> String {
@@ -243,16 +259,16 @@ fn name(build: &Digest, kind: Kind, key: &Digest) -> String {
     format!("{}/{}-{}", text(&build[..16]), kind.label(), text(&key))
 }
 
-/// The stored form of `payload`, and the payload's digest.
+/// The stored form of `payload`, and the payload's checksum.
 pub(super) fn seal(
     kind: Kind,
     build: &Digest,
     key: &Digest,
-    bases: &[Digest],
+    bases: &[u64],
     payload: &[u8],
-) -> (Vec<u8>, Digest) {
-    let payload_digest = digest(payload);
-    let mut bytes = Vec::with_capacity(payload.len() + 160);
+) -> (Vec<u8>, u64) {
+    let sum = checksum(payload);
+    let mut bytes = Vec::with_capacity(payload.len() + 120);
     bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(&codec::FORMAT.to_le_bytes());
     bytes.push(kind as u8);
@@ -260,23 +276,23 @@ pub(super) fn seal(
     bytes.extend_from_slice(key);
     bytes.push(u8::try_from(bases.len()).unwrap_or(u8::MAX));
     for base in bases {
-        bytes.extend_from_slice(base);
+        bytes.extend_from_slice(&base.to_le_bytes());
     }
     bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
-    bytes.extend_from_slice(&payload_digest);
+    bytes.extend_from_slice(&sum.to_le_bytes());
     bytes.extend_from_slice(payload);
-    (bytes, payload_digest)
+    (bytes, sum)
 }
 
-/// The payload of a stored entry and its digest, after every header field
-/// matched the lookup and the payload matched its digest.
+/// The payload of a stored entry and its checksum, after every header
+/// field matched the lookup and the payload matched its checksum.
 pub(super) fn open<'a>(
     bytes: &'a [u8],
     kind: Kind,
     build: &Digest,
     key: &Digest,
-    bases: &[Digest],
-) -> Result<(&'a [u8], Digest), Miss> {
+    bases: &[u64],
+) -> Result<(&'a [u8], u64), Miss> {
     let mut rest = bytes;
     let mut take = |length: usize| {
         if rest.len() < length {
@@ -305,19 +321,20 @@ pub(super) fn open<'a>(
         return Err(Miss::Base);
     }
     for base in bases {
-        if take(32)? != base {
+        if take(8)? != base.to_le_bytes() {
             return Err(Miss::Base);
         }
     }
     let length = take(8)?;
-    let stored: Digest = take(32)?.try_into().map_err(|_| Miss::Header)?;
+    let stored = take(8)?;
     if length != (rest.len() as u64).to_le_bytes() {
         return Err(Miss::Length);
     }
-    if digest(rest) != stored {
+    let sum = checksum(rest);
+    if stored != sum.to_le_bytes() {
         return Err(Miss::Checksum);
     }
-    Ok((rest, stored))
+    Ok((rest, sum))
 }
 
 /// A script check's entries decoded over each other, not yet validated
@@ -330,11 +347,11 @@ pub(super) struct Decoded {
     pub(super) side: Side,
 }
 
-/// The producer entry's encode base and payload digest, which the context
-/// and script entries of the same cold check are encoded over.
+/// The producer entry's encode base and payload checksum, which the
+/// context and script entries of the same cold check are encoded over.
 pub(super) struct Producing {
     base: Base,
-    digest: Digest,
+    sum: u64,
 }
 
 /// The names of a script check's three entries.
@@ -404,35 +421,34 @@ impl Keys {
         &self,
         bytes: &'a [u8],
         kind: Kind,
-        bases: &[Digest],
-    ) -> Result<(&'a [u8], Digest), Miss> {
+        bases: &[u64],
+    ) -> Result<(&'a [u8], u64), Miss> {
         open(bytes, kind, &self.build, self.key(kind), bases)
     }
     fn put(
         &self,
         store: &dyn Store,
         kind: Kind,
-        bases: &[Digest],
+        bases: &[u64],
         payload: &[u8],
-    ) -> Digest {
-        let (bytes, digest) =
+    ) -> u64 {
+        let (bytes, sum) =
             seal(kind, &self.build, self.key(kind), bases, payload);
         store.put(&self.name(kind), &bytes);
-        digest
+        sum
     }
 
     /// Read and decode the three entries, each over the ones before it.
     pub(super) fn load(&self, store: &dyn Store) -> Result<Decoded, Miss> {
         let get = |kind| store.get(&self.name(kind)).ok_or(Miss::Absent);
         let bytes = get(Kind::Producer)?;
-        let (payload, producer_digest) =
-            self.open(&bytes, Kind::Producer, &[])?;
+        let (payload, producer_sum) = self.open(&bytes, Kind::Producer, &[])?;
         let (producer, side, base) =
             decode::<Rc<Producer>>(payload, None).map_err(Miss::Decode)?;
         let producer_totals = side.totals;
         let bytes = get(Kind::Context)?;
-        let (payload, context_digest) =
-            self.open(&bytes, Kind::Context, &[producer_digest])?;
+        let (payload, context_sum) =
+            self.open(&bytes, Kind::Context, &[producer_sum])?;
         let (context, _, base) = decode::<Rc<Interface>>(payload, Some(&base))
             .map_err(Miss::Decode)?;
         // Deferred to 03.8 U4 (the edit loop): an edited script finds the
@@ -440,11 +456,8 @@ impl Keys {
         // Checking it against the decoded, narrowed producer and context
         // needs a proof that it charges exactly the cold totals.
         let bytes = get(Kind::Script)?;
-        let (payload, _) = self.open(
-            &bytes,
-            Kind::Script,
-            &[producer_digest, context_digest],
-        )?;
+        let (payload, _) =
+            self.open(&bytes, Kind::Script, &[producer_sum, context_sum])?;
         let (code, side, _) =
             decode::<Rc<Code>>(payload, Some(&base)).map_err(Miss::Decode)?;
         Ok(Decoded {
@@ -468,8 +481,8 @@ impl Keys {
             ..Side::default()
         };
         let (payload, base) = encode(producer, &side, None)?;
-        let digest = self.put(store, Kind::Producer, &[], &payload);
-        Some(Producing { base, digest })
+        let sum = self.put(store, Kind::Producer, &[], &payload);
+        Some(Producing { base, sum })
     }
 
     /// Put the context and script entries of a diagnostic-free publish
@@ -492,8 +505,8 @@ impl Keys {
             return;
         };
         let context =
-            self.put(store, Kind::Context, &[producing.digest], &context);
-        self.put(store, Kind::Script, &[producing.digest, context], &script);
+            self.put(store, Kind::Context, &[producing.sum], &context);
+        self.put(store, Kind::Script, &[producing.sum, context], &script);
     }
 }
 

@@ -899,8 +899,8 @@ fn corrupt_stale_and_swapped_entries_check_cold() {
     let names = [Kind::Producer, Kind::Context, Kind::Script]
         .map(|kind| keys.name(kind));
     // Header: magic 8, format 8, kind 1, build 32, key 32, base count 1,
-    // then 32 per base, payload length 8 and payload digest 32.
-    let header = |bases: usize| 82 + 32 * bases + 40;
+    // then 8 per base, payload length 8 and payload checksum 8.
+    let header = |bases: usize| 82 + 8 * bases + 16;
     let corruptions: [(&str, Corrupt, Miss); 10] = [
         ("empty", |bytes, _| bytes.clear(), Miss::Header),
         ("cut header", |bytes, _| bytes.truncate(40), Miss::Header),
@@ -923,12 +923,12 @@ fn corrupt_stale_and_swapped_entries_check_cold() {
             cases.push((String::from(label), entry, edit, miss));
         }
         if entry > 0 {
-            // The last base digest: the entry was encoded over another
+            // The last base checksum: the entry was encoded over another
             // producer or context entry than the one it is read over.
             cases.push((
                 String::from("base"),
                 entry,
-                |bytes, h| bytes[h - 41] ^= 1,
+                |bytes, h| bytes[h - 17] ^= 1,
                 Miss::Base,
             ));
         }

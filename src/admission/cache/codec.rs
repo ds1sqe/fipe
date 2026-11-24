@@ -3,8 +3,8 @@
 //! read is bounds-checked: malformed input is an error, never a panic.
 use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
 
-/// The payload layout version; a different version is refused.
-pub const FORMAT: u64 = 2;
+/// The entry layout version, header and payload; another is refused.
+pub const FORMAT: u64 = 3;
 /// Nested products and trees deeper than this neither encode nor decode, so
 /// the recursive codec cannot exhaust the stack.
 const DEPTH: usize = 128;
