@@ -393,13 +393,16 @@ impl Store {
 
     /// Point this line's host uses recorded on node `from` at `to`, where
     /// the call moved; an earlier line's uses never name a moved node.
-    pub fn retarget_host_uses(&self, from: usize, to: usize) {
+    /// With `keep_cast`, a cast's own use stays on `from`, the adapter
+    /// that runs it.
+    pub fn retarget_host_uses(&self, from: usize, to: usize, keep_cast: bool) {
         let first = self
             .journal
             .as_ref()
             .map_or(0, |journal| journal.mark.host_uses);
         for usage in &mut self.tables.borrow_mut().host_uses[first..] {
-            if usage.node == from {
+            let cast = matches!(usage.site, crate::admission::UseSite::Cast(_));
+            if usage.node == from && !(keep_cast && cast) {
                 usage.node = to;
             }
         }

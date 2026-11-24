@@ -811,8 +811,9 @@ impl Index {
                 original.ty = self.source_ty(source, &cast.from);
                 let value = self.store.push_node(original);
                 // The adapter takes the node: a host use recorded on it
-                // follows the call, as an entry's move does.
-                self.store.retarget_host_uses(*node, value);
+                // follows the call, as an entry's move does, except the
+                // cast's own use, which the adapter runs.
+                self.store.retarget_host_uses(*node, value, true);
                 let (to, kind) = self.cast_adapter(source, index, cast, value);
                 let mut node = self.store.node_mut(*node);
                 node.ty = to;
