@@ -238,6 +238,32 @@ unsafe extern "C" fn rt_field(out: *mut Value, from: *const Value, index: u64) {
     unsafe { put(out, value) };
 }
 
+/// `rt_field` of a program with resource declarations, at the site's
+/// `Assign`: a pack's payload is checked at the run's price.
+///
+/// # Safety
+///
+/// Both point to slots holding values.
+#[no_mangle]
+unsafe extern "C" fn rt_field_priced(
+    out: *mut Value,
+    from: *const Value,
+    index: u64,
+    body: u64,
+    block: u64,
+    at: u64,
+) -> u32 {
+    // SAFETY: `from` holds a value; the part is cloned before `out` is
+    // written.
+    let value = ops::field_priced(
+        site(body, block, at),
+        unsafe { &*checked_const(from) },
+        size(index),
+    );
+    // SAFETY: `out` holds a value.
+    unsafe { land(out, value) }
+}
+
 /// The key the value of `from` switches on.
 ///
 /// # Safety

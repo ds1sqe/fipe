@@ -20,7 +20,7 @@ use fipe::{
     parse::parse,
     token::{Magnitude, Span},
     value::{float::Float, BigInt, Closure, Packed, Reason, Record, Value},
-    vm::{Fault, Standalone},
+    vm::{Fault, NativeRoute, Standalone},
 };
 use std::{collections::BTreeMap, fmt, rc::Rc};
 
@@ -101,7 +101,13 @@ impl NativeInput for Standalone {
         &self,
         emit: impl FnOnce(&Program) -> T,
     ) -> Result<T, String> {
-        self.for_native(fipe_host::Host::data_members(), emit).map_err(|(namespace, span)| {
+        let members = fipe_host::Host::data_members();
+        if carried(self)
+            && self.inspect(|program| data_members_only(program, members))
+        {
+            return Ok(self.inspect(emit));
+        }
+        self.for_native(members, emit).map_err(|(namespace, span)| {
             self.inspect(|program| {
                 let tables = program.tables.borrow();
                 let source = tables.namespaces.get(namespace).map_or("main", String::as_str);
@@ -109,6 +115,32 @@ impl NativeInput for Standalone {
             })
         })
     }
+}
+
+/// Whether a checked program pays the full resource price natively: a
+/// Carried route, whose resources sit only at closed positions.
+#[must_use]
+pub fn carried(program: &Standalone) -> bool {
+    matches!(
+        program.native_route(fipe_host::Host::data_members()),
+        Ok(NativeRoute::Carried)
+    )
+}
+
+/// Every reached Host declaration is one of `members` (`namespace.label`):
+/// the legacy std host then answers only with data, never a resource.
+fn data_members_only(program: &Program, members: &[&str]) -> bool {
+    let tables = program.tables.borrow();
+    tables.declarations.iter().all(|decl| {
+        Some(decl.namespace) == tables.prelude_namespace
+            || members.iter().any(|key| {
+                key.rsplit_once('.')
+                    == Some((
+                        tables.namespaces[decl.namespace].as_str(),
+                        decl.label.as_str(),
+                    ))
+            })
+    })
 }
 
 /// The sources an executable carries and the fingerprint of the

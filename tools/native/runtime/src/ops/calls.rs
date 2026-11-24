@@ -5,8 +5,8 @@
 //! and waits for its value, the runtime calls machine code, which
 //! returns it.
 use super::{
-    dispatch, fail, fits, immediate, operands, pay, predicates, walk, Ctx,
-    Faulted, Frame, Site,
+    dispatch, fail, fits, immediate, operands, pay, predicates, priced, walk,
+    Ctx, Faulted, Frame, Site,
 };
 use crate::start;
 use fipe::{
@@ -128,28 +128,42 @@ pub fn call(
     };
     let operand = operands::callee(callee)
         .map(|_| values.pop().expect("the callee's operand"));
-    let mut result = dispatch::Types(vec![frame.local_type(&ctx, *dest)]);
+    // The call's witnesses, then its result, as the VM's terminator
+    // substitutes them; a value dispatch's first is its checked callable.
+    let callable = matches!(
+        callee,
+        Callee::Dispatch {
+            witness: Witness::Value(_),
+            ..
+        }
+    );
+    let mut copied = dispatch::Types::default();
+    for (position, ty) in meanings.iter().enumerate() {
+        if position == 0 && callable {
+            copied
+                .0
+                .push(copied_callable(&ctx, Some(&frame), ty, true, node)?);
+        } else if ctx.charges || matches!(callee, Callee::Body(_)) {
+            copied.0.push(frame.substitute_priced(&ctx, ty, node)?);
+        }
+    }
+    let mut result =
+        dispatch::Types(vec![frame.local_type_priced(&ctx, *dest, node)?]);
     let args = values;
     match callee {
-        Callee::Body(body) => {
-            let mut copied = dispatch::Types::default();
-            for ty in meanings {
-                copied.0.push(frame.substitute(&ctx, ty));
-            }
-            enter(*body, &args, &[], &copied.0)
-        }
+        Callee::Body(body) => enter(*body, &args, &[], &copied.0),
         Callee::Native(op) => native(&ctx, *op, args, result.0.pop(), node),
         Callee::Host(declaration) => {
             host(&ctx, *declaration, args, &result.0[0], node)
         }
         Callee::Derived { kind, ty } => {
-            let ty = frame.substitute(&ctx, ty);
+            let ty = frame.substitute_priced(&ctx, ty, node)?;
             walk::derived(&ctx, *kind, args, ty, node)
         }
         Callee::Dispatch { .. } => dispatched(
             &ctx,
             &frame,
-            &block.terminator,
+            (&block.terminator, copied),
             operand.as_ref(),
             args,
             result,
@@ -166,7 +180,7 @@ pub fn call(
 fn dispatched(
     ctx: &Ctx,
     frame: &Frame,
-    terminator: &Terminator,
+    (terminator, mut copied): (&Terminator, dispatch::Types),
     operand: Option<&Value>,
     mut args: Vec<Value>,
     mut result: dispatch::Types,
@@ -176,7 +190,6 @@ fn dispatched(
     let Terminator::Call {
         callee: Callee::Dispatch { member, witness },
         args: source_args,
-        meanings,
         ..
     } = terminator
     else {
@@ -186,28 +199,17 @@ fn dispatched(
     // dispatch, even when the selected row will not retain it.
     let mut transported = dispatch::Types::default();
     if matches!(witness, Witness::Value(_)) {
-        transported.0.push(copied_callable(
-            ctx,
-            Some(frame),
-            meanings.first().expect("checked dispatch callable"),
-            true,
-            node,
-        )?);
+        assert!(!copied.0.is_empty(), "checked dispatch callable");
+        transported.0.push(copied.0.swap_remove(0));
     }
     let ty = dispatch::Types(match witness {
         Witness::Value(Operand::Local(local)) => {
-            vec![frame.local_type(ctx, *local)]
+            vec![frame.local_type_priced(ctx, *local, node)?]
         }
         Witness::Value(_) => Vec::new(),
-        Witness::Meaning(ty) => vec![frame.substitute(ctx, ty)],
+        Witness::Meaning(ty) => vec![frame.substitute_priced(ctx, ty, node)?],
     });
-    let selected = dispatch::select_for(
-        &ctx.tables(),
-        &ctx.prelude,
-        *member,
-        ty.0.first(),
-        operand,
-    );
+    let selected = priced::selected(ctx, *member, ty.0.first(), operand, node)?;
     let Some(selected) = selected else {
         let label = ctx.tables().dispatch[*member].label.clone();
         return Err(fail(
@@ -283,16 +285,18 @@ fn adapter_call(
     }
     let tables = ctx.tables();
     let row = &tables.dispatch[adapter.member].rows[selected.row];
-    let mut meanings = dispatch::Types(vec![dispatch::substitute(
+    let mut meanings = dispatch::Types(vec![priced::bound(
+        ctx,
         &row.receiver,
         &selected.bindings,
-    )]);
+        node,
+    )?]);
     let mut operation = dispatch::Types::default();
     if let ir::Implementation::Definition { meanings: raw, .. } = &row.target {
         for ty in raw {
             operation
                 .0
-                .push(dispatch::substitute(ty, &selected.bindings));
+                .push(priced::bound(ctx, ty, &selected.bindings, node)?);
         }
     } else {
         let end = context
@@ -316,10 +320,12 @@ fn adapter_call(
         }
         pay(u64::try_from(hidden.len()).unwrap_or(u64::MAX), node)?;
         for id in hidden.iter().copied() {
-            operation.0.push(dispatch::substitute(
+            operation.0.push(priced::bound(
+                ctx,
                 &ir::Type::Parameter(id),
                 &selected.bindings,
-            ));
+                node,
+            )?);
         }
     }
     pay(u64::try_from(operation.0.len()).unwrap_or(u64::MAX), node)?;
@@ -382,18 +388,17 @@ fn row(
     let (target, receiver_spot, unpacked) = {
         let tables = ctx.tables();
         let row = &tables.dispatch[member].rows[selected.row];
-        let unpacked = dispatch::unpack(
+        let unpacked = priced::unpacked(
+            ctx,
             &mut args,
             row.receiver_spot.unwrap_or(0),
-            row,
-            &selected.bindings,
-            eq,
-            cmp,
-            ctx,
+            (row, &selected.bindings),
+            (eq, cmp),
+            node,
         );
         (row.target.clone(), row.receiver_spot, unpacked)
     };
-    if !unpacked.map_err(|reason| fail(node, reason))? {
+    if !unpacked? {
         return Ok(ctx.prelude.bool(false));
     }
     match target {
@@ -410,13 +415,18 @@ fn row(
             native(ctx, declaration, args, result.0.pop(), node)
         }
         ir::Implementation::Derived { kind, ty } => {
-            let ty = dispatch::substitute(&ty, &selected.bindings);
+            let ty = priced::bound(ctx, &ty, &selected.bindings, node)?;
             walk::derived(ctx, kind, args, ty, node)
         }
         ir::Implementation::Definition { index, meanings } => {
             let mut copied = dispatch::Types::default();
             for ty in &meanings {
-                copied.0.push(dispatch::substitute(ty, &selected.bindings));
+                copied.0.push(priced::bound(
+                    ctx,
+                    ty,
+                    &selected.bindings,
+                    node,
+                )?);
             }
             let call = definition_invoke(
                 ctx,
@@ -448,7 +458,7 @@ pub(super) fn supplied_target(
         ir::Implementation::Definition { index, meanings } => {
             let mut copied = dispatch::Types::default();
             for ty in meanings {
-                copied.0.push(dispatch::substitute(ty, bindings));
+                copied.0.push(priced::bound(ctx, ty, bindings, node)?);
             }
             Ok(Some(definition_invoke(
                 ctx,
@@ -537,7 +547,7 @@ fn partial_call(
             let mut copied = copied_predicate_type(ctx, ty, &[], true, node)?;
             meanings.0.push(copied.0.pop().expect("partial meaning"));
         } else {
-            meanings.0.push(dispatch::copy(ty));
+            meanings.0.push(priced::copied(ctx, ty, node)?);
         }
     }
     if !closure.guards.is_empty() {
@@ -618,9 +628,11 @@ pub(super) fn admit_receiver(
         .get(closure.body)
         .and_then(Option::as_ref)
     {
-        let mut expected = dispatch::Types(vec![dispatch::copy(
+        let mut expected = dispatch::Types(vec![priced::copied(
+            ctx,
             &closure.meanings[context.receiver_meaning],
-        )]);
+            node,
+        )?]);
         let mut row = ir::DispatchRow {
             input_contract: None,
             ty: ir::Type::Unit,
@@ -633,19 +645,21 @@ pub(super) fn admit_receiver(
                 ty: ir::Type::Unit,
             },
         };
-        let admitted = dispatch::unpack(
+        let admitted = priced::unpacked(
+            ctx,
             spots,
             0,
-            &row,
-            &[],
-            context.comparison == fipe::mir::ReceiverComparison::Eq,
-            context.comparison == fipe::mir::ReceiverComparison::Cmp,
-            ctx,
+            (&row, &[]),
+            (
+                context.comparison == fipe::mir::ReceiverComparison::Eq,
+                context.comparison == fipe::mir::ReceiverComparison::Cmp,
+            ),
+            node,
         );
         expected
             .0
             .push(std::mem::replace(&mut row.receiver, ir::Type::Unit));
-        return admitted.map_err(|reason| fail(node, reason));
+        return admitted;
     }
     Ok(true)
 }
@@ -706,14 +720,14 @@ pub fn call_value(
         .get(closure.body)
         .and_then(Option::as_ref)
         .and_then(|context| context.protocol_result.as_ref());
+    let mut copied = priced_meanings(ctx, closure, protocol, node)?;
     if let Some(result) = protocol {
-        projected.0.push(copied_callable(
-            ctx,
-            None,
-            &closure.meanings[result.meaning],
-            true,
-            node,
-        )?);
+        projected.0.push(if ctx.charges {
+            std::mem::replace(&mut copied.0[result.meaning], ir::Type::Unit)
+        } else {
+            let ty = &closure.meanings[result.meaning];
+            copied_callable(ctx, None, ty, true, node)?
+        });
     }
     let rest = args.split_off(remaining);
     let mut spots = closure.filled.clone();
@@ -750,21 +764,29 @@ pub fn call_value(
         }
     }
     let mut meanings = dispatch::Types::default();
-    let hidden = protocol.map_or_else(
-        || &closure.meanings,
-        |result| {
-            for (position, ty) in closure.meanings.iter().enumerate() {
-                if position == result.meaning {
-                    meanings
-                        .0
-                        .push(projected.0.pop().expect("protocol result"));
-                } else {
-                    meanings.0.push(dispatch::copy(ty));
+    let hidden = if ctx.charges {
+        if let Some(result) = protocol {
+            copied.0[result.meaning] =
+                projected.0.pop().expect("protocol result");
+        }
+        &copied.0
+    } else {
+        protocol.map_or_else(
+            || &closure.meanings,
+            |result| {
+                for (position, ty) in closure.meanings.iter().enumerate() {
+                    if position == result.meaning {
+                        meanings
+                            .0
+                            .push(projected.0.pop().expect("protocol result"));
+                    } else {
+                        meanings.0.push(dispatch::copy(ty));
+                    }
                 }
-            }
-            &meanings.0
-        },
-    );
+                &meanings.0
+            },
+        )
+    };
     let returned = enter(closure.body, &spots, &closure.captures, hidden)?;
     let returned = match returned {
         Value::Function(closure) if !beyond.is_empty() => {
@@ -779,6 +801,29 @@ pub fn call_value(
     } else {
         call_value(ctx, &returned, rest, node)
     }
+}
+
+/// `call_meanings` at the full price: every witness copied before
+/// admission, the checked callable among them; none at the ordinary price.
+fn priced_meanings(
+    ctx: &Ctx,
+    closure: &Closure,
+    protocol: Option<&fipe::mir::ReceiverResult>,
+    node: usize,
+) -> Result<dispatch::Types, Faulted> {
+    let mut copied = dispatch::Types::default();
+    if ctx.charges {
+        for (position, ty) in closure.meanings.iter().enumerate() {
+            copied.0.push(
+                if protocol.is_some_and(|result| result.meaning == position) {
+                    copied_callable(ctx, None, ty, true, node)?
+                } else {
+                    priced::copied(ctx, ty, node)?
+                },
+            );
+        }
+    }
+    Ok(copied)
 }
 
 fn append_deferred_guards(
@@ -868,6 +913,12 @@ fn host(
     ty: &ir::Type,
     node: usize,
 ) -> Result<Value, Faulted> {
+    // At the full price the expectation is frozen, and paid, first.
+    let expected = if ctx.charges {
+        Some(priced::Frozen::capture(ctx, ty, node)?)
+    } else {
+        None
+    };
     let reply = start::with(|state| {
         let request = Request::Call {
             declaration,
@@ -880,6 +931,14 @@ fn host(
     });
     match reply {
         Ok(Ok(value)) => {
+            if let Some(expected) = &expected {
+                if !expected.fits(&value, node)? {
+                    let message =
+                        format!("the reply is not {}", expected.named());
+                    return Err(fail(node, Reason::Host(message)));
+                }
+                return Ok(value);
+            }
             let misfit = {
                 let tables = ctx.tables();
                 let matched = fits::fits(
@@ -1026,6 +1085,23 @@ fn predicate_type_mode<'a>(
     output: bool,
 ) -> Result<dispatch::Types, Faulted> {
     let tables = ctx.tables();
+    type_mode((&tables, &mut Ok), ty, bindings, (sessions, output), node)
+}
+
+/// A nominal index as a type copy reads it, translated or refused.
+pub(super) type IndexMap<'m> =
+    &'m mut dyn FnMut(usize) -> Result<usize, Faulted>;
+
+/// The Core materializer's schedule over `tables`, `map` translating each
+/// nominal index when its node is read (`resource::materialize_bound`).
+pub(super) fn type_mode<'a>(
+    context: (&'a ir::Tables, IndexMap<'_>),
+    ty: &'a ir::Type,
+    bindings: &[(usize, &'a ir::Type)],
+    (sessions, output): (bool, bool),
+    node: usize,
+) -> Result<dispatch::Types, Faulted> {
+    let (tables, map) = context;
     let mut jobs = vec![CallableCopy::Read(ty, true)];
     let mut done = dispatch::Types::default();
     while let Some(job) = jobs.pop() {
@@ -1034,7 +1110,7 @@ fn predicate_type_mode<'a>(
             CallableCopy::Read(ty, substitute) => read_callable(
                 ty,
                 substitute,
-                (bindings, &tables),
+                (bindings, tables, &mut *map),
                 sessions,
                 output,
                 node,
@@ -1084,14 +1160,14 @@ fn fixed_callable_session<'a>(
 fn read_callable<'a>(
     ty: &'a ir::Type,
     substitute: bool,
-    environment: (&[(usize, &'a ir::Type)], &'a ir::Tables),
+    environment: (&[(usize, &'a ir::Type)], &'a ir::Tables, IndexMap<'_>),
     sessions: bool,
     output: bool,
     node: usize,
     builders: (&mut Vec<CallableCopy<'a>>, &mut dispatch::Types),
 ) -> Result<(), Faulted> {
     use ir::Type;
-    let (bindings, tables) = environment;
+    let (bindings, tables, map) = environment;
     let (jobs, done) = builders;
     if substitute {
         if let Type::Parameter(parameter) = ty {
@@ -1154,9 +1230,10 @@ fn read_callable<'a>(
             }
             return Ok(());
         }
-        Type::Meaning { index, arguments } => {
-            (CallableShape::Meaning(*index), arguments.iter().collect())
-        }
+        Type::Meaning { index, arguments } => (
+            CallableShape::Meaning(map(*index)?),
+            arguments.iter().collect(),
+        ),
         Type::Tuple(parts) => (CallableShape::Tuple, parts.iter().collect()),
         Type::Packed(parts) => (CallableShape::Packed, parts.iter().collect()),
         Type::All(parts) => (CallableShape::All, parts.iter().collect()),

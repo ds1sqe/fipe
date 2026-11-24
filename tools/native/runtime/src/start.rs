@@ -70,9 +70,11 @@ fn started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
     let started = Unit::decode(unit)
         .map_err(|error| error.to_string())
         .and_then(|unit| {
-            let program = unit.compile_checked()?.into_program();
+            let checked = unit.compile_checked()?;
+            let carried = codec::carried(&checked);
+            let program = checked.into_program();
             if codec::fingerprint(&program) == unit.fingerprint {
-                Ok((unit, program))
+                Ok((unit, program, carried))
             } else {
                 Err(String::from(
                     "the program does not match the one this executable \
@@ -80,7 +82,7 @@ fn started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
                 ))
             }
         });
-    let (unit, program) = match started {
+    let (unit, program, carried) = match started {
         Ok(started) => started,
         Err(error) => {
             eprintln!("fipe: {error}");
@@ -97,6 +99,13 @@ fn started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
             return 2;
         }
     };
+    // The pipe's peer may not price resources as this program does.
+    if carried && host.connected() {
+        eprintln!(
+            "fipe: a resource-priced program cannot run over the host pipe"
+        );
+        return 2;
+    }
     let sources: Vec<(String, String)> =
         unit.sources.iter().chain(&unit.files).cloned().collect();
     // Under the std host the input is read before the run, so a refusal
@@ -117,7 +126,8 @@ fn started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
     };
     let line = program.bodies[program.main].node;
     let spot = fipe::vm::input_spot(&program).ok();
-    let state = State::new(program, budget, host);
+    let mut state = State::new(program, budget, host);
+    state.ordinary_resources = !carried;
     STATE.set(Some(state));
     let result = ran(run, input, spot.as_ref(), line);
     let mut state = STATE.take().expect("the run's state");

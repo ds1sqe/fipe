@@ -89,7 +89,11 @@ fn native(
     };
     drop(replies);
     let status = child.wait().unwrap();
-    assert!(matches!(status.code(), Some(0 | 1)));
+    // A run that sent no frame was refused at startup.
+    assert!(matches!(
+        (status.code(), out.0.as_str()),
+        (Some(0 | 1), _) | (Some(2), "<no frame>")
+    ));
     out
 }
 
@@ -165,4 +169,168 @@ fn standalone_emitters_check_transport() {
     assert_eq!(lower::listing(&code).unwrap_err(), expected);
     assert_eq!(lower::object(&code, b"").unwrap_err(), expected);
     assert_eq!(fipe_llvm::module(&code, b"").unwrap_err(), expected);
+}
+
+/// The native executable under the std host, no pipe, within `budget`,
+/// in an empty directory: its exit code, output and error output.
+fn standalone(
+    executable: &Path,
+    budget: u64,
+) -> (Option<i32>, Vec<u8>, Vec<u8>) {
+    let out = Command::new(executable)
+        .current_dir(common::scratch("empty"))
+        .env("FIPE_BUDGET", budget.to_string())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    (out.status.code(), out.stdout, out.stderr)
+}
+
+/// An unused function over `Instant` makes each drift program Carried:
+/// it pays the VM's full resource price, natively too, under the std
+/// host; the pipe refuses it before any frame.
+#[test]
+fn carried_drift_fixtures_pay_the_full_price_natively() {
+    const UNUSED: &str = "f: time_types.Instant -> Integer = _ => 1\n";
+    for (name, expected) in [
+        ("closures", 1042),
+        ("conversions", 324),
+        ("dispatch", 281),
+        ("functions", 231),
+        ("gates", 363),
+        ("guards", 206),
+        ("higher-order", 846),
+        ("packs", 447),
+        ("prelude", 201),
+        ("returned-guards", 255),
+        ("sequences", 58),
+        ("sums", 194),
+        ("witnesses", 1365),
+    ] {
+        let plain = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("tests/fixtures/drift/{name}.fipe")),
+        )
+        .unwrap();
+        let main = format!("{UNUSED}{plain}");
+        for dir in ["../host/decl", "../../tests/fixtures/host"] {
+            let (_, code) =
+                Unit::new_checked(&main, header(dir, true), vec![]).unwrap();
+            assert_eq!(
+                code.native_route(&[]),
+                Ok(fipe::vm::NativeRoute::Carried),
+                "{name}"
+            );
+            assert_eq!(vm(&code, None).1, expected, "{name}");
+            let (fault, short, _) = vm(&code, Some(expected - 1));
+            assert!(fault.contains("Budget"), "{name}: {fault}");
+            assert_eq!(short, expected - 1);
+        }
+        // The std host reads input for a last line that is a function.
+        let tail = if name == "functions" { "0\n" } else { "" };
+        let header = header("../host/decl", true);
+        let (unit, code) =
+            Unit::new_checked(&format!("{main}{tail}"), header.clone(), vec![])
+                .unwrap();
+        let (ordinary, plain) =
+            Unit::new_checked(&format!("{plain}{tail}"), header, vec![])
+                .unwrap();
+        // `functions` reads `./` and lists it, empty, on the std host.
+        let replies = if name == "functions" {
+            code.inspect(|program| {
+                let tables = program.tables.borrow();
+                let prelude = fipe::value::Prelude::new(&tables);
+                let read = prelude.ok(fipe::value::Value::text("./"));
+                vec![read, fipe::value::Value::seq(Vec::new())]
+            })
+        } else {
+            Vec::new()
+        };
+        let price = answered(&code, None, replies);
+        let executable = common::executable(name, &unit, &code);
+        let unbounded = standalone(&executable, u64::MAX / 4);
+        assert_eq!(standalone(&executable, price), unbounded, "{name}");
+        assert_ne!(standalone(&executable, price - 1), unbounded, "{name}");
+        let baseline = standalone(
+            &common::executable(name, &ordinary, &plain),
+            u64::MAX / 4,
+        );
+        assert_eq!(unbounded.0, baseline.0, "{name}");
+        assert_eq!(unbounded.1, baseline.1, "{name}");
+        assert_eq!(
+            native(name, &unit, &code),
+            (String::from("<no frame>"), 0, 0),
+            "{name}"
+        );
+    }
+}
+
+/// The VM's full charge for `program` under the std host's answers:
+/// `input` applied to the last line, each host call answered in turn.
+fn answered(
+    program: &fipe::vm::Standalone,
+    input: Option<fipe::value::Value>,
+    mut replies: Vec<fipe::value::Value>,
+) -> u64 {
+    program.with_machine(None, |_, machine| {
+        let mut outcome = machine.start(input).unwrap();
+        loop {
+            match outcome {
+                Outcome::Done(_) => break machine.charged(),
+                Outcome::Request(_) => {
+                    outcome =
+                        machine.reply(Reply::Value(Ok(replies.remove(0))));
+                }
+            }
+        }
+    })
+}
+
+/// A Carried program's frozen reply and input expectations: the VM's
+/// full price natively, for a data member's reply and the std input.
+#[test]
+fn carried_replies_and_input_pay_the_full_price_natively() {
+    use fipe::value::Value;
+    let header = header("../host/decl", true);
+    let replies = "use cli\nf: time_types.Instant -> Integer = _ => 1\n\
+        (cli.args, cli.env \"FIPE_UNSET_PROBE\")\n";
+    let input = "f: time_types.Instant -> Integer = _ => 1\n\
+        t: String -> Integer = s => 1\nt\n";
+    for (name, main) in [("replies", replies), ("input", input)] {
+        let (unit, code) =
+            Unit::new_checked(main, header.clone(), vec![]).unwrap();
+        assert_eq!(code.native_route(&[]), Ok(fipe::vm::NativeRoute::Carried));
+        let price = code.inspect(|program| {
+            let tables = program.tables.borrow();
+            let prelude = fipe::value::Prelude::new(&tables);
+            if name == "replies" {
+                vec![Value::seq(Vec::new()), prelude.nothing()]
+            } else {
+                Vec::new()
+            }
+        });
+        let price = if name == "replies" {
+            answered(&code, None, price)
+        } else {
+            answered(&code, Some(Value::text("abc")), price)
+        };
+        let executable = common::executable(name, &unit, &code);
+        let run = |budget: u64| {
+            let mut child = Command::new(&executable)
+                .env("FIPE_BUDGET", budget.to_string())
+                .env_remove("FIPE_UNSET_PROBE")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(b"abc").unwrap();
+            let out = child.wait_with_output().unwrap();
+            (out.status.code(), out.stdout, out.stderr)
+        };
+        let unbounded = run(u64::MAX / 4);
+        assert_eq!(unbounded.0, Some(0), "{name}: {unbounded:?}");
+        assert_eq!(run(price), unbounded, "{name}");
+        assert_ne!(run(price - 1), unbounded, "{name}");
+    }
 }

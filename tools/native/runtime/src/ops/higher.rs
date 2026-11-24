@@ -6,7 +6,7 @@
 //! VM's. The drift fixtures run each against the VM.
 use super::{
     calls::{self, call_value},
-    dispatch, fail,
+    fail,
     immediate::{is_float, leaf, seq},
     natives::{of_type, Of},
     walk, Ctx, Faulted,
@@ -127,10 +127,9 @@ pub fn sum(
 fn zero_of(ctx: &Ctx, ty: &ir::Type, node: usize) -> Result<Value, Faulted> {
     let missing = || fail(node, Reason::Message(String::from("no zero")));
     let member = ctx.natives.members.zero.ok_or_else(missing)?;
+    let selected = super::priced::selected(ctx, member, Some(ty), None, node)?
+        .ok_or_else(missing)?;
     let tables = ctx.tables();
-    let selected =
-        dispatch::select_for(&tables, &ctx.prelude, member, Some(ty), None)
-            .ok_or_else(missing)?;
     let call = calls::supplied_target(
         ctx,
         &tables.dispatch[member].rows[selected.row].target,

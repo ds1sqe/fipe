@@ -174,6 +174,8 @@ const fn imm(value: usize) -> u64 {
 struct Lowering<'a> {
     index: usize,
     body: &'a mir::Body,
+    /// Resource declarations: a field read may pay the resource price.
+    priced: bool,
     code: Vec<Inst>,
     /// Locals, then scratch slots.
     slots: usize,
@@ -203,6 +205,7 @@ impl<'a> Lowering<'a> {
         Self {
             index,
             body,
+            priced: program.tables.borrow().has_resources,
             code: Vec::new(),
             slots: body.locals.len() + scratch,
         }
@@ -384,7 +387,12 @@ impl<'a> Lowering<'a> {
                     Inst::Lea(Reg::Rsi, from),
                     Inst::MovImm(Reg::Rdx, imm(*index)),
                 ]);
-                self.call("rt_field");
+                if self.priced {
+                    self.site(&[Reg::Rcx, Reg::R8, Reg::R9], block, Some(at));
+                    self.checked("rt_field_priced");
+                } else {
+                    self.call("rt_field");
+                }
                 return;
             }
             // The runtime computes every other rvalue from its operands.
@@ -497,7 +505,9 @@ impl<'a> Lowering<'a> {
         dest: usize,
     ) {
         let (out, scratch) = (self.slot(dest), self.scratch(0));
-        if let (Callee::Body(body), []) = (callee, meanings) {
+        // The runtime substitutes a priced call's result type.
+        if let (Callee::Body(body), [], false) = (callee, meanings, self.priced)
+        {
             self.operands(args);
             let args = if args.is_empty() {
                 Inst::MovImm(Reg::Rdi, 0)

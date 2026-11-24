@@ -19,13 +19,14 @@ mod immediate;
 mod natives;
 use fipe_native_core::operands;
 mod predicates;
+mod priced;
 mod slots;
 mod walk;
 
 pub use calls::{call, init};
 pub use entries::enter;
 pub use predicates::branch;
-pub use slots::{assign, field, global, switch_key};
+pub use slots::{assign, field, field_priced, global, switch_key};
 
 use crate::{host::Host, start};
 use fipe::{
@@ -66,6 +67,9 @@ pub struct State {
     /// Each value definition's stored value, by definition index.
     globals: Vec<Option<Value>>,
     pub host: Host,
+    /// The ordinary resource price (`Machine::ordinary_resources`): false
+    /// makes a program with resource declarations pay the full price.
+    pub ordinary_resources: bool,
 }
 
 impl State {
@@ -86,6 +90,7 @@ impl State {
             environment: Vec::new(),
             globals,
             host,
+            ordinary_resources: true,
         }
     }
 
@@ -194,12 +199,14 @@ impl State {
 }
 
 /// The shared parts of the run an operation reads: the program, the
-/// prelude's meanings and the natives.
+/// prelude's meanings, the natives and the resource price.
 #[derive(Clone)]
 pub struct Ctx {
     program: Rc<Program>,
     prelude: Rc<Prelude>,
     natives: Rc<natives::Natives>,
+    /// `Work::charges_resources`: the run pays the full resource price.
+    charges: bool,
 }
 
 impl Ctx {
@@ -209,6 +216,8 @@ impl Ctx {
             program: Rc::clone(&state.program),
             prelude: Rc::clone(&state.prelude),
             natives: Rc::clone(&state.natives),
+            charges: !state.ordinary_resources
+                && state.program.tables.borrow().has_resources,
         })
     }
 
@@ -247,9 +256,30 @@ impl Frame {
         dispatch::frame_type(&ctx.tables(), ty, &body.hidden, &self.meanings)
     }
 
-    /// The type of a local, witnesses in place (`Machine::local_type`).
-    fn local_type(&self, ctx: &Ctx, local: usize) -> ir::Type {
-        self.substitute(ctx, &ctx.program.bodies[self.body].locals[local].ty)
+    /// `Machine::substitute`: a charged copy at the full resource price.
+    fn substitute_priced(
+        &self,
+        ctx: &Ctx,
+        ty: &ir::Type,
+        node: usize,
+    ) -> Result<ir::Type, Faulted> {
+        if ctx.charges {
+            calls::copied_callable(ctx, Some(self), ty, true, node)
+        } else {
+            Ok(self.substitute(ctx, ty))
+        }
+    }
+
+    /// The type of a local, witnesses in place (`Machine::local_type`),
+    /// charged at the full resource price.
+    fn local_type_priced(
+        &self,
+        ctx: &Ctx,
+        local: usize,
+        node: usize,
+    ) -> Result<ir::Type, Faulted> {
+        let ty = &ctx.program.bodies[self.body].locals[local].ty;
+        self.substitute_priced(ctx, ty, node)
     }
 }
 
@@ -288,6 +318,18 @@ pub fn apply(
 /// The name of `ty` when `value` has not its shape.
 pub fn misfit(value: &Value, ty: &ir::Type) -> Result<Option<String>, Reason> {
     let ctx = Ctx::get();
+    if ctx.charges {
+        // `Machine::admit_input` at the full price; a Fault is at the
+        // main's line, where the caller places this reason.
+        let line = ctx.program.bodies[ctx.program.main].node;
+        let fitted =
+            priced::Frozen::capture(&ctx, ty, line).and_then(|expected| {
+                Ok((!expected.fits(value, line)?).then(|| expected.named()))
+            });
+        return fitted.map_err(|Faulted| {
+            start::with(|state| state.fault.take().expect("the Fault").reason)
+        });
+    }
     let tables = ctx.tables();
     let matched = fits::fits(value, ty, &tables, &ctx.prelude, &mut |units| {
         start::with(|state| state.pay(units))

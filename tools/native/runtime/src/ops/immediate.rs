@@ -319,7 +319,8 @@ fn read(
     let of = match target {
         Some(ty) => match super::natives::of_type(ty, &ctx.tables()) {
             Of::Other => {
-                if let Some(call) = written_read(ctx, ty, &text) {
+                if let Some(call) = written_read(ctx, ty, &text, result, node)?
+                {
                     return calls::invoke(ctx, call, node);
                 }
                 Of::Other
@@ -368,26 +369,50 @@ fn written_read(
     ctx: &Ctx,
     ty: &ir::Type,
     text: &Value,
-) -> Option<calls::Invoke> {
+    result: Option<&ir::Type>,
+    node: usize,
+) -> Result<Option<calls::Invoke>, Faulted> {
     let ir::Type::Meaning { index, .. } = ty else {
-        return None;
+        return Ok(None);
     };
-    let member = ctx.natives.members.read?;
+    let Some(member) = ctx.natives.members.read else {
+        return Ok(None);
+    };
+    if ctx.charges {
+        // The VM's selection and supplied row, at the full price.
+        let Some(selected) =
+            super::priced::selected(ctx, member, Some(ty), None, node)?
+        else {
+            return Ok(None);
+        };
+        let tables = ctx.tables();
+        return calls::supplied_target(
+            ctx,
+            &tables.dispatch[member].rows[selected.row].target,
+            &selected.bindings,
+            vec![text.clone()],
+            result,
+            node,
+        );
+    }
     let (index, meanings) = {
         let tables = ctx.tables();
-        let selected =
-            super::dispatch::select_by_head(&tables, member, *index)?;
+        let Some(selected) =
+            super::dispatch::select_by_head(&tables, member, *index)
+        else {
+            return Ok(None);
+        };
         let ir::Implementation::Definition { index, meanings } =
             &tables.dispatch[member].rows[selected.row].target
         else {
-            return None;
+            return Ok(None);
         };
         (*index, meanings.clone())
     };
-    Some(calls::definition_invoke(
+    Ok(Some(calls::definition_invoke(
         ctx,
         index,
         vec![text.clone()],
         meanings,
-    ))
+    )))
 }

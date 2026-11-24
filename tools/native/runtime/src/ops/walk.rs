@@ -5,7 +5,7 @@
 //! Each walks with the VM's explicit work stack; where the VM calls a
 //! written member and resumes with its answer, the walk calls machine
 //! code and continues with the value it returns.
-use super::{calls, dispatch, fail, Ctx, Faulted};
+use super::{calls, dispatch, fail, priced, Ctx, Faulted};
 use fipe::{
     ir,
     value::{arith, float, structural, text, Reason, Record, Value},
@@ -60,7 +60,7 @@ pub fn member_call(
         )
     };
     let selected =
-        written_row(ctx, member, receiver, ty).ok_or_else(missing)?;
+        written_row(ctx, member, receiver, ty, node)?.ok_or_else(missing)?;
     let tables = ctx.tables();
     let member = member.expect("selected member");
     let row = &tables.dispatch[member].rows[selected.row];
@@ -69,9 +69,14 @@ pub fn member_call(
     args.insert(spot, receiver.clone());
     let eq = ctx.natives.members.eq == Some(member);
     let cmp = ctx.natives.members.cmp == Some(member);
-    if !dispatch::unpack(&mut args, spot, row, &selected.bindings, eq, cmp, ctx)
-        .map_err(|reason| fail(node, reason))?
-    {
+    if !priced::unpacked(
+        ctx,
+        &mut args,
+        spot,
+        (row, &selected.bindings),
+        (eq, cmp),
+        node,
+    )? {
         return Ok(calls::Invoke::Value(ctx.prelude.bool(false)));
     }
     let scalar = if eq {
@@ -124,18 +129,24 @@ pub fn written_row(
     member: Option<usize>,
     receiver: &Value,
     ty: Option<&ir::Type>,
-) -> Option<dispatch::Selected> {
-    let member = member?;
+    node: usize,
+) -> Result<Option<dispatch::Selected>, Faulted> {
+    let Some(member) = member else {
+        return Ok(None);
+    };
+    let Some(selected) =
+        priced::selected(ctx, member, ty, Some(receiver), node)?
+    else {
+        return Ok(None);
+    };
     let tables = ctx.tables();
-    let selected = dispatch::select_for(
-        &tables,
-        &ctx.prelude,
-        member,
-        ty,
-        Some(receiver),
-    )?;
-    calls::supplied(ctx, &tables.dispatch[member].rows[selected.row].target)
-        .then_some(selected)
+    Ok(
+        calls::supplied(
+            ctx,
+            &tables.dispatch[member].rows[selected.row].target,
+        )
+        .then_some(selected),
+    )
 }
 
 /// A written member's answer for a receiver at `node`.
@@ -187,13 +198,16 @@ pub fn eq(
             (&a, &b),
             (Value::Record(_), Value::Record(_))
                 | (Value::Packed(_), Value::Packed(_))
-        ) && written_row(ctx, member, &a, None).is_some()
+        ) && written_row(ctx, member, &a, None, node)?.is_some()
         {
             let answer = written(ctx, member, &a, vec![b], node)?;
             if !ctx.prelude.is_true(&answer) {
                 return Ok(ctx.prelude.bool(false));
             }
             continue;
+        }
+        if ctx.charges {
+            priced::resource_pair(&a, &b, node)?;
         }
         match children(&a, &b) {
             None => return Ok(ctx.prelude.bool(false)),
@@ -253,9 +267,13 @@ pub fn cmp(
                     .map(|(a, b)| Order::Pair(a, b)),
             );
         };
+        // The VM's order: a pack's written row, then the resource pair.
+        if ctx.charges && !matches!(a, Value::Packed(_)) {
+            priced::resource_pair(&a, &b, node)?;
+        }
         match (&a, &b) {
             (Value::Record(x), Value::Record(y)) => {
-                if written_row(ctx, member, &a, None).is_some() {
+                if written_row(ctx, member, &a, None, node)?.is_some() {
                     let answer = written(ctx, member, &a, vec![b], node)?;
                     let ordering = ordering_of(&answer);
                     if ordering != Ordering::Equal {
@@ -280,13 +298,16 @@ pub fn cmp(
                 children(x, y, x.len().cmp(&y.len()), &mut work);
             }
             (Value::Packed(x), Value::Packed(y)) => {
-                if written_row(ctx, member, &a, None).is_some() {
+                if written_row(ctx, member, &a, None, node)?.is_some() {
                     let answer = written(ctx, member, &a, vec![b], node)?;
                     let ordering = ordering_of(&answer);
                     if ordering != Ordering::Equal {
                         return decided(ordering);
                     }
                     continue;
+                }
+                if ctx.charges {
+                    priced::resource_pair(&a, &b, node)?;
                 }
                 let ordering = match (x.source_type(), y.source_type()) {
                     (
@@ -342,7 +363,7 @@ pub fn show(ctx: &Ctx, value: Value, node: usize) -> Result<Value, Faulted> {
             Piece::Value(value, is_argument) => (value, is_argument),
         };
         if matches!(value, Value::Record(_) | Value::Packed(_))
-            && written_row(ctx, member, &value, None).is_some()
+            && written_row(ctx, member, &value, None, node)?.is_some()
         {
             let answer = written(ctx, member, &value, vec![], node)?;
             let Value::Text(shown) = answer else {
@@ -471,12 +492,11 @@ fn written_default(
     let Some(member) = ctx.natives.members.default else {
         return Ok(None);
     };
-    let tables = ctx.tables();
-    let Some(selected) =
-        dispatch::select_for(&tables, &ctx.prelude, member, Some(ty), None)
+    let Some(selected) = priced::selected(ctx, member, Some(ty), None, node)?
     else {
         return Ok(None);
     };
+    let tables = ctx.tables();
     calls::supplied_target(
         ctx,
         &tables.dispatch[member].rows[selected.row].target,
@@ -489,13 +509,17 @@ fn written_default(
 
 /// Build a tuple or array before continuing the existing default walk.
 fn compound_default(
+    ctx: &Ctx,
     ty: &ir::Type,
     node: usize,
 ) -> Result<Option<Build>, Faulted> {
     let build = match ty {
         ir::Type::Tuple(parts) => Build {
             shape: Shape::Tuple,
-            parts: parts.iter().map(dispatch::copy).collect(),
+            parts: parts
+                .iter()
+                .map(|part| priced::copied(ctx, part, node))
+                .collect::<Result<_, _>>()?,
             built: Vec::new(),
         },
         ir::Type::Array { element, length } => {
@@ -511,7 +535,7 @@ fn compound_default(
                 usize::try_from(length.to_u64().unwrap_or(0)).unwrap_or(0);
             Build {
                 shape: Shape::Array(length),
-                parts: vec![dispatch::copy(element)],
+                parts: vec![priced::copied(ctx, element, node)?],
                 built: Vec::new(),
             }
         }
@@ -543,10 +567,12 @@ fn default(ctx: &Ctx, ty: ir::Type, node: usize) -> Result<Value, Faulted> {
             }
             continue;
         }
-        let ty = dispatch::Types(vec![dispatch::copy(
+        let ty = dispatch::Types(vec![priced::copied(
+            ctx,
             &build.parts[build.built.len()],
-        )]);
-        if let Some(compound) = compound_default(&ty.0[0], node)? {
+            node,
+        )?]);
+        if let Some(compound) = compound_default(ctx, &ty.0[0], node)? {
             work.push(compound);
             continue;
         }
@@ -587,13 +613,23 @@ fn default(ctx: &Ctx, ty: ir::Type, node: usize) -> Result<Value, Faulted> {
                 .fields
                 .iter()
                 .map(|field| {
-                    dispatch::arguments(
-                        &field.ty,
-                        &meaning.parameters,
-                        arguments,
-                    )
+                    if ctx.charges {
+                        priced::copy(
+                            &tables,
+                            &field.ty,
+                            &meaning.parameters,
+                            arguments,
+                            node,
+                        )
+                    } else {
+                        Ok(dispatch::arguments(
+                            &field.ty,
+                            &meaning.parameters,
+                            arguments,
+                        ))
+                    }
                 })
-                .collect();
+                .collect::<Result<_, _>>()?;
             drop(tables);
             work.push(Build {
                 shape: Shape::Record {

@@ -3,7 +3,7 @@
 //! (a field read, a switch's key, a global read before the step that
 //! reads it).
 use super::{
-    calls, casts, dispatch, fail, predicates, Ctx, Faulted, Frame, Site,
+    calls, casts, dispatch, fail, predicates, priced, Ctx, Faulted, Frame, Site,
 };
 use crate::start;
 use fipe::{
@@ -79,15 +79,18 @@ pub fn assign(
         }
         Rvalue::Cast { row, .. } => {
             // The target is the local's type, witnesses in place.
-            let target = dispatch::Types(vec![frame.local_type(&ctx, *dest)]);
+            let target = dispatch::Types(vec![
+                frame.local_type_priced(&ctx, *dest, node)?
+            ]);
             let value = args.pop().expect("the cast's value");
             casts::cast(*row, &target.0[0], value, &ctx.prelude)
                 .map_err(|reason| fail(node, reason))?
         }
         // A native rvalue computes at once.
         Rvalue::Native { op, .. } => {
-            let mut result =
-                dispatch::Types(vec![frame.local_type(&ctx, *dest)]);
+            let mut result = dispatch::Types(vec![
+                frame.local_type_priced(&ctx, *dest, node)?
+            ]);
             calls::native(&ctx, *op, args, result.0.pop(), node)?
         }
         Rvalue::Repeat { length, .. } => {
@@ -101,22 +104,8 @@ pub fn assign(
             other => unreachable!("a sequence, not {other:?}"),
         },
         Rvalue::Pack { tag, .. } => {
-            let mut roots = dispatch::Types(vec![frame.substitute(&ctx, tag)]);
-            roots.0.push(frame.local_type(&ctx, *dest));
             let value = args.pop().expect("the packed value");
-            let target = roots.0.pop().expect("target");
-            let source = roots.0.pop().expect("source");
-            Value::Packed(Rc::new(
-                Packed::from_data(source, target, &value).ok_or_else(|| {
-                    fail(
-                        node,
-                        Reason::Message(
-                            "native execution does not support resource values"
-                                .into(),
-                        ),
-                    )
-                })?,
-            ))
+            pack(&ctx, &frame, (tag, *dest), &value, node)?
         }
         Rvalue::Convert {
             mode, predicate, ..
@@ -128,6 +117,34 @@ pub fn assign(
             unreachable!("the generated code assigns {rvalue:?}")
         }
     })
+}
+
+/// A pack of its source and the local's type, both substituted.
+fn pack(
+    ctx: &Ctx,
+    frame: &Frame,
+    (tag, dest): (&ir::Type, usize),
+    value: &Value,
+    node: usize,
+) -> Result<Value, Faulted> {
+    let mut roots =
+        dispatch::Types(vec![frame.substitute_priced(ctx, tag, node)?]);
+    roots.0.push(frame.local_type_priced(ctx, dest, node)?);
+    if ctx.charges {
+        priced::pack(ctx, &roots.0[0], &roots.0[1], value, node)?;
+    }
+    let target = roots.0.pop().expect("target");
+    let source = roots.0.pop().expect("source");
+    Ok(Value::Packed(Rc::new(
+        Packed::from_data(source, target, value).ok_or_else(|| {
+            fail(
+                node,
+                Reason::Message(
+                    "native execution does not support resource values".into(),
+                ),
+            )
+        })?,
+    )))
 }
 
 fn closure_meanings(
@@ -149,7 +166,7 @@ fn closure_meanings(
         copied.0.push(if callable == Some(position) {
             calls::copied_callable(ctx, Some(frame), ty, true, node)?
         } else {
-            frame.substitute(ctx, ty)
+            frame.substitute_priced(ctx, ty, node)?
         });
     }
     Ok(copied)
@@ -183,7 +200,10 @@ fn convert(
     Ok(match mode {
         ir::ConversionMode::Direct => value,
         ir::ConversionMode::Wrap => {
-            let ty = dispatch::Types(vec![frame.local_type(ctx, dest)]);
+            let ty =
+                dispatch::Types(
+                    vec![frame.local_type_priced(ctx, dest, node)?],
+                );
             if matches!(&ty.0[0],ir::Type::Meaning{index,..} if Some(*index)==prelude.maybe)
             {
                 prelude.just(value)
@@ -251,6 +271,24 @@ pub fn field(value: &Value, index: usize) -> Value {
         Value::Text(_) => fipe::value::text::bytes(value),
         other => unreachable!("a field of {other:?}"),
     }
+}
+
+/// `field` of a program with resource declarations, at the run's price:
+/// a pack's payload must still fit its source (`Machine::field_value`).
+///
+/// # Errors
+///
+/// A payload that does not fit, or the budget; the Fault is kept.
+pub fn field_priced(
+    site: Site,
+    value: &Value,
+    index: usize,
+) -> Result<Value, Faulted> {
+    let ctx = Ctx::get();
+    if let (true, Value::Packed(packed)) = (ctx.charges, value) {
+        priced::field(&ctx, packed, value, ctx.node(site))?;
+    }
+    Ok(field(value, index))
 }
 
 /// The key a switch compares with its cases: a record's constructor, a

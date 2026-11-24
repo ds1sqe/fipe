@@ -27,8 +27,8 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `src/vm/pending.rs` | `0678d221429bdc55` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `fcb0ad583a11b440` | what an invocation runs |
-| `src/ops/calls.rs` | `src/vm.rs` | `5a25847651dedd57` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
-| `src/ops/mod.rs` | `src/vm.rs` | `5a25847651dedd57` | a Fault at a node; a frame's witnesses substituted in a type |
+| `src/ops/calls.rs` | `src/vm.rs` | `3647bc2dee96c013` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
+| `src/ops/mod.rs` | `src/vm.rs` | `3647bc2dee96c013` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `e7c05c37b0a9ee69` | a row by a witness or a value's tag; a packed receiver unpacked |
 | `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `6e9302f446f37315` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
@@ -46,6 +46,9 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/fits.rs` | `src/vm/fits.rs` | `d86cbef34a49d32b` | the shape a reply must have, whole |
 | `src/ops/fits.rs` | `src/value/resource.rs` | `4f88e5ee1eae65d4` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
 | `src/abi.rs` | `src/vm/frames.rs` | `3a2a072aac2d67b0` | a frame's locals as it opens |
+| `src/ops/priced.rs` | `src/vm/resource.rs` | `a975c96b4d7c7330` | the full resource price: type copies, selection, packed metadata, the frozen reply and input expectation |
+| `src/ops/priced.rs` | `src/vm/fits.rs` | `d86cbef34a49d32b` | a source or retained receiver fitted at the full price |
+| `src/ops/priced.rs` | `src/vm/dispatch.rs` | `e7c05c37b0a9ee69` | charged selection and unpacking, the resource pair |
 
 ## VM lifecycle/context review (2026-10-23)
 
@@ -285,3 +288,54 @@ require ordinary pricing and a supported external transport. The native
 copies continue to implement the ordinary materialization, closure, dispatch,
 default and fit operations. Callable and guard charges and opaque-value
 traversal have their existing implementations.
+
+## Full resource price review (2026-11-24)
+
+A Carried program (resources only at closed positions, every reached
+Host declaration a data member) now runs natively at the VM's full
+price; `State::ordinary_resources` is false for it and true for the
+Ordinary and Data routes, whose charges are unchanged. Each branch the
+VM takes where `Work::charges_resources` or `ordinary_resources`
+decides is copied:
+
+- `vm.rs` `substitute_charged`: every `substitute`/`local_type` of a
+  call terminator (all its witnesses, then its result), a derived
+  callee, a dispatch witness, a closure's witnesses, a cast, a native
+  rvalue, a pack and a wrapping conversion is a charged copy
+  (`Frame::substitute_priced`). A body call without witnesses goes
+  through `rt_call` in a program with resource declarations, so its
+  result is substituted as the VM's terminator does.
+- `assign.rs` `field_value` and `pack`: a pack's payload is fitted to
+  its source before a field read (`rt_field_priced`, emitted only for
+  programs with resource declarations); a pack pays its association,
+  validation, inner link and the three units.
+- `calls.rs` `bound_types`, `adapter_prefix`, `call_meanings` and
+  `admit_receiver_only`, `pending.rs` `supplied_target`: row and
+  closure witnesses are charged copies.
+- `dispatch.rs` `select_for`, `unpack_borrowed` and `resource_pair`,
+  with `resource.rs` `select`, `concrete`, `matches`, `packed_type`,
+  `packed_link`, `validate_current`, `source_link`,
+  `capture_bindings` and `substitute_bindings`, and `fits.rs`
+  `source_receiver`/`retained_receiver`: copied into `priced.rs` and
+  used at every selection and unpacking, in the walks' `eq`/`cmp`
+  resource pair, the default walk and `zero`/`read` rows.
+- `defaults.rs` `parts` and the default step's part copy.
+- `resource.rs` `Frozen::capture`/`fits` and `vm.rs` `host_shaped`,
+  `replied` and `admit_input`: the expectation is frozen and paid
+  before the request; a reply or the std input is fitted against it,
+  with its mismatch text.
+
+No resource value reaches native execution, so each data-only scan
+answers true after its price and the resource and association-proof
+arms are unreachable. The VM's packs carry an association (the
+distinct meanings of their two types); a native pack stands for one,
+so its scan enters the payload and an association comparison pays
+that count. The compiler emits no `Operand::Hidden`, whose VM read
+is charged; native `rt_index` remains uncharged. `copy_closure_mode`'s
+pricing branch is reached only guarded, whose price is unchanged.
+A Carried program refuses the host pipe at startup, exit 2, before
+any frame: its peer prices nothing. The drift fixtures, each made
+Carried by an unused `Instant` function, run natively at the VM's
+full fuel (`tests/per_use.rs`). `src/vm.rs` changed only by
+re-exporting `NativeRoute`; its two rows are re-blessed with no copy
+change.

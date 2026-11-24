@@ -31,6 +31,7 @@ declare void @rt_copy(ptr, ptr)
 declare void @rt_move(ptr, ptr)
 declare void @rt_const(ptr, i64)
 declare void @rt_field(ptr, ptr, i64)
+declare i32 @rt_field_priced(ptr, ptr, i64, i64, i64, i64)
 declare i64 @rt_switch(ptr)
 declare i32 @rt_charge(i64, i64, i64)
 declare void @rt_line(ptr, i64, i64, i64)
@@ -118,6 +119,8 @@ fn main(program: &Program) -> String {
 struct Body<'a> {
     index: usize,
     mir: &'a mir::Body,
+    /// Resource declarations: a field read may pay the resource price.
+    priced: bool,
     code: String,
     next: usize,
     slots: usize,
@@ -147,6 +150,7 @@ impl<'a> Body<'a> {
         Self {
             index,
             mir: body,
+            priced: program.tables.borrow().has_resources,
             code: String::new(),
             next: 0,
             slots: body.locals.len() + scratch,
@@ -284,9 +288,16 @@ impl<'a> Body<'a> {
             Rvalue::Field(operand, index) => {
                 let from = self.pointer(*operand);
                 let out = self.slot(dest);
-                self.line(&format!(
-                    "call void @rt_field(ptr {out}, ptr {from}, i64 {index})"
-                ));
+                if self.priced {
+                    let site = self.site(block, Some(at));
+                    self.checked(&format!(
+                        "@rt_field_priced(ptr {out}, ptr {from}, i64 {index}, {site})"
+                    ));
+                } else {
+                    self.line(&format!(
+                        "call void @rt_field(ptr {out}, ptr {from}, i64 {index})"
+                    ));
+                }
                 return;
             }
             // The runtime computes every other rvalue from its operands.
@@ -404,7 +415,9 @@ impl<'a> Body<'a> {
         meanings: &[ir::Type],
         dest: usize,
     ) {
-        if let (Callee::Body(body), []) = (callee, meanings) {
+        // The runtime substitutes a priced call's result type.
+        if let (Callee::Body(body), [], false) = (callee, meanings, self.priced)
+        {
             self.operands(args);
             let first = if args.is_empty() {
                 String::from("null")
