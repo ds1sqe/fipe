@@ -1,5 +1,5 @@
-//! Startup: the unit the executable carries is compiled again with
-//! `fipe`, its fingerprint compared with the one the backend recorded,
+//! Startup: the unit or envelope the executable carries is compiled
+//! again with `fipe`, its fingerprint compared with the one recorded,
 //! and the program runs on a thread of its own, whose stack
 //! (`FIPE_STACK` bytes, 256 MiB by default) holds its recursion. The
 //! budget is `FIPE_BUDGET` units, unbounded when unset. Without a host
@@ -7,7 +7,7 @@
 //! input is host input when the last line takes it, and the output
 //! follows the std host's sink policy and exit codes.
 use crate::{
-    codec::{self, Frame, Unit},
+    codec::{self, Frame},
     host::Host,
     ops::{self, State},
 };
@@ -67,22 +67,7 @@ pub fn main(unit: &'static [u8], run: fn(&mut Value) -> u32) -> i32 {
 }
 
 fn started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
-    let started = Unit::decode(unit)
-        .map_err(|error| error.to_string())
-        .and_then(|unit| {
-            let checked = unit.compile_checked()?;
-            let carried = codec::carried(&checked);
-            let program = checked.into_program();
-            if codec::fingerprint(&program) == unit.fingerprint {
-                Ok((unit, program, carried))
-            } else {
-                Err(String::from(
-                    "the program does not match the one this executable \
-                     was built from",
-                ))
-            }
-        });
-    let (unit, program, carried) = match started {
+    let (program, sources, carried) = match codec::rebuild(unit) {
         Ok(started) => started,
         Err(error) => {
             eprintln!("fipe: {error}");
@@ -106,8 +91,6 @@ fn started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
         );
         return 2;
     }
-    let sources: Vec<(String, String)> =
-        unit.sources.iter().chain(&unit.files).cloned().collect();
     // Under the std host the input is read before the run, so a refusal
     // leaves no effect.
     let input = if host.connected() {
@@ -238,6 +221,7 @@ fn applied(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::Unit;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -302,6 +286,7 @@ mod tests {
 #[cfg(test)]
 mod input_work_tests {
     use super::*;
+    use crate::codec::Unit;
     use std::{
         rc::Rc,
         sync::atomic::{AtomicBool, Ordering},
@@ -353,5 +338,68 @@ mod input_work_tests {
         let state = STATE.take().unwrap();
         assert_eq!(admitted, Ok(None));
         assert_eq!(state.charged, 5);
+    }
+}
+
+#[cfg(test)]
+mod envelope_tests {
+    use super::*;
+    use crate::codec::Envelope;
+    use fipe_host::SourceProfile;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    fn generated(out: &mut Value) -> u32 {
+        CALLS.fetch_add(1, Ordering::SeqCst);
+        *out = Value::Int(1);
+        0
+    }
+
+    #[test]
+    fn every_envelope_tamper_is_refused_before_generated_code() {
+        let main = "use std.path\nuse helper\n\
+            path.parse helper.text | { Ok p => path.components p, Err _ => [] }";
+        let files = vec![("helper".into(), "pub text = \"a/b\"".into())];
+        let (envelope, _) =
+            Envelope::new_checked(SourceProfile::None, main, files).unwrap();
+        let bytes = envelope.encode();
+        assert_eq!(Envelope::decode(&bytes).as_ref(), Ok(&envelope));
+        // One byte of a doc comment: the program is the same, the seal is not.
+        let mut comment = envelope.clone();
+        let (_, text, _) = comment
+            .prepared
+            .iter_mut()
+            .find(|(name, _, _)| name == "std.path")
+            .unwrap();
+        let at = text.find("## ").unwrap() + 3;
+        text.replace_range(at..=at, "Q");
+        let mut version = bytes.clone();
+        version[8] = 2;
+        let trailing = [&bytes[..], &[0]].concat();
+        let mut redirected = envelope.clone();
+        redirected.bindings.push((
+            "std.path".into(),
+            "helper".into(),
+            "helper".into(),
+        ));
+        let mut fingerprint = envelope.clone();
+        fingerprint.fingerprint ^= 1;
+        let mut file = envelope;
+        file.files[0].1 = "pub text = \"a/c\"".into();
+        CALLS.store(0, Ordering::SeqCst);
+        for tampered in [
+            comment.encode(),
+            version,
+            trailing,
+            redirected.encode(),
+            fingerprint.encode(),
+            file.encode(),
+        ] {
+            assert_eq!(started(&tampered, generated), 2);
+        }
+        assert_eq!(CALLS.load(Ordering::SeqCst), 0);
+        assert_eq!(started(&bytes, generated), 0);
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
     }
 }

@@ -1345,9 +1345,9 @@ fn standard_run_answers_only_the_script_arguments() {
     assert_eq!(shown(&ran[1]), ok("[\"x\"]\n"));
 }
 
-/// The selector is accepted once and only where it is supported; a
-/// guarded profile refuses legacy options, a repeated budget, FILE `-`
-/// and arguments it cannot take, all with exit 2 before loading.
+/// The selector is accepted once; a guarded profile refuses legacy
+/// options, a repeated budget, FILE `-` and arguments it cannot take,
+/// all with exit 2 before loading.
 #[test]
 fn host_profile_refusals_exit_two_before_loading() {
     let dir = scratch("host-profile-refusals");
@@ -1403,34 +1403,86 @@ fn host_profile_refusals_exit_two_before_loading() {
             shown(&fipe(&dir, &["run", "s.fipe", "--no-args"], b"")),
             refused("--no-args needs --host-profile standard"),
         ),
-        (
-            shown(&fipe(
-                &dir,
-                &[
-                    "build",
-                    "s.fipe",
-                    "-o",
-                    "s.exe",
-                    "--host-profile",
-                    "standard",
-                ],
-                b"",
-            )),
-            refused("--host-profile standard is not yet supported natively"),
-        ),
-        (
-            shown(&fipe(
-                &dir,
-                &["build", "s.fipe", "-o", "s.exe", "--host-profile", "none"],
-                b"",
-            )),
-            refused("--host-profile none is not yet supported natively"),
-        ),
     ];
     for (ran, expected) in cases {
         assert_eq!(ran, expected);
     }
-    assert!(!dir.join("s.exe").exists());
+}
+
+/// `build --host-profile standard|none` carries the profile's library,
+/// so the executable prints what `run` prints; a program whose values
+/// native transport cannot carry is refused at build, located; Legacy
+/// is unchanged.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn library_profile_builds_run_natively_and_legacy_is_unchanged() {
+    let dir = scratch("native-envelope");
+    let write =
+        |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+    write(
+        "p.fipe",
+        "use std.path\npath.parse \"a/b\" | { Ok p => path.components p, Err _ => [] }\n",
+    );
+    write("m.fipe", "use std.time\ntime.monotonic_now ()\n");
+    write("e.fipe", "use std.env\nenv.args ()\n");
+    write("hello.fipe", "42\n");
+    let ok = |out: &str| (String::from(out), String::new(), 0);
+    for profile in ["standard", "none"] {
+        let exe = built_with(&dir, "p.fipe", &["--host-profile", profile]);
+        let ran = run_exe(&dir, &exe, &[], b"", &[]);
+        assert_eq!(shown(&ran), ok("[\"a\", \"b\"]\n"), "{profile}");
+    }
+    let runtime = runtime().to_str().unwrap();
+    let refused = fipe(
+        &dir,
+        &[
+            "build",
+            "m.fipe",
+            "-o",
+            "m.exe",
+            "--runtime",
+            runtime,
+            "--host-profile",
+            "standard",
+        ],
+        b"",
+    );
+    assert_eq!(
+        shown(&refused),
+        (
+            String::new(),
+            "fipe: native execution cannot carry this program's values at \
+             main bytes 13..34\n"
+                .into(),
+            2
+        )
+    );
+    assert!(!dir.join("m.exe").exists());
+    // The native std host answers no `environment` member yet: the call
+    // Faults, located, instead of answering as `run` does.
+    let exe = built_with(&dir, "e.fipe", &["--host-profile", "standard"]);
+    assert_eq!(
+        shown(&run_exe(&dir, &exe, &["x"], b"", &[])),
+        (
+            String::new(),
+            "fault in main at 2:1: host: the std host has no \
+             environment.args\n"
+                .into(),
+            1
+        )
+    );
+    // One output path, since the linker records the object's name.
+    let [default, legacy] = ["", "legacy"].map(|profile| {
+        let mut args = vec!["build", "hello.fipe", "-o", "hello.exe"];
+        args.extend(["--runtime", runtime]);
+        if !profile.is_empty() {
+            args.extend(["--host-profile", profile]);
+        }
+        let out = fipe(&dir, &args, b"");
+        assert!(out.status.success(), "{out:?}");
+        fs::read(dir.join("hello.exe")).unwrap()
+    });
+    assert!(default == legacy, "legacy executables differ");
 }
 
 /// A selector repeated or misspelt, or given to the REPL, is a usage

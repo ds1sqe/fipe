@@ -28,18 +28,24 @@
 //!   the runtime archive is `--runtime` or `FIPE_NATIVE_RT`. Building is
 //!   supported only on x86-64 Linux; exit 1 on an unsupported host or a
 //!   build failure, 2 for invalid arguments or a script check failure on
-//!   a supported host.
+//!   a supported host. `--host-profile standard|none` carries the
+//!   profile's library in the executable, which checks it again at
+//!   startup; legacy, the default, is unchanged.
 #![forbid(unsafe_code)]
 
 mod doc;
 mod doctest;
 mod format;
 
+use fipe::vm::Standalone;
 use fipe_host::{
     load, load_checked_in, EnvGrants, Environment, Host, LoadError, Policy,
     SourceProfile,
 };
-use fipe_native::{codec::Unit, elf, link, lower};
+use fipe_native::{
+    codec::{Envelope, Unit},
+    elf, link, lower,
+};
 use std::{
     ffi::OsString,
     fs,
@@ -60,7 +66,8 @@ usage: fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
        fipe fmt [--check] [--declarations] [LAYOUT...] FILE...
        fipe repl [--strict] [--budget N] [--compile-budget N] \
 [--allow-write DIR]...
-       fipe build FILE -o EXE [--runtime LIB] [--llvm]
+       fipe build FILE -o EXE [--runtime LIB] [--llvm] \
+[--host-profile legacy|standard|none]
        fipe help
        fipe --version
 ";
@@ -478,13 +485,9 @@ fn repl(args: &[OsString]) -> Ran {
 fn build(args: &[OsString]) -> Ran {
     let options = parse(args, &["-o", "--runtime", "--llvm", "--host-profile"])
         .map_err(usage)?;
-    if let Some(profile @ (SourceProfile::Standard | SourceProfile::None)) =
-        options.profile
-    {
-        return Err(usage(format!(
-            "fipe: --host-profile {} is not yet supported natively",
-            profile_name(profile)
-        )));
+    let profile = options.profile.unwrap_or_default();
+    if profile != SourceProfile::Legacy {
+        utf8(args)?;
     }
     let file = one_file(&options)?;
     let output = options
@@ -497,18 +500,8 @@ fn build(args: &[OsString]) -> Ran {
             "fipe: native builds are supported only on x86-64 Linux".into(),
         ));
     }
-    let script =
-        load(Path::new(file)).map_err(|error| (2, error.to_string()))?;
-    let (main, files) = script
-        .sources
-        .split_first()
-        .expect("a loaded script has its main source");
-    let host = fipe_host::sources()
-        .iter()
-        .map(|(name, text)| (String::from(*name), String::from(*text)))
-        .collect();
-    let (unit, program) = Unit::new_checked(&main.1, host, files.to_vec())
-        .map_err(|error| (2, format!("fipe: {error}")))?;
+    let (bytes, program) =
+        carried(Path::new(file), profile).map_err(|error| (2, error))?;
     let failed = |error: String| (1, format!("fipe: {error}"));
     let runtime = options
         .runtime
@@ -520,11 +513,11 @@ fn build(args: &[OsString]) -> Ran {
         })?;
     let path = output.with_extension("o");
     if options.llvm {
-        let ir = fipe_llvm::module(&program, &unit.encode()).map_err(failed)?;
+        let ir = fipe_llvm::module(&program, &bytes).map_err(failed)?;
         fipe_llvm::compile(&ir, &path)
             .map_err(|error| failed(error.to_string()))?;
     } else {
-        let object = lower::object(&program, &unit.encode()).map_err(failed)?;
+        let object = lower::object(&program, &bytes).map_err(failed)?;
         let bytes =
             elf::write(&object).map_err(|error| failed(error.to_string()))?;
         std::fs::write(&path, &bytes)
@@ -534,6 +527,44 @@ fn build(args: &[OsString]) -> Ran {
     let _ = std::fs::remove_file(&path);
     linked.map_err(|error| failed(error.to_string()))?;
     Ok(0)
+}
+
+/// The bytes a native executable carries for the script at `path` and
+/// its program: a [`Unit`] under Legacy, else an [`Envelope`] of the
+/// profile's library, which the guarded loader checks first so a
+/// diagnostic is located as `fipe check` locates it.
+fn carried(
+    path: &Path,
+    profile: SourceProfile,
+) -> Result<(Vec<u8>, Standalone), String> {
+    if profile == SourceProfile::Legacy {
+        let script = load(path).map_err(|error| error.to_string())?;
+        let (main, files) = script
+            .sources
+            .split_first()
+            .expect("a loaded script has its main source");
+        let host = fipe_host::sources()
+            .iter()
+            .map(|(name, text)| (String::from(*name), String::from(*text)))
+            .collect();
+        let (unit, program) = Unit::new_checked(&main.1, host, files.to_vec())
+            .map_err(|error| format!("fipe: {error}"))?;
+        return Ok((unit.encode(), program));
+    }
+    let script =
+        load_checked_in(path, profile).map_err(|error| error.to_string())?;
+    let library = profile.prepared().expect("a library profile");
+    let library: Vec<_> = library.sources().map(|(name, _)| name).collect();
+    // The checked sources are main, its files, then the library's; a
+    // file never takes a library source's name.
+    let mut sources = script.sources.into_iter();
+    let (_, main) = sources.next().expect("a loaded script has its main");
+    let files = sources
+        .filter(|(name, _)| !library.contains(&name.as_str()))
+        .collect();
+    let (envelope, program) = Envelope::new_checked(profile, &main, files)
+        .map_err(|error| format!("fipe: {error}"))?;
+    Ok((envelope.encode(), program))
 }
 
 #[cfg(test)]

@@ -16,12 +16,14 @@ use fipe::{
     embed::Request,
     ir,
     lex::lex,
+    library,
     mir::Program,
     parse::parse,
     token::{Magnitude, Span},
     value::{float::Float, BigInt, Closure, Packed, Reason, Record, Value},
     vm::{Fault, NativeRoute, Standalone},
 };
+use fipe_host::SourceProfile;
 use std::{collections::BTreeMap, fmt, rc::Rc};
 
 /// Why bytes do not decode, or a value does not cross the pipe.
@@ -247,17 +249,8 @@ impl Unit {
             };
             declared.map_err(|errors| format!("{name}: {errors:?}"))?;
         }
-        let module =
-            parse(lex(main)).map_err(|errors| format!("main: {errors:?}"))?;
-        let files = self
-            .files
-            .iter()
-            .map(|(stem, text)| {
-                let file = parse(lex(text))
-                    .map_err(|errors| format!("{stem}: {errors:?}"))?;
-                Ok((stem.clone(), file))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+        let module = parsed("main", main)?;
+        let files = parsed_files(&self.files)?;
         Standalone::check(
             &module,
             &declarations,
@@ -301,6 +294,333 @@ impl Unit {
             fingerprint,
         })
     }
+}
+
+fn parsed(name: &str, text: &str) -> Result<fipe::ast::Module, String> {
+    parse(lex(text)).map_err(|errors| format!("{name}: {errors:?}"))
+}
+
+fn parsed_files(
+    files: &[(String, String)],
+) -> Result<Vec<(String, fipe::ast::Module)>, String> {
+    files
+        .iter()
+        .map(|(stem, text)| Ok((stem.clone(), parsed(stem, text)?)))
+        .collect()
+}
+
+/// The first eight bytes of an encoded [`Envelope`]. A [`Unit`] starts
+/// with its fingerprint instead; one that equals these bytes fails to
+/// decode as an envelope, so it is refused, never misread.
+pub const ENVELOPE_MAGIC: [u8; 8] = *b"\0fipenv\x01";
+const ENVELOPE_VERSION: u64 = 1;
+
+/// The sources an executable built under a library profile carries.
+///
+/// They are the host declarations, the library sources with their
+/// dependencies, roots and owner-local bindings, `main` and its file
+/// modules, and a fingerprint that seals both the program they compile
+/// to and every other byte of the envelope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Envelope {
+    pub profile: SourceProfile,
+    pub declarations: Vec<(String, String)>,
+    /// Each library source: its name, text and declared dependencies.
+    pub prepared: Vec<(String, String, Vec<String>)>,
+    pub roots: Vec<String>,
+    /// Each owner-local binding: owner, local name, target source.
+    pub bindings: Vec<(String, String, String)>,
+    pub main: String,
+    pub files: Vec<(String, String)>,
+    pub fingerprint: u64,
+}
+
+impl Envelope {
+    /// The envelope of `main` and its file modules under `profile`'s
+    /// declarations and prepared library, and its checked program.
+    ///
+    /// # Errors
+    /// The Legacy profile, which carries a [`Unit`]; a source diagnostic
+    /// or a located native transport refusal.
+    pub fn new_checked(
+        profile: SourceProfile,
+        main: &str,
+        files: Vec<(String, String)>,
+    ) -> Result<(Self, Standalone), String> {
+        let prepared = profile
+            .prepared()
+            .ok_or("the legacy profile builds a unit, not an envelope")?;
+        let owned = |text: &&str| String::from(*text);
+        let mut envelope = Self {
+            profile,
+            declarations: profile
+                .declaration_sources()
+                .iter()
+                .map(|(name, text)| (owned(name), owned(text)))
+                .collect(),
+            prepared: prepared
+                .sources()
+                .map(|(name, text)| {
+                    let dependencies = prepared.dependencies(name);
+                    let dependencies =
+                        dependencies.into_iter().flatten().map(String::from);
+                    (name.into(), text.into(), dependencies.collect())
+                })
+                .collect(),
+            roots: vec![String::from("std")],
+            bindings: prepared
+                .bindings()
+                .map(|row| {
+                    (row.owner.into(), row.local.into(), row.target.into())
+                })
+                .collect(),
+            main: main.into(),
+            files,
+            fingerprint: 0,
+        };
+        let program = envelope.compile_checked()?;
+        envelope.fingerprint =
+            program.inspect(|program| envelope.seal(program));
+        Ok((envelope, program))
+    }
+
+    /// The program's fingerprint sealed with every byte before the
+    /// envelope's own fingerprint.
+    fn seal(&self, program: &Program) -> u64 {
+        let mut bytes = fingerprint(program).to_le_bytes().to_vec();
+        bytes.extend(self.body());
+        fnv(&bytes)
+    }
+
+    /// Prepare the library and check `main` over it, then verify native
+    /// transport, all before any startup effect.
+    ///
+    /// # Errors
+    /// Declarations or a library that do not prepare, a source
+    /// diagnostic, or a located native transport refusal.
+    pub fn compile_checked(&self) -> Result<Standalone, String> {
+        let mut declarations = Declarations::new();
+        for (name, text) in &self.declarations {
+            let declared = if name == "commands" {
+                declarations.commands(text)
+            } else {
+                declarations.module(name, text)
+            };
+            declared.map_err(|errors| format!("{name}: {errors:?}"))?;
+        }
+        let dependencies: Vec<Vec<&str>> = self
+            .prepared
+            .iter()
+            .map(|(_, _, names)| names.iter().map(String::as_str).collect())
+            .collect();
+        let sources: Vec<_> = self
+            .prepared
+            .iter()
+            .zip(&dependencies)
+            .map(|((name, text, _), dependencies)| library::Source {
+                name,
+                text,
+                dependencies,
+            })
+            .collect();
+        let roots: Vec<&str> = self.roots.iter().map(String::as_str).collect();
+        let bindings: Vec<_> = self
+            .bindings
+            .iter()
+            .map(|(owner, local, target)| library::Binding {
+                owner,
+                local,
+                target,
+            })
+            .collect();
+        // Its bytes are the executable's own, so only their count bounds them.
+        let limits = library::Limits {
+            modules: sources.len(),
+            source_bytes: usize::MAX,
+        };
+        let prepared = library::prepare_bound(
+            &sources,
+            &roots,
+            &declarations,
+            limits,
+            &bindings,
+        )
+        .map_err(|error| format!("the library: {error:?}"))?;
+        let module = parsed("main", &self.main)?;
+        let files = parsed_files(&self.files)?;
+        let program = Standalone::check_prepared(
+            &module,
+            &prepared,
+            &files,
+            check::Options::default(),
+            None,
+        )
+        .map_err(|errors| format!("main: {errors:?}"))?;
+        program.with_native_transport(|_| ())?;
+        Ok(program)
+    }
+
+    /// The source of each namespace a Fault may name: `main`, its file
+    /// modules, then the library's.
+    #[must_use]
+    pub fn sources(&self) -> Vec<(String, String)> {
+        let main = (String::from("main"), self.main.clone());
+        let library = self
+            .prepared
+            .iter()
+            .map(|(name, text, _)| (name.clone(), text.clone()));
+        std::iter::once(main)
+            .chain(self.files.iter().cloned())
+            .chain(library)
+            .collect()
+    }
+
+    fn body(&self) -> Vec<u8> {
+        let mut out = ENVELOPE_MAGIC.to_vec();
+        number(&mut out, ENVELOPE_VERSION);
+        number(
+            &mut out,
+            match self.profile {
+                SourceProfile::Legacy => 0,
+                SourceProfile::Standard => 1,
+                SourceProfile::None => 2,
+            },
+        );
+        let list = |out: &mut Vec<u8>, count: usize| number(out, count as u64);
+        let text =
+            |out: &mut Vec<u8>, text: &String| bytes(out, text.as_bytes());
+        list(&mut out, self.declarations.len());
+        for (name, source) in &self.declarations {
+            text(&mut out, name);
+            text(&mut out, source);
+        }
+        list(&mut out, self.prepared.len());
+        for (name, source, dependencies) in &self.prepared {
+            text(&mut out, name);
+            text(&mut out, source);
+            list(&mut out, dependencies.len());
+            for name in dependencies {
+                text(&mut out, name);
+            }
+        }
+        list(&mut out, self.roots.len());
+        for root in &self.roots {
+            text(&mut out, root);
+        }
+        list(&mut out, self.bindings.len());
+        for (owner, local, target) in &self.bindings {
+            text(&mut out, owner);
+            text(&mut out, local);
+            text(&mut out, target);
+        }
+        text(&mut out, &self.main);
+        list(&mut out, self.files.len());
+        for (stem, source) in &self.files {
+            text(&mut out, stem);
+            text(&mut out, source);
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = self.body();
+        number(&mut out, self.fingerprint);
+        out
+    }
+
+    /// # Errors
+    ///
+    /// Bytes that are not an envelope: another magic or version, a
+    /// Legacy or unknown profile, a list longer than the bytes left, a
+    /// repeated name, or bytes after the fingerprint.
+    pub fn decode(input: &[u8]) -> Result<Self, Error> {
+        let rest = input
+            .strip_prefix(&ENVELOPE_MAGIC)
+            .ok_or(Error::Malformed)?;
+        let mut input = Reader(rest);
+        if input.number()? != ENVELOPE_VERSION {
+            return Err(Error::Malformed);
+        }
+        let profile = match input.number()? {
+            1 => SourceProfile::Standard,
+            2 => SourceProfile::None,
+            _ => return Err(Error::Malformed),
+        };
+        let pair = |input: &mut Reader<'_>| Ok((input.text()?, input.text()?));
+        let declarations = input.list(16, pair)?;
+        let prepared = input.list(24, |input| {
+            Ok((input.text()?, input.text()?, input.list(8, Reader::text)?))
+        })?;
+        let roots = input.list(8, Reader::text)?;
+        let bindings = input.list(24, |input| {
+            Ok((input.text()?, input.text()?, input.text()?))
+        })?;
+        let main = input.text()?;
+        let files = input.list(16, pair)?;
+        let fingerprint = input.number()?;
+        if !input.0.is_empty() {
+            return Err(Error::Malformed);
+        }
+        if !unique(declarations.iter().map(|(name, _)| name))
+            || !unique(prepared.iter().map(|(name, _, _)| name))
+            || !unique(files.iter().map(|(name, _)| name))
+        {
+            return Err(Error::Malformed);
+        }
+        Ok(Self {
+            profile,
+            declarations,
+            prepared,
+            roots,
+            bindings,
+            main,
+            files,
+            fingerprint,
+        })
+    }
+}
+
+fn unique<'a>(mut names: impl Iterator<Item = &'a String>) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    names.all(|name| seen.insert(name))
+}
+
+/// The program an executable carries, a [`Unit`] or an [`Envelope`] by
+/// its magic, rebuilt and matched with its fingerprint; the source of
+/// each namespace a Fault may name; and whether it is [`carried`].
+///
+/// # Errors
+/// Bytes that do not decode, sources that do not rebuild, or a program
+/// other than the one the executable was built from.
+pub fn rebuild(
+    bytes: &[u8],
+) -> Result<(Program, Vec<(String, String)>, bool), String> {
+    let mismatch = || {
+        String::from(
+            "the program does not match the one this executable was built from",
+        )
+    };
+    if bytes.starts_with(&ENVELOPE_MAGIC) {
+        let envelope =
+            Envelope::decode(bytes).map_err(|error| error.to_string())?;
+        let checked = envelope.compile_checked()?;
+        let carried = carried(&checked);
+        let program = checked.into_program();
+        if envelope.seal(&program) != envelope.fingerprint {
+            return Err(mismatch());
+        }
+        return Ok((program, envelope.sources(), carried));
+    }
+    let unit = Unit::decode(bytes).map_err(|error| error.to_string())?;
+    let checked = unit.compile_checked()?;
+    let carried = carried(&checked);
+    let program = checked.into_program();
+    if fingerprint(&program) != unit.fingerprint {
+        return Err(mismatch());
+    }
+    let sources = unit.sources.iter().chain(&unit.files).cloned().collect();
+    Ok((program, sources, carried))
 }
 
 /// The fingerprint of a program: FNV-1a over its bodies' `Debug`, so a
@@ -1185,6 +1505,21 @@ impl Reader<'_> {
         String::from_utf8(taken).map_err(|_| Error::Malformed)
     }
 
+    /// A count, then that many items of at least `minimum` bytes each;
+    /// a count the bytes left cannot hold is refused before anything
+    /// is allocated.
+    fn list<T>(
+        &mut self,
+        minimum: usize,
+        mut item: impl FnMut(&mut Self) -> Result<T, Error>,
+    ) -> Result<Vec<T>, Error> {
+        let count = self.index()?;
+        if count > self.0.len() / minimum {
+            return Err(Error::Short);
+        }
+        (0..count).map(|_| item(self)).collect()
+    }
+
     #[cfg(test)]
     fn value(&mut self, shown: bool) -> Result<Value, Error> {
         ValueReader::new(self).value(shown)
@@ -2033,6 +2368,104 @@ mod finite_float_wire {
             let parts = tuple(&decoded);
             assert!(Rc::ptr_eq(tuple(&parts[0]), tuple(&parts[1])));
             assert_eq!(float_bits(&tuple(&parts[0])[0]), (tag, bits));
+        }
+    }
+}
+
+#[cfg(test)]
+mod envelope_tests {
+    use super::*;
+
+    fn word(value: u64) -> [u8; 8] {
+        value.to_le_bytes()
+    }
+
+    #[test]
+    fn legacy_unit_bytes_are_unchanged_and_a_magic_fingerprint_is_refused() {
+        let unit = Unit {
+            sources: vec![("main".into(), "42\n".into())],
+            files: vec![("f".into(), "pub x = 1".into())],
+            fingerprint: 0x0807_0605_0403_0201,
+        };
+        let golden = [
+            &word(0x0807_0605_0403_0201)[..],
+            &word(1),
+            &word(4),
+            b"main",
+            &word(3),
+            b"42\n",
+            &word(1),
+            &word(1),
+            b"f",
+            &word(9),
+            b"pub x = 1",
+        ]
+        .concat();
+        assert_eq!(unit.encode(), golden);
+        assert_eq!(Unit::decode(&golden).as_ref(), Ok(&unit));
+        let disguised = Unit {
+            fingerprint: u64::from_le_bytes(ENVELOPE_MAGIC),
+            ..unit
+        };
+        assert_eq!(
+            rebuild(&disguised.encode()).unwrap_err(),
+            Error::Malformed.to_string()
+        );
+    }
+
+    #[test]
+    fn envelope_round_trips_and_decode_refuses_malformed_bytes() {
+        let envelope = Envelope {
+            profile: SourceProfile::Standard,
+            declarations: vec![("a".into(), "x".into())],
+            prepared: vec![("std".into(), "t".into(), vec!["std.path".into()])],
+            roots: vec!["std".into()],
+            bindings: vec![("std".into(), "p".into(), "std.path".into())],
+            main: "1".into(),
+            files: vec![("f".into(), "y".into())],
+            fingerprint: 7,
+        };
+        let bytes = envelope.encode();
+        assert!(bytes.starts_with(&ENVELOPE_MAGIC));
+        assert_eq!(Envelope::decode(&bytes).as_ref(), Ok(&envelope));
+        let with = |at: usize, value: u64| {
+            let mut changed = bytes.clone();
+            changed[at..at + 8].copy_from_slice(&word(value));
+            changed
+        };
+        // magic 0..8, version 8..16, profile 16..24, the declarations'
+        // count 24..32, then the first name's length 32..40.
+        for bad in [
+            with(0, 0),
+            with(8, 2),
+            with(16, 0),
+            with(16, 3),
+            with(24, u64::MAX),
+            with(24, 2),
+            with(32, 1 << 40),
+            [&bytes[..], &[0]].concat(),
+            bytes[..bytes.len() - 1].to_vec(),
+        ] {
+            assert!(Envelope::decode(&bad).is_err());
+        }
+        for duplicated in [
+            Envelope {
+                declarations: vec![envelope.declarations[0].clone(); 2],
+                ..envelope.clone()
+            },
+            Envelope {
+                prepared: vec![envelope.prepared[0].clone(); 2],
+                ..envelope.clone()
+            },
+            Envelope {
+                files: vec![envelope.files[0].clone(); 2],
+                ..envelope.clone()
+            },
+        ] {
+            assert_eq!(
+                Envelope::decode(&duplicated.encode()),
+                Err(Error::Malformed)
+            );
         }
     }
 }
