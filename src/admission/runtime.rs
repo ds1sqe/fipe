@@ -1059,7 +1059,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let mut machine = Self::new(profile, fuel);
         vm::transfer_install(&mut machine.machine, run, meter)?;
         meter.edges(4)?;
-        let code = Executable(Rc::clone(&run.code), None, None);
+        let resources = run.code.program.tables.borrow().has_resources;
+        let code = Executable(Rc::clone(&run.code), None, None, resources);
         machine.installed = Some(Installed {
             code: code.clone(),
             catalog: Rc::clone(&run.catalog),

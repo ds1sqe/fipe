@@ -2009,6 +2009,9 @@ impl Producer {
         meter: &RunMeter,
     ) -> Option<Executable> {
         let executable = compiled.map(|mut compiled| {
+            // The checked unit's own tables, before the catalog's shared
+            // ones replace them.
+            let resources = compiled.program.tables.borrow().has_resources;
             compiled.program.tables = Rc::clone(&catalog.tables);
             Executable(
                 Rc::new(Code {
@@ -2021,6 +2024,7 @@ impl Producer {
                 }),
                 unit.and_then(|unit| unit.written_members.clone()),
                 None,
+                resources,
             )
         });
         self.adopt(catalog, next_generation);
@@ -2087,6 +2091,10 @@ pub struct Executable(
     pub(crate) Option<Rc<Vec<usize>>>,
     /// Fresh script evidence. Retained and reconstructed code has none.
     pub(super) Option<crate::compile::resources::Assessment>,
+    /// Whether the program declares resources, read from its tables
+    /// before any engine could reach them. Admission reads this, never
+    /// the catalog's shared tables, which an external engine can write.
+    pub(crate) bool,
 );
 impl Executable {
     #[must_use]
@@ -2123,21 +2131,22 @@ impl Executable {
             let node = &tables.nodes[program.bodies[program.main].node];
             (node.namespace, node.span)
         };
-        let tables = self.0.program.tables.borrow();
-        if tables.has_resources {
+        // The route is the one checking assessed; only a data program's
+        // declarations, which `emit` reads as they are, are read here.
+        if self.3 {
             let admitted = self.2.filter(|proof| match proof.ingress {
                 Ingress::Ordinary => true,
-                Ingress::Data => data_members(&tables, members),
+                Ingress::Data => {
+                    data_members(&self.0.program.tables.borrow(), members)
+                }
                 Ingress::Carried | Ingress::Unknown => false,
             });
             if admitted.is_none() {
-                drop(tables);
                 return Err(self
                     .2
                     .map_or_else(main, |proof| (proof.namespace, proof.span)));
             }
         }
-        drop(tables);
         let meter = Rc::new(RunMeter::new(super::RunLimits::default()));
         let prepared = self
             .in_latest(&meter)
@@ -2262,6 +2271,7 @@ impl Executable {
             }),
             unit.written_members,
             None,
+            self.3,
         ))
     }
 
@@ -2674,8 +2684,10 @@ impl Executable {
         if !producer.adopt_cached(&code.catalog, side.next_generation) {
             return Err(Miss::Catalog);
         }
+        // Freshly decoded: no engine has reached these tables.
+        let resources = code.program.tables.borrow().has_resources;
         Ok((
-            Self(code, side.written.map(Rc::new), side.ingress),
+            Self(code, side.written.map(Rc::new), side.ingress, resources),
             side.warnings,
         ))
     }

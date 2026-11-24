@@ -514,7 +514,7 @@ fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
     let mut without =
         crate::compile::admission::compile(&empty, Rc::clone(&empty_meter))
             .unwrap();
-    let without_source = Executable(Rc::clone(&writer.0), None, None);
+    let without_source = Executable(Rc::clone(&writer.0), None, None, writer.3);
     let without_meter =
         Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
     let _ = without_source.in_latest(&without_meter).unwrap();

@@ -446,6 +446,22 @@ fn the_admitted_program_is_the_one_for_native_emits() {
 }
 
 #[test]
+fn for_native_keeps_the_checked_route_when_an_engine_writes_the_tables() {
+    let carried = code("f: time_types.Instant -> Integer = _ => 1\n1");
+    let refusal = carried.for_native(&[], |_| ()).unwrap_err();
+    let mut owner: Owner = CheckedMachine::new(profile(&["wall_now"]), None);
+    owner
+        .begin_external(&carried, RunLimits::default(), |_| Err(()))
+        .unwrap();
+    // An engine keeps the shared tables past the borrow and clears the
+    // resource flag checking set.
+    let escaped = Rc::clone(&owner.external_program().unwrap().tables);
+    escaped.borrow_mut().has_resources = false;
+    assert_eq!(carried.for_native(&[], |_| ()), Err(refusal));
+    escaped.borrow_mut().has_resources = true;
+}
+
+#[test]
 fn deferred_scalar_transports_are_checked_against_the_external_call() {
     use super::test_host::{self, GEN};
     use crate::ir::Type;

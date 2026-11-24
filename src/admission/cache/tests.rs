@@ -827,7 +827,8 @@ fn hit_equals_cold_and_misfit_falls_back() {
                 plain.2.map(|proof| proof.ingress),
                 Some(crate::compile::resources::Ingress::Ordinary)
             );
-            let bare = Executable(Rc::clone(&hit.0), hit.1.clone(), None);
+            let bare =
+                Executable(Rc::clone(&hit.0), hit.1.clone(), None, hit.3);
             assert!(fuel(&declarations, &bare) > fuel(&declarations, &plain));
         }
         if name != "hello" {

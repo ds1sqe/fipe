@@ -800,6 +800,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
                         Rc::clone(&run.get().code),
                         None,
                         None,
+                        run.get().code.program.tables.borrow().has_resources,
                     )),
                 };
                 Ok((machine, root))
