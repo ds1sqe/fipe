@@ -6,7 +6,10 @@
 //!   runs it: the success output to stdout, the error output to stderr,
 //!   stdin as host input when the last line takes it; exit 0 a value, 1
 //!   an `Err` or a Fault, 2 when it could not run or was refused before
-//!   any effect.
+//!   any effect. A legacy run reuses its check from the compilation
+//!   cache (`FIPE_CACHE_DIR`, else `$XDG_CACHE_HOME/fipe` or
+//!   `~/.cache/fipe`; an empty `FIPE_CACHE_DIR` disables it) and may
+//!   not write into it; an unusable cache runs cold, with equal output.
 //! - `--host-profile legacy|standard|none` (once) selects the source
 //!   profile; legacy is the default and unchanged. `standard` checks
 //!   against the portable `std` and grants `env.args` (the arguments
@@ -39,8 +42,8 @@ mod format;
 
 use fipe::vm::Standalone;
 use fipe_host::{
-    load, load_checked_in, EnvGrants, Environment, Host, LoadError, Policy,
-    SourceProfile,
+    cache::Cache, load, load_checked_cached, load_checked_in, EnvGrants,
+    Environment, Host, LoadError, Policy, SourceProfile,
 };
 use fipe_native::{
     codec::{Envelope, Unit},
@@ -381,7 +384,15 @@ fn run(args: &[OsString]) -> Ran {
         SourceProfile::Legacy => None,
         _ => Some(guarded(args, &options, file, profile)?),
     };
-    let script = load_checked_in(Path::new(file), profile)
+    // A disabled, missing or unsafe cache runs cold, silently.
+    let cache = Cache::user().ok().flatten();
+    let path = Path::new(file);
+    let script = cache
+        .as_ref()
+        .map_or_else(
+            || load_checked_in(path, profile),
+            |cache| load_checked_cached(path, profile, cache),
+        )
         .map_err(|error| (2, error.to_string()))?;
     // Standard grants every time group; embedders grant their own.
     let host = match environment {
@@ -402,6 +413,10 @@ fn run(args: &[OsString]) -> Ran {
         Some(environment) => {
             Host::new(Policy::none()).with_environment(environment)
         }
+    };
+    let host = match cache {
+        Some(cache) => host.with_cache(cache),
+        None => host,
     };
     let mut host = host.streaming(io::stdout(), io::stderr());
     // A refusal is written and exits 2 before any effect; it never

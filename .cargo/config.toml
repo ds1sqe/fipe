@@ -1,0 +1,4 @@
+[env]
+# Tests never read or write the user's compilation cache; a cache
+# test sets its own FIPE_CACHE_DIR on the command it runs.
+FIPE_CACHE_DIR = ""
