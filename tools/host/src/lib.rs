@@ -188,6 +188,29 @@ impl SourceProfile {
         }))
     }
 
+    /// The prepared library's sources parsed as file modules, in
+    /// prepared order, for a tool that resolves a graph file against
+    /// them; Legacy has none.
+    ///
+    /// # Panics
+    /// When a compiled library source does not parse, a defect the tests
+    /// catch.
+    #[must_use]
+    pub fn library_modules(self) -> Vec<(String, fipe::ast::Module)> {
+        self.prepared().map_or_else(Vec::new, |prepared| {
+            prepared
+                .sources()
+                .map(|(name, text)| {
+                    let module = fipe::parse::parse(fipe::lex::lex(text))
+                        .unwrap_or_else(|errors| {
+                            panic!("the {self:?} library's {name}: {errors:?}")
+                        });
+                    (name.to_owned(), module)
+                })
+                .collect()
+        })
+    }
+
     /// The declarations as the guarded runtime's header, reused from
     /// `store` when it holds this build's entry.
     fn interface(self, store: Option<&dyn Store>) -> Interface {

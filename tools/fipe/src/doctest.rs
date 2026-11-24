@@ -9,7 +9,7 @@ use fipe::{
     value::{Prelude, Value},
     vm::Machine,
 };
-use fipe_host::{File, Graph, Host, LoadError, Policy};
+use fipe_host::{File, Graph, Host, LoadError, Policy, SourceProfile};
 use std::{
     ffi::OsString,
     fs,
@@ -17,13 +17,16 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const USAGE: &str = "usage: fipe test FILE [--budget N] [--compile-budget N] [--host none|standard]";
+const USAGE: &str = "usage: fipe test FILE [--budget N] [--compile-budget N] [--host none|standard] [--host-profile legacy|standard|none]";
 
 struct Options {
     file: PathBuf,
     budget: u64,
     compile_budget: u64,
+    /// Who answers a test's Host calls (`--host`).
     standard: bool,
+    /// Which library the graph is read and checked under.
+    profile: SourceProfile,
 }
 
 fn options(args: &[OsString]) -> Result<Options, String> {
@@ -31,9 +34,21 @@ fn options(args: &[OsString]) -> Result<Options, String> {
     let mut budget = 1 << 20;
     let mut compile_budget = check::COMPILE_BUDGET;
     let mut standard = false;
+    let mut profile = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        if arg == "--host" {
+        if arg == "--host-profile" && profile.is_none() {
+            profile = Some(
+                args.next()
+                    .and_then(|name| crate::profile_named(name.to_str()?))
+                    .ok_or_else(|| {
+                        format!(
+                            "--host-profile takes legacy, standard or none\n\
+                             {USAGE}"
+                        )
+                    })?,
+            );
+        } else if arg == "--host" {
             standard = match args.next().and_then(|s| s.to_str()) {
                 Some("none") => false,
                 Some("standard") => true,
@@ -70,6 +85,7 @@ fn options(args: &[OsString]) -> Result<Options, String> {
         budget,
         compile_budget,
         standard,
+        profile: profile.unwrap_or_default(),
     })
 }
 
@@ -81,7 +97,7 @@ pub fn run(args: &[OsString]) -> u8 {
             return 2;
         }
     };
-    let graph = match Graph::read(&options.file) {
+    let graph = match Graph::read_in(&options.file, options.profile) {
         Ok(graph) => graph,
         Err(error) => {
             eprintln!("{error}");
@@ -250,9 +266,9 @@ impl Case<'_> {
                 Ok(site(self.file.path(), self.file.text(), offset))
             }
             Origin::File(stem) => {
-                let file = graph.file(stem).ok_or_else(|| {
-                    format!("missing source map for File({stem})")
-                })?;
+                let Some(file) = graph.file(stem) else {
+                    return library_site(graph, stem, span);
+                };
                 file.text()
                     .get(span.start..span.end)
                     .ok_or("file span outside source")?;
@@ -270,7 +286,9 @@ impl Case<'_> {
                     Origin::Host(name) => name.as_str(),
                     _ => "commands",
                 };
-                let (_, source) = fipe_host::sources()
+                let (_, source) = graph
+                    .profile()
+                    .declaration_sources()
                     .iter()
                     .find(|(key, _)| *key == name)
                     .ok_or_else(|| {
@@ -420,16 +438,8 @@ impl Case<'_> {
                 Some(boundary),
             )
         };
-        let checked = check::check_context(
-            context,
-            &fipe_host::declarations(),
-            graph.modules(),
-            check::Options {
-                compile_budget: options.compile_budget,
-                ..check::Options::default()
-            },
-        )
-        .map_err(|error| match error {
+        let checked = check_fragment(&graph, context, options.compile_budget)
+            .map_err(|error| match error {
             ContextError::Diagnostics(errors) => errors
                 .iter()
                 .map(|error| self.diagnostic(&graph, error, boundary))
@@ -570,6 +580,59 @@ fn final_expression(module: &Module) -> Option<Span> {
     }
 }
 
+/// Check a fragment over the graph's profile: Legacy against the std
+/// host's declarations, a library profile over its prepared library.
+fn check_fragment(
+    graph: &Graph,
+    context: Context<'_>,
+    compile_budget: u64,
+) -> Result<check::ContextUnit, ContextError> {
+    let options = check::Options {
+        compile_budget,
+        ..check::Options::default()
+    };
+    graph.profile().prepared().map_or_else(
+        || {
+            check::check_context(
+                context,
+                &fipe_host::declarations(),
+                graph.modules(),
+                options,
+            )
+        },
+        |prepared| {
+            check::check_context_prepared(
+                context,
+                &prepared,
+                graph.modules(),
+                options,
+            )
+        },
+    )
+}
+
+/// The site of a span in a source of the graph profile's library.
+fn library_site(
+    graph: &Graph,
+    stem: &str,
+    span: Span,
+) -> Result<String, String> {
+    let prepared = graph.profile().prepared();
+    let (_, source) = prepared
+        .iter()
+        .flat_map(fipe::library::Prepared::sources)
+        .find(|(name, _)| *name == stem)
+        .ok_or_else(|| format!("missing source map for File({stem})"))?;
+    source
+        .get(span.start..span.end)
+        .ok_or("library span outside source")?;
+    Ok(site(
+        Path::new(&format!("<library {stem}>")),
+        source,
+        span.start,
+    ))
+}
+
 fn site(path: &Path, text: &str, offset: usize) -> String {
     let (line, column) = Source::new(text).line_col(offset);
     format!("{}:{line}:{column}", path.display())
@@ -667,6 +730,7 @@ mod tests {
                 budget: 1000,
                 compile_budget: 1000,
                 standard: false,
+                profile: SourceProfile::Legacy,
             })
             .err()
             .unwrap();

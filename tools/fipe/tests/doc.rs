@@ -455,3 +455,91 @@ fn sum_fields_and_derived_or_nonrendered_providers_keep_precise_visibility() {
         assert!(!page.contains(private));
     }
 }
+
+#[test]
+fn host_profiles_document_the_library_and_legacy_is_unchanged() {
+    let f = Fixture::new();
+    f.file("lib.fipe", "## Arguments [`env.args`] [`path.Path`] [`env.cwd`].\nuse std.env\nuse std.path\npub use std.path.[Path]\n## The arguments, see [`path.parse`].\npub arguments: () -> Result<Vec<String>, env.Error> = _ => env.args ()\n");
+    f.run(
+        &["doc", "--host-profile", "standard", "lib.fipe", "-o", "out"],
+        0,
+    );
+    let pages = f.pages("out");
+    verify(&pages);
+    let path = format!("library-{}.md", hex("std.path"));
+    let index = &pages["index.md"];
+    for link in [
+        format!("[original definition]({path}#type-{})", hex("Path")),
+        format!("[`path.Path`]({path}#type-{})", hex("Path")),
+        format!("[`path.parse`]({path}#value-{})", hex("parse")),
+        format!(
+            "[`env.cwd`](library-{}.md#value-{})",
+            hex("std.env"),
+            hex("cwd")
+        ),
+        format!(
+            "[`env.args`](host-{}.md#value-{})",
+            hex("environment"),
+            hex("args")
+        ),
+    ] {
+        assert!(index.contains(&link), "missing {link}\n{index}");
+    }
+    assert!(pages[&path].contains("# Library std\\.path"));
+    let none = f.run(
+        &["doc", "--host-profile", "none", "lib.fipe", "-o", "no"],
+        1,
+    );
+    assert!(String::from_utf8_lossy(&none.stderr)
+        .contains("lib.fipe:2:5: the module exports no such name"));
+    f.file("std.fipe", "pub x = 1\n");
+    f.file("adjacent.fipe", "use std\npub n = 1\n");
+    let adjacent = f.run(
+        &[
+            "doc",
+            "--host-profile",
+            "standard",
+            "adjacent.fipe",
+            "-o",
+            "a",
+        ],
+        2,
+    );
+    assert!(String::from_utf8_lossy(&adjacent.stderr)
+        .contains("the adjacent std.fipe would shadow it"));
+    for args in [
+        vec!["doc", "lib.fipe", "--host-profile", "-o", "unused"],
+        vec!["doc", "lib.fipe", "--host-profile", "wat", "-o", "unused"],
+        vec![
+            "doc",
+            "lib.fipe",
+            "--host-profile",
+            "none",
+            "--host-profile",
+            "none",
+            "-o",
+            "unused",
+        ],
+    ] {
+        f.run(&args, 2);
+    }
+    assert!(!f.0.join("no").exists() && !f.0.join("unused").exists());
+    f.file(
+        "helper.fipe",
+        "## Helper [`Item`].\npub type Item { pub v: I64 }\n",
+    );
+    f.file("legacy.fipe", "## Entry [`helper.Item`] [`fs.list`].\nuse helper\nuse fs\npub use helper.[Item]\n");
+    f.run(&["doc", "legacy.fipe", "-o", "plain"], 0);
+    f.run(
+        &[
+            "doc",
+            "--host-profile",
+            "legacy",
+            "legacy.fipe",
+            "-o",
+            "named",
+        ],
+        0,
+    );
+    assert_eq!(f.pages("plain"), f.pages("named"));
+}

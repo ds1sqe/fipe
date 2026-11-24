@@ -375,3 +375,101 @@ fn selected_long_tilde_fences_and_literal_markdown_protection() {
         "1 passed; 0 failed; 1 tests",
     );
 }
+
+#[test]
+fn host_profiles_check_fragments_over_the_library_independently_of_host() {
+    let f = Fixture::new();
+    f.file(
+        "f.fipe",
+        &format!(
+            "{}use std.path\nuse helper\npub n = 1\n",
+            doc("(path.parse \"a/b\" | { Ok p => path.components p, Err _ => [] }) == [\"a\", \"b\"]")
+        ),
+    );
+    f.file(
+        "helper.fipe",
+        &format!(
+            "{}use std.path\nparts = path.parse \"x/y\" | {{ Ok p => path.components p, Err _ => [] }}\n",
+            doc("parts == [\"x\", \"y\"]")
+        ),
+    );
+    for args in [
+        &["test", "--host-profile", "standard", "f.fipe"][..],
+        &[
+            "test",
+            "f.fipe",
+            "--host-profile",
+            "none",
+            "--host",
+            "standard",
+        ],
+    ] {
+        assert_run(&f, args, 0, "2 passed; 0 failed; 2 tests");
+    }
+    assert_run(&f, &["test", "f.fipe"], 1, "f.fipe:4:5: unknown module");
+    f.file(
+        "e.fipe",
+        &format!(
+            "{}use std.env\npub n = 1\n",
+            doc("(env.args ()) | { Ok _ => True, Err _ => False }")
+        ),
+    );
+    assert_run(
+        &f,
+        &["test", "--host-profile", "none", "e.fipe"],
+        1,
+        "e.fipe:4:5: the module exports no such name",
+    );
+    // `--host` keeps saying who answers: none refuses, the std host has
+    // no environment members.
+    assert_run(
+        &f,
+        &["test", "--host-profile", "standard", "e.fipe"],
+        1,
+        "Host request refused (--host none)",
+    );
+    assert_run(
+        &f,
+        &[
+            "test",
+            "--host-profile",
+            "standard",
+            "--host",
+            "standard",
+            "e.fipe",
+        ],
+        1,
+        "the std host has no environment.args",
+    );
+    f.file("std.fipe", "pub x = 1\n");
+    f.file(
+        "adjacent.fipe",
+        &format!("{}use std\npub n = 1\n", doc("True")),
+    );
+    assert_run(
+        &f,
+        &["test", "--host-profile", "standard", "adjacent.fipe"],
+        1,
+        "the adjacent std.fipe would shadow it",
+    );
+    assert_run(
+        &f,
+        &["test", "adjacent.fipe", "--host-profile", "legacy"],
+        0,
+        "1 passed; 0 failed; 1 tests",
+    );
+    for args in [
+        &["test", "f.fipe", "--host-profile"][..],
+        &["test", "f.fipe", "--host-profile", "wat"],
+        &[
+            "test",
+            "f.fipe",
+            "--host-profile",
+            "none",
+            "--host-profile",
+            "none",
+        ],
+    ] {
+        assert_run(&f, args, 2, "usage: fipe test");
+    }
+}

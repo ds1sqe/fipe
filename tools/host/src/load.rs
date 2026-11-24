@@ -407,10 +407,13 @@ impl Graph {
                     ),
                 })?,
         };
+        // The owner's imports of the profile's library resolve too.
+        let mut modules = self.profile.library_modules();
+        modules.extend_from_slice(&self.modules);
         let (prior, errors) = fipe::resolve::resolve_partial_at(
             module,
             &self.profile.declarations(),
-            &self.modules,
+            &modules,
             Some(&file.stem),
         );
         if !errors.is_empty() {

@@ -28,6 +28,9 @@
 //!   `get`, `vars` or `cwd`. `:host` replaces the library.
 //! - `fipe doc FILE -o DIR` creates Markdown API pages in a fresh directory,
 //!   without running code or documentation tests.
+//! - `fipe doc` and `fipe test` take `--host-profile` (once) to read and
+//!   check the source graph under that profile's library; it does not
+//!   change who answers a documentation test's Host calls (`--host`).
 //! - `fipe help` (`--help`, `-h`) prints this usage.
 //! - `fipe build FILE -o EXE [--runtime LIB] [--llvm]` builds a native
 //!   executable that answers through the std host, its object from the
@@ -66,8 +69,9 @@ usage: fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
        fipe run FILE --host-profile standard|none [--budget N] [--no-args] \
 [-- ARG...]
        fipe host-declarations DIR
-       fipe test FILE [--budget N] [--compile-budget N] [--host none|standard]
-       fipe doc FILE -o DIR
+       fipe test FILE [--budget N] [--compile-budget N] [--host none|standard] \
+[--host-profile legacy|standard|none]
+       fipe doc FILE -o DIR [--host-profile legacy|standard|none]
        fipe check [--host-profile legacy|standard|none] FILE...
        fipe fmt --generate-config
        fipe fmt [--check] [--declarations] [LAYOUT...] FILE...
@@ -141,17 +145,14 @@ fn parse(args: &[OsString], allowed: &[&str]) -> Result<Options, String> {
                 if options.profile.is_some() {
                     return Err(once());
                 }
-                options.profile = Some(match value()?.as_str() {
-                    "legacy" => SourceProfile::Legacy,
-                    "standard" => SourceProfile::Standard,
-                    "none" => SourceProfile::None,
-                    other => {
-                        return Err(format!(
+                let name = value()?;
+                options.profile =
+                    Some(profile_named(&name).ok_or_else(|| {
+                        format!(
                             "--host-profile takes legacy, standard or none, \
-                             not {other}\n{USAGE}"
-                        ))
-                    }
-                });
+                             not {name}\n{USAGE}"
+                        )
+                    })?);
             }
             "--no-args" => {
                 if options.no_args {
@@ -281,6 +282,16 @@ const STANDARD_TIME: fipe_host::TimeGroups = fipe_host::TimeGroups {
     wall: true,
     timer: true,
 };
+
+/// The profile `--host-profile` names `name`.
+fn profile_named(name: &str) -> Option<SourceProfile> {
+    match name {
+        "legacy" => Some(SourceProfile::Legacy),
+        "standard" => Some(SourceProfile::Standard),
+        "none" => Some(SourceProfile::None),
+        _ => None,
+    }
+}
 
 /// The name `--host-profile` takes for `profile`.
 const fn profile_name(profile: SourceProfile) -> &'static str {

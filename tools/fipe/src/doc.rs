@@ -6,10 +6,12 @@ use fipe::{
     },
     decl::{Declarations, Kind, Namespace},
     documentation::{LogicalBlock, Text},
+    library::Prepared,
     resolve::{Export, Origin, Resolved, Target},
     token::Span,
     typed::DocumentationLink,
 };
+use fipe_host::SourceProfile;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
@@ -19,14 +21,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const USAGE: &str = "usage: fipe doc FILE -o DIR";
+const USAGE: &str =
+    "usage: fipe doc FILE -o DIR [--host-profile legacy|standard|none]";
 
 pub fn run(arguments: &[OsString]) -> u8 {
-    let Ok((input, output)) = arguments_for(arguments) else {
+    let Ok((input, output, profile)) = arguments_for(arguments) else {
         eprintln!("{USAGE}");
         return 2;
     };
-    match generate(&input, &output) {
+    match generate(&input, &output, profile) {
         Ok(()) => 0,
         Err((status, error)) => {
             eprintln!("fipe doc: {error}");
@@ -35,9 +38,12 @@ pub fn run(arguments: &[OsString]) -> u8 {
     }
 }
 
-fn arguments_for(arguments: &[OsString]) -> Result<(PathBuf, PathBuf), ()> {
+fn arguments_for(
+    arguments: &[OsString],
+) -> Result<(PathBuf, PathBuf, SourceProfile), ()> {
     let mut input = None;
     let mut output = None;
+    let mut profile = None;
     let mut args = arguments.iter();
     let mut options = true;
     while let Some(arg) = args.next() {
@@ -45,6 +51,9 @@ fn arguments_for(arguments: &[OsString]) -> Result<(PathBuf, PathBuf), ()> {
             options = false;
         } else if options && arg == "-o" && output.is_none() {
             output = Some(PathBuf::from(args.next().ok_or(())?));
+        } else if options && arg == "--host-profile" && profile.is_none() {
+            let name = args.next().and_then(|name| name.to_str()).ok_or(())?;
+            profile = Some(crate::profile_named(name).ok_or(())?);
         } else if (options && arg.as_encoded_bytes().starts_with(b"-"))
             || input.is_some()
         {
@@ -53,7 +62,11 @@ fn arguments_for(arguments: &[OsString]) -> Result<(PathBuf, PathBuf), ()> {
             input = Some(PathBuf::from(arg));
         }
     }
-    Ok((input.ok_or(())?, output.ok_or(())?))
+    Ok((
+        input.ok_or(())?,
+        output.ok_or(())?,
+        profile.unwrap_or_default(),
+    ))
 }
 
 struct Source {
@@ -172,28 +185,52 @@ fn unique<K: Ord>(
         .or_insert(Some(to));
 }
 
-fn generate(input: &Path, output: &Path) -> Result<(), (u8, String)> {
-    let graph = fipe_host::Graph::read(input)
+fn generate(
+    input: &Path,
+    output: &Path,
+    profile: SourceProfile,
+) -> Result<(), (u8, String)> {
+    let graph = fipe_host::Graph::read_in(input, profile)
         .map_err(|error| (2, error.to_string()))?;
-    let declarations = fipe_host::declarations();
+    let declarations = profile.declarations();
+    let prepared = profile.prepared();
     let (entry, module) = graph.entry();
-    fipe::check::check_at(
-        module,
-        &declarations,
-        graph.modules(),
-        fipe::check::Options::default(),
-        Some(entry.stem()),
-    )
-    .map_err(|errors| {
-        (
-            1,
-            errors
-                .iter()
-                .map(|error| graph.diagnostic(error).to_string())
-                .collect::<Vec<_>>()
-                .join("\n"),
+    let options = fipe::check::Options::default();
+    prepared
+        .as_ref()
+        .map_or_else(
+            || {
+                fipe::check::check_at(
+                    module,
+                    &declarations,
+                    graph.modules(),
+                    options,
+                    Some(entry.stem()),
+                )
+            },
+            |prepared| {
+                fipe::check::check_prepared_files_at(
+                    module,
+                    prepared,
+                    graph.modules(),
+                    options,
+                    Some(entry.stem()),
+                )
+            },
         )
-    })?;
+        .map_err(|errors| {
+            (
+                1,
+                errors
+                    .iter()
+                    .map(|error| graph.diagnostic(error).to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        })?;
+    // The library's modules come first, as checking composed them.
+    let mut modules = profile.library_modules();
+    modules.extend_from_slice(graph.modules());
     let mut sources = Vec::new();
     for (index, (file, module)) in std::iter::once(graph.entry())
         .chain(graph.files())
@@ -204,7 +241,7 @@ fn generate(input: &Path, output: &Path) -> Result<(), (u8, String)> {
             module,
             index == 0,
             &declarations,
-            graph.modules(),
+            &modules,
         )?);
     }
     // Only referenced supplied homes get pages; their own documentation may reference others.
@@ -216,7 +253,13 @@ fn generate(input: &Path, output: &Path) -> Result<(), (u8, String)> {
         let homes = referenced_homes(source);
         for home in homes {
             if known.insert(home.clone()) {
-                if let Some(source) = supplied(&declarations, home) {
+                if let Some(source) = supplied(
+                    profile,
+                    &declarations,
+                    prepared.as_ref(),
+                    &modules,
+                    home,
+                ) {
                     sources.push(source);
                 }
             }
@@ -316,7 +359,13 @@ fn referenced_homes(source: &Source) -> BTreeSet<Origin> {
     homes
 }
 
-fn supplied(declarations: &Declarations, home: Origin) -> Option<Source> {
+fn supplied(
+    profile: SourceProfile,
+    declarations: &Declarations,
+    prepared: Option<&Prepared>,
+    modules: &[(String, Module)],
+    home: Origin,
+) -> Option<Source> {
     let (namespace, text, page) = match &home {
         Origin::Prelude => (
             &declarations.prelude,
@@ -325,14 +374,17 @@ fn supplied(declarations: &Declarations, home: Origin) -> Option<Source> {
         ),
         Origin::Commands => (
             declarations.commands.as_ref()?,
-            supplied_text("commands")?,
+            supplied_text(profile, "commands")?,
             "commands.md".into(),
         ),
         Origin::Host(name) => (
             declarations.get_module(name)?,
-            supplied_text(name)?,
+            supplied_text(profile, name)?,
             format!("host-{}.md", hex(name)),
         ),
+        Origin::File(name) => {
+            return library_source(prepared?, declarations, modules, name)
+        }
         _ => return None,
     };
     let (resolved, _) = fipe::resolve::resolve_declared_source(
@@ -355,8 +407,36 @@ fn supplied(declarations: &Declarations, home: Origin) -> Option<Source> {
     Some(source)
 }
 
-fn supplied_text(name: &str) -> Option<&'static str> {
-    fipe_host::sources()
+/// The page of a prepared library source, resolved with its own
+/// bindings, as checking saw it.
+fn library_source(
+    prepared: &Prepared,
+    declarations: &Declarations,
+    modules: &[(String, Module)],
+    name: &str,
+) -> Option<Source> {
+    let (_, text) = prepared.sources().find(|(stem, _)| *stem == name)?;
+    let (resolved, _) = fipe::resolve::resolve_prepared_file(prepared, name)?;
+    let (_, module) = modules.iter().find(|(stem, _)| stem == name)?;
+    let (typed, _) =
+        fipe::infer::infer_partial(module, &resolved, declarations, modules);
+    let mut source = Source {
+        home: Origin::File(name.into()),
+        label: format!("Library {name}"),
+        page: format!("library-{}.md", hex(name)),
+        text: text.into(),
+        module: module.clone(),
+        resolved,
+        typed: typed.documentation,
+        cards: Vec::new(),
+    };
+    source.cards = cards(&source, &source.resolved.exports);
+    Some(source)
+}
+
+fn supplied_text(profile: SourceProfile, name: &str) -> Option<&'static str> {
+    profile
+        .declaration_sources()
         .iter()
         .find(|(key, _)| *key == name)
         .map(|(_, text)| *text)
