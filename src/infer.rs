@@ -1908,6 +1908,7 @@ impl Infer<'_> {
         self.finish_rebuilds();
         let main = self.main_type();
         self.finish_rebuilds();
+        self.settle_phantoms();
         self.left_members();
         self.record_supplied_tests();
         self.record_operations();
@@ -2157,6 +2158,219 @@ impl Infer<'_> {
             session_variables,
         )
     }
+}
+
+impl Infer<'_> {
+    /// Bind to `Unit` each variable this line leaves free that occurs
+    /// only under a type parameter no field uses (a phantom parameter):
+    /// nothing reads it, and lowering needs a meaning for it. A
+    /// quantified variable stays generalized, a variable an unsolved
+    /// obligation names stays for its diagnostic, and an earlier line's
+    /// weak variable stays as that line left it.
+    fn settle_phantoms(&mut self) {
+        let mut kept = alloc::collections::BTreeSet::new();
+        for scheme in self.state.bindings.iter().flatten() {
+            kept.extend(&scheme.variables);
+        }
+        for local in self.state.locals.values() {
+            kept.extend(&local.scheme.variables);
+        }
+        for status in &self.state.status {
+            if let Status::Done(member) = status {
+                kept.extend(&member.scheme.variables);
+            }
+        }
+        for parameters in self.state.body_parameters.values() {
+            for ty in parameters {
+                let mut named = Vec::new();
+                self.apply(ty).variables(&mut named);
+                kept.extend(named);
+            }
+        }
+        for owed in self.state.obligations.iter().filter(|o| !o.solved) {
+            let mut named = Vec::new();
+            owed.obligation
+                .map(|ty| self.apply(ty))
+                .variables(&mut named);
+            kept.extend(named);
+        }
+        let mut types: Vec<&Type> = self.state.types.iter().flatten().collect();
+        types.extend(&self.state.env);
+        types.extend(self.state.entries.iter().map(|entry| &entry.1));
+        types.extend(self.state.deferred.iter().map(|used| &used.ty));
+        types.extend(self.items.iter().map(|item| &item.ty));
+        types.extend(self.state.bindings.iter().flatten().map(|s| &s.ty));
+        for local in self.state.locals.values() {
+            types.push(&local.scheme.ty);
+            types.extend(&local.owner);
+        }
+        let mut walk = Phantoms::default();
+        for ty in types {
+            self.phantom_occurrences(&self.apply(ty), false, &mut walk);
+        }
+        for var in walk.under {
+            if var.0 >= self.weak
+                && !walk.elsewhere.contains(&var)
+                && !kept.contains(&var)
+            {
+                // A free variable unifies with any type.
+                let _ = self.state.subst.unify(&Type::Var(var), &Type::Unit);
+            }
+        }
+    }
+
+    /// Sort `ty`'s variables by whether each sits under a phantom
+    /// argument.
+    fn phantom_occurrences(
+        &self,
+        ty: &Type,
+        phantom: bool,
+        walk: &mut Phantoms,
+    ) {
+        match ty {
+            Type::Var(var) if phantom => {
+                walk.under.insert(*var);
+            }
+            Type::Var(var) => {
+                walk.elsewhere.insert(*var);
+            }
+            Type::Unit | Type::Number(_) | Type::Rigid(_) => {}
+            Type::Named { name, arguments } => {
+                if !walk.positions.contains_key(name) {
+                    let positions = self.phantom_positions(name);
+                    walk.positions.insert(name.clone(), positions);
+                }
+                for (index, argument) in arguments.iter().enumerate() {
+                    let phantom = phantom
+                        || walk.positions[name].get(index) == Some(&true);
+                    self.phantom_occurrences(argument, phantom, walk);
+                }
+            }
+            Type::Sum(parts)
+            | Type::Tuple(parts)
+            | Type::Either(parts)
+            | Type::Both(parts) => {
+                for part in parts {
+                    self.phantom_occurrences(part, phantom, walk);
+                }
+            }
+            Type::Not(inner) | Type::Limited { name: inner, .. } => {
+                self.phantom_occurrences(inner, phantom, walk);
+            }
+            Type::Array {
+                element: first,
+                length: second,
+            }
+            | Type::Function {
+                parameter: first,
+                result: second,
+            } => {
+                self.phantom_occurrences(first, phantom, walk);
+                self.phantom_occurrences(second, phantom, walk);
+            }
+        }
+    }
+
+    /// Per parameter of the declared type `name`, whether no field,
+    /// constructor field, base, member limit or parameter bound names
+    /// it. An opaque or resource type has none: its data is not written.
+    fn phantom_positions(&self, name: &crate::types::TypeName) -> Vec<bool> {
+        use crate::ast::{ConstraintKind, Limit, Member, TypeKind as K};
+        let Some(module) = self.owner(&name.origin) else {
+            return Vec::new();
+        };
+        let declared = module.entries.iter().find_map(|entry| match entry {
+            Entry::Item(crate::ast::Item {
+                kind:
+                    ItemKind::Type {
+                        resource: false,
+                        name: declared,
+                        parameters,
+                        base,
+                        members,
+                        limits,
+                    },
+                ..
+            }) if last(declared) == name.name
+                && (base.is_some() || members.is_some()) =>
+            {
+                Some((parameters, base, members, limits))
+            }
+            _ => None,
+        });
+        let Some((parameters, base, members, limits)) = declared else {
+            return Vec::new();
+        };
+        let mut roots: Vec<crate::ast::TypeId> = base.iter().copied().collect();
+        for member in members.iter().flatten() {
+            match member {
+                Member::Field(field) => roots.push(field.ty),
+                Member::Constructor { fields, .. } => {
+                    roots.extend(fields.iter().map(|field| field.ty));
+                }
+            }
+        }
+        for limit in limits {
+            if let Limit::Member { ty, .. } = limit {
+                roots.push(*ty);
+            }
+        }
+        for parameter in parameters {
+            roots.extend(parameter.bound.iter().chain(&parameter.default));
+        }
+        let mut used = alloc::collections::BTreeSet::new();
+        while let Some(id) = roots.pop() {
+            match &module.types[id.0].kind {
+                K::Unit | K::Number(_) => {}
+                K::Named { name, arguments } => {
+                    used.insert(last(name));
+                    roots.extend(arguments);
+                }
+                K::Sum(parts)
+                | K::Tuple(parts)
+                | K::Both(parts)
+                | K::Either(parts) => roots.extend(parts),
+                K::Not(inner) | K::Labeled { ty: inner, .. } => {
+                    roots.push(*inner);
+                }
+                K::Array {
+                    element: first,
+                    length: second,
+                }
+                | K::Function {
+                    parameter: first,
+                    result: second,
+                } => roots.extend([*first, *second]),
+                K::Qualified { constraints, ty } => {
+                    roots.push(*ty);
+                    for constraint in constraints {
+                        match &constraint.kind {
+                            ConstraintKind::Named { class, variable } => {
+                                used.insert(last(variable));
+                                roots.push(*class);
+                            }
+                            ConstraintKind::Member { ty, .. } => {
+                                roots.push(*ty);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        parameters
+            .iter()
+            .map(|parameter| !used.contains(&last(&parameter.name)))
+            .collect()
+    }
+}
+
+/// A phantom walk's state: each type's phantom positions, and the
+/// variables seen under a phantom argument and elsewhere.
+#[derive(Default)]
+struct Phantoms {
+    positions: BTreeMap<crate::types::TypeName, Vec<bool>>,
+    under: alloc::collections::BTreeSet<Var>,
+    elsewhere: alloc::collections::BTreeSet<Var>,
 }
 
 fn count(index: usize) -> u32 {

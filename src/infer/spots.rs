@@ -170,8 +170,14 @@ impl Infer<'_> {
             }
             Target::Word => Callee::plain(prelude("String")),
             Target::Type { origin, name } => {
+                // Each parameter is fresh, as a record constructor's is.
+                let arity = self
+                    .owner(origin)
+                    .and_then(|module| self.type_item(module, name))
+                    .map_or(0, |(parameters, _)| parameters.len());
+                let arguments = (0..arity).map(|_| self.fresh()).collect();
                 let limited =
-                    self.limited(Type::named(origin.clone(), name, Vec::new()));
+                    self.limited(Type::named(origin.clone(), name, arguments));
                 let from = super::meaning(&limited).clone();
                 self.insert(
                     |s| &mut s.conversions,

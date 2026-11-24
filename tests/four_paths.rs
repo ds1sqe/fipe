@@ -5148,3 +5148,69 @@ mod vec_purity {
         }
     }
 }
+
+// A type parameter no field uses and nothing fixes settles to `Unit`
+// on the line that leaves it free, so a construction's test has a
+// witness on every path; in a session that line fixes it for the lines
+// after. A limited type's constructor takes fresh parameters, as a
+// record's does.
+mod phantom_witness {
+    use super::*;
+
+    const RECORD: &str = "type P<T> { n: Integer } where self.n == 5";
+    const LIMITED: &str = "type Q<T>: Integer where self > 0";
+
+    #[track_caller]
+    fn assert_once(entries: &[&str], value: i64) {
+        for (end, calls) in ends_counted(entries, None) {
+            assert_eq!(
+                (end, calls),
+                (End::Value(int(value)), 1),
+                "{entries:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unfixed_phantom_parameter_settles_to_unit() {
+        assert_once(&[RECORD, "(P (host.good 5)).n"], 5);
+        assert_once(&[RECORD, "f = u => (P (host.good 5)).n", "f 1"], 5);
+        assert_once(&[LIMITED, "b = Q (host.good 5)", "b"], 5);
+        assert_once(&[LIMITED, "Q (host.good 5)"], 5);
+        assert_failed(&[RECORD, "(P (host.good 4)).n"]);
+    }
+
+    #[test]
+    fn a_fixed_or_generalized_phantom_parameter_is_unchanged() {
+        assert_once(&[RECORD, "b: P<Bool> = P (host.good 5)", "b.n"], 5);
+        assert_once(&[LIMITED, "b: Q<Bool> = Q (host.good 5)", "b"], 5);
+        let generic = "mk = x => P x";
+        assert_once(
+            &[RECORD, generic, "c: P<Bool> = mk (host.good 5)", "c.n"],
+            5,
+        );
+        assert_once(&[RECORD, generic, "(mk (host.good 5)).n"], 5);
+        assert_value(&[RECORD, "b = P 5", "c: P<Bool> = b", "c.n"], &int(5));
+    }
+
+    #[test]
+    fn a_session_settles_on_the_line_that_leaves_it() {
+        let entries = [
+            RECORD,
+            "(b, c) = (P (host.good 5), 1)",
+            "d: P<Bool> = b",
+            "d.n",
+        ];
+        let [script, checked_script, session, checked_session] =
+            ends_counted(&entries, None);
+        assert_eq!(script, (End::Value(int(5)), 1));
+        assert_eq!(checked_script, (End::Value(int(5)), 1));
+        for (end, _) in [session, checked_session] {
+            assert!(
+                matches!(&end, End::Diagnostics(text)
+                    if text.contains("Mismatch") && text.contains("[Unit]")),
+                "{end:?}"
+            );
+        }
+    }
+}
