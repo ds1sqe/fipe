@@ -586,6 +586,10 @@ fn unique<'a>(mut names: impl Iterator<Item = &'a String>) -> bool {
     names.all(|name| seen.insert(name))
 }
 
+/// A rebuilt program, the source of each namespace a Fault may name,
+/// and whether the program is [`carried`].
+pub type Rebuilt = (Program, Vec<(String, String)>, bool);
+
 /// The program an executable carries, a [`Unit`] or an [`Envelope`] by
 /// its magic, rebuilt and matched with its fingerprint; the source of
 /// each namespace a Fault may name; and whether it is [`carried`].
@@ -593,9 +597,7 @@ fn unique<'a>(mut names: impl Iterator<Item = &'a String>) -> bool {
 /// # Errors
 /// Bytes that do not decode, sources that do not rebuild, or a program
 /// other than the one the executable was built from.
-pub fn rebuild(
-    bytes: &[u8],
-) -> Result<(Program, Vec<(String, String)>, bool), String> {
+pub fn rebuild(bytes: &[u8]) -> Result<Rebuilt, String> {
     let mismatch = || {
         String::from(
             "the program does not match the one this executable was built from",
