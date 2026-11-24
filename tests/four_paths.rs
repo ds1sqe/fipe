@@ -5213,4 +5213,35 @@ mod phantom_witness {
             );
         }
     }
+
+    const HOLDER: &str = "type R<U> { p: P<U> }";
+
+    #[test]
+    fn a_parameter_held_only_by_phantom_fields_settles_to_unit() {
+        assert_once(&[RECORD, HOLDER, "(R (P (host.good 5))).p.n"], 5);
+        assert_once(
+            &[
+                RECORD,
+                "type S<U> { f: Integer -> P<U> }",
+                "((S (x => P (host.good x))).f 5).n",
+            ],
+            5,
+        );
+        assert_once(
+            &[
+                RECORD,
+                "type L<U> { p: P<U> } where self.p.n == 5",
+                "(L (P (host.good 5))).p.n",
+            ],
+            5,
+        );
+        assert_once(
+            &[RECORD, HOLDER, "b: R<Bool> = R (P (host.good 5))", "b.p.n"],
+            5,
+        );
+        assert_value(
+            &[RECORD, HOLDER, "b = R (P 5)", "c: R<Bool> = b", "c.p.n"],
+            &int(5),
+        );
+    }
 }

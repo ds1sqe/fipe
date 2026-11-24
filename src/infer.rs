@@ -2204,9 +2204,12 @@ impl Infer<'_> {
             types.push(&local.scheme.ty);
             types.extend(&local.owner);
         }
+        let types: Vec<Type> =
+            types.into_iter().map(|ty| self.apply(ty)).collect();
         let mut walk = Phantoms::default();
-        for ty in types {
-            self.phantom_occurrences(&self.apply(ty), false, &mut walk);
+        let mut positions = Positions::new();
+        for ty in &types {
+            self.phantom_occurrences(ty, false, &mut walk, &mut positions);
         }
         for var in walk.under {
             if var.0 >= self.weak
@@ -2220,12 +2223,13 @@ impl Infer<'_> {
     }
 
     /// Sort `ty`'s variables by whether each sits under a phantom
-    /// argument.
+    /// argument, and gather the rigid names outside every one.
     fn phantom_occurrences(
-        &self,
+        &mut self,
         ty: &Type,
         phantom: bool,
         walk: &mut Phantoms,
+        positions: &mut Positions,
     ) {
         match ty {
             Type::Var(var) if phantom => {
@@ -2234,16 +2238,17 @@ impl Infer<'_> {
             Type::Var(var) => {
                 walk.elsewhere.insert(*var);
             }
+            Type::Rigid(name) if !phantom => {
+                walk.rigid.insert(name.clone());
+            }
             Type::Unit | Type::Number(_) | Type::Rigid(_) => {}
             Type::Named { name, arguments } => {
-                if !walk.positions.contains_key(name) {
-                    let positions = self.phantom_positions(name);
-                    walk.positions.insert(name.clone(), positions);
-                }
+                let phantoms = self.phantom_positions(name, positions);
                 for (index, argument) in arguments.iter().enumerate() {
-                    let phantom = phantom
-                        || walk.positions[name].get(index) == Some(&true);
-                    self.phantom_occurrences(argument, phantom, walk);
+                    let phantom = phantom || phantoms.get(index) == Some(&true);
+                    self.phantom_occurrences(
+                        argument, phantom, walk, positions,
+                    );
                 }
             }
             Type::Sum(parts)
@@ -2251,11 +2256,11 @@ impl Infer<'_> {
             | Type::Either(parts)
             | Type::Both(parts) => {
                 for part in parts {
-                    self.phantom_occurrences(part, phantom, walk);
+                    self.phantom_occurrences(part, phantom, walk, positions);
                 }
             }
             Type::Not(inner) | Type::Limited { name: inner, .. } => {
-                self.phantom_occurrences(inner, phantom, walk);
+                self.phantom_occurrences(inner, phantom, walk, positions);
             }
             Type::Array {
                 element: first,
@@ -2265,18 +2270,42 @@ impl Infer<'_> {
                 parameter: first,
                 result: second,
             } => {
-                self.phantom_occurrences(first, phantom, walk);
-                self.phantom_occurrences(second, phantom, walk);
+                self.phantom_occurrences(first, phantom, walk, positions);
+                self.phantom_occurrences(second, phantom, walk, positions);
             }
         }
     }
 
-    /// Per parameter of the declared type `name`, whether no field,
-    /// constructor field, base, member limit or parameter bound names
-    /// it. An opaque or resource type has none: its data is not written.
-    fn phantom_positions(&self, name: &crate::types::TypeName) -> Vec<bool> {
+    /// Per parameter of the declared type `name`, whether it is phantom:
+    /// no bound, default or constraint names it, and each field,
+    /// constructor field, base and member limit holds it only under
+    /// another type's phantom parameter, through any depth of fields.
+    /// An opaque or resource type has none: its data is not written. A
+    /// type met again while its own answer is pending has none either,
+    /// which only keeps a parameter.
+    fn phantom_positions(
+        &mut self,
+        name: &crate::types::TypeName,
+        positions: &mut Positions,
+    ) -> Vec<bool> {
+        if let Some(known) = positions.get(name) {
+            return known.clone().unwrap_or_default();
+        }
+        positions.insert(name.clone(), None);
+        let found = self.declared_phantoms(name, positions);
+        positions.insert(name.clone(), Some(found.clone()));
+        found
+    }
+
+    fn declared_phantoms(
+        &mut self,
+        name: &crate::types::TypeName,
+        positions: &mut Positions,
+    ) -> Vec<bool> {
         use crate::ast::{ConstraintKind, Limit, Member, TypeKind as K};
-        let Some(module) = self.owner(&name.origin) else {
+        let (Some(module), Some(scope)) =
+            (self.owner(&name.origin), self.scope(&name.origin))
+        else {
             return Vec::new();
         };
         let declared = module.entries.iter().find_map(|entry| match entry {
@@ -2298,40 +2327,56 @@ impl Infer<'_> {
             }
             _ => None,
         });
-        let Some((parameters, base, members, limits)) = declared else {
+        let Some((parameters, base, members, limits)) =
+            declared.filter(|declared| !declared.0.is_empty())
+        else {
             return Vec::new();
         };
-        let mut roots: Vec<crate::ast::TypeId> = base.iter().copied().collect();
+        let mut held: Vec<crate::ast::TypeId> = base.iter().copied().collect();
         for member in members.iter().flatten() {
             match member {
-                Member::Field(field) => roots.push(field.ty),
+                Member::Field(field) => held.push(field.ty),
                 Member::Constructor { fields, .. } => {
-                    roots.extend(fields.iter().map(|field| field.ty));
+                    held.extend(fields.iter().map(|field| field.ty));
                 }
             }
         }
         for limit in limits {
             if let Limit::Member { ty, .. } = limit {
-                roots.push(*ty);
+                held.push(*ty);
             }
         }
-        for parameter in parameters {
-            roots.extend(parameter.bound.iter().chain(&parameter.default));
-        }
+        // A bound or default names a parameter outright; a constraint
+        // anywhere does too.
         let mut used = alloc::collections::BTreeSet::new();
-        while let Some(id) = roots.pop() {
+        let mut roots: Vec<(crate::ast::TypeId, bool)> =
+            held.iter().map(|id| (*id, false)).collect();
+        for parameter in parameters {
+            roots.extend(
+                parameter
+                    .bound
+                    .iter()
+                    .chain(&parameter.default)
+                    .map(|id| (*id, true)),
+            );
+        }
+        while let Some((id, named)) = roots.pop() {
             match &module.types[id.0].kind {
                 K::Unit | K::Number(_) => {}
                 K::Named { name, arguments } => {
-                    used.insert(last(name));
-                    roots.extend(arguments);
+                    if named {
+                        used.insert(last(name));
+                    }
+                    roots.extend(arguments.iter().map(|id| (*id, named)));
                 }
                 K::Sum(parts)
                 | K::Tuple(parts)
                 | K::Both(parts)
-                | K::Either(parts) => roots.extend(parts),
+                | K::Either(parts) => {
+                    roots.extend(parts.iter().map(|id| (*id, named)));
+                }
                 K::Not(inner) | K::Labeled { ty: inner, .. } => {
-                    roots.push(*inner);
+                    roots.push((*inner, named));
                 }
                 K::Array {
                     element: first,
@@ -2340,37 +2385,69 @@ impl Infer<'_> {
                 | K::Function {
                     parameter: first,
                     result: second,
-                } => roots.extend([*first, *second]),
+                } => roots.extend([(*first, named), (*second, named)]),
                 K::Qualified { constraints, ty } => {
-                    roots.push(*ty);
+                    roots.push((*ty, named));
                     for constraint in constraints {
                         match &constraint.kind {
                             ConstraintKind::Named { class, variable } => {
                                 used.insert(last(variable));
-                                roots.push(*class);
+                                roots.push((*class, named));
                             }
                             ConstraintKind::Member { ty, .. } => {
-                                roots.push(*ty);
+                                roots.push((*ty, named));
                             }
                         }
                     }
                 }
             }
         }
+        // Each held type, lowered with every parameter as a marker no
+        // written name can spell, then walked for markers outside a
+        // phantom argument. The lowering is a trial: it leaves nothing.
+        let markers: Vec<_> = (0..parameters.len())
+            .map(|index| alloc::format!("\0{index}"))
+            .collect();
+        let mut vars = lower::Vars::new(lower::SelfKind::Type(Type::named(
+            name.origin.clone(),
+            &name.name,
+            markers.iter().cloned().map(Type::Rigid).collect(),
+        )));
+        for (parameter, marker) in parameters.iter().zip(&markers) {
+            vars.names
+                .push((last(&parameter.name), Type::Rigid(marker.clone())));
+        }
+        let trial = self.snapshot();
+        let lowered: Vec<_> = held
+            .iter()
+            .map(|id| self.lower(&scope, *id, &mut vars))
+            .collect();
+        self.restore(trial);
+        let mut walk = Phantoms::default();
+        for ty in &lowered {
+            self.phantom_occurrences(ty, false, &mut walk, positions);
+        }
         parameters
             .iter()
-            .map(|parameter| !used.contains(&last(&parameter.name)))
+            .zip(&markers)
+            .map(|(parameter, marker)| {
+                !used.contains(&last(&parameter.name))
+                    && !walk.rigid.contains(marker)
+            })
             .collect()
     }
 }
 
-/// A phantom walk's state: each type's phantom positions, and the
-/// variables seen under a phantom argument and elsewhere.
+/// Each declared type's phantom positions, `None` while pending.
+type Positions = BTreeMap<crate::types::TypeName, Option<Vec<bool>>>;
+
+/// A phantom walk's state: the variables seen under a phantom argument
+/// and elsewhere, and the rigid names seen outside every one.
 #[derive(Default)]
 struct Phantoms {
-    positions: BTreeMap<crate::types::TypeName, Vec<bool>>,
     under: alloc::collections::BTreeSet<Var>,
     elsewhere: alloc::collections::BTreeSet<Var>,
+    rigid: alloc::collections::BTreeSet<String>,
 }
 
 fn count(index: usize) -> u32 {
