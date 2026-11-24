@@ -6582,13 +6582,9 @@ mod erased_witness_tests {
         else {
             panic!("W read")
         };
-        let [crate::types::Type::Var(actual)] = arguments.as_slice() else {
-            panic!("fresh quantified argument")
-        };
-        assert_ne!(
-            *actual, scheme.variables[0],
-            "read instantiates the local scheme, not the impl owner"
-        );
+        // The read instantiates the local scheme, not the impl owner; its
+        // fresh variable is phantom only, so the line settles it to Unit.
+        assert_eq!(arguments.as_slice(), [crate::types::Type::Unit]);
         let span = module.expressions[read.0].span;
         assert_eq!(
             typed.meaning_arguments[&(span.start, span.end)].as_slice(),
@@ -6857,10 +6853,10 @@ mod erased_witness_tests {
                                     4|5|11=>assert!(matches!(&ty.0[0],ir::Type::Meaning {index,arguments} if tables.meanings[*index].label==if case==4 || case==11 {"Token"} else {"W"} && arguments.len()==1 && named(&arguments[0],if calls==0 {"Integer"} else {"String"})),"actual phantom argument: {:?}",ty.0),
                                     10=>{
                                         let record=tables.instantiations.iter().find(|record|matches!(record.target,ir::InstantiationTarget::Slot(slot) if tables.slots[slot].name.is_some_and(|(_,span)|source.get(span.start..span.end)==Some("token")))).expect("original token read evidence");
-                                        let [ir::Type::Parameter(fresh)]=record.bindings.arguments.0.as_slice() else {panic!("fresh local instantiation")};
+                                        // The local read's phantom argument settles to Unit, never the owner's Integer/String.
+                                        assert_eq!(record.bindings.arguments.0.as_slice(),[ir::Type::Unit]);
                                         assert_eq!(record.bindings.parameters.len(),1);
-                                        assert_ne!(*fresh,record.bindings.parameters[0],"local read has a fresh quantified binder");
-                                        assert!(matches!(&ty.0[0],ir::Type::Meaning {index,arguments} if tables.meanings[*index].label=="W" && matches!(arguments.as_slice(),[ir::Type::Parameter(actual)] if actual==fresh)),"retain scoped fresh syntax rather than fabricate owner Integer/String");
+                                        assert!(matches!(&ty.0[0],ir::Type::Meaning {index,arguments} if tables.meanings[*index].label=="W" && arguments.as_slice()==[ir::Type::Unit]),"settled phantom argument: {:?}",ty.0);
                                     }
                                     7=>assert!(matches!(&ty.0[0],ir::Type::Tuple(parts) if parts.len()==2 && parts.iter().all(|ty|named(ty,"Integer")))),
                                     _=>unreachable!(),
