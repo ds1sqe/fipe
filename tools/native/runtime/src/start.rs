@@ -1,6 +1,7 @@
 //! Startup: the unit or envelope the executable carries is checked
-//! again with `fipe`, the fingerprint of the program it joins compared
-//! with the one recorded, and the program runs on a thread of its own,
+//! again with `fipe`, reusing the cache entries it carries beside them,
+//! the fingerprint of the program it joins compared with the one
+//! recorded, and the program runs on a thread of its own,
 //! whose stack (`FIPE_STACK` bytes, 256 MiB by default) holds its
 //! recursion. The budget is `FIPE_BUDGET` units, unbounded when unset.
 //! Without a host pipe the std host answers in the process (`host`), as
@@ -80,13 +81,17 @@ fn started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
 fn started_on(
     unit: &[u8],
     run: fn(&mut Value) -> u32,
-    open: fn(fipe_host::SourceProfile) -> Result<Host, String>,
+    open: fn(
+        fipe_host::SourceProfile,
+        Option<&dyn fipe::admission::Store>,
+    ) -> Result<Host, String>,
 ) -> i32 {
     let codec::Rebuilt {
         code,
         program,
         profile,
         sources,
+        entries,
     } = match codec::rebuild(unit) {
         Ok(rebuilt) => rebuilt,
         Err(error) => {
@@ -97,7 +102,10 @@ fn started_on(
     let budget = std::env::var("FIPE_BUDGET")
         .ok()
         .and_then(|units| units.parse().ok());
-    let mut host = match open(profile) {
+    let store = entries
+        .as_ref()
+        .map(|entries| entries as &dyn fipe::admission::Store);
+    let mut host = match open(profile, store) {
         Ok(host) => host,
         Err(error) => {
             eprintln!("fipe: {error}");
@@ -397,7 +405,7 @@ mod input_work_tests {
             STATE.set(Some(State::new(
                 program.clone(),
                 Some(allowance),
-                Host::open(fipe_host::SourceProfile::Legacy).unwrap(),
+                Host::open(fipe_host::SourceProfile::Legacy, None).unwrap(),
             )));
             let result = ran(
                 body_must_not_start,
@@ -420,7 +428,7 @@ mod input_work_tests {
         STATE.set(Some(State::new(
             program,
             Some(5),
-            Host::open(fipe_host::SourceProfile::Legacy).unwrap(),
+            Host::open(fipe_host::SourceProfile::Legacy, None).unwrap(),
         )));
         let admitted = ops::misfit(&input, &spot);
         let state = STATE.take().unwrap();
@@ -527,9 +535,10 @@ mod admission_tests {
         let (unit, _) =
             Unit::new_checked("use private\nprivate.get ()", host, vec![])
                 .unwrap();
-        let rebuilt = codec::rebuild(&unit.encode()).unwrap();
+        let bytes = unit.encode();
+        let rebuilt = codec::rebuild(&bytes).unwrap();
         let Host::Std(_, mut machine) =
-            Host::std(SourceProfile::Legacy).unwrap()
+            Host::std(SourceProfile::Legacy, None).unwrap()
         else {
             panic!("the std host");
         };
@@ -565,8 +574,9 @@ mod admission_tests {
             vec![],
         )
         .unwrap();
-        let rebuilt = codec::rebuild(&unit.encode()).unwrap();
-        let mut host = Host::std(SourceProfile::Legacy).unwrap();
+        let bytes = unit.encode();
+        let rebuilt = codec::rebuild(&bytes).unwrap();
+        let mut host = Host::std(SourceProfile::Legacy, None).unwrap();
         let Host::Std(_, machine) = &mut host else {
             panic!("the std host");
         };
@@ -639,5 +649,49 @@ mod admission_tests {
         let reply =
             host.call(&call(declaration), (node, &result, &[]), &[], &tables);
         assert!(matches!(reply, Ok(Ok(_))));
+    }
+}
+
+#[cfg(test)]
+mod embedded_tests {
+    use super::*;
+    use crate::codec::Unit;
+    use fipe_host::SourceProfile;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    fn generated(out: &mut Value) -> u32 {
+        CALLS.fetch_add(1, Ordering::SeqCst);
+        *out = Value::Int(1);
+        0
+    }
+
+    /// The std host binds its interface from the entries too, and an
+    /// entry that misses starts cold, with the same result.
+    #[test]
+    fn an_embedded_start_runs_as_a_cold_one() {
+        let recorded = codec::Recorded::default();
+        let (unit, _) = Unit::new_cached(
+            "use time_effects\ntime_effects.wall_now ()",
+            fipe_host::sources()
+                .iter()
+                .map(|(name, text)| (String::from(*name), String::from(*text)))
+                .collect(),
+            vec![],
+            &recorded,
+        )
+        .unwrap();
+        let bytes =
+            codec::embedded(&unit.encode(), SourceProfile::Legacy, recorded);
+        let mut flipped = bytes.clone();
+        let last = flipped.len() - 1;
+        // The last byte is inside the last entry's payload.
+        flipped[last] ^= 0x40;
+        CALLS.store(0, Ordering::SeqCst);
+        for start in [&bytes, &flipped, &unit.encode()] {
+            assert_eq!(started_on(start, generated, Host::std), 0);
+        }
+        assert_eq!(CALLS.load(Ordering::SeqCst), 3);
     }
 }

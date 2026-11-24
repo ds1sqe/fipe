@@ -13,7 +13,7 @@
 //! streams.
 use crate::codec::{self, Frame};
 use fipe::{
-    admission::{CheckedMachine, ExternalCall, RunLimits},
+    admission::{CheckedMachine, ExternalCall, RunLimits, Store},
     embed::{Reply, Request},
     ir::{self, Tables},
     value::Value,
@@ -73,13 +73,17 @@ pub enum Host {
 impl Host {
     /// The pipe on fds 3 and 4, opened through `/dev/fd`, or, when fd 3
     /// is not open, the std host for `profile` and an idle machine over
-    /// its handler table.
+    /// its handler table, whose interface is reused from `store` when
+    /// it has it.
     ///
     /// # Errors
     /// When a write root cannot be resolved, a Standard argument is not
     /// UTF-8 or exceeds the environment's limits, or the profile does
     /// not bind.
-    pub fn open(profile: SourceProfile) -> Result<Self, String> {
+    pub fn open(
+        profile: SourceProfile,
+        store: Option<&dyn Store>,
+    ) -> Result<Self, String> {
         let requests = OpenOptions::new().write(true).open("/dev/fd/3");
         let replies = File::open("/dev/fd/4");
         if let Some((requests, replies)) = requests.ok().zip(replies.ok()) {
@@ -89,7 +93,7 @@ impl Host {
                 failed: false,
             });
         }
-        Self::std(profile)
+        Self::std(profile, store)
     }
 
     /// The std host for `profile` and an idle machine over its handler
@@ -97,7 +101,10 @@ impl Host {
     ///
     /// # Errors
     /// As [`Self::open`], but for the pipe.
-    pub fn std(profile: SourceProfile) -> Result<Self, String> {
+    pub fn std(
+        profile: SourceProfile,
+        store: Option<&dyn Store>,
+    ) -> Result<Self, String> {
         let host = match profile {
             SourceProfile::Legacy => legacy()?,
             SourceProfile::Standard => fipe_host::Host::new(Policy::none())
@@ -107,7 +114,7 @@ impl Host {
                 .with_environment(Environment::new()),
         };
         let host = host.streaming(io::stdout(), io::stderr());
-        let table = fipe_host::Host::profile(profile.interface(None))
+        let table = fipe_host::Host::profile(profile.interface(store))
             .map_err(|error| format!("the std profile: {error:?}"))?;
         let machine = CheckedMachine::new(Rc::new(table), None);
         Ok(Self::Std(Box::new(host), Box::new(machine)))

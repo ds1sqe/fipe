@@ -1750,3 +1750,83 @@ fn a_run_cannot_write_into_the_cache() {
         fs::remove_file(store.join("v1/x")).unwrap();
     }
 }
+
+/// `exe`'s output in `dir`, and the CPU seconds it took, as `sh`'s
+/// `times` reports them on its last line.
+fn timed(dir: &Path, exe: &Path) -> ((String, String, i32), f64) {
+    let script = "\"$0\"; status=$?; times >&2; exit $status";
+    let ran = Command::new("sh")
+        .args(["-c", script])
+        .arg(exe)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let (stdout, stderr, code) = shown(&ran);
+    let (stderr, times) = stderr.trim_end().rsplit_once('\n').unwrap();
+    let (stderr, _) = stderr.rsplit_once('\n').unwrap_or(("", stderr));
+    let seconds = times
+        .split_whitespace()
+        .map(|time| {
+            let (minutes, seconds) = time.split_once('m').unwrap();
+            let seconds = seconds.trim_end_matches('s').parse::<f64>();
+            minutes
+                .parse::<f64>()
+                .unwrap()
+                .mul_add(60.0, seconds.unwrap())
+        })
+        .sum();
+    let stderr = if stderr.is_empty() {
+        String::new()
+    } else {
+        format!("{stderr}\n")
+    };
+    ((stdout, stderr, code), seconds)
+}
+
+/// An executable's startup reuses the check `fipe build` recorded in
+/// it, so the CLI and the runtime archive share a build: an intact
+/// executable takes a fraction of the CPU time of one whose producer
+/// entry has a flipped byte, which checks cold, with the same output.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_native_start_reuses_the_entries_its_build_embedded() {
+    let dir = scratch("native-embedded");
+    fs::write(dir.join("hello.fipe"), "42\n").unwrap();
+    fs::write(
+        dir.join("p.fipe"),
+        "use std.path\npath.parse \"a/b\" | { Ok p => path.components p, Err _ => [] }\n",
+    )
+    .unwrap();
+    for (script, more, expected) in [
+        ("hello.fipe", &[][..], "42\n"),
+        (
+            "p.fipe",
+            &["--host-profile", "standard"][..],
+            "[\"a\", \"b\"]\n",
+        ),
+    ] {
+        let exe = built_with(&dir, script, more);
+        let mut bytes = fs::read(&exe).unwrap();
+        let label = b"/producer-";
+        let at = bytes
+            .windows(label.len())
+            .position(|window| window == label)
+            .unwrap();
+        // Past the name's 64 hex digits, the entry's length and its header.
+        bytes[at + label.len() + 64 + 8 + 10_000] ^= 0x40;
+        let flipped = dir.join(format!("{script}.flipped"));
+        fs::write(&flipped, &bytes).unwrap();
+        fs::set_permissions(
+            &flipped,
+            fs::metadata(&exe).unwrap().permissions(),
+        )
+        .unwrap();
+        let ok = (String::from(expected), String::new(), 0);
+        let (intact, hit) = timed(&dir, &exe);
+        let (cold, miss) = timed(&dir, &flipped);
+        assert_eq!(intact, ok, "{script}");
+        assert_eq!(cold, ok, "{script}");
+        assert!(hit * 3.0 < miss, "{script}: hit {hit} s, miss {miss} s");
+    }
+}

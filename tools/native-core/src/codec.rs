@@ -11,7 +11,7 @@
 //! Both backends and the runtime use this crate, so each format has
 //! one implementation.
 use fipe::{
-    admission::{Executable, Limits, ProducerLimits},
+    admission::{Executable, Limits, PrepareError, ProducerLimits, Store},
     check,
     decl::Declarations,
     embed::Request,
@@ -24,7 +24,7 @@ use fipe::{
     value::{float::Float, BigInt, Closure, Packed, Reason, Record, Value},
     vm::{Fault, NativeRoute, Standalone},
 };
-use fipe_host::SourceProfile;
+pub use fipe_host::SourceProfile;
 use std::{collections::BTreeMap, fmt, rc::Rc};
 
 /// Why bytes do not decode, or a value does not cross the pipe.
@@ -245,8 +245,31 @@ impl Unit {
         host: Vec<(String, String)>,
         files: Vec<(String, String)>,
     ) -> Result<(Self, Executable), String> {
+        Self::new_in(main, host, files, None)
+    }
+
+    /// As [`Self::new_checked`], its check reusing and filling `store`,
+    /// as startup reuses an executable's [`embedded`] entries.
+    ///
+    /// # Errors
+    /// As [`Self::new_checked`].
+    pub fn new_cached(
+        main: &str,
+        host: Vec<(String, String)>,
+        files: Vec<(String, String)>,
+        store: &dyn Store,
+    ) -> Result<(Self, Executable), String> {
+        Self::new_in(main, host, files, Some(store))
+    }
+
+    fn new_in(
+        main: &str,
+        host: Vec<(String, String)>,
+        files: Vec<(String, String)>,
+        store: Option<&dyn Store>,
+    ) -> Result<(Self, Executable), String> {
         let mut unit = Self::from_sources(main, host, files);
-        let (code, fingerprint) = unit.checked()?;
+        let (code, fingerprint) = unit.checked(store)?;
         unit.fingerprint = fingerprint;
         Ok((unit, code))
     }
@@ -284,21 +307,40 @@ impl Unit {
     /// # Errors
     /// A source diagnostic or a located native transport refusal.
     pub fn compile_checked(&self) -> Result<Executable, String> {
-        self.checked().map(|(code, _)| code)
+        self.checked(None).map(|(code, _)| code)
     }
 
-    /// The checked code and the fingerprint of the join it emits.
-    fn checked(&self) -> Result<(Executable, u64), String> {
+    /// The checked code, reusing `store`'s entries when there is one, and
+    /// the fingerprint of the join it emits.
+    fn checked(
+        &self,
+        store: Option<&dyn Store>,
+    ) -> Result<(Executable, u64), String> {
         let (declarations, main) = self.declarations()?;
-        let report = Executable::check_script(
-            main,
-            "",
-            self.files.clone(),
-            &declarations,
-            check::Options::default(),
-            Limits::default(),
-            ProducerLimits::default(),
-        );
+        let (files, options) = (self.files.clone(), check::Options::default());
+        let (interface, limits) =
+            (Limits::default(), ProducerLimits::default());
+        let report = match store {
+            Some(store) => Executable::check_script_cached(
+                main,
+                "",
+                files,
+                &declarations,
+                options,
+                interface,
+                limits,
+                store,
+            ),
+            None => Executable::check_script(
+                main,
+                "",
+                files,
+                &declarations,
+                options,
+                interface,
+                limits,
+            ),
+        };
         let code = executable(report)?;
         let fingerprint = transported(&code, || self.standalone())?;
         Ok((code, fingerprint))
@@ -442,6 +484,29 @@ impl Envelope {
         main: &str,
         files: Vec<(String, String)>,
     ) -> Result<(Self, Executable), String> {
+        Self::new_in(profile, main, files, None)
+    }
+
+    /// As [`Self::new_checked`], its check reusing and filling `store`,
+    /// as startup reuses an executable's [`embedded`] entries.
+    ///
+    /// # Errors
+    /// As [`Self::new_checked`].
+    pub fn new_cached(
+        profile: SourceProfile,
+        main: &str,
+        files: Vec<(String, String)>,
+        store: &dyn Store,
+    ) -> Result<(Self, Executable), String> {
+        Self::new_in(profile, main, files, Some(store))
+    }
+
+    fn new_in(
+        profile: SourceProfile,
+        main: &str,
+        files: Vec<(String, String)>,
+        store: Option<&dyn Store>,
+    ) -> Result<(Self, Executable), String> {
         let prepared = profile
             .prepared()
             .ok_or("the legacy profile builds a unit, not an envelope")?;
@@ -473,7 +538,7 @@ impl Envelope {
             files,
             fingerprint: 0,
         };
-        let (code, program) = envelope.checked()?;
+        let (code, program) = envelope.checked(store)?;
         envelope.fingerprint = envelope.seal(program);
         Ok((envelope, code))
     }
@@ -493,21 +558,56 @@ impl Envelope {
     /// Declarations or a library that do not prepare, a source
     /// diagnostic, or a located native transport refusal.
     pub fn compile_checked(&self) -> Result<Executable, String> {
-        self.checked().map(|(code, _)| code)
+        self.checked(None).map(|(code, _)| code)
     }
 
-    /// The checked code and the fingerprint of the join it emits.
-    fn checked(&self) -> Result<(Executable, u64), String> {
-        let prepared = self.prepared()?;
-        let report = Executable::check_prepared_script(
-            &self.main,
-            "",
-            self.files.clone(),
-            &prepared,
-            check::Options::default(),
-            Limits::default(),
-            ProducerLimits::default(),
-        );
+    /// The checked code, reusing `store`'s entries when there is one, so
+    /// that a hit does not prepare the library, and the fingerprint of
+    /// the join it emits.
+    fn checked(
+        &self,
+        store: Option<&dyn Store>,
+    ) -> Result<(Executable, u64), String> {
+        let (files, options) = (self.files.clone(), check::Options::default());
+        let (interface, limits) =
+            (Limits::default(), ProducerLimits::default());
+        let report = match store {
+            Some(store) => {
+                let declarations = self.declarations()?;
+                let dependencies = self.dependencies();
+                let sources = self.library(&dependencies);
+                let roots: Vec<&str> =
+                    self.roots.iter().map(String::as_str).collect();
+                let report = Executable::check_bound_script_cached(
+                    &self.main,
+                    "",
+                    files,
+                    &sources,
+                    &roots,
+                    &self.bindings(),
+                    &declarations,
+                    options,
+                    interface,
+                    limits,
+                    store,
+                );
+                if matches!(report, Err(PrepareError::InvalidSource { .. })) {
+                    // The library's own refusal, in the words of a check
+                    // without a store.
+                    self.prepared()?;
+                }
+                report
+            }
+            None => Executable::check_prepared_script(
+                &self.main,
+                "",
+                files,
+                &self.prepared()?,
+                options,
+                interface,
+                limits,
+            ),
+        };
         let code = executable(report)?;
         let fingerprint = transported(&code, || self.standalone())?;
         Ok((code, fingerprint))
@@ -533,41 +633,12 @@ impl Envelope {
     }
 
     fn prepared(&self) -> Result<library::Prepared, String> {
-        let mut declarations = Declarations::new();
-        for (name, text) in &self.declarations {
-            let declared = if name == "commands" {
-                declarations.commands(text)
-            } else {
-                declarations.module(name, text)
-            };
-            declared.map_err(|errors| format!("{name}: {errors:?}"))?;
-        }
-        let dependencies: Vec<Vec<&str>> = self
-            .prepared
-            .iter()
-            .map(|(_, _, names)| names.iter().map(String::as_str).collect())
-            .collect();
-        let sources: Vec<_> = self
-            .prepared
-            .iter()
-            .zip(&dependencies)
-            .map(|((name, text, _), dependencies)| library::Source {
-                name,
-                text,
-                dependencies,
-            })
-            .collect();
+        let declarations = self.declarations()?;
+        let dependencies = self.dependencies();
+        let sources = self.library(&dependencies);
         let roots: Vec<&str> = self.roots.iter().map(String::as_str).collect();
-        let bindings: Vec<_> = self
-            .bindings
-            .iter()
-            .map(|(owner, local, target)| library::Binding {
-                owner,
-                local,
-                target,
-            })
-            .collect();
-        // Its bytes are the executable's own, so only their count bounds them.
+        // Its bytes are the executable's own, so only their count bounds
+        // them, as `Executable::check_bound_script_cached` bounds them.
         let limits = library::Limits {
             modules: sources.len(),
             source_bytes: usize::MAX,
@@ -577,9 +648,56 @@ impl Envelope {
             &roots,
             &declarations,
             limits,
-            &bindings,
+            &self.bindings(),
         )
         .map_err(|error| format!("the library: {error:?}"))
+    }
+
+    fn declarations(&self) -> Result<Declarations, String> {
+        let mut declarations = Declarations::new();
+        for (name, text) in &self.declarations {
+            let declared = if name == "commands" {
+                declarations.commands(text)
+            } else {
+                declarations.module(name, text)
+            };
+            declared.map_err(|errors| format!("{name}: {errors:?}"))?;
+        }
+        Ok(declarations)
+    }
+
+    fn dependencies(&self) -> Vec<Vec<&str>> {
+        self.prepared
+            .iter()
+            .map(|(_, _, names)| names.iter().map(String::as_str).collect())
+            .collect()
+    }
+
+    /// The library's sources, each with its entry of `dependencies`.
+    fn library<'a>(
+        &'a self,
+        dependencies: &'a [Vec<&'a str>],
+    ) -> Vec<library::Source<'a>> {
+        self.prepared
+            .iter()
+            .zip(dependencies)
+            .map(|((name, text, _), dependencies)| library::Source {
+                name,
+                text,
+                dependencies,
+            })
+            .collect()
+    }
+
+    fn bindings(&self) -> Vec<library::Binding<'_>> {
+        self.bindings
+            .iter()
+            .map(|(owner, local, target)| library::Binding {
+                owner,
+                local,
+                target,
+            })
+            .collect()
     }
 
     /// The source of each namespace a Fault may name: `main`, its file
@@ -708,42 +826,148 @@ fn unique<'a>(mut names: impl Iterator<Item = &'a String>) -> bool {
     names.all(|name| seen.insert(name))
 }
 
+/// The first eight bytes of an executable's [`embedded`] bytes.
+///
+/// They hold compilation cache entries beside its [`Unit`] or
+/// [`Envelope`]. A unit whose fingerprint equals them is refused, as one
+/// that equals [`ENVELOPE_MAGIC`] is.
+pub const ENTRIES_MAGIC: [u8; 8] = *b"\0fipcch\x01";
+
+/// The compilation cache entries a build records for its executable:
+/// `get` finds nothing, so every check is cold, and `put` keeps.
+#[derive(Default)]
+pub struct Recorded(std::cell::RefCell<BTreeMap<String, Vec<u8>>>);
+
+impl Store for Recorded {
+    fn get(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+    fn put(&self, name: &str, bytes: &[u8]) {
+        self.0.borrow_mut().insert(name.into(), bytes.to_vec());
+    }
+}
+
+/// The compilation cache entries an executable carries. They are its
+/// own bytes, trusted like the rest of the binary: `get` finds them,
+/// and `put` drops, so startup writes nothing.
+pub struct Embedded<'a>(BTreeMap<&'a str, &'a [u8]>);
+
+impl Store for Embedded<'_> {
+    fn get(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.get(name).map(|bytes| bytes.to_vec())
+    }
+    fn put(&self, _: &str, _: &[u8]) {}
+}
+
+/// The bytes an executable carries with cache entries.
+///
+/// They are `inner`, a unit's or an envelope's encoding, after
+/// [`ENTRIES_MAGIC`], then the entries `recorded` holds and the one of
+/// the interface `profile`'s std host binds, by name. Startup reuses
+/// them where its own check would compute the same entries, and checks
+/// cold where it would not.
+#[must_use]
+pub fn embedded(
+    inner: &[u8],
+    profile: SourceProfile,
+    recorded: Recorded,
+) -> Vec<u8> {
+    // Checked for the entry it puts.
+    drop(profile.interface(Some(&recorded)));
+    let entries = recorded.0.into_inner();
+    let mut out = ENTRIES_MAGIC.to_vec();
+    bytes(&mut out, inner);
+    number(&mut out, entries.len() as u64);
+    for (name, entry) in &entries {
+        bytes(&mut out, name.as_bytes());
+        bytes(&mut out, entry);
+    }
+    out
+}
+
+/// The unit or envelope bytes an executable carries, and its embedded
+/// entries when it has them.
+///
+/// # Errors
+/// [`ENTRIES_MAGIC`] followed by bytes that are not inner bytes and
+/// entries with distinct UTF-8 names, exactly.
+fn entries(bytes: &[u8]) -> Result<(&[u8], Option<Embedded<'_>>), Error> {
+    fn count(rest: &mut &[u8]) -> Result<usize, Error> {
+        let mut reader = Reader(rest);
+        let count = reader.index()?;
+        *rest = reader.0;
+        Ok(count)
+    }
+    fn piece<'a>(rest: &mut &'a [u8]) -> Result<&'a [u8], Error> {
+        let length = count(rest)?;
+        if rest.len() < length {
+            return Err(Error::Short);
+        }
+        let (taken, tail) = rest.split_at(length);
+        *rest = tail;
+        Ok(taken)
+    }
+    let Some(mut rest) = bytes.strip_prefix(&ENTRIES_MAGIC) else {
+        return Ok((bytes, None));
+    };
+    let inner = piece(&mut rest)?;
+    let mut entries = BTreeMap::new();
+    for _ in 0..count(&mut rest)? {
+        let name = std::str::from_utf8(piece(&mut rest)?)
+            .map_err(|_| Error::Malformed)?;
+        if entries.insert(name, piece(&mut rest)?).is_some() {
+            return Err(Error::Malformed);
+        }
+    }
+    if !rest.is_empty() {
+        return Err(Error::Malformed);
+    }
+    Ok((inner, Some(Embedded(entries))))
+}
+
 /// A program an executable carries, rebuilt.
 ///
 /// It is the checked code; the join that code emits, which the
-/// generated code was lowered from; the profile whose host runs it; and
-/// the source of each namespace a Fault may name.
-pub struct Rebuilt {
+/// generated code was lowered from; the profile whose host runs it; the
+/// source of each namespace a Fault may name; and the cache entries
+/// the executable carries, which bound its host's interface.
+pub struct Rebuilt<'a> {
     pub code: Executable,
     /// The join, sharing the code's tables: read it only while `code`
     /// lives, as dropping the code empties them.
     pub program: Program,
     pub profile: SourceProfile,
     pub sources: Vec<(String, String)>,
+    pub entries: Option<Embedded<'a>>,
 }
 
-/// The program an executable carries, a [`Unit`] or an [`Envelope`] by
-/// its magic, rebuilt and matched with its fingerprint.
+/// The program an executable carries, rebuilt.
+///
+/// It is a [`Unit`] or an [`Envelope`] by its magic, matched with its
+/// fingerprint. Its check reuses the [`embedded`] entries it carries, if
+/// any; one that misses is checked cold, with the same result.
 ///
 /// # Errors
 /// Bytes that do not decode, sources that do not rebuild, or a program
 /// other than the one the executable was built from.
-pub fn rebuild(bytes: &[u8]) -> Result<Rebuilt, String> {
+pub fn rebuild(bytes: &[u8]) -> Result<Rebuilt<'_>, String> {
     let mismatch = || {
         String::from(
             "the program does not match the one this executable was built from",
         )
     };
+    let (bytes, entries) = entries(bytes).map_err(|error| error.to_string())?;
+    let store = entries.as_ref().map(|entries| entries as &dyn Store);
     let (code, profile, sources, sealed) = if bytes.starts_with(&ENVELOPE_MAGIC)
     {
         let envelope =
             Envelope::decode(bytes).map_err(|error| error.to_string())?;
-        let (code, program) = envelope.checked()?;
+        let (code, program) = envelope.checked(store)?;
         let sealed = envelope.seal(program) == envelope.fingerprint;
         (code, envelope.profile, envelope.sources(), sealed)
     } else {
         let unit = Unit::decode(bytes).map_err(|error| error.to_string())?;
-        let (code, program) = unit.checked()?;
+        let (code, program) = unit.checked(store)?;
         let sources = unit.sources.iter().chain(&unit.files).cloned().collect();
         (
             code,
@@ -761,6 +985,7 @@ pub fn rebuild(bytes: &[u8]) -> Result<Rebuilt, String> {
         program,
         profile,
         sources,
+        entries,
     })
 }
 
@@ -771,6 +996,7 @@ pub fn rebuild(bytes: &[u8]) -> Result<Rebuilt, String> {
 /// # Errors
 /// As [`rebuild`].
 pub fn carried_bytes(bytes: &[u8]) -> Result<bool, String> {
+    let (bytes, _) = entries(bytes).map_err(|error| error.to_string())?;
     let standalone = if bytes.starts_with(&ENVELOPE_MAGIC) {
         Envelope::decode(bytes)
             .map_err(|error| error.to_string())?
@@ -2627,5 +2853,195 @@ mod envelope_tests {
                 Err(Error::Malformed)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod embedded_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// A store over `inner` that counts what a check finds, misses and
+    /// puts.
+    struct Counting<'a> {
+        inner: &'a dyn Store,
+        found: Cell<usize>,
+        missed: Cell<usize>,
+        put: Cell<usize>,
+    }
+    impl<'a> Counting<'a> {
+        fn new(inner: &'a dyn Store) -> Self {
+            Self {
+                inner,
+                found: Cell::new(0),
+                missed: Cell::new(0),
+                put: Cell::new(0),
+            }
+        }
+        fn counts(&self) -> (usize, usize, usize) {
+            (self.found.get(), self.missed.get(), self.put.get())
+        }
+    }
+    impl Store for Counting<'_> {
+        fn get(&self, name: &str) -> Option<Vec<u8>> {
+            let got = self.inner.get(name);
+            let count = if got.is_some() {
+                &self.found
+            } else {
+                &self.missed
+            };
+            count.set(count.get() + 1);
+            got
+        }
+        fn put(&self, name: &str, bytes: &[u8]) {
+            self.put.set(self.put.get() + 1);
+            self.inner.put(name, bytes);
+        }
+    }
+
+    /// `bytes` with one byte flipped inside the payload of the entry
+    /// whose name holds `kind`, past its header.
+    fn flipped(bytes: &[u8], kind: &str) -> Vec<u8> {
+        let label = format!("/{kind}-");
+        let at = bytes
+            .windows(label.len())
+            .position(|window| window == label.as_bytes())
+            .unwrap();
+        // The name is 16 hex digits, the label and 64 hex digits; then the
+        // entry's length and a header of at most 130 bytes.
+        let payload = at + label.len() + 64 + 8 + 130;
+        let mut flipped = bytes.to_vec();
+        flipped[payload] ^= 0x40;
+        flipped
+    }
+
+    fn std_sources() -> Vec<(String, String)> {
+        fipe_host::sources()
+            .iter()
+            .map(|(name, text)| (String::from(*name), String::from(*text)))
+            .collect()
+    }
+
+    /// The rebuilt program's fingerprint, profile and sources.
+    fn shown(rebuilt: &Rebuilt<'_>) -> (u64, SourceProfile, usize) {
+        let sources = rebuilt.sources.len();
+        (fingerprint(&rebuilt.program), rebuilt.profile, sources)
+    }
+
+    #[test]
+    fn a_unit_reuses_its_entries_and_a_flipped_entry_checks_cold() {
+        let recorded = Recorded::default();
+        let main = "f: Integer -> Integer = n => n + 1\nf 2";
+        let (unit, _) =
+            Unit::new_cached(main, std_sources(), vec![], &recorded).unwrap();
+        let bytes = embedded(&unit.encode(), SourceProfile::Legacy, recorded);
+        let (inner, Some(entries)) = entries(&bytes).unwrap() else {
+            panic!("embedded entries");
+        };
+        assert_eq!(inner, unit.encode());
+        let kinds = ["producer", "context", "script", "interface"];
+        assert_eq!(entries.0.len(), 4);
+        for kind in kinds {
+            let label = format!("/{kind}-");
+            assert!(entries.0.keys().any(|name| name.contains(&label)));
+        }
+        // A hit: every entry is found and nothing is put.
+        let counting = Counting::new(&entries);
+        let (_, program) = unit.checked(Some(&counting)).unwrap();
+        assert_eq!(program, unit.fingerprint);
+        drop(SourceProfile::Legacy.interface(Some(&counting)));
+        assert_eq!(counting.counts(), (4, 0, 0));
+        let cold = rebuild(inner).unwrap();
+        assert!(cold.entries.is_none());
+        let warm = rebuild(&bytes).unwrap();
+        assert!(warm.entries.is_some());
+        assert_eq!(shown(&warm), shown(&cold));
+        assert_eq!(carried_bytes(&bytes), carried_bytes(inner));
+        // A flipped payload byte misses: the check is cold, puts each
+        // entry again, which the executable's store drops, and gives the
+        // same program.
+        let flipped = flipped(&bytes, "script");
+        let (_, Some(entries)) = super::entries(&flipped).unwrap() else {
+            panic!("embedded entries");
+        };
+        let counting = Counting::new(&entries);
+        let (_, program) = unit.checked(Some(&counting)).unwrap();
+        assert_eq!(program, unit.fingerprint);
+        assert_eq!(counting.counts(), (3, 0, 3));
+        assert_eq!(shown(&rebuild(&flipped).unwrap()), shown(&cold));
+    }
+
+    #[test]
+    fn a_standard_envelope_reuses_its_entries_without_preparing() {
+        let recorded = Recorded::default();
+        let main = "use std.env\nenv.args ()";
+        let (envelope, _) = Envelope::new_cached(
+            SourceProfile::Standard,
+            main,
+            vec![],
+            &recorded,
+        )
+        .unwrap();
+        let bytes =
+            embedded(&envelope.encode(), SourceProfile::Standard, recorded);
+        let (inner, Some(entries)) = entries(&bytes).unwrap() else {
+            panic!("embedded entries");
+        };
+        assert_eq!(entries.0.len(), 4);
+        // The hit returns before the library is prepared.
+        let counting = Counting::new(&entries);
+        let (_, program) = envelope.checked(Some(&counting)).unwrap();
+        assert_eq!(envelope.seal(program), envelope.fingerprint);
+        drop(SourceProfile::Standard.interface(Some(&counting)));
+        assert_eq!(counting.counts(), (4, 0, 0));
+        assert_eq!(
+            shown(&rebuild(&bytes).unwrap()),
+            shown(&rebuild(inner).unwrap())
+        );
+    }
+
+    #[test]
+    fn malformed_entry_framing_is_refused() {
+        let unit = Unit {
+            sources: vec![("main".into(), "1".into())],
+            files: vec![],
+            fingerprint: 0,
+        };
+        let framed = |entries: &[(&[u8], &[u8])], tail: &[u8]| {
+            let mut out = ENTRIES_MAGIC.to_vec();
+            bytes(&mut out, &unit.encode());
+            number(&mut out, entries.len() as u64);
+            for (name, entry) in entries {
+                bytes(&mut out, name);
+                bytes(&mut out, entry);
+            }
+            out.extend(tail);
+            out
+        };
+        let good =
+            framed(&[(&b"a"[..], &b"x"[..]), (&b"b"[..], &b"y"[..])], b"");
+        let (inner, Some(entries)) = entries(&good).unwrap() else {
+            panic!("embedded entries");
+        };
+        assert_eq!(inner, unit.encode());
+        assert_eq!(entries.get("b"), Some(b"y".to_vec()));
+        entries.put("c", b"z");
+        assert_eq!(entries.get("c"), None);
+        for bad in [
+            framed(&[(&b"a"[..], &b"x"[..]), (&b"a"[..], &b"y"[..])], b""),
+            framed(&[(&b"a"[..], &b"x"[..])], b"\0"),
+            framed(&[(&b"\xff"[..], &b"x"[..])], b""),
+            good[..good.len() - 1].to_vec(),
+            ENTRIES_MAGIC.to_vec(),
+        ] {
+            assert!(super::entries(&bad).is_err());
+            assert!(rebuild(&bad).is_err());
+        }
+        // A unit whose fingerprint equals the magic is refused, not misread.
+        let disguised = Unit {
+            fingerprint: u64::from_le_bytes(ENTRIES_MAGIC),
+            ..unit
+        };
+        assert!(rebuild(&disguised.encode()).is_err());
     }
 }

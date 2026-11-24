@@ -39,8 +39,14 @@ cargo run --release --locked --offline -- \
 
 The link is `cc exe.o libfipe_native_rt.a -lgcc_s -lutil -lrt -lpthread
 -lm -ldl -lc -o exe`. The executable carries the program's sources and
-recompiles them with `fipe` at startup (about 16 ms); it refuses to run
-(exit 2) when they no longer compile to the program it was built from.
+checks them again with `fipe` at startup; it refuses to run (exit 2)
+when they no longer compile to the program it was built from. It also
+carries the compilation cache entries of the build's check and of the
+std host's interface (about 1.8 MB), and startup reuses them, as
+`fipe run` reuses its cache. They are the executable's own bytes,
+trusted like the rest of it, and startup writes nothing. An entry from
+another build of the runtime, or a corrupt one, misses, and startup
+checks cold with the same result.
 
 ## Running
 

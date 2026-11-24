@@ -5,9 +5,13 @@
 //! each `--module FILE` is a file module it may `use`, named by the
 //! file's stem; `--object` stops at the ELF object; otherwise the object is linked
 //! with `cc` against the runtime archive `--runtime LIB`, or the one
-//! `FIPE_NATIVE_RT` names.
+//! `FIPE_NATIVE_RT` names. The executable carries the cache entries of
+//! its check, which startup reuses.
 
-use fipe_native::{codec::Unit, elf, host_declarations, link, lower};
+use fipe_native::{
+    codec::{self, Recorded, Unit},
+    elf, host_declarations, link, lower,
+};
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
@@ -82,8 +86,11 @@ fn build(build: &Build) -> Result<(), String> {
             Ok((stem.to_string_lossy().into_owned(), read(path)?))
         })
         .collect::<Result<_, String>>()?;
-    let (unit, program) = Unit::new_checked(&main, host, files)?;
-    let object = lower::object(&program, &unit.encode())?;
+    let recorded = Recorded::default();
+    let (unit, program) = Unit::new_cached(&main, host, files, &recorded)?;
+    let legacy = codec::SourceProfile::Legacy;
+    let carried = codec::embedded(&unit.encode(), legacy, recorded);
+    let object = lower::object(&program, &carried)?;
     let bytes = elf::write(&object).map_err(|error| error.to_string())?;
     let write = |path: &Path| {
         std::fs::write(path, &bytes)

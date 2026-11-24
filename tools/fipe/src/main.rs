@@ -40,7 +40,9 @@
 //!   build failure, 2 for invalid arguments or a script check failure on
 //!   a supported host. `--host-profile standard|none` carries the
 //!   profile's library in the executable, which checks it again at
-//!   startup; legacy, the default, is unchanged.
+//!   startup; legacy, the default, is unchanged. Either way the
+//!   executable carries the cache entries of its check, which startup
+//!   reuses.
 #![forbid(unsafe_code)]
 
 mod doc;
@@ -53,7 +55,7 @@ use fipe_host::{
     Environment, Host, LoadError, Policy, SourceProfile,
 };
 use fipe_native::{
-    codec::{Envelope, Unit},
+    codec::{self, Envelope, Recorded, Unit},
     elf, link, lower,
 };
 use std::{
@@ -589,7 +591,8 @@ fn build(args: &[OsString]) -> Ran {
 /// The bytes a native executable carries for the script at `path` and
 /// its program: a [`Unit`] under Legacy, else an [`Envelope`] of the
 /// profile's library, which the guarded loader checks first so a
-/// diagnostic is located as `fipe check` locates it.
+/// diagnostic is located as `fipe check` locates it; either with the
+/// cache entries its check recorded, which startup reuses.
 fn carried(
     path: &Path,
     profile: SourceProfile,
@@ -604,9 +607,12 @@ fn carried(
             .iter()
             .map(|(name, text)| (String::from(*name), String::from(*text)))
             .collect();
-        let (unit, program) = Unit::new_checked(&main.1, host, files.to_vec())
-            .map_err(|error| format!("fipe: {error}"))?;
-        return Ok((unit.encode(), program));
+        let recorded = Recorded::default();
+        let (unit, program) =
+            Unit::new_cached(&main.1, host, files.to_vec(), &recorded)
+                .map_err(|error| format!("fipe: {error}"))?;
+        let bytes = codec::embedded(&unit.encode(), profile, recorded);
+        return Ok((bytes, program));
     }
     let script =
         load_checked_in(path, profile).map_err(|error| error.to_string())?;
@@ -619,9 +625,14 @@ fn carried(
     let files = sources
         .filter(|(name, _)| !library.contains(&name.as_str()))
         .collect();
-    let (envelope, program) = Envelope::new_checked(profile, &main, files)
-        .map_err(|error| format!("fipe: {error}"))?;
-    Ok((envelope.encode(), program))
+    let recorded = Recorded::default();
+    let (envelope, program) =
+        Envelope::new_cached(profile, &main, files, &recorded)
+            .map_err(|error| format!("fipe: {error}"))?;
+    Ok((
+        codec::embedded(&envelope.encode(), profile, recorded),
+        program,
+    ))
 }
 
 #[cfg(test)]
@@ -650,11 +661,13 @@ mod object_output_tests {
             .iter()
             .map(|(name, text)| (String::from(*name), String::from(*text)))
             .collect();
+        let recorded = Recorded::default();
         let (unit, program) =
-            Unit::new_checked("42\n", host, Vec::new()).unwrap();
+            Unit::new_cached("42\n", host, Vec::new(), &recorded).unwrap();
+        let legacy = SourceProfile::Legacy;
+        let carried = codec::embedded(&unit.encode(), legacy, recorded);
         let expected =
-            elf::write(&lower::object(&program, &unit.encode()).unwrap())
-                .unwrap();
+            elf::write(&lower::object(&program, &carried).unwrap()).unwrap();
         let error = build(&[
             source.into(),
             "-o".into(),
