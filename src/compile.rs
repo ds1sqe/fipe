@@ -798,6 +798,7 @@ impl Lowering<'_> {
         match label {
             "show" => &["show"],
             "len" => &["len"],
+            "concat" => &["concat"],
             "read" => &["read"],
             "eq" | "count" => &["eq"],
             "cmp" | "sort" => &["cmp"],

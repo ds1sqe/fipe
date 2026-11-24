@@ -825,7 +825,8 @@ fn member_invoke(
     )? {
         return Ok(Some(Invoke::Value(ctx.prelude.bool(false))));
     }
-    // These are the complete callers: comparison/show walks, Len, and Sum Add.
+    // These are the complete callers: comparison/show walks, Len, Concat
+    // and Sum Add; Concat has its call's own result.
     // A sort/count walk has no enclosing result, so its fixed scalar is explicit.
     let scalar = if eq {
         Some(ctx.prelude.bool)

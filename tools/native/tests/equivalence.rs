@@ -1047,6 +1047,19 @@ fn field_dispatch_receiver_matches_the_vm() {
 }
 
 #[test]
+fn written_concat_and_len_rows_through_prelude_words_match_the_vm() {
+    for (name, source, expected) in [
+        ("written_concat", "type K: Concat { n: Integer }\nimpl K: Concat { concat = other self => K (self.n + other.n) }\nap: (K -> K -> K) -> K = g => g (K 1) (K 2)\n((concat (K 1) (K 2)).n, (K 1 | concat (K 2)).n, (ap concat).n, \"a\" | concat \"b\", [1] | concat [2])", "(3, 3, 3, \"ab\", [1, 2])"),
+        ("written_len", "type K: Len { n: Integer }\nimpl K: Len { len = self => 7 }\nap: (K -> Integer) -> Integer = g => g (K 1)\n(Just (K 1) | map len, [K 1] | map len, len (K 1), ap len)", "(Just 7, [7], 7, 7)"),
+    ] {
+        let (observed, _, code) = equal(name, source);
+        assert_eq!(code, 0);
+        let (_, program) = unit(source);
+        assert_eq!(fipe::value::structural::show(observed.result.as_ref().unwrap(), &program.tables.borrow()), expected, "{source}");
+    }
+}
+
+#[test]
 fn receiver_adapters_match_raw_arity_and_prefix_application() {
     for (name, source, expected) in [
         ("receiver_positions", "type M { n: Integer }\nimpl M { first = self a b => self.n + a * 10 + b }\nimpl M { middle = a self b => self.n + a * 10 + b }\nimpl M { last = a b self => self.n + a * 10 + b }\nget = m => m.last\np = M.first (M 2)\nq = M.middle 3\nr = M.last 3\ns = get (M 2)\n(p 3 4, q (M 2) 4, r 4 (M 2), s 3 4)", "(36, 36, 36, 36)"),

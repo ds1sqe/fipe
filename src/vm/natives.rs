@@ -229,6 +229,7 @@ pub(super) struct Members {
     pub(super) zero: Option<usize>,
     pub(super) len: Option<usize>,
     pub(super) read: Option<usize>,
+    pub(super) concat: Option<usize>,
 }
 
 /// The natives of one tables, by declaration index.
@@ -437,6 +438,7 @@ fn members(tables: &ir::Tables) -> Members {
         zero: member("zero"),
         len: member("len"),
         read: member("read"),
+        concat: member("concat"),
     }
 }
 

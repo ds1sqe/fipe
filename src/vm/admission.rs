@@ -896,7 +896,7 @@ pub fn has_checked_native(
 pub fn routed_members(
     tables: &ir::Tables,
     meter: &Rc<RunMeter>,
-) -> Result<[Option<usize>; 8], crate::admission::RunError> {
+) -> Result<[Option<usize>; 9], crate::admission::RunError> {
     let super::natives::Members {
         eq,
         cmp,
@@ -906,8 +906,9 @@ pub fn routed_members(
         zero,
         len,
         read,
+        concat,
     } = checked_native_table(tables, &[], meter)?.members;
-    Ok([eq, cmp, show, default, add, zero, len, read])
+    Ok([eq, cmp, show, default, add, zero, len, read, concat])
 }
 
 /// The labels of the [`routed_members`] a call to `callee` can walk by
@@ -2573,8 +2574,9 @@ pub enum NativeMembers {
     None,
     /// Walks its parameters' values, entering written rows of these members.
     Walk(&'static [&'static str]),
-    /// `len`: one call of this member's row, selected by the receiver
-    /// (the last parameter). `len` of an extent reads it directly.
+    /// `len`, or `concat` of a receiver that is no sequence or text: one
+    /// call of this member's row, selected by the receiver (the last
+    /// parameter). `len` of an extent reads it directly.
     Member(WalkedMember),
     /// `sort`: orders its keys through `cmp`; the sort callback models it.
     Sort,
@@ -2582,6 +2584,25 @@ pub enum NativeMembers {
     Read(Type),
     /// A member use the graph does not model.
     Unmodeled,
+}
+
+/// Whether `concat`'s receiver (spot 1) is text or a sequence by its type,
+/// which `Native::Concat` joins without a member.
+fn concat_extent(
+    program: &crate::mir::Program,
+    shape: &InvocationShape,
+) -> bool {
+    let tables = program.tables.borrow();
+    match shape.parameters().get(1) {
+        Some(Type::Array { .. }) => true,
+        Some(Type::Meaning { index, .. }) => {
+            tables.meanings.get(*index).is_some_and(|meaning| {
+                Some(meaning.namespace) == tables.prelude_namespace
+                    && matches!(meaning.label.as_str(), "String" | "Vec")
+            })
+        }
+        _ => false,
+    }
 }
 
 /// Classify a prelude native's member use (see [`NativeMembers`]). `read`
@@ -2605,6 +2626,10 @@ pub fn native_members(
         N::Sum => NativeMembers::Walk(&["add", "zero"]),
         // immediate.rs Len: `member_call(len)` off a non-extent.
         N::Len => NativeMembers::Member(WalkedMember::Len),
+        // immediate.rs Concat: text or sequence pairs join directly; any
+        // other receiver (spot 1) enters `member_call(concat)`.
+        N::Concat if concat_extent(program, shape) => NativeMembers::None,
+        N::Concat => NativeMembers::Member(WalkedMember::Concat),
         // order.rs Sort: `Walk::cmp` over the keys.
         N::Sort => NativeMembers::Sort,
         // immediate.rs Read: `written_read` when `T` is a program meaning.
@@ -2641,7 +2666,6 @@ pub fn native_members(
         | N::Div
         | N::Rem
         | N::Not
-        | N::Concat
         | N::Literal(_)
         | N::Zero(_)
         | N::Default(_)
@@ -5273,7 +5297,7 @@ pub fn walked_comparison(
 /// A member a native calls on a value with a written row: a structural walk
 /// (`walk.rs`) calls `show` with the receiver alone, `eq` and `cmp` with one
 /// other value; the free `read` (`written_read`) calls `read` with the text;
-/// `len` (`member_call`) calls its row on the receiver.
+/// `len` and `concat` (`member_call`) call theirs on the receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WalkedMember {
     Eq,
@@ -5282,6 +5306,7 @@ pub enum WalkedMember {
     Read,
     Add,
     Len,
+    Concat,
 }
 
 impl WalkedMember {
@@ -5298,7 +5323,7 @@ impl WalkedMember {
     pub(crate) const fn arity(self) -> usize {
         match self {
             Self::Show | Self::Read | Self::Len => 1,
-            Self::Eq | Self::Cmp | Self::Add => 2,
+            Self::Eq | Self::Cmp | Self::Add | Self::Concat => 2,
         }
     }
     /// The member's label, alone.
@@ -5310,6 +5335,7 @@ impl WalkedMember {
             Self::Read => &["read"],
             Self::Add => &["add"],
             Self::Len => &["len"],
+            Self::Concat => &["concat"],
         }
     }
     const fn label(self) -> &'static str {
@@ -5322,7 +5348,7 @@ impl WalkedMember {
             Self::Eq => prelude.bool,
             Self::Cmp => prelude.ordering,
             Self::Show => prelude.string,
-            Self::Read | Self::Add | Self::Len => None,
+            Self::Read | Self::Add | Self::Len | Self::Concat => None,
         }?;
         Some(Type::Meaning {
             index,

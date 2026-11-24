@@ -8801,7 +8801,7 @@ impl<'a> Trace<'a> {
         }
     }
 
-    /// The one row `len` calls on its receiver (`member_call`
+    /// The one row `len` or `concat` calls on its receiver (`member_call`
     /// in immediate.rs), selected by the receiver's type as the value's
     /// tag selects it: a meaning without arguments, every argument
     /// data-only. Any other receiver type falls back to

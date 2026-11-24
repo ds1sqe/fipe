@@ -97,6 +97,7 @@ pub struct Members {
     pub zero: Option<usize>,
     pub len: Option<usize>,
     pub read: Option<usize>,
+    pub concat: Option<usize>,
 }
 
 /// The natives of one tables, by declaration index.
@@ -138,6 +139,7 @@ impl Natives {
                 zero: member("zero"),
                 len: member("len"),
                 read: member("read"),
+                concat: member("concat"),
             },
         }
     }

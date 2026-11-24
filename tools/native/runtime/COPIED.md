@@ -16,8 +16,8 @@ source is still hashed, and the drift fixtures of the backend
 | Copy | Source | Hash | What |
 | --- | --- | --- | --- |
 | `src/ops/budget.rs` | `src/vm/budget.rs` | `2ab621570348ac15` | paying nodes and units; every native's size term |
-| `src/ops/natives.rs` | `src/vm/natives.rs` | `0205736a2760d023` | the natives' table by prelude label and declared type; the members a walk consults |
-| `src/ops/immediate.rs` | `src/vm/immediate.rs` | `8a6b26e4111bfdcb` | what each native does |
+| `src/ops/natives.rs` | `src/vm/natives.rs` | `90963fc53874733c` | the natives' table by prelude label and declared type; the members a walk consults |
+| `src/ops/immediate.rs` | `src/vm/immediate.rs` | `ae2ca6c175127719` | what each native does |
 | `src/ops/immediate.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a leaf value |
 | `src/ops/slots.rs` | `src/vm/assign.rs` | `9e8b11ebd955cc39` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
 | `src/ops/slots.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a field read, a switch's key, an unset global's body run first |
@@ -25,7 +25,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls.rs` | `src/vm/calls.rs` | `f41281e289a40301` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
 | `src/ops/calls.rs` | `src/vm/resource.rs` | `a975c96b4d7c7330` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a call terminator: its witnesses and result type substituted |
-| `src/ops/calls.rs` | `src/vm/pending.rs` | `0678d221429bdc55` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
+| `src/ops/calls.rs` | `src/vm/pending.rs` | `bd8a7498c5a4d85f` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `fcb0ad583a11b440` | what an invocation runs |
 | `src/ops/calls.rs` | `src/vm.rs` | `3647bc2dee96c013` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
 | `src/ops/mod.rs` | `src/vm.rs` | `3647bc2dee96c013` | a Fault at a node; a frame's witnesses substituted in a type |
@@ -34,8 +34,8 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `6e9302f446f37315` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/walk.rs` | `src/vm/walk.rs` | `769ddf4913bd4687` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
 | `src/ops/walk.rs` | `src/vm/defaults.rs` | `52cdfca6f36d7779` | the default of a type, a written `default` where met |
-| `src/ops/walk.rs` | `src/vm/pending.rs` | `0678d221429bdc55` | a written row by a type or a value's tag, and its call |
-| `src/ops/higher.rs` | `src/vm/pending.rs` | `0678d221429bdc55` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
+| `src/ops/walk.rs` | `src/vm/pending.rs` | `bd8a7498c5a4d85f` | a written row by a type or a value's tag, and its call |
+| `src/ops/higher.rs` | `src/vm/pending.rs` | `bd8a7498c5a4d85f` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `src/vm/order.rs` | `83f11a039fe02236` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `d45113b4908bba08` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
 | `src/ops/predicates.rs` | `src/vm/resource.rs` | `a975c96b4d7c7330` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
@@ -339,3 +339,12 @@ Carried by an unused `Instant` function, run natively at the VM's
 full fuel (`tests/per_use.rs`). `src/vm.rs` changed only by
 re-exporting `NativeRoute`; its two rows are re-blessed with no copy
 change.
+
+## Written concat row review
+
+`src/vm/immediate.rs` `concat` of a value that is neither text nor a
+sequence now enters the program's `concat` row through `member_call`,
+receiver at spot 1, where it was unreachable; `src/vm/natives.rs` adds
+`concat` to the members. The native copies take the same branch and
+member. The `src/vm/pending.rs` delta is a comment naming `Concat` among
+the complete callers; its copied code is unchanged.

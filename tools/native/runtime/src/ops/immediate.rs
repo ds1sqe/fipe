@@ -120,6 +120,7 @@ pub fn immediate(
         }
         Native::Not => Ok(prelude.bool(!prelude.is_true(&arg(0)))),
         Native::Concat => {
+            // `other: Self -> (self: Self)`: the receiver is spot 1.
             let (other, this) = (arg(0), arg(1));
             Ok(match (&this, &other) {
                 (Value::Text(_), Value::Text(_)) => text::concat(&this, &other),
@@ -129,7 +130,21 @@ pub fn immediate(
                     joined.extend(b.iter().cloned());
                     Value::seq(joined)
                 }
-                _ => unreachable!("a concat of one meaning"),
+                // Any other value's meaning claims `Concat` by a program's
+                // member.
+                _ => {
+                    let member = ctx.natives.members.concat;
+                    let call = walk::member_call(
+                        ctx,
+                        member,
+                        &this,
+                        None,
+                        vec![other],
+                        result,
+                        node,
+                    );
+                    return calls::invoke(ctx, call?, node);
+                }
             })
         }
         Native::Literal(of) => {

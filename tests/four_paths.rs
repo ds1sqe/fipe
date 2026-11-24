@@ -5444,13 +5444,46 @@ fn a_comment_only_source_runs_as_a_script_does() {
     assert_value(&["## a note\nx = 1", "x + 1"], &int(2));
 }
 
-// A program's `Len` row is what the Prelude's `len` enters for its value,
-// called, piped or handed on as a value: the row's answer on every path,
-// each checked path at its ordinary fuel.
+// A program's `Concat` or `Len` row is what the Prelude's `concat` and
+// `len` enter for its value, called, piped or handed on as a value: the
+// row's answer on every path, each checked path at its ordinary fuel.
 mod written_rows {
     use super::*;
 
+    const CONCAT: &str = "type K: Concat { n: Integer }";
     const LEN: &str = "type K: Len { n: Integer }";
+
+    #[test]
+    fn a_written_concat_row_answers_the_prelude_word() {
+        for row in [
+            "impl K: Concat { concat = other self => K (self.n + other.n) }",
+            "impl K: Concat { concat = other self => \
+             K ((host.good self.n) + other.n) }",
+        ] {
+            let calls = usize::from(row.contains("host"));
+            for (tail, value, calls) in [
+                (&["(concat (K 1) (K 2)).n"][..], int(3), calls),
+                (&["(K 1 | concat (K 2)).n"], int(3), calls),
+                (
+                    &[
+                        "ap: (K -> K -> K) -> K = g => g (K 1) (K 2)",
+                        "(ap concat).n",
+                    ],
+                    int(3),
+                    calls,
+                ),
+                // Text and sequences still join without a member.
+                (&["\"a\" | concat \"b\""], Value::text("ab"), 0),
+                (&["[1] | concat [2]"], ints(&[1, 2]), 0),
+            ] {
+                let mut entries = vec!["use host", CONCAT, row];
+                entries.extend(tail);
+                gate_g::assert_ends(&entries, None, calls, |end| {
+                    *end == End::Value(value.clone())
+                });
+            }
+        }
+    }
 
     #[test]
     fn a_written_len_row_answers_the_prelude_word() {
@@ -5477,6 +5510,37 @@ mod written_rows {
                     |value| end == &End::Value(value.clone()),
                 )
             });
+        }
+    }
+
+    #[test]
+    fn an_impure_concat_row_is_refused_in_a_limit_test() {
+        let entries = |concat: &str, test: &str| {
+            vec![
+                String::from("use host"),
+                String::from(CONCAT),
+                format!("impl K: Concat {{ concat = other self => {concat} }}"),
+                String::from("cc: (K -> K -> K) -> Integer -> Integer = g n => (g (K n) (K 1)).n"),
+                format!("type Gate: Integer where {test}"),
+                String::from("f: Gate -> Integer = n => n"),
+                String::from("n = host.good 9"),
+                String::from("f n"),
+            ]
+        };
+        for test in [
+            "(cc concat self) > 0",
+            "(concat (K self) (K 1)).n > 0",
+            "(K self | concat (K 1)).n > 0",
+        ] {
+            let refused = entries("K ((host.good self.n) + other.n)", test);
+            let refused: Vec<&str> =
+                refused.iter().map(String::as_str).collect();
+            assert_diagnostic(&refused, &["a limit test must be pure"]);
+            let kept = entries("K (self.n + other.n)", test);
+            let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
+            for (end, calls) in ends_counted(&kept, None) {
+                assert_eq!((end, calls), (End::Value(int(9)), 1), "{kept:?}");
+            }
         }
     }
 }

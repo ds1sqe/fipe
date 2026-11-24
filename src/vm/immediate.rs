@@ -110,6 +110,7 @@ pub(super) fn immediate(
             done(prelude.bool(!prelude.is_true(&args.0[0])))
         }
         Native::Concat => {
+            // `other: Self -> (self: Self)`: the receiver is spot 1.
             let (other, this) = (&args.0[0], &args.0[1]);
             done(match (this, other) {
                 (Value::Text(a), Value::Text(b)) => {
@@ -127,7 +128,17 @@ pub(super) fn immediate(
                     joined.extend(b.iter().cloned());
                     Value::seq(joined)
                 }
-                _ => unreachable!("a concat of one meaning"),
+                // Any other value's meaning claims `Concat` by a program's
+                // member.
+                _ => {
+                    return Ok(Pending::started(super::pending::member_call(
+                        ctx,
+                        ctx.natives.members.concat,
+                        this,
+                        alloc::vec![other.clone()],
+                        ctx.shape.and_then(|shape| shape.parameters().get(1)),
+                    )));
+                }
             })
         }
         Native::Literal(of) => {
