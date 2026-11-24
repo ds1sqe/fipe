@@ -526,7 +526,7 @@ fn equal_types(
 }
 
 impl Type {
-    fn children(&self) -> impl DoubleEndedIterator<Item = &Self> {
+    pub(crate) fn children(&self) -> impl DoubleEndedIterator<Item = &Self> {
         let (parts, first, second): (&[Self], _, _) = match self {
             Self::Named { arguments, .. }
             | Self::Sum(arguments)

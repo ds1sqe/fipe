@@ -6,6 +6,18 @@ use crate::{
 };
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 
+/// Whether `ty` nests at most `limit` levels deep, found without recursion.
+fn nests_within(ty: &Type, limit: usize) -> bool {
+    let mut pending = alloc::vec![(ty, 1_usize)];
+    while let Some((ty, depth)) = pending.pop() {
+        if depth > limit {
+            return false;
+        }
+        pending.extend(ty.children().map(|child| (child, depth + 1)));
+    }
+    true
+}
+
 impl Meter {
     pub(crate) fn pattern(
         &mut self,
@@ -547,6 +559,14 @@ impl Meter {
         &mut self,
         source: &Type,
     ) -> Result<SourceTypes, TransferError> {
+        if self.trusted {
+            // A cache entry charges nothing, and its codec refuses a type
+            // nested past its bound, so a deeper one is refused here and
+            // a recursive clone of a shallower one cannot exhaust the stack.
+            return nests_within(source, crate::admission::cache::codec::DEPTH)
+                .then(|| SourceTypes(alloc::vec![source.clone()]))
+                .ok_or_else(invalid);
+        }
         self.reserve_source_type(source)?;
         // The original copier independently reserves graph and work charges.
         crate::admission::producer::Copier {
@@ -680,6 +700,25 @@ mod tests {
         admission::TransferLimits,
         value::{resource::Values, Value},
     };
+
+    #[test]
+    fn a_cache_meter_clones_types_its_codec_can_write() {
+        let mut meter = crate::admission::cache::meter().unwrap();
+        let mut ty = Type::Unit;
+        for depth in 1..=crate::admission::cache::codec::DEPTH + 1 {
+            let copied = meter.source_type(&ty);
+            if depth <= crate::admission::cache::codec::DEPTH {
+                assert_eq!(
+                    copied.unwrap().0.as_slice(),
+                    [ty.clone()],
+                    "depth {depth}"
+                );
+            } else {
+                assert!(copied.is_err(), "depth {depth}");
+            }
+            ty = Type::Not(alloc::boxed::Box::new(ty));
+        }
+    }
 
     #[test]
     fn distinct_container_depth_work_scales_below_quadratic() {

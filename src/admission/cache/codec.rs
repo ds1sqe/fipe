@@ -7,7 +7,7 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 pub const FORMAT: u64 = 3;
 /// Nested products and trees deeper than this neither encode nor decode, so
 /// the recursive codec cannot exhaust the stack.
-const DEPTH: usize = 128;
+pub const DEPTH: usize = 128;
 
 /// Why bytes were refused. A refusal is a cache miss, never a diagnostic.
 #[derive(Clone, Debug, PartialEq, Eq)]
