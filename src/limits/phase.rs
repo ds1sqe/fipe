@@ -944,6 +944,15 @@ impl Pass<'_> {
         owner: Option<&crate::types::TypeName>,
         visited: &mut Vec<Target>,
     ) -> bool {
+        // The Prelude container rows are bodiless and enter the element's
+        // written row, so they are as pure as that row.
+        if owner.is_some_and(|owner| {
+            owner.origin == Origin::Prelude
+                && matches!(owner.name.as_str(), "Vec" | "Deque")
+        }) && matches!(name, "show" | "eq" | "cmp")
+        {
+            return self.pure_member(name, visited);
+        }
         let may_derive = self.can_derive_member(name, owner);
         let mut written = false;
         let modules = core::iter::once((self.module, Origin::This))
