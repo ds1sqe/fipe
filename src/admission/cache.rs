@@ -435,6 +435,10 @@ impl Keys {
             self.open(&bytes, Kind::Context, &[producer_digest])?;
         let (context, _, base) = decode::<Rc<Interface>>(payload, Some(&base))
             .map_err(Miss::Decode)?;
+        // Deferred to 03.8 U4 (the edit loop): an edited script finds the
+        // producer and context here but no script entry, and checks cold.
+        // Checking it against the decoded, narrowed producer and context
+        // needs a proof that it charges exactly the cold totals.
         let bytes = get(Kind::Script)?;
         let (payload, _) = self.open(
             &bytes,

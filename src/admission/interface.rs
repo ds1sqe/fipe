@@ -69,6 +69,18 @@ impl Interface {
     /// check accepts. A missing, stale, foreign or corrupt entry checks
     /// cold; a successful cold check stores its interface.
     ///
+    /// A hit is the stored form, which omits what checking never reads:
+    /// in the members' syntax trees, a module's `doc`, `comments`,
+    /// `malformed` and `errors`, and the `doc` of items, fields,
+    /// constructors, impl members and binding lines and the
+    /// `documentation` of arms, each left empty; in their typed results,
+    /// `Typed::documentation`, `warnings` and `tests`, left empty.
+    /// Everything else is equal to a cold check, so the [`Profile`] built
+    /// from a hit admits, charges and runs exactly as one built from the
+    /// cold interface.
+    ///
+    /// [`Profile`]: super::Profile
+    ///
     /// # Errors
     ///
     /// As for [`Self::check`].
