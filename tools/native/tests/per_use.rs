@@ -276,7 +276,8 @@ fn carried_drift_fixtures_pay_the_full_price_natively() {
             let refused = (Some(2), Vec::new(), not_admitted(&executable));
             assert_eq!(unbounded, refused, "{name}");
             assert_eq!(standalone(&executable, 0), refused, "{name}");
-            let refused = (Some(2), Vec::new(), not_admitted(&plain_executable));
+            let refused =
+                (Some(2), Vec::new(), not_admitted(&plain_executable));
             assert_eq!(baseline, refused, "{name}");
         } else {
             assert_eq!(standalone(&executable, price), unbounded, "{name}");
