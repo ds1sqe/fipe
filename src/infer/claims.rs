@@ -457,6 +457,9 @@ impl Infer<'_> {
                 );
                 return;
             }
+            if self.written_items_at_word(owed, &head, &class, dot) {
+                return;
+            }
             if let Some(literal) = owed.literal.clone() {
                 if matches!(&head, Type::Named { name, .. } if name.origin == crate::resolve::Origin::Prelude)
                 {
@@ -480,6 +483,38 @@ impl Infer<'_> {
         } else {
             self.missing_claim(owed, &original, head, class, dot);
         }
+    }
+
+    /// A prelude list function's `Items` obligation discharged by a
+    /// written claim: the prelude's list functions are natives over
+    /// sequences, and none walks a written claim through its `fold` row.
+    fn written_items_at_word(
+        &mut self,
+        owed: &super::Owed,
+        head: &Type,
+        class: &Type,
+        dot: Span,
+    ) -> bool {
+        let (Some(word), Type::Named { name, .. }) = (&owed.prelude_word, head)
+        else {
+            return false;
+        };
+        if name.origin == crate::resolve::Origin::Prelude
+            || !super::is_prelude(class, "Items")
+        {
+            return false;
+        }
+        self.error(
+            dot,
+            super::Reason::Limit {
+                message: alloc::format!(
+                    "prelude list functions run over arrays, Vec and Deque; \
+                     `{}`'s written `Items` claim is not walked by `{word}`",
+                    name.name
+                ),
+            },
+        );
+        true
     }
 
     fn missing_claim(

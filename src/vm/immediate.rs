@@ -9,10 +9,13 @@ use super::{
 use crate::value::{arith, float, structural, text, Reason, Value};
 use alloc::{rc::Rc, string::String, vec::Vec};
 
-pub(super) fn seq(value: &Value) -> &Rc<Vec<Value>> {
+/// The parts of a prelude list function's argument. Inference refuses a
+/// written `Items` claim at a prelude word, but a generic `Items<a> c`
+/// function can still pass one on: that Faults here.
+pub(super) fn seq(value: &Value) -> Result<&Rc<Vec<Value>>, Reason> {
     match value {
-        Value::Seq(parts) => parts,
-        other => unreachable!("a sequence, not {other:?}"),
+        Value::Seq(parts) => Ok(parts),
+        _ => Err(Reason::Message(String::from(text::WRITTEN_ITEMS))),
     }
 }
 
@@ -240,29 +243,29 @@ pub(super) fn immediate(
         Native::Fold => {
             ctx.work.allocation(1, 1, 1)?;
             let (init, function) = (args.take(0), args.take(1));
-            Ok(Pending::fold(init, function, &args.0[2]))
+            Pending::fold(init, function, &args.0[2])
         }
         Native::Filter => {
-            ctx.work.allocation(2, seq(&args.0[1]).len(), 1)?;
+            ctx.work.allocation(2, seq(&args.0[1])?.len(), 1)?;
             let function = args.take(0);
-            Ok(Pending::filter(function, &args.0[1]))
+            Pending::filter(function, &args.0[1])
         }
         Native::Sum => {
             ctx.work.allocation(1, 1, 1)?;
-            Ok(Pending::sum(&args.0[0]))
+            Pending::sum(&args.0[0])
         }
         Native::First => {
             ctx.work.allocation(1, 1, 1)?;
-            done(seq(&args.0[0]).first().map_or_else(
+            done(seq(&args.0[0])?.first().map_or_else(
                 || prelude.nothing(),
                 |first| prelude.just(first.clone()),
             ))
         }
         Native::Head => {
-            if seq(&args.0[0]).is_empty() {
+            if seq(&args.0[0])?.is_empty() {
                 ctx.work.allocation(1, 25, 25)?;
             }
-            seq(&args.0[0]).first().cloned().map_or_else(
+            seq(&args.0[0])?.first().cloned().map_or_else(
                 || {
                     Err(Reason::Message(String::from(
                         "head of an empty sequence",
@@ -277,7 +280,7 @@ pub(super) fn immediate(
                 Value::Int(count) => usize::try_from(*count).unwrap_or(0),
                 _ => usize::MAX,
             };
-            let parts = seq(over);
+            let parts = seq(over)?;
             let count = count.min(parts.len());
             let parts = if native == Native::Take {
                 &parts[..count]
@@ -303,7 +306,7 @@ pub(super) fn immediate(
             done(text::bytes(&args.0[0]))
         }
         Native::Utf8 => {
-            let size = seq(&args.0[0]).len();
+            let size = seq(&args.0[0])?.len();
             // from_utf8 reuses its byte buffer; either result owns at most two records.
             ctx.work.allocation(3, ctx.work.sum(size, 2)?, size)?;
             done(text::utf8(&args.0[0], prelude))
@@ -345,7 +348,7 @@ pub(super) fn immediate(
         }
         Native::Join => {
             if ctx.work.is_bounded() {
-                let parts = seq(&args.0[1]);
+                let parts = seq(&args.0[1])?;
                 ctx.work.proof(
                     u64::try_from(parts.len())
                         .map_err(|_| ctx.work.overflow())?,
@@ -364,7 +367,7 @@ pub(super) fn immediate(
                     ctx.work.sum(parts.len(), size)?,
                 )?;
             }
-            done(text::join(&args.0[0], &args.0[1]))
+            done(text::join(&args.0[0], &args.0[1])?)
         }
         Native::Lower | Native::Upper => {
             if ctx.work.is_bounded() {
@@ -387,7 +390,7 @@ pub(super) fn immediate(
             })
         }
         Native::Flatten => {
-            let over = seq(&args.0[0]);
+            let over = seq(&args.0[0])?;
             if ctx.work.is_bounded() {
                 ctx.work.proof(
                     u64::try_from(over.len())
@@ -395,7 +398,7 @@ pub(super) fn immediate(
                 )?;
                 let mut count = 0;
                 for inner in over.iter() {
-                    count = ctx.work.sum(count, seq(inner).len())?;
+                    count = ctx.work.sum(count, seq(inner)?.len())?;
                 }
                 ctx.work.allocation(
                     1,
@@ -403,20 +406,21 @@ pub(super) fn immediate(
                     ctx.work.sum(count, over.len())?,
                 )?;
             }
-            done(Value::seq(
-                over.iter()
-                    .flat_map(|inner| seq(inner).iter().cloned())
-                    .collect(),
-            ))
+            let mut joined = Vec::new();
+            for inner in over.iter() {
+                joined.extend(seq(inner)?.iter().cloned());
+            }
+            done(Value::seq(joined))
         }
         Native::Collect => {
-            let count = seq(&args.0[0]).len();
+            let parts = seq(&args.0[0])?;
+            let count = parts.len();
             ctx.work.allocation(2, ctx.work.sum(count, 1)?, count)?;
-            done(collect(&args.0[0], prelude))
+            done(collect(parts, prelude))
         }
         Native::Last => {
             ctx.work.allocation(1, 1, 1)?;
-            done(seq(&args.0[0]).last().map_or_else(
+            done(seq(&args.0[0])?.last().map_or_else(
                 || prelude.nothing(),
                 |last| prelude.just(last.clone()),
             ))
@@ -427,23 +431,23 @@ pub(super) fn immediate(
                 Value::Int(at) => usize::try_from(*at).ok(),
                 _ => None,
             };
+            let parts = seq(&args.0[1])?;
             done(
-                at.and_then(|at| seq(&args.0[1]).get(at).cloned())
-                    .map_or_else(
-                        || prelude.nothing(),
-                        |item| prelude.just(item),
-                    ),
+                at.and_then(|at| parts.get(at).cloned()).map_or_else(
+                    || prelude.nothing(),
+                    |item| prelude.just(item),
+                ),
             )
         }
         Native::Reverse => {
-            let parts = seq(&args.0[0]);
+            let parts = seq(&args.0[0])?;
             ctx.work.allocation(1, parts.len(), parts.len())?;
             done(Value::seq(parts.iter().rev().cloned().collect()))
         }
         Native::Enumerate | Native::Zip => {
-            let left = seq(&args.0[0]);
+            let left = seq(&args.0[0])?;
             let count = if native == Native::Zip {
-                left.len().min(seq(&args.0[1]).len())
+                left.len().min(seq(&args.0[1])?.len())
             } else {
                 left.len()
             };
@@ -468,7 +472,7 @@ pub(super) fn immediate(
                     .collect()
             } else {
                 left.iter()
-                    .zip(seq(&args.0[1]).iter())
+                    .zip(seq(&args.0[1])?.iter())
                     .map(|(a, b)| {
                         Value::Tuple(Rc::new(alloc::vec![a.clone(), b.clone()]))
                     })
@@ -517,11 +521,11 @@ pub(super) fn immediate(
         }
         Native::Count => {
             ctx.work.allocation(1, 1, 1)?;
-            Ok(Count::start(&args.0[0]))
+            Count::start(&args.0[0])
         }
         Native::Sort => {
             if ctx.work.is_bounded() {
-                let count = seq(&args.0[2]).len();
+                let count = seq(&args.0[2])?.len();
                 ctx.work.allocation(
                     4,
                     ctx.work.product(count, 3)?,
@@ -530,7 +534,7 @@ pub(super) fn immediate(
             }
             let desc = prelude.is_true(&args.0[1]);
             let by = args.take(0);
-            Ok(Sort::start(by, desc, &args.0[2]))
+            Sort::start(by, desc, &args.0[2])
         }
     }
 }
@@ -742,9 +746,9 @@ fn string(value: &Value) -> &str {
     text
 }
 /// The first `Err` of a sequence of results, else `Ok` of the payloads.
-fn collect(over: &Value, prelude: &crate::value::Prelude) -> Value {
-    let mut payloads = Vec::with_capacity(seq(over).len());
-    for item in seq(over).iter() {
+fn collect(over: &[Value], prelude: &crate::value::Prelude) -> Value {
+    let mut payloads = Vec::with_capacity(over.len());
+    for item in over {
         match item {
             Value::Record(record) if record.constructor == 0 => {
                 payloads.push(record.fields[0].clone());

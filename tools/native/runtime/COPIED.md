@@ -17,31 +17,31 @@ source is still hashed, and the drift fixtures of the backend
 | --- | --- | --- | --- |
 | `src/ops/budget.rs` | `src/vm/budget.rs` | `2ab621570348ac15` | paying nodes and units; every native's size term |
 | `src/ops/natives.rs` | `src/vm/natives.rs` | `90963fc53874733c` | the natives' table by prelude label and declared type; the members a walk consults |
-| `src/ops/immediate.rs` | `src/vm/immediate.rs` | `ae2ca6c175127719` | what each native does |
-| `src/ops/immediate.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a leaf value |
+| `src/ops/immediate.rs` | `src/vm/immediate.rs` | `d51d3c4e349e15ca` | what each native does; a Fault where a list function meets a written `Items` value |
+| `src/ops/immediate.rs` | `src/vm/step.rs` | `e603e1f358e31444` | a leaf value |
 | `src/ops/slots.rs` | `src/vm/assign.rs` | `9e8b11ebd955cc39` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
-| `src/ops/slots.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a field read, a switch's key, an unset global's body run first |
+| `src/ops/slots.rs` | `src/vm/step.rs` | `e603e1f358e31444` | a field read, a switch's key, an unset global's body run first, or its Fault at the reading site when it has none |
 | `src/ops/slots.rs` | `src/vm/globals.rs` | `47ec510212ffec20` | the globals a step reads, before it runs |
 | `src/ops/calls.rs` | `src/vm/calls.rs` | `f41281e289a40301` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
 | `src/ops/calls.rs` | `src/vm/resource.rs` | `4da5551ce34a447f` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
-| `src/ops/calls.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | a call terminator: its witnesses and result type substituted |
-| `src/ops/calls.rs` | `src/vm/pending.rs` | `74c34194782c14a6` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
+| `src/ops/calls.rs` | `src/vm/step.rs` | `e603e1f358e31444` | a call terminator: its witnesses and result type substituted |
+| `src/ops/calls.rs` | `src/vm/pending.rs` | `9164053018f61a71` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `fcb0ad583a11b440` | what an invocation runs |
 | `src/ops/calls.rs` | `src/vm.rs` | `3647bc2dee96c013` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
 | `src/ops/mod.rs` | `src/vm.rs` | `3647bc2dee96c013` | a Fault at a node; a frame's witnesses substituted in a type |
-| `src/ops/mod.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
+| `src/ops/mod.rs` | `src/vm/step.rs` | `e603e1f358e31444` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `e7c05c37b0a9ee69` | a row by a witness or a value's tag; a packed receiver unpacked |
 | `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `6e9302f446f37315` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/walk.rs` | `src/vm/walk.rs` | `769ddf4913bd4687` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
 | `src/ops/walk.rs` | `src/vm/defaults.rs` | `52cdfca6f36d7779` | the default of a type, a written `default` where met |
-| `src/ops/walk.rs` | `src/vm/pending.rs` | `74c34194782c14a6` | a written row by a type or a value's tag, and its call |
-| `src/ops/higher.rs` | `src/vm/pending.rs` | `74c34194782c14a6` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
-| `src/ops/higher.rs` | `src/vm/order.rs` | `83f11a039fe02236` | *rewritten*: `sort` (the VM's merge order), `count` |
+| `src/ops/walk.rs` | `src/vm/pending.rs` | `9164053018f61a71` | a written row by a type or a value's tag, and its call |
+| `src/ops/higher.rs` | `src/vm/pending.rs` | `9164053018f61a71` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
+| `src/ops/higher.rs` | `src/vm/order.rs` | `fcd78a958930a0fe` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `d45113b4908bba08` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
 | `src/ops/predicates.rs` | `src/vm/resource.rs` | `4da5551ce34a447f` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
 | `src/ops/predicates.rs` | `src/value/resource.rs` | `4f88e5ee1eae65d4` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/entries.rs` | `src/vm/entries.rs` | `6da22fee28e2ab33` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
-| `src/ops/entries.rs` | `src/vm/step.rs` | `ac4cf11ac2ddf54f` | the `Enter` statement |
+| `src/ops/entries.rs` | `src/vm/step.rs` | `e603e1f358e31444` | the `Enter` statement |
 | `src/ops/casts.rs` | `src/vm/casts.rs` | `aadbd4b5a7d742a4` | the casts' rows |
 | `src/ops/fits.rs` | `src/vm/fits.rs` | `d86cbef34a49d32b` | the shape a reply must have, whole |
 | `src/ops/fits.rs` | `src/value/resource.rs` | `4f88e5ee1eae65d4` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
@@ -395,3 +395,14 @@ checked machine has (a walk's type, `len`'s and `concat`'s shape)
 refines the selection on work that pays no fuel. The sum's `add` keeps
 its result type on both machines. The native copies have no checked
 type, so their selection and price are unchanged.
+
+## Unset global and written `Items` review
+
+`src/vm/step.rs` Faults a read of a global with no value and no body
+at the reading node instead of panicking. `global` in `slots.rs` does
+the same; `rt_global` takes the reading site (body, block, position)
+from both emitters for it, and a callee global keeps its call's node.
+`seq` in `src/vm/immediate.rs` and `text::join` Fault on a written
+`Items` value; the `immediate.rs` and `higher.rs` copies mirror it,
+and the `pending.rs` and `order.rs` starts that call `seq` propagate
+the Fault. Nothing else of the reviewed sources changed.

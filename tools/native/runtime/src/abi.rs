@@ -397,15 +397,21 @@ unsafe extern "C" fn rt_index(out: *mut Value, base: *const Value, index: u64) {
     unsafe { put(out, value) };
 }
 
-/// `out` = a value definition's global, computed by its body first when
-/// unset.
+/// `out` = a value definition's global read at the site, computed by
+/// its body first when unset.
 ///
 /// # Safety
 ///
 /// `out` points to a slot holding a value.
 #[no_mangle]
-unsafe extern "C" fn rt_global(out: *mut Value, definition: u64) -> u32 {
-    let value = ops::global(size(definition));
+unsafe extern "C" fn rt_global(
+    out: *mut Value,
+    definition: u64,
+    body: u64,
+    block: u64,
+    index: u64,
+) -> u32 {
+    let value = ops::global(size(definition), site(body, block, index));
     // SAFETY: `out` holds a value.
     unsafe { land(out, value) }
 }

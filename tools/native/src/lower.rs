@@ -179,6 +179,9 @@ struct Lowering<'a> {
     code: Vec<Inst>,
     /// Locals, then scratch slots.
     slots: usize,
+    /// The block and position of the statement or terminator being
+    /// lowered: where a global read without a value Faults.
+    at: (usize, usize),
 }
 
 impl<'a> Lowering<'a> {
@@ -208,6 +211,7 @@ impl<'a> Lowering<'a> {
             priced: program.tables.borrow().has_resources,
             code: Vec::new(),
             slots: body.locals.len() + scratch,
+            at: (0, 0),
         }
     }
 
@@ -300,9 +304,13 @@ impl<'a> Lowering<'a> {
                 self.call("rt_index");
             }
             Operand::Global(definition) => {
+                let (block, at) = self.at;
                 self.emit([
                     Inst::Lea(Reg::Rdi, out),
                     Inst::MovImm(Reg::Rsi, imm(definition)),
+                    Inst::MovImm(Reg::Rdx, imm(self.index)),
+                    Inst::MovImm(Reg::Rcx, imm(block)),
+                    Inst::MovImm(Reg::R8, imm(at)),
                 ]);
                 self.checked("rt_global");
             }
@@ -566,8 +574,10 @@ impl<'a> Lowering<'a> {
         for (index, block) in self.body.blocks.iter().enumerate() {
             self.code.push(Inst::Bind(Self::block_label(index)));
             for (at, statement) in block.statements.iter().enumerate() {
+                self.at = (index, at);
                 self.statement(index, at, statement);
             }
+            self.at = (index, block.statements.len());
             self.terminator(index, &block.terminator);
         }
         let (ret, fault, done) = (self.ret(), self.fault(), self.done());

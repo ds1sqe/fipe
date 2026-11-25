@@ -78,11 +78,12 @@ impl Machine {
         }
         .map_err(|reason| Self::fault(program, node, reason))?;
         if let Some(definition) = definition {
-            // A global only its own line stores: a session withdraws a
-            // line whose run ended before storing it.
-            let body = program.globals[definition].expect(
-                "a global with no value has a body, or its line was withdrawn",
-            );
+            // A global only its own line stores, read before that line
+            // ran to its end: an impl member used above it, or a session
+            // line after one that ended early at a failed binding.
+            let body = program.globals[definition].ok_or_else(|| {
+                Self::fault(program, node, unset(program, definition))
+            })?;
             BodyFrame::reserve(program, body, &work)
                 .map_err(|reason| Self::fault(program, node, reason))?;
             let mut meanings = crate::value::resource::Forest::default();
@@ -525,6 +526,15 @@ fn returns(
         }
     }
     Ok(false)
+}
+
+/// The Fault of a read of a global that has no value and no body.
+fn unset(program: &mir::Program, definition: usize) -> Reason {
+    let tables = program.tables.borrow();
+    Reason::Message(alloc::format!(
+        "`{}` has no value: the line that stores it did not run to its end",
+        tables.definitions[definition].label
+    ))
 }
 
 /// A record's field, a tuple's part, a sequence's element, a packed

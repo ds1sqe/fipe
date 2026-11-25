@@ -38,7 +38,7 @@ declare void @rt_line(ptr, i64, i64, i64)
 declare i32 @rt_assign(ptr, ptr, ptr, i64, i64, i64)
 declare i32 @rt_call(ptr, ptr, ptr, i64, i64)
 declare void @rt_index(ptr, ptr, i64)
-declare i32 @rt_global(ptr, i64)
+declare i32 @rt_global(ptr, i64, i64, i64, i64)
 declare void @rt_store(ptr, i64, i64, i64)
 declare i32 @rt_enter(ptr, ptr, i64, i64, i64)
 declare i32 @rt_unreachable(i64, i64)
@@ -124,6 +124,9 @@ struct Body<'a> {
     code: String,
     next: usize,
     slots: usize,
+    /// The block and position of the statement or terminator being
+    /// lowered: where a global read without a value Faults.
+    at: (usize, usize),
 }
 
 impl<'a> Body<'a> {
@@ -154,6 +157,7 @@ impl<'a> Body<'a> {
             code: String::new(),
             next: 0,
             slots: body.locals.len() + scratch,
+            at: (0, 0),
         }
     }
 
@@ -217,8 +221,11 @@ impl<'a> Body<'a> {
                 "call void @rt_index(ptr {out}, ptr %hidden, i64 {index})"
             )),
             Operand::Global(definition) => {
+                let (block, at) = self.at;
                 self.checked(&format!(
-                    "@rt_global(ptr {out}, i64 {definition})"
+                    "@rt_global(ptr {out}, i64 {definition}, i64 {}, \
+                     i64 {block}, i64 {at})",
+                    self.index
                 ));
             }
         }
@@ -449,8 +456,10 @@ impl<'a> Body<'a> {
         for (index, block) in self.mir.blocks.iter().enumerate() {
             let _ = writeln!(self.code, "b{index}:");
             for (at, statement) in block.statements.iter().enumerate() {
+                self.at = (index, at);
                 self.statement(index, at, statement);
             }
+            self.at = (index, block.statements.len());
             self.terminator(index, &block.terminator);
         }
         let mut entry = String::new();

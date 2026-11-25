@@ -60,7 +60,9 @@ pub fn invoke(
             mut result,
         } => native(ctx, (declaration, None), args, result.0.pop(), node),
         Invoke::Value(value) => Ok(value),
-        Invoke::Global(definition) => super::slots::global(definition),
+        Invoke::Global(definition) => {
+            super::slots::global_at(definition, || node)
+        }
     }
 }
 

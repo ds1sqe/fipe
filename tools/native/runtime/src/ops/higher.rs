@@ -52,7 +52,8 @@ pub fn fold(
     over: &Value,
     node: usize,
 ) -> Result<Value, Faulted> {
-    seq(over).iter().try_fold(init, |acc, item| {
+    let items = seq(over).map_err(|reason| fail(node, reason))?;
+    items.iter().try_fold(init, |acc, item| {
         call_value(ctx, function, vec![acc, item.clone()], node)
     })
 }
@@ -65,7 +66,8 @@ pub fn filter(
     node: usize,
 ) -> Result<Value, Faulted> {
     let mut out = Vec::new();
-    for item in seq(over).iter() {
+    let items = seq(over).map_err(|reason| fail(node, reason))?;
+    for item in items.iter() {
         let kept = call_value(ctx, function, vec![item.clone()], node)?;
         if ctx.prelude.is_true(&kept) {
             out.push(item.clone());
@@ -85,7 +87,7 @@ pub fn sum(
     node: usize,
 ) -> Result<Value, Faulted> {
     let at = |reason| fail(node, reason);
-    let items = seq(over);
+    let items = seq(over).map_err(at)?;
     if items.is_empty() {
         let of = result.map(|ty| of_type(ty, &ctx.tables()));
         return match of {
@@ -158,7 +160,7 @@ pub fn sort(
     over: &Value,
     node: usize,
 ) -> Result<Value, Faulted> {
-    let items = seq(over);
+    let items = seq(over).map_err(|reason| fail(node, reason))?;
     let count = items.len();
     let keys = items
         .iter()
@@ -211,7 +213,8 @@ pub fn sort(
 pub fn count(ctx: &Ctx, over: &Value, node: usize) -> Result<Value, Faulted> {
     let member = ctx.natives.members.eq;
     let mut distinct: Vec<(Value, usize)> = Vec::new();
-    for item in seq(over).iter() {
+    let items = seq(over).map_err(|reason| fail(node, reason))?;
+    for item in items.iter() {
         let mut probe = 0;
         loop {
             let Some((known, n)) = distinct.get_mut(probe) else {

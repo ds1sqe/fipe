@@ -886,6 +886,8 @@ struct Owed {
     span: Span,
     literal: Option<Lit>,
     literal_argument: bool,
+    /// The prelude word whose declaration owes this obligation.
+    prelude_word: Option<String>,
     /// A member obligation already solved, left in place so that marks
     /// into the list stay valid.
     solved: bool,
@@ -903,6 +905,7 @@ impl Owed {
             span,
             literal: None,
             literal_argument: false,
+            prelude_word: None,
             solved: false,
             assumed: false,
         }

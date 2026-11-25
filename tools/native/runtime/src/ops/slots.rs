@@ -231,17 +231,22 @@ fn convert(
     })
 }
 
-/// A value definition's global: the stored value, or, unset, the value
-/// its body computes, stored first.
+/// A value definition's global read at `site`: the stored value, or,
+/// unset, the value its body computes, stored first.
 ///
 /// # Errors
 ///
-/// When the body Faults.
-///
-/// # Panics
-///
-/// On a global unset with no body, a defect of the program.
-pub fn global(definition: usize) -> Result<Value, Faulted> {
+/// When the body Faults, or, with no body, at `site`: the line that
+/// stores the global did not run to its end.
+pub fn global(definition: usize, site: Site) -> Result<Value, Faulted> {
+    global_at(definition, || start::with(|state| state.node(site)))
+}
+
+/// `global`, its Fault at the node `node` gives.
+pub(super) fn global_at(
+    definition: usize,
+    node: impl FnOnce() -> usize,
+) -> Result<Value, Faulted> {
     let (stored, body) = start::with(|state| {
         let stored = state.globals[definition].clone();
         (stored, state.program.globals[definition])
@@ -249,8 +254,20 @@ pub fn global(definition: usize) -> Result<Value, Faulted> {
     if let Some(value) = stored {
         return Ok(value);
     }
-    let body = body
-        .expect("a global with no value has a body, or its line was withdrawn");
+    let Some(body) = body else {
+        let label = start::with(|state| {
+            state.program.tables.borrow().definitions[definition]
+                .label
+                .clone()
+        });
+        return Err(fail(
+            node(),
+            Reason::Message(format!(
+                "`{label}` has no value: the line that stores it did not \
+                 run to its end"
+            )),
+        ));
+    };
     let value = calls::enter(body, &[], &[], &[])?;
     start::with(|state| state.globals[definition] = Some(value.clone()));
     Ok(value)

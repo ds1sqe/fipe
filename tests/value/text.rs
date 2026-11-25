@@ -61,8 +61,10 @@ fn lines_words_split_join_and_cases() {
         text::split(&t(","), &t("a,b,,c")),
         seq(&["a", "b", "", "c"])
     );
-    assert_eq!(text::join(&t(", "), &seq(&["a", "b"])), t("a, b"));
-    assert_eq!(text::join(&t(", "), &seq(&[])), t(""));
+    assert_eq!(text::join(&t(", "), &seq(&["a", "b"])), Ok(t("a, b")));
+    assert_eq!(text::join(&t(", "), &seq(&[])), Ok(t("")));
+    // A written `Items` value that a generic function passed on.
+    assert!(text::join(&t(", "), &t("a")).is_err());
     assert_eq!(text::lower(&t("ÀB")), t("àb"));
     assert_eq!(text::upper(&t("ßa")), t("SSA"));
 }

@@ -540,6 +540,51 @@ fn a_recursion_without_end_faults_budget_at_the_vm_s_span() {
 }
 
 #[test]
+fn an_unset_global_and_a_written_items_value_fault_as_on_the_vm() {
+    let bag = "type Bag<T>: Items<T> { value: T }\n\
+               impl Bag<T>: Items<T> { fold = seed f self => f seed self.value }\n";
+    let cases = [
+        (
+            "unset-global",
+            String::from(
+                "type P {}\ny = P.id 1\nk = \"s\"\nimpl P { id = x => k }\ny",
+            ),
+            "`k` has no value: the line that stores it did not run to its end",
+        ),
+        (
+            "written-items",
+            format!(
+                "{bag}walk: Items<Integer> c => c -> Maybe<Integer> = \
+                 xs => xs | first\nwalk (Bag 2)"
+            ),
+            fipe::value::text::WRITTEN_ITEMS,
+        ),
+        (
+            "written-items-fold",
+            format!(
+                "{bag}walk: Items<Integer> c => c -> Integer = \
+                 xs => xs | fold 0 (n x => n + x)\nwalk (Bag 2)"
+            ),
+            fipe::value::text::WRITTEN_ITEMS,
+        ),
+        (
+            "written-items-join",
+            format!(
+                "{bag}walk: Items<String> c => c -> String = \
+                 xs => xs | join \",\"\nwalk (Bag \"a\")"
+            ),
+            fipe::value::text::WRITTEN_ITEMS,
+        ),
+    ];
+    for (name, source, message) in cases {
+        let (observed, _, code) = equal(name, &source);
+        assert_eq!(code, 1, "{name}");
+        let fault = observed.result.unwrap_err();
+        assert_eq!(fault.reason, Reason::Message(message.into()), "{name}");
+    }
+}
+
+#[test]
 fn a_gate_lowers_and_branches_as_on_the_vm() {
     // Once a typed error, a `Test` terminator now lowers: every form of
     // the MIR does.

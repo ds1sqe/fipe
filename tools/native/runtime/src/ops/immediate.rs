@@ -11,10 +11,12 @@ use fipe::{
 };
 use std::rc::Rc;
 
-pub fn seq(value: &Value) -> &Rc<Vec<Value>> {
+/// The parts of a prelude list function's argument; a written `Items`
+/// value a generic function passed on Faults.
+pub fn seq(value: &Value) -> Result<&Rc<Vec<Value>>, Reason> {
     match value {
-        Value::Seq(parts) => parts,
-        other => unreachable!("a sequence, not {other:?}"),
+        Value::Seq(parts) => Ok(parts),
+        _ => Err(Reason::Message(String::from(text::WRITTEN_ITEMS))),
     }
 }
 
@@ -217,14 +219,14 @@ pub fn immediate(
         Native::Sum => higher::sum(ctx, &arg(0), result, node),
         Native::First => {
             let over = arg(0);
-            Ok(seq(&over).first().map_or_else(
+            Ok(seq(&over).map_err(at)?.first().map_or_else(
                 || prelude.nothing(),
                 |first| prelude.just(first.clone()),
             ))
         }
         Native::Head => {
             let over = arg(0);
-            seq(&over).first().cloned().ok_or_else(|| {
+            seq(&over).map_err(at)?.first().cloned().ok_or_else(|| {
                 at(Reason::Message(String::from("head of an empty sequence")))
             })
         }
@@ -234,7 +236,8 @@ pub fn immediate(
                 Value::Int(count) => usize::try_from(count).unwrap_or(0),
                 _ => usize::MAX,
             };
-            Ok(Value::seq(seq(&over).iter().take(count).cloned().collect()))
+            let parts = seq(&over).map_err(at)?;
+            Ok(Value::seq(parts.iter().take(count).cloned().collect()))
         }
         Native::Fault => {
             let Value::Text(message) = arg(0) else {
@@ -249,18 +252,21 @@ pub fn immediate(
         Native::Lines => Ok(text::lines(&arg(0))),
         Native::Words => Ok(text::words(&arg(0))),
         Native::Split => Ok(text::split(&arg(0), &arg(1))),
-        Native::Join => Ok(text::join(&arg(0), &arg(1))),
+        Native::Join => text::join(&arg(0), &arg(1)).map_err(at),
         Native::Lower => Ok(text::lower(&arg(0))),
         Native::Upper => Ok(text::upper(&arg(0))),
         Native::Flatten => {
             let over = arg(0);
-            let joined = seq(&over)
-                .iter()
-                .flat_map(|inner| seq(inner).iter().cloned())
-                .collect();
+            let mut joined = Vec::new();
+            for inner in seq(&over).map_err(at)?.iter() {
+                joined.extend(seq(inner).map_err(at)?.iter().cloned());
+            }
             Ok(Value::seq(joined))
         }
-        Native::Collect => Ok(collect(&arg(0), prelude)),
+        Native::Collect => {
+            let over = arg(0);
+            Ok(collect(seq(&over).map_err(at)?, prelude))
+        }
         Native::Count => higher::count(ctx, &arg(0), node),
         Native::Drop => {
             let (count, over) = (arg(0), arg(1));
@@ -268,32 +274,36 @@ pub fn immediate(
                 Value::Int(count) => usize::try_from(count).unwrap_or(0),
                 _ => usize::MAX,
             };
-            Ok(Value::seq(seq(&over).iter().skip(count).cloned().collect()))
+            let parts = seq(&over).map_err(at)?;
+            Ok(Value::seq(parts.iter().skip(count).cloned().collect()))
         }
         Native::Last => {
             let over = arg(0);
-            Ok(seq(&over).last().map_or_else(
+            Ok(seq(&over).map_err(at)?.last().map_or_else(
                 || prelude.nothing(),
                 |last| prelude.just(last.clone()),
             ))
         }
         Native::Nth => {
-            let (at, over) = (arg(0), arg(1));
-            let at = match at {
-                Value::Int(at) => usize::try_from(at).ok(),
+            let (position, over) = (arg(0), arg(1));
+            let position = match position {
+                Value::Int(position) => usize::try_from(position).ok(),
                 _ => None,
             };
-            Ok(at
-                .and_then(|at| seq(&over).get(at).cloned())
+            let parts = seq(&over).map_err(at)?;
+            Ok(position
+                .and_then(|position| parts.get(position).cloned())
                 .map_or_else(|| prelude.nothing(), |item| prelude.just(item)))
         }
         Native::Reverse => {
             let over = arg(0);
-            Ok(Value::seq(seq(&over).iter().rev().cloned().collect()))
+            let parts = seq(&over).map_err(at)?;
+            Ok(Value::seq(parts.iter().rev().cloned().collect()))
         }
         Native::Enumerate => {
             let over = arg(0);
             let pairs = seq(&over)
+                .map_err(at)?
                 .iter()
                 .enumerate()
                 .map(|(index, item)| {
@@ -306,8 +316,9 @@ pub fn immediate(
         Native::Zip => {
             let (left, right) = (arg(0), arg(1));
             let pairs = seq(&left)
+                .map_err(at)?
                 .iter()
-                .zip(seq(&right).iter())
+                .zip(seq(&right).map_err(at)?.iter())
                 .map(|(a, b)| Value::Tuple(Rc::new(vec![a.clone(), b.clone()])))
                 .collect();
             Ok(Value::seq(pairs))
@@ -360,9 +371,9 @@ fn read(
 }
 
 /// The first `Err` of a sequence of results, else `Ok` of the payloads.
-fn collect(over: &Value, prelude: &Prelude) -> Value {
-    let mut payloads = Vec::with_capacity(seq(over).len());
-    for item in seq(over).iter() {
+fn collect(over: &[Value], prelude: &Prelude) -> Value {
+    let mut payloads = Vec::with_capacity(over.len());
+    for item in over {
         match item {
             Value::Record(record) if record.constructor == 0 => {
                 payloads.push(record.fields[0].clone());

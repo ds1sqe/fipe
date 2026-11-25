@@ -9,7 +9,7 @@ use super::{
     pending::Pending,
     walk::Walk,
 };
-use crate::value::{structural, Value};
+use crate::value::{structural, Reason, Value};
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use core::cmp::Ordering;
 
@@ -72,10 +72,14 @@ impl Drop for Sort {
 }
 
 impl Sort {
-    pub(super) fn start(by: Value, desc: bool, over: &Value) -> Step {
-        let items = Rc::clone(seq(over));
+    pub(super) fn start(
+        by: Value,
+        desc: bool,
+        over: &Value,
+    ) -> Result<Step, Reason> {
+        let items = Rc::clone(seq(over)?);
         let count = items.len();
-        Step::Start(Pending::Sort(Self {
+        Ok(Step::Start(Pending::Sort(Self {
             items,
             by,
             desc,
@@ -89,7 +93,7 @@ impl Sort {
             j: 0,
             end: 0,
             k: 0,
-        }))
+        })))
     }
 
     /// One move: a key or a comparison returned, or none to begin.
@@ -249,14 +253,14 @@ impl Drop for Count {
 }
 
 impl Count {
-    pub(super) fn start(over: &Value) -> Step {
-        Step::Start(Pending::Count(Self {
-            items: Rc::clone(seq(over)),
+    pub(super) fn start(over: &Value) -> Result<Step, Reason> {
+        Ok(Step::Start(Pending::Count(Self {
+            items: Rc::clone(seq(over)?),
             index: 0,
             distinct: Vec::new(),
             current: None,
             probe: 0,
-        }))
+        })))
     }
 
     pub(super) fn step(
@@ -427,7 +431,7 @@ mod native_owner_tests {
                     }));
                     let over = Value::Seq(items);
                     // Mechanical ownership stress: this state is never admitted or executed.
-                    let step = Sort::start(by, false, &over);
+                    let step = Sort::start(by, false, &over).unwrap();
                     drop(Values(alloc::vec![over]));
                     if alias_first {
                         drop(Values(alloc::vec![alias]));
@@ -458,7 +462,7 @@ mod native_owner_tests {
                 let items = Rc::new(alloc::vec![value]);
                 let weak = Rc::downgrade(&items);
                 let over = Value::Seq(items);
-                let step = Sort::start(Value::Unit, false, &over);
+                let step = Sort::start(Value::Unit, false, &over).unwrap();
                 drop(Values(alloc::vec![over]));
                 drop(step);
                 assert!(weak.upgrade().is_none());

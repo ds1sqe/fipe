@@ -417,33 +417,40 @@ impl Pending {
         }
     }
 
-    pub(super) fn fold(init: Value, function: Value, over: &Value) -> Step {
-        Step::Start(Self::Fold(Fold {
+    pub(super) fn fold(
+        init: Value,
+        function: Value,
+        over: &Value,
+    ) -> Result<Step, Reason> {
+        Ok(Step::Start(Self::Fold(Fold {
             function,
-            items: Rc::clone(seq(over)),
+            items: Rc::clone(seq(over)?),
             index: 0,
             acc: init,
-        }))
+        })))
     }
 
-    pub(super) fn filter(function: Value, over: &Value) -> Step {
-        let items = Rc::clone(seq(over));
-        Step::Start(Self::Filter(Filter {
+    pub(super) fn filter(
+        function: Value,
+        over: &Value,
+    ) -> Result<Step, Reason> {
+        let items = Rc::clone(seq(over)?);
+        Ok(Step::Start(Self::Filter(Filter {
             function,
             out: Vec::with_capacity(items.len()),
             items,
             index: 0,
             current: None,
-        }))
+        })))
     }
 
-    pub(super) fn sum(over: &Value) -> Step {
-        let items = Rc::clone(seq(over));
-        Step::Start(Self::Sum(Sum {
+    pub(super) fn sum(over: &Value) -> Result<Step, Reason> {
+        let items = Rc::clone(seq(over)?);
+        Ok(Step::Start(Self::Sum(Sum {
             items,
             index: 0,
             acc: None,
-        }))
+        })))
     }
 
     /// One move: with the value a call returned, or none to begin.

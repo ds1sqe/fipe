@@ -1,6 +1,6 @@
 //! `String`: UTF-8 text. Equality and order are by bytes; `len`
 //! counts Unicode scalar values, as the lexer counts columns.
-use super::{Prelude, Value};
+use super::{Prelude, Reason, Value};
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::cmp::Ordering;
 use core::fmt::Write;
@@ -117,14 +117,22 @@ pub fn split(at: &Value, a: &Value) -> Value {
     texts(text(a).split(text(at)))
 }
 
+/// What a prelude list function Faults with on a value that is no
+/// sequence: a written `Items` claim a generic function passed on.
+pub const WRITTEN_ITEMS: &str =
+    "a written `Items` value reached a prelude list function";
+
 /// The texts of a sequence joined by the separator.
-#[must_use]
-pub fn join(sep: &Value, parts: &Value) -> Value {
+///
+/// # Errors
+///
+/// A written `Items` value in place of the sequence.
+pub fn join(sep: &Value, parts: &Value) -> Result<Value, Reason> {
     let Value::Seq(parts) = parts else {
-        unreachable!("a sequence of texts")
+        return Err(Reason::Message(String::from(WRITTEN_ITEMS)));
     };
     let joined = parts.iter().map(text).collect::<Vec<_>>().join(text(sep));
-    Value::Text(Rc::new(joined))
+    Ok(Value::Text(Rc::new(joined)))
 }
 
 /// Unicode lowercase.

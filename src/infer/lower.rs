@@ -771,6 +771,7 @@ impl<'a> Infer<'a> {
                     self_slot,
                     &vars,
                 );
+                let owed = self.state.obligations.len();
                 let mut callee = self.finish_declared_callee(
                     slots,
                     result,
@@ -779,6 +780,11 @@ impl<'a> Infer<'a> {
                     span,
                     source_contract,
                 );
+                if *origin == Origin::Prelude {
+                    for owed in &mut self.state.obligations[owed..] {
+                        owed.prelude_word = Some(name.into());
+                    }
+                }
                 callee.home = Some(origin.clone());
                 callee.selected = Some(crate::typed::Selected::Declared {
                     origin: origin.clone(),

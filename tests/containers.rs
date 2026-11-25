@@ -246,14 +246,16 @@ fn claim_members_quantify_accumulators_and_lengths() {
         "type Bag<T>: Items<T> { value: T }",
         "impl Bag<T>: Items<T> { fold = seed f self => f seed self.value }",
         "bag = Bag 2",
-        "a = bag | fold 0 (n x => n + x)",
-        "b = bag | fold True (b x => b)",
+        "a = bag.fold 0 (n x => n + x)",
+        "b = bag.fold True (b x => b)",
         "type Fixed: Items<Integer> {}",
         "type Short: Sequence<Integer> {}",
     ] {
         assert_eq!(line(&mut session, text).diagnostics, [], "{text}");
     }
     for text in [
+        // The prelude's `fold` runs over sequences, not a written claim.
+        "c = bag | fold 0 (n x => n + x)",
         "impl Fixed: Items<Integer> { fold = seed f self => 0 }",
         "impl Short: Sequence<Integer> { sequence: [Integer; 2] -> Self = xs => Self }",
     ] {
