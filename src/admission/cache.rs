@@ -10,7 +10,7 @@
 //! The stored form adds a header: kind, build id, key, and the digests of
 //! the payload and of the base entries it was encoded over.
 pub mod codec;
-mod sha256;
+pub mod sha256;
 pub use super::transfer::source::Base;
 pub use codec::{Codec, DecodeError, Reader, Writer};
 

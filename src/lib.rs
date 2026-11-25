@@ -6,6 +6,7 @@ extern crate alloc;
 
 pub mod admission;
 pub mod analysis;
+pub mod artifact;
 pub mod ast;
 pub mod check;
 pub mod compile;
