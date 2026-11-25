@@ -1514,7 +1514,7 @@ impl Frozen {
         value: &'v Value,
         pending: &mut Vec<(&'v Value, Forest)>,
         work: &Work,
-        empty: &ir::Tables,
+        (empty, tables): (&ir::Tables, &ir::Tables),
     ) -> Result<bool, Reason> {
         let Type::Meaning { index, arguments } = ty else {
             unreachable!("nominal admission")
@@ -1576,6 +1576,9 @@ impl Frozen {
                     return Ok(false);
                 };
                 return self.associated(ty, packed, work);
+            }
+            if !super::fits::host_built(value, *index, tables) {
+                return Ok(false);
             }
         } else {
             let Value::Record(record) = value else {
@@ -1664,7 +1667,7 @@ impl Frozen {
                         value,
                         &mut pending,
                         work,
-                        &empty,
+                        (&empty, tables),
                     )? {
                         return Ok(false);
                     }

@@ -4698,11 +4698,6 @@ mod gate_g {
         declarations
     }
 
-    fn answer(arguments: &[Value]) -> Reply {
-        count_call(arguments);
-        Reply::Value(Ok(arguments[0].clone()))
-    }
-
     fn ordinary_run(
         machine: &mut Machine,
         program: &fipe::mir::Program,
@@ -4712,8 +4707,14 @@ mod gate_g {
             Some(input) => machine.run_with_input(program, int(input)).unwrap(),
             None => machine.run(program),
         };
-        while let Outcome::Request(Request::Call { arguments, .. }) = &outcome {
-            let reply = answer(arguments);
+        while let Outcome::Request(Request::Call {
+            declaration,
+            arguments,
+            ..
+        }) = &outcome
+        {
+            let reply =
+                answer(&program.tables.borrow(), *declaration, arguments);
             outcome = machine.reply(program, reply);
         }
         match outcome {
@@ -4740,7 +4741,10 @@ mod gate_g {
         while let Outcome::Request(_) = outcome {
             let (call, reply) =
                 machine.dispatch(&mut (), limits).unwrap().into_parts();
-            outcome = machine.reply(&call, reply, limits).unwrap();
+            outcome = match machine.reply(&call, reply, limits) {
+                Ok(outcome) => outcome,
+                Err(refusal) => return End::Refused(format!("{refusal:?}")),
+            };
         }
         match outcome {
             Outcome::Done(Ok(value)) => End::Value(value),
@@ -4755,11 +4759,20 @@ mod gate_g {
         entries: &[&str],
         input: Option<i64>,
     ) -> [(End, usize, u64); 4] {
+        ends_with(entries, input, limited)
+    }
+
+    /// [`ends`] under the Host `header`.
+    pub fn ends_with(
+        entries: &[&str],
+        input: Option<i64>,
+        header: impl Fn() -> Declarations,
+    ) -> [(End, usize, u64); 4] {
         CALLS.take();
         let text = entries.join("\n");
         let options = check::Options::default;
         let ast = fipe::parse::parse(fipe::lex::lex(&text)).unwrap();
-        let unit = check::check(&ast, &limited(), &[], options()).unwrap();
+        let unit = check::check(&ast, &header(), &[], options()).unwrap();
         let mut machine = Machine::new(Some(FUEL));
         let end =
             ordinary_run(&mut machine, &fipe::compile::compile(&unit), input);
@@ -4768,7 +4781,7 @@ mod gate_g {
             &text,
             "program",
             Vec::new(),
-            &limited(),
+            &header(),
             options(),
             Limits::default(),
             ProducerLimits::default(),
@@ -4776,7 +4789,7 @@ mod gate_g {
         .unwrap();
         assert!(report.diagnostics().is_empty(), "{entries:?}");
         let mut machine =
-            CheckedMachine::new(profile_for(&limited()), Some(FUEL));
+            CheckedMachine::new(profile_for(&header()), Some(FUEL));
         let end = checked_run(
             &mut machine,
             &report.into_executable().unwrap(),
@@ -4785,7 +4798,7 @@ mod gate_g {
         let checked_script = (end, CALLS.take(), machine.charged());
 
         let last = entries.len() - 1;
-        let mut session = Session::new(limited());
+        let mut session = Session::new(header());
         let mut machine = Machine::new(Some(FUEL));
         let (mut end, mut fuel) = (None, 0);
         for (index, entry) in entries.iter().enumerate() {
@@ -4804,14 +4817,14 @@ mod gate_g {
         let session_end = (end.unwrap(), CALLS.take(), fuel);
 
         let mut session = CheckedSession::new(
-            limited(),
+            header(),
             options(),
             Limits::default(),
             ProducerLimits::default(),
         )
         .unwrap();
         let mut machine =
-            CheckedMachine::new(profile_for(&limited()), Some(FUEL));
+            CheckedMachine::new(profile_for(&header()), Some(FUEL));
         let (mut end, mut fuel) = (None, 0);
         for (index, entry) in entries.iter().enumerate() {
             let Outcome::Done(report) = session.line(entry) else {
@@ -5574,6 +5587,10 @@ mod vec_opaque {
     }
 
     const SHOW: &str = "impl P: Show { show: (self: Self) -> String }";
+    const WRITTEN_ORD: &str = "impl P: Eq { eq: Self -> (self: Self) -> Bool \
+                               = other self => True }\n\
+                               impl P: Ord { cmp: Self -> (self: Self) \
+                               -> Ordering = other self => Equal }";
 
     #[test]
     fn a_vec_of_a_host_opaque_type_runs_on_every_path() {
@@ -5618,16 +5635,8 @@ mod vec_opaque {
         // `len` selects its written row by the tag too.
         let written_len =
             "impl P: Len { len: (self: Self) -> Natural = self => 7 }";
-        // `sort` orders its keys by their tags: a script record laundered
-        // through `P` takes its own `cmp` row, not `P`'s.
-        let written_ord = "impl P: Eq { eq: Self -> (self: Self) -> Bool \
-                           = other self => True }\n\
-                           impl P: Ord { cmp: Self -> (self: Self) -> Ordering \
-                           = other self => Equal }\n\
-                           pub launder: a -> P\npub secret: Integer -> Integer";
-        let k = "type K: Ord { n: Integer }\n\
-                 impl K: Eq { eq = other self => True }\n\
-                 impl K: Ord { cmp = other self => { x = host.secret 8\nEqual } }";
+        // `sort` orders its keys by their tags, not by `P`'s `cmp` row.
+        let written_ord = WRITTEN_ORD;
         for (rows, walk) in [
             (SHOW, vec![p, "[p] | show"]),
             (SHOW, vec![p, "[p] | map show"]),
@@ -5636,23 +5645,6 @@ mod vec_opaque {
             (written_sum, vec![p, "s = [p] | sum", "1"]),
             (written_len, vec![p, "len p"]),
             (written_len, vec![p, "[p] | map len"]),
-            (
-                written_ord,
-                vec![
-                    p,
-                    k,
-                    "[host.launder (K 1), host.launder (K 2)] | sort | len",
-                ],
-            ),
-            (
-                written_ord,
-                vec![
-                    p,
-                    k,
-                    "[(host.launder (K 1), 1), (host.launder (K 2), 2)] \
-                     | sort | len",
-                ],
-            ),
             (written_ord, vec![p, "[host.mk 2, host.mk 1] | sort | len"]),
             // A derived walk meets whatever the Host built at `Q`.
             (
@@ -5679,6 +5671,83 @@ mod vec_opaque {
                 );
                 assert_eq!(calls, expected, "{path}: {walk:?} {rows:?}");
             }
+        }
+    }
+
+    /// A Host may not hand a script's record back as its opaque `P`: the
+    /// reply fit refuses it, so no walk can select the record's rows by
+    /// its tag where `P` names none. The ordinary machine Faults at the
+    /// call, the checked one refuses the reply, each after the one call.
+    #[test]
+    fn a_script_record_does_not_fit_a_host_opaque_reply() {
+        let rows = format!(
+            "{SHOW}\n{WRITTEN_ORD}\n\
+             impl P: Len {{ len: (self: Self) -> Natural = self => 7 }}\n\
+             pub type R {{ pub x: Integer }}\n\
+             pub launder: a -> P\npub secret: Integer -> Integer"
+        );
+        let k = "type K: Ord & Show & Len { n: Integer }\n\
+                 impl K: Eq { eq = other self => True }\n\
+                 impl K: Ord { cmp = other self => { x = host.secret 8\nEqual } }\n\
+                 impl K: Show { show = self => \"k\" }\n\
+                 impl K: Len { len = self => 9 }";
+        let laundered = "q = host.launder (K 1)";
+        // A checked script still refuses a walk over `P` before it runs.
+        for (entries, walk) in [
+            (vec![k, laundered], false),
+            (vec![k, "q = host.launder (2, [K 1])"], false),
+            // Script and session disagreed here: K's row by tag, or a
+            // Fault for a row the session's `P` lacks.
+            (vec![k, laundered, "[q] | show"], true),
+            (vec![k, laundered, "len q"], true),
+            // The checked session admitted this sort at another fuel.
+            (vec![k, laundered, "[q, q] | sort | len"], true),
+        ] {
+            let ends =
+                super::gate_g::ends_with(&entries, None, || header(&rows));
+            for (path, (end, calls, _)) in
+                ["script", "checked script", "session", "checked session"]
+                    .iter()
+                    .zip(ends)
+            {
+                let (refused, made) = match *path {
+                    "checked script" if walk => (
+                        matches!(&end, End::Refused(r)
+                            if r.starts_with("Incomplete")),
+                        0,
+                    ),
+                    "checked script" | "checked session" => (
+                        matches!(&end, End::Refused(r) if r == "InvalidReply"),
+                        1,
+                    ),
+                    _ => (
+                        matches!(&end, End::Fault(f)
+                            if f.contains("the reply is not a P")),
+                        1,
+                    ),
+                };
+                assert!(refused, "{path}: {entries:?}: {end:?}");
+                assert_eq!(calls, made, "{path}: {entries:?}");
+            }
+        }
+        // What the Host can build still fits: a Prelude record, its own
+        // record, a scalar.
+        for value in ["Just 1", "host.R 1", "3"] {
+            let entries = [format!("q = host.launder ({value})"), "1".into()];
+            let entries: Vec<&str> =
+                entries.iter().map(String::as_str).collect();
+            let ends =
+                super::gate_g::ends_with(&entries, None, || header(&rows));
+            for (path, end) in
+                ["script", "checked script", "session", "checked session"]
+                    .iter()
+                    .zip(&ends)
+            {
+                assert_eq!(end.0, End::Value(int(1)), "{path}: {entries:?}");
+                assert_eq!(end.1, 1, "{path}: {entries:?}");
+            }
+            assert_eq!(ends[0].2, ends[1].2, "{entries:?}");
+            assert_eq!(ends[2].2, ends[3].2, "{entries:?}");
         }
     }
 }

@@ -1,8 +1,9 @@
 //! Whether a host's reply has the shape of the type its call declared:
 //! the value's tag, a tuple's or array's length, a record's meaning and
 //! constructor and its field count, a primitive's kind, through every
-//! part. Limits are the host's; an opaque type, a parameter or a
-//! function type admits any value of its kind after rejecting genuine carriers.
+//! part. Limits are the host's; a parameter or a function type admits
+//! any value of its kind after rejecting genuine carriers, an opaque type
+//! any such data the Host could build.
 //! Ordinary shape checking is copied from `src/vm/fits.rs`; native execution
 //! remains resource-free, including a function's captures and filled spots.
 use fipe::{
@@ -255,9 +256,10 @@ fn meaning<'v>(
     if meaning.resource {
         return Ok(false);
     }
-    // An opaque type's values are the host's to choose.
+    // An opaque type's values are the host's to choose, of what it can build.
     if meaning.constructors.is_empty() {
-        return Ok(!scan_carriers(core::iter::once(value), pay)?.0);
+        return Ok(!scan_carriers(core::iter::once(value), pay)?.0
+            && host_built(value, index, tables));
     }
     let Value::Record(record) = value else {
         return Ok(false);
@@ -281,6 +283,78 @@ fn meaning<'v>(
         },
     ));
     Ok(true)
+}
+
+/// Whether every record in `value`, and every pack's target type, names
+/// a meaning of the Prelude or of the module that declared `opaque`. A
+/// script's record handed back as a Host's opaque type would select its
+/// own rows by tag where the static type names none.
+// ponytail: unmetered, but it visits each allocation once, after
+// the carrier scan paid for the same walk; a record of another Host
+// module is refused too, widen to every Host namespace when one needs it.
+pub(super) fn host_built(
+    value: &Value,
+    opaque: usize,
+    tables: &ir::Tables,
+) -> bool {
+    let Some(home) = tables.meanings.get(opaque).map(|m| m.namespace) else {
+        return false;
+    };
+    let host = |index: usize| {
+        tables.meanings.get(index).is_some_and(|meaning| {
+            meaning.namespace == home
+                || Some(meaning.namespace) == tables.prelude_namespace
+        })
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut values = vec![value];
+    let mut types = Vec::new();
+    while let Some(value) = values.pop() {
+        if allocation(value).is_some_and(|identity| !seen.insert(identity)) {
+            continue;
+        }
+        match value {
+            Value::Seq(parts) | Value::Tuple(parts) => {
+                values.extend(parts.iter());
+            }
+            Value::Record(record) => {
+                if !host(record.meaning) {
+                    return false;
+                }
+                values.extend(&record.fields);
+            }
+            // A pack is read through its own target type, so only that
+            // type must name what the Host could build.
+            Value::Packed(packed) => types.push(packed.target_type()),
+            _ => {}
+        }
+    }
+    while let Some(ty) = types.pop() {
+        match ty {
+            ir::Type::Meaning { index, arguments } => {
+                if !host(*index) {
+                    return false;
+                }
+                types.extend(arguments);
+            }
+            ir::Type::Tuple(parts)
+            | ir::Type::Packed(parts)
+            | ir::Type::All(parts)
+            | ir::Type::Sum(parts) => types.extend(parts),
+            ir::Type::Array { element, length } => {
+                types.extend([&**element, &**length]);
+            }
+            ir::Type::Function { parameter, result } => {
+                types.extend([&**parameter, &**result]);
+            }
+            ir::Type::Not(inner) => types.push(inner),
+            ir::Type::Unit
+            | ir::Type::Parameter(_)
+            | ir::Type::Session(_)
+            | ir::Type::Number(_) => {}
+        }
+    }
+    true
 }
 
 /// A type in the language's spelling, with an article: `an Integer`,

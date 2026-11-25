@@ -892,8 +892,8 @@ fn fit(
 }
 
 /// A nominal arm of `fit`: a resource by its current type, a scalar by
-/// its kind, a sequence by its elements, an opaque type as data, a record
-/// by its fields.
+/// its kind, a sequence by its elements, an opaque type as Host-built
+/// data, a record by its fields.
 fn fit_nominal<'v>(
     value: &'v Value,
     (ty, index, arguments): (&Type, usize, &[Type]),
@@ -944,6 +944,7 @@ fn fit_nominal<'v>(
         }
         Some(meaning) if meaning.constructors.is_empty() => {
             data_only(value, node)?
+                && super::fits::host_built(value, *index, tables)
         }
         Some(meaning) => match value {
             Value::Record(record) if record.meaning == *index => {
@@ -1845,6 +1846,9 @@ impl Frozen {
                     _ => Ok(false),
                 };
             }
+            if !super::fits::host_built(value, *index, tables) {
+                return Ok(false);
+            }
         } else {
             let Value::Record(record) = value else {
                 return Ok(false);
@@ -2022,6 +2026,97 @@ mod tests {
         );
         *out = Value::Int(1);
         0
+    }
+
+    /// A script's record, or a pack to a script's type, does not fit the
+    /// host's opaque `Src` on any of the three native fits (the reply's,
+    /// the carried reply's and a receiver's); the host's own `Entry`, the
+    /// Prelude's, text and a script's record packed to `Src` do.
+    fn opaque_fits(out: &mut Value) -> u32 {
+        let ctx = Ctx::get();
+        assert!(ctx.charges, "a carried run pays the full price");
+        let node = ctx.program.bodies[ctx.program.main].node;
+        let tables = ctx.tables();
+        let index = |label: &str| {
+            tables
+                .meanings
+                .iter()
+                .position(|m| m.label == label)
+                .unwrap()
+        };
+        let record = |label: &str, fields: usize| {
+            Value::Record(Rc::new(fipe::value::Record {
+                meaning: index(label),
+                constructor: 0,
+                fields: vec![Value::Int(1); fields],
+            }))
+        };
+        let src = Type::Meaning {
+            index: index("Src"),
+            arguments: vec![],
+        };
+        let prelude = &ctx.prelude;
+        let k = Type::Meaning {
+            index: index("K"),
+            arguments: vec![],
+        };
+        let packed = |source, target, payload: Value| {
+            Value::Packed(Rc::new(
+                fipe::value::Packed::from_data(source, target, &payload)
+                    .unwrap(),
+            ))
+        };
+        let cases = [
+            (packed(k.clone(), src.clone(), record("K", 1)), true),
+            (packed(Type::Unit, k, Value::Unit), false),
+            (Value::text("in.txt"), true),
+            (record("Entry", 4), true),
+            (prelude.just(Value::Int(1)), true),
+            (record("K", 1), false),
+            (prelude.just(record("K", 1)), false),
+            (
+                Value::Tuple(Rc::new(vec![Value::Unit, record("K", 1)])),
+                false,
+            ),
+        ];
+        for (value, fits) in &cases {
+            let mut free = |_| Ok(());
+            assert_eq!(
+                super::super::fits::fits(
+                    value, &src, &tables, prelude, &mut free
+                ),
+                Ok(*fits),
+                "{value:?}"
+            );
+            assert_eq!(fit(value, &src, &tables, prelude, node), Ok(*fits));
+        }
+        drop(tables);
+        let expected = Frozen::capture(&ctx, &src, node).unwrap();
+        let tables = ctx.tables();
+        for (value, fits) in &cases {
+            assert_eq!(expected.fits(value, &tables, node), Ok(*fits));
+        }
+        *out = Value::Int(1);
+        0
+    }
+
+    #[test]
+    fn an_opaque_type_takes_only_what_its_host_can_build() {
+        let host = fipe_host::sources()
+            .iter()
+            .map(|(name, text)| (String::from(*name), String::from(*text)))
+            .collect();
+        let (unit, _) = fipe_native_core::codec::Unit::new_checked(
+            "use time_effects\ntype K { n: Integer }\n\
+             f: (Src * Entry * Maybe<K>) -> Integer = _ => 1\n\
+             g: time_types.Instant -> Integer = _ => 1\n\
+             1 == 1",
+            host,
+            vec![],
+        )
+        .unwrap();
+        let bytes = unit.encode();
+        assert_eq!(start::test_started(&bytes, opaque_fits), 0);
     }
 
     #[test]

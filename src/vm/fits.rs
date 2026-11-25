@@ -1,8 +1,8 @@
 //! Whether a host's reply has the shape of the type its call declared:
 //! the value's tag, a tuple's or array's length, a record's meaning and
 //! constructor and its field count, a primitive's kind, through every
-//! part. Limits are the host's; an opaque type, a parameter or a
-//! function type admits any value of its kind.
+//! part. Limits are the host's; a parameter or a function type admits
+//! any value of its kind, an opaque type any data the Host could build.
 use super::resource::materialize;
 use crate::{
     ir,
@@ -421,7 +421,8 @@ impl Fit<'_> {
             tables, paid, mode, ..
         } = *self;
         Ok(if self.data_only(value)? {
-            true
+            matches!(ty, ir::Type::Meaning { index, .. }
+                if host_built(value, *index, tables))
         } else if matches!(mode, Mode::Retained | Mode::Source) {
             if let Value::Packed(packed) = value {
                 if packed.association().is_some() {
@@ -444,6 +445,80 @@ impl Fit<'_> {
             false
         })
     }
+}
+
+/// Whether every record in `value`, and every pack's target type, names
+/// a meaning of the Prelude or of the module that declared `opaque`. A
+/// script's record handed back as a Host's opaque type would select its
+/// own rows by tag where the static type names none.
+// ponytail: unmetered, but it visits each allocation once, after
+// `data_only` paid for the same walk; a record of another Host module
+// is refused too, widen to every Host namespace when one needs it.
+pub(super) fn host_built(
+    value: &Value,
+    opaque: usize,
+    tables: &ir::Tables,
+) -> bool {
+    let Some(home) = tables.meanings.get(opaque).map(|m| m.namespace) else {
+        return false;
+    };
+    let host = |index: usize| {
+        tables.meanings.get(index).is_some_and(|meaning| {
+            meaning.namespace == home
+                || Some(meaning.namespace) == tables.prelude_namespace
+        })
+    };
+    let mut seen = alloc::collections::BTreeSet::new();
+    let mut values = vec![value];
+    let mut types = Vec::new();
+    while let Some(value) = values.pop() {
+        if super::resource::allocation(value)
+            .is_some_and(|identity| !seen.insert(identity))
+        {
+            continue;
+        }
+        match value {
+            Value::Seq(parts) | Value::Tuple(parts) => {
+                values.extend(parts.iter());
+            }
+            Value::Record(record) => {
+                if !host(record.meaning) {
+                    return false;
+                }
+                values.extend(&record.fields);
+            }
+            // A pack is read through its own target type, so only that
+            // type must name what the Host could build.
+            Value::Packed(packed) => types.push(packed.target_type()),
+            _ => {}
+        }
+    }
+    while let Some(ty) = types.pop() {
+        match ty {
+            ir::Type::Meaning { index, arguments } => {
+                if !host(*index) {
+                    return false;
+                }
+                types.extend(arguments);
+            }
+            ir::Type::Tuple(parts)
+            | ir::Type::Packed(parts)
+            | ir::Type::All(parts)
+            | ir::Type::Sum(parts) => types.extend(parts),
+            ir::Type::Array { element, length } => {
+                types.extend([&**element, &**length]);
+            }
+            ir::Type::Function { parameter, result } => {
+                types.extend([&**parameter, &**result]);
+            }
+            ir::Type::Not(inner) => types.push(inner),
+            ir::Type::Unit
+            | ir::Type::Parameter(_)
+            | ir::Type::Session(_)
+            | ir::Type::Number(_) => {}
+        }
+    }
+    true
 }
 
 /// A type in the language's spelling, with an article: `an Integer`,
@@ -636,6 +711,93 @@ mod tests {
         let ty = ir::Type::Tuple(vec![ir::Type::Unit, ir::Type::Unit]);
         assert!(fits(&value, &ty, &tables, &prelude, &work).unwrap());
         assert_eq!(meter.transfer_layout_calls(), 0);
+    }
+
+    /// A script's record, also inside a tuple, or a pack to a script's
+    /// type, does not fit a Host's opaque type; the Host's own records,
+    /// the Prelude's, scalars and a script's record packed to the opaque
+    /// type do, on the ordinary and the resource fit.
+    #[test]
+    fn an_opaque_type_takes_only_what_its_host_can_build() {
+        use alloc::rc::Rc;
+        for resource in ["", "pub type resource Handle\n"] {
+            let mut declarations = crate::decl::Declarations::new();
+            declarations
+                .module(
+                    "plain",
+                    &alloc::format!(
+                        "{resource}pub type Opaque\n\
+                         pub type R {{ pub x: Integer }}\npub get: Opaque"
+                    ),
+                )
+                .unwrap();
+            let module = crate::parse::parse(crate::lex::lex(
+                "use plain\ntype K { n: Integer }\nf = _ => plain.get\n\
+                 r = plain.R 1\nm = Just 1\n1",
+            ))
+            .unwrap();
+            let unit = crate::check::check(
+                &module,
+                &declarations,
+                &[],
+                crate::check::Options::default(),
+            )
+            .unwrap();
+            let tables = unit.tables();
+            let index = |label: &str| {
+                tables
+                    .meanings
+                    .iter()
+                    .position(|m| m.label == label)
+                    .unwrap()
+            };
+            let record = |label: &str| {
+                Value::Record(Rc::new(crate::value::Record {
+                    meaning: index(label),
+                    constructor: 0,
+                    fields: vec![Value::Int(1)],
+                }))
+            };
+            let prelude = Rc::new(Prelude::new(&tables));
+            let opaque = ir::Type::Meaning {
+                index: index("Opaque"),
+                arguments: vec![],
+            };
+            let work = super::super::resource::Work::new(None);
+            let expected = super::super::resource::Frozen::capture(
+                &opaque,
+                &tables,
+                Rc::clone(&prelude),
+                &work,
+            )
+            .unwrap();
+            let k = ir::Type::Meaning {
+                index: index("K"),
+                arguments: vec![],
+            };
+            let packed = |source, target, payload: Value| {
+                Value::Packed(Rc::new(
+                    crate::value::Packed::from_data(source, target, &payload)
+                        .unwrap(),
+                ))
+            };
+            for (value, fits) in [
+                (Value::Int(7), true),
+                (record("R"), true),
+                (prelude.just(record("R")), true),
+                (packed(k.clone(), opaque.clone(), record("K")), true),
+                (record("K"), false),
+                (Value::Tuple(Rc::new(vec![Value::Unit, record("K")])), false),
+                (prelude.just(Value::seq(vec![record("K")])), false),
+                (packed(ir::Type::Unit, k, Value::Unit), false),
+            ] {
+                assert_eq!(
+                    expected.fits(&value, &tables, &work).unwrap(),
+                    fits,
+                    "{resource:?} {value:?}"
+                );
+            }
+        }
     }
 
     #[test]
