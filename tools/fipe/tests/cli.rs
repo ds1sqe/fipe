@@ -1904,3 +1904,48 @@ fn a_native_start_reuses_the_entries_its_build_embedded() {
         assert!(hit * 3.0 < miss, "{script}: hit {hit} s, miss {miss} s");
     }
 }
+
+/// A native Standard executable gives `env.args` the arguments after
+/// its own name, and reads no variable or working directory from the
+/// process: `get`, `vars` and `cwd` are not supplied, so they answer
+/// `Unavailable` though the process has all three. `run` prints the
+/// same bytes.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn native_standard_supplies_only_its_arguments() {
+    let dir = scratch("native-standard-env");
+    fs::write(
+        dir.join("p.fipe"),
+        "use std.env\n[show (env.args ()), show (env.get \"HOME\"), \
+         show (env.vars ()), show (env.cwd ())]\n",
+    )
+    .unwrap();
+    let exe = dir.join("p");
+    fs::rename(
+        built_with(&dir, "p.fipe", &["--host-profile", "standard"]),
+        &exe,
+    )
+    .unwrap();
+    let env = [("HOME", "/home/q"), ("FIPE_Q1", "x")];
+    let shown_for = |args: &str| {
+        format!(
+            "[\"Ok [{args}]\", \"Err Unavailable\", \"Err Unavailable\", \
+             \"Err Unavailable\"]\n"
+        )
+    };
+    for (args, expected) in [
+        (&["input.csv"][..], shown_for("\\\"input.csv\\\"")),
+        (&[][..], shown_for("")),
+    ] {
+        let native = shown(&run_exe(&dir, &exe, args, b"", &env));
+        assert_eq!(native, (expected, String::new(), 0), "{args:?}");
+        let mut run = vec!["run", "--host-profile", "standard", "p.fipe"];
+        if !args.is_empty() {
+            run.push("--");
+            run.extend(args);
+        }
+        let fipe = Path::new(env!("CARGO_BIN_EXE_fipe"));
+        let cli = shown(&run_exe(&dir, fipe, &run, b"", &env));
+        assert_eq!(cli, native, "{args:?}");
+    }
+}
