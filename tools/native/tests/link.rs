@@ -257,10 +257,12 @@ fn resource_cli_refuses_before_overwriting_an_object() {
     let host = dir.join("host");
     let output = dir.join("sentinel.o");
     std::fs::create_dir(&host).unwrap();
-    std::fs::write(&source, "use private\nprivate.get ()").unwrap();
+    // A resource behind a callable is an open position; a closed one
+    // (`get: () -> Table`) is carried and builds.
+    std::fs::write(&source, "use private\nprivate.later ()").unwrap();
     std::fs::write(
         host.join("private.fipe"),
-        "pub type resource Table\npub get: () -> Table",
+        "pub type resource Table\npub later: () -> ((() -> Table) * Integer)",
     )
     .unwrap();
     std::fs::write(&output, b"preserved").unwrap();
