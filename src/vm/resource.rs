@@ -2179,6 +2179,89 @@ pub(super) fn packed_link(
         _ => equal_current(outer.source_type(), inner.target_type(), work),
     }
 }
+/// `Machine::pack` after its types: `roots` holds the substituted source
+/// and target. Only `capture_bindings` stamps the association.
+pub(super) fn pack(
+    mut roots: Forest,
+    value: Value,
+    tables: &ir::Tables,
+    work: &Work,
+) -> Result<crate::value::Packed, Reason> {
+    let bindings = capture_bindings(&[&roots.0[0], &roots.0[1]], tables, work)?;
+    validate_current(&value, tables, work)?;
+    if let Value::Packed(inner) = &value {
+        if !source_link(&roots.0[0], &bindings, inner, work)? {
+            return Err(Reason::Host("packed layers do not agree".into()));
+        }
+    }
+    work.pay(3)?;
+    let target = roots.0.pop().expect("target");
+    let source = roots.0.pop().expect("source");
+    Ok(crate::value::Packed::checked(
+        source, target, value, bindings,
+    ))
+}
+
+impl crate::value::Packed {
+    /// The VM's `Pack` after its types are substituted: binds each meaning
+    /// `source` and `target` name to its current identity in `tables`,
+    /// validates every resource in `value` against `tables`, and requires
+    /// an inner pack to link to `source`. Spends at most `left` units
+    /// (unbounded when `None`); returns the units spent, the VM's price.
+    ///
+    /// The reason is a `Host` one for a resource of a retired or different
+    /// context, or for layers that do not agree; `Budget` when `left` runs
+    /// out.
+    ///
+    /// # Panics
+    /// Never: the pack holds the two roots it was given.
+    pub fn pack_current(
+        source: Type,
+        target: Type,
+        value: Value,
+        tables: &ir::Tables,
+        left: Option<u64>,
+    ) -> (Result<Self, Reason>, u64) {
+        let work = Work::new(left);
+        let packed = pack(Forest(vec![source, target]), value, tables, &work);
+        (packed, work.spent())
+    }
+
+    /// The VM's `packed_type`: the source (`target == false`) or target
+    /// type read back over `tables` through this pack's association, and
+    /// the units the VM pays for it, at most `left` when given.
+    ///
+    /// The reason is a `Host` one when an identity belongs to a retired or
+    /// different context.
+    ///
+    /// # Panics
+    /// Never: a copy of one type has one root.
+    pub fn current_type(
+        &self,
+        target: bool,
+        tables: &ir::Tables,
+        left: Option<u64>,
+    ) -> (Result<Type, Reason>, u64) {
+        let work = Work::new(left);
+        let ty = packed_type(self, target, tables, &work)
+            .map(|mut copied| copied.0.pop().expect("packed type"));
+        (ty, work.spent())
+    }
+
+    /// The VM's `packed_link`: whether this (outer) pack's source equals
+    /// `inner`'s target under both packs' associations, and the units the
+    /// VM pays for it, at most `left` when given.
+    pub fn links(
+        &self,
+        inner: &Self,
+        left: Option<u64>,
+    ) -> (Result<bool, Reason>, u64) {
+        let work = Work::new(left);
+        let linked = packed_link(self, inner, &work);
+        (linked, work.spent())
+    }
+}
+
 pub(super) fn validate_current(
     value: &Value,
     tables: &ir::Tables,
@@ -2973,6 +3056,132 @@ pub(super) mod tests {
         let other = check();
         let (foreign, _) = witness.current_type(&other.tables(), None);
         assert!(matches!(foreign, Err(Reason::Host(_))));
+    }
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+    fn pack_current_is_the_vm_pack_at_its_price() {
+        use crate::value::{resource::ResourceDomain, Packed};
+        let check = || {
+            let mut declarations = crate::decl::Declarations::new();
+            declarations
+                .module(
+                    "io",
+                    "pub type resource Handle\npub open: () -> Handle",
+                )
+                .unwrap();
+            crate::check::check(
+                &crate::parse::parse(crate::lex::lex("use io\nio.open ()"))
+                    .unwrap(),
+                &declarations,
+                &[],
+                crate::check::Options::default(),
+            )
+            .unwrap()
+        };
+        let equal = crate::value::resource::type_equal;
+        let unit = check();
+        let tables = unit.tables();
+        let handle = ResourceType::registered(&tables, "io", "Handle").unwrap();
+        let source = handle.current_type(&tables, None).0.unwrap();
+        let target = Type::Packed(vec![source.clone(), Type::Unit]);
+        let value = ResourceDomain::new().issue(&handle, Rc::from(&b"h"[..]));
+        // The price is the VM's steps: the association, the validation and
+        // the three units; skipping any of them changes it.
+        let reference = Work::new(None);
+        let bindings =
+            capture_bindings(&[&source, &target], &tables, &reference).unwrap();
+        validate_current(&value, &tables, &reference).unwrap();
+        reference.pay(3).unwrap();
+        let price = reference.spent();
+        let pack = |value: &Value, left| {
+            Packed::pack_current(
+                source.clone(),
+                target.clone(),
+                value.clone(),
+                &tables,
+                left,
+            )
+        };
+        let (packed, spent) = pack(&value, None);
+        let packed = packed.unwrap();
+        assert_eq!(spent, price);
+        assert_eq!(pack(&value, Some(price)).1, price);
+        let (short, spent) = pack(&value, Some(price - 1));
+        assert_eq!((short.err(), spent), (Some(Reason::Budget), price - 1));
+        // Only `capture_bindings` stamps: the association is the tables'
+        // own identities, one per distinct meaning.
+        let proof = packed.association().unwrap();
+        assert_eq!(proof.bindings.len(), bindings.len());
+        for ((index, stamp), (known, expected)) in
+            proof.bindings.iter().zip(&bindings)
+        {
+            assert_eq!(index, known);
+            assert!(Rc::ptr_eq(stamp, expected));
+            assert!(Rc::ptr_eq(stamp, &tables.resource_cache.stamp(*index)));
+        }
+        // A resource of another check's tables is not validated.
+        let other = check();
+        let foreign_type =
+            ResourceType::registered(&other.tables(), "io", "Handle").unwrap();
+        let foreign =
+            ResourceDomain::new().issue(&foreign_type, Rc::from(&b"f"[..]));
+        assert_eq!(
+            pack(&foreign, None).0.err(),
+            Some(Reason::Host(
+                "resource type belongs to a retired or different context"
+                    .into()
+            ))
+        );
+        // Its two types read back at the VM's `packed_type` price.
+        for (side, expected) in [(false, &source), (true, &target)] {
+            let reference = Work::new(None);
+            drop(packed_type(&packed, side, &tables, &reference).unwrap());
+            let (ty, spent) = packed.current_type(side, &tables, None);
+            assert!(equal(&ty.unwrap(), expected));
+            assert_eq!(spent, reference.spent());
+            let (short, spent) =
+                packed.current_type(side, &tables, Some(spent - 1));
+            assert_eq!(short.err(), Some(Reason::Budget));
+            assert_eq!(spent, reference.spent() - 1);
+        }
+        // Another context retired or never had its association.
+        assert_eq!(
+            packed.current_type(false, &other.tables(), None).0.err(),
+            Some(Reason::Host(
+                "packed type belongs to a retired or different context".into()
+            ))
+        );
+        // An outer pack links to the inner one by both associations.
+        let outer_target = Type::Packed(vec![target.clone()]);
+        let inner = Value::Packed(Rc::new(packed.clone()));
+        let (outer, _) = Packed::pack_current(
+            target.clone(),
+            outer_target,
+            inner.clone(),
+            &tables,
+            None,
+        );
+        let outer = outer.unwrap();
+        let reference = Work::new(None);
+        assert!(packed_link(&outer, &packed, &reference).unwrap());
+        assert_eq!(outer.links(&packed, None), (Ok(true), reference.spent()));
+        assert_eq!(
+            outer.links(&packed, Some(reference.spent() - 1)),
+            (Err(Reason::Budget), reference.spent() - 1)
+        );
+        assert_eq!(packed.links(&packed, None).0, Ok(false));
+        // An inner pack whose target is not the outer source is refused.
+        let (mismatched, _) = Packed::pack_current(
+            source.clone(),
+            target.clone(),
+            inner,
+            &tables,
+            None,
+        );
+        assert_eq!(
+            mismatched.err(),
+            Some(Reason::Host("packed layers do not agree".into()))
+        );
     }
     #[test]
     fn resource_data_scan_meters_shared_allocations_without_expanding_paths() {

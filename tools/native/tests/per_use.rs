@@ -361,8 +361,8 @@ fn carried_replies_and_input_pay_the_full_price_natively() {
 }
 
 /// Resource values the std host issues: an `Instant` held in a global,
-/// a tuple and a sequence, fitted as a reply and passed back to the
-/// host, at the VM's full price natively.
+/// a tuple, a sequence and a pack, fitted as a reply and passed back to
+/// the host, at the VM's full price natively.
 #[test]
 fn issued_resources_run_natively_at_the_vm_price() {
     use fipe::value::{
@@ -375,7 +375,16 @@ fn issued_resources_run_natively_at_the_vm_price() {
     let aliases = "use time_effects\npair = time_effects.monotonic_now () \
         | { Ok i => Ok (i, [i]), Err e => Err e }\n\
         pair | { Ok (i, j) => time_effects.elapsed i i, Err e => Err e }\n";
-    for (name, main) in [("global", global), ("aliases", aliases)] {
+    // A pack of the Instant, unpacked by its tag: the VM's association,
+    // validation and price (`Packed::pack_current`).
+    let pack = "use time_effects\nuse time_types.[Instant]\n\
+        d: Instant | Integer -> Integer = { Instant i => \
+        time_effects.elapsed i i | { Ok _ => 0, Err _ => 2 }, \
+        Integer n => n }\n\
+        time_effects.monotonic_now () | { Ok i => d i, Err _ => 3 }\n";
+    for (name, main) in
+        [("global", global), ("aliases", aliases), ("pack", pack)]
+    {
         let (unit, code) =
             Unit::new_checked(main, header.clone(), vec![]).unwrap();
         let checked = unit.standalone().unwrap();
@@ -383,6 +392,22 @@ fn issued_resources_run_natively_at_the_vm_price() {
             checked.native_route(&[]),
             Ok(fipe::vm::NativeRoute::Carried)
         );
+        let packs = checked.inspect(|program| {
+            program.bodies.iter().any(|body| {
+                body.blocks.iter().any(|block| {
+                    block.statements.iter().any(|statement| {
+                        matches!(
+                            statement,
+                            fipe::mir::Statement::Assign(
+                                _,
+                                fipe::mir::Rvalue::Pack { .. }
+                            )
+                        )
+                    })
+                })
+            })
+        });
+        assert_eq!(packs, name == "pack", "{name}");
         // The VM's price with the std host's answers: an Instant of the
         // registered type, as its clock issues one, then a zero Duration.
         let price = checked.with_machine(None, |program, machine| {

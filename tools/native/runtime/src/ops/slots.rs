@@ -3,7 +3,8 @@
 //! (a field read, a switch's key, a global read before the step that
 //! reads it).
 use super::{
-    calls, casts, dispatch, fail, predicates, priced, Ctx, Faulted, Frame, Site,
+    calls, casts, dispatch, fail, pay, predicates, priced, Ctx, Faulted, Frame,
+    Site,
 };
 use crate::start;
 use fipe::{
@@ -105,7 +106,7 @@ pub fn assign(
         },
         Rvalue::Pack { tag, .. } => {
             let value = args.pop().expect("the packed value");
-            pack(&ctx, &frame, (tag, *dest), &value, node)?
+            pack(&ctx, &frame, (tag, *dest), value, node)?
         }
         Rvalue::Convert {
             mode, predicate, ..
@@ -119,32 +120,30 @@ pub fn assign(
     })
 }
 
-/// A pack of its source and the local's type, both substituted.
+/// A pack of its source and the local's type, both substituted
+/// (`Machine::pack`): its association captured, its value validated
+/// and an inner pack linked, paid at the run's price.
 fn pack(
     ctx: &Ctx,
     frame: &Frame,
     (tag, dest): (&ir::Type, usize),
-    value: &Value,
+    value: Value,
     node: usize,
 ) -> Result<Value, Faulted> {
     let mut roots =
         dispatch::Types(vec![frame.substitute_priced(ctx, tag, node)?]);
     roots.0.push(frame.local_type_priced(ctx, dest, node)?);
-    if ctx.charges {
-        priced::pack(ctx, &roots.0[0], &roots.0[1], value, node)?;
-    }
     let target = roots.0.pop().expect("target");
     let source = roots.0.pop().expect("source");
-    Ok(Value::Packed(Rc::new(
-        Packed::from_data(source, target, value).ok_or_else(|| {
-            fail(
-                node,
-                Reason::Message(
-                    "native execution does not support resource values".into(),
-                ),
-            )
-        })?,
-    )))
+    let left = if ctx.charges { priced::left() } else { None };
+    let (packed, spent) =
+        Packed::pack_current(source, target, value, &ctx.tables(), left);
+    if ctx.charges {
+        pay(spent, node)?;
+    }
+    packed
+        .map(|packed| Value::Packed(Rc::new(packed)))
+        .map_err(|reason| fail(node, reason))
 }
 
 fn closure_meanings(

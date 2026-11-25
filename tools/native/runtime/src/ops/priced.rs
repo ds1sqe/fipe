@@ -10,13 +10,14 @@
 //! names the run's meanings through identities of the tables' resource
 //! cache: `ResourceType::current_type` reads it back over the current
 //! meanings at the VM's price, and a reply's resource fits when that type
-//! equals the expected one, as the VM compares identities. The VM's packs
-//! are checked and carry an association, the distinct meanings of their
-//! two types; a native pack stands for one, so the scan enters its payload
-//! and an association comparison pays that count. A native pack's payload
-//! is data (`Packed::from_data`): no public constructor packs a resource,
-//! so the arms that read a pack's resource association are unreachable
-//! and refuse.
+//! equals the expected one, as the VM compares identities. A pack is the
+//! VM's (`Packed::pack_current`), checked with its association, the
+//! current identities of the distinct meanings of its two types; its
+//! types and layers are read back through it by `Packed::current_type`
+//! and `Packed::links`, at the VM's price. A reply or an input holding a
+//! pack of a resource would be checked against the identities its
+//! expectation issued, which no public API exposes; no Host the native
+//! routes run returns a script's pack, so those two arms refuse.
 use super::{
     calls,
     dispatch::{self, Selected, Types},
@@ -46,6 +47,11 @@ fn resource_value(node: usize) -> Faulted {
     )
 }
 
+/// What the run may still spend, the bound of the VM's `resource_work`.
+pub(super) fn left() -> Option<u64> {
+    start::with(|state| state.budget.map(|_| state.left()))
+}
+
 /// `resource::current`: a resource value's type over the run's meanings,
 /// paid as the VM pays it, within what the run may still spend.
 fn current(
@@ -53,8 +59,7 @@ fn current(
     tables: &ir::Tables,
     node: usize,
 ) -> Result<Type, Faulted> {
-    let left = start::with(|state| state.budget.map(|_| state.left()));
-    let (ty, spent) = reference.resource_type().current_type(tables, left);
+    let (ty, spent) = reference.resource_type().current_type(tables, left());
     pay(spent, node)?;
     ty.map_err(|reason| fail(node, reason))
 }
@@ -717,58 +722,30 @@ fn validate_current(
     Ok(())
 }
 
-/// `packed_type`: a pack's source or target copied without session
-/// meanings, each meaning checked against the tables.
+/// `packed_type`: a pack's source or target over the run's meanings,
+/// through its association when it holds a resource, at the VM's price.
 fn packed_type(
     packed: &Packed,
     target: bool,
     tables: &ir::Tables,
     node: usize,
 ) -> Result<Types, Faulted> {
-    let ty = if target {
-        packed.target_type()
-    } else {
-        packed.source_type()
-    };
-    if !data_only(packed.value(), node)? {
-        return Err(resource_value(node));
-    }
-    let empty = ir::Tables::default();
-    let done = calls::type_mode(
-        (&empty, &mut |index| {
-            if tables.meanings.get(index).is_none() {
-                return Err(host(node, "invalid packed type"));
-            }
-            Ok(index)
-        }),
-        ty,
-        &[],
-        (true, true),
-        node,
-    )?;
-    Ok(done)
+    let (ty, spent) = packed.current_type(target, tables, left());
+    let ty = ty.map(|ty| Types(vec![ty]));
+    pay(spent, node)?;
+    ty.map_err(|reason| fail(node, reason))
 }
 
+/// `packed_link`: an outer pack's source against its inner pack's
+/// target, under both associations, at the VM's price.
 fn packed_link(
     outer: &Packed,
     inner: &Packed,
     node: usize,
 ) -> Result<bool, Faulted> {
-    if !data_only(outer.value(), node)? {
-        return Err(resource_value(node));
-    }
-    equal_current(outer.source_type(), inner.target_type(), node)
-}
-
-fn source_link(
-    source: &Type,
-    inner: &Packed,
-    node: usize,
-) -> Result<bool, Faulted> {
-    if !data_only(inner.value(), node)? {
-        return Err(resource_value(node));
-    }
-    equal_current(source, inner.target_type(), node)
+    let (linked, spent) = outer.links(inner, left());
+    pay(spent, node)?;
+    linked.map_err(|reason| fail(node, reason))
 }
 
 /// `fits::retained_receiver`.
@@ -943,8 +920,7 @@ fn fit_nominal<'v>(
             }
         }
         Some(meaning) if meaning.constructors.is_empty() => {
-            data_only(value, node)?
-                && super::fits::host_built(value, *index, tables)
+            opaque(value, ty, tables, node)?
         }
         Some(meaning) => match value {
             Value::Record(record) if record.meaning == *index => {
@@ -970,6 +946,29 @@ fn fit_nominal<'v>(
             _ => false,
         },
     })
+}
+
+/// `fits::opaque` of a source or retained receiver: Host-built data, or
+/// a pack whose target is the opaque type itself, validated.
+fn opaque(
+    value: &Value,
+    ty: &Type,
+    tables: &ir::Tables,
+    node: usize,
+) -> Result<bool, Faulted> {
+    if data_only(value, node)? {
+        return Ok(matches!(ty, Type::Meaning { index, .. }
+            if super::fits::host_built(value, *index, tables)));
+    }
+    let Value::Packed(packed) = value else {
+        return Ok(false);
+    };
+    let target = packed_type(packed, true, tables, node)?;
+    if !equal_current(ty, &target.0[0], node)? {
+        return Ok(false);
+    }
+    validate_current(value, tables, node)?;
+    Ok(true)
 }
 
 /// `dispatch::unpack` at the full price: every operand preflighted, the
@@ -1200,26 +1199,6 @@ pub(super) fn field(
     } else {
         Err(host(node, "packed source has no valid receiver"))
     }
-}
-
-/// `Machine::pack` after its types: the association captured, the value
-/// validated, an inner pack linked to the source.
-pub(super) fn pack(
-    ctx: &Ctx,
-    source: &Type,
-    target: &Type,
-    value: &Value,
-    node: usize,
-) -> Result<(), Faulted> {
-    let tables = ctx.tables();
-    capture_bindings(&[source, target], &tables, node)?;
-    validate_current(value, &tables, node)?;
-    if let Value::Packed(inner) = value {
-        if !source_link(source, inner, node)? {
-            return Err(host(node, "packed layers do not agree"));
-        }
-    }
-    pay(3, node)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1839,8 +1818,8 @@ impl Frozen {
             }
         } else if template.constructors.is_empty() {
             if !data_only(value, node)? {
-                // A pack would be checked against its association; a
-                // native pack holds only data.
+                // A pack would be checked against the identities this
+                // expectation issued (see the module doc).
                 return match value {
                     Value::Packed(_) => Err(resource_value(node)),
                     _ => Ok(false),

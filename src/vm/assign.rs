@@ -9,7 +9,7 @@ use super::{
 use crate::{
     ir, mir,
     mir::Rvalue,
-    value::{Closure, Packed, Reason, Record, Value},
+    value::{Closure, Reason, Record, Value},
 };
 use alloc::{rc::Rc, vec::Vec};
 
@@ -280,12 +280,10 @@ impl Machine {
         tag: &ir::Type,
         value: mir::Operand,
     ) -> Result<Value, Reason> {
-        let mut source = crate::value::resource::Forest(alloc::vec![
+        let mut roots = crate::value::resource::Forest(alloc::vec![
             self.substitute(program, tag)?
         ]);
-        let mut target = crate::value::resource::Forest(alloc::vec![
-            self.local_type(program, dest)?
-        ]);
+        roots.0.push(self.local_type(program, dest)?);
         let value = self.operand(program, value)?;
         let budgeted =
             !self.ordinary_resources && program.tables.borrow().has_resources;
@@ -294,38 +292,16 @@ impl Machine {
         } else {
             self.resource_work().independent()
         };
-        let result = (|| {
-            let tables = program.tables.borrow();
-            let bindings = super::resource::capture_bindings(
-                &[&source.0[0], &target.0[0]],
-                &tables,
-                &work,
-            )?;
-            super::resource::validate_current(&value, &tables, &work)?;
-            if let Value::Packed(inner) = &value {
-                if !super::resource::source_link(
-                    &source.0[0],
-                    &bindings,
-                    inner,
-                    &work,
-                )? {
-                    return Err(Reason::Host(
-                        "packed layers do not agree".into(),
-                    ));
-                }
-            }
-            work.pay(3)?;
-            Ok(Value::Packed(Rc::new(Packed::checked(
-                source.0.pop().expect("source"),
-                target.0.pop().expect("target"),
-                value,
-                bindings,
-            ))))
-        })();
+        let result = super::resource::pack(
+            roots,
+            value,
+            &program.tables.borrow(),
+            &work,
+        );
         if budgeted {
             self.pay(work.spent())?;
         }
-        result
+        result.map(|packed| Value::Packed(Rc::new(packed)))
     }
 
     /// A native as an rvalue, which computes at once.

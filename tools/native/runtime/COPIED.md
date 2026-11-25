@@ -419,3 +419,32 @@ after their data check. The `fits.rs` copy has the same `host_built`;
 its `meaning` arm, and `priced.rs` `fit_nominal` and `Frozen`
 `fits_nominal`, apply it at the same places. Nothing else of the
 reviewed sources changed.
+
+## Resource packs review
+
+`src/vm/resource.rs` moves the body of `assign.rs` `Machine::pack`
+after its types into `resource::pack`, which `Machine::pack` calls
+unchanged, and adds three thin wrappers over the VM's own functions
+under `Work::new(left)`: `Packed::pack_current` (`pack`),
+`Packed::current_type` (`packed_type`) and `Packed::links`
+(`packed_link`), each returning the units the VM pays. Only
+`capture_bindings` stamps a pack's association.
+
+- `slots.rs` `pack`: calls `Packed::pack_current` with what the run
+  may still spend and pays its units where the run charges resources,
+  else spends unbounded and unpaid as the VM's independent work. The
+  copied `priced::pack`, `source_link` and the data-only refusal go.
+- `priced.rs` `packed_type` and `packed_link`: call `current_type` and
+  `links` and pay their units, as `current` pays `current_type`; a
+  pack of data keeps its price, the same functions at the same steps.
+- `priced.rs` `fit` opaque arm: copies `fits.rs` `opaque` of a source
+  or retained receiver: a pack whose target is the opaque type is
+  validated and fits.
+- `Frozen::fits` (`associated`, `packed_part`): a reply or input pack
+  of a resource is checked against the identities the expectation
+  issued, which no public API exposes; no Host a native route runs
+  returns a script's pack, so these arms still refuse.
+
+The issued-resource `per_use` test packs an `Instant` and unpacks it
+by its tag at the VM's price on both backends; the `packs` drift
+fixture keeps its pins.
