@@ -575,10 +575,11 @@ impl Session {
         self.start(text, true, None)
     }
 
-    /// Take back the line accepted last, after its run Faulted: the
-    /// session is then as if the line had not been given. `None`, and no
-    /// change, when another line was accepted after it or it was already
-    /// withdrawn. What it returns tells a machine which values to forget.
+    /// Take back the line accepted last, whether its run completed or
+    /// Faulted: the session is then as if the line had not been given.
+    /// `None`, and no change, when another line was accepted after it or
+    /// it was already withdrawn. What it returns tells a machine which
+    /// values to forget.
     pub fn withdraw(&mut self, line: Accepted) -> Option<Withdrawn> {
         let last = self.last.take_if(|last| last.serial == line.serial)?;
         self.pending = None;
