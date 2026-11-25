@@ -1016,41 +1016,108 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Every message as its JSON text, to compare two sessions byte for
-/// byte.
-fn texts(sent: &[Value]) -> Vec<String> {
-    sent.iter().map(Value::to_string).collect()
+/// The Legacy sessions `fixtures/legacy-sessions.txt` records, as the
+/// adapter before host profiles sent them: each `## name` heading and
+/// one message per line, `${DIR}` and `${ROOT}` standing for the
+/// session's directory and the repository.
+fn recorded_legacy(dir: &str) -> Vec<(String, Vec<Value>)> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/legacy-sessions.txt");
+    let text = substituted(
+        &std::fs::read_to_string(path).unwrap(),
+        root().to_str().unwrap(),
+    );
+    let encoded = serde_json::to_string(dir).unwrap();
+    let text = text.replace("${DIR}", &encoded[1..encoded.len() - 1]);
+    let mut sessions: Vec<(String, Vec<Value>)> = Vec::new();
+    for line in text.lines() {
+        if let Some(name) = line.strip_prefix("## ") {
+            sessions.push((name.to_string(), Vec::new()));
+        } else {
+            let message = serde_json::from_str(line).unwrap();
+            sessions.last_mut().unwrap().1.push(message);
+        }
+    }
+    sessions
 }
 
+/// Legacy launches, the profile left out or named, send what the
+/// adapter sent before host profiles: live with a write, replayed,
+/// over a host directory, stepped, refused, and `use std.env`.
 #[test]
-fn an_explicit_legacy_profile_sends_what_the_default_sends() {
-    let dir = scratch("legacy-profile");
-    let program = dir.join("live.fipe");
+fn legacy_launches_send_the_recorded_sessions() {
+    let dir = scratch("legacy-sessions");
+    let live = dir.join("live.fipe");
     std::fs::write(
-        &program,
+        &live,
         "use cli\n\"first\"\n\"written\\n\" | put ./live.txt\ncli.args | join \" \"\n\
          s => Err (s | text.trim)\n",
     )
     .unwrap();
-    let mut live = json!({
-        "program": program,
-        "cwd": dir,
-        "args": ["a", "b"],
-        "input": " in \n",
-    });
-    let default = launch(live.clone());
-    live["hostProfile"] = json!("legacy");
-    let explicit = launch(live);
-    assert_eq!(texts(&default), texts(&explicit));
-    assert_eq!(outputs(&explicit, "stdout").concat(), "first\na b\n");
+    let env = dir.join("env.fipe");
+    std::fs::write(&env, "use std.env\nenv.args ()\n").unwrap();
     let root = root();
-    let mut replayed = json!({
-        "program": root.join("Documentation/examples/02-outcomes.fipe"),
-        "trace": root.join("tests/fixtures/traces/02-outcomes.txt"),
-    });
-    let default = launch(replayed.clone());
-    replayed["hostProfile"] = json!("legacy");
-    assert_eq!(texts(&default), texts(&launch(replayed)));
+    let example = root.join("Documentation/examples/02-outcomes.fipe");
+    let trace = root.join("tests/fixtures/traces/02-outcomes.txt");
+    let steps = [
+        json!({ "seq": 4, "type": "request", "command": "threads" }),
+        json!({ "seq": 5, "type": "request", "command": "stackTrace",
+                "arguments": { "threadId": 1 } }),
+        json!({ "seq": 6, "type": "request", "command": "next",
+                "arguments": { "threadId": 1 } }),
+        json!({ "seq": 7, "type": "request", "command": "continue",
+                "arguments": { "threadId": 1 } }),
+    ];
+    let sessions = [
+        (
+            "live",
+            json!({ "program": live, "cwd": dir, "args": ["a", "b"],
+                    "input": " in \n" }),
+            &[][..],
+        ),
+        ("replay", json!({ "program": example, "trace": trace }), &[]),
+        (
+            "host",
+            json!({ "program": example, "trace": trace,
+                    "host": root.join("tests/fixtures/host") }),
+            &[],
+        ),
+        (
+            "stepping",
+            json!({ "program": example, "trace": trace, "stopOnEntry": true }),
+            &steps[..],
+        ),
+        ("badargs", json!({ "program": live, "args": "x" }), &[]),
+        ("noprog", json!({}), &[]),
+        ("std-env", json!({ "program": env }), &[]),
+        ("null", json!({ "program": env, "hostProfile": null }), &[]),
+    ];
+    let recorded = recorded_legacy(dir.to_str().unwrap());
+    assert_eq!(recorded.len(), sessions.len());
+    for ((name, arguments, more), (recorded_name, expected)) in
+        sessions.into_iter().zip(recorded)
+    {
+        assert_eq!(name, recorded_name);
+        let mut profiles = vec![arguments.clone()];
+        // `host` takes no profile, and `null` names none.
+        if !["host", "null"].contains(&name) {
+            let mut named = arguments;
+            named["hostProfile"] = json!("legacy");
+            profiles.push(named);
+        }
+        for arguments in profiles {
+            let mut requests = vec![
+                json!({ "seq": 1, "type": "request", "command": "initialize",
+                        "arguments": { "adapterID": "fipe" } }),
+                json!({ "seq": 2, "type": "request", "command": "launch",
+                        "arguments": arguments }),
+                json!({ "seq": 3, "type": "request",
+                        "command": "configurationDone" }),
+            ];
+            requests.extend_from_slice(more);
+            assert_eq!(drive(&requests), expected, "{name}: {arguments}");
+        }
+    }
 }
 
 #[test]
