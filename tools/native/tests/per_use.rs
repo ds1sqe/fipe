@@ -47,7 +47,7 @@ fn vm(
 /// The drift fixtures whose host calls admission cannot follow: the
 /// std host refuses them at startup, as `fipe run` does, and the pipe,
 /// unadmitted, still runs them.
-const INCOMPLETE: [&str; 4] = ["dispatch", "higher-order", "sequences", "sums"];
+const INCOMPLETE: [&str; 3] = ["higher-order", "sequences", "sums"];
 
 /// The refusal of an [`INCOMPLETE`] fixture on the std host.
 const NOT_ADMITTED: &[u8] = b"fipe: the run is not admitted: \
