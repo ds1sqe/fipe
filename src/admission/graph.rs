@@ -8839,6 +8839,10 @@ impl<'a> Trace<'a> {
                 self.walk_modeled(program, labels, parameters, meter)?,
             ));
         };
+        // A Host-built value's tag, not this type, selects its row.
+        if opaque_meaning(program, receiver) {
+            return Ok((Vec::new(), false));
+        }
         if !crate::vm::admission::concrete_type(shape.result(), meter)? {
             return Ok((Vec::new(), false));
         }

@@ -5612,12 +5612,17 @@ mod vec_opaque {
         let written_sum = "impl P: Add { add: Self -> (self: Self) -> Self \
                            = other self => self }\n\
                            impl P: Zero { zero: Self = mk 0 }";
+        // `len` selects its written row by the tag too.
+        let written_len =
+            "impl P: Len { len: (self: Self) -> Natural = self => 7 }";
         for (rows, walk) in [
             (SHOW, vec![p, "[p] | show"]),
             (SHOW, vec![p, "[p] | map show"]),
             (written_show, vec![p, "[p] | show"]),
             (written_show, vec![p, "[p] | map show"]),
             (written_sum, vec![p, "s = [p] | sum", "1"]),
+            (written_len, vec![p, "len p"]),
+            (written_len, vec![p, "[p] | map len"]),
         ] {
             let [script, checked_script, session, checked_session] =
                 ends_counted_with_header(&walk, None, || header(rows));
