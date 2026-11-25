@@ -206,7 +206,8 @@ fn standalone(
 
 /// An unused function over `Instant` makes each drift program Carried:
 /// it pays the VM's full resource price, natively too, under the std
-/// host; the pipe refuses it before any frame.
+/// host; the pipe refuses it before any frame. The prices include the
+/// reply fit's lookup of each allocation of a reply.
 #[test]
 fn carried_drift_fixtures_pay_the_full_price_natively() {
     const UNUSED: &str = "f: time_types.Instant -> Integer = _ => 1\n";
@@ -217,8 +218,8 @@ fn carried_drift_fixtures_pay_the_full_price_natively() {
         ("functions", 231),
         ("gates", 363),
         ("guards", 206),
-        ("higher-order", 846),
-        ("packs", 447),
+        ("higher-order", 851),
+        ("packs", 453),
         ("prelude", 201),
         ("returned-guards", 255),
         ("sequences", 58),

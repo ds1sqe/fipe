@@ -215,19 +215,22 @@ fn a_host_call_the_budget_cannot_pay_makes_no_request() {
         let at = &source[fault.span.start..fault.span.end];
         // The effects that stand are exactly the full run's first ones,
         // in order, one more each time a call becomes payable: the find
-        // is never asked under a budget that stops the run.
+        // is never asked under a budget that cannot pay its call. One
+        // that pays the call but not the fit of its `Nothing` reply
+        // asks it, then stops at it.
         let asked = keys(&program, &observation.trace);
         assert_eq!(asked, full[..asked.len()], "{budget}: {at}");
         assert!(asked.len() == before || asked.len() == before + 1);
-        assert!(asked.len() < 2, "{budget}: {at}");
         before = asked.len();
-        if at == "find ./x" {
+        if asked.len() == 2 {
+            assert_eq!((at, budget), ("find ./x", units - 1));
+        } else if at == "find ./x" {
             assert_eq!(asked, ["commands.read"], "{budget}");
             seen += 1;
         }
     }
     assert!(seen > 0, "some budget stops at the find");
-    assert_eq!(before, 1, "the read stands once its call is paid");
+    assert_eq!(before, 2, "the find stands once its call is paid");
 }
 
 /// The `with` keys and values open at each host call of a trace.

@@ -1883,7 +1883,8 @@ fn opaque_packed_reply_admission_work_is_independent_of_private_proof() {
     let descriptive = admission_vm(&program, None, true);
     assert!(checked.0.is_ok());
     assert_eq!(checked, descriptive);
-    assert_eq!(checked.3, Some(4));
+    // With the fit's lookup of the pack and `host_built`'s visit of it.
+    assert_eq!(checked.3, Some(6));
     assert_eq!(checked.2, ["number", "echo"]);
     let executable =
         common::executable("opaque-packed-reply-work", &unit, &program);
