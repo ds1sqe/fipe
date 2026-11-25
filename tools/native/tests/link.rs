@@ -238,8 +238,11 @@ fn the_cli_builds_an_object_and_an_executable_of_a_file() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&run.stderr),
-        "fipe: the run is not admitted: the std host does not implement \
-         this member\n"
+        format!(
+            "the run is not admitted for {}: the std host does not \
+             implement this member\n",
+            executable.display()
+        )
     );
     // A request it cannot read is refused with the usage.
     let refused = Command::new(env!("CARGO_BIN_EXE_fipe-native"))

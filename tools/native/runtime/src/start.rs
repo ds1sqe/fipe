@@ -213,8 +213,13 @@ fn admitted(
             return Err(refused(program, sources, &reason));
         }
         Err(AcquireError::Refused(error)) => {
-            let words = fipe_host::admission_words(&error);
-            eprintln!("fipe: the run is not admitted: {words}");
+            // `fipe run` names its entry path; the executable is the entry.
+            let entry = std::env::args_os().next().unwrap_or_default();
+            eprintln!(
+                "the run is not admitted for {}: {}",
+                std::path::Path::new(&entry).display(),
+                fipe_host::admission_words(&error)
+            );
             return Err(2);
         }
     };

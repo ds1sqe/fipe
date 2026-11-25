@@ -49,9 +49,16 @@ fn vm(
 /// unadmitted, still runs them.
 const INCOMPLETE: [&str; 3] = ["higher-order", "sequences", "sums"];
 
-/// The refusal of an [`INCOMPLETE`] fixture on the std host.
-const NOT_ADMITTED: &[u8] = b"fipe: the run is not admitted: \
-    admission cannot follow every host call this code may make\n";
+/// The refusal of an [`INCOMPLETE`] fixture on the std host, which
+/// names the executable as `fipe run` names its entry.
+fn not_admitted(executable: &Path) -> Vec<u8> {
+    format!(
+        "the run is not admitted for {}: admission cannot follow every \
+         host call this code may make\n",
+        executable.display()
+    )
+    .into_bytes()
+}
 
 /// The native executable's charge over the pipe, every call refused.
 fn native(
@@ -262,15 +269,14 @@ fn carried_drift_fixtures_pay_the_full_price_natively() {
         let price = answered(&checked, None, replies);
         let executable = common::executable(name, &unit, &code);
         let unbounded = standalone(&executable, u64::MAX / 4);
-        let baseline = standalone(
-            &common::executable(name, &ordinary, &plain),
-            u64::MAX / 4,
-        );
+        let plain_executable = common::executable(name, &ordinary, &plain);
+        let baseline = standalone(&plain_executable, u64::MAX / 4);
         if INCOMPLETE.contains(&name) {
             // Refused at startup, before the budget or any output.
-            let refused = (Some(2), Vec::new(), NOT_ADMITTED.to_vec());
+            let refused = (Some(2), Vec::new(), not_admitted(&executable));
             assert_eq!(unbounded, refused, "{name}");
             assert_eq!(standalone(&executable, 0), refused, "{name}");
+            let refused = (Some(2), Vec::new(), not_admitted(&plain_executable));
             assert_eq!(baseline, refused, "{name}");
         } else {
             assert_eq!(standalone(&executable, price), unbounded, "{name}");
