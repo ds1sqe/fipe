@@ -377,6 +377,24 @@ fn a_live_run_binds_only_what_the_std_host_implements() {
         ["call extra.ping (()) -> ()\n", "value ()\n"]
     );
     assert_eq!(events(&sent).last().unwrap()["event"], "terminated");
+    // A std member the host directory redeclares keeps the std host's
+    // own declaration live: the launch is refused before the call.
+    std::fs::write(dir.join("host/cli.fipe"), "pub args: Integer\n").unwrap();
+    let program = dir.join("args.fipe");
+    std::fs::write(&program, "use cli\ncli.args\n").unwrap();
+    let (response, sent) = refused_launch(
+        json!({ "program": program, "host": dir.join("host"), "cwd": dir }),
+    );
+    assert_eq!(response["success"], false);
+    assert_eq!(
+        response["message"],
+        format!(
+            "the run is not admitted for {}: the host's handler does not \
+             fit this member's declaration",
+            program.display()
+        )
+    );
+    assert!(sent.is_empty(), "{sent:?}");
 }
 
 #[test]
