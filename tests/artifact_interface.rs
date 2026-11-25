@@ -506,6 +506,21 @@ fn order_refusals() {
             at: find(&bytes, b"m.helper") - 9 - 4
         }
     );
+    // No duplicate original target: two identical members in one source.
+    let (bytes, error) = refusal(|art| {
+        let unit = &art.members[0];
+        art.members[1] = Mem {
+            source: unit.source,
+            kind: unit.kind,
+            name: unit.name.clone(),
+            spans: unit.spans,
+            dependencies: unit.dependencies.clone(),
+        };
+    });
+    let first = find(&bytes, b"m.unit");
+    let index = usize::try_from(first).unwrap() + 1;
+    let second = first + 1 + find(&bytes[index..], b"m.unit");
+    assert_eq!(error, ArtifactError::Order { at: second - 9 - 4 });
     let (bytes, error) = refusal(|art| art.exports.swap(0, 1));
     assert_eq!(
         error,
