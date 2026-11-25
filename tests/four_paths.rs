@@ -5615,6 +5615,16 @@ mod vec_opaque {
         // `len` selects its written row by the tag too.
         let written_len =
             "impl P: Len { len: (self: Self) -> Natural = self => 7 }";
+        // `sort` orders its keys by their tags: a script record laundered
+        // through `P` takes its own `cmp` row, not `P`'s.
+        let written_ord = "impl P: Eq { eq: Self -> (self: Self) -> Bool \
+                           = other self => True }\n\
+                           impl P: Ord { cmp: Self -> (self: Self) -> Ordering \
+                           = other self => Equal }\n\
+                           pub launder: a -> P\npub secret: Integer -> Integer";
+        let k = "type K: Ord { n: Integer }\n\
+                 impl K: Eq { eq = other self => True }\n\
+                 impl K: Ord { cmp = other self => { x = host.secret 8\nEqual } }";
         for (rows, walk) in [
             (SHOW, vec![p, "[p] | show"]),
             (SHOW, vec![p, "[p] | map show"]),
@@ -5623,6 +5633,29 @@ mod vec_opaque {
             (written_sum, vec![p, "s = [p] | sum", "1"]),
             (written_len, vec![p, "len p"]),
             (written_len, vec![p, "[p] | map len"]),
+            (
+                written_ord,
+                vec![
+                    p,
+                    k,
+                    "[host.launder (K 1), host.launder (K 2)] | sort | len",
+                ],
+            ),
+            (
+                written_ord,
+                vec![
+                    p,
+                    k,
+                    "[(host.launder (K 1), 1), (host.launder (K 2), 2)] \
+                     | sort | len",
+                ],
+            ),
+            (written_ord, vec![p, "[host.mk 2, host.mk 1] | sort | len"]),
+            // A derived walk meets whatever the Host built at `Q`.
+            (
+                "pub type Q: Show\npub launder: a -> Q",
+                vec![p, "[host.launder [1]] | show"],
+            ),
         ] {
             let [script, checked_script, session, checked_session] =
                 ends_counted_with_header(&walk, None, || header(rows));

@@ -5369,6 +5369,12 @@ impl WalkedMember {
     const fn label(self) -> &'static str {
         self.labels()[0]
     }
+    /// Whether the ordinary machine selects this member's row by the
+    /// value's tag (a walk, `len`, `concat`), not by a type: the sum's
+    /// `add` goes by its result type and `read` by its target.
+    const fn by_tag(self) -> bool {
+        !matches!(self, Self::Add | Self::Read)
+    }
     /// The fixed result meaning `member_invoke` gives a walk's row; `read`
     /// has the call's own result.
     pub fn result(self, prelude: &crate::value::Prelude) -> Option<Type> {
@@ -5385,10 +5391,19 @@ impl WalkedMember {
     }
 }
 
+/// Whether `ty` is a meaning without constructors: its values are the
+/// Host's, tagged as the Host built them, not by this type.
+pub fn opaque_meaning(program: &crate::mir::Program, ty: &Type) -> bool {
+    matches!(ty, Type::Meaning { index, .. }
+        if program.tables.borrow().meanings.get(*index)
+            .is_some_and(|meaning| meaning.constructors.is_empty()))
+}
+
 /// Select the row of `member` a native enters for a value of type `key`
 /// (by the actual value when there is one, else by the type), as
 /// `member_invoke` and `written_read` select it, and its target as they
-/// call it with the `result` type.
+/// call it with the `result` type. A written row the ordinary machine
+/// selects by tag is unmodelled at an [`opaque_meaning`] key.
 pub fn walked_row(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
@@ -5478,6 +5493,10 @@ pub fn walked_row(
         Some(true) => (),
         Some(false) => return Ok(WalkedComparison::Unmodeled),
         None => return Ok(WalkedComparison::Structural),
+    }
+    // A Host-built value's tag, not its opaque type, selects its row.
+    if member.by_tag() && receiver.is_none() && opaque_meaning(program, key) {
+        return Ok(WalkedComparison::Unmodeled);
     }
     let arity = member.arity();
     Ok(
@@ -5596,7 +5615,8 @@ type KeyPosition = (
 /// tuple parts, sequence elements and packed payloads, as `ordered_children`
 /// and `child` project them. `None` when a reachable position may select a
 /// row the graph cannot enter at a known field: a declared row, a packed or
-/// open type, or a written row under a sequence or multi-constructor record.
+/// open type, a written row at an opaque type (see [`walked_row`]), or a
+/// written row under a sequence or multi-constructor record.
 #[expect(
     clippy::too_many_lines,
     reason = "one explicit-stack walk over the key's positions"

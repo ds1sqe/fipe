@@ -1506,12 +1506,18 @@ const fn collection_parameter(
     }
 }
 
-/// Whether `ty` is a meaning without constructors: its values are the
-/// Host's, tagged as the Host built them, not by this type.
-fn opaque_meaning(program: &crate::mir::Program, ty: &ir::Type) -> bool {
-    matches!(ty, ir::Type::Meaning { index, .. }
-        if program.tables.borrow().meanings.get(*index)
-            .is_some_and(|meaning| meaning.constructors.is_empty()))
+/// Whether `ty` is a meaning without constructors outside the prelude: a
+/// Host value whose tag, whatever the Host built, decides what a walk over
+/// it meets, not this type.
+fn host_opaque(program: &crate::mir::Program, ty: &ir::Type) -> bool {
+    let ir::Type::Meaning { index, .. } = ty else {
+        return false;
+    };
+    let tables = program.tables.borrow();
+    tables.meanings.get(*index).is_some_and(|meaning| {
+        meaning.constructors.is_empty()
+            && Some(meaning.namespace) != tables.prelude_namespace
+    })
 }
 
 fn primitive_type(ty: &ir::Type, prelude: &Prelude) -> bool {
@@ -8839,10 +8845,6 @@ impl<'a> Trace<'a> {
                 self.walk_modeled(program, labels, parameters, meter)?,
             ));
         };
-        // A Host-built value's tag, not this type, selects its row.
-        if opaque_meaning(program, receiver) {
-            return Ok((Vec::new(), false));
-        }
         if !crate::vm::admission::concrete_type(shape.result(), meter)? {
             return Ok((Vec::new(), false));
         }
@@ -8907,7 +8909,7 @@ impl<'a> Trace<'a> {
         }
         if !matches!(result, ir::Type::Meaning { arguments, .. } if arguments.is_empty())
             || !self.data_only(program, result, meter)?
-            || opaque_meaning(program, result)
+            || crate::vm::admission::opaque_meaning(program, result)
             || !Self::prelude_arguments(program, shape.parameters(), meter)?
         {
             return Ok((Vec::new(), false));
@@ -9040,7 +9042,8 @@ impl<'a> Trace<'a> {
     }
 
     /// Whether a structural walk over values of the `parameters` types can
-    /// select no written row of the `labels` members at any position.
+    /// select no written row of the `labels` members at any position: no
+    /// position is a written receiver or a [`host_opaque`] type.
     fn walk_modeled(
         &self,
         program: &crate::mir::Program,
@@ -9097,7 +9100,7 @@ impl<'a> Trace<'a> {
                 }
                 ir::Type::Array { element, .. } => push(element, &[], &[])?,
                 ir::Type::Meaning { index, arguments } => {
-                    if written.contains(index) {
+                    if written.contains(index) || host_opaque(program, &ty) {
                         return Ok(false);
                     }
                     let meaning =
@@ -9129,9 +9132,10 @@ impl<'a> Trace<'a> {
     /// with no argument sources, where a data-only parameter reads as
     /// `Data`. Positions below a written row are walked too, an
     /// over-approximation. Any other member falls back to
-    /// [`Self::walk_modeled`]. A host row, a row at a generic instance or at
-    /// a type that is not data-only, and a row that is not a plain function
-    /// or that admits its input by a contract stay unmodelled.
+    /// [`Self::walk_modeled`]. A [`host_opaque`] position, a host row, a
+    /// row at a generic instance or at a type that is not data-only, and a
+    /// row that is not a plain function or that admits its input by a
+    /// contract stay unmodelled.
     #[expect(
         clippy::too_many_lines,
         reason = "one explicit-stack walk over the walked types' positions"
@@ -9187,6 +9191,9 @@ impl<'a> Trace<'a> {
             }
             meter.nodes(1)?;
             seen.push(ty.clone());
+            if host_opaque(program, &ty) {
+                return Ok((targets, false));
+            }
             if let ir::Type::Meaning { index, arguments } = &ty {
                 if written.contains(index) {
                     // Without a static type the walk selects by the tag
@@ -9209,9 +9216,7 @@ impl<'a> Trace<'a> {
                             return Ok((targets, false));
                         }
                         WalkedComparison::Definition(body, meanings, _) => {
-                            if !self.data_only(program, &ty, meter)?
-                                || opaque_meaning(program, &ty)
-                            {
+                            if !self.data_only(program, &ty, meter)? {
                                 return Ok((targets, false));
                             }
                             let Some(target) = self.enter_row(
@@ -9438,8 +9443,9 @@ impl<'a> Trace<'a> {
     /// reader of it needs no value source: the reply gate refuses any
     /// value that does not fit its result type. An opaque value is the
     /// Host's own and no code can open it, but its tag is whatever the
-    /// Host built, so a row selected by tag needs [`opaque_meaning`]
-    /// excluded too. A parameter (an open generic) is not data-only.
+    /// Host built, so `walked_row` leaves a row the ordinary machine
+    /// selects by tag unmodelled at such a type. A parameter (an open
+    /// generic) is not data-only.
     fn data_only(
         &self,
         program: &crate::mir::Program,
