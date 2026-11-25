@@ -342,7 +342,8 @@ mod tests {
 
     #[test]
     fn nested_instant_pays_for_projection_and_reply_at_the_exact_budget() {
-        for budget in [147, 189, 190] {
+        // The reply's fit pays one lookup for its `Ok` record.
+        for budget in [147, 190, 191] {
             let code = checked(NOW);
             assert!(code.for_native(&[], |_| ()).is_err());
             code.with_data_machine(Some(budget), |program, vm| {
@@ -364,7 +365,7 @@ mod tests {
                         .issue(&ty, Rc::from(&b"clock"[..]));
                     let ok = Prelude::new(&program.tables.borrow()).ok(value);
                     let result = vm.reply(Reply::Value(Ok(ok.clone())));
-                    if budget == 190 {
+                    if budget == 191 {
                         assert_eq!(result, Done(Ok(ok)));
                     } else {
                         assert!(matches!(
@@ -491,7 +492,7 @@ pub generic: () -> Wrap<Integer -> Integer>",
                 ResourceDomain::new().issue(&ty, Rc::from(&b"clock"[..]));
             let ok = Prelude::new(&program.tables.borrow()).ok(value);
             assert_eq!(vm.reply(Reply::Value(Ok(ok.clone()))), Done(Ok(ok)));
-            assert_eq!(vm.charged(), 190);
+            assert_eq!(vm.charged(), 191);
         });
     }
 

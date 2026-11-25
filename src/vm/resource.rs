@@ -1577,7 +1577,7 @@ impl Frozen {
                 };
                 return self.associated(ty, packed, work);
             }
-            if !super::fits::host_built(value, *index, tables) {
+            if !super::fits::host_built(value, ty, tables, work)? {
                 return Ok(false);
             }
         } else {
@@ -1630,17 +1630,20 @@ impl Frozen {
         let root =
             materialize(&self.root.0[0], &[], &[], &empty, work, &mut Ok)?;
         let mut pending = vec![(value, root)];
-        let mut seen: Vec<((u8, usize), Forest)> = Vec::new();
+        // As `fits::visit`: one lookup per allocation and one comparison
+        // per type it already met.
+        let mut seen: alloc::collections::BTreeMap<(u8, usize), Vec<Forest>> =
+            alloc::collections::BTreeMap::new();
         while let Some((value, ty)) = pending.pop() {
             work.pay(1)?;
             let ty = &ty.0[0];
             if let Some(identity) = allocation(value) {
+                work.pay(1)?;
+                let met = seen.entry(identity).or_default();
                 let mut known = false;
-                for (prior, expected) in &seen {
+                for expected in met.iter() {
                     work.pay(1)?;
-                    if *prior == identity
-                        && equal(ty, &expected.0[0], work, &mut |a, b| a == b)?
-                    {
+                    if equal(ty, &expected.0[0], work, &mut |a, b| a == b)? {
                         known = true;
                         break;
                     }
@@ -1648,10 +1651,7 @@ impl Frozen {
                 if known {
                     continue;
                 }
-                seen.push((
-                    identity,
-                    materialize(ty, &[], &[], &empty, work, &mut Ok)?,
-                ));
+                met.push(materialize(ty, &[], &[], &empty, work, &mut Ok)?);
             }
             let mut queue = |value, part: &Type| -> Result<(), Reason> {
                 pending.push((

@@ -38,12 +38,16 @@ const ARGS: [usize; 4] = [0, 1, 16, 4096];
 const LOOKUPS: [usize; 2] = [1, 10_000];
 const ENUMERATIONS: [usize; 2] = [1, 100];
 
-/// Charge units of one `env.get` in [`GET`]: the call and its match,
-/// a present value one `len` more than an absent one or an error.
-const GET_PRESENT: u64 = 15;
-const GET_ABSENT: u64 = 13;
-/// Charge units of one `env.vars` in [`VARS`], whatever its length.
-const VARS_CALL: u64 = 15;
+/// Charge units of one `env.get` in [`GET`]: the call, the reply fit's
+/// lookup of its two records and its match, a present value one `len`
+/// more than an absent one or an error.
+const GET_PRESENT: u64 = 17;
+const GET_ABSENT: u64 = 15;
+/// Charge units of one `env.vars` in [`VARS`] over no variables, the
+/// reply fit's lookup of its record and vector included; each variable
+/// adds [`VARS_ROW`], the lookup of its pair.
+const VARS_CALL: u64 = 17;
+const VARS_ROW: u64 = 1;
 
 /// One lookup of `K0000`: its length, 0 when absent, 100 refused.
 const GET: &str =
@@ -282,29 +286,23 @@ fn get_costs_one_call_and_a_fixed_charge_per_lookup() {
 }
 
 /// Every entries and enumerations size: one call per enumeration, and
-/// one charge per enumeration whatever its length.
+/// a charge per enumeration linear in its length, so the run's budget
+/// bounds the reply fit's work over the variables.
 #[test]
-fn vars_costs_one_call_and_a_fixed_charge_per_enumeration() {
+fn vars_costs_one_call_and_a_charge_linear_in_its_length() {
     let scripts = ENUMERATIONS.map(|times| (times, repeated(VARS, times)));
-    let mut charges = BTreeMap::new();
     for entries in ENTRIES {
         let rows = provider(entries);
+        let mut charges = Vec::new();
         for (times, script) in &scripts {
             let ran = run(&mut custom(vec![], &rows), script);
             assert_eq!(int(&ran), times * entries);
             assert_eq!(ran.calls, *times);
-            charges.entry(*times).or_insert_with(BTreeSet::new);
-            charges.get_mut(times).unwrap().insert(ran.charged);
+            charges.push((*times, ran.charged));
         }
+        let per = VARS_CALL + VARS_ROW * u64::try_from(entries).unwrap();
+        assert_linear(&charges, per, &format!("vars over {entries}"));
     }
-    let charges: Vec<_> = charges
-        .into_iter()
-        .map(|(times, charged)| {
-            assert_eq!(charged.len(), 1, "{times}: {charged:?}");
-            (times, charged.into_iter().next().unwrap())
-        })
-        .collect();
-    assert_linear(&charges, VARS_CALL, "vars");
     for (times, script) in &scripts {
         let ran = run(&mut standard(vec![]), script);
         assert_eq!(int(&ran), times * 100_000, "refused");

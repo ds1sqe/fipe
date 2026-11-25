@@ -2319,15 +2319,118 @@ fn opaque_shared_data_echo_keeps_native_aliases_and_all_budget_observations() {
             );
         }
     }
+    // The data walk's visit and edge, and `host_built`'s visit.
     assert_eq!(
         whole[1] - whole[0],
-        2,
+        3,
         "expanded control still has distinct allocation work"
     );
     assert_eq!(
         graph_echo_vm(&program, &decoded, None),
         graph_echo_vm(&program, &shared, None)
     );
+}
+
+/// The reply fit pays for the allocations it looks up, linearly and
+/// alike on the VM and natively: each pair of a `Vec<Integer * Integer>`
+/// reply costs one unit more, whatever the reply's size.
+#[test]
+fn a_reply_s_fit_costs_one_unit_per_allocation_as_on_the_vm() {
+    let header = "pub rows: Integer -> Vec<Integer * Integer>";
+    let source = "use probe\nlen (probe.rows 1)";
+    let (unit, program) =
+        Unit::new(source, vec![("probe".into(), header.into())], vec![])
+            .unwrap();
+    let executable = common::executable("reply-fit-scale", &unit, &program);
+    let mut charged = Vec::new();
+    for n in [0, 1, 16, 256, 4096] {
+        let reply = |_: &Request| {
+            Value::seq(
+                (0..n)
+                    .map(|i| {
+                        Value::Tuple(std::rc::Rc::new(vec![
+                            Value::Int(i),
+                            Value::Int(i),
+                        ]))
+                    })
+                    .collect(),
+            )
+        };
+        let vm = host_run_vm(&program, None, reply);
+        let native = host_run_native(&executable, None, reply);
+        assert_eq!(vm.0, Ok(Value::Int(n)), "{n}");
+        assert_eq!(native.0, vm.0, "{n}");
+        assert_eq!(native.3, vm.3, "units at {n}");
+        charged.push((n, vm.3));
+    }
+    let (_, base) = charged[0];
+    for &(n, units) in &charged {
+        assert_eq!(units, base + u64::try_from(n).unwrap(), "{charged:?}");
+    }
+}
+
+/// A Host's reply of a script's record packed to a Prelude claim does
+/// not fit its opaque `Src`: the VM and the executable Fault at the same
+/// span with equal units, as for the bare record; a pack of an integer
+/// still fits.
+#[test]
+fn a_script_record_packed_to_a_prelude_claim_is_no_host_opaque_reply() {
+    let source = "type K: Show { n: Integer }\n\
+                  impl K: Show { show = self => \"k\" }\n\
+                  s: Src = \"x\"\n1";
+    let (unit, program) = unit(source);
+    let executable = common::executable("packed-launder", &unit, &program);
+    let tables = program.tables.borrow();
+    let prelude = fipe::value::Prelude::new(&tables);
+    let named = |label: &str| fipe::ir::Type::Meaning {
+        index: tables
+            .meanings
+            .iter()
+            .position(|m| {
+                m.label == label
+                    && (label == "K"
+                        || Some(m.namespace) == tables.prelude_namespace)
+            })
+            .unwrap(),
+        arguments: vec![],
+    };
+    let k = Value::Record(std::rc::Rc::new(fipe::value::Record {
+        meaning: tables.meanings.iter().position(|m| m.label == "K").unwrap(),
+        constructor: 0,
+        fields: vec![Value::Int(1)],
+    }));
+    let packed = |source, payload: &Value| {
+        Value::Packed(std::rc::Rc::new(
+            fipe::value::Packed::from_data(source, named("Show"), payload)
+                .unwrap(),
+        ))
+    };
+    for (reply, fits) in [
+        (packed(named("Integer"), &Value::Int(1)), true),
+        (k.clone(), false),
+        (packed(named("K"), &k), false),
+    ] {
+        let answer = |_: &Request| prelude.ok(reply.clone());
+        let vm = host_run_vm(&program, None, answer);
+        let native = host_run_native(&executable, None, answer);
+        assert_eq!(native.0, vm.0, "{reply:?}");
+        assert_eq!(native.3, vm.3, "units: {reply:?}");
+        match &vm.0 {
+            Ok(value) => {
+                assert!(fits, "{reply:?}");
+                assert_eq!(*value, Value::Int(1));
+            }
+            Err(fault) => {
+                assert!(!fits, "{reply:?}");
+                assert_eq!(
+                    fault.reason,
+                    Reason::Host(
+                        "the reply is not a Result<Src, ParseError>".into()
+                    )
+                );
+            }
+        }
+    }
 }
 
 fn shared_size_source(depth: usize) -> String {

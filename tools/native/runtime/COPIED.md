@@ -23,12 +23,12 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/slots.rs` | `src/vm/step.rs` | `e603e1f358e31444` | a field read, a switch's key, an unset global's body run first, or its Fault at the reading site when it has none |
 | `src/ops/slots.rs` | `src/vm/globals.rs` | `47ec510212ffec20` | the globals a step reads, before it runs |
 | `src/ops/calls.rs` | `src/vm/calls.rs` | `f41281e289a40301` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
-| `src/ops/calls.rs` | `src/vm/resource.rs` | `f964f2350ae4b733` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
+| `src/ops/calls.rs` | `src/vm/resource.rs` | `7981105759ef8d64` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls.rs` | `src/vm/step.rs` | `e603e1f358e31444` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `src/vm/pending.rs` | `9164053018f61a71` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `fcb0ad583a11b440` | what an invocation runs |
-| `src/ops/calls.rs` | `src/vm.rs` | `3647bc2dee96c013` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
-| `src/ops/mod.rs` | `src/vm.rs` | `3647bc2dee96c013` | a Fault at a node; a frame's witnesses substituted in a type |
+| `src/ops/calls.rs` | `src/vm.rs` | `b62becacefecd684` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
+| `src/ops/mod.rs` | `src/vm.rs` | `b62becacefecd684` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `src/vm/step.rs` | `e603e1f358e31444` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `e7c05c37b0a9ee69` | a row by a witness or a value's tag; a packed receiver unpacked |
 | `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `6e9302f446f37315` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
@@ -38,16 +38,16 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/higher.rs` | `src/vm/pending.rs` | `9164053018f61a71` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `src/vm/order.rs` | `fcd78a958930a0fe` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `d45113b4908bba08` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
-| `src/ops/predicates.rs` | `src/vm/resource.rs` | `f964f2350ae4b733` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
+| `src/ops/predicates.rs` | `src/vm/resource.rs` | `7981105759ef8d64` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
 | `src/ops/predicates.rs` | `src/value/resource.rs` | `4f88e5ee1eae65d4` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/entries.rs` | `src/vm/entries.rs` | `6da22fee28e2ab33` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
 | `src/ops/entries.rs` | `src/vm/step.rs` | `e603e1f358e31444` | the `Enter` statement |
 | `src/ops/casts.rs` | `src/vm/casts.rs` | `aadbd4b5a7d742a4` | the casts' rows |
-| `src/ops/fits.rs` | `src/vm/fits.rs` | `7894cdc4d555d572` | the shape a reply must have, whole |
+| `src/ops/fits.rs` | `src/vm/fits.rs` | `522f4f619faf8acd` | the shape a reply must have, whole |
 | `src/ops/fits.rs` | `src/value/resource.rs` | `4f88e5ee1eae65d4` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
 | `src/abi.rs` | `src/vm/frames.rs` | `3a2a072aac2d67b0` | a frame's locals as it opens |
-| `src/ops/priced.rs` | `src/vm/resource.rs` | `f964f2350ae4b733` | the full resource price: type copies, selection, packed metadata, the frozen reply and input expectation |
-| `src/ops/priced.rs` | `src/vm/fits.rs` | `7894cdc4d555d572` | a source or retained receiver fitted at the full price |
+| `src/ops/priced.rs` | `src/vm/resource.rs` | `7981105759ef8d64` | the full resource price: type copies, selection, packed metadata, the frozen reply and input expectation |
+| `src/ops/priced.rs` | `src/vm/fits.rs` | `522f4f619faf8acd` | a source or retained receiver fitted at the full price |
 | `src/ops/priced.rs` | `src/vm/dispatch.rs` | `e7c05c37b0a9ee69` | charged selection and unpacking, the resource pair |
 
 ## VM lifecycle/context review (2026-10-23)
@@ -448,3 +448,25 @@ under `Work::new(left)`: `Packed::pack_current` (`pack`),
 The issued-resource `per_use` test packs an `Instant` and unpacks it
 by its tag at the VM's price on both backends; the `packs` drift
 fixture keeps its pins.
+
+## Linear reply fit and charged host_built review
+
+`src/vm/fits.rs` `visit` keeps the types each allocation was fitted at
+in a map by identity: one unit per allocation looked up and one per
+type it already met, on the meter of the data walk (`scan` in the
+ordinary mode, `paid` in the receiver modes), so the fit is linear and
+the ordinary fit pays it into the run. `host_built` takes the opaque
+type and the data walk's meter: a pack whose target is that type
+itself fits unwalked; any other pack's payload is walked as well as
+its target type, and each allocation visited costs one unit.
+`Frozen::fits` in `src/vm/resource.rs` keeps the same map, and its
+`fits_nominal` passes the type and its work. `src/vm.rs` changed only
+by the `Machine::withdraw` doc.
+
+- `fits.rs` copy: `fit` keeps the map and pays the same units;
+  `meaning` passes the type to `host_built`, which pays through `pay`.
+- `priced.rs`: `fit` and `Frozen::fits` keep the map at the same
+  price; `opaque` and `Frozen::fits_nominal` pass the type and `pay`.
+  The receiver `opaque` arm has no association test: a pack holding a
+  resource is made natively only by `Packed::pack_current`, which
+  always captures one, so the VM's test holds for every value there.

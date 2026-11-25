@@ -776,17 +776,18 @@ fn fit(
     let empty = ir::Tables::default();
     let mut pending =
         vec![(value, Types(vec![copy(&empty, ty, &[], &[], node)?]))];
-    let mut seen: Vec<((u8, usize), Types)> = Vec::new();
+    // One unit per allocation looked up and one per type it already met.
+    let mut seen: BTreeMap<(u8, usize), Vec<Types>> = BTreeMap::new();
     while let Some((value, owned)) = pending.pop() {
         pay(1, node)?;
         let ty = &owned.0[0];
         if let Some(identity) = allocation(value) {
+            pay(1, node)?;
+            let met = seen.entry(identity).or_default();
             let mut known = false;
-            for (prior, expected) in &seen {
+            for expected in met.iter() {
                 pay(1, node)?;
-                if *prior == identity
-                    && equal_current(ty, &expected.0[0], node)?
-                {
+                if equal_current(ty, &expected.0[0], node)? {
                     known = true;
                     break;
                 }
@@ -794,8 +795,7 @@ fn fit(
             if known {
                 continue;
             }
-            let copied = copy(&empty, ty, &[], &[], node)?;
-            seen.push((identity, Types(vec![copied])));
+            met.push(Types(vec![copy(&empty, ty, &[], &[], node)?]));
         }
         let mut queue =
             |value, part: &Type, parameters: &[usize], arguments: &[Type]| {
@@ -949,7 +949,7 @@ fn fit_nominal<'v>(
 }
 
 /// `fits::opaque` of a source or retained receiver: Host-built data, or
-/// a pack whose target is the opaque type itself, validated.
+/// a checked pack whose target is the opaque type itself, validated.
 fn opaque(
     value: &Value,
     ty: &Type,
@@ -957,9 +957,14 @@ fn opaque(
     node: usize,
 ) -> Result<bool, Faulted> {
     if data_only(value, node)? {
-        return Ok(matches!(ty, Type::Meaning { index, .. }
-            if super::fits::host_built(value, *index, tables)));
+        return super::fits::host_built(value, ty, tables, &mut |units| {
+            pay(units, node)
+        });
     }
+    // The VM also requires the pack's association here. A pack holding a
+    // resource is made natively only by `Packed::pack_current`, which
+    // always captures one, so the VM's test holds for every value that
+    // reaches this arm.
     let Value::Packed(packed) = value else {
         return Ok(false);
     };
@@ -1677,17 +1682,17 @@ impl Frozen {
         let empty = ir::Tables::default();
         let root = copy(&empty, &self.root.0[0], &[], &[], node)?;
         let mut pending = vec![(value, Types(vec![root]))];
-        let mut seen: Vec<((u8, usize), Types)> = Vec::new();
+        let mut seen: BTreeMap<(u8, usize), Vec<Types>> = BTreeMap::new();
         while let Some((value, owned)) = pending.pop() {
             pay(1, node)?;
             let ty = &owned.0[0];
             if let Some(identity) = allocation(value) {
+                pay(1, node)?;
+                let met = seen.entry(identity).or_default();
                 let mut known = false;
-                for (prior, expected) in &seen {
+                for expected in met.iter() {
                     pay(1, node)?;
-                    if *prior == identity
-                        && equal_current(ty, &expected.0[0], node)?
-                    {
+                    if equal_current(ty, &expected.0[0], node)? {
                         known = true;
                         break;
                     }
@@ -1695,8 +1700,7 @@ impl Frozen {
                 if known {
                     continue;
                 }
-                let copied = copy(&empty, ty, &[], &[], node)?;
-                seen.push((identity, Types(vec![copied])));
+                met.push(Types(vec![copy(&empty, ty, &[], &[], node)?]));
             }
             let mut queue = |value, part: &Type| {
                 let copied = copy(&empty, part, &[], &[], node)?;
@@ -1825,7 +1829,9 @@ impl Frozen {
                     _ => Ok(false),
                 };
             }
-            if !super::fits::host_built(value, *index, tables) {
+            if !super::fits::host_built(value, ty, tables, &mut |units| {
+                pay(units, node)
+            })? {
                 return Ok(false);
             }
         } else {
@@ -2007,10 +2013,12 @@ mod tests {
         0
     }
 
-    /// A script's record, or a pack to a script's type, does not fit the
-    /// host's opaque `Src` on any of the three native fits (the reply's,
-    /// the carried reply's and a receiver's); the host's own `Entry`, the
-    /// Prelude's, text and a script's record packed to `Src` do.
+    /// A script's record, bare or packed to a claim other than `Src`, or
+    /// a pack to a script's type, does not fit the host's opaque `Src` on
+    /// any of the three native fits (the reply's, the carried reply's and
+    /// a receiver's); the host's own `Entry`, the Prelude's, text, a pack
+    /// of such data and a script's record packed to `Src` itself do. A
+    /// receiver's resource pack fits only at its own target.
     fn opaque_fits(out: &mut Value) -> u32 {
         let ctx = Ctx::get();
         assert!(ctx.charges, "a carried run pays the full price");
@@ -2045,9 +2053,27 @@ mod tests {
                     .unwrap(),
             ))
         };
+        let show = Type::Meaning {
+            index: tables
+                .meanings
+                .iter()
+                .position(|m| {
+                    m.label == "Show"
+                        && Some(m.namespace) == tables.prelude_namespace
+                })
+                .unwrap(),
+            arguments: vec![],
+        };
+        let integer = Type::Meaning {
+            index: prelude.integer.unwrap(),
+            arguments: vec![],
+        };
         let cases = [
             (packed(k.clone(), src.clone(), record("K", 1)), true),
-            (packed(Type::Unit, k, Value::Unit), false),
+            (packed(integer, show.clone(), Value::Int(1)), true),
+            (packed(Type::Unit, k.clone(), Value::Unit), false),
+            (packed(k.clone(), show.clone(), record("K", 1)), false),
+            (prelude.just(packed(k, show.clone(), record("K", 1))), false),
             (Value::text("in.txt"), true),
             (record("Entry", 4), true),
             (prelude.just(Value::Int(1)), true),
@@ -2069,6 +2095,22 @@ mod tests {
             );
             assert_eq!(fit(value, &src, &tables, prelude, node), Ok(*fits));
         }
+        let issued =
+            ResourceType::registered(&tables, "time_types", "Instant").unwrap();
+        let instant = issued.current_type(&tables, None).0.unwrap();
+        let resource =
+            ResourceDomain::new().issue(&issued, Rc::from(&b"i"[..]));
+        for (target, fits) in [(src.clone(), true), (show, false)] {
+            let (pack, _) = Packed::pack_current(
+                instant.clone(),
+                target,
+                resource.clone(),
+                &tables,
+                None,
+            );
+            let pack = Value::Packed(Rc::new(pack.unwrap()));
+            assert_eq!(fit(&pack, &src, &tables, prelude, node), Ok(fits));
+        }
         drop(tables);
         let expected = Frozen::capture(&ctx, &src, node).unwrap();
         let tables = ctx.tables();
@@ -2089,6 +2131,7 @@ mod tests {
             "use time_effects\ntype K { n: Integer }\n\
              f: (Src * Entry * Maybe<K>) -> Integer = _ => 1\n\
              g: time_types.Instant -> Integer = _ => 1\n\
+             s: Show = 1\n\
              1 == 1",
             host,
             vec![],

@@ -125,16 +125,10 @@ fn fit(
     }
     let mut work =
         vec![(value, Rc::new(Meaning::new(super::dispatch::copy(ty))))];
-    let mut seen: Vec<((u8, usize), Rc<Meaning>)> = Vec::new();
+    let mut seen = Seen::new();
     while let Some((value, ty)) = work.pop() {
-        if let Some(identity) = allocation(value) {
-            if seen.iter().any(|(known, expected)| {
-                *known == identity
-                    && super::dispatch::equal(expected.as_type(), ty.as_type())
-            }) {
-                continue;
-            }
-            seen.push((identity, Rc::clone(&ty)));
+        if met(&mut seen, value, &ty, pay)? {
+            continue;
         }
         let fits = match (ty.as_type(), value) {
             (ir::Type::Unit, Value::Unit)
@@ -203,7 +197,11 @@ fn fit(
                 part.is_some()
             }
             (ir::Type::Meaning { index, arguments }, value) => meaning(
-                value, *index, arguments, tables, prelude, &mut work, pay,
+                value,
+                (ty.as_type(), *index, arguments),
+                (tables, prelude),
+                &mut work,
+                pay,
             )?,
             _ => false,
         };
@@ -214,14 +212,39 @@ fn fit(
     Ok(true)
 }
 
+/// Each allocation's types fitted so far, by its identity.
+type Seen = std::collections::HashMap<(u8, usize), Vec<Rc<Meaning>>>;
+
+/// Whether `value`'s allocation was already fitted at `ty`, recorded if
+/// not. As the VM: one unit per allocation looked up and one per type it
+/// already met, linear in the reply.
+fn met(
+    seen: &mut Seen,
+    value: &Value,
+    ty: &Rc<Meaning>,
+    pay: &mut impl FnMut(u64) -> Result<(), Reason>,
+) -> Result<bool, Reason> {
+    let Some(identity) = allocation(value) else {
+        return Ok(false);
+    };
+    pay(1)?;
+    let met = seen.entry(identity).or_default();
+    for expected in met.iter() {
+        pay(1)?;
+        if super::dispatch::equal(ty.as_type(), expected.as_type()) {
+            return Ok(true);
+        }
+    }
+    met.push(Rc::clone(ty));
+    Ok(false)
+}
+
 /// Whether `value` is of meaning `index`: a primitive by its kind, a
 /// sequence with its elements queued, a record with its fields queued.
 fn meaning<'v>(
     value: &'v Value,
-    index: usize,
-    arguments: &[ir::Type],
-    tables: &ir::Tables,
-    prelude: &Prelude,
+    (ty, index, arguments): (&ir::Type, usize, &[ir::Type]),
+    (tables, prelude): (&ir::Tables, &Prelude),
     work: &mut Vec<(&'v Value, Rc<Meaning>)>,
     pay: &mut impl FnMut(u64) -> Result<(), Reason>,
 ) -> Result<bool, Reason> {
@@ -259,7 +282,7 @@ fn meaning<'v>(
     // An opaque type's values are the host's to choose, of what it can build.
     if meaning.constructors.is_empty() {
         return Ok(!scan_carriers(core::iter::once(value), pay)?.0
-            && host_built(value, index, tables));
+            && host_built(value, ty, tables, pay)?);
     }
     let Value::Record(record) = value else {
         return Ok(false);
@@ -285,21 +308,33 @@ fn meaning<'v>(
     Ok(true)
 }
 
-/// Whether every record in `value`, and every pack's target type, names
-/// a meaning of the Prelude or of the module that declared `opaque`. A
-/// script's record handed back as a Host's opaque type would select its
-/// own rows by tag where the static type names none.
-// ponytail: unmetered, but it visits each allocation once, after
-// the carrier scan paid for the same walk; a record of another Host
-// module is refused too, widen to every Host namespace when one needs it.
-pub(super) fn host_built(
+/// Whether `value` is what the Host that declared the opaque type `ty`
+/// could build: a pack whose claim is `ty` itself, or data whose every
+/// record, every pack's target type and every pack's payload name a
+/// meaning of the Prelude or of that Host's module. A script's record
+/// handed back at `ty`, bare or packed to another claim, would select
+/// its own rows by tag where the static type names none. Each allocation
+/// visited costs one unit on `pay`, the meter of the carrier scan before.
+// ponytail: a record of another Host module is refused too; widen to
+// every Host namespace when one needs it.
+pub(super) fn host_built<E>(
     value: &Value,
-    opaque: usize,
+    ty: &ir::Type,
     tables: &ir::Tables,
-) -> bool {
-    let Some(home) = tables.meanings.get(opaque).map(|m| m.namespace) else {
-        return false;
+    pay: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<bool, E> {
+    let ir::Type::Meaning { index, .. } = ty else {
+        return Ok(false);
     };
+    let Some(home) = tables.meanings.get(*index).map(|m| m.namespace) else {
+        return Ok(false);
+    };
+    if let Value::Packed(packed) = value {
+        if super::dispatch::equal(packed.target_type(), ty) {
+            pay(1)?;
+            return Ok(true);
+        }
+    }
     let host = |index: usize| {
         tables.meanings.get(index).is_some_and(|meaning| {
             meaning.namespace == home
@@ -310,8 +345,11 @@ pub(super) fn host_built(
     let mut values = vec![value];
     let mut types = Vec::new();
     while let Some(value) = values.pop() {
-        if allocation(value).is_some_and(|identity| !seen.insert(identity)) {
-            continue;
+        if let Some(identity) = allocation(value) {
+            if !seen.insert(identity) {
+                continue;
+            }
+            pay(1)?;
         }
         match value {
             Value::Seq(parts) | Value::Tuple(parts) => {
@@ -319,13 +357,14 @@ pub(super) fn host_built(
             }
             Value::Record(record) => {
                 if !host(record.meaning) {
-                    return false;
+                    return Ok(false);
                 }
                 values.extend(&record.fields);
             }
-            // A pack is read through its own target type, so only that
-            // type must name what the Host could build.
-            Value::Packed(packed) => types.push(packed.target_type()),
+            Value::Packed(packed) => {
+                types.push(packed.target_type());
+                values.push(packed.value());
+            }
             _ => {}
         }
     }
@@ -333,7 +372,7 @@ pub(super) fn host_built(
         match ty {
             ir::Type::Meaning { index, arguments } => {
                 if !host(*index) {
-                    return false;
+                    return Ok(false);
                 }
                 types.extend(arguments);
             }
@@ -354,7 +393,7 @@ pub(super) fn host_built(
             | ir::Type::Number(_) => {}
         }
     }
-    true
+    Ok(true)
 }
 
 /// A type in the language's spelling, with an article: `an Integer`,

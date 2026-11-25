@@ -405,7 +405,9 @@ mod input_work_tests {
         let line = program.bodies[program.main].node;
         let spot = fipe::vm::input_spot(&program).unwrap();
         let input = Value::Tuple(Rc::new(vec![Value::Int(7), Value::Int(8)]));
-        for allowance in [0, 4] {
+        // The carrier scan's 5 units, then the fit's lookup of the pair
+        // and `host_built`'s visit of it.
+        for allowance in [0, 4, 6] {
             ENTERED.store(false, Ordering::SeqCst);
             STATE.set(Some(State::new(
                 program.clone(),
@@ -432,13 +434,13 @@ mod input_work_tests {
         }
         STATE.set(Some(State::new(
             program,
-            Some(5),
+            Some(7),
             Host::open(fipe_host::SourceProfile::Legacy, None).unwrap(),
         )));
         let admitted = ops::misfit(&input, &spot);
         let state = STATE.take().unwrap();
         assert_eq!(admitted, Ok(None));
-        assert_eq!(state.charged, 5);
+        assert_eq!(state.charged, 7);
     }
 }
 

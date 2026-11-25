@@ -8,7 +8,7 @@ use crate::{
     ir,
     value::{Prelude, Value},
 };
-use alloc::{format, string::String, vec, vec::Vec};
+use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 use core::fmt::Write as _;
 
 /// Whether `value` has the shape of `ty`; one value at a time from a
@@ -153,19 +153,23 @@ fn visit<'a>(
     paid.transfer_alloc::<(&Value, Forest)>(1)?;
     let mut pending =
         vec![(value, materialize(ty, &[], &[], syntax, paid, &mut Ok)?)];
-    let mut seen: Vec<((u8, usize), Forest)> = Vec::new();
+    // Each allocation's types fitted so far, by its identity: one lookup
+    // per allocation and one comparison per type it already met, so the
+    // fit is linear in the value and pays that work where it pays its
+    // data walk.
+    let mut seen: BTreeMap<(u8, usize), Vec<Forest>> = BTreeMap::new();
     let mut deferred = false;
     while let Some((value, owned)) = pending.pop() {
         paid.layout_nodes(1)?;
         paid.layout_pay(1)?;
         let ty = &owned.0[0];
         if let Some(identity) = super::resource::allocation(value) {
+            context.charge(1)?;
+            let met = seen.entry(identity).or_default();
             let mut known = false;
-            for (prior, expected) in &seen {
-                paid.layout_pay(1)?;
-                if *prior == identity
-                    && super::resource::equal_current(ty, &expected.0[0], paid)?
-                {
+            for expected in met.iter() {
+                context.charge(1)?;
+                if super::resource::equal_current(ty, &expected.0[0], paid)? {
                     known = true;
                     break;
                 }
@@ -176,10 +180,7 @@ fn visit<'a>(
             paid.layout_nodes(1)?;
             paid.layout_edges(1)?;
             paid.transfer_vec::<((u8, usize), Forest)>(1)?;
-            seen.push((
-                identity,
-                materialize(ty, &[], &[], syntax, paid, &mut Ok)?,
-            ));
+            met.push(materialize(ty, &[], &[], syntax, paid, &mut Ok)?);
         }
         let valid = context.part(
             value,
@@ -206,6 +207,15 @@ struct Fit<'a> {
     mode: Mode,
 }
 impl Fit<'_> {
+    /// The fit's own bookkeeping, on the meter its data walk pays.
+    fn charge(&self, units: u64) -> Result<(), crate::value::Reason> {
+        if matches!(self.mode, Mode::Ordinary) {
+            self.scan.pay(units)
+        } else {
+            self.paid.layout_pay(units)
+        }
+    }
+
     fn data_only(&self, value: &Value) -> Result<bool, crate::value::Reason> {
         if matches!(self.mode, Mode::Ordinary) {
             super::resource::logical_data_only(value, self.scan)
@@ -421,8 +431,7 @@ impl Fit<'_> {
             tables, paid, mode, ..
         } = *self;
         Ok(if self.data_only(value)? {
-            matches!(ty, ir::Type::Meaning { index, .. }
-                if host_built(value, *index, tables))
+            host_built(value, ty, tables, self.scan)?
         } else if matches!(mode, Mode::Retained | Mode::Source) {
             if let Value::Packed(packed) = value {
                 if packed.association().is_some() {
@@ -447,21 +456,33 @@ impl Fit<'_> {
     }
 }
 
-/// Whether every record in `value`, and every pack's target type, names
-/// a meaning of the Prelude or of the module that declared `opaque`. A
-/// script's record handed back as a Host's opaque type would select its
-/// own rows by tag where the static type names none.
-// ponytail: unmetered, but it visits each allocation once, after
-// `data_only` paid for the same walk; a record of another Host module
-// is refused too, widen to every Host namespace when one needs it.
+/// Whether `value` is what the Host that declared the opaque type `ty`
+/// could build: a pack whose claim is `ty` itself, or data whose every
+/// record, every pack's target type and every pack's payload name a
+/// meaning of the Prelude or of that Host's module. A script's record
+/// handed back at `ty`, bare or packed to another claim, would select
+/// its own rows by tag where the static type names none. Each allocation
+/// visited costs one unit on `work`, the meter of the data walk before.
+// ponytail: a record of another Host module is refused too; widen to
+// every Host namespace when one needs it.
 pub(super) fn host_built(
     value: &Value,
-    opaque: usize,
+    ty: &ir::Type,
     tables: &ir::Tables,
-) -> bool {
-    let Some(home) = tables.meanings.get(opaque).map(|m| m.namespace) else {
-        return false;
+    work: &super::resource::Work,
+) -> Result<bool, crate::value::Reason> {
+    let ir::Type::Meaning { index, .. } = ty else {
+        return Ok(false);
     };
+    let Some(home) = tables.meanings.get(*index).map(|m| m.namespace) else {
+        return Ok(false);
+    };
+    if let Value::Packed(packed) = value {
+        if crate::value::resource::type_equal(packed.target_type(), ty) {
+            work.pay(1)?;
+            return Ok(true);
+        }
+    }
     let host = |index: usize| {
         tables.meanings.get(index).is_some_and(|meaning| {
             meaning.namespace == home
@@ -472,10 +493,11 @@ pub(super) fn host_built(
     let mut values = vec![value];
     let mut types = Vec::new();
     while let Some(value) = values.pop() {
-        if super::resource::allocation(value)
-            .is_some_and(|identity| !seen.insert(identity))
-        {
-            continue;
+        if let Some(identity) = super::resource::allocation(value) {
+            if !seen.insert(identity) {
+                continue;
+            }
+            work.pay(1)?;
         }
         match value {
             Value::Seq(parts) | Value::Tuple(parts) => {
@@ -483,13 +505,14 @@ pub(super) fn host_built(
             }
             Value::Record(record) => {
                 if !host(record.meaning) {
-                    return false;
+                    return Ok(false);
                 }
                 values.extend(&record.fields);
             }
-            // A pack is read through its own target type, so only that
-            // type must name what the Host could build.
-            Value::Packed(packed) => types.push(packed.target_type()),
+            Value::Packed(packed) => {
+                types.push(packed.target_type());
+                values.push(packed.value());
+            }
             _ => {}
         }
     }
@@ -497,7 +520,7 @@ pub(super) fn host_built(
         match ty {
             ir::Type::Meaning { index, arguments } => {
                 if !host(*index) {
-                    return false;
+                    return Ok(false);
                 }
                 types.extend(arguments);
             }
@@ -518,7 +541,7 @@ pub(super) fn host_built(
             | ir::Type::Number(_) => {}
         }
     }
-    true
+    Ok(true)
 }
 
 /// A type in the language's spelling, with an article: `an Integer`,
@@ -713,14 +736,25 @@ mod tests {
         assert_eq!(meter.transfer_layout_calls(), 0);
     }
 
-    /// A script's record, also inside a tuple, or a pack to a script's
-    /// type, does not fit a Host's opaque type; the Host's own records,
-    /// the Prelude's, scalars and a script's record packed to the opaque
-    /// type do, on the ordinary and the resource fit.
+    /// A script's record, bare, inside a tuple or packed to a claim other
+    /// than the opaque type, or a pack to a script's type, does not fit a
+    /// Host's opaque type; the Host's own records, the Prelude's, scalars,
+    /// a pack of such data and a script's record packed to the opaque type
+    /// itself do. The same holds on the ordinary and the resource reply
+    /// fit and in both receiver modes, where a resource pack fits only at
+    /// its own target.
     #[test]
     fn an_opaque_type_takes_only_what_its_host_can_build() {
         use alloc::rc::Rc;
-        for resource in ["", "pub type resource Handle\n"] {
+        let module = crate::parse::parse(crate::lex::lex(
+            "use plain\ntype K { n: Integer }\nf = _ => plain.get\n\
+             g = _ => plain.h\nr = plain.R 1\nm = Just 1\ns: Show = 1\n1",
+        ))
+        .unwrap();
+        for resource in [
+            "pub h: Integer\n",
+            "pub type resource Handle\npub h: Handle\n",
+        ] {
             let mut declarations = crate::decl::Declarations::new();
             declarations
                 .module(
@@ -731,11 +765,6 @@ mod tests {
                     ),
                 )
                 .unwrap();
-            let module = crate::parse::parse(crate::lex::lex(
-                "use plain\ntype K { n: Integer }\nf = _ => plain.get\n\
-                 r = plain.R 1\nm = Just 1\n1",
-            ))
-            .unwrap();
             let unit = crate::check::check(
                 &module,
                 &declarations,
@@ -759,10 +788,14 @@ mod tests {
                 }))
             };
             let prelude = Rc::new(Prelude::new(&tables));
-            let opaque = ir::Type::Meaning {
-                index: index("Opaque"),
+            let named = |index| ir::Type::Meaning {
+                index,
                 arguments: vec![],
             };
+            let opaque = named(index("Opaque"));
+            let k = named(index("K"));
+            let show = named(index("Show"));
+            let integer = named(prelude.integer.unwrap());
             let work = super::super::resource::Work::new(None);
             let expected = super::super::resource::Frozen::capture(
                 &opaque,
@@ -771,33 +804,137 @@ mod tests {
                 &work,
             )
             .unwrap();
-            let k = ir::Type::Meaning {
-                index: index("K"),
-                arguments: vec![],
-            };
             let packed = |source, target, payload: Value| {
                 Value::Packed(Rc::new(
                     crate::value::Packed::from_data(source, target, &payload)
                         .unwrap(),
                 ))
             };
+            let laundered = packed(k.clone(), show.clone(), record("K"));
             for (value, fits) in [
                 (Value::Int(7), true),
                 (record("R"), true),
                 (prelude.just(record("R")), true),
                 (packed(k.clone(), opaque.clone(), record("K")), true),
+                (packed(integer, show.clone(), Value::Int(7)), true),
                 (record("K"), false),
                 (Value::Tuple(Rc::new(vec![Value::Unit, record("K")])), false),
                 (prelude.just(Value::seq(vec![record("K")])), false),
-                (packed(ir::Type::Unit, k, Value::Unit), false),
+                (packed(ir::Type::Unit, k.clone(), Value::Unit), false),
+                (laundered.clone(), false),
+                (prelude.just(laundered), false),
             ] {
+                let all = [
+                    expected.fits(&value, &tables, &work),
+                    fits_ordinary(&value, &opaque, &tables, &prelude),
+                    source_receiver(&value, &opaque, &tables, &prelude, &work),
+                    retained_receiver(
+                        &value, &opaque, false, &tables, &prelude, &work,
+                    ),
+                ];
                 assert_eq!(
-                    expected.fits(&value, &tables, &work).unwrap(),
-                    fits,
+                    all.map(Result::unwrap),
+                    [fits; 4],
                     "{resource:?} {value:?}"
                 );
             }
+            if resource.contains("resource") {
+                resource_packs_fit_at_their_own_target(
+                    &tables, &prelude, &opaque, &show,
+                );
+            }
         }
+    }
+
+    /// A receiver's resource pack fits the opaque type only when that
+    /// type is its target.
+    fn resource_packs_fit_at_their_own_target(
+        tables: &ir::Tables,
+        prelude: &Prelude,
+        opaque: &ir::Type,
+        show: &ir::Type,
+    ) {
+        use alloc::rc::Rc;
+        let work = super::super::resource::Work::new(None);
+        let handle = crate::value::resource::ResourceType::registered(
+            tables, "plain", "Handle",
+        )
+        .unwrap();
+        let issued = crate::value::resource::ResourceDomain::new()
+            .issue(&handle, Rc::from(&b"h"[..]));
+        let source = handle.current_type(tables, None).0.unwrap();
+        for (target, fits) in [(opaque, true), (show, false)] {
+            let (pack, _) = crate::value::Packed::pack_current(
+                source.clone(),
+                target.clone(),
+                issued.clone(),
+                tables,
+                None,
+            );
+            let pack = Value::Packed(Rc::new(pack.unwrap()));
+            assert_eq!(
+                source_receiver(&pack, opaque, tables, prelude, &work),
+                Ok(fits)
+            );
+            assert_eq!(
+                retained_receiver(&pack, opaque, false, tables, prelude, &work),
+                Ok(fits)
+            );
+        }
+    }
+
+    /// The ordinary reply fit, as `Frozen` runs it without resources.
+    fn fits_ordinary(
+        value: &Value,
+        ty: &ir::Type,
+        tables: &ir::Tables,
+        prelude: &Prelude,
+    ) -> Result<bool, crate::value::Reason> {
+        fits(
+            value,
+            ty,
+            tables,
+            prelude,
+            &super::super::resource::Work::new(None),
+        )
+    }
+
+    /// The reply fit pays one unit per allocation it looks up and one per
+    /// type that allocation already met, on the meter of its data walk:
+    /// a reply of `n` distinct pairs costs the same each time `n` grows by
+    /// one, and a shared pair is looked up again, not walked again.
+    #[test]
+    fn the_reply_fit_pays_linearly_for_its_allocations() {
+        use alloc::rc::Rc;
+        let tables = ir::Tables::default();
+        let prelude = Prelude::new(&tables);
+        let ty = ir::Type::Array {
+            element: alloc::boxed::Box::new(ir::Type::Tuple(vec![
+                ir::Type::Unit,
+                ir::Type::Unit,
+            ])),
+            length: alloc::boxed::Box::new(ir::Type::Unit),
+        };
+        let pair = || Value::Tuple(Rc::new(vec![Value::Unit, Value::Unit]));
+        let spent = |value: &Value| {
+            let work = super::super::resource::Work::new(None);
+            assert!(fits(value, &ty, &tables, &prelude, &work).unwrap());
+            work.spent()
+        };
+        let costs: Vec<u64> = [0, 1, 2, 64, 4096]
+            .into_iter()
+            .map(|n| spent(&Value::seq((0..n).map(|_| pair()).collect())))
+            .collect();
+        // The vector: one lookup. Each new pair: one lookup.
+        assert_eq!(costs, [1, 2, 3, 65, 4097]);
+        // A pair shared n times: one lookup and one comparison each after
+        // the first.
+        let shared = pair();
+        let costs: Vec<u64> = [1, 2, 64]
+            .into_iter()
+            .map(|n| spent(&Value::seq(vec![shared.clone(); n])))
+            .collect();
+        assert_eq!(costs, [2, 4, 128]);
     }
 
     #[test]

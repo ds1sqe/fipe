@@ -5674,14 +5674,22 @@ mod vec_opaque {
         }
     }
 
-    /// A Host may not hand a script's record back as its opaque `P`: the
-    /// reply fit refuses it, so no walk can select the record's rows by
-    /// its tag where `P` names none. The ordinary machine Faults at the
-    /// call, the checked one refuses the reply, each after the one call.
+    /// A Host may not hand a script's record back as its opaque `P`,
+    /// bare or packed to a claim other than `P`: the reply fit refuses
+    /// it, so no walk can select the record's rows by its tag where `P`
+    /// names none. The ordinary machine Faults at the call, the checked
+    /// one refuses the reply, each after the one call, on the plain fit
+    /// and on the resource-charging one alike.
     #[test]
     fn a_script_record_does_not_fit_a_host_opaque_reply() {
+        for resource in ["", "pub type resource Handle\npub h: Handle\n"] {
+            a_script_record_does_not_fit_a_host_opaque_reply_under(resource);
+        }
+    }
+
+    fn a_script_record_does_not_fit_a_host_opaque_reply_under(resource: &str) {
         let rows = format!(
-            "{SHOW}\n{WRITTEN_ORD}\n\
+            "{resource}{SHOW}\n{WRITTEN_ORD}\n\
              impl P: Len {{ len: (self: Self) -> Natural = self => 7 }}\n\
              pub type R {{ pub x: Integer }}\n\
              pub launder: a -> P\npub secret: Integer -> Integer"
@@ -5702,6 +5710,23 @@ mod vec_opaque {
             (vec![k, laundered, "len q"], true),
             // The checked session admitted this sort at another fuel.
             (vec![k, laundered, "[q, q] | sort | len"], true),
+            // Packed to a Prelude claim first, the record ran its own
+            // rows at `P` on the ordinary paths.
+            (vec![k, "x: Show = K 1", "q = host.launder x"], false),
+            (
+                vec![k, "x: Show = K 1", "q = host.launder x", "show q"],
+                true,
+            ),
+            (vec![k, "x: Len = K 1", "q = host.launder x", "len q"], true),
+            (
+                vec![
+                    k,
+                    "x: Ord = K 1",
+                    "q = host.launder x",
+                    "[q, q] | sort | len",
+                ],
+                true,
+            ),
         ] {
             let ends =
                 super::gate_g::ends_with(&entries, None, || header(&rows));
