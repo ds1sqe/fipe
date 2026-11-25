@@ -719,13 +719,14 @@ impl Sum {
                 self.acc = Some(arith::add(&pair.0[0], &pair.0[1]));
             } else {
                 let item = pair.take(1);
-                return member_call(
+                // Both machines select `add` by the sum's result type.
+                return invoke_step(member_invoke(
                     ctx,
                     ctx.natives.members.add,
                     &pair.0[0],
                     alloc::vec![item],
-                    ctx.result,
-                );
+                    (ctx.result, None),
+                ));
             }
         }
         Step::Done(self.acc.take().expect("a sum"))
@@ -770,7 +771,8 @@ fn zero_of(meaning: usize, ctx: &Ctx<'_>) -> Step {
 
 /// Call a member's written row on a receiver by its tag, the other
 /// arguments before or after it as the row's receiver spot says; the
-/// prelude's own rows and a derived row give `None`.
+/// prelude's own rows and a derived row give `None`. `ty` is the
+/// receiver's type only a checked machine has (see [`select_member`]).
 pub(super) fn member_call(
     ctx: &Ctx<'_>,
     member: Option<usize>,
@@ -778,7 +780,10 @@ pub(super) fn member_call(
     others: Vec<Value>,
     ty: Option<&ir::Type>,
 ) -> Step {
-    match member_invoke(ctx, member, receiver, others, ty) {
+    invoke_step(member_invoke(ctx, member, receiver, others, (None, ty)))
+}
+fn invoke_step(invoke: Result<Option<Invoke>, Reason>) -> Step {
+    match invoke {
         Ok(Some(invoke)) => Step::Call(invoke),
         Ok(None) => Step::Fault(Reason::Message(
             "no written member for the value".into(),
@@ -786,26 +791,47 @@ pub(super) fn member_call(
         Err(reason) => Step::Fault(reason),
     }
 }
+
+/// Select `member`'s row for `receiver` by `shared`, a type both machines
+/// have, or by `checked`, the receiver's type only a checked machine
+/// has. The checked machine must pay the ordinary fuel: the selection
+/// without `checked` is charged on both, and the refined one runs on
+/// work that shares the proof quota but no fuel.
+fn select_member(
+    ctx: &Ctx<'_>,
+    member: usize,
+    receiver: &Value,
+    (shared, checked): (Option<&ir::Type>, Option<&ir::Type>),
+) -> Result<Option<super::resource::Selection>, Reason> {
+    let select = |ty, work| {
+        super::dispatch::select_for(
+            ctx.tables,
+            ctx.prelude,
+            member,
+            ty,
+            Some(receiver),
+            work,
+        )
+    };
+    let ordinary = select(shared, ctx.work)?;
+    let Some(checked) = checked else {
+        return Ok(ordinary);
+    };
+    select(Some(checked), &ctx.work.independent())
+}
+
 fn member_invoke(
     ctx: &Ctx<'_>,
     member: Option<usize>,
     receiver: &Value,
     args: Vec<Value>,
-    ty: Option<&ir::Type>,
+    ty: (Option<&ir::Type>, Option<&ir::Type>),
 ) -> Result<Option<Invoke>, Reason> {
     let mut args = crate::value::resource::Values(args);
     let Some(member) = member else {
         return Ok(None);
     };
-    let Some(selected) = super::dispatch::select_for(
-        ctx.tables,
-        ctx.prelude,
-        member,
-        ty,
-        Some(receiver),
-        ctx.work,
-    )?
-    else {
+    let Some(selected) = select_member(ctx, member, receiver, ty)? else {
         return Ok(None);
     };
     let row = &ctx.tables.dispatch[member].rows[selected.row];
@@ -870,6 +896,8 @@ fn supplied(target: &ir::Implementation, ctx: &Ctx<'_>) -> bool {
     matches!(target, ir::Implementation::Definition { .. })
         || matches!(target,ir::Implementation::Declared(op) if ctx.natives.get(*op).is_none())
 }
+/// Whether `member` has a written row for `receiver`; `ty` as in
+/// [`member_call`].
 pub(super) fn written_presence(
     ctx: &Ctx<'_>,
     member: Option<usize>,
@@ -879,14 +907,7 @@ pub(super) fn written_presence(
     let Some(member) = member else {
         return Ok(None);
     };
-    let Some(selected) = super::dispatch::select_for(
-        ctx.tables,
-        ctx.prelude,
-        member,
-        ty,
-        Some(receiver),
-        ctx.work,
-    )?
+    let Some(selected) = select_member(ctx, member, receiver, (None, ty))?
     else {
         return Ok(None);
     };

@@ -409,6 +409,80 @@ fn time_is_granted_and_an_instant_runs_natively() {
     }
 }
 
+/// A Carried program (an unused function over `Instant`) whose Prelude
+/// word or walk reaches a written row pays one full price on the checked
+/// `run`, the Standalone VM and natively: the checked machine's type of
+/// the receiver selects the row without fuel.
+#[cfg(target_os = "linux")]
+#[test]
+fn carried_written_rows_pay_one_price_on_every_machine() {
+    const CARRIED: &str = "use time_types\n\
+                           f: time_types.Instant -> Integer = _ => 1\n";
+    const L: &str =
+        "type L: Len { n: I64 }\nimpl L: Len { len = self => 99 }\n";
+    let dispatch = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../native/tests/fixtures/drift/dispatch.fipe"),
+    )
+    .unwrap();
+    let dir = scratch("carried-written-rows");
+    let header: Vec<(String, String)> = fipe_host::sources()
+        .iter()
+        .map(|(name, text)| ((*name).to_string(), (*text).to_string()))
+        .collect();
+    for (name, body, price) in [
+        ("len", format!("{L}len (L 1)\n"), 15),
+        ("size", format!("{L}size = x => len x\nsize (L 1)\n"), 21),
+        ("map-len", format!("{L}[L 1] | map len\n"), 28),
+        (
+            "concat",
+            "type K: Concat { n: Integer }\n\
+             impl K: Concat { concat = other self => K (self.n + other.n) }\n\
+             (concat (K 1) (K 2)).n\n"
+                .to_string(),
+            35,
+        ),
+        ("dispatch", dispatch, 281),
+    ] {
+        let main = format!("{CARRIED}{body}");
+        let (unit, _) = fipe_native::codec::Unit::new_checked(
+            &main,
+            header.clone(),
+            vec![],
+        )
+        .unwrap();
+        let code = unit.standalone().unwrap();
+        assert_eq!(
+            code.native_route(&[]),
+            Ok(fipe::vm::NativeRoute::Carried),
+            "{name}"
+        );
+        let standalone = code.with_data_machine(None, |_, machine| {
+            assert!(matches!(
+                machine.start(None).unwrap(),
+                fipe::embed::Outcome::Done(Ok(_))
+            ));
+            machine.charged()
+        });
+        assert_eq!(standalone, price, "{name}: Standalone");
+        let file = format!("{name}.fipe");
+        fs::write(dir.join(&file), &main).unwrap();
+        let exe = built(&dir, &file);
+        let full = shown(&fipe(&dir, &["run", &file], b""));
+        assert_eq!(full.2, 0, "{name}: {full:?}");
+        for budget in [price, price - 1] {
+            let enough = budget == price;
+            let budget = budget.to_string();
+            let run =
+                shown(&fipe(&dir, &["run", &file, "--budget", &budget], b""));
+            let env = [("FIPE_BUDGET", budget.as_str())];
+            let native = shown(&run_exe(&dir, &exe, &[], b"", &env));
+            assert_eq!(run == full, enough, "{name} {budget}: run {run:?}");
+            assert_eq!(native == full, enough, "{name} {budget}: {native:?}");
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn output_failure_stops_direct_native_and_llvm_before_the_next_effect() {
