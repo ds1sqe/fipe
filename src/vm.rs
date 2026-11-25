@@ -407,9 +407,9 @@ impl Machine {
         true
     }
 
-    /// Forget what a session line withdrawn after its run Faulted
-    /// added: its values and the module inits it ran, so that giving
-    /// the line again runs them again.
+    /// Forget what a withdrawn session line added, whether its run
+    /// completed or Faulted: its values and the module inits it ran,
+    /// so that giving the line again runs them again.
     pub fn withdraw(&mut self, withdrawn: &Withdrawn) {
         self.truncate_globals(withdrawn.definitions);
         self.initialized.truncate(withdrawn.modules);
