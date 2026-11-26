@@ -1948,6 +1948,11 @@ impl<'a> Infer<'a> {
             self_type: None,
             declared_home: None,
             checked_file_scope: None,
+            caller_this: match home {
+                Origin::Prelude | Origin::Commands | Origin::Host(_) => true,
+                Origin::File(_) => false,
+                Origin::This | Origin::Line(_) => self.caller_this,
+            },
         };
         self.scope_inner(&mut inner, home);
         inner.state.defaults.clone_from(&self.state.defaults);

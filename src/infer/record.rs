@@ -157,6 +157,13 @@ impl Infer<'_> {
                     if shapes.iter().any(|shape| matches!(&shape.ty, Type::Named { name: existing, .. } if existing == name)) {
                         continue;
                     }
+                    // The caller records its own layouts; looked up here,
+                    // its `This` name would find this module's namesake.
+                    if self.caller_this
+                        && name.origin == crate::resolve::Origin::This
+                    {
+                        continue;
+                    }
                     let declared = self
                         .owner(&name.origin)
                         .and_then(|module| self.type_item(module, &name.name));

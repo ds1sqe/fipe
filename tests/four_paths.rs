@@ -6056,3 +6056,34 @@ mod global_after_native {
         }
     }
 }
+
+/// `sort`'s Prelude default `by = (x => x)` runs at the script's
+/// own generic type, which it names as the script does, never as a
+/// `prelude` meaning of that label (one undeclared, or the
+/// Prelude's own `Ordering`, whose layout a written `by` met).
+#[test]
+fn a_prelude_default_at_a_generic_script_type_runs_on_every_path() {
+    for (ty, rows, values) in [
+        ("B<T>", "B<a>", "B 2, B 1"),
+        ("B<T, U>", "B<a, b>", "B 2 \"a\", B 1 \"b\""),
+        ("Ordering<T>", "Ordering<a>", "Ordering 2, Ordering 1"),
+    ] {
+        let fields = if ty.contains(',') {
+            "v: T, w: U"
+        } else {
+            "v: T"
+        };
+        let declaration = format!("type {ty}: Ord {{ {fields} }}");
+        let eq = format!("impl {rows}: Eq {{ eq = other self => True }}");
+        let ord = format!("impl {rows}: Ord {{ cmp = other self => Equal }}");
+        for walk in ["sort", "sort -by (x => x)"] {
+            let line = format!("[{values}] | {walk} | len");
+            gate_g::assert_ends(
+                &[&declaration, &eq, &ord, &line],
+                None,
+                0,
+                |end| *end == End::Value(int(2)),
+            );
+        }
+    }
+}

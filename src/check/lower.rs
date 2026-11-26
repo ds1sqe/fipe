@@ -141,7 +141,7 @@ impl Index {
     }
 
     fn source_ty(&mut self, source: &Source<'_>, ty: &Type) -> ir::Type {
-        self.type_in(&source.home, &source.parameters_home, ty)
+        self.type_in(&source.type_home, &source.parameters_home, ty)
     }
 
     fn type_in(
@@ -467,7 +467,7 @@ impl Index {
                 bindings.arguments.0.push(self.type_input_with(
                     TypeInput {
                         ty,
-                        home: &source.home,
+                        home: &source.type_home,
                         parameters_home: &source.parameters_home,
                         bindings: &[],
                     },
@@ -705,7 +705,25 @@ struct Source<'a> {
     typed: Rc<crate::typed::Typed>,
     home: Origin,
     parameters_home: Origin,
+    /// The origin a `This` type name in `typed` denotes: `home`, except
+    /// in a written default instantiated from another module, whose
+    /// solved types name the caller's declarations as the caller does.
+    type_home: Origin,
     roots: Vec<crate::ast::ExprId>,
+}
+
+impl Source<'_> {
+    /// [`Self::type_home`] of the instance of a written default from
+    /// `origin` (as this source names it) called here. A Prelude, Host
+    /// or Commands default is typed with its own declarations named
+    /// absolutely, so a remaining `This` is the caller's. A file's
+    /// default is typed as the file names it, so `This` is the file.
+    fn instance_type_home(&self, origin: &Origin) -> Origin {
+        match origin {
+            Origin::File(_) => origin.clone(),
+            _ => self.type_home.clone(),
+        }
+    }
 }
 
 /// A source closure prepared without changing the session's runtime index.
@@ -749,8 +767,7 @@ struct Scope {
 impl Index {
     fn slot(
         &mut self,
-        home: &Origin,
-        parameters_home: &Origin,
+        source: &Source<'_>,
         site: crate::token::Span,
         scheme: &crate::types::Scheme,
         hidden: &[usize],
@@ -762,16 +779,14 @@ impl Index {
             .copied()
             .zip(body_parameters.iter().cloned())
             .collect();
-        let ty = self.type_in(
-            home,
-            parameters_home,
+        let ty = self.source_ty(
+            source,
             &crate::types::replace(&scheme.ty, &replacements),
         );
         let parameters: Vec<_> = body_parameters
             .iter()
             .map(|ty| {
-                let ir::Type::Parameter(index) =
-                    self.type_in(home, parameters_home, ty)
+                let ir::Type::Parameter(index) = self.source_ty(source, ty)
                 else {
                     unreachable!("generic body parameter")
                 };
@@ -779,7 +794,7 @@ impl Index {
             })
             .collect();
         let hidden = hidden.iter().map(|index| parameters[*index]).collect();
-        let namespace = self.namespace(home);
+        let namespace = self.namespace(&source.home);
         self.store.push_slot(ir::Slot {
             ty,
             parameters,
@@ -796,7 +811,7 @@ impl Index {
         allocated: &BTreeMap<(Origin, crate::token::Span), usize>,
     ) -> Scope {
         let namespace = self.namespace(&source.home);
-        self.shapes(&source.home, &source.typed.shapes);
+        self.shapes(&source.type_home, &source.typed.shapes);
         let unused = conversion_heads(source);
         let mut nodes = alloc::vec![None; source.module.expressions.len()];
         for (index, expression) in source.module.expressions.iter().enumerate()
@@ -868,14 +883,7 @@ impl Index {
                     })
             };
             let slot = existing.unwrap_or_else(|| {
-                self.slot(
-                    &source.home,
-                    &source.parameters_home,
-                    site,
-                    scheme,
-                    hidden,
-                    &parameters,
-                )
+                self.slot(source, site, scheme, hidden, &parameters)
             });
             slots.insert(site, slot);
         }
@@ -937,14 +945,16 @@ impl Index {
         node: usize,
     ) {
         let mut usage = usage.clone();
-        usage.callable = usage.callable.rehome(&source.home);
+        usage.callable = usage.callable.rehome(&source.type_home);
         usage.meanings = usage
             .meanings
             .iter()
-            .map(|ty| ty.rehome(&source.home))
+            .map(|ty| ty.rehome(&source.type_home))
             .collect();
-        usage.receiver =
-            usage.receiver.as_ref().map(|ty| ty.rehome(&source.home));
+        usage.receiver = usage
+            .receiver
+            .as_ref()
+            .map(|ty| ty.rehome(&source.type_home));
         let callable = self.source_ty(source, &usage.callable);
         let meanings = usage
             .meanings
@@ -1204,6 +1214,7 @@ mod source_binding_tests {
             typed,
             home: Origin::Host(String::from("host")),
             parameters_home: Origin::This,
+            type_home: Origin::Host(String::from("host")),
         };
         let mut index = Index::default();
         let mut contribution =

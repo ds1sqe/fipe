@@ -487,16 +487,16 @@ impl Index {
                     );
                 }
                 if let Some(mut usage) = host_contract {
-                    usage.callable = usage.callable.rehome(&source.home);
+                    usage.callable = usage.callable.rehome(&source.type_home);
                     usage.meanings = usage
                         .meanings
                         .iter()
-                        .map(|ty| ty.rehome(&source.home))
+                        .map(|ty| ty.rehome(&source.type_home))
                         .collect();
                     usage.receiver = usage
                         .receiver
                         .as_ref()
-                        .map(|ty| ty.rehome(&source.home));
+                        .map(|ty| ty.rehome(&source.type_home));
                     let callable = self.source_ty(source, &usage.callable);
                     let meanings = usage
                         .meanings

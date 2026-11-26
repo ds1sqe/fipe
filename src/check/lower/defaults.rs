@@ -302,6 +302,7 @@ impl Index {
             files: source.files,
             home: home_origin(&source.home, origin),
             parameters_home: source.parameters_home.clone(),
+            type_home: source.instance_type_home(origin),
             resolved: recorded.resolved.clone(),
             typed: Rc::clone(&recorded.typed),
             roots: alloc::vec![recorded.value],

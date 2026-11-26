@@ -13,7 +13,7 @@ impl Index {
         self.predicate_input(
             TypeInput {
                 ty,
-                home: &source.home,
+                home: &source.type_home,
                 parameters_home: &source.parameters_home,
                 bindings: &[],
             },

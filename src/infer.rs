@@ -812,6 +812,7 @@ impl Infer<'_> {
             self_type: None,
             declared_home: None,
             checked_file_scope: self.checked_file_scope.clone(),
+            caller_this: self.caller_this,
         };
         target.facts.install(&mut inner.state);
         self.state.move_common(&mut inner.state);
@@ -1264,6 +1265,10 @@ struct Infer<'a> {
     declared_home: Option<Origin>,
     /// This expression's module is a completed File, with names local to it.
     checked_file_scope: Option<String>,
+    /// A Prelude, command or Host expression typed for its caller: it
+    /// names its own declarations absolutely, so a `This` name is the
+    /// caller's, not a declaration of `module`.
+    caller_this: bool,
 }
 
 impl Infer<'_> {
@@ -2718,6 +2723,7 @@ impl<'a> Infer<'a> {
             self_type: None,
             declared_home: None,
             checked_file_scope: None,
+            caller_this: false,
         }
     }
 }

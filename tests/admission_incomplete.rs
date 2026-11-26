@@ -308,9 +308,11 @@ fn sort_script(text: &str) -> Executable {
     report.into_executable().unwrap()
 }
 
+/// `sort`'s implicit key `x => x` at a script type is the explicit
+/// `--by (x => x)`: the key's derived or written `cmp` is modelled, so
+/// each program is admitted and ends as the ordinary Machine.
 #[test]
-fn implicit_sort_key_projection_is_incomplete_before_effects() {
-    use RunError::{Incomplete, InvalidReference};
+fn implicit_sort_key_projection_runs_as_the_ordinary_machine() {
     const RECORD: &str = "type P: Eq & Ord & Show { a: Integer, b: F64 }\n[P 2 1.0, P 1 2.0] | sort";
     const PRIOR: &str = "use methods\nprior = methods.good 3\nprior";
     let written = format!(
@@ -362,38 +364,34 @@ fn implicit_sort_key_projection_is_incomplete_before_effects() {
                 } else {
                     sort_script(&joined)
                 };
-                let calls = host.calls.len();
                 let result = run_sort_line(&mut machine, &code, &mut host);
-                if text == explicit {
-                    let expected = if script {
-                        Outcome::Done(ordinary(ECHO, &joined))
+                let expected = if script {
+                    Outcome::Done(ordinary(ECHO, &joined))
+                } else {
+                    let lines = if prior {
+                        vec![PRIOR, text]
                     } else {
-                        let lines =
-                            if prior { vec![PRIOR, text] } else { vec![text] };
-                        ordinary_lines(&lines).pop().unwrap()
+                        vec![joined.as_str()]
                     };
-                    assert_eq!(Outcome::Done(Ok(result.unwrap())), expected);
-                    assert_eq!(host.calls.len(), usize::from(prior));
-                    continue;
-                }
-                // The compiler emits a local with the wrong meaning arity for
-                // B<T>. Reference validation catches it before key projection.
-                let at = match result {
-                    Err(InvalidReference { at }) if text == generic => at,
-                    Err(Incomplete { at }) if text != generic => at,
-                    other => panic!(
-                        "{text} (script={script}, prior={prior}): {other:?}"
-                    ),
+                    ordinary_lines(&lines).pop().unwrap()
                 };
-                assert!(at.body.is_some() && at.block.is_some());
-                assert_eq!(host.calls.len(), calls);
+                assert_eq!(
+                    Outcome::Done(Ok(result.unwrap())),
+                    expected,
+                    "{text} (script={script}, prior={prior})"
+                );
+                // Only the written program calls the Host: `g`, then its
+                // `cmp` row's `echo` once for the two keys.
+                let made = if text == written { 2 } else { 0 };
+                assert_eq!(host.calls.len(), usize::from(prior) + made);
                 if let Some(source) = source.as_mut().filter(|_| prior) {
                     let retained = line(source, "prior");
+                    let made = host.calls.len();
                     assert_eq!(
                         run_sort_line(&mut machine, &retained, &mut host),
                         Ok(Value::Int(3))
                     );
-                    assert_eq!(host.calls, ["good"]);
+                    assert_eq!(host.calls.len(), made);
                 }
             }
         }

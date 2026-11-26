@@ -1,6 +1,7 @@
 use super::{
     free_parameters, ir, lines, owner, Body, Contribution, DefinitionInput,
-    Index, Origin, Prepared, Rc, Readiness, Scope, Source, String, Type, Vec,
+    Index, Origin, Prepared, Rc, Readiness, Scope, Source, String, Type,
+    TypeName, Vec,
 };
 
 impl Index {
@@ -506,6 +507,7 @@ impl Index {
             });
         }
         sources[0].parameters_home = home.clone();
+        sources[0].type_home = home.clone();
         sources[0].home = home;
         sources.retain(|source| {
             !self
@@ -691,6 +693,11 @@ impl Index {
                 .push((source.home.clone(), source.roots.clone()));
         }
         self.remember(&sources[0], &scopes[0], &contributions[0]);
+        debug_assert!(
+            self.undeclared(sources[0].declarations).is_empty(),
+            "undeclared meanings {:?}",
+            self.undeclared(sources[0].declarations)
+        );
         let plan = self.store.tables().entries[entry_start..].to_vec();
         ir::Unit {
             assessment: None,
@@ -701,6 +708,40 @@ impl Index {
             plan,
             input,
         }
+    }
+
+    /// The meanings named by a type with no declaration behind them:
+    /// `Index::meaning`'s placeholders that no checked layout completed,
+    /// no Prelude, command or Host namespace declares and that are no
+    /// module's marker. Admission refuses a reference to one.
+    fn undeclared(
+        &self,
+        declarations: &crate::decl::Declarations,
+    ) -> Vec<&TypeName> {
+        self.meanings
+            .keys()
+            .filter(|name| {
+                if let Origin::Host(module) | Origin::File(module) =
+                    &name.origin
+                {
+                    if *module == name.name {
+                        return false;
+                    }
+                }
+                let declared = match &name.origin {
+                    Origin::Prelude => declarations.prelude.ty(&name.name),
+                    Origin::Commands => declarations
+                        .commands
+                        .as_ref()
+                        .and_then(|commands| commands.ty(&name.name)),
+                    Origin::Host(module) => declarations
+                        .get_module(module)
+                        .and_then(|module| module.ty(&name.name)),
+                    _ => None,
+                };
+                declared.is_none() && !self.store.shapes().contains_key(*name)
+            })
+            .collect()
     }
 
     /// Keep the module the unit's home emits from, for later lines'
@@ -1326,6 +1367,7 @@ fn sources<'a>(
         typed: Rc::new(typed),
         home: Origin::This,
         parameters_home: Origin::This,
+        type_home: Origin::This,
         roots: lines(module),
     }];
     let mut ordered =
@@ -1359,6 +1401,7 @@ fn sources<'a>(
             typed: checked.typed,
             home: Origin::File(stem.clone()),
             parameters_home: Origin::File(stem.clone()),
+            type_home: Origin::File(stem.clone()),
             roots: lines(module),
         });
     }
@@ -1405,6 +1448,7 @@ fn sources<'a>(
                 resolved: expression.resolved,
                 typed: Rc::clone(&expression.typed),
                 parameters_home: expression.origin.clone(),
+                type_home: expression.origin.clone(),
                 home: expression.origin,
                 roots: alloc::vec![expression.value],
             });
@@ -1437,6 +1481,7 @@ fn constructor_sources<'a>(
             resolved: constructor.resolved,
             typed: Rc::clone(&constructor.typed),
             parameters_home: constructor.home.clone(),
+            type_home: constructor.home.clone(),
             home: constructor.home,
             roots: constructor.roots,
         });
@@ -1715,6 +1760,7 @@ impl Index {
             typed: Rc::clone(&recorded.typed),
             home,
             parameters_home: source.parameters_home.clone(),
+            type_home: source.instance_type_home(&recorded.origin),
             roots: alloc::vec![recorded.value],
         })
     }
