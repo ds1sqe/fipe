@@ -9,15 +9,15 @@
 use crate::replay::Replay;
 use fipe::{
     admission::{
-        AcquireError, CheckedMachine, Entry, Executable, InputDescriptor,
-        Interface, Invocation, Profile, ProfileLimits, RunError, RunLimits,
-        RunView, Transport,
+        AcquireError, CallId, CheckedMachine, Entry, Executable,
+        InputDescriptor, Interface, Invocation, Profile, ProfileLimits,
+        RunError, RunLimits, RunView, Transport,
     },
     embed::Reply,
     value::Value,
     vm::{Frame, Stop},
 };
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 /// What the adapter reads of a run.
 pub trait Observe {
@@ -58,51 +58,113 @@ pub trait Run {
     /// # Errors
     /// A host call admission did not bind, a Core defect.
     fn next_stop(&mut self) -> Result<Stop, RunError>;
-    /// Dispatch the owed host call to its entry and deliver the reply;
-    /// the reply delivered.
+    /// Dispatch the owed host call to its entry and deliver the reply:
+    /// the reply delivered, or [`Called::Parked`] when the host parked
+    /// the call, which stays owed until [`Run::poll`] delivers it.
     ///
     /// # Errors
     /// A dispatch or reply the machine refuses, a host defect.
-    fn call(&mut self) -> Result<Result<Value, String>, RunError>;
+    fn call(&mut self) -> Result<Called, RunError>;
+    /// Deliver the parked call's reply once the host has it: the reply
+    /// delivered, or the machine's refusal of it; `None` while it is
+    /// not ready or nothing is parked.
+    fn poll(&mut self) -> Option<Result<Result<Value, String>, RunError>>;
+    /// How long the adapter may wait for requests before polling the
+    /// parked call again; `None` when nothing is parked.
+    fn park_timeout(&self) -> Option<Duration>;
+    /// Block until the parked call may be ready; at once when nothing
+    /// is parked.
+    fn wait(&self);
+    /// End the run: abandon the owed call, stop the host's parked work
+    /// and join every job it started.
+    fn terminate(&mut self);
     /// The live std host, beside the machine, to write its output.
     fn live(&mut self) -> Option<(&mut fipe_host::Host, &dyn Observe)>;
 }
 
-/// A host the adapter runs a program against.
-pub trait Answers: 'static {
+/// What dispatching a host call gave.
+#[derive(Debug)]
+pub enum Called {
+    /// The reply, delivered.
+    Now(Result<Value, String>),
+    /// The host parked the call: it stays owed.
+    Parked,
+}
+
+/// A host the adapter runs a program against. Only the live std host
+/// parks a call (a sleep); a replay answers every call at once.
+pub trait Answers: 'static + Sized {
     fn live(&mut self) -> Option<&mut fipe_host::Host> {
         None
     }
+    /// Dispatch the owed call: its id, and its reply unless parked.
+    ///
+    /// # Errors
+    /// The machine's dispatch refusals.
+    fn dispatch(
+        &mut self,
+        machine: &mut CheckedMachine<'static, Self, Reply>,
+        limits: RunLimits,
+    ) -> Result<(CallId, Option<Reply>), RunError> {
+        let (call, reply) = machine.dispatch(self, limits)?.into_parts();
+        Ok((call, Some(reply)))
+    }
+    fn poll(&mut self, _tables: &fipe::ir::Tables) -> Option<Reply> {
+        None
+    }
+    fn park_timeout(&self) -> Option<Duration> {
+        None
+    }
+    fn wait(&self) {}
+    fn drain(&mut self) {}
 }
 impl Answers for Replay {}
 impl Answers for fipe_host::Host {
     fn live(&mut self) -> Option<&mut fipe_host::Host> {
         Some(self)
     }
+    fn dispatch(
+        &mut self,
+        machine: &mut CheckedMachine<'static, Self, Reply>,
+        limits: RunLimits,
+    ) -> Result<(CallId, Option<Reply>), RunError> {
+        Self::dispatch(self, machine, limits)
+    }
+    fn poll(&mut self, tables: &fipe::ir::Tables) -> Option<Reply> {
+        Self::poll(self, tables)
+    }
+    fn park_timeout(&self) -> Option<Duration> {
+        Self::park_timeout(self)
+    }
+    fn wait(&self) {
+        Self::wait(self);
+    }
+    fn drain(&mut self) {
+        Self::drain(self);
+    }
 }
 
 struct Hosted<H: 'static> {
     machine: CheckedMachine<'static, H, Reply>,
     host: H,
+    /// The call the host parked, owed until its reply is delivered.
+    parked: Option<CallId>,
 }
 
-impl<H: Answers> Run for Hosted<H> {
-    fn machine(&self) -> &dyn Observe {
-        &self.machine
-    }
-    fn next_stop(&mut self) -> Result<Stop, RunError> {
-        self.machine.next_stop(RunLimits::default())
-    }
-    fn call(&mut self) -> Result<Result<Value, String>, RunError> {
+impl<H: Answers> Hosted<H> {
+    /// Deliver `reply` to `call`; the reply delivered.
+    fn deliver(
+        &mut self,
+        call: &CallId,
+        reply: Reply,
+    ) -> Result<Result<Value, String>, RunError> {
         let limits = RunLimits::default();
-        let (call, reply) =
-            self.machine.dispatch(&mut self.host, limits)?.into_parts();
         let Reply::Value(reply) = reply else {
             return Err(RunError::InvalidReply);
         };
         match self
             .machine
-            .answer(&call, Reply::Value(reply.clone()), limits)
+            .answer(call, Reply::Value(reply.clone()), limits)
         {
             Ok(()) => Ok(reply),
             // A recorded reply that does not fit the call's declared
@@ -113,7 +175,7 @@ impl<H: Answers> Run for Hosted<H> {
                     "replay: the recorded reply does not fit the call's result",
                 ));
                 self.machine.answer(
-                    &call,
+                    call,
                     Reply::Value(failure.clone()),
                     limits,
                 )?;
@@ -121,6 +183,47 @@ impl<H: Answers> Run for Hosted<H> {
             }
             Err(error) => Err(error),
         }
+    }
+}
+
+impl<H: Answers> Run for Hosted<H> {
+    fn machine(&self) -> &dyn Observe {
+        &self.machine
+    }
+    fn next_stop(&mut self) -> Result<Stop, RunError> {
+        self.machine.next_stop(RunLimits::default())
+    }
+    fn call(&mut self) -> Result<Called, RunError> {
+        let (call, reply) = self
+            .host
+            .dispatch(&mut self.machine, RunLimits::default())?;
+        let Some(reply) = reply else {
+            self.parked = Some(call);
+            return Ok(Called::Parked);
+        };
+        self.deliver(&call, reply).map(Called::Now)
+    }
+    fn poll(&mut self) -> Option<Result<Result<Value, String>, RunError>> {
+        self.parked.as_ref()?;
+        let view = self.machine.view()?;
+        let reply = self.host.poll(view.tables());
+        drop(view);
+        let reply = reply?;
+        let call = self.parked.take()?;
+        Some(self.deliver(&call, reply))
+    }
+    fn park_timeout(&self) -> Option<Duration> {
+        self.parked.as_ref().and_then(|_| self.host.park_timeout())
+    }
+    fn wait(&self) {
+        if self.parked.is_some() {
+            self.host.wait();
+        }
+    }
+    fn terminate(&mut self) {
+        self.parked = None;
+        self.machine.abandon();
+        self.host.drain();
     }
     fn live(&mut self) -> Option<(&mut fipe_host::Host, &dyn Observe)> {
         let machine = &self.machine;
@@ -185,7 +288,11 @@ fn hosted<H: Answers>(
             })?;
         }
     }
-    Ok(Box::new(Hosted { machine, host }))
+    Ok(Box::new(Hosted {
+        machine,
+        host,
+        parked: None,
+    }))
 }
 
 /// The replay profile: an entry for every provider member of

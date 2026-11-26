@@ -78,6 +78,7 @@ impl Session {
                     "supportsConfigurationDoneRequest": true,
                     "supportsBreakpointLocationsRequest": true,
                     "supportsExceptionInfoRequest": true,
+                    "supportsTerminateRequest": true,
                 }))
             }
             "launch" => match launch(arguments) {
@@ -134,6 +135,15 @@ impl Session {
             }),
             "stackTrace" | "scopes" | "variables" | "evaluate"
             | "exceptionInfo" => self.inspect(command, arguments),
+            "terminate" => match self.debuggee.as_mut() {
+                // The run ends; the session stays for `disconnect`.
+                Some(debuggee) => {
+                    self.out.respond(request, Ok(Value::Null));
+                    debuggee.terminate(&mut self.out);
+                    return Control::Continue;
+                }
+                None => Err(String::from("no program is launched")),
+            },
             "disconnect" => {
                 self.out.respond(request, Ok(Value::Null));
                 self.debuggee = None;
@@ -302,11 +312,26 @@ impl Session {
         }
     }
 
-    /// Run the program on until it stops, Faults or ends.
+    /// Run the program on until it stops, Faults or ends, waiting on
+    /// a parked host call rather than polling it.
     pub fn settle(&mut self) {
         while self.running() {
             self.advance(usize::MAX);
+            if let Some(debuggee) = self.debuggee.as_ref() {
+                debuggee.wait();
+            }
         }
+    }
+
+    /// How long the request loop may wait for a request before
+    /// advancing a running program whose host call is parked; `None`
+    /// when it is not running or not parked.
+    #[must_use]
+    pub fn park_timeout(&self) -> Option<std::time::Duration> {
+        self.debuggee
+            .as_ref()
+            .filter(|debuggee| debuggee.running())
+            .and_then(|debuggee| debuggee.park_timeout())
     }
 
     /// Whether the program runs without the client.
@@ -847,6 +872,93 @@ fn load_uses(
 mod tests {
     use super::*;
     use fipe::admission::Locator;
+    use std::{
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+
+    /// A session whose Standard program has parked its first host
+    /// call, a live sleep of `nanos`.
+    fn parked(name: &str, nanos: u64) -> Session {
+        let dir = std::env::temp_dir()
+            .join(format!("fipe-dap-{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("sleep.fipe");
+        fs::write(
+            &program,
+            format!("time_effects.sleep (time_types.Duration {nanos})\n"),
+        )
+        .unwrap();
+        let mut session = Session::default();
+        for request in [
+            json!({ "seq": 1, "type": "request", "command": "initialize" }),
+            json!({ "seq": 2, "type": "request", "command": "launch",
+                "arguments": { "program": program, "hostProfile": "standard" } }),
+            json!({ "seq": 3, "type": "request", "command": "configurationDone" }),
+        ] {
+            assert_eq!(session.handle(&request), Control::Continue);
+        }
+        session.advance(10_000);
+        fs::remove_dir_all(dir).unwrap();
+        assert!(session.running());
+        assert!(session.park_timeout().is_some());
+        session
+    }
+
+    fn physical(session: &mut Session) -> usize {
+        session.debuggee.as_mut().unwrap().physical()
+    }
+
+    #[test]
+    fn terminate_while_parked_drains_the_live_host() {
+        let mut session = parked("terminate", 10_000_000_000);
+        assert_eq!(physical(&mut session), 1);
+        let began = Instant::now();
+        let control = session.handle(
+            &json!({ "seq": 4, "type": "request", "command": "terminate" }),
+        );
+        assert_eq!(control, Control::Continue);
+        assert!(began.elapsed() < Duration::from_millis(50));
+        assert_eq!(physical(&mut session), 0);
+        assert!(!session.running());
+        assert_eq!(session.park_timeout(), None);
+        let events: Vec<_> = session
+            .out
+            .take()
+            .into_iter()
+            .filter(|m| m["type"] == "event")
+            .map(|m| m["event"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(events[events.len() - 2..], ["exited", "terminated"]);
+    }
+
+    #[test]
+    fn a_parked_run_advances_once_per_wake() {
+        let mut session = parked("wakes", 200_000_000);
+        let began = Instant::now();
+        let first = session.park_timeout().unwrap();
+        assert!(first > Duration::from_millis(100), "{first:?}");
+        // The adapter's loop with no request: one advance per wake.
+        let (_requests, received) = mpsc::channel::<()>();
+        let mut wakes = 0;
+        while session.running() {
+            let timeout = session.park_timeout().unwrap();
+            let _ = received.recv_timeout(timeout);
+            session.advance(10_000);
+            wakes += 1;
+        }
+        assert!(began.elapsed() >= Duration::from_millis(150));
+        assert!(wakes <= 10, "{wakes} wakes");
+        assert_eq!(physical(&mut session), 0);
+        let console: Vec<_> = session
+            .out
+            .take()
+            .into_iter()
+            .filter(|m| m["body"]["category"] == "console")
+            .map(|m| m["body"]["output"].as_str().unwrap().to_string())
+            .collect();
+        assert!(console[0].ends_with("-> Ok ()\n"), "{console:?}");
+    }
 
     #[test]
     fn a_value_proof_without_input_names_no_input_or_source_site() {

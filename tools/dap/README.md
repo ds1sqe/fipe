@@ -92,7 +92,7 @@ Launch diagnostics retain exact source origins, including helper files named
 
 | Request | What it does |
 | --- | --- |
-| `initialize` | answers `supportsConfigurationDoneRequest`, `supportsBreakpointLocationsRequest` and `supportsExceptionInfoRequest`; `linesStartAt1` and `columnsStartAt1` set how every line and column is counted both ways (from one by default) |
+| `initialize` | answers `supportsConfigurationDoneRequest`, `supportsBreakpointLocationsRequest`, `supportsExceptionInfoRequest` and `supportsTerminateRequest`; `linesStartAt1` and `columnsStartAt1` set how every line and column is counted both ways (from one by default) |
 | `launch` | checks the program and has admission prove and begin its run, then sends `initialized`; a program that does not check, or a run admission refuses, fails the request, naming the first diagnostic or the refusal in words; `stopOnEntry` stops before the first node |
 | `setBreakpoints` | a line, or a line and the column of a pipe mark (`\|`, `\|:`, `\|!`, `\|\|`, `&&`) for a stage; a column with no mark, or a line nothing runs on, is not verified; a line breakpoint stops each time a frame arrives at its line, not again while the line runs a closure written on it or when the run comes back to a `with` or pattern on it after their code; every call arrives anew, a recursive one included |
 | `breakpointLocations` | the pipe marks of the lines asked for: the stage columns |
@@ -101,13 +101,14 @@ Launch diagnostics retain exact source origins, including helper files named
 | `next` | to the next stage or line in this frame, or back in a caller |
 | `stepIn` | as `next`, or into the body of the function a stage or call enters (a host call or a prelude operation has none, and is stepped over) |
 | `stepOut` | back into the caller |
-| `pause` | stops a running program at its next stop |
+| `pause` | stops a running program at its next stop; during a live `sleep` it stops at once, and the sleep's reply waits for the resume |
 | `threads` | the one thread, `1` |
 | `stackTrace` | the body frames, innermost first, named by their definition, `main`, a module's init or `arm at line:column`; at a pipe the column is its mark; after a Fault, one frame where it happened |
 | `scopes` | for a `frameId` of the stop (an unknown one is refused): Locals (each local the source names), Captures (a closure's), Globals (the module-level values stored so far, of the program and its file modules), Pipe (the top frame's pipe: `mark`, `in`, `side`, `stage`, `out`), Effects (the host calls so far with their replies) and Budget (`remaining`, `budget`, `charged`) |
 | `variables` | a scope's items; a record opens by field label, a sequence or tuple by index |
 | `evaluate` | the value of a name bound in the frame (`frameId`, the top one when absent; an unknown one is refused): a local, then a capture, then a module-level value; never an expression |
 | `exceptionInfo` | the Fault's located description and reason |
+| `terminate` | ends the run: a live `sleep` is cancelled and its timer joined, then `exited` (code 1) and `terminated`; the session stays until `disconnect` |
 | `disconnect` | ends the session |
 
 Events: `output` events carry, by category:

@@ -10,7 +10,7 @@ use crate::{
     inspect::{self, Item, References},
     lines::{self, Files, Pipe},
     protocol::Outgoing,
-    run::{self, Host, Run},
+    run::{self, Called, Host, Run},
 };
 use fipe::{
     admission::{AcquireError, Executable, RunView},
@@ -24,6 +24,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     path::Path,
+    time::Duration,
 };
 
 /// The one thread a run has.
@@ -126,6 +127,9 @@ pub struct Debuggee {
     pub phase: Phase,
     mode: Mode,
     pause: bool,
+    /// The trace line of the host call the host parked, waiting for
+    /// its reply.
+    parked: Option<String>,
     breakpoints: Vec<Breakpoint>,
     next_id: u64,
     /// The trace so far: one line per host call with its reply.
@@ -181,6 +185,7 @@ impl Debuggee {
             phase: Phase::Idle,
             mode: Mode::Continue { entry: false },
             pause: false,
+            parked: None,
             breakpoints: Vec::new(),
             next_id: 0,
             effects: Vec::new(),
@@ -214,6 +219,38 @@ impl Debuggee {
     /// Ask a running program to stop at its next stop.
     pub const fn pause(&mut self) {
         self.pause = true;
+    }
+
+    /// How long the adapter may wait for requests before advancing a
+    /// run whose host call is parked; `None` when none is.
+    #[must_use]
+    pub fn park_timeout(&self) -> Option<Duration> {
+        self.run.park_timeout()
+    }
+
+    /// Block until a parked host call may be ready; at once when none
+    /// is parked.
+    pub fn wait(&self) {
+        self.run.wait();
+    }
+
+    /// End the run at the client's request: abandon the owed call, stop
+    /// and join the host's work, then `exited` (code 1) and
+    /// `terminated`. An ended run stays ended.
+    pub fn terminate(&mut self, out: &mut Outgoing) {
+        if matches!(self.phase, Phase::Ended) {
+            return;
+        }
+        self.parked = None;
+        self.run.terminate();
+        self.send_sink(out);
+        self.end(out);
+    }
+
+    /// The live host's running engine jobs; zero under a replay.
+    #[cfg(test)]
+    pub(crate) fn physical(&mut self) -> usize {
+        self.run.live().map_or(0, |(host, _)| host.physical())
     }
 
     /// Resume a stopped run by `command`: `continue`, `next`, `stepIn`
@@ -261,6 +298,10 @@ impl Debuggee {
     /// std host's bytes live; `console` carries the trace's lines, each
     /// host call with its reply and then the run's value or Fault, as
     /// `tests/fixtures/traces/README.md` states them.
+    ///
+    /// A parked host call is polled once: not ready, the run stays
+    /// running and this returns; a pause asked meanwhile stops the run
+    /// first, and the reply waits for the resume.
     pub fn advance(&mut self, stops: usize, out: &mut Outgoing) {
         for _ in 0..stops {
             if !self.running() {
@@ -270,6 +311,14 @@ impl Debuggee {
                 self.pause = false;
                 self.stopped("pause", &[], out);
                 return;
+            }
+            if self.parked.is_some() {
+                let Some(reply) = self.run.poll() else {
+                    return;
+                };
+                let line = self.parked.take().unwrap_or_default();
+                self.called(line, reply, out);
+                continue;
             }
             let stop = match self.run.next_stop() {
                 Ok(stop) => stop,
@@ -403,10 +452,26 @@ impl Debuggee {
     }
 
     /// Dispatch a host call to its profile entry, deliver the reply
-    /// and send its trace line.
+    /// and send its trace line; a call the host parks sends its line
+    /// when [`Debuggee::advance`] delivers the reply.
     fn call(&mut self, request: &Request, out: &mut Outgoing) {
-        let mut line = call_line(request, self.view().tables());
-        let reply = match self.run.call() {
+        let line = call_line(request, self.view().tables());
+        match self.run.call() {
+            Ok(Called::Now(reply)) => self.called(line, Ok(reply), out),
+            Ok(Called::Parked) => self.parked = Some(line),
+            Err(error) => self.called(line, Err(error), out),
+        }
+    }
+
+    /// Send a host call's trace `line` with the reply delivered, or end
+    /// the run on the machine's refusal.
+    fn called(
+        &mut self,
+        mut line: String,
+        reply: Result<Result<Value, String>, fipe::admission::RunError>,
+        out: &mut Outgoing,
+    ) {
+        let reply = match reply {
             Ok(reply) => reply,
             Err(error) => {
                 self.send_sink(out);

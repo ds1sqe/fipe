@@ -1,7 +1,8 @@
 //! The adapter over stdio: a reader thread hands each request to the
 //! session on the main thread, which writes the responses and events.
 //! A running program advances in slices, so a `pause` that arrives
-//! meanwhile is seen between them.
+//! meanwhile is seen between them; while its host call is parked (a
+//! sleep), the loop waits for a request until the call may be ready.
 use fipe_dap::{
     protocol::{self, Incoming},
     session::{Control, Session},
@@ -9,7 +10,7 @@ use fipe_dap::{
 use std::{
     io::{self, BufReader},
     process::ExitCode,
-    sync::mpsc::{self, TryRecvError},
+    sync::mpsc::{self, RecvTimeoutError, TryRecvError},
     thread,
 };
 
@@ -65,7 +66,13 @@ fn serve() -> io::Result<()> {
     let mut session = Session::default();
     let mut output = io::stdout().lock();
     loop {
-        let request = if session.running() {
+        let request = if let Some(timeout) = session.park_timeout() {
+            match received.recv_timeout(timeout) {
+                Ok(request) => Some(request?),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+        } else if session.running() {
             match received.try_recv() {
                 Ok(request) => Some(request?),
                 Err(TryRecvError::Empty) => None,

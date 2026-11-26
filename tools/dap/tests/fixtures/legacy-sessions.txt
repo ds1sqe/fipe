@@ -1,5 +1,5 @@
 ## live
-{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
+{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
 {"command":"launch","request_seq":2,"seq":2,"success":true,"type":"response"}
 {"event":"initialized","seq":3,"type":"event"}
 {"command":"configurationDone","request_seq":3,"seq":4,"success":true,"type":"response"}
@@ -14,7 +14,7 @@
 {"body":{"exitCode":1},"event":"exited","seq":13,"type":"event"}
 {"event":"terminated","seq":14,"type":"event"}
 ## replay
-{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
+{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
 {"command":"launch","request_seq":2,"seq":2,"success":true,"type":"response"}
 {"event":"initialized","seq":3,"type":"event"}
 {"command":"configurationDone","request_seq":3,"seq":4,"success":true,"type":"response"}
@@ -35,7 +35,7 @@
 {"body":{"exitCode":0},"event":"exited","seq":19,"type":"event"}
 {"event":"terminated","seq":20,"type":"event"}
 ## host
-{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
+{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
 {"command":"launch","request_seq":2,"seq":2,"success":true,"type":"response"}
 {"event":"initialized","seq":3,"type":"event"}
 {"command":"configurationDone","request_seq":3,"seq":4,"success":true,"type":"response"}
@@ -56,7 +56,7 @@
 {"body":{"exitCode":0},"event":"exited","seq":19,"type":"event"}
 {"event":"terminated","seq":20,"type":"event"}
 ## stepping
-{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
+{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
 {"command":"launch","request_seq":2,"seq":2,"success":true,"type":"response"}
 {"event":"initialized","seq":3,"type":"event"}
 {"command":"configurationDone","request_seq":3,"seq":4,"success":true,"type":"response"}
@@ -83,18 +83,18 @@
 {"body":{"exitCode":0},"event":"exited","seq":25,"type":"event"}
 {"event":"terminated","seq":26,"type":"event"}
 ## badargs
-{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
+{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
 {"command":"launch","message":"launch: args is a list, not \"x\"","request_seq":2,"seq":2,"success":false,"type":"response"}
 {"command":"configurationDone","message":"no program is launched","request_seq":3,"seq":3,"success":false,"type":"response"}
 ## noprog
-{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
+{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
 {"command":"launch","message":"launch: no program","request_seq":2,"seq":2,"success":false,"type":"response"}
 {"command":"configurationDone","message":"no program is launched","request_seq":3,"seq":3,"success":false,"type":"response"}
 ## std-env
-{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
+{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
 {"command":"launch","message":"${DIR}/env.fipe does not check: 2 diagnostics, the first at 1:5: unknown module","request_seq":2,"seq":2,"success":false,"type":"response"}
 {"command":"configurationDone","message":"no program is launched","request_seq":3,"seq":3,"success":false,"type":"response"}
 ## null
-{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
+{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
 {"command":"launch","message":"${DIR}/env.fipe does not check: 2 diagnostics, the first at 1:5: unknown module","request_seq":2,"seq":2,"success":false,"type":"response"}
 {"command":"configurationDone","message":"no program is launched","request_seq":3,"seq":3,"success":false,"type":"response"}
