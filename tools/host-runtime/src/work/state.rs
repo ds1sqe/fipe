@@ -17,6 +17,8 @@ pub(super) struct State {
     pub(super) generation: u64,
     pub(super) alive: bool,
     pub(super) budget: Option<Book>,
+    /// The configured standalone io caller; it survives reset.
+    pub(super) caller: Option<Rc<crate::io::Caller>>,
     pub(super) cancel_granted: bool,
     pub(super) next_scope: u64,
     pub(super) active_scope: Option<(u64, Book, Option<Deadline>, u64)>,
@@ -120,6 +122,7 @@ impl Host {
                 generation: 1,
                 alive: true,
                 budget: None,
+                caller: None,
                 cancel_granted: false,
                 next_scope: 0,
                 active_scope: None,

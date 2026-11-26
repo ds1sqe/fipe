@@ -74,6 +74,10 @@ pub mod work;
 
 pub mod buffer;
 
+/// Caller io budgets over the shared accounting Books.
+#[cfg(unix)]
+pub mod io;
+
 /// Fixed typed record and revision-bound views.
 #[cfg(all(unix, feature = "data"))]
 pub mod data;

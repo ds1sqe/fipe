@@ -1,11 +1,12 @@
 //! One flat application scope over the checked Machine and Work routing.
 use super::interface::{Class, Op, TimeOp};
 use super::{
-    refusal, Accounting, Book, Cause, Charge, Checked, Context, Deadline,
-    Dimension, Duration, Fault, Host, Ledger, Limits, Machine,
-    OperationOptions, Rc, RefCell, Refusal, ResourceDomain, Route, RunLimits,
-    Running, Site, State, Timing, Value,
+    refusal, Accounting, Cause, Charge, Checked, Context, Deadline, Dimension,
+    Duration, Fault, Host, Ledger, Limits, Machine, OperationOptions, Rc,
+    RefCell, Refusal, ResourceDomain, Route, RunLimits, Running, Site, State,
+    Timing, Value,
 };
+use crate::io::{Budget, Caller, Kind};
 use fipe::{embed::Request, ir::Type, vm::Stop};
 #[cfg(feature = "native-io")]
 mod native_io;
@@ -83,11 +84,11 @@ pub struct Scope {
     issuer: ResourceDomain,
     id: u64,
     generation: u64,
-    local: Book,
+    /// The caller-local Book, and whether this scope still starts work.
+    pub(crate) caller: Rc<Caller>,
     limits: Limits,
     entries: Vec<Entry>,
     failures: Vec<FailureClassification>,
-    closed: bool,
     sealed: bool,
     cursor: usize,
 }
@@ -111,11 +112,10 @@ impl Host {
             issuer: ResourceDomain::new(),
             id,
             generation: state.generation,
-            local: Ledger::new(local),
+            caller: Caller::new(local),
             limits,
             entries: vec![],
             failures: vec![],
-            closed: false,
             sealed: false,
             cursor: 0,
         })
@@ -139,7 +139,21 @@ impl Scope {
     }
     #[must_use]
     pub fn accounting(&self) -> Accounting {
-        Ledger::accounting(&self.local)
+        Ledger::accounting(&self.caller.local)
+    }
+    /// Acquire this scope's io budget over the Host's global Book and this
+    /// scope's Book. A closed or reset scope is `Closed`.
+    pub fn budget(&self) -> Result<Budget, Kind> {
+        let state = self.state.borrow();
+        if !state.alive || state.generation != self.generation {
+            return Err(Kind::Closed);
+        }
+        Budget::acquire(
+            &state.domain,
+            state.generation,
+            state.budget.as_ref(),
+            Some(&self.caller),
+        )
     }
     // Keep the admission order together across the optional operation facets.
     #[allow(clippy::too_many_lines)]
@@ -179,7 +193,7 @@ impl Scope {
                 (state.clock.now(), Some(deadline))
             }
         };
-        if self.closed {
+        if !self.caller.is_open() {
             return Err(Refusal::Closed);
         }
         let id = (self.entries.len() as u64)
@@ -187,7 +201,7 @@ impl Scope {
             .ok_or(Refusal::Exhausted)?;
         let charge = Charge::reserve(
             state.budget.as_ref().unwrap(),
-            Some(&self.local),
+            Some(&self.caller.local),
             &[(Dimension::Tasks, 1)],
         )?;
         drop(state);
@@ -362,7 +376,7 @@ impl Scope {
     }
 
     fn stop(&mut self, cause: Cause) {
-        self.closed = true;
+        self.caller.close();
         for i in 0..self.entries.len() {
             if self.entries[i].requested.is_none() {
                 self.entries[i].requested = Some(cause);
@@ -395,7 +409,7 @@ impl Scope {
         }
         state.clock.native.wake();
         drop(state);
-        self.closed = true;
+        self.caller.close();
         Ok(self.status())
     }
     pub fn close(&mut self, host: &mut Host) -> Result<ScopeStatus, Refusal> {
@@ -408,7 +422,7 @@ impl Scope {
     pub fn status(&self) -> ScopeStatus {
         let physical = self.state.borrow().scope_physical(self.id);
         ScopeStatus {
-            closed: self.closed,
+            closed: !self.caller.is_open(),
             failures: self.failures.clone(),
             tasks: self.entries.iter().filter(|e| e.end.is_none()).count(),
             physical,
@@ -478,7 +492,7 @@ impl Scope {
             let deadline = self.entries[i].deadline.clone();
             host.state.borrow_mut().active_scope = Some((
                 self.id,
-                self.local.clone(),
+                self.caller.local.clone(),
                 deadline,
                 self.entries[i].id,
             ));

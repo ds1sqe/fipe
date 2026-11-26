@@ -1,6 +1,7 @@
 //! Bounded optional std producer. Checked identities are not grants or admission certificates.
 pub use crate::buffer::{Accounting, Dimension, Limits, Snapshot};
 use crate::buffer::{Book, Charge, Ledger};
+use crate::io::{Budget, Caller, Kind};
 #[cfg(feature = "native-io")]
 mod native_io;
 #[cfg(feature = "native-io")]
@@ -233,6 +234,31 @@ impl Host {
         let host = Self::from_clock_source(source);
         host.state.borrow_mut().budget = Some(Ledger::new(global));
         Ok(host)
+    }
+    /// Configure global limits and a distinct standalone io caller Book.
+    /// Without this pair, a standalone [`Host::budget`] is `Unavailable`.
+    pub fn with_io_limits(
+        global: Limits,
+        caller: Limits,
+    ) -> Result<Self, Refusal> {
+        let host = Self::with_limits(global)?;
+        host.state.borrow_mut().caller = Some(Caller::new(caller));
+        Ok(host)
+    }
+    /// Acquire the standalone caller's io budget; scopes use [`Scope::budget`].
+    pub fn budget(&self) -> Result<Budget, Kind> {
+        let state = self.state.borrow();
+        Budget::acquire(
+            &state.domain,
+            state.generation,
+            state.budget.as_ref(),
+            state.caller.as_ref(),
+        )
+    }
+    /// The Host identity and session generation a budget is bound to.
+    pub(crate) fn session(&self) -> (ResourceDomain, u64) {
+        let state = self.state.borrow();
+        (state.domain.clone(), state.generation)
     }
     /// Supplier control: publish custom ticks without sampling platform time.
     /// Standard sources refuse with `ClockAdvanceError::StandardSource` without

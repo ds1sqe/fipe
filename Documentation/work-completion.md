@@ -186,6 +186,14 @@ charges through clones until the actual last controlled payload owner releases.
 | HandoffBytes / InFlightBytes | Cumulative accepted native range extent, committed once at launch; independent live in-flight extent remains charged until physical retirement. |
 | DeliveryBytes | Cumulative actual delivered text extent, reserved before replying. |
 | CopiedBytes | Cumulative controlled prefix/text/snapshot/delivery copy extents; distinct from live CopyBytes. |
+| NativeWrittenBytes / Requests | Cumulative bytes a native writer accepted, apart from OutputBytes / every native attempt, whatever its byte count. No current operation charges them. |
+
+An io `Budget` (`Host::budget` for the standalone caller configured by
+`Host::with_io_limits`, `Scope::budget` for a scope) binds the Host, its
+session generation, the global Book and the caller's Book. Every acquisition
+shares those Books; neither a new acquisition nor a reset refills them.
+Without a configured pair the acquisition is `Kind::Unavailable`, and a closed
+or reset scope is `Kind::Closed`.
 
 `Accounting::live`, `reserved` and `committed` expose occupancy, outstanding byte reservations and permanent cumulative counters separately; `used` is the admitted total for its dimension. Scoped host input accepts only exact original Work/View identities or their flat pair; other/nested Value graphs refuse before task admission.
 

@@ -4,12 +4,12 @@ use crate::work::Buffer;
 impl Scope {
     pub fn buffer(&self, host: &Host, bytes: &[u8]) -> Result<Buffer, Refusal> {
         self.host(host)?;
-        if self.closed {
+        if !self.caller.is_open() {
             return Err(Refusal::Closed);
         }
         Buffer::new(
             self.state.borrow().budget.as_ref().unwrap(),
-            Some(&self.local),
+            Some(&self.caller.local),
             bytes,
         )
     }
@@ -22,9 +22,15 @@ impl Scope {
         len: usize,
     ) -> Result<(), Refusal> {
         self.host(host)?;
-        if self.closed {
+        if !self.caller.is_open() {
             return Err(Refusal::Closed);
         }
-        host.register_local_view(name, buffer, offset, len, Some(&self.local))
+        host.register_local_view(
+            name,
+            buffer,
+            offset,
+            len,
+            Some(&self.caller.local),
+        )
     }
 }
