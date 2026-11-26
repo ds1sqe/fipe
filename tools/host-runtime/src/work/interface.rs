@@ -14,21 +14,35 @@ use fipe::{admission::Interface, decl::Declarations};
 /// Canonical facets installed in a context. `None` omits a facet entirely.
 ///
 /// Declarations are registered in the order `time_types`, `time_effects`,
-/// `app.work`, `app.data`, skipping unselected facets. A selected facet installs
-/// its complete declarations; only selected, implemented members get entries.
-/// A reachable member without an entry refuses before any host call.
-/// Work and data require their corresponding Cargo features; selecting an
-/// uncompiled facet is a construction error in every build.
+/// `io_types`, `io_effects`, `app.work`, `app.data`, skipping unselected
+/// facets. A selected facet installs its complete declarations; only selected,
+/// implemented members get entries. A reachable member without an entry
+/// refuses before any host call. Io and work require `native-io`, data
+/// requires `data`; selecting an uncompiled facet is a construction error in
+/// every build.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Selection<'a> {
     /// `Some(TimeGroups::default())` installs time declarations without entries.
     pub time: Option<TimeGroups>,
+    /// `Some(IoGroups::default())` installs io declarations without entries.
+    pub io: Option<IoGroups>,
     /// Legacy work members to omit; `Some(Withheld(&[]))` enters all of them.
     pub work: Option<Withheld<'a>>,
     /// Legacy data members to omit; `Some(Withheld(&[]))` enters all of them.
     pub data: Option<Withheld<'a>>,
 }
 pub use crate::time::TimeGroups;
+/// Io effect groups, independent of declaration installation.
+///
+/// No io member has an entry yet: whatever the groups, a reachable io member
+/// refuses before any host call or accounting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IoGroups {
+    /// `read`, `write`, `flush`, `write_all`, `read_exact` and `budget`.
+    pub streams: bool,
+    /// `stdin`, `stdout` and `stderr`.
+    pub standard: bool,
+}
 /// Bare labels withheld from a selected legacy work or data facet.
 ///
 /// These labels never withhold members of another facet, including time.
@@ -38,6 +52,9 @@ pub struct Withheld<'a>(pub &'a [&'a str]);
 
 impl Selection<'_> {
     pub(super) const fn validate(&self) -> Result<(), Refusal> {
+        if self.io.is_some() && !cfg!(feature = "native-io") {
+            return Err(Refusal::Selection("io requires native-io"));
+        }
         if self.work.is_some() && !cfg!(feature = "native-io") {
             return Err(Refusal::Selection("app.work requires native-io"));
         }
@@ -95,6 +112,8 @@ pub(super) enum Class {
 }
 impl Op {
     // The same closed table creates entries and classifies pending requests.
+    // `io_effects` has no rows yet, so a reachable io member refuses before
+    // calls or accounting.
     const MEMBERS: &'static [(&'static str, &'static str, Self)] = &[
         (
             "time_effects",
@@ -182,6 +201,11 @@ pub(super) fn declarations(selection: &Selection<'_>) -> Declarations {
     let mut declarations = Declarations::new();
     if selection.time.is_some() {
         for &(namespace, text) in fipe::library::time::DECLARATIONS {
+            declarations.module(namespace, text).unwrap();
+        }
+    }
+    if selection.io.is_some() {
+        for &(namespace, text) in fipe::library::io::DECLARATIONS {
             declarations.module(namespace, text).unwrap();
         }
     }
@@ -398,6 +422,7 @@ mod registry_tests {
                     wall: true,
                     timer: time,
                 }),
+                io: None,
                 work: cfg!(feature = "native-io").then_some(Withheld(&[])),
                 data: cfg!(feature = "data").then_some(Withheld(&[])),
             },
@@ -526,6 +551,7 @@ mod registry_tests {
                     wall: !matches!(op, Op::Time(TimeOp::WallNow)),
                     timer: !matches!(op, Op::Time(TimeOp::Sleep)),
                 }),
+                io: None,
                 work: cfg!(feature = "native-io").then_some(Withheld(&labels)),
                 data: cfg!(feature = "data").then_some(Withheld(&labels)),
             };

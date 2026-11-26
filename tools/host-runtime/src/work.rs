@@ -376,7 +376,7 @@ use self::interface::Call;
 #[cfg(any(feature = "native-io", feature = "data"))]
 use self::routing::Pending;
 use interface::{declarations, profile, Machine, WorkProfile};
-pub use interface::{Selection, TimeGroups, Withheld};
+pub use interface::{IoGroups, Selection, TimeGroups, Withheld};
 const fn refusal(error: &RunError) -> Refusal {
     match error {
         RunError::InputArity { .. }
@@ -420,9 +420,10 @@ pub struct Execution(Rc<RefCell<Running>>);
 impl Context {
     /// Install selected canonical declarations and run `imports` in one session.
     ///
-    /// Registration order is `time_types`, `time_effects`, `app.work`,
-    /// `app.data`, skipping unselected facets. Source requests are answered
-    /// only from `sources`, and Core caches each loaded source in the session.
+    /// Registration order is `time_types`, `time_effects`, `io_types`,
+    /// `io_effects`, `app.work`, `app.data`, skipping unselected facets.
+    /// Source requests are answered only from `sources`, and Core caches each
+    /// loaded source in the session.
     /// No declaration text or host handler comes from the consumer.
     /// Unselected facets are absent; installed members without entries are
     /// refused at execution admission before any host call. Unsupported facets
@@ -512,6 +513,7 @@ impl Context {
     pub fn withholding(withheld: &[&str]) -> Self {
         let selection = Selection {
             time: None,
+            io: None,
             work: cfg!(feature = "native-io").then_some(Withheld(withheld)),
             data: cfg!(feature = "data").then_some(Withheld(withheld)),
         };

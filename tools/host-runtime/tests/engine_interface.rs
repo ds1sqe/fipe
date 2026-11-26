@@ -3,8 +3,8 @@ use fipe::{library::time::SOURCES, value::Value};
 use fipe_host_runtime::{
     time::ClockSource,
     work::{
-        Context, Dimension, Host, Limits, OperationOptions, Progress, Refusal,
-        ScopedProgress, Selection, TaskEnd, TimeGroups, Withheld,
+        Context, Dimension, Host, IoGroups, Limits, OperationOptions, Progress,
+        Refusal, ScopedProgress, Selection, TaskEnd, TimeGroups, Withheld,
     },
 };
 
@@ -231,6 +231,14 @@ fn compiled_facets_can_be_selected_and_uncompiled_facets_refuse() {
             cfg!(feature = "data"),
             "app.data requires data",
         ),
+        (
+            Selection {
+                io: Some(IoGroups::default()),
+                ..Selection::default()
+            },
+            cfg!(feature = "native-io"),
+            "io requires native-io",
+        ),
     ] {
         let result = Context::new(&selection, &[], "");
         if compiled {
@@ -269,4 +277,143 @@ fn unselected_time_declarations_are_absent() {
         Context::new(&Selection::default(), SOURCES, "use std.time").err(),
         Some(Refusal::Source)
     );
+}
+
+#[cfg(feature = "native-io")]
+mod io {
+    use super::*;
+    use fipe::library::{io::IO, time::TIME, Source};
+
+    const IO_ONLY: &[Source<'static>] = &[
+        Source {
+            name: "std",
+            text: "pub use self.io",
+            dependencies: &["std.io"],
+        },
+        IO,
+    ];
+    const WITH_TIME: &[Source<'static>] = &[
+        Source {
+            name: "std",
+            text: "pub use self.time\npub use self.io",
+            dependencies: &["std.time", "std.io"],
+        },
+        TIME,
+        IO,
+    ];
+    const ALL: IoGroups = IoGroups {
+        streams: true,
+        standard: true,
+    };
+    const DATA: &str = "io.Error { kind: io.Limit io.Requests, progress: io.None, message: \"m\" } | { e => if e.kind == (io.Limit io.Requests) { 7 } else { 0 } }";
+    const MEMBERS: [&str; 9] = [
+        "r b => io.read r 1 b",
+        "w b => io.write w [0] b",
+        "w b => io.flush w b",
+        "w b => io.write_all w [0] b",
+        "r b => io.read_exact r 1 b",
+        "io.stdin ()",
+        "io.stdout ()",
+        "io.stderr ()",
+        "io.budget ()",
+    ];
+
+    fn with_time() -> Context {
+        Context::new(
+            &Selection {
+                time: Some(TimeGroups::default()),
+                io: Some(ALL),
+                ..Selection::default()
+            },
+            WITH_TIME,
+            "use std.time\nuse std.io",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn io_installs_and_is_absent_when_unselected() {
+        for groups in [IoGroups::default(), ALL] {
+            let mut context = Context::new(
+                &Selection {
+                    io: Some(groups),
+                    ..Selection::default()
+                },
+                IO_ONLY,
+                "use std.io",
+            )
+            .unwrap();
+            let checked = context.prepare(DATA).unwrap();
+            let (_, progress) =
+                context.execute(&mut host(), &checked, None).unwrap();
+            assert_eq!(value(progress), Value::Int(7));
+        }
+        for selection in [Selection::default(), selection()] {
+            assert_eq!(
+                Context::new(&selection, IO_ONLY, "use std.io").err(),
+                Some(Refusal::Source)
+            );
+        }
+    }
+
+    #[test]
+    fn every_io_member_refuses_before_calls_or_accounting() {
+        let mut context = with_time();
+        let mut host = host();
+        let mut scope = host.scope(Limits::default()).unwrap();
+        // Resources come from parameters, so only the member is reachable.
+        for source in MEMBERS {
+            let checked = context.prepare(source).unwrap();
+            let global = host.accounting().unwrap();
+            let local = scope.accounting();
+            assert_eq!(
+                context.execute(&mut host, &checked, None).err(),
+                Some(Refusal::Member),
+                "{source}"
+            );
+            assert_eq!(
+                scope
+                    .execute(
+                        &mut context,
+                        &mut host,
+                        &checked,
+                        None,
+                        OperationOptions::None
+                    )
+                    .err(),
+                Some(Refusal::Member),
+                "{source}"
+            );
+            assert_eq!(host.accounting().unwrap(), global, "{source}");
+            assert_eq!(scope.accounting(), local, "{source}");
+            assert_eq!(scope.accounting().live(Dimension::Tasks), 0);
+            assert_eq!(host.physical(), 0);
+        }
+    }
+
+    #[test]
+    fn io_coexists_with_time_and_reset_keeps_the_selection() {
+        let mut context = with_time();
+        let mut host = host();
+        let old = context.prepare(DATA).unwrap();
+        context.reset(&mut host).unwrap();
+        assert_eq!(
+            context.execute(&mut host, &old, None).err(),
+            Some(Refusal::Context)
+        );
+        for (source, expected) in [(PURE, 42), (DATA, 7)] {
+            let checked = context.prepare(source).unwrap();
+            let (_, progress) =
+                context.execute(&mut host, &checked, None).unwrap();
+            assert_eq!(value(progress), Value::Int(expected), "{source}");
+        }
+        for source in ["io.stdout ()", "time.now ()"] {
+            let effect = context.prepare(source).unwrap();
+            assert_eq!(
+                context.execute(&mut host, &effect, None).err(),
+                Some(Refusal::Member),
+                "{source}"
+            );
+        }
+    }
 }
