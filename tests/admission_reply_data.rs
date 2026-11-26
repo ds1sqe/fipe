@@ -1,10 +1,11 @@
 //! Code that reads Host reply data is admitted when the reply's declared
-//! type is data-only: no callable, packed witness, resource or opaque Host
-//! value anywhere in it. Such data selects no code, so walks over it
-//! (field reads, `first`, `map`, `filter`, `sort`, `fold`, `show`, ...)
-//! are modelled from the type, and a native that walks it still enters its
-//! callback. A reply holding a callable, a resource or an opaque Host value
-//! stays refused before the first effect.
+//! type is data-only: no callable, packed witness or resource anywhere in
+//! it. Such data selects no code, so walks over it (field reads, `first`,
+//! `map`, `filter`, `sort`, `fold`, `show`, ...) are modelled from the
+//! type, and a native that walks it still enters its callback. An opaque
+//! Host value is data no code can open, so it is carried; a row selected
+//! by its tag stays refused (`four_paths` `vec_opaque`). A reply holding a
+//! callable or a resource stays refused before the first effect.
 
 use fipe::admission::{
     CheckedMachine, CheckedReport, CheckedSession, Entry, Executable,
@@ -37,8 +38,8 @@ pub open: Integer -> Vec<Table>
 pub pick: a -> a";
 
 /// Every member bound but `echo`. The members whose replies hold a
-/// callable, a resource or an opaque value are bound too, so only the
-/// gate can refuse a run that reaches them; their handlers never run.
+/// callable or a resource are bound too, so only the gate can refuse a
+/// run that reaches them; their handlers never run.
 const BOUND: [&str; 9] = [
     "args", "ls", "cat", "env", "good", "pick", "fns", "srcs", "open",
 ];
@@ -78,6 +79,8 @@ fn answer(name: &str, arguments: &[Value], entry: Option<usize>) -> Value {
             other => panic!("env {other:?}"),
         },
         "good" | "pick" => arguments[0].clone(),
+        // Opaque `Src` values, tagged as the Host built them.
+        "srcs" => Value::Seq(Rc::new(vec![Value::Int(7), text("s")])),
         other => panic!("member {other} is never answered"),
     }
 }
@@ -325,12 +328,14 @@ fn callables_inside_reply_data_stay_refused() {
 }
 
 #[test]
-fn resources_and_opaque_values_inside_reply_data_stay_refused() {
+fn resources_inside_reply_data_stay_refused() {
     assert_refused("g = fs.good 1\nfs.open 1 | len", Refusal::Incomplete);
-    assert_refused(
-        "g = fs.good 1\nfs.srcs 1 | map (s => 1) | sum",
-        Refusal::Incomplete,
-    );
+}
+
+#[test]
+fn opaque_values_inside_reply_data_are_carried() {
+    // No code can open a `Src`, and the callback ignores it.
+    assert_admitted("g = fs.good 1\nfs.srcs 1 | map (s => 1) | sum");
 }
 
 #[test]
