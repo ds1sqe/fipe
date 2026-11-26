@@ -202,6 +202,8 @@ impl Default for DataLimits {
             Dimension::HandoffBytes,
             Dimension::DeliveryBytes,
             Dimension::InFlightBytes,
+            Dimension::NativeWrittenBytes,
+            Dimension::Requests,
         ] {
             ledger = ledger.with(d, 0);
         }
@@ -2187,6 +2189,8 @@ mod tests {
             Dimension::DeliveryBytes,
             Dimension::CopiedBytes,
             Dimension::InFlightBytes,
+            Dimension::NativeWrittenBytes,
+            Dimension::Requests,
         ] {
             if work.used(dimension) != 0 {
                 return Err(format!(
@@ -2542,6 +2546,8 @@ mod tests {
             Dimension::HandoffBytes,
             Dimension::DeliveryBytes,
             Dimension::InFlightBytes,
+            Dimension::NativeWrittenBytes,
+            Dimension::Requests,
         ] {
             assert!(DataLimits::default().with(dimension, 0).is_err());
         }

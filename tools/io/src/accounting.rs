@@ -351,6 +351,91 @@ mod tests {
     }
 
     #[test]
+    fn dimensions_list_every_index_in_order() {
+        for (i, &dimension) in DIMENSIONS.iter().enumerate() {
+            assert_eq!(dimension as usize, i);
+        }
+    }
+
+    #[test]
+    fn io_dimensions_admit_exact_and_refuse_one_less_and_overflow() {
+        for dimension in [Dimension::NativeWrittenBytes, Dimension::Requests] {
+            assert!(cumulative(dimension));
+            // Either book alone bounds the reservation.
+            for tight_global in [false, true] {
+                let books = |ceiling| {
+                    let tight = Limits::default().with(dimension, ceiling);
+                    let wide = Limits::default().with(dimension, u64::MAX);
+                    if tight_global {
+                        (Ledger::new(tight), Ledger::new(wide))
+                    } else {
+                        (Ledger::new(wide), Ledger::new(tight))
+                    }
+                };
+                let (global, local) = books(4);
+                let mut charge =
+                    Charge::reserve(&global, Some(&local), &[(dimension, 4)])
+                        .unwrap();
+                charge.commit(dimension, 4);
+                for book in [&global, &local] {
+                    let after = Ledger::accounting(book);
+                    assert_eq!(after.used(dimension), 4);
+                    assert_eq!(after.committed(dimension), 4);
+                    for other in
+                        DIMENSIONS.into_iter().filter(|&d| d != dimension)
+                    {
+                        assert_eq!(after.used(other), 0);
+                    }
+                }
+                let before =
+                    (Ledger::accounting(&global), Ledger::accounting(&local));
+                assert_eq!(
+                    Charge::reserve(&global, Some(&local), &[(dimension, 1)])
+                        .err(),
+                    Some(AccountingError::Budget(dimension))
+                );
+                drop(charge);
+                // Committed bytes and attempts stay spent after the charge drops.
+                assert_eq!(
+                    (Ledger::accounting(&global), Ledger::accounting(&local)),
+                    before
+                );
+
+                let (global, local) = books(3);
+                assert_eq!(
+                    Charge::reserve(&global, Some(&local), &[(dimension, 4)])
+                        .err(),
+                    Some(AccountingError::Budget(dimension))
+                );
+                assert_eq!(Ledger::accounting(&global), Accounting::default());
+                assert_eq!(Ledger::accounting(&local), Accounting::default());
+            }
+
+            let book = Ledger::new(Limits::default().with(dimension, u64::MAX));
+            assert_eq!(
+                Charge::reserve(
+                    &book,
+                    None,
+                    &[(dimension, u64::MAX), (dimension, 1)]
+                )
+                .err(),
+                Some(AccountingError::Exhausted)
+            );
+            assert_eq!(Ledger::accounting(&book), Accounting::default());
+            let charge =
+                Charge::reserve(&book, None, &[(dimension, u64::MAX)]).unwrap();
+            let before = Ledger::accounting(&book);
+            assert_eq!(
+                Charge::reserve(&book, None, &[(dimension, 1)]).err(),
+                Some(AccountingError::Budget(dimension))
+            );
+            assert_eq!(Ledger::accounting(&book), before);
+            drop(charge);
+            assert_eq!(Ledger::accounting(&book), Accounting::default());
+        }
+    }
+
+    #[test]
     fn live_retain_refunds_both_books() {
         for dimension in DIMENSIONS.into_iter().filter(|&d| !cumulative(d)) {
             let global = Ledger::new(Limits::default());

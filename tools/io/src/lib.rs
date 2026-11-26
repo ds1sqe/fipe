@@ -53,8 +53,12 @@ pub enum Dimension {
     DeliveryBytes,
     CopiedBytes,
     InFlightBytes,
+    /// Cumulative bytes a native writer accepted, apart from `OutputBytes`.
+    NativeWrittenBytes,
+    /// Cumulative native attempts, whatever their byte counts.
+    Requests,
 }
-const N: usize = 12;
+const N: usize = 14;
 #[derive(Clone, Debug)]
 pub struct Limits {
     ceilings: [u64; N],
@@ -130,15 +134,24 @@ impl Accounting {
         }
     }
 }
+// Exhaustive, so a new dimension must say whether it is cumulative.
 const fn cumulative(dimension: Dimension) -> bool {
-    matches!(
-        dimension,
+    match dimension {
         Dimension::InputBytes
-            | Dimension::OutputBytes
-            | Dimension::HandoffBytes
-            | Dimension::DeliveryBytes
-            | Dimension::CopiedBytes
-    )
+        | Dimension::OutputBytes
+        | Dimension::HandoffBytes
+        | Dimension::DeliveryBytes
+        | Dimension::CopiedBytes
+        | Dimension::NativeWrittenBytes
+        | Dimension::Requests => true,
+        Dimension::Tasks
+        | Dimension::PhysicalJobs
+        | Dimension::Backings
+        | Dimension::BackingBytes
+        | Dimension::Views
+        | Dimension::CopyBytes
+        | Dimension::InFlightBytes => false,
+    }
 }
 #[cfg(feature = "std")]
 const DIMENSIONS: [Dimension; N] = [
@@ -154,6 +167,8 @@ const DIMENSIONS: [Dimension; N] = [
     Dimension::DeliveryBytes,
     Dimension::CopiedBytes,
     Dimension::InFlightBytes,
+    Dimension::NativeWrittenBytes,
+    Dimension::Requests,
 ];
 
 #[cfg_attr(not(feature = "std"), allow(dead_code))]
