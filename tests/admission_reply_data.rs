@@ -7,9 +7,9 @@
 //! stays refused before the first effect.
 
 use fipe::admission::{
-    CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
-    Limits, ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
-    Transport,
+    CheckedMachine, CheckedReport, CheckedSession, Entry, Executable,
+    Interface, Invocation, Limits, ProducerLimits, Profile, ProfileLimits,
+    RunError, RunLimits, Transport,
 };
 use fipe::{
     check,
@@ -119,7 +119,8 @@ fn profile() -> Rc<Profile<'static, Host, Reply>> {
     Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
 }
 
-fn compile(text: &str) -> Executable {
+/// `text` checked as one line of a fresh checked session.
+fn produce(text: &str) -> CheckedReport {
     let mut session = CheckedSession::new(
         header(),
         check::Options::default(),
@@ -130,7 +131,11 @@ fn compile(text: &str) -> Executable {
     let Outcome::Done(report) = session.line(text) else {
         panic!("no file modules are used")
     };
-    let report = report.unwrap();
+    report.unwrap()
+}
+
+fn compile(text: &str) -> Executable {
+    let report = produce(text);
     assert!(
         report.diagnostics().is_empty(),
         "{:?}",
@@ -338,10 +343,20 @@ fn generic_replies_holding_callables_stay_refused() {
 
 #[test]
 fn natives_over_written_items_stay_refused() {
-    // `take` folds a written meaning through its `Items` row, which calls
-    // the unbound `echo`; its data-only result does not make it modelled.
+    // A Prelude list word does not walk a written `Items` claim (whose row
+    // would call the unbound `echo`): a located check error at the word,
+    // so there is no executable and no handler runs.
     let bag = "type Bag: Items<Integer> { value: Integer }\nimpl Bag: Items<Integer> { fold = seed f self => f seed (fs.echo self.value) }\nb = Bag 2\ng = fs.good 1\n";
-    for tail in ["b | take 1 | len", "b | reverse | len", "b | drop 0 | len"] {
-        assert_refused(&format!("{bag}{tail}"), Refusal::Incomplete);
+    for word in ["take 1", "reverse", "drop 0"] {
+        let text = format!("use fs\n{bag}b | {word} | len");
+        let report = produce(&text);
+        let name = word.split(' ').next().unwrap();
+        assert!(
+            format!("{:?}", report.diagnostics())
+                .contains(&format!("not walked by `{name}`")),
+            "{text}: {:?}",
+            report.diagnostics()
+        );
+        assert!(report.into_executable().is_none(), "{text}");
     }
 }

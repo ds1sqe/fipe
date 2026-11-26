@@ -365,19 +365,60 @@ fn a_written_sort_key_keeps_an_uncertain_global_read_refused() {
 
 #[test]
 fn sum_over_a_written_items_collection_is_refused_before_any_effect() {
-    assert_refusal(
-        &[
-            "use fs",
-            TYPE,
-            ADD,
-            ZERO,
-            "type Bag: Items<V> { value: V }",
-            "impl Bag: Items<V> { fold = seed f self => f seed (V (fs.echo self.value.n)) }",
-            "g = fs.good 1",
-            "b = Bag (V 2)",
-            "v: V = b | sum",
-            "v.n",
-        ],
-        false,
-    );
+    // Prelude `sum` does not walk a written `Items` claim: a located check
+    // error, so neither the script nor the session line has code to run.
+    fn refused(diagnostics: &[impl std::fmt::Debug]) -> bool {
+        format!("{diagnostics:?}").contains("not walked by `sum`")
+    }
+    let lines = [
+        "use fs",
+        TYPE,
+        ADD,
+        ZERO,
+        "type Bag: Items<V> { value: V }",
+        "impl Bag: Items<V> { fold = seed f self => f seed (V (fs.echo self.value.n)) }",
+        "g = fs.good 1",
+        "b = Bag (V 2)",
+        "v: V = b | sum",
+    ];
+    let report = Executable::check_script(
+        &lines.join("\n"),
+        "program",
+        Vec::new(),
+        &header(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    assert!(refused(report.diagnostics()), "{:?}", report.diagnostics());
+    assert!(report.into_executable().is_none());
+    let mut producer = CheckedSession::new(
+        header(),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut calls = Vec::new();
+    let (last, before) = lines.split_last().unwrap();
+    for line in before {
+        let Outcome::Done(report) = producer.line(line) else {
+            panic!("no files")
+        };
+        let code = report.unwrap().into_executable().unwrap();
+        let outcome = checked(&mut machine, &code, &mut calls).unwrap();
+        assert!(
+            matches!(outcome, Outcome::Done(Ok(_))),
+            "{line}: {outcome:?}"
+        );
+    }
+    assert_eq!(calls, ["good"]);
+    let Outcome::Done(report) = producer.line(last) else {
+        panic!("no files")
+    };
+    let report = report.unwrap();
+    assert!(refused(report.diagnostics()), "{:?}", report.diagnostics());
+    assert!(report.into_executable().is_none());
 }
