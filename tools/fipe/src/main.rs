@@ -21,11 +21,13 @@
 //! - `fipe check [--host-profile ...] FILE...` checks each file; exit 0
 //!   when all check, 1 when one does not, 2 when one cannot be read.
 //! - `fipe repl [--strict] [--budget N] [--compile-budget N]
-//!   [--allow-write DIR]...` is the REPL over the std host. With
-//!   `--host-profile standard|none` it starts over that profile's library
-//!   with no write root and no time group; standard grants `env.args`,
-//!   known empty (`Ok []`), or unavailable with `--no-args`, and no
-//!   `get`, `vars` or `cwd`. `:host` replaces the library.
+//!   [--allow-write DIR]...` is the REPL over the std host, granting
+//!   every clock as `fipe run` does; a sleep parks its line, and Ctrl-C
+//!   is read only after its due. With `--host-profile standard|none` it
+//!   starts over that profile's library with no write root; standard
+//!   grants `env.args`, known empty (`Ok []`), or unavailable with
+//!   `--no-args`, every clock, and no `get`, `vars` or `cwd`; none
+//!   grants nothing. `:host` replaces the library.
 //! - `fipe doc FILE -o DIR` creates Markdown API pages in a fresh directory,
 //!   without running code or documentation tests.
 //! - `fipe doc` and `fipe test` take `--host-profile` (once) to read and
@@ -511,9 +513,14 @@ fn repl(args: &[OsString]) -> Ran {
                 "fipe: --no-args needs --host-profile standard".into(),
             ));
         }
-        SourceProfile::Legacy => Host::new(policy(&options.allow)?),
-        // As the legacy REPL, no time group: no line blocks in `sleep`.
-        _ => Host::new(Policy::none())
+        // Time is granted by profile, as `fipe run` grants it.
+        SourceProfile::Legacy => {
+            Host::new(policy(&options.allow)?).with_time(STANDARD_TIME)
+        }
+        SourceProfile::Standard => Host::new(Policy::none())
+            .with_environment(guarded(args, &options, None, profile)?)
+            .with_time(STANDARD_TIME),
+        SourceProfile::None => Host::new(Policy::none())
             .with_environment(guarded(args, &options, None, profile)?),
     }
     .streaming(io::stdout(), io::stderr());
@@ -536,6 +543,13 @@ fn repl(args: &[OsString]) -> Ran {
             host,
             profile: Host::profile,
             around: repl_flush,
+            parking: Some(fipe_repl::Parking {
+                dispatch: Host::dispatch,
+                poll: Host::poll,
+                wait: Host::wait,
+                abandon: Host::abandon,
+                drain: Host::drain,
+            }),
         }),
     );
     Ok(0)

@@ -253,6 +253,21 @@ fn the_repl_starts_over_the_selected_profile_library() {
     );
 }
 
+/// `fipe repl` grants time under legacy and standard, as `fipe run`
+/// does (none declares no clock); a sleep parks its line until its due.
+#[test]
+fn the_repl_grants_time_by_profile_and_sleeps_a_line() {
+    let dir = scratch("repl-time");
+    let input = b"time_effects.sleep (time_types.Duration 20000000)\n\n:q\n";
+    let ran =
+        shown(&fipe(&dir, &["repl", "--host-profile", "standard"], input));
+    let expected = ("fipe> ....> Ok ()\nfipe> ".into(), String::new(), 0);
+    assert_eq!(ran, expected);
+    let ran = shown(&fipe(&dir, &["repl"], input));
+    assert_eq!(ran.0, "host: tools/host/decl\nfipe> ....> Ok ()\nfipe> ");
+    assert_eq!((ran.1.as_str(), ran.2), ("", 0));
+}
+
 #[test]
 fn check_exits_by_the_worst_file() {
     let dir = scratch("check");

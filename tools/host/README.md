@@ -68,10 +68,11 @@ names them directly.
 
 Each call is granted by group (`monotonic_now` and `elapsed`, `wall_now`,
 `sleep`) through `Host::with_time`. `Host::new` grants none: a call
-answers `Err Denied` and reads no clock. `fipe run`, native
-executables and the debugger's `standard` launch grant all three;
-`fipe repl` and `fipe test` grant none, so no line blocks in `sleep`. A native build refuses a
-program whose values carry an `Instant`, at its byte span, with exit 2.
+answers `Err Denied` and reads no clock. `fipe run`, `fipe repl`,
+native executables and the debugger's `standard` launch grant all
+three; `fipe test` grants none, so no test blocks in `sleep`. A native
+build refuses a program whose values carry an `Instant`, at its byte
+span, with exit 2.
 
 ## Runners
 

@@ -110,6 +110,15 @@ installation also yields Reset. Replay uses cached source texts, gives every run
 line Start/End gates, suppresses historical runtime text and refuses all Host calls;
 it never re-acquires old resources. Check diagnostics remain visible.
 
+`with_parking` lets the host park a call instead of blocking the run, as the std
+host parks a `sleep`: `answer` then yields `Out::Parked` with the call's own
+`RequestId`, and the call stays owed. The driver runs `Parking::wait` on the host
+and answers that ID again; repl-core polls the host and settles the run, or yields
+`Out::Parked` again while the call is not ready. Interrupt and close stop a parked
+call with `Parking::abandon`. Before acknowledging any Reset, the driver runs
+`Parking::drain`: the stopped work is joined, and the next session's readings bind
+the clock afresh.
+
 `interrupt` clears future input and abandons Start/Call with an End Abandoned.
 The Start has not run; a suspended Call is stopped before the event. Acknowledge End
 after revoking the run's new entries; only then is the current language acceptance

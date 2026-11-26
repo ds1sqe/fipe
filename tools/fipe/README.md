@@ -50,13 +50,16 @@ read or the usage is wrong.
 `repl` is `fipe-repl` ([`tools/repl/README.md`](../repl/README.md))
 over the std host: each host call is answered on this machine, `put
 out` writes to stdout in order with the lines, and a Fault in a
-declaration is located under `tools/host/decl`. `:host DIR` still
+declaration is located under `tools/host/decl`. Every clock is granted
+as `run` grants it; a `sleep` parks its line on the host's timer, and
+Ctrl-C is read only once the sleep is due. `:host DIR` still
 switches to a directory's declarations, whose calls then Fault. With
 `--host-profile standard` or `none` the session starts over that
 profile's library instead (`use std.env`, `use std.path`), with no write
-root and no time group; under `standard`, `env.args ()` is `Ok []`, or
-`Err Unavailable` with `--no-args`. `:host DIR` replaces the library
-with the directory's declarations alone.
+root; `standard` grants every clock and `none` none; under `standard`,
+`env.args ()` is `Ok []`, or `Err Unavailable` with `--no-args`.
+`:host DIR` replaces the library with the directory's declarations
+alone.
 
 `build` compiles the script with `fipe-native`
 ([`tools/native/README.md`](../native/README.md)) into an x86-64

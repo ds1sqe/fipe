@@ -33,6 +33,7 @@ mod platform;
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use core::fmt::Write as _;
 use fipe::{decl::Declarations, library::Prepared};
+pub use fipe_repl_core::Parking;
 use fipe_repl_core::{
     edit::{Editor, Event, Keys, View},
     highlight::Class,
@@ -71,8 +72,9 @@ impl Default for Options {
 /// whose entries answer each call ([`Repl::with_host`]); and what runs
 /// before and after each call.
 ///
-/// This adapter acknowledges boundaries immediately, without owner cleanup hooks.
-/// Resource-owning hosts must use a lifecycle-aware `fipe-repl-core` driver.
+/// This adapter acknowledges boundaries immediately; its only owner
+/// cleanup is [`Parking::drain`] before each reset. Resource-owning hosts
+/// must use a lifecycle-aware `fipe-repl-core` driver.
 pub struct Host<'a, H> {
     pub name: &'a str,
     pub sources: &'a [(&'a str, &'a str)],
@@ -87,6 +89,10 @@ pub struct Host<'a, H> {
     /// `Err` is a fatal driver failure: dispose, restore cooked mode and
     /// exit code 2; one before the call keeps it from being answered.
     pub around: Around<H>,
+    /// How the host parks a call ([`Repl::with_parking`]): the driver
+    /// waits out each park, so input, Ctrl-C included, is read only
+    /// once the call is answered.
+    pub parking: Option<Parking<H>>,
 }
 
 /// What runs around each host call: [`Host::around`].
@@ -119,7 +125,7 @@ pub fn run<H>(options: &Options, host: Option<Host<'_, H>>) {
     let failed = match host {
         Some(host) => {
             let prepared = host.prepared.is_some();
-            let mut repl = match host.prepared {
+            let repl = match host.prepared {
                 Some((declarations, library)) => Repl::with_prepared_host(
                     host.host,
                     host.profile,
@@ -128,6 +134,10 @@ pub fn run<H>(options: &Options, host: Option<Host<'_, H>>) {
                 ),
                 None => Repl::with_host(host.host, host.profile),
             };
+            let mut repl = match host.parking {
+                Some(parking) => repl.with_parking(parking),
+                None => repl,
+            };
             configure(&mut repl, options);
             let outs = if prepared {
                 repl.feed(&[])
@@ -135,7 +145,7 @@ pub fn run<H>(options: &Options, host: Option<Host<'_, H>>) {
                 repl.host_sources(host.name, host.sources)
                     .expect("a new REPL has no pending request")
             };
-            run_driver(repl, outs, Some(host.around), output)
+            run_driver(repl, outs, Some(host.around), host.parking, output)
         }
         None => run_unhosted(options, output),
     };
@@ -159,7 +169,7 @@ fn run_unhosted(options: &Options, output: &mut Output) -> Result<(), ()> {
             .expect("a new REPL has no pending request"),
         None => repl.feed(&[]),
     };
-    run_driver(repl, outs, None, output)
+    run_driver(repl, outs, None, None, output)
 }
 
 struct Output {
@@ -187,25 +197,52 @@ fn run_driver<H>(
     mut repl: Repl<H>,
     outs: Vec<Out>,
     around: Option<Around<H>>,
+    parking: Option<Parking<H>>,
     output: &mut Output,
 ) -> Result<(), ()> {
     let mut outs = VecDeque::from(outs);
+    let hooks = Hooks { around, parking };
     let result = if platform::terminal() && platform::raw() {
         output
             .write(b"Fipe REPL: :help lists the commands, :q quits.\n")
-            .and_then(|()| edited(&mut repl, &mut outs, around, output))
+            .and_then(|()| edited(&mut repl, &mut outs, &hooks, output))
     } else {
-        piped(&mut repl, &mut outs, around, output)
+        piped(&mut repl, &mut outs, &hooks, output)
     };
     if result.is_err() {
-        dispose(&mut repl, &mut outs);
+        dispose(&mut repl, &mut outs, parking);
     }
     platform::cooked();
     result
 }
 
+/// What runs around the host's calls, and how it parks one.
+struct Hooks<H> {
+    around: Option<Around<H>>,
+    parking: Option<Parking<H>>,
+}
+
+impl<H> Hooks<H> {
+    #[cfg(all(test, feature = "std"))]
+    const NONE: Self = Self {
+        around: None,
+        parking: None,
+    };
+}
+
+/// Drain the host's stopped work before a reset is acknowledged.
+fn drain<H>(repl: &mut Repl<H>, parking: Option<Parking<H>>) {
+    if let Some(parking) = parking {
+        (parking.drain)(repl.host_mut());
+    }
+}
+
 /// Close before any new Start; retain already computed End/Reset boundaries.
-fn dispose<H>(repl: &mut Repl<H>, outs: &mut VecDeque<Out>) {
+fn dispose<H>(
+    repl: &mut Repl<H>,
+    outs: &mut VecDeque<Out>,
+    parking: Option<Parking<H>>,
+) {
     loop {
         if outs.iter().any(|out| matches!(out, Out::Exit)) {
             return;
@@ -227,6 +264,9 @@ fn dispose<H>(repl: &mut Repl<H>, outs: &mut VecDeque<Out>) {
             let out = outs.remove(at).expect("located boundary");
             #[cfg(all(test, feature = "std"))]
             output_tests::record(&out);
+            if matches!(out, Out::Reset { .. }) {
+                drain(repl, parking);
+            }
             let (Out::End { resume, .. } | Out::Reset { resume, .. }) = out
             else {
                 unreachable!()
@@ -249,7 +289,7 @@ fn act<H>(
     repl: &mut Repl<H>,
     outs: &mut VecDeque<Out>,
     mut last: Option<&mut u8>,
-    around: Option<Around<H>>,
+    hooks: &Hooks<H>,
     output: &mut Output,
 ) -> Result<bool, ()> {
     while let Some(out) = outs.pop_front() {
@@ -277,7 +317,7 @@ fn act<H>(
                 );
             }
             Out::Call { id } => {
-                let Some(around) = around else {
+                let Some(around) = hooks.around else {
                     unreachable!("a session not hosted asks for no call")
                 };
                 // ponytail: the host's own output bypasses `last`, so a
@@ -288,9 +328,26 @@ fn act<H>(
                 );
                 around(repl.host_mut()).map_err(|_| ())?;
             }
-            Out::Start { resume, .. }
-            | Out::End { resume, .. }
-            | Out::Reset { resume, .. } => {
+            Out::Parked { id } => {
+                let Some(parking) = hooks.parking else {
+                    unreachable!("only a parking host parks a call")
+                };
+                // ponytail: no input is read while parked, so Ctrl-C
+                // applies after the call's due; a stdin reader thread
+                // (std) or poll(2) (linux) would serve it sooner.
+                (parking.wait)(repl.host_mut());
+                outs.extend(
+                    repl.answer(&id).expect("the parked call is current"),
+                );
+            }
+            Out::Start { resume, .. } | Out::End { resume, .. } => {
+                outs.extend(
+                    repl.resume(&resume)
+                        .expect("the emitted boundary is current"),
+                );
+            }
+            Out::Reset { resume, .. } => {
+                drain(repl, hooks.parking);
                 outs.extend(
                     repl.resume(&resume)
                         .expect("the emitted boundary is current"),
@@ -331,7 +388,7 @@ fn write_edited(
 fn piped<H>(
     repl: &mut Repl<H>,
     outs: &mut VecDeque<Out>,
-    host: Option<Around<H>>,
+    host: &Hooks<H>,
     output: &mut Output,
 ) -> Result<(), ()> {
     let mut buffer = [0; 4096];
@@ -369,7 +426,7 @@ fn finish_input<H>(
     repl: &mut Repl<H>,
     outs: &mut VecDeque<Out>,
     mut last: Option<&mut u8>,
-    host: Option<Around<H>>,
+    host: &Hooks<H>,
     flush: bool,
     output: &mut Output,
 ) -> Result<(), ()> {
@@ -393,7 +450,7 @@ fn finish_input<H>(
 fn edited<H>(
     repl: &mut Repl<H>,
     outs: &mut VecDeque<Out>,
-    host: Option<Around<H>>,
+    host: &Hooks<H>,
     output: &mut Output,
 ) -> Result<(), ()> {
     let color = !platform::no_color();
@@ -649,6 +706,10 @@ mod output_tests {
             .collect();
         Profile::new(interface, entries, ProfileLimits::default())
     }
+    const AROUND: Hooks<Fixture> = Hooks {
+        around: Some(around),
+        parking: None,
+    };
     fn around(host: &mut Fixture) -> Result<(), String> {
         if host.fatal && host.calls > 0 {
             Err(String::from("transport"))
@@ -667,7 +728,14 @@ mod output_tests {
             .host_sources("fixture", &[("commands", "pub touch: Integer")])
             .unwrap();
         let mut outs = VecDeque::from(outs);
-        act(&mut repl, &mut outs, None, None, &mut Output::new(good)).unwrap();
+        act(
+            &mut repl,
+            &mut outs,
+            None,
+            &Hooks::NONE,
+            &mut Output::new(good),
+        )
+        .unwrap();
         (repl, outs)
     }
     #[test]
@@ -679,7 +747,7 @@ mod output_tests {
             &mut repl,
             &mut outs,
             None,
-            Some(around),
+            &AROUND,
             &mut Output::new(good)
         )
         .is_err());
@@ -691,7 +759,7 @@ mod output_tests {
                 ..
             }
         )));
-        dispose(&mut repl, &mut outs);
+        dispose(&mut repl, &mut outs, None);
         assert!(repl.close().unwrap().is_empty());
     }
     /// A failure before a call keeps the host from answering it.
@@ -705,12 +773,12 @@ mod output_tests {
             &mut repl,
             &mut outs,
             None,
-            Some(around),
+            &AROUND,
             &mut Output::new(good)
         )
         .is_err());
         assert_eq!(repl.host_mut().calls, 1);
-        dispose(&mut repl, &mut outs);
+        dispose(&mut repl, &mut outs, None);
     }
     #[test]
     fn output_write_failure_cancels_queued_start() {
@@ -721,12 +789,12 @@ mod output_tests {
             &mut repl,
             &mut outs,
             None,
-            Some(around),
+            &AROUND,
             &mut Output::new(fail)
         )
         .is_err());
         assert!(outs.iter().any(|out| matches!(out, Out::Start { .. })));
-        dispose(&mut repl, &mut outs);
+        dispose(&mut repl, &mut outs, None);
         assert!(repl.close().unwrap().is_empty());
     }
     #[test]
@@ -738,12 +806,12 @@ mod output_tests {
             &mut repl,
             &mut outs,
             None,
-            Some(around),
+            &AROUND,
             &mut Output::new(good)
         )
         .unwrap());
         assert_eq!(repl.host_mut().calls, 2);
-        dispose(&mut repl, &mut outs);
+        dispose(&mut repl, &mut outs, None);
     }
     #[test]
     fn output_dispose_preserves_busy_end_and_reset_without_next_start() {
@@ -797,7 +865,7 @@ mod output_tests {
             .unwrap();
         assert_eq!(repl.close(), Err(fipe_repl_core::DriveError::Busy));
         assert!(outs.iter().any(|out|matches!(out,Out::End{run,result,resume} if (run,result,resume)==(&original.0,&original.1,&original.2))));
-        dispose(&mut repl, &mut outs);
+        dispose(&mut repl, &mut outs, None);
         assert!(repl.resume(&original.2).is_err());
         let terminals = trace();
         assert!(matches!(
@@ -820,7 +888,14 @@ mod output_tests {
         assert!(repl.close().unwrap().is_empty());
         let (mut repl, mut outs) = hosted(false, one);
         outs.extend(repl.feed(b"retained = 1\n\n"));
-        act(&mut repl, &mut outs, None, None, &mut Output::new(good)).unwrap();
+        act(
+            &mut repl,
+            &mut outs,
+            None,
+            &Hooks::NONE,
+            &mut Output::new(good),
+        )
+        .unwrap();
         trace();
         outs.extend(
             repl.host_sources(
@@ -836,7 +911,7 @@ mod output_tests {
                 ..
             }
         )));
-        dispose(&mut repl, &mut outs);
+        dispose(&mut repl, &mut outs, None);
         let terminals = trace();
         assert!(matches!(
             &terminals[..],

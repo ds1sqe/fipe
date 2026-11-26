@@ -34,10 +34,13 @@ drives a binary through a terminal.
 The driver drains trailing input at EOF, explicitly closes the REPL through its
 Exit Reset, and restores terminal settings. Input errors discard partial input and
 perform the closing protocol before exit code2. Ctrl-C abandons an unfinished
-Start/Call, preserving an already computed terminal or Reset.
+Start/Call, preserving an already computed terminal or Reset. A call the host
+parks, such as `fipe repl`'s `sleep`, is waited out before input is read again,
+so Ctrl-C during a sleep applies once the sleep is due.
 
 The optional `Host` adapter answers synchronous scalar/data calls and immediately
-acknowledges lifecycle boundaries; it has no owner cleanup hook. A Host requiring
+acknowledges lifecycle boundaries; its only owner cleanup hook is the parking
+host's `drain`, run before each Reset is acknowledged. A Host requiring
 run/session resource cleanup must use a lifecycle-aware
 [`fipe-repl-core`](../repl-core/README.md) driver and perform its owner actions before
 acknowledging Start/End/Reset. No automatic payload cleanup or rollback is promised.

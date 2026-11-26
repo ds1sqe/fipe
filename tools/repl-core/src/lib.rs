@@ -37,6 +37,10 @@
 //! `:host [dir]`, `:help [name]`, `:q`; any other line goes to the
 //! session. `:help` lists them, one line each.
 //!
+//! With [`Repl::with_parking`] the host may park a call instead of
+//! blocking the run, such as a sleep: [`Out::Parked`] asks the driver
+//! to wait with [`Parking::wait`] and answer the call again.
+//!
 //! [`Repl::with_prepared_host`] starts the session over a prepared
 //! library, such as `std`, and its declarations; replay, `:ir`, `:mir`
 //! and completion keep it, and `:host` replaces it with the host's
@@ -69,13 +73,14 @@ use core::fmt::Write as _;
 pub use fipe::check::COMPILE_BUDGET;
 use fipe::{
     admission::{
-        CheckedMachine, CheckedReport, CheckedSession, Entry as Handler,
-        Interface, Limits, PrepareError, ProducerLimits, Profile,
-        ProfileLimits, RunError, RunLimits, Transport,
+        CallId, CheckedMachine, CheckedReport, CheckedSession,
+        Entry as Handler, Interface, Limits, PrepareError, ProducerLimits,
+        Profile, ProfileLimits, RunError, RunLimits, Transport,
     },
     ast::{Entry, ExprKind},
     decl::{self, Declarations},
     embed::{Outcome, Reply, Request},
+    ir::Tables,
     lex::{lex, Lexed},
     library::Prepared,
     session::{Diagnostic, Session},
@@ -255,7 +260,16 @@ pub enum Out {
     Call {
         id: RequestId,
     },
-    /// Dispose the old session owner before acknowledging this reset.
+    /// The host parked the call of [`Out::Call`] `id`, which stays
+    /// owed: the driver waits ([`Parking::wait`]) and answers it again
+    /// with [`Repl::answer`]; only with [`Repl::with_parking`].
+    Parked {
+        id: RequestId,
+    },
+    /// Dispose the old session owner before acknowledging this reset;
+    /// with [`Repl::with_parking`], run [`Parking::drain`] on the host
+    /// first, so its stopped work is joined and the next session binds
+    /// afresh.
     Reset {
         reason: ResetReason,
         resume: ResumeId,
@@ -267,6 +281,39 @@ pub enum Out {
 /// [`Repl::with_host`].
 pub type ProfileOf<H> =
     fn(Interface) -> Result<Profile<'static, H, Reply>, RunError>;
+
+/// [`Parking::dispatch`]: the owed call, and its reply unless parked.
+type Dispatch<H> = fn(
+    &mut H,
+    &mut CheckedMachine<'static, H, Reply>,
+    RunLimits,
+) -> Result<(CallId, Option<Reply>), RunError>;
+
+/// How a host parks a call instead of blocking the line's run, as
+/// functions of the host, as [`ProfileOf`] is: [`Repl::with_parking`].
+pub struct Parking<H> {
+    /// Dispatch the owed call to its entry; `None` when the host parked
+    /// it, and the call stays owed.
+    pub dispatch: Dispatch<H>,
+    /// The parked call's reply, over the run's tables, once it is ready.
+    pub poll: fn(&mut H, &Tables) -> Option<Reply>,
+    /// Block until the parked call may be ready: the driver's, before
+    /// it answers [`Out::Parked`].
+    pub wait: fn(&H),
+    /// Stop the parked operation, whose call is not answered.
+    pub abandon: fn(&mut H),
+    /// Join the host's stopped work and drop its session bindings: the
+    /// driver's, before it resumes [`Out::Reset`].
+    pub drain: fn(&mut H),
+}
+
+impl<H> Clone for Parking<H> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<H> Copy for Parking<H> {}
 
 /// The REPL over a [`CheckedSession`] and a [`CheckedMachine`]: each line
 /// is admitted before it runs. `H` is the host its calls dispatch to;
@@ -293,6 +340,8 @@ pub struct Repl<H = ()> {
     /// What builds the host's profile, when the driver answers host
     /// calls; otherwise each call Faults.
     hosted: Option<ProfileOf<H>>,
+    /// How the host parks a call, when it may.
+    parking: Option<Parking<H>>,
     /// The host's profile over the current declarations, once replay
     /// has ended; the machine runs replayed lines under [`refusing`].
     profile: Option<Rc<Profile<'static, H, Reply>>>,
@@ -382,6 +431,8 @@ enum Wait<H> {
 struct Pending {
     id: RequestId,
     execution: Execution,
+    /// The owed call, once the host parked it.
+    parked: Option<CallId>,
 }
 
 /// One execution moves through its boundaries and host calls without copying source.
@@ -509,6 +560,7 @@ impl<H> Repl<H> {
             wait: None,
             host,
             hosted,
+            parking: None,
             profile,
             refusing,
             files: Vec::new(),
@@ -527,6 +579,16 @@ impl<H> Repl<H> {
             quit: false,
             ended: false,
         }
+    }
+
+    /// Let the host park a call instead of blocking the run: each call
+    /// goes to `parking.dispatch`, and a parked one comes out as
+    /// [`Out::Parked`], answered once `parking.poll` gives its reply.
+    /// Interrupt and close stop a parked call with `parking.abandon`.
+    #[must_use]
+    pub const fn with_parking(mut self, parking: Parking<H>) -> Self {
+        self.parking = Some(parking);
+        self
     }
 
     /// The host calls dispatch to, for a driver's own work around them,
@@ -652,6 +714,11 @@ impl<H> Repl<H> {
                     self.machine.abandon(),
                     "a pending call has active execution"
                 );
+                if let (Some(_), Some(parking)) =
+                    (&pending.parked, &self.parking)
+                {
+                    (parking.abandon)(&mut self.host);
+                }
                 Some(pending.execution)
             }
             Some(wait @ (Wait::End { .. } | Wait::Reset { .. })) => {
@@ -785,7 +852,9 @@ impl<H> Repl<H> {
 
     /// The answer to the last [`Out::Call`]: the call is dispatched to
     /// its entry in the host's profile, with the host, and its reply
-    /// delivered, after which the run goes on.
+    /// delivered, after which the run goes on. A call the host parks
+    /// comes out as [`Out::Parked`] with the same identity; answering
+    /// that polls the host, and parks it again while it is not ready.
     ///
     /// # Errors
     /// [`DriveError::WrongRequest`] unless this host call is pending. The
@@ -795,16 +864,54 @@ impl<H> Repl<H> {
         {
             return Err(DriveError::WrongRequest);
         }
+        let Some(Wait::Call(mut pending)) = self.wait.take() else {
+            unreachable!("the host call was checked before taking it")
+        };
         let mut out = Outs::default();
-        match self.wait.take() {
-            Some(Wait::Call(pending)) => {
-                let outcome = self.dispatch();
+        let limits = RunLimits::default();
+        match self.hosted_reply(pending.parked.take(), limits) {
+            Ok((call, None)) => {
+                out.0.push(Out::Parked {
+                    id: pending.id.clone(),
+                });
+                pending.parked = Some(call);
+                self.wait = Some(Wait::Call(pending));
+            }
+            Ok((call, Some(reply))) => {
+                let outcome = self.machine.reply(&call, reply, limits);
                 self.settle(pending.execution, outcome, &mut out);
             }
-            _ => unreachable!("the host call was checked before taking it"),
+            Err(error) => self.settle(pending.execution, Err(error), &mut out),
         }
         self.run(&mut out);
         Ok(self.finish(out))
+    }
+
+    /// The owed call's reply from the host: its entry's, through
+    /// [`Parking::dispatch`] when the host may park, or the host's poll
+    /// of the call it `parked`; `None` while the call is parked.
+    fn hosted_reply(
+        &mut self,
+        parked: Option<CallId>,
+        limits: RunLimits,
+    ) -> Result<(CallId, Option<Reply>), RunError> {
+        match (parked, &self.parking) {
+            (Some(call), Some(parking)) => {
+                let view = self
+                    .machine
+                    .view()
+                    .expect("a parked call's run has its code");
+                Ok((call, (parking.poll)(&mut self.host, view.tables())))
+            }
+            (None, Some(parking)) => {
+                (parking.dispatch)(&mut self.host, &mut self.machine, limits)
+            }
+            (_, None) => {
+                let (call, reply) =
+                    self.machine.dispatch(&mut self.host, limits)?.into_parts();
+                Ok((call, Some(reply)))
+            }
+        }
     }
 
     /// Dispatch the owed call to its entry with the host, then reply.
@@ -1402,8 +1509,11 @@ impl<H> Repl<H> {
             if self.hosted.is_some() && self.replay.is_none() {
                 let id = RequestId::new();
                 out.0.push(Out::Call { id: id.clone() });
-                self.wait =
-                    Some(Wait::Call(Box::new(Pending { id, execution })));
+                self.wait = Some(Wait::Call(Box::new(Pending {
+                    id,
+                    execution,
+                    parked: None,
+                })));
                 return;
             }
             outcome = self.dispatch();
