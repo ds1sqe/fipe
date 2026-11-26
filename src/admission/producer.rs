@@ -1868,6 +1868,11 @@ impl Producer {
     ) {
         *self.transfer_owner.borrow_mut() = Some(owner);
     }
+    /// Whether decoded transfer nodes are attached to this producer.
+    #[cfg(test)]
+    pub(crate) fn transfer_attached(&self) -> bool {
+        self.transfer_owner.borrow().is_some()
+    }
     /// Private authenticated snapshot inspection; no source history or live
     /// checking/cache state is exported and no authority is granted.
     pub(crate) fn transfer_view(

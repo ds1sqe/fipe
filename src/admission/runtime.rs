@@ -1111,6 +1111,154 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         Ok(machine)
     }
 
+    /// The whole environment of this idle machine: every body, constant,
+    /// module and global, with no result root.
+    pub(super) fn capture_using(
+        &self,
+        meter: &mut super::transfer::Meter,
+    ) -> Result<super::transfer::source::Run, super::TransferError> {
+        use super::transfer::source::Coverage;
+        if !crate::vm::admission::transfer_idle(&self.machine) {
+            return Err(RunError::RunPaused.into());
+        }
+        let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
+        // An imported machine holds only what its root reached.
+        if installed.coverage.is_some() {
+            return Err(RunError::InvalidCall.into());
+        }
+        let program = self.machine.program().ok_or(RunError::InvalidCall)?;
+        let run_meter = Rc::clone(&meter.run);
+        let latest = installed
+            .code
+            .0
+            .owner
+            .latest(&run_meter)?
+            .ok_or(RunError::MissingProducer)?;
+        for (definition, value) in self.machine.globals() {
+            current_global(
+                program,
+                crate::vm::admission::transfer_shapes(&self.machine),
+                (definition, value),
+                &installed.catalog,
+                &latest,
+                &run_meter,
+            )?;
+        }
+        let tables = program.tables.borrow();
+        let mut all = |length| {
+            let mut flags = Vec::new();
+            meter.grow(&mut flags, length)?;
+            flags.resize(length, true);
+            Ok::<_, super::TransferError>(flags)
+        };
+        let coverage = Coverage {
+            bodies: all(program.bodies.len())?,
+            constants: all(program.constants.len())?,
+            globals: all(tables.definitions.len())?,
+            modules: all(tables.modules.len())?,
+        };
+        drop(tables);
+        self.transfer_run(&Value::Unit, coverage, meter)
+    }
+
+    /// A fresh idle machine with a captured environment installed under
+    /// `code`'s producer, so that its later lines join it.
+    pub(super) fn restore_using(
+        run: &super::transfer::source::Run,
+        code: &Executable,
+        profile: Rc<Profile<'binding, H, R>>,
+        fuel: Option<u64>,
+        meter: &mut super::transfer::Meter,
+    ) -> Result<Self, super::TransferError> {
+        use super::transfer::source::Global;
+        use crate::vm::admission as vm;
+        let run_meter = Rc::clone(&meter.run);
+        let latest = code
+            .0
+            .owner
+            .latest(&run_meter)?
+            .ok_or(RunError::MissingProducer)?;
+        for (definition, global) in run.globals.iter().enumerate() {
+            meter.work(1)?;
+            if let Global::Completed(value) = global {
+                current_global(
+                    &run.program,
+                    &run.shapes,
+                    (definition, value),
+                    &run.catalog,
+                    &latest,
+                    &run_meter,
+                )?;
+            }
+        }
+        let mut bodies = Vec::new();
+        meter.grow(&mut bodies, run.owners.len())?;
+        for owner in &run.owners {
+            meter.edges(1)?;
+            bodies.push(Rc::clone(owner));
+        }
+        let mut pending = Vec::new();
+        meter.grow(&mut pending, run.initialized.len())?;
+        pending.extend(run.initialized.iter().map(|done| !done));
+        meter.allocation::<usize>(2)?;
+        let mut machine = Self::new(profile, fuel);
+        vm::transfer_install(&mut machine.machine, run, meter)?;
+        meter.edges(4)?;
+        machine.installed = Some(Installed {
+            code: code.clone(),
+            catalog: Rc::clone(&run.catalog),
+            bodies,
+            run: 0,
+            profile: Rc::clone(&machine.profile),
+            epoch: 0,
+            hosts: Vec::new(),
+            external: None,
+            natives: Vec::new(),
+            deferred: Vec::new(),
+            input: None,
+            replies: Vec::new(),
+            facts: None,
+            coverage: None,
+            root: None,
+        });
+        let prepared = vm::prepare_root(
+            &machine.machine,
+            code,
+            &run.owners,
+            &run.catalog,
+            &pending,
+            &run_meter,
+        )?;
+        let mut roots = super::graph::InputRoots {
+            callables: Vec::new(),
+        };
+        for global in &run.globals {
+            meter.work(1)?;
+            if let Global::Completed(value) = global {
+                roots.callables.extend(
+                    super::graph::InputRoots::retained(
+                        value,
+                        &run.program.tables.borrow(),
+                        &run_meter,
+                    )?
+                    .callables,
+                );
+            }
+        }
+        let _bindings = machine.prove_retained(
+            &machine.profile,
+            &prepared,
+            roots,
+            None,
+            RetainedProof {
+                coverage: None,
+                target: &latest,
+            },
+            &run_meter,
+        )?;
+        Ok(machine)
+    }
+
     /// An idle machine over `profile`; `fuel` is the ordinary VM budget.
     #[must_use]
     pub fn new(
@@ -3323,6 +3471,32 @@ fn source_selector(
     selected.ok_or(RunError::InvalidContract { at })
 }
 
+/// A captured global stays current while its own definition and every
+/// code reference of its value keep, in `latest`, the generation they had
+/// in `origin`: an unset, withdrawn or regenerated one is stale.
+fn current_global(
+    program: &crate::mir::Program,
+    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    (definition, value): (usize, &Value),
+    origin: &Catalog,
+    latest: &Catalog,
+    meter: &Rc<RunMeter>,
+) -> Result<(), RunError> {
+    use super::producer::Space;
+    meter.work(1)?;
+    let generation = origin.generations.get(Space::Definition, definition);
+    if generation.is_none()
+        || generation != latest.generations.get(Space::Definition, definition)
+    {
+        return Err(RunError::StaleContext {
+            at: Locator::default(),
+        });
+    }
+    crate::vm::admission::transfer_value_generations(
+        program, shapes, value, origin, latest, meter,
+    )
+}
+
 /// Original Joining deduplicates only overlapping populated indexed entries.
 /// Authenticate those identities before it can reuse their physical body map.
 fn validate_join_keys(
@@ -3376,6 +3550,8 @@ fn validate_join_keys(
 mod bounds_tests;
 #[cfg(test)]
 mod caller_tests;
+#[cfg(test)]
+mod checkpoint_tests;
 #[cfg(test)]
 mod dispatch_tests;
 #[cfg(test)]

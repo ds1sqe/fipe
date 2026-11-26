@@ -829,6 +829,75 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
     }
 }
 
+/// A whole machine environment, captured in memory: every prepared global
+/// and the code it runs, bound to the producer that checked that code.
+///
+/// The weak reference keeps only the producer's allocation, so no other
+/// producer can take its address while the capture lives.
+pub struct Capture {
+    snapshot: source::Snapshot,
+    producer: Weak<super::producer::Producer>,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the checkpoint container builds on these")
+)]
+impl<'p, H, R> CheckedMachine<'p, H, R> {
+    /// Capture this idle machine's whole environment, without effects.
+    ///
+    /// # Errors
+    /// `RunPaused` unless idle; `InvalidCall` without a full installed
+    /// environment; `StaleContext` for a global whose definition or code
+    /// is unset, withdrawn or regenerated in its producer; `Affinity` for a
+    /// resource-valued global; transfer quota refusals.
+    pub(crate) fn capture(
+        &self,
+        limits: TransferLimits,
+    ) -> Result<Capture, TransferError> {
+        let mut meter = Meter::new(limits)?;
+        let run = source::Owner::new(
+            meter.observe(|meter| self.capture_using(meter))?,
+        );
+        let snapshot = source::Snapshot::freeze(run.get(), &mut meter)?;
+        Ok(Capture {
+            snapshot,
+            producer: Rc::downgrade(&run.get().code.owner),
+        })
+    }
+
+    /// Rebuild a captured environment as a fresh idle machine over
+    /// `profile`. `code` is an executable of the captured producer, which
+    /// later lines of the same session then join.
+    ///
+    /// # Errors
+    /// `StaleContext` for another producer's `code`, or for a global whose
+    /// definition or code that producer has since withdrawn or
+    /// regenerated; proof refusals of `profile`; transfer quota refusals.
+    /// Each precedes any effect, and the capture stays intact.
+    pub(crate) fn restore(
+        capture: &mut Capture,
+        code: &super::Executable,
+        profile: Rc<Profile<'p, H, R>>,
+        fuel: Option<u64>,
+        limits: TransferLimits,
+    ) -> Result<Self, TransferError> {
+        if capture.producer.as_ptr() != Rc::as_ptr(&code.0.owner) {
+            return Err(RunError::StaleContext {
+                at: Locator::default(),
+            }
+            .into());
+        }
+        let mut meter = Meter::new(limits)?;
+        let run = source::Owner::new(capture.snapshot.thaw(&mut meter)?);
+        meter.inspect(|meter| {
+            meter.observe(|meter| {
+                Self::restore_using(run.get(), code, profile, fuel, meter)
+            })
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
