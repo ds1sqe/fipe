@@ -2545,17 +2545,6 @@ pub fn native_callback(
         .map(super::natives::Native::callback)
 }
 
-/// `len` reads a sequence or text extent directly; any other value enters
-/// its `len` member.
-pub fn native_len(
-    program: &crate::mir::Program,
-    declaration: usize,
-    meter: &Rc<RunMeter>,
-) -> Result<bool, crate::admission::RunError> {
-    checked_native(program, declaration, meter)
-        .map(|native| native == super::natives::Native::Len)
-}
-
 pub fn native_default(
     program: &crate::mir::Program,
     declaration: usize,

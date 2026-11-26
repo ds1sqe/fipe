@@ -359,8 +359,9 @@ fn missing_rows_and_quota_refusals_preserve_an_owed_call() {
 }
 
 #[test]
-fn a_written_sort_key_keeps_an_uncertain_global_read_refused() {
-    assert_refusal(&["use fs", "type K: Ord { n: Integer }\nimpl K: Ord { cmp = other self => if self.n < other.n { Less } else { Greater } }\ntype W: Ord { inner: K }\nstep: (Integer -> Integer) -> Integer -> (Integer -> Integer) = acc item => acc\nxs: Vec<Integer> = [3, 1, 2]\nf: Integer -> Integer = xs | fold (x => x + 10) step\nsorted: Vec<Integer> = xs | sort --by (x => W (K x))\n(sorted | len) + (f 2)"], false);
+fn a_written_sort_key_preserves_a_global_read_after_it() {
+    // The sort entered K's written `cmp` row, which writes no global.
+    assert_equal(&["use fs", "type K: Ord { n: Integer }\nimpl K: Ord { cmp = other self => if self.n < other.n { Less } else { Greater } }\ntype W: Ord { inner: K }\nstep: (Integer -> Integer) -> Integer -> (Integer -> Integer) = acc item => acc\nxs: Vec<Integer> = [3, 1, 2]\nf: Integer -> Integer = xs | fold (x => x + 10) step\nsorted: Vec<Integer> = xs | sort --by (x => W (K x))\n(sorted | len) + (f 2)"], 0);
 }
 
 #[test]

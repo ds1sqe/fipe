@@ -8540,42 +8540,26 @@ impl<'a> Trace<'a> {
                     continue;
                 }
                 if let Callee::Native(declaration) = callee {
-                    use crate::vm::admission::NativeCallback;
                     let callback = crate::vm::admission::native_callback(
                         program,
                         *declaration,
                         meter,
                     )?;
-                    let closed = match callback {
-                        Some(
-                            NativeCallback::Map
-                            | NativeCallback::Then
-                            | NativeCallback::Filter
-                            | NativeCallback::Fold,
-                        ) => true,
-                        // Primitive keys compare structurally; other keys
-                        // may enter `cmp` members this graph does not select.
-                        Some(NativeCallback::Sort) => primitive_type(
-                            crate::vm::admission::native_callback_shape(
+                    // A complete call has entered every row it can run:
+                    // callbacks and `sort`'s `cmp` rows in
+                    // `native_callback_application`, walked, member and
+                    // `read` rows in `native_walk_rows`. Those rows are
+                    // its targets; the worklist below visits each.
+                    let closed = callback.is_some()
+                        || !matches!(
+                            crate::vm::admission::native_members(
                                 program,
+                                *declaration,
                                 &call.shape,
-                                NativeCallback::Sort,
                                 meter,
-                            )?
-                            .result(),
-                            &self.prelude,
-                        ),
-                        None => match crate::vm::admission::native_members(program, *declaration, &call.shape, meter)? {
-                            crate::vm::admission::NativeMembers::None => true,
-                            crate::vm::admission::NativeMembers::Walk(_) if self.prepared.is_some_and(crate::vm::admission::PreparedProgram::retained) => {
-                                // Primitive walks write no globals themselves;
-                                // selected row/guard effects are visited below.
-                                meter.work(u64::try_from(call.shape.parameters().len()).map_err(|_| meter.refuse(RunBound::Work))?)?;
-                                call.shape.parameters().iter().all(|ty| primitive_type(ty, &self.prelude))
-                            }
-                            _ => false,
-                        },
-                    };
+                            )?,
+                            crate::vm::admission::NativeMembers::Unmodeled
+                        );
                     if call.complete && closed {
                         // These operations write no globals themselves. Their
                         // actual callback and guard/initializer effects remain
@@ -8585,21 +8569,13 @@ impl<'a> Trace<'a> {
                         }
                         continue;
                     }
-                    // `len` of a sequence or text reads its extent and runs no code.
-                    if call.complete && callback.is_none()
-                        && crate::vm::admission::native_len(program, *declaration, meter)?
-                        && call.shape.parameters().first().is_some_and(|ty| matches!(ty, ir::Type::Array {..})
-                            || matches!(ty, ir::Type::Meaning {index, ..}
-                                if [self.prelude.vec, self.prelude.string].contains(&Some(*index)))) {
-                        continue;
-                    }
                 }
                 if matches!(
                     callee,
                     Callee::Derived {
                         kind: ir::Derived::Default,
                         ..
-                    } | Callee::Native(_)
+                    }
                 ) && call.complete
                 {
                     let mut closed = !call.results.is_empty();
@@ -27922,7 +27898,7 @@ mod tests {
     }
 
     #[test]
-    fn written_sort_is_not_a_plain_native_for_global_preservation() {
+    fn written_sort_preserves_a_global_through_its_entered_rows() {
         let text = "use fs\ntype K: Ord { n: Integer }\nimpl K: Ord { cmp = other self => Less }\ntype W: Ord { inner: K }\nxs: Vec<Integer> = [fs.good 3, 1, 2]\nf: Integer -> Integer = x => x + 10\nsorted: Vec<Integer> = xs | sort --by (x => W (K x))\n(sorted | len) + (f 2)";
         let mut declarations = crate::decl::Declarations::new();
         declarations
@@ -27961,7 +27937,7 @@ mod tests {
         let roots = InputRoots {
             callables: Vec::new(),
         };
-        let trace = roots
+        let mut trace = roots
             .calls_prepared(&prepared, &references, &machine, &meter)
             .unwrap();
         let table = program.tables.borrow();
@@ -27973,6 +27949,55 @@ mod tests {
         let sort = trace.calls.iter().position(|call| matches!(program.bodies[call.site.0].blocks[call.site.1].terminator, crate::mir::Terminator::Call { callee: crate::mir::Callee::Native(index), .. } if table.declarations[index].label == "sort")).expect("runtime sort");
         assert!(trace.calls[sort].complete);
         drop(table);
+        // The trace scans each entered body by its own references, as
+        // the retained proof does.
+        let mut bodies = alloc::vec![program.main];
+        bodies.extend(trace.contexts.iter().map(|context| context.body));
+        let references = crate::vm::admission::program_generation_references(
+            program,
+            prepared.shapes(),
+            &bodies,
+            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            &code.0.catalog,
+            &meter,
+        )
+        .unwrap();
+        // The complete sort entered K's written `cmp` row, which writes
+        // no global.
+        assert!(trace
+            .call_preserves_global(
+                program,
+                &references,
+                sort,
+                definition,
+                &meter
+            )
+            .unwrap());
+        // Each entered body, the key callback and the `cmp` row, is
+        // visited: a store of `f` in any of them is seen.
+        let targets = trace.calls[sort].targets.clone();
+        assert!(targets.len() >= 2, "{targets:?}");
+        for target in targets {
+            let body = trace.contexts[target].body;
+            let mut writer = program.clone();
+            writer.bodies[body].blocks[0].statements.push(
+                crate::mir::Statement::Store {
+                    definition,
+                    value: crate::mir::Operand::Local(0),
+                },
+            );
+            assert!(!trace
+                .call_preserves_global(
+                    &writer,
+                    &references,
+                    sort,
+                    definition,
+                    &meter
+                )
+                .unwrap());
+        }
+        // Without the completeness proof the sort's targets prove nothing.
+        trace.calls[sort].complete = false;
         assert!(!trace
             .call_preserves_global(
                 program,
@@ -28541,19 +28566,27 @@ mod tests {
         for (defs, last, value) in [
             (defs, "(sorted | { [a, b, c] => a * 100 + b * 10 + c, _ => 0 }) + ((inc 2) + 1)", 123 + 4),
             (fold, "f 2", 12),
+            // The global callable `f` read after the line's `sort --by key`
+            // initializer: the sort entered its keys' written `cmp` rows as
+            // targets, and none of them writes `f`.
+            (defs, "(sorted | { [a, b, c] => a * 100 + b * 10 + c, _ => 0 }) + (f (inc 1)) + ((inc 2) + 1)", 123 + 12 + 4),
         ] {
             let (expected, outcome) = run(defs, last);
             assert_eq!(expected, Outcome::Done(Ok(Value::Int(value))));
             assert_eq!(outcome, Ok(expected), "{last}");
         }
-        // Not modelled yet: a read of the global callable `f` after the
-        // line's `sort --by key` initializer, a native call the graph cannot
-        // prove preserves `f` (its keys meet a written `cmp` row). The trace
-        // is incomplete, so the run is refused at that read.
+        // A written `cmp` row below a sequence field of the key is not
+        // entered: the sort is incomplete, and the run is refused at it.
+        let nested = defs
+            .replace(
+                "type W: Ord { inner: K }",
+                "type W: Ord { items: Vec<K> }",
+            )
+            .replace("W (K x)", "{ items: Vec<K> = [K x]\nW items }");
         let last = "(sorted | { [a, b, c] => a * 100 + b * 10 + c, _ => 0 }) + (f (inc 1)) + ((inc 2) + 1)";
-        let (expected, outcome) = run(defs, last);
+        let (expected, outcome) = run(&nested, last);
         assert_eq!(expected, Outcome::Done(Ok(Value::Int(123 + 12 + 4))));
-        let site = defs.len() + last.find("f (inc 1)").unwrap();
+        let site = nested.find("sort --by key").unwrap();
         assert!(
             matches!(outcome, Err(super::super::RunError::Incomplete { at })
                 if at.span.start == site),

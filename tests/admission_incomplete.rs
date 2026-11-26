@@ -1098,12 +1098,15 @@ fn ordinary_retained_input_walk_proves_its_written_row() {
 }
 
 #[test]
-fn ordinary_primitive_walks_do_not_preserve_an_uncertain_global() {
+fn ordinary_primitive_walks_preserve_a_global() {
+    // A complete walk over scalars enters no row, so it writes no global:
+    // `h` read after it still holds the closure `mk 1` gave it.
     for walk in ["show 2", "2 == 3"] {
-        assert_refused_with(
+        assert_admitted_with(
             ECHO,
             &["echo", "good"],
             &format!("mk: Integer -> (Integer -> Integer) = k => (n => methods.echo (n + k))\nh = mk 1\nx = {walk}\nh 3"),
+            1,
         );
     }
 }

@@ -44,14 +44,10 @@ score: I64 -> Natural -> I64 = k t => table | filter (r => r.x > t) | map (r => 
 doubled = score 2
 over = t => alias | filter (r => r.x > t)";
 
-// `doubled` is called before the line's `sum`: admission cannot yet
-// prove that a native call such as `sum` leaves a global callable
-// unchanged, so a read of `doubled` after one is refused (see
-// `unproved_global_callable_read_refuses_before_any_effect`).
-const SUFFIX_A: &str = "{ d = doubled 15
-  (table | filter (r => r.x > 15) | map (r => r.sq) | sum, d) }";
-const SUFFIX_B: &str = "{ d = doubled 25
-  (over 25 | map (r => r.sq) | sum, d) }";
+// `doubled` is read after the line's `sum`.
+const SUFFIX_A: &str =
+    "(table | filter (r => r.x > 15) | map (r => r.sq) | sum, doubled 15)";
+const SUFFIX_B: &str = "(over 25 | map (r => r.sq) | sum, doubled 25)";
 
 /// A field is bound through the record's schema, then read.
 const READ: DataGrants = DataGrants {
@@ -439,25 +435,23 @@ fn a_suffix_binding_does_not_reach_the_next_suffix() {
 }
 
 #[test]
-fn unproved_global_callable_read_refuses_before_any_effect() {
+fn a_global_callable_read_after_another_call_is_admitted() {
     let mut scenario = Scenario::prepared();
     let prepared = scenario.globals();
-    // Not modelled yet: `doubled` read after the line's `sum`. The run
-    // is refused before it starts; the machine never joined the line,
-    // so only the session takes it back.
-    let (end, accepted) = scenario.line(
-        "(table | filter (r => r.x > 15) | map (r => r.sq) | sum, doubled 15)",
-    );
-    assert!(
-        matches!(end, End::Refused(RunError::Incomplete { .. })),
-        "{end:?}"
-    );
-    let withdrawal = scenario.session.withdraw(&accepted).unwrap().unwrap();
+    // `doubled` read after a call of itself, and called before the
+    // line's `sum`.
     assert_eq!(
-        scenario.machine.withdraw(&withdrawal),
-        Err(RunError::InvalidWithdrawal)
+        scenario.suffix("(doubled 15, doubled 25)"),
+        pair(5800, 5000)
+    );
+    assert_intact(&scenario, &prepared);
+    assert_eq!(
+        scenario.suffix(
+            "{ d = doubled 15
+  (table | filter (r => r.x > 15) | map (r => r.sq) | sum, d) }"
+        ),
+        pair(2900, 5800)
     );
     assert_intact(&scenario, &prepared);
     assert_eq!(scenario.effects(), (1, 8));
-    assert_eq!(scenario.suffix(SUFFIX_A), pair(2900, 5800));
 }
