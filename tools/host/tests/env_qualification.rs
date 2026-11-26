@@ -12,7 +12,7 @@
 use fipe::{
     admission::{
         CheckedMachine, Executable, Limits as InterfaceLimits, ProducerLimits,
-        Profile, RunLimits,
+        Profile, RunBound, RunError, RunLimits,
     },
     check,
     embed::{Outcome, Reply},
@@ -48,6 +48,11 @@ const GET_ABSENT: u64 = 15;
 /// adds [`VARS_ROW`], the lookup of its pair.
 const VARS_CALL: u64 = 17;
 const VARS_ROW: u64 = 1;
+/// The least admission work quota an `env.vars` reply over no
+/// variables fits in, the run after it included; each variable adds
+/// [`VARS_REPLY_WORK_ROW`].
+const VARS_REPLY_WORK: u64 = 152;
+const VARS_REPLY_WORK_ROW: u64 = 71;
 
 /// One lookup of `K0000`: its length, 0 when absent, 100 refused.
 const GET: &str =
@@ -502,6 +507,45 @@ fn legacy_cli_sys_and_with_cwd_are_unchanged() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Whether one `env.vars` over `rows` ends when its reply, and the run
+/// after it, have `work` admission units; refused only at that bound.
+fn vars_reply_fits(rows: &Provider, script: &Executable, work: u64) -> bool {
+    let mut host = custom(vec![], rows);
+    let mut machine = CheckedMachine::new(profile(), None);
+    let limits = RunLimits::default();
+    let Outcome::Request(_) = machine.run(script, limits).unwrap() else {
+        panic!("no call");
+    };
+    let (id, reply) = machine.dispatch(&mut host, limits).unwrap().into_parts();
+    match machine.reply(&id, reply, RunLimits { work, ..limits }) {
+        Ok(Outcome::Done(value)) => {
+            value.unwrap();
+            true
+        }
+        Err(RunError::LimitExceeded {
+            bound: RunBound::Work,
+            ..
+        }) => false,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The least admission work a checked `env.vars` reply over `entries`
+/// variables fits in is linear in them: its preflight scan pays one
+/// lookup per allocation, not one comparison per allocation already
+/// seen, so 4096 variables need no quadratic host work.
+#[test]
+fn vars_reply_admission_work_is_linear_in_its_length() {
+    let script = repeated(VARS, 1);
+    for entries in ENTRIES {
+        let rows = provider(entries);
+        let least = VARS_REPLY_WORK
+            + VARS_REPLY_WORK_ROW * u64::try_from(entries).unwrap();
+        assert!(vars_reply_fits(&rows, &script, least), "vars {entries}");
+        assert!(!vars_reply_fits(&rows, &script, least - 1), "{entries}");
+    }
+}
+
 /// The matrix's wall times, for a release build: `cargo test --release
 /// -p fipe-host --test env_qualification -- --ignored --nocapture`.
 /// A record, not a threshold.
@@ -534,5 +578,25 @@ fn timings() {
                 );
             }
         }
+    }
+    // `CheckedMachine::reply` alone, the preflight scan included.
+    let script = repeated(VARS, 1);
+    for entries in [256, 1024, 4096] {
+        let mut host = custom(vec![], &provider(entries));
+        let mut machine = CheckedMachine::new(profile(), None);
+        let limits = RunLimits::default();
+        let Outcome::Request(_) = machine.run(&script, limits).unwrap() else {
+            panic!("no call");
+        };
+        let (id, reply) =
+            machine.dispatch(&mut host, limits).unwrap().into_parts();
+        let start = Instant::now();
+        let Outcome::Done(value) = machine.reply(&id, reply, limits).unwrap()
+        else {
+            panic!("a second call");
+        };
+        let us = start.elapsed().as_secs_f64() * 1e6;
+        value.unwrap();
+        println!("vars reply entries {entries:>4}: {us:>10.0} us");
     }
 }

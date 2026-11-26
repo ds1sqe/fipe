@@ -39,12 +39,12 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/higher.rs` | `src/vm/order.rs` | `fcd78a958930a0fe` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `d45113b4908bba08` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
 | `src/ops/predicates.rs` | `src/vm/resource.rs` | `7981105759ef8d64` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
-| `src/ops/predicates.rs` | `src/value/resource.rs` | `4f88e5ee1eae65d4` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
+| `src/ops/predicates.rs` | `src/value/resource.rs` | `c56039e782068118` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/entries.rs` | `src/vm/entries.rs` | `6da22fee28e2ab33` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
 | `src/ops/entries.rs` | `src/vm/step.rs` | `e603e1f358e31444` | the `Enter` statement |
 | `src/ops/casts.rs` | `src/vm/casts.rs` | `aadbd4b5a7d742a4` | the casts' rows |
 | `src/ops/fits.rs` | `src/vm/fits.rs` | `522f4f619faf8acd` | the shape a reply must have, whole |
-| `src/ops/fits.rs` | `src/value/resource.rs` | `4f88e5ee1eae65d4` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
+| `src/ops/fits.rs` | `src/value/resource.rs` | `c56039e782068118` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
 | `src/abi.rs` | `src/vm/frames.rs` | `3a2a072aac2d67b0` | a frame's locals as it opens |
 | `src/ops/priced.rs` | `src/vm/resource.rs` | `7981105759ef8d64` | the full resource price: type copies, selection, packed metadata, the frozen reply and input expectation |
 | `src/ops/priced.rs` | `src/vm/fits.rs` | `522f4f619faf8acd` | a source or retained receiver fitted at the full price |

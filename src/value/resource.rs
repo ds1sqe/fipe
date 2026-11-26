@@ -816,7 +816,7 @@ fn scan_data<E>(
 }
 
 /// The same structural scan with explicit accounting before visited/queue growth.
-/// Bounded visits use scalar allocation keys and paid comparisons, never Value Eq.
+/// Bounded visits use scalar allocation keys and paid lookups, never Value Eq.
 pub(crate) fn bounded_data_only<E>(
     value: &Value,
     charge: &mut impl FnMut(DataCharge, u64) -> Result<(), E>,
@@ -862,7 +862,6 @@ fn scan_values<'a, E>(
     }
     let mut pending = alloc::vec![value];
     let mut seen = alloc::collections::BTreeSet::new();
-    let mut bounded_seen = Vec::new();
     while let Some(value) = pending.pop() {
         charge(DataCharge::Visit, 1)?;
         let identity = match value {
@@ -875,20 +874,13 @@ fn scan_values<'a, E>(
         };
         if let Some(identity) = identity {
             if bounded {
-                let mut known = false;
-                for prior in &bounded_seen {
-                    charge(DataCharge::Search, 1)?;
-                    if *prior == identity {
-                        known = true;
-                        break;
-                    }
-                }
-                if known {
+                charge(DataCharge::Search, 1)?;
+                if seen.contains(&identity) {
                     continue;
                 }
                 charge(DataCharge::Allocation, 1)?;
-                bounded_seen.push(identity);
-            } else if !seen.insert(identity) {
+            }
+            if !seen.insert(identity) {
                 continue;
             }
         }
@@ -1000,6 +992,46 @@ mod logical_data_tests {
                 }
             );
             assert_eq!(left, 0);
+        }
+    }
+
+    /// Search and Allocation units of one bounded scan.
+    fn searched(value: &Value) -> (u64, u64) {
+        let (mut search, mut allocation) = (0, 0);
+        assert!(bounded_data_only(
+            value,
+            &mut |kind, units| {
+                match kind {
+                    DataCharge::Search => search += units,
+                    DataCharge::Allocation => allocation += units,
+                    _ => (),
+                }
+                Ok::<(), core::convert::Infallible>(())
+            },
+            true,
+        )
+        .unwrap());
+        (search, allocation)
+    }
+
+    #[test]
+    fn bounded_scan_pays_one_search_per_lookup_not_per_comparison() {
+        for n in [1_u64, 64, 4096] {
+            let distinct = Value::Seq(Rc::new(
+                (0..n)
+                    .map(|i| {
+                        Value::Tuple(Rc::new(alloc::vec![Value::Int(
+                            i64::try_from(i).unwrap()
+                        )]))
+                    })
+                    .collect(),
+            ));
+            // The root Seq is one more allocation and one more lookup.
+            assert_eq!(searched(&distinct), (n + 1, n + 1));
+            let shared = Value::Tuple(Rc::new(alloc::vec![Value::Int(7)]));
+            let shared =
+                Value::Seq(Rc::new((0..n).map(|_| shared.clone()).collect()));
+            assert_eq!(searched(&shared), (n + 1, 2));
         }
     }
 }
