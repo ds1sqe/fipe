@@ -1,24 +1,40 @@
 //! The std host's `time_effects` rows over the engine's clock code: one
-//! monotonic domain made at the first granted use and the platform wall
-//! clock, each call under the grants of [`crate::Host::with_time`].
+//! monotonic source, shared by the Instants and the sleeps, and the
+//! platform wall clock, each call under the grants of
+//! [`crate::Host::with_time`]. A sleep runs on the engine's timer job:
+//! a plain dispatch blocks on it, [`crate::Host::dispatch`] parks it.
 use crate::answer::constructor;
 use fipe::{
+    embed::Reply,
     ir::Tables,
     value::{resource::ResourceType, Prelude, Value},
 };
-use fipe_host_runtime::time::{
-    ClockDomain, ClockSource, Error, Failure, TimeGroups, WallSource,
+use fipe_host_runtime::{
+    time::{ClockDomain, Error, Failure, TimeGroups, WallSource},
+    work::{self, Site, Sleep},
 };
-use std::{thread, time::Duration};
+use std::time::Duration;
 
-/// The time grants and the clock of the Instants issued so far.
+/// The time grants, the engine that owns the clock and the sleeps, and
+/// the binding of the Instants issued so far.
 pub struct Time {
     pub grants: TimeGroups,
     /// Made at the first granted reading or sleep, so an ungranted call
-    /// samples nothing. Keyed by the `Instant` witness of the tables that
-    /// made it, if they name one: readings over other tables get a new
-    /// domain, while a deadline needs none. Boxed to keep `Host` small.
+    /// samples nothing. Its clock source outlives every binding.
+    timers: Option<work::Host>,
+    /// Keyed by the `Instant` witness of the tables that made it, if
+    /// they name one: readings over other tables get a new binding of
+    /// the same source. Boxed to keep `Host` small.
     clock: Option<Box<(Option<ResourceType>, ClockDomain)>>,
+    /// Set only inside [`crate::Host::dispatch`]: a sleep then parks and
+    /// clears it.
+    pub parking: bool,
+    parked: Option<Parked>,
+}
+
+/// The one operation a parking dispatch left owed.
+enum Parked {
+    Sleep(Sleep),
 }
 
 impl Time {
@@ -29,24 +45,26 @@ impl Time {
                 wall: false,
                 timer: false,
             },
+            timers: None,
             clock: None,
+            parking: false,
+            parked: None,
         }
     }
 
-    /// The domain of these tables' `Instant`, made on first use; for a
-    /// deadline (`issuing` false) any domain serves.
-    fn clock(&mut self, tables: &Tables, issuing: bool) -> &mut ClockDomain {
+    /// The engine, made on first use, under the current grants.
+    fn timers(&mut self) -> &mut work::Host {
+        let timers = self.timers.get_or_insert_with(work::Host::default);
+        timers.grant_time(self.grants);
+        timers
+    }
+
+    /// The binding of these tables' `Instant`, made on first use.
+    fn clock(&mut self, tables: &Tables) -> &mut ClockDomain {
         let witness =
             ResourceType::registered(tables, "time_types", "Instant").ok();
-        let fits = |made: &(Option<ResourceType>, ClockDomain)| {
-            !issuing || made.0 == witness
-        };
-        if !self.clock.as_deref().is_some_and(fits) {
-            let source = ClockSource::standard();
-            let domain = match witness.clone() {
-                Some(witness) => ClockDomain::new(source, witness),
-                None => ClockDomain::deadlines(source),
-            };
+        if !self.clock.as_deref().is_some_and(|made| made.0 == witness) {
+            let domain = self.timers().clock_domain(witness.clone());
             self.clock = Some(Box::new((witness, domain)));
         }
         &mut self.clock.as_mut().expect("made above").1
@@ -55,7 +73,7 @@ impl Time {
     /// `time_effects.monotonic_now`.
     pub fn monotonic_now(&mut self, tables: &Tables) -> Result<Value, String> {
         let outcome = if self.grants.monotonic {
-            self.clock(tables, true).monotonic_now(true, true)
+            self.clock(tables).monotonic_now(true, true)
         } else {
             Err(Error::Denied.into())
         };
@@ -77,7 +95,7 @@ impl Time {
             Some((known @ Some(_), clock)) if *known == witness => clock
                 .elapsed(start, end, self.grants.monotonic, true)
                 .map(|nanos| Value::integer(false, nanos.into())),
-            // No clock of these tables issued them.
+            // No binding of these tables issued them.
             _ => Err(Error::Domain.into()),
         };
         reply(tables, outcome)
@@ -93,12 +111,15 @@ impl Time {
         reply(tables, outcome.map_err(Into::into))
     }
 
-    /// `time_effects.sleep`: the grant and the deadline are checked before
-    /// any wait, then the owner thread blocks until the clock is due.
+    /// `time_effects.sleep`: a malformed duration, the grant and a zero
+    /// duration are answered before any job. Otherwise the engine
+    /// starts a timer job; a parking dispatch keeps it and its reply is
+    /// discarded, any other dispatch blocks until the job is joined.
     pub fn sleep(
         &mut self,
         tables: &Tables,
         arguments: &[Value],
+        site: Site,
     ) -> Result<Value, String> {
         let nanos = match arguments {
             [Value::Int(value)] => u64::try_from(*value).ok(),
@@ -106,26 +127,84 @@ impl Time {
             _ => None,
         }
         .ok_or("MalformedDuration")?;
-        let outcome = if !self.grants.timer {
-            Err(Error::Denied.into())
-        } else if nanos == 0 {
-            Ok(Value::Unit)
-        } else {
-            wait(self.clock(tables, false), nanos)
+        if !self.grants.timer {
+            return reply(tables, Err(Error::Denied.into()));
+        }
+        if nanos == 0 {
+            return reply(tables, Ok(Value::Unit));
+        }
+        let sleep = match self.timers().start_sleep(nanos, site) {
+            Ok(sleep) => sleep,
+            Err(failure) => return reply(tables, Err(failure)),
         };
-        reply(tables, outcome)
+        if self.parking {
+            // The dispatch discards this reply; `poll` gives the real one.
+            self.parking = false;
+            self.parked = Some(Parked::Sleep(sleep));
+            return Err(String::from("parked"));
+        }
+        let timers = self.timers();
+        let outcome = loop {
+            timers.drive();
+            if let Some(outcome) = sleep.outcome() {
+                break outcome;
+            }
+            timers.wait_for_event(None);
+        };
+        reply(tables, slept(outcome))
+    }
+
+    /// Drive the engine; the parked call's reply once its job is joined.
+    pub fn poll(&mut self, tables: &Tables) -> Option<Reply> {
+        let Parked::Sleep(sleep) = self.parked.as_ref()?;
+        self.timers.as_mut()?.drive();
+        let outcome = sleep.outcome()?;
+        self.parked = None;
+        Some(Reply::Value(reply(tables, slept(outcome))))
+    }
+
+    /// Until the parked call may be ready; `None` when nothing is parked.
+    pub fn park_timeout(&self) -> Option<Duration> {
+        self.parked.as_ref()?;
+        self.timers.as_ref()?.park_timeout()
+    }
+
+    /// Park until an engine event while a call is parked.
+    pub fn wait(&self) {
+        if let (Some(_), Some(timers)) = (&self.parked, &self.timers) {
+            timers.wait_for_event(None);
+        }
+    }
+
+    /// Drop the parked operation: its job is told to stop (D29).
+    pub fn abandon(&mut self) {
+        self.parked = None;
+    }
+
+    /// Abandon, join every engine job, then drop the `Instant` binding:
+    /// the next reading makes a fresh one over the same source (D28).
+    pub fn drain(&mut self) {
+        self.abandon();
+        if let Some(timers) = &mut self.timers {
+            loop {
+                timers.drive();
+                if timers.physical() == 0 {
+                    break;
+                }
+                timers.wait_for_event(None);
+            }
+        }
+        self.clock = None;
+    }
+
+    /// The engine's live physical jobs.
+    pub fn physical(&self) -> usize {
+        self.timers.as_ref().map_or(0, work::Host::physical)
     }
 }
 
-// ponytail: blocks the owner thread for the whole sleep; the parking
-// driver that lets a host serve other work meanwhile is a later step.
-fn wait(clock: &mut ClockDomain, nanos: u64) -> Result<Value, Failure> {
-    let due = clock.due_after(nanos, true, true)?;
-    thread::sleep(Duration::from_nanos(nanos));
-    while !clock.is_due(&due, true, true)? {
-        thread::sleep(Duration::from_millis(1));
-    }
-    Ok(Value::Unit)
+fn slept(outcome: Result<(), Error>) -> Result<Value, Failure> {
+    outcome.map(|()| Value::Unit).map_err(Into::into)
 }
 
 /// The declared `Result<_, time_types.Error>` of an outcome; a malformed

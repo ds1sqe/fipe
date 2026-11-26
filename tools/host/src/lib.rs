@@ -42,8 +42,8 @@ use cache::Cache;
 
 use fipe::{
     admission::{
-        AcquireError, CheckedMachine, InputDescriptor, Interface, Limits,
-        Profile, RunBound, RunError, RunLimits, RunView, Store,
+        AcquireError, CallId, CheckedMachine, InputDescriptor, Interface,
+        Limits, Profile, RunBound, RunError, RunLimits, RunView, Store,
     },
     decl::Declarations,
     embed::{Outcome, Reply},
@@ -724,6 +724,72 @@ impl Host {
                 }
             };
         }
+    }
+
+    /// Dispatch the machine's owed call to its entry, as
+    /// [`CheckedMachine::dispatch`] does, except that a granted positive
+    /// `time_effects.sleep` parks on the engine timer instead of
+    /// blocking: the reply is then `None` and the call stays owed until
+    /// [`Host::poll`] gives its reply. Only this method parks, so a
+    /// plain `machine.dispatch(host)` always answers. One call is parked
+    /// at a time: a new park abandons an earlier parked operation.
+    ///
+    /// # Errors
+    /// The [`CheckedMachine::dispatch`] refusals.
+    pub fn dispatch(
+        &mut self,
+        machine: &mut CheckedMachine<'static, Self, Reply>,
+        limits: RunLimits,
+    ) -> Result<(CallId, Option<Reply>), RunError> {
+        self.time.parking = true;
+        let dispatched = machine.dispatch(self, limits);
+        // A sleep that parks clears the flag.
+        let parked = !self.time.parking;
+        self.time.parking = false;
+        let (call, reply) = dispatched?.into_parts();
+        Ok((call, (!parked).then_some(reply)))
+    }
+
+    /// Drive the engine: the parked call's reply once its job has
+    /// published and been joined, built over the run's `tables`; `None`
+    /// while it is not ready or nothing is parked.
+    pub fn poll(&mut self, tables: &ir::Tables) -> Option<Reply> {
+        self.time.poll(tables)
+    }
+
+    /// How long a driver with its own events may wait before polling
+    /// again: until the parked due, or 1 ms while its finished job is
+    /// not yet joined; `None` when nothing is parked.
+    #[must_use]
+    pub fn park_timeout(&self) -> Option<std::time::Duration> {
+        self.time.park_timeout()
+    }
+
+    /// Block until the parked call may be ready, for a driver with no
+    /// other events; returns at once when nothing is parked.
+    pub fn wait(&self) {
+        self.time.wait();
+    }
+
+    /// Stop the parked operation, whose call will not be answered: its
+    /// job is told to stop and is joined by a later poll or
+    /// [`Host::drain`] (D29).
+    pub fn abandon(&mut self) {
+        self.time.abandon();
+    }
+
+    /// Abandon any parked operation and join every engine job, then
+    /// drop the `Instant` binding: Instants issued before are `Domain`
+    /// to later readings, which bind the same clock source afresh. For
+    /// reset, terminate and exit.
+    pub fn drain(&mut self) {
+        self.time.drain();
+    }
+
+    /// The engine's live physical jobs, for drain checks and tests.
+    #[must_use]
+    pub fn physical(&self) -> usize {
+        self.time.physical()
     }
 
     /// A checked run refused before any effect, written to the error

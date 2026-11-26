@@ -64,7 +64,7 @@ names them directly.
 | `time_effects.monotonic_now` | `() -> Result<Instant, Error>` | a reading of the host's monotonic clock |
 | `time_effects.elapsed` | `Instant -> Instant -> Result<Duration, Error>` | the nanoseconds between two readings, without reading the clock; `Order` when reversed |
 | `time_effects.wall_now` | `() -> Result<Timestamp, Error>` | the wall clock in nanoseconds since the Unix epoch |
-| `time_effects.sleep` | `Duration -> Result<(), Error>` | blocks the run until the duration has passed on the monotonic clock; `Overflow` before any wait when the deadline cannot be held |
+| `time_effects.sleep` | `Duration -> Result<(), Error>` | waits on an engine timer job until the duration has passed on the monotonic clock: a plain dispatch blocks the run, `Host::dispatch` parks the call until `Host::poll` answers it; `Overflow` before any wait when the deadline cannot be held |
 
 Each call is granted by group (`monotonic_now` and `elapsed`, `wall_now`,
 `sleep`) through `Host::with_time`. `Host::new` grants none: a call

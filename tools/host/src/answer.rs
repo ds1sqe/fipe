@@ -9,8 +9,10 @@ use fipe::{
     embed::{Reply, Request},
     ir::{self, Tables},
     resolve::Origin,
+    token::Span,
     value::{Prelude, Record, Value},
 };
+use fipe_host_runtime::work::Site;
 use std::{
     fs::{self, Metadata, OpenOptions},
     io::Write as _,
@@ -149,7 +151,13 @@ const MEMBERS: &[Member] = &[
         host.time.elapsed(call.tables, call.arguments)
     }),
     member("time_effects.sleep", Transport::Value, |host, call| {
-        host.time.sleep(call.tables, call.arguments)
+        // The std host keeps no source text: span and namespace locate it.
+        let site = Site {
+            source: Rc::from(""),
+            namespace: call.site.1,
+            span: call.site.0,
+        };
+        host.time.sleep(call.tables, call.arguments, site)
     }),
 ];
 
@@ -202,6 +210,8 @@ struct Call<'a> {
     arguments: &'a [Value],
     /// Where paths resolve: see [`Host::base`].
     base: PathBuf,
+    /// The call's span and namespace; a legacy request carries none.
+    site: (Span, usize),
 }
 
 impl Call<'_> {
@@ -318,12 +328,13 @@ impl Host {
         if let Some(failed) = self.failed_output() {
             return failed;
         }
-        let call = self.call(
+        let mut call = self.call(
             invocation.tables(),
             invocation.declaration(),
             invocation.arguments(),
             invocation.environment(),
         );
+        call.site = (invocation.site(), invocation.namespace());
         Reply::Value((member.body)(self, &call))
     }
 
@@ -380,6 +391,7 @@ impl Host {
             declaration,
             arguments,
             base: self.base(environment, tables),
+            site: (Span::default(), 0),
         }
     }
 
