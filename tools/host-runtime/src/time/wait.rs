@@ -236,6 +236,10 @@ impl TimerWait {
             || state.source.offset >= self.due
     }
 
+    pub(crate) const fn due(&self) -> u64 {
+        self.due
+    }
+
     pub(crate) fn completed(&self) -> bool {
         self.signal.completed.load(Ordering::Acquire)
     }

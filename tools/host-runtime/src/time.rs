@@ -325,6 +325,15 @@ impl Clock {
     pub(crate) const fn is_custom(&self) -> bool {
         self.custom
     }
+    /// A new issuer over the same live source and supplier state (D28).
+    pub(crate) fn bind(&self) -> Self {
+        Self {
+            native: self.native.clone(),
+            issuer: ResourceDomain::new(),
+            locally_retired: false,
+            custom: self.custom,
+        }
+    }
     pub(crate) fn advance(&self, tick: u64) -> Result<u64, Error> {
         if self.locally_retired {
             return Err(Error::Retired);
@@ -416,11 +425,14 @@ impl Clock {
         Ok(self.now()?.offset >= due.offset)
     }
     pub(crate) fn park_timeout(&self, due: &Due) -> Option<Duration> {
+        self.park_after(due.offset)
+    }
+    pub(crate) fn park_after(&self, offset: u64) -> Option<Duration> {
         if self.is_custom() {
             return None;
         }
         Some(self.now().map_or(Duration::ZERO, |now| {
-            Duration::from_nanos(due.offset.saturating_sub(now.offset))
+            Duration::from_nanos(offset.saturating_sub(now.offset))
         }))
     }
     fn decode(
@@ -516,6 +528,13 @@ impl ClockDomain {
             clock: Clock::new(source),
             witness: None,
         }
+    }
+
+    pub(crate) const fn bind(
+        clock: Clock,
+        witness: Option<ResourceType>,
+    ) -> Self {
+        Self { clock, witness }
     }
 
     fn witness(&self) -> Result<&ResourceType, Failure> {

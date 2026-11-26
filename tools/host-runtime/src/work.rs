@@ -14,6 +14,7 @@ mod timer;
 #[cfg(feature = "data")]
 pub use data::*;
 use std::time::Duration;
+pub use timer::Sleep;
 mod scope;
 use fipe::{
     admission::{

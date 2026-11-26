@@ -3,9 +3,9 @@ use super::{
     operations::{Completion, Job, WorkKind},
     routing::{Association, Pending},
     time::TimeReply,
-    Call, Cancel, Cause, Charge, Dimension, Drive, Executable, Execution, Host,
-    Observer, Rc, RefCell, Refusal, Request, Retirement, Route, Running, State,
-    Terminal, Timing, Value, Weak, WorkOutcome,
+    Call, Cancel, Cause, Charge, Deadline, Dimension, Drive, Executable,
+    Execution, Host, Observer, Rc, RefCell, Refusal, Request, Retirement,
+    Route, Running, Site, State, Terminal, Timing, Value, Weak, WorkOutcome,
 };
 use crate::time::{Error, Failure, TimerWait};
 use std::{thread, time::Duration};
@@ -15,12 +15,34 @@ pub(super) struct TimerPending {
     host: Weak<RefCell<State>>,
 }
 
-pub(super) struct Timer {
+/// What only an engine-dispatched sleep owns: an external sleep's
+/// driver keeps its own call and code alive.
+pub(super) struct EngineOwner {
     association: Association,
     schema: TimeReply,
     _request: Request,
     _code: Executable,
+}
+
+pub(super) struct Timer {
+    owner: Option<EngineOwner>,
     abandoned: bool,
+}
+
+/// Why a timer was not admitted: a time error the reply carries, or an
+/// engine refusal.
+pub(super) enum Admit {
+    Time(Error),
+    Refused(Refusal),
+}
+
+/// A sleep the engine runs for a call another machine owes, from
+/// [`Host::start_sleep`]. Dropping it abandons the timer: the worker is
+/// told to stop and the engine joins it on a later drive (D29).
+pub struct Sleep {
+    work: u64,
+    generation: u64,
+    host: Weak<RefCell<State>>,
 }
 
 pub(super) struct TimerJob {
@@ -60,6 +82,10 @@ impl TimerJob {
 
     pub(super) fn needs_recheck(&self) -> bool {
         self.wait.completed()
+    }
+
+    const fn due(&self) -> u64 {
+        self.wait.due()
     }
 
     pub(super) fn finish(mut self) -> Result<(), Error> {
@@ -102,6 +128,91 @@ impl Host {
     /// workers can shorten `timeout`. The caller drives native I/O readiness.
     pub fn wait_for_event(&self, timeout: Option<Duration>) {
         self.retirement().wait_for_event(timeout);
+    }
+
+    /// Start a sleep of `nanos` for a call another machine owes, under
+    /// this Host's timer grant, clock and `PhysicalJobs` budget. The
+    /// caller drives this Host and reads [`Sleep::outcome`]. Errors
+    /// precede any job: the grant and clock gates, then an
+    /// unrepresentable due; an engine with no free operation slot or
+    /// budget is `Unavailable`, and so is a worker that cannot spawn.
+    ///
+    /// # Errors
+    /// The time [`Failure`] the owed call's reply carries.
+    pub fn start_sleep(
+        &self,
+        nanos: u64,
+        site: Site,
+    ) -> Result<Sleep, Failure> {
+        let mut state = self.state.borrow_mut();
+        state.timer_access()?;
+        let work = state.admit_timer(nanos, site, None, |_| None).map_err(
+            |error| match error {
+                Admit::Time(error) => error,
+                Admit::Refused(_) => Error::Unavailable,
+            },
+        )?;
+        Ok(Sleep {
+            work,
+            generation: state.generation,
+            host: Rc::downgrade(&self.state),
+        })
+    }
+
+    /// How long a driver waiting on its own event source may park: the
+    /// earliest due of a live deadline or timer, or 1 ms while a
+    /// signalled timer worker is not yet joined. `None` when nothing
+    /// owned is due, or the clock is custom.
+    #[must_use]
+    pub fn park_timeout(&self) -> Option<Duration> {
+        let state = self.state.borrow();
+        let timers =
+            state
+                .operations
+                .works
+                .iter()
+                .filter_map(|work| match &work.job {
+                    Some(Job::Timer(job)) => state.clock.park_after(job.due()),
+                    _ => None,
+                });
+        timers.chain(state.park_timeout(None)).min()
+    }
+}
+
+impl Sleep {
+    /// The sleep's result once its worker has published and been
+    /// joined by a drive; reading it removes the operation, so a later
+    /// read is `None`. A sleep a `Context::reset` or the Host's drop
+    /// abandoned never has one.
+    #[must_use]
+    pub fn outcome(&self) -> Option<Result<(), Error>> {
+        let host = self.host.upgrade()?;
+        let mut state = host.borrow_mut();
+        if state.generation != self.generation {
+            return None;
+        }
+        let i = state.operation_index(self.work)?;
+        let work = &state.operations.works[i];
+        let Some(Terminal::Timer(result)) = work.status.terminal else {
+            return None;
+        };
+        if work.job.is_some() {
+            return None;
+        }
+        state.remove_operation(i);
+        Some(result)
+    }
+}
+
+impl Drop for Sleep {
+    fn drop(&mut self) {
+        if let Some(host) = self.host.upgrade() {
+            host.borrow_mut().abandon_timer(
+                self.generation,
+                self.work,
+                Cause::ScopeExit,
+            );
+        }
     }
 }
 
@@ -176,10 +287,7 @@ impl Running {
             return Route::Encoded(Err("MalformedDuration".into()));
         };
         let mut state = host.state.borrow_mut();
-        if let Err(error) = state.clock.access(
-            state.time_grants.timer,
-            state.clock.native.timer_available(),
-        ) {
+        if let Err(error) = state.timer_access() {
             return Route::Encoded(schema.encode(Err(error.into())));
         }
         let deadline = state.active_scope.as_ref().and_then(|s| s.2.clone());
@@ -193,72 +301,33 @@ impl Running {
         if nanos == 0 {
             return Route::Encoded(schema.encode(Ok(Value::Unit)));
         }
-        let (admitted, due) = match state.clock.due_after(nanos) {
-            Ok(due) => due,
-            Err(error) => {
-                return Route::Encoded(schema.encode(Err(error.into())))
-            }
-        };
-        let id = match state.next_operation() {
-            Ok(id) => id,
-            Err(error) => return Route::Reply(Err(error)),
-        };
-        let charge = match state
-            .budget
-            .as_ref()
-            .map(|global| {
-                Charge::reserve(
-                    global,
-                    state.active_scope.as_ref().map(|s| &s.1),
-                    &[(Dimension::PhysicalJobs, 1)],
-                )
-            })
-            .transpose()
-        {
-            Ok(charge) => charge,
-            Err(error) => return Route::Reply(Err(error.into())),
-        };
-        let association = Association {
+        let (host_domain, generation) =
+            (state.domain.clone(), state.generation);
+        let association = |work| Association {
             execution: self.execution.clone(),
             context: self.context.clone(),
-            host: state.domain.clone(),
-            generation: state.generation,
+            host: host_domain.clone(),
+            generation,
             call: self.call.clone().expect("dispatched sleep"),
-            work: id,
+            work,
         };
-        state.enter_operation(
-            id,
-            self.site(call),
-            WorkKind::Timer(Box::new(Timer {
-                association: association.clone(),
+        let owner = |id| {
+            Some(EngineOwner {
+                association: association(id),
                 schema: schema.clone(),
                 _request: request,
                 _code: self.code.clone(),
-                abandoned: false,
-            })),
-            Timing {
-                admitted: Ok(admitted),
-                deadline,
-                checkpoint: None,
-            },
-        );
-        let wait = state.clock.timer_wait(&due);
-        let job = match TimerJob::start(wait.clone()) {
-            Ok(job) => job,
-            Err(error) => {
-                state.operations.works.pop();
-                return Route::Encoded(schema.encode(Err(error.into())));
-            }
+            })
         };
-        if let Some(left) = &mut state.pass_attempts {
-            *left -= 1;
-        }
-        state.operations.next = id;
-        let work = state.operations.works.last_mut().expect("admitted timer");
-        work.control.borrow_mut().timer_wait = Some(wait);
-        work.charge = charge;
-        work.job = Some(Job::Timer(job));
-        work.set_physical(true);
+        let id =
+            match state.admit_timer(nanos, self.site(call), deadline, owner) {
+                Ok(id) => id,
+                Err(Admit::Time(error)) => {
+                    return Route::Encoded(schema.encode(Err(error.into())))
+                }
+                Err(Admit::Refused(error)) => return Route::Reply(Err(error)),
+            };
+        let association = association(id);
         self.pending = Some(Pending::Timer(TimerPending {
             association: association.clone(),
             host: Rc::downgrade(&host.state),
@@ -274,12 +343,13 @@ impl Running {
     ) -> Result<Option<Result<Value, String>>, Refusal> {
         let work = &state.operations.works[i];
         let timer = work.kind.timer().ok_or(Refusal::Association)?;
-        if timer.association != observer.0 || timer.abandoned {
+        let owner = timer.owner.as_ref().ok_or(Refusal::Association)?;
+        if owner.association != observer.0 || timer.abandoned {
             return Err(Refusal::Association);
         }
         let result = match work.status.terminal {
             None => return Ok(None),
-            Some(Terminal::Timer(result)) => timer
+            Some(Terminal::Timer(result)) => owner
                 .schema
                 .encode(result.map(|()| Value::Unit).map_err(Failure::from)),
             Some(Terminal::TimedOut) => Err("TimedOut".into()),
@@ -302,29 +372,105 @@ impl Running {
         let Some(Pending::Timer(pending)) = &self.pending else {
             return;
         };
-        let Some(host) = pending.host.upgrade() else {
-            return;
-        };
-        let mut state = host.borrow_mut();
-        if state.generation != pending.association.generation {
-            return;
-        }
-        let Some(i) = state.operation_index(pending.association.work) else {
-            return;
-        };
-        let Some(timer) = state.operations.works[i].kind.timer_mut() else {
-            return;
-        };
-        timer.abandoned = true;
-        state.request_stop(i, cause);
-        state.checkpoint(i);
-        if state.operations.works[i].job.is_none() {
-            state.remove_operation(i);
+        if let Some(host) = pending.host.upgrade() {
+            host.borrow_mut().abandon_timer(
+                pending.association.generation,
+                pending.association.work,
+                cause,
+            );
         }
     }
 }
 
 impl State {
+    pub(super) fn timer_access(&self) -> Result<(), Error> {
+        self.clock
+            .access(self.time_grants.timer, self.clock.native.timer_available())
+    }
+
+    /// Admit a positive sleep after its access check: the due, an
+    /// operation slot, the `PhysicalJobs` charge, then the worker. Each
+    /// refusal leaves no operation behind. Returns the operation id.
+    pub(super) fn admit_timer(
+        &mut self,
+        nanos: u64,
+        site: Site,
+        deadline: Option<Deadline>,
+        owner: impl FnOnce(u64) -> Option<EngineOwner>,
+    ) -> Result<u64, Admit> {
+        let (admitted, due) =
+            self.clock.due_after(nanos).map_err(Admit::Time)?;
+        let id = self.next_operation().map_err(Admit::Refused)?;
+        let charge = self
+            .budget
+            .as_ref()
+            .map(|global| {
+                Charge::reserve(
+                    global,
+                    self.active_scope.as_ref().map(|s| &s.1),
+                    &[(Dimension::PhysicalJobs, 1)],
+                )
+            })
+            .transpose()
+            .map_err(|error| Admit::Refused(error.into()))?;
+        self.enter_operation(
+            id,
+            site,
+            WorkKind::Timer(Box::new(Timer {
+                owner: owner(id),
+                abandoned: false,
+            })),
+            Timing {
+                admitted: Ok(admitted),
+                deadline,
+                checkpoint: None,
+            },
+        );
+        let wait = self.clock.timer_wait(&due);
+        let job = match TimerJob::start(wait.clone()) {
+            Ok(job) => job,
+            Err(error) => {
+                self.operations.works.pop();
+                return Err(Admit::Time(error));
+            }
+        };
+        if let Some(left) = &mut self.pass_attempts {
+            *left -= 1;
+        }
+        self.operations.next = id;
+        let work = self.operations.works.last_mut().expect("admitted timer");
+        work.control.borrow_mut().timer_wait = Some(wait);
+        work.charge = charge;
+        work.job = Some(Job::Timer(job));
+        work.set_physical(true);
+        Ok(id)
+    }
+
+    /// Abandon the timer `work` of `generation`, if it is still owned:
+    /// the worker is told to stop and a drive joins it.
+    pub(super) fn abandon_timer(
+        &mut self,
+        generation: u64,
+        work: u64,
+        cause: Cause,
+    ) {
+        if self.generation != generation {
+            return;
+        }
+        let Some(i) = self.operation_index(work) else {
+            return;
+        };
+        let Some(timer) = self.operations.works[i].kind.timer_mut() else {
+            return;
+        };
+        timer.abandoned = true;
+        self.request_stop(i, cause);
+        self.checkpoint(i);
+        if self.operations.works[i].job.is_none() {
+            self.remove_operation(i);
+        }
+    }
+
     pub(super) fn drive_timer(&mut self, i: usize, report: &mut Drive) {
         if matches!(&self.operations.works[i].job, Some(Job::Timer(job)) if job.is_finished())
         {

@@ -783,3 +783,80 @@ fn timer_race_tick_between_check_and_park_is_durable() {
         Ok(Progress::Done(Ok(_)))
     ));
 }
+
+fn site() -> Site {
+    Site {
+        source: Rc::from(""),
+        namespace: 0,
+        span: fipe::token::Span::default(),
+    }
+}
+
+#[test]
+fn timer_external_sleep_publishes_once_and_drop_stops_and_joins_it() {
+    let mut host = host();
+    let sleep = host.start_sleep(25_000_000, site()).unwrap();
+    assert_eq!(host.physical(), 1);
+    assert_eq!(host.accounting().unwrap().used(Dimension::PhysicalJobs), 1);
+    assert_eq!(sleep.outcome(), None);
+    host.advance_clock(135).unwrap();
+    drain(&mut host);
+    assert_eq!(host.accounting().unwrap().used(Dimension::PhysicalJobs), 0);
+    assert_eq!(sleep.outcome(), Some(Ok(())));
+    assert!(host.retirement().status().is_empty());
+    assert_eq!(sleep.outcome(), None);
+    drop(sleep);
+
+    // Dropped before its due: a stop, the worker retained, one join.
+    let sleep = host.start_sleep(25_000_000, site()).unwrap();
+    let control = host.state.borrow().operations.works[0].control.clone();
+    drop(sleep);
+    assert_eq!(control.borrow().status.requested, Some(Cause::ScopeExit));
+    assert_eq!(host.physical(), 1);
+    assert_eq!(host.accounting().unwrap().used(Dimension::PhysicalJobs), 1);
+    drain(&mut host);
+    assert_eq!(counters(&host).3, 2);
+    assert_eq!(host.accounting().unwrap().used(Dimension::PhysicalJobs), 0);
+    assert!(host.retirement().status().is_empty());
+}
+
+#[test]
+fn timer_external_sleep_refusals_spawn_nothing() {
+    let mut host = host();
+    host.grant_time(TimeGroups::default());
+    assert_eq!(
+        host.start_sleep(1, site()).err(),
+        Some(Failure::Error(Error::Denied))
+    );
+    host.grant_time(TIMER);
+    assert_eq!(
+        host.start_sleep(u64::MAX, site()).err(),
+        Some(Failure::Error(Error::Overflow))
+    );
+    assert_eq!(counters(&host).2, 0);
+    // Out of operation slots, the timer service is unavailable.
+    let sleeps: Vec<_> = (0..super::super::operations::LIMIT)
+        .map(|_| host.start_sleep(1_000_000, site()).unwrap())
+        .collect();
+    assert_eq!(
+        host.start_sleep(1_000_000, site()).err(),
+        Some(Failure::Error(Error::Unavailable))
+    );
+    assert_eq!(counters(&host).2, sleeps.len());
+    drop(sleeps);
+    drain(&mut host);
+}
+
+#[test]
+fn timer_park_timeout_includes_an_external_timer_due() {
+    let mut host = Host::with_limits(Limits::default()).unwrap();
+    host.grant_time(TIMER);
+    assert_eq!(host.park_timeout(), None);
+    let sleep = host.start_sleep(3_600_000_000_000, site()).unwrap();
+    let timeout = host.park_timeout().unwrap();
+    assert!(timeout > Duration::from_secs(3500), "{timeout:?}");
+    assert!(timeout <= Duration::from_secs(3600), "{timeout:?}");
+    drop(sleep);
+    drain(&mut host);
+    assert_eq!(host.park_timeout(), None);
+}
