@@ -353,6 +353,27 @@ fn an_abandoned_parked_sleep_drains_at_once() {
     host.wait();
 }
 
+/// Abandoning parked sleeps without a `poll` or `drain` leaves their
+/// stopped workers unjoined; the next sleep joins them first, so they
+/// never exhaust the engine's operation slots.
+#[test]
+fn abandoned_sleeps_without_a_drive_leave_room_for_the_next() {
+    let mut host = granted();
+    for _ in 0..6 {
+        let (mut machine, _) =
+            begin("time_effects.sleep (time_types.Duration 10000000000)\n");
+        let (_, reply) =
+            host.dispatch(&mut machine, RunLimits::default()).unwrap();
+        assert!(reply.is_none(), "the sleep parks, not Unavailable");
+        machine.abandon();
+        host.abandon();
+        // Time for the stopped worker to exit before the next sleep.
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    host.drain();
+    assert_eq!(host.physical(), 0);
+}
+
 #[test]
 fn instants_around_a_parked_sleep_share_one_source() {
     let (mut machine, outcome) = begin(MEASURE);

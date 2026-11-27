@@ -133,7 +133,11 @@ impl Time {
         if nanos == 0 {
             return reply(tables, Ok(Value::Unit));
         }
-        let sleep = match self.timers().start_sleep(nanos, site) {
+        let timers = self.timers();
+        // Join finished jobs first: abandoned sleeps a driver never
+        // polled would otherwise hold the engine's operation slots.
+        timers.drive();
+        let sleep = match timers.start_sleep(nanos, site) {
             Ok(sleep) => sleep,
             Err(failure) => return reply(tables, Err(failure)),
         };
