@@ -943,7 +943,7 @@ mod tests {
         let first = session.park_timeout().unwrap();
         assert!(first <= DUE, "{first:?}");
         let reach = first + started.elapsed();
-        assert!(reach >= DUE - Duration::from_millis(1), "{reach:?}");
+        assert!(reach + Duration::from_millis(1) >= DUE, "{reach:?}");
         // The adapter's loop with no request: one advance per wake.
         let (_requests, received) = mpsc::channel::<()>();
         let mut wakes = 0_u128;
