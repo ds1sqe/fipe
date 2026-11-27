@@ -4189,6 +4189,8 @@ mod parking {
         assert_eq!(repl.host_mut().physical(), 1);
         let began = Instant::now();
         let outs = repl.interrupt();
+        // The interrupt itself abandons the parked sleep.
+        assert_eq!(repl.host_mut().park_timeout(), None);
         let ended = pump(&mut repl, outs, true);
         assert_eq!(ended.ends, [RunEnd::Abandoned]);
         assert_eq!(ended.text, "fipe> ");
