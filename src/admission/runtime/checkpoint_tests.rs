@@ -28,8 +28,8 @@ score: I64 -> Natural -> I64 = k t => table | filter (r => r.x > t) | map (r => 
 doubled = score 2
 over = t => alias | filter (r => r.x > t)";
 
-// A global callable is read before the line's `sum`: admission cannot yet
-// prove that a native call leaves one unchanged.
+// A global callable is read before the line's `sum`; admission proves
+// that the native call leaves it unchanged.
 const SUFFIX_A: &str = "{ d = doubled 15
   (table | filter (r => r.x > 15) | map (r => r.sq) | sum, d) }";
 const SUFFIX_C: &str = "{ s = score 2 34
