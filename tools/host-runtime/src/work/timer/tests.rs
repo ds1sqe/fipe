@@ -860,3 +860,32 @@ fn timer_park_timeout_includes_an_external_timer_due() {
     drain(&mut host);
     assert_eq!(host.park_timeout(), None);
 }
+
+#[test]
+fn timer_park_timeout_is_never_zero_past_due_before_the_join() {
+    let mut host = Host::with_limits(Limits::default()).unwrap();
+    host.grant_time(TIMER);
+    let (hook, reached, resume) = gate();
+    host.state
+        .borrow()
+        .clock
+        .native
+        .probes(|probe| probe.before_park = Some(hook));
+    let sleep = host.start_sleep(100_000_000, site()).unwrap();
+    // The worker holds at its first wait; let the due pass meanwhile.
+    reached.recv_timeout(WATCHDOG).unwrap();
+    thread::sleep(Duration::from_millis(110));
+    resume.send(()).unwrap();
+    // Its wait still runs the old remainder: past due, not published.
+    let watchdog = Instant::now() + WATCHDOG;
+    let outcome = loop {
+        assert_eq!(host.park_timeout(), Some(RECHECK));
+        host.drive();
+        if let Some(outcome) = sleep.outcome() {
+            break outcome;
+        }
+        assert!(Instant::now() < watchdog, "sleep watchdog");
+    };
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(host.park_timeout(), None);
+}

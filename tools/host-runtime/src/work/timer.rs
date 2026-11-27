@@ -10,6 +10,9 @@ use super::{
 use crate::time::{Error, Failure, TimerWait};
 use std::{thread, time::Duration};
 
+/// How soon a driver rechecks a timer whose worker has not been joined.
+pub(super) const RECHECK: Duration = Duration::from_millis(1);
+
 pub(super) struct TimerPending {
     pub(super) association: Association,
     host: Weak<RefCell<State>>,
@@ -160,21 +163,23 @@ impl Host {
     }
 
     /// How long a driver waiting on its own event source may park: the
-    /// earliest due of a live deadline or timer, or 1 ms while a
-    /// signalled timer worker is not yet joined. `None` when nothing
-    /// owned is due, or the clock is custom.
+    /// earliest due of a live deadline or timer, or 1 ms while a timer
+    /// is past its due or its signalled worker is not yet joined, so a
+    /// polling driver never spins. `None` when nothing owned is due, or
+    /// the clock is custom.
     #[must_use]
     pub fn park_timeout(&self) -> Option<Duration> {
         let state = self.state.borrow();
-        let timers =
-            state
-                .operations
-                .works
-                .iter()
-                .filter_map(|work| match &work.job {
-                    Some(Job::Timer(job)) => state.clock.park_after(job.due()),
-                    _ => None,
-                });
+        let timers = state.operations.works.iter().filter_map(|work| {
+            match &work.job {
+                // Past due, the worker has yet to publish: recheck.
+                Some(Job::Timer(job)) => state
+                    .clock
+                    .park_after(job.due())
+                    .map(|wait| if wait.is_zero() { RECHECK } else { wait }),
+                _ => None,
+            }
+        });
         timers.chain(state.park_timeout(None)).min()
     }
 }

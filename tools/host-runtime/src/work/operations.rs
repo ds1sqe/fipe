@@ -3,7 +3,7 @@
 use super::native_io::{
     NativeDebt, NativeJob, NativeState, PhysicalRead, ReadWork,
 };
-use super::timer::{Timer, TimerJob};
+use super::timer::{Timer, TimerJob, RECHECK};
 use super::{
     CancelStatus, Cause, Charge, Drive, Rc, RefCell, Refusal, Site, State,
     Status, Terminal, Timing, WorkOutcome,
@@ -244,9 +244,8 @@ impl State {
         &self,
         limit: Option<super::Duration>,
     ) -> Option<super::Duration> {
-        let recheck = self
-            .any_timer(TimerJob::needs_recheck)
-            .then_some(super::Duration::from_millis(1));
+        let recheck =
+            self.any_timer(TimerJob::needs_recheck).then_some(RECHECK);
         self.operations
             .works
             .iter()
