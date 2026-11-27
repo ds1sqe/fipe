@@ -878,8 +878,9 @@ mod tests {
     };
 
     /// A session whose Standard program has parked its first host
-    /// call, a live sleep of `nanos`.
-    fn parked(name: &str, nanos: u64) -> Session {
+    /// call, a live sleep of `nanos`, and an instant before that sleep
+    /// started.
+    fn parked(name: &str, nanos: u64) -> (Session, Instant) {
         let dir = std::env::temp_dir()
             .join(format!("fipe-dap-{name}-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -898,11 +899,12 @@ mod tests {
         ] {
             assert_eq!(session.handle(&request), Control::Continue);
         }
+        let started = Instant::now();
         session.advance(10_000);
         fs::remove_dir_all(dir).unwrap();
         assert!(session.running());
         assert!(session.park_timeout().is_some());
-        session
+        (session, started)
     }
 
     fn physical(session: &mut Session) -> usize {
@@ -911,7 +913,7 @@ mod tests {
 
     #[test]
     fn terminate_while_parked_drains_the_live_host() {
-        let mut session = parked("terminate", 10_000_000_000);
+        let (mut session, _) = parked("terminate", 10_000_000_000);
         assert_eq!(physical(&mut session), 1);
         let began = Instant::now();
         let control = session.handle(
@@ -934,21 +936,29 @@ mod tests {
 
     #[test]
     fn a_parked_run_advances_once_per_wake() {
-        let mut session = parked("wakes", 200_000_000);
-        let began = Instant::now();
+        const DUE: Duration = Duration::from_millis(200);
+        let (mut session, started) = parked("wakes", 200_000_000);
+        // Measured from the sleep's start, the wait reaches its due
+        // however long the setup took.
         let first = session.park_timeout().unwrap();
-        assert!(first > Duration::from_millis(100), "{first:?}");
+        assert!(first <= DUE, "{first:?}");
+        let reach = first + started.elapsed();
+        assert!(reach >= DUE - Duration::from_millis(1), "{reach:?}");
         // The adapter's loop with no request: one advance per wake.
         let (_requests, received) = mpsc::channel::<()>();
-        let mut wakes = 0;
+        let mut wakes = 0_u128;
         while session.running() {
             let timeout = session.park_timeout().unwrap();
+            assert!(!timeout.is_zero(), "the loop would spin");
             let _ = received.recv_timeout(timeout);
             session.advance(10_000);
             wakes += 1;
         }
-        assert!(began.elapsed() >= Duration::from_millis(150));
-        assert!(wakes <= 10, "{wakes} wakes");
+        let took = started.elapsed();
+        assert!(took >= DUE, "{took:?}");
+        // One wake reaches the due; past it, each waits at least 1 ms.
+        let late = took.saturating_sub(DUE).as_millis();
+        assert!(wakes <= 3 + late, "{wakes} wakes in {took:?}");
         assert_eq!(physical(&mut session), 0);
         let console: Vec<_> = session
             .out
