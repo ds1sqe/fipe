@@ -1,6 +1,8 @@
 //! Immutable source Host-contract capture. This is metadata, not admission proof.
 
 pub(crate) mod cache;
+#[cfg(feature = "checkpoint")]
+mod checkpoint;
 mod graph;
 mod input;
 mod interface;
@@ -10,6 +12,11 @@ mod profile;
 mod runtime;
 pub(crate) mod transfer;
 pub use cache::Store;
+#[cfg(feature = "checkpoint")]
+pub use checkpoint::{
+    inspect, Checkpoint, CheckpointError, CheckpointLimits, CheckpointView,
+    Seal,
+};
 pub use input::{AcquireError, InputDescriptor};
 pub(crate) use interface::Meter;
 pub use interface::{Bound, Error, Interface, Limits, ProviderMember};

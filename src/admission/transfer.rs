@@ -839,6 +839,29 @@ pub struct Capture {
     producer: Weak<super::producer::Producer>,
 }
 
+#[cfg(feature = "checkpoint")]
+impl Capture {
+    /// The graph's bytes in the cache codec, over no base. `None` when it
+    /// nests deeper than the codec's bound.
+    pub(super) fn encode(&self) -> Option<Vec<u8>> {
+        self.snapshot.encode(0, &())
+    }
+    pub(super) const fn producer(&self) -> &Weak<super::producer::Producer> {
+        &self.producer
+    }
+    /// The capture whose graph `encode` wrote, bound to `producer`.
+    pub(super) fn decode(
+        graph: &[u8],
+        producer: Weak<super::producer::Producer>,
+        meter: &mut Meter,
+    ) -> Result<Self, TransferError> {
+        Ok(Self {
+            snapshot: source::Snapshot::decode_metered(graph, meter)?,
+            producer,
+        })
+    }
+}
+
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the checkpoint container builds on these")

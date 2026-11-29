@@ -1312,3 +1312,33 @@ fn bound_keys_take_every_library_input() {
         assert_ne!(changed[2], reference[2], "{label}: script");
     }
 }
+
+#[cfg(feature = "checkpoint")]
+#[test]
+fn a_bounded_reader_charges_every_decoded_text_before_copying_it() {
+    use crate::admission::{Locator, TransferBound, TransferError};
+    let texts = vec![String::from("abc"); 3];
+    let mut out = Writer::new();
+    texts.put(&mut out);
+    let bytes = out.finish().unwrap();
+    // One new text, then two references to it: nine decoded bytes.
+    assert_eq!(bytes, [3, 0, 3, b'a', b'b', b'c', 1, 1]);
+    let read = |text| {
+        let mut input = Reader::bounded(&bytes, text);
+        Vec::<String>::get(&mut input).map(|texts| (texts, input.text_left()))
+    };
+    assert_eq!(read(9), Ok((texts.clone(), Some(0))));
+    assert_eq!(read(10), Ok((texts.clone(), Some(1))));
+    for text in [8, 3, 0] {
+        assert_eq!(
+            read(text),
+            Err(DecodeError::Thaw(TransferError::LimitExceeded {
+                bound: TransferBound::Payload,
+                at: Locator::default(),
+            }))
+        );
+    }
+    // The cache's reader stays unbounded.
+    let mut input = Reader::new(&bytes);
+    assert_eq!(Vec::<String>::get(&mut input), Ok(texts));
+}

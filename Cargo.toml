@@ -14,6 +14,11 @@ license.workspace = true
 keywords = ["interpreter","compiler"]
 categories =["compilers"]
 
+[features]
+# Durable `.fipec` checkpoints of a checked machine (`admission::inspect`,
+# `CheckedMachine::save_checkpoint`).
+checkpoint = []
+
 [lints.rust]
 unsafe_code = "forbid"
 

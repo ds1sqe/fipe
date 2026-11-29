@@ -138,6 +138,8 @@ pub struct Reader<'a> {
     bytes: &'a [u8],
     depth: usize,
     strings: Vec<String>,
+    /// Decoded text bytes still allowed; `None` for the trusted cache.
+    text: Option<usize>,
 }
 impl<'a> Reader<'a> {
     pub const fn new(bytes: &'a [u8]) -> Self {
@@ -145,7 +147,37 @@ impl<'a> Reader<'a> {
             bytes,
             depth: 0,
             strings: Vec::new(),
+            text: None,
         }
+    }
+    /// A reader that refuses to decode more than `text` bytes of text,
+    /// counting each repeated text again, before it copies them.
+    #[cfg(feature = "checkpoint")]
+    pub const fn bounded(bytes: &'a [u8], text: usize) -> Self {
+        Self {
+            bytes,
+            depth: 0,
+            strings: Vec::new(),
+            text: Some(text),
+        }
+    }
+    /// The decoded text bytes a bounded reader still allows.
+    #[cfg(feature = "checkpoint")]
+    pub const fn text_left(&self) -> Option<usize> {
+        self.text
+    }
+    fn spend(&mut self, length: usize) -> Result<()> {
+        if let Some(left) = &mut self.text {
+            *left = left.checked_sub(length).ok_or_else(|| {
+                DecodeError::Thaw(
+                    crate::admission::TransferError::LimitExceeded {
+                        bound: crate::admission::TransferBound::Payload,
+                        at: crate::admission::Locator::default(),
+                    },
+                )
+            })?;
+        }
+        Ok(())
     }
     pub const fn is_empty(&self) -> bool {
         self.bytes.is_empty()
@@ -208,13 +240,16 @@ impl<'a> Reader<'a> {
     pub fn text(&mut self) -> Result<String> {
         let index = self.size()?;
         if index > 0 {
-            return self
+            let length = self
                 .strings
                 .get(index - 1)
-                .cloned()
-                .ok_or(DecodeError::Malformed);
+                .ok_or(DecodeError::Malformed)?
+                .len();
+            self.spend(length)?;
+            return Ok(self.strings[index - 1].clone());
         }
         let length = self.length()?;
+        self.spend(length)?;
         let (text, rest) = self.bytes.split_at(length);
         self.bytes = rest;
         let text =

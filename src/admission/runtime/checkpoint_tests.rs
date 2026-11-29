@@ -486,3 +486,170 @@ fn another_producers_code_refuses_restore() {
     );
     assert_eq!(fresh.rows, 0);
 }
+
+/// The same scenario through a sealed `.fipec` file.
+#[cfg(feature = "checkpoint")]
+mod framed {
+    use super::*;
+    use crate::admission::{
+        cache::sha256::Sha256, checkpoint::refusal, inspect,
+        transfer::source::Snapshot, transfer::Capture, CheckpointError,
+        CheckpointLimits, TransferBound,
+    };
+
+    fn limits() -> CheckpointLimits {
+        CheckpointLimits {
+            transfer: TransferLimits::default(),
+            file: 64 << 20,
+            provider: 1 << 20,
+        }
+    }
+
+    fn restore(
+        capture: &mut Capture,
+        code: &Executable,
+    ) -> Result<Machine, CheckpointError> {
+        Machine::restore(
+            capture,
+            code,
+            profile(),
+            Some(FUEL),
+            TransferLimits::default(),
+        )
+        .map_err(refusal)
+    }
+
+    #[test]
+    fn a_sealed_file_restores_and_runs_later_lines_without_host_calls() {
+        let Prepared {
+            mut session,
+            code,
+            machine,
+            counter,
+        } = prepared();
+        let checkpoint = machine.save_checkpoint(b"rows", limits()).unwrap();
+        drop(machine);
+        let bytes = checkpoint.bytes().to_vec();
+        let mut capture = Capture::open(&bytes, checkpoint.seal(), limits())
+            .unwrap_or_else(|error| panic!("open: {error:?}"));
+        let mut machine = restore(&mut capture, &code).unwrap();
+        assert!(!code.0.owner.transfer_attached());
+        let mut fresh = Counter::default();
+        assert_eq!(
+            suffix(&mut session, &mut machine, &mut fresh, SUFFIX_C),
+            Ok(pair(1600, 3200))
+        );
+        // Row 267: the integer one and the bytes 1, 0, 0, 0 stay distinct.
+        let Ok(Value::Tuple(values)) =
+            suffix(&mut session, &mut machine, &mut fresh, "(one, bytes)")
+        else {
+            panic!("a pair")
+        };
+        assert_eq!(values[0], Value::Int(1));
+        assert_eq!(
+            values[1],
+            Value::seq(vec![1, 0, 0, 0].into_iter().map(Value::Int).collect())
+        );
+        assert_ne!(values[0], values[1]);
+        assert_eq!((fresh.rows, fresh.reads), (0, 0));
+        assert_eq!((counter.rows, counter.reads), (1, 8));
+    }
+
+    #[test]
+    fn another_sessions_seal_is_stale_and_a_reframed_file_is_unsealed() {
+        let Prepared { code, machine, .. } = prepared();
+        let ours = machine.save_checkpoint(&[], limits()).unwrap();
+        let theirs = prepared().machine.save_checkpoint(&[], limits()).unwrap();
+        // Another session's file opens under its own seal, and its
+        // producer refuses our code.
+        let mut capture =
+            Capture::open(theirs.bytes(), theirs.seal(), limits()).unwrap();
+        assert_eq!(
+            restore(&mut capture, &code).err(),
+            Some(CheckpointError::Stale)
+        );
+        // Identical sessions write identical bytes; the seal still names
+        // its own producer.
+        assert_eq!(ours.bytes(), theirs.bytes());
+        let mut capture =
+            Capture::open(ours.bytes(), theirs.seal(), limits()).unwrap();
+        assert_eq!(
+            restore(&mut capture, &code).err(),
+            Some(CheckpointError::Stale)
+        );
+        // The last graph byte flipped, section 6 recomputed: a valid file,
+        // but not the sealed one.
+        let mut forged = ours.bytes().to_vec();
+        let end = forged.len() - 32;
+        forged[end - 16 - 20 - 32 - 1] ^= 1;
+        let mut digest = Sha256::new();
+        digest.update(&forged[..end - 16]);
+        forged[end..].copy_from_slice(&digest.finish());
+        assert!(inspect(&forged, limits()).is_ok());
+        assert_eq!(
+            Capture::open(&forged, ours.seal(), limits()).err(),
+            Some(CheckpointError::Unsealed)
+        );
+        let mut capture =
+            Capture::open(ours.bytes(), ours.seal(), limits()).unwrap();
+        assert!(restore(&mut capture, &code).is_ok());
+    }
+
+    #[test]
+    fn the_seal_length_is_checked_before_any_byte_is_hashed() {
+        let checkpoint =
+            prepared().machine.save_checkpoint(&[], limits()).unwrap();
+        let tight = CheckpointLimits {
+            transfer: TransferLimits {
+                run: RunLimits {
+                    work: 1,
+                    ..RunLimits::default()
+                },
+                ..TransferLimits::default()
+            },
+            ..limits()
+        };
+        let mut longer = checkpoint.bytes().to_vec();
+        longer.push(0);
+        assert_eq!(
+            Capture::open(&longer, checkpoint.seal(), tight).err(),
+            Some(CheckpointError::Unsealed)
+        );
+        // Hashing bytes of the sealed length costs a work unit per byte.
+        assert!(matches!(
+            Capture::open(checkpoint.bytes(), checkpoint.seal(), tight).err(),
+            Some(CheckpointError::Transfer(TransferError::Run(_)))
+        ));
+    }
+
+    #[test]
+    fn decoded_text_holds_at_exact_and_refuses_one_less() {
+        let Prepared { code, machine, .. } = prepared();
+        let checkpoint = machine.save_checkpoint(&[], limits()).unwrap();
+        let view = inspect(checkpoint.bytes(), limits()).unwrap();
+        let exact = Snapshot::decoded_text(view.graph());
+        assert!(exact > 0);
+        let open = |payload| {
+            let transfer = TransferLimits {
+                payload,
+                ..TransferLimits::default()
+            };
+            let limits = CheckpointLimits {
+                transfer,
+                ..limits()
+            };
+            Capture::open(checkpoint.bytes(), checkpoint.seal(), limits)
+        };
+        let mut capture =
+            open(exact).unwrap_or_else(|error| panic!("open: {error:?}"));
+        assert!(restore(&mut capture, &code).is_ok());
+        for payload in [exact - 1, 0] {
+            assert_eq!(
+                open(payload).err(),
+                Some(CheckpointError::LimitExceeded {
+                    bound: TransferBound::Payload
+                })
+            );
+        }
+    }
+}

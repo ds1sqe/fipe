@@ -1931,16 +1931,53 @@ impl<F: Codec> Graph<F> {
     ///
     /// Any byte that `encode` would not write for a graph over `base`.
     pub fn decode<S: Codec>(bytes: &[u8], base: usize) -> Decoded<(Self, S)> {
-        let mut input = Reader::new(bytes);
+        Self::read(&mut Reader::new(bytes), base)
+    }
+
+    /// Decode a graph `encode` wrote over no base, from bytes nobody here
+    /// trusts: one work unit per byte, and decoded text charged against
+    /// the payload quota before each copy.
+    ///
+    /// # Errors
+    ///
+    /// The work or payload quota, and any byte `encode` would not write
+    /// (`InvalidPacket`).
+    #[cfg(feature = "checkpoint")]
+    pub fn decode_metered(bytes: &[u8], meter: &mut Meter) -> Result<Self> {
+        meter.work(bytes.len())?;
+        let left = meter.limits.payload.saturating_sub(meter.used.payload);
+        let mut input = Reader::bounded(bytes, left);
+        let (graph, ()) =
+            Self::read(&mut input, 0).map_err(|error| match error {
+                DecodeError::Thaw(error) => error,
+                _ => invalid(),
+            })?;
+        let spent = left - input.text_left().unwrap_or(left);
+        meter.add(super::TransferBound::Payload, spent)?;
+        Ok(graph)
+    }
+
+    /// The text bytes decoding `bytes` copies.
+    #[cfg(all(test, feature = "checkpoint"))]
+    pub fn decoded_text(bytes: &[u8]) -> usize {
+        let mut input = Reader::bounded(bytes, usize::MAX);
+        assert!(Self::read::<()>(&mut input, 0).is_ok(), "an encoded graph");
+        usize::MAX - input.text_left().unwrap_or(usize::MAX)
+    }
+
+    fn read<S: Codec>(
+        input: &mut Reader<'_>,
+        base: usize,
+    ) -> Decoded<(Self, S)> {
         if input.uint()? != codec::FORMAT {
             return Err(DecodeError::Format);
         }
-        let side = S::get(&mut input)?;
+        let side = S::get(input)?;
         if input.size()? != base {
             return Err(DecodeError::Base);
         }
-        let nodes = Vec::get(&mut input)?;
-        let root = F::get(&mut input)?;
+        let nodes = Vec::get(input)?;
+        let root = F::get(input)?;
         if !input.is_empty() {
             return Err(DecodeError::Trailing);
         }
