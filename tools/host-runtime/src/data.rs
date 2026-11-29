@@ -580,6 +580,94 @@ impl SharedRecord {
         })
     }
 }
+/// The exact backing a checkpoint was taken over: owner identity,
+/// revisions and field order. The same schema is not the same data.
+#[cfg(feature = "checkpoint")]
+#[derive(Clone, Debug)]
+pub struct RecordPin {
+    // Holding the Arc keeps the owner address unique while the pin lives.
+    identity: Arc<()>,
+    source: u64,
+    schema: u64,
+    data: u64,
+    order: FieldOrder,
+}
+#[cfg(feature = "checkpoint")]
+impl SharedRecord {
+    /// Pins the current backing. `Closed` if closed, `Busy` if a field
+    /// lease is active.
+    pub fn pin(&self) -> Result<RecordPin> {
+        let s = self.lock()?;
+        s.available()?;
+        s.idle()?;
+        Ok(RecordPin {
+            identity: self.0.identity.clone(),
+            source: s.source,
+            schema: s.schema,
+            data: s.data,
+            order: s.order,
+        })
+    }
+    /// Checks every pin under all record locks, then runs `publish`.
+    ///
+    /// Before locking: a pin of another owner is `Stale`, a
+    /// `GrantControl` of another record is `Issuer` (`Closed` if its
+    /// record is gone) and a repeated owner is `Busy`. Locks are taken
+    /// in owner-identity order, never slice order. Under all locks a
+    /// changed revision or field order is `Stale`, then `Closed`, an
+    /// active lease `Busy`, and a grant that is inactive or lacks read
+    /// rights `Denied`. `publish` must only move preallocated state; its
+    /// result is returned after every lock is released, so a displaced
+    /// value drops outside the locks.
+    pub fn revalidate<T>(
+        pins: &[(&Self, &GrantControl, &RecordPin)],
+        publish: impl FnOnce() -> T,
+    ) -> Result<T> {
+        for (record, control, pin) in pins {
+            if !Arc::ptr_eq(&pin.identity, &record.0.identity) {
+                return Err(DataError::Stale);
+            }
+            let issuer = control.provider.upgrade().ok_or(DataError::Closed)?;
+            if !Arc::ptr_eq(&issuer, &record.0) {
+                return Err(DataError::Issuer);
+            }
+        }
+        let mut order: Vec<usize> = (0..pins.len()).collect();
+        order.sort_unstable_by_key(|&i| Arc::as_ptr(&pins[i].0 .0.identity));
+        if order.windows(2).any(|w| {
+            Arc::ptr_eq(&pins[w[0]].0 .0.identity, &pins[w[1]].0 .0.identity)
+        }) {
+            return Err(DataError::Busy);
+        }
+        let mut guards: Vec<Option<MutexGuard<'_, RecordState>>> =
+            pins.iter().map(|_| None).collect();
+        for i in order {
+            guards[i] = Some(pins[i].0.lock()?);
+        }
+        for ((_, control, pin), guard) in pins.iter().zip(&guards) {
+            let s = guard.as_ref().expect("every pin is locked");
+            if s.source != pin.source
+                || s.schema != pin.schema
+                || s.data != pin.data
+                || s.order != pin.order
+            {
+                return Err(DataError::Stale);
+            }
+            s.available()?;
+            s.idle()?;
+            if !s.grants.iter().any(|g| {
+                Arc::ptr_eq(&g.token, &control.token)
+                    && g.active
+                    && g.rights.read
+            }) {
+                return Err(DataError::Denied);
+            }
+        }
+        let published = publish();
+        drop(guards);
+        Ok(published)
+    }
+}
 impl GrantControl {
     pub fn set(&self, grants: DataGrants) -> Result<()> {
         let provider = self.provider.upgrade().ok_or(DataError::Closed)?;
@@ -3331,5 +3419,179 @@ mod metadata_source_tests {
             context.execute(&mut host, &checked, Some(schema)).unwrap();
         assert!(matches!(p, Progress::Done(Ok(Value::Int(2)))));
         assert_eq!(record.status().unwrap().successful_reads(), 1);
+    }
+}
+
+// S5's rows a/b/c/d: four records, each with a fresh Host's grant.
+#[cfg(all(test, feature = "checkpoint"))]
+mod pin_tests {
+    use super::*;
+    use std::{sync::mpsc, thread, time::Duration};
+    type Rows = Vec<(SharedRecord, Attachment, GrantControl, RecordPin)>;
+    type Pins<'a> = Vec<(&'a SharedRecord, &'a GrantControl, &'a RecordPin)>;
+    type Snapshot = (DataStatus, [u8; 16], Vec<(bool, u64)>);
+    type Change = fn(&Rows);
+    fn read_only() -> DataGrants {
+        DataGrants {
+            read: true,
+            ..DataGrants::default()
+        }
+    }
+    fn four() -> Rows {
+        (0..4)
+            .map(|i| {
+                let r =
+                    SharedRecord::new([i, 7], DataLimits::default()).unwrap();
+                let (a, g) = r.attach(read_only()).unwrap();
+                let p = r.pin().unwrap();
+                (r, a, g, p)
+            })
+            .collect()
+    }
+    fn view(rows: &Rows) -> Pins<'_> {
+        rows.iter().map(|(r, _, g, p)| (r, g, p)).collect()
+    }
+    fn snapshot(rows: &Rows) -> Vec<Snapshot> {
+        rows.iter()
+            .map(|(r, ..)| {
+                let s = r.lock().unwrap();
+                let grants =
+                    s.grants.iter().map(|g| (g.active, g.epoch)).collect();
+                let bytes = *s.bytes;
+                drop(s);
+                (r.status().unwrap(), bytes, grants)
+            })
+            .collect()
+    }
+    fn refused(rows: &Rows, pins: &Pins<'_>, want: DataError) {
+        let before = snapshot(rows);
+        let ran = Cell::new(false);
+        assert_eq!(SharedRecord::revalidate(pins, || ran.set(true)), Err(want));
+        assert!(!ran.get(), "publish ran despite {want:?}");
+        assert_eq!(snapshot(rows), before);
+    }
+
+    #[test]
+    fn four_pinned_records_publish_once() {
+        let rows = four();
+        let runs = Cell::new(0);
+        let out = SharedRecord::revalidate(&view(&rows), || {
+            runs.set(runs.get() + 1);
+            7
+        });
+        assert_eq!(out, Ok(7));
+        assert_eq!(runs.get(), 1);
+    }
+
+    #[test]
+    fn pin_refuses_a_leased_or_closed_record() {
+        let r = SharedRecord::new([2, 7], DataLimits::default()).unwrap();
+        r.lock().unwrap().leased = true;
+        assert_eq!(r.pin().err(), Some(DataError::Busy));
+        r.lock().unwrap().leased = false;
+        r.close().unwrap();
+        assert_eq!(r.pin().err(), Some(DataError::Closed));
+    }
+
+    #[test]
+    fn each_refusal_runs_no_publish_and_changes_nothing() {
+        let rows = four();
+        let mut pins = view(&rows);
+        pins.push(pins[0]);
+        refused(&rows, &pins, DataError::Busy);
+
+        let rows = four();
+        let mut pins = view(&rows);
+        pins[1].1 = &rows[2].2;
+        refused(&rows, &pins, DataError::Issuer);
+
+        let rows = four();
+        let mut pins = view(&rows);
+        pins[1].2 = &rows[2].3;
+        refused(&rows, &pins, DataError::Stale);
+
+        let rows = four();
+        let gone = SharedRecord::new([0, 0], DataLimits::default())
+            .unwrap()
+            .attach(read_only())
+            .unwrap()
+            .1;
+        let mut pins = view(&rows);
+        pins[1].1 = &gone;
+        refused(&rows, &pins, DataError::Closed);
+
+        let cases: [(Change, DataError); 5] = [
+            (
+                |r| r[3].2.set(DataGrants::default()).unwrap(),
+                DataError::Denied,
+            ),
+            (|r| r[1].0.replace([9, 9]).unwrap(), DataError::Stale),
+            (
+                |r| r[2].0.reorder(FieldOrder::TagCounter).unwrap(),
+                DataError::Stale,
+            ),
+            (|r| r[0].0.close().unwrap(), DataError::Closed),
+            (|r| r[3].0.lock().unwrap().leased = true, DataError::Busy),
+        ];
+        for (change, want) in cases {
+            let rows = four();
+            change(&rows);
+            refused(&rows, &view(&rows), want);
+        }
+    }
+
+    #[test]
+    fn opposite_slice_orders_never_deadlock() {
+        let rows = four();
+        let owned: Vec<_> = rows
+            .iter()
+            .map(|(r, _, g, p)| (r.clone(), g.clone(), p.clone()))
+            .collect();
+        let (done_tx, done) = mpsc::channel();
+        for reverse in [false, true] {
+            let mut mine = owned.clone();
+            if reverse {
+                mine.reverse();
+            }
+            let done_tx = done_tx.clone();
+            thread::spawn(move || {
+                let pins: Vec<_> =
+                    mine.iter().map(|(r, g, p)| (r, g, p)).collect();
+                for _ in 0..1000 {
+                    SharedRecord::revalidate(&pins, thread::yield_now).unwrap();
+                }
+                done_tx.send(()).unwrap();
+            });
+        }
+        let finished =
+            (0..2).all(|_| done.recv_timeout(Duration::from_secs(60)).is_ok());
+        if !finished {
+            // Deadlocked workers keep the locks that Attachment's drop
+            // would wait on, so leak the rows and fail at once.
+            std::mem::forget(rows);
+            panic!("revalidation deadlocked");
+        }
+    }
+
+    struct Probe(SharedRecord, Rc<Cell<Option<bool>>>);
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            self.1.set(Some(self.0 .0.state.try_lock().is_ok()));
+        }
+    }
+
+    #[test]
+    fn the_displaced_value_drops_after_the_unlock() {
+        let rows = four();
+        let seen = Rc::new(Cell::new(None));
+        let mut slot = Probe(rows[2].0.clone(), seen.clone());
+        let staged = Probe(rows[2].0.clone(), Rc::new(Cell::new(None)));
+        let displaced = SharedRecord::revalidate(&view(&rows), || {
+            std::mem::replace(&mut slot, staged)
+        })
+        .unwrap();
+        assert_eq!(seen.get(), None);
+        drop(displaced);
+        assert_eq!(seen.get(), Some(true));
     }
 }

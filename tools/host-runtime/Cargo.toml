@@ -13,6 +13,8 @@ default = ["native-io", "data"]
 native-io = []
 data = []
 test-support = []
+# Provider pins for checkpoint restore; the pins live in the data facet.
+checkpoint = ["data"]
 
 [dependencies]
 fipe.workspace = true
