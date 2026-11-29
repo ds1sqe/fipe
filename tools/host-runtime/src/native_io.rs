@@ -9,8 +9,8 @@ use fipe::{
 };
 use std::{
     fs::File,
-    io::{self, Read},
-    os::fd::AsRawFd,
+    io::{self, Read, Write},
+    os::fd::{AsRawFd, OwnedFd},
     path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Mutex},
@@ -69,8 +69,63 @@ pub struct Status {
     pub cleanup_error: Option<&'static str>,
     pub events: Vec<Event>,
 }
+/// The descriptor an Owner holds; unit tests may script a provider instead.
+// These crate items stay `pub(crate)`: `pub` would leak them through the
+// crate root's glob re-export of this module.
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) enum Stream {
+    File(File),
+    #[cfg(test)]
+    Fake(Box<dyn Fake>),
+}
+#[cfg(test)]
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) trait Fake: Read + Write + Send {}
+#[cfg(test)]
+impl<T: Read + Write + Send> Fake for T {}
+impl Stream {
+    fn raw_fd(&self) -> i32 {
+        match self {
+            Self::File(file) => file.as_raw_fd(),
+            #[cfg(test)]
+            Self::Fake(_) => -1,
+        }
+    }
+}
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::File(file) => file.read(buf),
+            #[cfg(test)]
+            Self::Fake(fake) => fake.read(buf),
+        }
+    }
+}
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::File(file) => file.write(buf),
+            #[cfg(test)]
+            Self::Fake(fake) => fake.write(buf),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::File(file) => file.flush(),
+            #[cfg(test)]
+            Self::Fake(fake) => fake.flush(),
+        }
+    }
+}
+/// The right an alias carries: a Reader reads, a Writer writes and flushes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) enum Right {
+    Read,
+    Write,
+}
 struct Native {
-    file: Option<File>,
+    file: Option<Stream>,
     status: Status,
     fail_cleanup: bool,
 }
@@ -138,10 +193,12 @@ pub struct Owner {
     ownership: Ownership,
     domain: ResourceDomain,
     witness: Option<ResourceType>,
+    writer: Option<ResourceType>,
     generation: u64,
     session: u64,
     issued_session: u64,
     read_granted: bool,
+    write_granted: bool,
     native: Retirement,
 }
 impl Owner {
@@ -153,17 +210,39 @@ impl Owner {
 
     #[must_use]
     pub fn new(path: PathBuf, ownership: Ownership) -> Self {
+        Self::build(path, ownership, None)
+    }
+    /// Own an already open descriptor the application supplies, such as a
+    /// `File` or a `UnixStream`. There is no path to open; [`Self::open`]
+    /// refuses with `Path`.
+    #[must_use]
+    pub fn supplied(stream: impl Into<OwnedFd>, ownership: Ownership) -> Self {
+        let file = File::from(stream.into());
+        Self::build(PathBuf::new(), ownership, Some(Stream::File(file)))
+    }
+    #[cfg(test)]
+    pub(crate) fn scripted(fake: impl Fake + 'static) -> Self {
+        let stream = Stream::Fake(Box::new(fake));
+        Self::build(PathBuf::new(), Ownership::Session, Some(stream))
+    }
+    fn build(
+        path: PathBuf,
+        ownership: Ownership,
+        file: Option<Stream>,
+    ) -> Self {
         Self {
             path,
             ownership,
             domain: ResourceDomain::new(),
             witness: None,
+            writer: None,
             generation: 1,
             session: 1,
             issued_session: 1,
             read_granted: false,
+            write_granted: false,
             native: Retirement(Arc::new(Mutex::new(Native {
-                file: None,
+                file,
                 fail_cleanup: false,
                 status: Status {
                     cleanup: Cleanup::Open,
@@ -177,6 +256,10 @@ impl Owner {
     }
     pub const fn grant_read(&mut self, granted: bool) {
         self.read_granted = granted;
+    }
+    /// The current write and flush right of Writer aliases.
+    pub const fn grant_write(&mut self, granted: bool) {
+        self.write_granted = granted;
     }
     #[must_use]
     pub fn retirement(&self) -> Retirement {
@@ -199,7 +282,7 @@ impl Owner {
         if !self.read_granted {
             return Err(Refusal::Grant);
         }
-        if path != self.path {
+        if path != self.path || path.as_os_str().is_empty() {
             return Err(Refusal::Path);
         }
         if self.session != self.issued_session {
@@ -214,8 +297,12 @@ impl Owner {
                 return Err(Refusal::Type);
             }
         } else {
+            if self.writer.as_ref() == Some(&witness) {
+                return Err(Refusal::Type);
+            }
             // Only this exact application-controlled path is authorized; no confinement claim.
-            native.file = Some(File::open(path).map_err(|_| Refusal::Path)?);
+            let file = File::open(path).map_err(|_| Refusal::Path)?;
+            native.file = Some(Stream::File(file));
             native.status.events.push(Event::Open);
             self.witness = Some(witness);
         }
@@ -224,21 +311,63 @@ impl Owner {
     }
     #[must_use]
     pub fn alias(&self) -> Option<Value> {
-        let witness = self.witness.as_ref()?;
+        self.witness.as_ref().map(|witness| self.issue(witness))
+    }
+    fn issue(&self, witness: &ResourceType) -> Value {
         let mut bytes = 0_u64.to_le_bytes().to_vec();
         bytes.extend(self.generation.to_le_bytes());
-        Some(self.domain.issue(witness, Rc::from(bytes)))
+        self.domain.issue(witness, Rc::from(bytes))
     }
-    fn identity(&self, alias: &Value) -> Result<(), Refusal> {
+    /// Bind the Reader or Writer witness of this entry and issue its alias.
+    ///
+    /// The two witnesses must differ; a later bind must repeat the first.
+    pub(crate) fn bind(
+        &mut self,
+        right: Right,
+        witness: &ResourceType,
+    ) -> Result<Value, Refusal> {
+        let alias = self.issue(witness);
+        let (granted, slot, other) = match right {
+            Right::Read => (self.read_granted, &mut self.witness, &self.writer),
+            Right::Write => {
+                (self.write_granted, &mut self.writer, &self.witness)
+            }
+        };
+        if !granted {
+            return Err(Refusal::Grant);
+        }
+        if self.session != self.issued_session {
+            return Err(Refusal::Session);
+        }
+        if self.native.0.lock().unwrap().status.cleanup != Cleanup::Open {
+            return Err(Refusal::Closed);
+        }
+        match slot {
+            Some(existing) if existing != witness => return Err(Refusal::Type),
+            Some(_) => {}
+            None if other.as_ref() == Some(witness) => {
+                return Err(Refusal::Type)
+            }
+            None => *slot = Some(witness.clone()),
+        }
+        Ok(alias)
+    }
+    /// Validate an alias and return the right its witness carries.
+    fn identity(&self, alias: &Value) -> Result<Right, Refusal> {
         let Value::Resource(reference) = alias else {
             return Err(Refusal::Type);
         };
         if reference.domain() != &self.domain {
             return Err(Refusal::Issuer);
         }
-        if Some(reference.resource_type()) != self.witness.as_ref() {
+        let right = if Some(reference.resource_type()) == self.witness.as_ref()
+        {
+            Right::Read
+        } else if Some(reference.resource_type()) == self.writer.as_ref() {
+            Right::Write
+        } else {
             return Err(Refusal::Type);
-        }
+        };
         let bytes: [u8; 16] =
             reference.key().try_into().map_err(|_| Refusal::Key)?;
         if bytes[..8] != 0_u64.to_le_bytes() {
@@ -247,7 +376,44 @@ impl Owner {
         if bytes[8..] != self.generation.to_le_bytes() {
             return Err(Refusal::Generation);
         }
-        Ok(())
+        Ok(right)
+    }
+    /// Take the descriptor for one inline attempt under `right`.
+    ///
+    /// The refusal order is the job's: identity, session, grant, cleanup,
+    /// busy. The descriptor comes back when the guard drops, and a close
+    /// that arrived meanwhile retires it then.
+    pub(crate) fn begin_use(
+        &self,
+        alias: &Value,
+        right: Right,
+    ) -> Result<Active<'_>, Refusal> {
+        if self.identity(alias)? != right {
+            return Err(Refusal::Type);
+        }
+        if self.session != self.issued_session {
+            return Err(Refusal::Session);
+        }
+        let granted = match right {
+            Right::Read => self.read_granted,
+            Right::Write => self.write_granted,
+        };
+        if !granted {
+            return Err(Refusal::Grant);
+        }
+        let mut native = self.native.0.lock().unwrap();
+        if native.status.cleanup != Cleanup::Open {
+            return Err(Refusal::Closed);
+        }
+        if native.status.active {
+            return Err(Refusal::Busy);
+        }
+        let stream = native.file.take().ok_or(Refusal::Closed)?;
+        native.status.active = true;
+        Ok(Active {
+            native: &self.native,
+            stream: Some(stream),
+        })
     }
     /// Cleanup authority is independent of the current read grant/session.
     pub fn close(&self, alias: &Value) -> Result<Cleanup, Refusal> {
@@ -274,7 +440,9 @@ impl Owner {
         if native.status.active {
             return Err(Refusal::Busy);
         }
-        let file = native.file.take().ok_or(Refusal::Closed)?;
+        let Some(Stream::File(file)) = native.file.take() else {
+            return Err(Refusal::Closed);
+        };
         native.status.cleanup = Cleanup::Closed;
         Ok(file)
     }
@@ -293,7 +461,9 @@ impl Owner {
         alias: &Value,
         lease: Option<buffer::Lease>,
     ) -> Result<ReadJob, Refusal> {
-        self.identity(alias)?;
+        if self.identity(alias)? != Right::Read {
+            return Err(Refusal::Type);
+        }
         if self.session != self.issued_session {
             return Err(Refusal::Session);
         }
@@ -331,7 +501,7 @@ impl Owner {
                 worker_storage.lock().unwrap().take().unwrap();
             retirement.0.lock().unwrap().observe_worker(
                 std::fs::read_link("/proc/thread-self"),
-                file.as_raw_fd(),
+                file.raw_fd(),
             );
             let result = buffer.read(&mut file);
             {
@@ -362,7 +532,7 @@ impl Owner {
     }
     fn reject_worker_start<B: Into<ReadBuffer>>(
         &self,
-        file: File,
+        file: Stream,
         buffer: B,
         error: io::ErrorKind,
     ) {
@@ -372,6 +542,29 @@ impl Owner {
         native.status.active = false;
         native.status.primary_error = Some(error);
         native.status.events.push(Event::StartFailed(error));
+        native.cleanup();
+    }
+}
+/// One inline use of an Owner's descriptor; dropping it gives it back.
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) struct Active<'a> {
+    native: &'a Retirement,
+    stream: Option<Stream>,
+}
+impl Active<'_> {
+    pub(crate) const fn stream(&mut self) -> &mut Stream {
+        self.stream.as_mut().unwrap()
+    }
+}
+impl Drop for Active<'_> {
+    fn drop(&mut self) {
+        let mut native = self
+            .native
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        native.file = self.stream.take();
+        native.status.active = false;
         native.cleanup();
     }
 }
@@ -399,7 +592,7 @@ impl From<Buffer> for ReadBuffer {
     }
 }
 impl ReadBuffer {
-    fn read(&mut self, file: &mut File) -> io::Result<Vec<u8>> {
+    fn read(&mut self, file: &mut Stream) -> io::Result<Vec<u8>> {
         match self {
             Self::Legacy(buffer) => file
                 .read(&mut buffer.bytes)
