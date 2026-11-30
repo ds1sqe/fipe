@@ -492,7 +492,7 @@ impl Scope {
             let deadline = self.entries[i].deadline.clone();
             host.state.borrow_mut().active_scope = Some((
                 self.id,
-                self.caller.local.clone(),
+                Rc::clone(&self.caller),
                 deadline,
                 self.entries[i].id,
             ));

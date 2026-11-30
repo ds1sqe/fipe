@@ -412,7 +412,7 @@ impl State {
             .map(|global| {
                 Charge::reserve(
                     global,
-                    self.active_scope.as_ref().map(|s| &s.1),
+                    self.active_scope.as_ref().map(|s| &s.1.local),
                     &[(Dimension::PhysicalJobs, 1)],
                 )
             })

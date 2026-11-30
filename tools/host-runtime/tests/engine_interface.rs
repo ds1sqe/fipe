@@ -306,17 +306,9 @@ mod io {
         standard: true,
     };
     const DATA: &str = "io.Error { kind: io.Limit io.Requests, progress: io.None, message: \"m\" } | { e => if e.kind == (io.Limit io.Requests) { 7 } else { 0 } }";
-    const MEMBERS: [&str; 9] = [
-        "r b => io.read r 1 b",
-        "w b => io.write w [0] b",
-        "w b => io.flush w b",
-        "w b => io.write_all w [0] b",
-        "r b => io.read_exact r 1 b",
-        "io.stdin ()",
-        "io.stdout ()",
-        "io.stderr ()",
-        "io.budget ()",
-    ];
+    // The aggregates have no entry until their own unit lands.
+    const AGGREGATES: [&str; 2] =
+        ["w b => io.write_all w [0] b", "r b => io.read_exact r 1 b"];
 
     fn with_time() -> Context {
         Context::new(
@@ -357,12 +349,12 @@ mod io {
     }
 
     #[test]
-    fn every_io_member_refuses_before_calls_or_accounting() {
+    fn write_all_and_read_exact_refuse_before_calls_or_accounting() {
         let mut context = with_time();
         let mut host = host();
         let mut scope = host.scope(Limits::default()).unwrap();
         // Resources come from parameters, so only the member is reachable.
-        for source in MEMBERS {
+        for source in AGGREGATES {
             let checked = context.prepare(source).unwrap();
             let global = host.accounting().unwrap();
             let local = scope.accounting();
@@ -407,7 +399,7 @@ mod io {
                 context.execute(&mut host, &checked, None).unwrap();
             assert_eq!(value(progress), Value::Int(expected), "{source}");
         }
-        for source in ["io.stdout ()", "time.now ()"] {
+        for source in [AGGREGATES[0], "time.now ()"] {
             let effect = context.prepare(source).unwrap();
             assert_eq!(
                 context.execute(&mut host, &effect, None).err(),

@@ -352,6 +352,10 @@ impl Owner {
         }
         Ok(alias)
     }
+    /// Whether this entry issued `alias`, whatever its type, key or state.
+    pub(crate) fn issued(&self, alias: &Value) -> bool {
+        matches!(alias, Value::Resource(r) if r.domain() == &self.domain)
+    }
     /// Validate an alias and return the right its witness carries.
     fn identity(&self, alias: &Value) -> Result<Right, Refusal> {
         let Value::Resource(reference) = alias else {

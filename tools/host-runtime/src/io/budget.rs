@@ -64,8 +64,8 @@ impl Budget {
     ///
     /// A foreign Host, an older session or another caller is refused before
     /// either Book is touched; so is a caller that no longer starts work.
-    // The engine's io entries are its first caller outside the tests.
-    #[cfg_attr(not(test), allow(dead_code))]
+    // Only the native-io endpoint spends a budget so far.
+    #[cfg_attr(not(feature = "native-io"), allow(dead_code))]
     pub(crate) fn reserve(
         &self,
         host: &Host,

@@ -4,7 +4,7 @@ use super::operations::{Completion, Job, Work, WorkKind, LIMIT};
 use super::routing::{Association, WorkPending};
 use super::Observer;
 use super::{
-    io, Book, Call, Cancel, Charge, Control, Dimension, Drive, Host, Ledger,
+    Book, Call, Cancel, Charge, Control, Dimension, Drive, Host, Ledger,
     Pending, Rc, RefCell, Refusal, Route, Running, Site, Snapshot, State,
     Status, Terminal, Timing, Value, Weak, WorkOutcome,
 };
@@ -12,7 +12,11 @@ pub use crate::buffer::Buffer;
 use crate::buffer::View;
 use crate::{Owner, Ownership, ReadJob};
 use fipe::value::resource::ResourceType;
-use std::{io::Read, os::unix::net::UnixStream, path::PathBuf};
+use std::{
+    io::{self, Read},
+    os::unix::net::UnixStream,
+    path::PathBuf,
+};
 pub(super) const API: &str = "pub type resource File\npub type resource Stream\npub type resource Work\npub type resource View\npub file: String -> File\npub stream: String -> Stream\npub start_read: File -> Work\npub start_stream_read: Stream -> Work\npub wait: Work -> String\npub view: String -> View\npub start_read_into: File -> View -> Work";
 #[derive(Clone)]
 pub struct Retired {
@@ -137,6 +141,8 @@ pub(super) struct NativeState {
     pub(super) observe_granted: bool,
     pub(super) fail_setup: bool,
     pub(super) views: Vec<ViewEntry>,
+    /// The application's `stdin`, `stdout` and `stderr` io endpoints.
+    pub(super) standard: [Option<crate::io::Endpoint>; 3],
 }
 pub(super) struct ReadPass {
     quantum: usize,
@@ -375,7 +381,7 @@ impl State {
         if let Some(global) = &self.budget {
             let mut charge = Charge::reserve(
                 global,
-                self.active_scope.as_ref().map(|s| &s.1),
+                self.active_scope.as_ref().map(|s| &s.1.local),
                 &[(Dimension::DeliveryBytes, n), (Dimension::CopiedBytes, n)],
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -507,14 +513,14 @@ impl State {
             None if file && self.budget.is_some() => {
                 let buffer = Buffer::new(
                     self.budget.as_ref().unwrap(),
-                    self.active_scope.as_ref().map(|s| &s.1),
+                    self.active_scope.as_ref().map(|s| &s.1.local),
                     &[0; 3],
                 )?;
                 Some(
                     buffer
                         .view(
                             self.budget.as_ref().unwrap(),
-                            self.active_scope.as_ref().map(|s| &s.1),
+                            self.active_scope.as_ref().map(|s| &s.1.local),
                             0,
                             3,
                         )?
@@ -531,7 +537,7 @@ impl State {
             .map(|global| {
                 Charge::reserve(
                     global,
-                    self.active_scope.as_ref().map(|s| &s.1),
+                    self.active_scope.as_ref().map(|s| &s.1.local),
                     &[
                         (Dimension::PhysicalJobs, 1),
                         (Dimension::InFlightBytes, len),
@@ -552,7 +558,7 @@ impl State {
             attempt_quantum: self
                 .active_scope
                 .as_ref()
-                .map_or(LIMIT, |s| Ledger::limits(&s.1).attempts),
+                .map_or(LIMIT, |s| Ledger::limits(&s.1.local).attempts),
         });
         self.enter_operation(
             id,

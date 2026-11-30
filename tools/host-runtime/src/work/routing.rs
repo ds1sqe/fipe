@@ -200,6 +200,8 @@ impl Running {
             Op::Time(op) => Some(Self::route_time(host, call, op)),
             #[cfg(feature = "native-io")]
             Op::Work(op) => Some(self.route_read(host, call, op)),
+            #[cfg(feature = "native-io")]
+            Op::Io(op) => Some(Self::route_io(host, call, op)),
             #[cfg(feature = "data")]
             Op::Data(op) => Some(self.route_data(host, call, op)),
             #[cfg(not(all(feature = "native-io", feature = "data")))]

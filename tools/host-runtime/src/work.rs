@@ -3,6 +3,8 @@ pub use crate::buffer::{Accounting, Dimension, Limits, Snapshot};
 use crate::buffer::{Book, Charge, Ledger};
 use crate::io::{Budget, Caller, Kind};
 #[cfg(feature = "native-io")]
+mod io;
+#[cfg(feature = "native-io")]
 mod native_io;
 #[cfg(feature = "native-io")]
 pub use native_io::*;
@@ -31,7 +33,6 @@ use fipe::{
 pub use scope::*;
 use std::{
     cell::RefCell,
-    io,
     rc::{Rc, Weak},
 };
 
@@ -77,7 +78,7 @@ impl From<fipe_io::AccountingError> for Refusal {
 #[non_exhaustive]
 pub enum Terminal {
     Text(Rc<str>),
-    Error(io::ErrorKind),
+    Error(std::io::ErrorKind),
     Abandoned,
     Cancelled,
     TimedOut,

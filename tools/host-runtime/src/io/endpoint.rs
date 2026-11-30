@@ -32,7 +32,8 @@ pub enum Failure {
     Refused(Refusal),
 }
 
-fn stop(kind: Kind) -> Failure {
+/// Io data of `kind` with no progress.
+pub fn stop(kind: Kind) -> Failure {
     Failure::Io(IoError::new(kind, Progress::None, &format!("{kind:?}")))
 }
 
@@ -90,11 +91,14 @@ impl Endpoint {
     pub const fn new(owner: Owner) -> Self {
         Self { owner }
     }
-}
-
-// The engine's io entries are the first callers outside the tests.
-#[cfg_attr(not(test), allow(dead_code))]
-impl Endpoint {
+    /// The Owner, for the application's grants and close.
+    pub const fn owner_mut(&mut self) -> &mut Owner {
+        &mut self.owner
+    }
+    /// Whether this entry issued `alias`.
+    pub(crate) fn issued(&self, alias: &Value) -> bool {
+        self.owner.issued(alias)
+    }
     /// Bind the Reader or Writer witness and issue its alias.
     pub(crate) fn bind(
         &mut self,

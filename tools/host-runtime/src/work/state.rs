@@ -21,7 +21,9 @@ pub(super) struct State {
     pub(super) caller: Option<Rc<crate::io::Caller>>,
     pub(super) cancel_granted: bool,
     pub(super) next_scope: u64,
-    pub(super) active_scope: Option<(u64, Book, Option<Deadline>, u64)>,
+    /// The running scope task: scope, caller, deadline and task.
+    pub(super) active_scope:
+        Option<(u64, Rc<crate::io::Caller>, Option<Deadline>, u64)>,
     pub(super) clock: crate::time::Clock,
     pub(super) time_grants: super::TimeGroups,
     pub(super) wall: crate::time::WallSource,

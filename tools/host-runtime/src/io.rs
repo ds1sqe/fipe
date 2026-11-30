@@ -1,7 +1,7 @@
 //! The Rust owner behind `std.io`: caller budgets over the shared Books.
 //!
-//! With `native-io`, the inline Reader/Writer endpoint is here too. The
-//! engine entries are not here yet.
+//! With `native-io`, the inline Reader/Writer endpoint is here too; the
+//! engine's `io_effects` entries use it.
 mod budget;
 pub use budget::Budget;
 pub(crate) use budget::Caller;
@@ -9,6 +9,8 @@ pub(crate) use budget::Caller;
 mod endpoint;
 #[cfg(feature = "native-io")]
 pub use endpoint::Endpoint;
+#[cfg(feature = "native-io")]
+pub(crate) use endpoint::{stop, Failure};
 
 use crate::buffer::Dimension;
 

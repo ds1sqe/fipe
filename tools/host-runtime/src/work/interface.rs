@@ -34,11 +34,11 @@ pub struct Selection<'a> {
 pub use crate::time::TimeGroups;
 /// Io effect groups, independent of declaration installation.
 ///
-/// No io member has an entry yet: whatever the groups, a reachable io member
-/// refuses before any host call or accounting.
+/// `write_all` and `read_exact` have no entry yet: whatever the groups, a
+/// reachable one refuses before any host call or accounting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IoGroups {
-    /// `read`, `write`, `flush`, `write_all`, `read_exact` and `budget`.
+    /// `read`, `write`, `flush` and `budget`.
     pub streams: bool,
     /// `stdin`, `stdout` and `stderr`.
     pub standard: bool,
@@ -99,10 +99,21 @@ pub(super) enum TimeOp {
     Sleep,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IoOp {
+    Read,
+    Write,
+    Flush,
+    Stdin,
+    Stdout,
+    Stderr,
+    Budget,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Op {
     Time(TimeOp),
     Work(WorkOp),
     Data(DataOp),
+    Io(IoOp),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Class {
@@ -112,8 +123,8 @@ pub(super) enum Class {
 }
 impl Op {
     // The same closed table creates entries and classifies pending requests.
-    // `io_effects` has no rows yet, so a reachable io member refuses before
-    // calls or accounting.
+    // `write_all` and `read_exact` have no rows yet, so a reachable one
+    // refuses before calls or accounting.
     const MEMBERS: &'static [(&'static str, &'static str, Self)] = &[
         (
             "time_effects",
@@ -159,6 +170,13 @@ impl Op {
         ("app.data", "load", Self::Data(DataOp::Load)),
         ("app.data", "store", Self::Data(DataOp::Store)),
         ("app.data", "fetch_add", Self::Data(DataOp::FetchAdd)),
+        ("io_effects", "read", Self::Io(IoOp::Read)),
+        ("io_effects", "write", Self::Io(IoOp::Write)),
+        ("io_effects", "flush", Self::Io(IoOp::Flush)),
+        ("io_effects", "stdin", Self::Io(IoOp::Stdin)),
+        ("io_effects", "stdout", Self::Io(IoOp::Stdout)),
+        ("io_effects", "stderr", Self::Io(IoOp::Stderr)),
+        ("io_effects", "budget", Self::Io(IoOp::Budget)),
     ];
     pub(super) fn lookup(namespace: &str, label: &str) -> Option<Self> {
         Self::MEMBERS.iter().find_map(|(ns, name, op)| {
@@ -176,9 +194,8 @@ impl Op {
             Self::Time(_) | Self::Work(WorkOp::Wait) | Self::Data(_) => {
                 Class::Delivery
             }
-            Self::Work(WorkOp::File | WorkOp::Stream | WorkOp::View) => {
-                Class::Inline
-            }
+            Self::Work(WorkOp::File | WorkOp::Stream | WorkOp::View)
+            | Self::Io(_) => Class::Inline,
         }
     }
 }
@@ -188,6 +205,8 @@ impl Op {
 pub(super) struct Call {
     pub(super) op: Op,
     pub(super) time_reply: Option<TimeReply>,
+    #[cfg(feature = "native-io")]
+    pub(super) io_reply: Option<super::io::IoReply>,
     pub(super) arguments: Vec<Value>,
     /// The pending result's resource type, read through the `Invocation`.
     pub(super) witness: Option<ResourceType>,
@@ -250,6 +269,10 @@ pub(super) fn profile(
                 Op::Time(TimeOp::Sleep) => selection.time?.timer,
                 Op::Work(_) => !selection.work?.0.contains(&label),
                 Op::Data(_) => !selection.data?.0.contains(&label),
+                Op::Io(IoOp::Stdin | IoOp::Stdout | IoOp::Stderr) => {
+                    selection.io?.standard
+                }
+                Op::Io(_) => selection.io?.streams,
             };
             if !selected {
                 return None;
@@ -268,9 +291,22 @@ pub(super) fn profile(
                                 )
                             })
                             .flatten(),
+                        #[cfg(feature = "native-io")]
+                        io_reply: match op {
+                            Op::Io(op) => {
+                                super::io::IoReply::new(&call, op == IoOp::Read)
+                            }
+                            _ => None,
+                        },
                         arguments: call.arguments().to_vec(),
                         witness: match op {
-                            Op::Time(TimeOp::MonotonicNow) => call
+                            Op::Time(TimeOp::MonotonicNow)
+                            | Op::Io(
+                                IoOp::Stdin
+                                | IoOp::Stdout
+                                | IoOp::Stderr
+                                | IoOp::Budget,
+                            ) => call
                                 .pending_resource_type_at(&[
                                     ResourceStep::Field {
                                         constructor: 0,
@@ -286,6 +322,12 @@ pub(super) fn profile(
                                 )
                                 .ok()
                             }
+                            Op::Io(_) => ResourceType::registered(
+                                call.tables(),
+                                "io_types",
+                                "Budget",
+                            )
+                            .ok(),
                             _ => call.pending_resource_type().ok(),
                         },
                         namespace_index: call.namespace(),
@@ -329,6 +371,13 @@ mod tests {
             (Op::Data(DataOp::Load), Class::Delivery),
             (Op::Data(DataOp::Store), Class::Delivery),
             (Op::Data(DataOp::FetchAdd), Class::Delivery),
+            (Op::Io(IoOp::Read), Class::Inline),
+            (Op::Io(IoOp::Write), Class::Inline),
+            (Op::Io(IoOp::Flush), Class::Inline),
+            (Op::Io(IoOp::Stdin), Class::Inline),
+            (Op::Io(IoOp::Stdout), Class::Inline),
+            (Op::Io(IoOp::Stderr), Class::Inline),
+            (Op::Io(IoOp::Budget), Class::Inline),
         ];
         assert_eq!(rows.len(), Op::MEMBERS.len());
         for (op, class) in rows {
@@ -401,6 +450,16 @@ mod registry_tests {
                 DataOp::Store => "data.store (data.record \"r\") 1",
                 DataOp::FetchAdd => "data.fetch_add (data.record \"r\") 1",
             }),
+            Op::Io(op) => ("io_effects", match op {
+                IoOp::Read => "read",
+                IoOp::Write => "write",
+                IoOp::Flush => "flush",
+                IoOp::Stdin => "stdin",
+                IoOp::Stdout => "stdout",
+                IoOp::Stderr => "stderr",
+                IoOp::Budget => "budget",
+            // These contexts select no io; tests/engine_io.rs runs them.
+            }, ""),
         }
     }
 
@@ -510,6 +569,7 @@ mod registry_tests {
                         Op::Time(_) => time,
                         Op::Work(_) => cfg!(feature = "native-io"),
                         Op::Data(_) => cfg!(feature = "data"),
+                        Op::Io(_) => false,
                     };
                     compiled.then_some((namespace, label))
                 })
@@ -527,6 +587,7 @@ mod registry_tests {
                 Op::Time(_) => true,
                 Op::Work(_) => cfg!(feature = "native-io"),
                 Op::Data(_) => cfg!(feature = "data"),
+                Op::Io(_) => false,
             };
             if !compiled {
                 continue;
@@ -578,6 +639,7 @@ mod registry_tests {
                 Op::Time(_) => true,
                 Op::Work(_) => cfg!(feature = "native-io"),
                 Op::Data(_) => cfg!(feature = "data"),
+                Op::Io(_) => false,
             };
             if !compiled {
                 continue;
