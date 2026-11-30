@@ -819,6 +819,32 @@ Sources: [`RunLimits`](../src/admission/limits.rs),
 [`CheckedSession::line`](../src/admission/producer.rs),
 [`lookup`](../src/admission/runtime.rs).
 
+## Known limits in 0.2.2
+
+Admission cannot prove these shapes within the default `RunLimits`, so
+every checked route refuses them: `fipe run`, the REPL, the debug adapter
+and checked scripts and `CheckedSession`s in an embedding.
+
+- A call to `json.parse` or `json.stringify` from `std.codec.json`, and so
+  to `decode` or `encode`, which call them.
+- A recursive function that returns composed callables, such as
+  `chain: Integer -> (Integer -> Integer) = k => if k == 0 { c0 } else { compose c0 (chain (k - 1)) }`.
+- A fold over a stored collection of callables when one of them returns a
+  fresh closure over its argument, such as
+  `relay2 = callback => (n => callback n)`.
+
+The cause is the re-expansion of call contexts while admission traces
+where each operand comes from (`source_work`): the codec's call graph, and
+each pass over the higher-order shapes, add contexts until the node limit
+is reached. The refusal is `LimitExceeded { bound: Nodes }`, except that a
+checked script with the fold is refused earlier with `ValueProof`. Either
+way it comes before any effect: no host call runs, so nothing is written.
+The ordinary `Machine` runs the same programs. So in 0.2.2 the JSON codec
+runs only on the ordinary `Machine`, and the checked qualification
+transform from stdin to stdout uses `std.path` only. A fix is tracked for
+0.2.3. [tests/admission_known_limits.rs](../tests/admission_known_limits.rs)
+pins each shape.
+
 ## Errors
 
 `RunError` refusals come before effects. A runtime failure after admission is a

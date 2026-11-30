@@ -347,6 +347,10 @@ The `fipe::library::json::SOURCES` bundle contains the `std` and `std.codec`
 facades and the ordinary `std.codec.json` implementation. Prepare it with the
 `std` root, empty application declarations and enough source-byte allowance; it
 has no path, filesystem, Standard, network or C FFI dependency.
+In 0.2.2 run it on the ordinary `Machine`: a checked script or
+`CheckedSession` refuses any call to `json.parse` or `json.stringify` before
+its first effect ([known limits](runtime-admission.md#known-limits-in-022);
+the fix is tracked for 0.2.3).
 
 ```fipe
 use std.codec.json
