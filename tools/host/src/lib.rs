@@ -16,6 +16,8 @@
 #![forbid(unsafe_code)]
 
 pub mod cache;
+#[cfg(feature = "checkpoint")]
+pub mod checkpoint;
 pub mod format;
 
 mod answer;

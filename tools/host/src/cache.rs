@@ -301,7 +301,7 @@ fn locate(
 /// Refuse a directory another user could write into: a link, not a
 /// directory, group- or world-writable, or (on Linux) not owned by
 /// this process's user.
-fn private(dir: &Path) -> Result<(), CacheError> {
+pub(crate) fn private(dir: &Path) -> Result<(), CacheError> {
     let refuse = |reason| CacheError::Unsafe {
         path: dir.to_path_buf(),
         reason,

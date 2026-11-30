@@ -8,6 +8,11 @@ license.workspace = true
 repository.workspace = true
 include = ["/src/**", "/build.rs", "/README.md", "/LICENSE-*", "/Cargo.lock", "/decl/**"]
 
+[features]
+# The `.fipec` generation store (`checkpoint::CheckpointStore`), with
+# Core's checkpoints and the host-runtime provider pins.
+checkpoint = ["fipe/checkpoint", "fipe-host-runtime/checkpoint"]
+
 [dependencies]
 fipe.workspace = true
 fipe-host-runtime.workspace = true
