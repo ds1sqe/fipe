@@ -1,7 +1,10 @@
 //! The runtime archive, scratch files and golden listings of the
 //! tests; each test binary uses a part.
 #![allow(dead_code)]
-use fipe_native::{codec::Unit, elf, link, lower};
+use fipe_native::{
+    codec::{self, Recorded, Unit},
+    elf, link, lower,
+};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -73,6 +76,19 @@ pub fn executable(
     let executable = dir.join(name);
     link::link(&path, runtime(), &executable).unwrap();
     executable
+}
+
+/// The bytes `fipe-native build` carries for a unit: its encoding and
+/// the cache entries of its check.
+pub fn carried(
+    main: &str,
+    host: Vec<(String, String)>,
+    files: Vec<(String, String)>,
+) -> Vec<u8> {
+    let recorded = Recorded::default();
+    let (unit, _) = Unit::new_cached(main, host, files, &recorded).unwrap();
+    let legacy = codec::SourceProfile::Legacy;
+    codec::embedded(&unit.encode(), legacy, recorded)
 }
 
 /// Runs `program` and returns its exit code.

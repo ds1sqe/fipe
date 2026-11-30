@@ -1,6 +1,6 @@
 //! Objects linked against the runtime with `cc` and run.
 use fipe_native::{
-    codec::{self, Recorded, Unit},
+    codec::Unit,
     elf::{self, Object, Relocation, RelocationKind, Section, Symbol},
     link, lower,
     x64::{self, Cond, Function, Inst, Label, Reg},
@@ -154,19 +154,6 @@ fn two_symbols_of_one_name_are_refused() {
     );
 }
 
-/// The bytes `fipe-native build` carries for a unit: its encoding and
-/// the cache entries of its check.
-fn carried(
-    main: &str,
-    host: Vec<(String, String)>,
-    files: Vec<(String, String)>,
-) -> Vec<u8> {
-    let recorded = Recorded::default();
-    let (unit, _) = Unit::new_cached(main, host, files, &recorded).unwrap();
-    let legacy = codec::SourceProfile::Legacy;
-    codec::embedded(&unit.encode(), legacy, recorded)
-}
-
 #[test]
 fn the_cli_builds_an_object_and_an_executable_of_a_file() {
     let dir = common::scratch("cli");
@@ -192,7 +179,8 @@ fn the_cli_builds_an_object_and_an_executable_of_a_file() {
     let declarations = fipe_native::host_declarations(&host).unwrap();
     let (_, program) = Unit::new(&main, declarations.clone(), vec![]).unwrap();
     let expected =
-        lower::object(&program, &carried(&main, declarations, vec![])).unwrap();
+        lower::object(&program, &common::carried(&main, declarations, vec![]))
+            .unwrap();
     assert_eq!(
         std::fs::read(&object).unwrap(),
         elf::write(&expected).unwrap()
@@ -220,7 +208,7 @@ fn the_cli_builds_an_object_and_an_executable_of_a_file() {
     )];
     let (_, program) =
         Unit::new(&main, declarations.clone(), files.clone()).unwrap();
-    let carried = carried(&main, declarations, files);
+    let carried = common::carried(&main, declarations, files);
     let expected = lower::object(&program, &carried).unwrap();
     assert_eq!(
         std::fs::read(&modules).unwrap(),

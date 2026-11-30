@@ -19,9 +19,10 @@ fn actual_object_bytes_create_and_truncate_the_destination() {
     let dir = common::scratch("object-bytes");
     let source = dir.join("main.fipe");
     fs::write(&source, "42\n").unwrap();
-    let (unit, program) = Unit::new("42\n", Vec::new(), Vec::new()).unwrap();
+    let (_, program) = Unit::new("42\n", Vec::new(), Vec::new()).unwrap();
+    let carried = common::carried("42\n", Vec::new(), Vec::new());
     let expected =
-        elf::write(&lower::object(&program, &unit.encode()).unwrap()).unwrap();
+        elf::write(&lower::object(&program, &carried).unwrap()).unwrap();
     let path = dir.join("main.o");
     for old in [None, Some(vec![255; expected.len() + 100])] {
         if let Some(old) = old {
