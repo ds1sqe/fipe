@@ -758,8 +758,9 @@ impl Host {
     }
 
     /// How long a driver with its own events may wait before polling
-    /// again: until the parked due, or 1 ms while its finished job is
-    /// not yet joined; `None` when nothing is parked.
+    /// again: until the parked due, or 1 ms while the due has passed
+    /// and its job has not yet published or its finished job is not yet
+    /// joined; `None` when nothing is parked.
     #[must_use]
     pub fn park_timeout(&self) -> Option<std::time::Duration> {
         self.time.park_timeout()
@@ -773,7 +774,8 @@ impl Host {
 
     /// Stop the parked operation, whose call will not be answered: its
     /// job is told to stop and is joined by a later poll or
-    /// [`Host::drain`] (D29).
+    /// [`Host::drain`] (D29). A stopped worker keeps its slot until it
+    /// exits; [`Host::drain`] releases it at once.
     pub fn abandon(&mut self) {
         self.time.abandon();
     }
