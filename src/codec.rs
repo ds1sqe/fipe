@@ -1,6 +1,7 @@
 //! A total byte codec for frozen transfer graphs. Numbers and lengths are
 //! LEB128, strings are interned per entry in first-use order, and every
 //! read is bounds-checked: malformed input is an error, never a panic.
+mod contract;
 pub mod sha256;
 
 use alloc::{boxed::Box, string::String, vec::Vec};

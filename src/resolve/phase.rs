@@ -1,3 +1,5 @@
+use crate::codec::codec_enum;
+
 /// When an expression is ready or an open test runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Phase {
@@ -6,6 +8,12 @@ pub enum Phase {
     #[default]
     Eval,
 }
+
+codec_enum!(Phase {
+    Compile,
+    Init,
+    Eval
+});
 
 impl core::fmt::Display for Phase {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

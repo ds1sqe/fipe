@@ -1,5 +1,6 @@
 //! Owned syntax with flat, module-local arenas for recursive node references.
 
+mod codec;
 pub(crate) mod documentation;
 pub(crate) mod syntax;
 

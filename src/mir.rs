@@ -5,6 +5,7 @@
 //! statements and one terminator. Every reference is an index into the
 //! program or into the unit's `ir::Tables`; no name is executable, and
 //! nothing here is a `String`.
+mod codec;
 use crate::{ir, value::Value};
 use alloc::{rc::Rc, vec::Vec};
 use core::cell::RefCell;

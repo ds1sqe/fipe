@@ -1,3 +1,4 @@
+use crate::codec::codec_enum;
 use crate::meter::transfer::{TransferBound, TransferError};
 use alloc::string::String;
 
@@ -16,6 +17,15 @@ pub enum Origin {
     /// A declaration of a session's accepted line, by its index.
     Line(usize),
 }
+
+codec_enum!(Origin {
+    This,
+    Prelude,
+    Commands,
+    Host(a),
+    File(a),
+    Line(a),
+});
 
 impl crate::meter::transfer::TransferMeter {
     pub(crate) fn origin(

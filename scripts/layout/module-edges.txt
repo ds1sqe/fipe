@@ -30,8 +30,10 @@ analysis token
 analysis typed
 analysis value
 artifact codec
+ast codec
 ast token
 capture ast
+capture codec
 capture ir
 capture meter
 capture resolve
@@ -57,7 +59,9 @@ check types
 check value
 check vm
 codec meter
+codec token
 compile capture
+compile codec
 compile ir
 compile meter
 compile mir
@@ -67,6 +71,7 @@ compile typed
 compile types
 compile value
 decl ast
+decl codec
 decl documentation
 decl lex
 decl meter
@@ -98,6 +103,7 @@ infer resolve
 infer token
 infer typed
 infer types
+ir codec
 ir meter
 ir resolve
 ir token
@@ -121,6 +127,7 @@ limits typed
 limits types
 meter token
 mir capture
+mir codec
 mir ir
 mir typed
 mir value

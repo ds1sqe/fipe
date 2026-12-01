@@ -9,7 +9,6 @@
 //! the Prelude and a decoded script shares its producer and interface.
 //! The stored form adds a header: kind, build id, key, and the digests of
 //! the payload and of the base entries it was encoded over.
-pub mod codec;
 pub use super::transfer::source::Base;
 use crate::codec::{sha256, DecodeError};
 

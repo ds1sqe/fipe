@@ -2,7 +2,7 @@
 //! and unification. Nothing here reads syntax; inference does.
 //!
 //! [types.md]: https://github.com/ds1sqe/fipe/blob/develop/Documentation/spec/03-types.md
-
+mod codec;
 use crate::{resolve::Origin, token::Span};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;

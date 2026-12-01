@@ -1,5 +1,6 @@
 //! Private creation-site metadata, produced alongside the original compiler MIR.
 use super::{builder::Builder, Lowering};
+use crate::codec::codec_struct;
 use crate::meter::{RunBound, RunMeter};
 use crate::value::typework;
 use crate::{ir, ir::owned::Forest, mir};
@@ -35,6 +36,12 @@ pub struct HiddenRole {
     pub(crate) receiver: bool,
     pub(crate) callable: bool,
 }
+
+codec_struct!(HiddenRole {
+    length,
+    receiver,
+    callable
+});
 
 pub struct CallShape {
     pub(crate) block: usize,

@@ -1,3 +1,4 @@
+mod codec;
 use crate::{
     ast,
     resolve::Origin,

@@ -1,5 +1,6 @@
 //! Checked, indexed input to a backend. Names here are display labels;
 //! every executable reference is a table index or a value slot.
+mod codec;
 pub(crate) mod owned;
 pub(crate) mod resource_cache;
 use crate::token::{Magnitude, Span};
