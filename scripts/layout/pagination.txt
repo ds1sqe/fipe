@@ -1,3 +1,9 @@
+Documentation/examples/01-files.fipe chapter number of a guide read in order, not a split file
+Documentation/examples/02-outcomes.fipe chapter number of a guide read in order, not a split file
+Documentation/examples/03-types.fipe chapter number of a guide read in order, not a split file
+Documentation/examples/04-text.fipe chapter number of a guide read in order, not a split file
+Documentation/examples/05-modules.fipe chapter number of a guide read in order, not a split file
+Documentation/spec/02-syntax.fipe chapter number of a guide read in order, not a split file
 src/admission/transfer/source.rs include!("schema.rs") assembles the generated transfer schema; make schema.rs a module
 src/compile/parts.rs names a concept, the parts a composite value splits into, not a page
 tools/host/tests/checkpoint_s5.rs scenario 5 (memory route); rename it after what it covers
