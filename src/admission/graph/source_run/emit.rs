@@ -8,22 +8,90 @@ use crate::mir::{Operand, Rvalue, Statement};
 use alloc::vec::Vec;
 
 impl<'a> SourceRun<'a, '_> {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the source interpreter: emit the requested fields of each source"
-    )]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(in super::super) fn emit(
         &mut self,
-        mut source: ValueSource<'a>,
+        source: ValueSource<'a>,
         mut fields: Vec<usize>,
         goal: usize,
     ) -> Result<(), RunError> {
+        let meter = self.meter;
+        if self.emit_default_part(source, &mut fields, goal)? {
+            return Ok(());
+        }
+        // Every part of a data-only value is data-only.
+        if source == ValueSource::Data {
+            fields.clear();
+        }
+        let input = match source {
+            ValueSource::MappedOutput(index) => Some(
+                self.trace
+                    .mapped_outputs
+                    .get(index)
+                    .ok_or_else(invalid)?
+                    .source,
+            ),
+            ValueSource::NativeOutput(index) if fields.is_empty() => {
+                let output =
+                    self.trace.outputs.get(index).ok_or_else(invalid)?;
+                output.kind.selection().is_some().then_some(output.source)
+            }
+            _ => None,
+        };
+        if let Some(source) = input {
+            self.schedule_input_readiness(source, goal)?;
+        }
+        if let ValueSource::NativeOutput(index) = source {
+            let output = self.trace.outputs.get(index).ok_or_else(invalid)?;
+            self.results[goal].complete &= self
+                .trace
+                .calls
+                .get(output.call)
+                .ok_or_else(invalid)?
+                .complete;
+        }
+        if let ValueSource::DefaultLeaf(source) = source {
+            self.results[goal].complete &=
+                self.trace.default_leaf_schema(source, meter)?.1;
+            if !fields.is_empty() {
+                self.results[goal].complete = false;
+                return Ok(());
+            }
+        }
+        if self.emit_mapped_output(source, &mut fields, goal)? {
+            return Ok(());
+        }
+        if !fields.is_empty() {
+            if let ValueSource::NativeOutput(index) = source {
+                return self.emit_native_fields(index, &mut fields, goal);
+            }
+        }
+        if self.emit_outcome_fields(source, &fields, goal)? {
+            return Ok(());
+        }
+        if self.emit_aggregate_fields(source, &fields, goal)? {
+            return Ok(());
+        }
+        if !fields.is_empty()
+            && matches!(
+                source,
+                ValueSource::View(_)
+                    | ValueSource::Closure { .. }
+                    | ValueSource::Dispatch { .. }
+            )
+        {
+            self.results[goal].complete = false;
+            return Ok(());
+        }
+        self.finish_emission(source, &fields, goal)
+    }
+
+    fn emit_default_part(
+        &mut self,
+        source: ValueSource<'a>,
+        fields: &mut Vec<usize>,
+        goal: usize,
+    ) -> Result<bool, RunError> {
         let trace = &mut *self.trace;
-        let program = self.program;
         let meter = self.meter;
         if let ValueSource::DefaultPart(index) = source {
             use crate::vm::admission::DefaultPartKind as Kind;
@@ -39,12 +107,12 @@ impl<'a> SourceRun<'a, '_> {
                     SourceWork::emit(
                         &mut self.pending,
                         *value,
-                        &fields,
+                        fields,
                         goal,
                         meter,
                     )?;
                 }
-                return Ok(());
+                return Ok(true);
             }
             if let Some(field) = fields.pop() {
                 let child = match part.kind {
@@ -60,58 +128,28 @@ impl<'a> SourceRun<'a, '_> {
                     SourceWork::emit(
                         &mut self.pending,
                         ValueSource::DefaultPart(child),
-                        &fields,
+                        fields,
                         goal,
                         meter,
                     )?;
                 } else {
                     self.results[goal].complete = false;
                 }
-                return Ok(());
+                return Ok(true);
             }
         }
-        // Every part of a data-only value is data-only.
-        if source == ValueSource::Data {
-            fields.clear();
-        }
-        let input = match source {
-            ValueSource::MappedOutput(index) => Some(
-                trace.mapped_outputs.get(index).ok_or_else(invalid)?.source,
-            ),
-            ValueSource::NativeOutput(index) if fields.is_empty() => {
-                let output = trace.outputs.get(index).ok_or_else(invalid)?;
-                output.kind.selection().is_some().then_some(output.source)
-            }
-            _ => None,
-        };
-        if let Some(source) = input {
-            meter.nodes(2)?;
-            let input = self.results.len();
-            self.results.push(SourceResult {
-                values: Vec::new(),
-                complete: true,
-                done: false,
-            });
-            SourceWork::reserve(0, meter)?;
-            self.pending
-                .push(SourceWork::Readiness { goal, prior: input });
-            SourceWork::reserve(0, meter)?;
-            self.pending.push(SourceWork::Done { goal: input });
-            SourceWork::emit(&mut self.pending, source, &[], input, meter)?;
-        }
-        if let ValueSource::NativeOutput(index) = source {
-            let output = trace.outputs.get(index).ok_or_else(invalid)?;
-            self.results[goal].complete &=
-                trace.calls.get(output.call).ok_or_else(invalid)?.complete;
-        }
-        if let ValueSource::DefaultLeaf(source) = source {
-            self.results[goal].complete &=
-                trace.default_leaf_schema(source, meter)?.1;
-            if !fields.is_empty() {
-                self.results[goal].complete = false;
-                return Ok(());
-            }
-        }
+        Ok(false)
+    }
+
+    fn emit_mapped_output(
+        &mut self,
+        source: ValueSource<'a>,
+        fields: &mut Vec<usize>,
+        goal: usize,
+    ) -> Result<bool, RunError> {
+        let trace = &mut *self.trace;
+        let program = self.program;
+        let meter = self.meter;
         if let ValueSource::MappedOutput(index) = source {
             let output = trace.mapped_outputs.get(index).ok_or_else(invalid)?;
             self.results[goal].complete &=
@@ -126,7 +164,7 @@ impl<'a> SourceRun<'a, '_> {
                 };
                 if !valid {
                     self.results[goal].complete = false;
-                    return Ok(());
+                    return Ok(true);
                 }
                 let mut found = false;
                 for element in &output.elements {
@@ -138,10 +176,7 @@ impl<'a> SourceRun<'a, '_> {
                         found = true;
                         self.results[goal].complete &= trace.emit_completed(
                             *result,
-                            Demand {
-                                fields: &fields,
-                                goal,
-                            },
+                            Demand { fields, goal },
                             &mut self.pending,
                             program,
                             self.references,
@@ -152,7 +187,7 @@ impl<'a> SourceRun<'a, '_> {
                 if !found {
                     self.results[goal].complete = false;
                 }
-                return Ok(());
+                return Ok(true);
             }
             // Publishing the known layout does not certify unknown
             // callback returns; resolve their original result sources.
@@ -192,55 +227,70 @@ impl<'a> SourceRun<'a, '_> {
                 }
             }
         }
-        if !fields.is_empty() {
-            if let ValueSource::NativeOutput(index) = source {
-                let output = trace.outputs.get(index).ok_or_else(invalid)?;
-                if let Some(input_extent) = output.kind.selection() {
-                    let field =
-                        u64::try_from(fields.pop().ok_or_else(invalid)?)
-                            .map_err(|_| meter.refuse(RunBound::Work))?;
-                    // Filter compacts later elements forward; Sort
-                    // may move any original element to any position.
-                    let first = if matches!(
-                        output.kind,
-                        NativeOutputKind::SortSequence { .. }
-                    ) {
-                        0
-                    } else {
-                        field
-                    };
-                    if field >= input_extent {
-                        self.results[goal].complete = false;
-                    } else {
-                        for index in first..input_extent {
-                            meter.work(1)?;
-                            fields.push(
-                                usize::try_from(index).map_err(|_| {
-                                    meter.refuse(RunBound::Work)
-                                })?,
-                            );
-                            SourceWork::emit(
-                                &mut self.pending,
-                                output.source,
-                                &fields,
-                                goal,
-                                meter,
-                            )?;
-                            fields.pop();
-                        }
-                    }
+        Ok(false)
+    }
+
+    fn emit_native_fields(
+        &mut self,
+        index: usize,
+        fields: &mut Vec<usize>,
+        goal: usize,
+    ) -> Result<(), RunError> {
+        let trace = &mut *self.trace;
+        let meter = self.meter;
+        let output = trace.outputs.get(index).ok_or_else(invalid)?;
+        if let Some(input_extent) = output.kind.selection() {
+            let field = u64::try_from(fields.pop().ok_or_else(invalid)?)
+                .map_err(|_| meter.refuse(RunBound::Work))?;
+            // Filter compacts later elements forward; Sort
+            // may move any original element to any position.
+            let first =
+                if matches!(output.kind, NativeOutputKind::SortSequence { .. })
+                {
+                    0
                 } else {
+                    field
+                };
+            if field >= input_extent {
+                self.results[goal].complete = false;
+            } else {
+                for index in first..input_extent {
+                    meter.work(1)?;
+                    fields.push(
+                        usize::try_from(index)
+                            .map_err(|_| meter.refuse(RunBound::Work))?,
+                    );
                     SourceWork::emit(
                         &mut self.pending,
                         output.source,
-                        &fields,
+                        fields,
                         goal,
                         meter,
                     )?;
+                    fields.pop();
                 }
-                return Ok(());
             }
+        } else {
+            SourceWork::emit(
+                &mut self.pending,
+                output.source,
+                fields,
+                goal,
+                meter,
+            )?;
         }
+        Ok(())
+    }
+
+    fn emit_outcome_fields(
+        &mut self,
+        source: ValueSource<'a>,
+        fields: &[usize],
+        goal: usize,
+    ) -> Result<bool, RunError> {
+        let trace = &mut *self.trace;
+        let program = self.program;
+        let meter = self.meter;
         if let ValueSource::Outcome {
             context,
             block,
@@ -263,16 +313,25 @@ impl<'a> SourceRun<'a, '_> {
                     context,
                     (block, statement),
                     *operand,
-                    Demand {
-                        fields: &fields,
-                        goal,
-                    },
+                    Demand { fields, goal },
                     None,
                     meter,
                 )?;
-                return Ok(());
+                return Ok(true);
             }
         }
+        Ok(false)
+    }
+
+    fn emit_aggregate_fields(
+        &mut self,
+        source: ValueSource<'a>,
+        fields: &[usize],
+        goal: usize,
+    ) -> Result<bool, RunError> {
+        let trace = &mut *self.trace;
+        let program = self.program;
+        let meter = self.meter;
         if let ValueSource::Aggregate {
             kind,
             context,
@@ -298,27 +357,45 @@ impl<'a> SourceRun<'a, '_> {
                     context,
                     (block, statement + 1),
                     Operand::Local(*local),
-                    Demand {
-                        fields: &fields,
-                        goal,
-                    },
+                    Demand { fields, goal },
                     None,
                     meter,
                 )?;
-                return Ok(());
+                return Ok(true);
             }
         }
-        if !fields.is_empty()
-            && matches!(
-                source,
-                ValueSource::View(_)
-                    | ValueSource::Closure { .. }
-                    | ValueSource::Dispatch { .. }
-            )
-        {
-            self.results[goal].complete = false;
-            return Ok(());
-        }
+        Ok(false)
+    }
+
+    fn schedule_input_readiness(
+        &mut self,
+        source: ValueSource<'a>,
+        goal: usize,
+    ) -> Result<(), RunError> {
+        let meter = self.meter;
+        meter.nodes(2)?;
+        let input = self.results.len();
+        self.results.push(SourceResult {
+            values: Vec::new(),
+            complete: true,
+            done: false,
+        });
+        SourceWork::reserve(0, meter)?;
+        self.pending
+            .push(SourceWork::Readiness { goal, prior: input });
+        SourceWork::reserve(0, meter)?;
+        self.pending.push(SourceWork::Done { goal: input });
+        SourceWork::emit(&mut self.pending, source, &[], input, meter)?;
+        Ok(())
+    }
+
+    fn finish_emission(
+        &mut self,
+        mut source: ValueSource<'a>,
+        fields: &[usize],
+        goal: usize,
+    ) -> Result<(), RunError> {
+        let meter = self.meter;
         if let ValueSource::Value(mut value) = source {
             for field in fields.iter().rev() {
                 meter.work(1)?;
