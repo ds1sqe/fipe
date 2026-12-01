@@ -1,4 +1,5 @@
 mod admit;
+mod emit;
 mod preflight;
 mod receivers;
 mod sources;
