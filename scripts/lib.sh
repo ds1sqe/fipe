@@ -14,5 +14,5 @@ identity() {
         fi
     fi
 }
-# Native test helpers invoke offline Cargo in separate target directories.
+# Native test helpers invoke offline Cargo in the outer target directory.
 fetch() { cargo_ci fetch --locked; }

@@ -1,6 +1,9 @@
 //! The runtime archive, scratch files and golden listings of the
 //! tests; each test binary uses a part.
 #![allow(dead_code)]
+mod runtime;
+pub use runtime::runtime;
+
 use fipe_native::{
     codec::{self, Recorded, Unit},
     elf, link, lower,
@@ -8,10 +11,7 @@ use fipe_native::{
 use std::{
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        OnceLock,
-    },
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 /// A fresh scratch directory `name` under the tests' target directory.
@@ -29,31 +29,6 @@ pub fn scratch(name: &str) -> PathBuf {
             Err(error) => panic!("create scratch {}: {error}", dir.display()),
         }
     }
-}
-
-/// `libfipe_native_rt.a`, built once per test binary in its own target
-/// directory, so the outer cargo's lock is not waited on, in the test's
-/// own profile.
-pub fn runtime() -> &'static Path {
-    static ARCHIVE: OnceLock<PathBuf> = OnceLock::new();
-    ARCHIVE.get_or_init(|| {
-        let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("runtime");
-        let release = !cfg!(debug_assertions);
-        let status = Command::new(env!("CARGO"))
-            .args(["build", "--locked", "--offline", "--manifest-path"])
-            .arg(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("runtime/Cargo.toml"),
-            )
-            .arg("--target-dir")
-            .arg(&target)
-            .args(release.then_some("--release"))
-            .status()
-            .unwrap();
-        assert!(status.success(), "the runtime does not build");
-        let profile = if release { "release" } else { "debug" };
-        target.join(profile).join("libfipe_native_rt.a")
-    })
 }
 
 /// The executable of a unit, linked against the runtime: its object

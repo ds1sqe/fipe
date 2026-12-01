@@ -2,13 +2,15 @@
 //! `run` and as a built executable, the REPL shows its values and
 //! performs its effects, `check` exits by the worst file, and the write
 //! roots hold in each runner.
+#[path = "../../native/tests/common/runtime.rs"]
+mod runtime;
+use runtime::runtime;
 use std::{
     ffi::OsStr,
     fs,
     io::Write as _,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    sync::OnceLock,
 };
 
 /// A fresh directory `name` under the tests' target directory.
@@ -17,30 +19,6 @@ fn scratch(name: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-/// `libfipe_native_rt.a`, built once per test binary in its own target
-/// directory, in the test's own profile.
-fn runtime() -> &'static Path {
-    static ARCHIVE: OnceLock<PathBuf> = OnceLock::new();
-    ARCHIVE.get_or_init(|| {
-        let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("runtime");
-        let release = !cfg!(debug_assertions);
-        let status = Command::new(env!("CARGO"))
-            .args(["build", "--locked", "--offline", "--manifest-path"])
-            .arg(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../native/runtime/Cargo.toml"),
-            )
-            .arg("--target-dir")
-            .arg(&target)
-            .args(release.then_some("--release"))
-            .status()
-            .unwrap();
-        assert!(status.success(), "the runtime does not build");
-        let profile = if release { "release" } else { "debug" };
-        target.join(profile).join("libfipe_native_rt.a")
-    })
 }
 
 /// `fipe ARGS...` in `dir`, with `input` on stdin.
