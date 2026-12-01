@@ -1,3 +1,6 @@
+mod common;
+
+use common::{host::host, pipeline::module};
 use fipe::{
     ast::{Entry, ExprKind, Module},
     decl::Declarations,
@@ -6,26 +9,6 @@ use fipe::{
     resolve::{resolve, Error, Origin, Reason, Resolved, Target, Unchecked},
     token::{Source, Span},
 };
-
-fn host() -> Declarations {
-    let mut declarations = Declarations::new();
-    declarations
-        .commands(include_str!("fixtures/host/commands.fipe"))
-        .unwrap();
-    for (name, text) in [
-        ("fs", include_str!("fixtures/host/fs.fipe")),
-        ("sys", include_str!("fixtures/host/sys.fipe")),
-        ("cli", include_str!("fixtures/host/cli.fipe")),
-        ("text", include_str!("fixtures/host/text.fipe")),
-    ] {
-        declarations.module(name, text).unwrap();
-    }
-    declarations
-}
-
-fn module(text: &str) -> Module {
-    parse(lex(text)).unwrap_or_else(|errors| panic!("{text:?}: {errors:?}"))
-}
 
 #[test]
 fn selected_and_aliased_file_imports_do_not_bind_original_type_roots() {

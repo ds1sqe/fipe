@@ -1,3 +1,6 @@
+mod common;
+
+use common::host::host;
 use fipe::{
     ast::{Entry, ExprKind},
     compile,
@@ -10,22 +13,6 @@ use fipe::{
     value::Value,
     vm::Machine,
 };
-
-fn host() -> Declarations {
-    let mut declarations = Declarations::new();
-    declarations
-        .commands(include_str!("fixtures/host/commands.fipe"))
-        .unwrap();
-    for (name, text) in [
-        ("fs", include_str!("fixtures/host/fs.fipe")),
-        ("sys", include_str!("fixtures/host/sys.fipe")),
-        ("cli", include_str!("fixtures/host/cli.fipe")),
-        ("text", include_str!("fixtures/host/text.fipe")),
-    ] {
-        declarations.module(name, text).unwrap();
-    }
-    declarations
-}
 
 fn done(outcome: Outcome<Report>) -> Report {
     match outcome {

@@ -1,3 +1,4 @@
+use crate::common::pipeline::main_body;
 use fipe::{
     check, compile,
     decl::Declarations,
@@ -9,10 +10,6 @@ use fipe::{
 
 fn lower(source: &str) -> Program {
     super::program(source).1
-}
-
-fn main_body(program: &Program) -> &Body {
-    &program.bodies[program.main]
 }
 
 /// The body of the definition with this label.

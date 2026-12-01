@@ -1,35 +1,15 @@
+mod common;
+
+use common::{host::host, pipeline::module};
 use fipe::{
     ast::{Entry, ExprKind, ImplMember, ItemKind, Module},
-    decl::Declarations,
     infer::{infer, infer_partial, Error, Reason},
-    lex::lex,
-    parse::parse,
     resolve::resolve,
     resolve::Origin,
     token::Source,
     typed::Typed,
     types::{Obligation, Type},
 };
-
-fn host() -> Declarations {
-    let mut declarations = Declarations::new();
-    declarations
-        .commands(include_str!("fixtures/host/commands.fipe"))
-        .unwrap();
-    for (name, text) in [
-        ("fs", include_str!("fixtures/host/fs.fipe")),
-        ("sys", include_str!("fixtures/host/sys.fipe")),
-        ("cli", include_str!("fixtures/host/cli.fipe")),
-        ("text", include_str!("fixtures/host/text.fipe")),
-    ] {
-        declarations.module(name, text).unwrap();
-    }
-    declarations
-}
-
-fn module(text: &str) -> Module {
-    parse(lex(text)).unwrap_or_else(|errors| panic!("{text:?}: {errors:?}"))
-}
 
 fn run(text: &str) -> (Module, Result<Typed, Vec<Error>>) {
     let parsed = module(text);

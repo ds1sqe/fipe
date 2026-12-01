@@ -1,6 +1,9 @@
 //! Native preservation and written sums equal the legacy machine in script
 //! and incremental sessions; unbound rows refuse before a handler runs.
 
+mod common;
+
+use common::replies::{checked, legacy};
 use fipe::admission::{
     CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
     Limits, ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
@@ -9,7 +12,7 @@ use fipe::admission::{
 use fipe::{
     check,
     decl::Declarations,
-    embed::{Outcome, Reply, Request},
+    embed::{Outcome, Reply},
     session::Session,
     value::Value,
     vm::Machine,
@@ -65,43 +68,6 @@ fn script(text: &str) -> Executable {
         report.diagnostics()
     );
     report.into_executable().unwrap()
-}
-
-fn legacy(
-    machine: &mut Machine,
-    program: &fipe::mir::Program,
-    calls: &mut Vec<String>,
-) -> Outcome<Result<Value, fipe::vm::Fault>> {
-    let mut outcome = machine.run(program);
-    while let Outcome::Request(Request::Call {
-        declaration,
-        arguments,
-        ..
-    }) = outcome
-    {
-        let name = program.tables.borrow().declarations[declaration]
-            .label
-            .clone();
-        assert_eq!(name, "good");
-        calls.push(name);
-        outcome =
-            machine.reply(program, Reply::Value(Ok(arguments[0].clone())));
-    }
-    outcome
-}
-
-fn checked(
-    machine: &mut CheckedMachine<'_, Vec<String>, Reply>,
-    code: &Executable,
-    calls: &mut Vec<String>,
-) -> Result<Outcome<Result<Value, fipe::vm::Fault>>, RunError> {
-    let limits = RunLimits::default();
-    let mut outcome = machine.run(code, limits)?;
-    while let Outcome::Request(_) = outcome {
-        let (call, reply) = machine.dispatch(calls, limits)?.into_parts();
-        outcome = machine.reply(&call, reply, limits)?;
-    }
-    Ok(outcome)
 }
 
 fn assert_equal(lines: &[&str], expected_calls: usize) {

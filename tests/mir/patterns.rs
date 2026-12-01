@@ -1,3 +1,4 @@
+use crate::common::pipeline::main_body;
 use fipe::{
     decl::Declarations,
     embed::Outcome,
@@ -83,10 +84,6 @@ fn dispatch_label(program: &Program, callee: &Callee) -> Option<String> {
         }
         _ => None,
     }
-}
-
-fn main_body(program: &Program) -> &Body {
-    &program.bodies[program.main]
 }
 
 #[test]

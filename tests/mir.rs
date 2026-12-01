@@ -1,3 +1,6 @@
+mod common;
+
+use common::pipeline::{checked, program};
 use fipe::{
     check, compile, decl::Declarations, ir, lex::lex, mir, parse::parse,
     value::Value,
@@ -53,23 +56,6 @@ const STRAIGHT_LINES: &[&str] = &[
     "type Box: From<Integer> { value: Integer }\nimpl Box: From<Integer> { from = n => Self n }\n1 | try<Box>",
     "type Box: TryFrom<Integer, String> { value: Integer }\nimpl Box: TryFrom<Integer, String> { try_from = n => Ok (Self n) }\n1 | to<Box>",
 ];
-
-fn checked(source: &str) -> ir::Unit {
-    let module = parse(lex(source)).unwrap();
-    check::check(
-        &module,
-        &Declarations::new(),
-        &[],
-        check::Options::default(),
-    )
-    .unwrap_or_else(|errors| panic!("{source}: {errors:?}"))
-}
-
-fn program(source: &str) -> (ir::Unit, mir::Program) {
-    let unit = checked(source);
-    let program = compile::compile(&unit);
-    (unit, program)
-}
 
 #[test]
 fn a_value_is_sixteen_bytes() {
