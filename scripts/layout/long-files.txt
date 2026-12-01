@@ -29,7 +29,6 @@
 1068 src/typed.rs
 2167 src/types.rs
 1009 src/vm.rs
-4607 src/vm/admission.rs
 1264 src/vm/calls.rs
 1027 src/vm/pending.rs
 2610 src/vm/resource.rs
