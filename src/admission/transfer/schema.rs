@@ -216,10 +216,7 @@ product_struct!(FrozenAstTypeParameter, crate::ast::TypeParameter, {
 });
 
 product_struct!(FrozenTypedTyped, crate::typed::Typed, {
-    host_uses: alloc::collections::BTreeMap<
-        crate::admission::UseSite,
-        crate::admission::ContractUse,
-    >,
+    host_uses: alloc::collections::BTreeMap<crate::typed::contract::UseSite, crate::typed::contract::ContractUse>,
     member_contracts: alloc::collections::BTreeMap<crate::typed::MemberContractUse, crate::typed::MemberContract>,
     member_contract_reads: alloc::collections::BTreeMap<
         (usize, usize),
@@ -365,7 +362,7 @@ product_struct!(FrozenTypedDispatch, crate::typed::Dispatch, {
 
 product_struct!(FrozenTypedDispatchRow, crate::typed::DispatchRow, {
     default: Option<crate::typed::DefaultValue>,
-    host_contract: Option<crate::admission::ContractUse>,
+    host_contract: Option<crate::typed::contract::ContractUse>,
     receiver: crate::types::Type,
     receiver_spot: Option<usize>,
     argument: Option<crate::types::Type>,
@@ -412,9 +409,9 @@ product_struct!(FrozenTypedMemberContract, crate::typed::MemberContract, {
 
 product_struct!(FrozenIrTables, crate::ir::Tables, {
     instantiations: Vec<crate::ir::Instantiation>,
-    host_targets: Vec<crate::admission::IndexedTarget>,
-    host_uses: Vec<crate::admission::IndexedUse>,
-    host_rows: Vec<crate::admission::IndexedRow>,
+    host_targets: Vec<crate::typed::contract::IndexedTarget>,
+    host_uses: Vec<crate::typed::contract::IndexedUse>,
+    host_rows: Vec<crate::typed::contract::IndexedRow>,
     host_checked: Vec<crate::typed::DeclaredExpression>,
     resource_cache: crate::value::resource::ResourceCache,
     has_resources: bool,
@@ -851,7 +848,7 @@ product_struct!(FrozenLimitsHoldingHolding, crate::limits::Holding, {
     needed: crate::token::Magnitude,
 });
 
-product_struct!(FrozenAdmissionMember, crate::admission::Member, {
+product_struct!(FrozenTypedContractMember, crate::typed::contract::Member, {
     origin: crate::resolve::Origin,
     owner: Option<crate::types::Type>,
     name: String,
@@ -860,55 +857,63 @@ product_struct!(FrozenAdmissionMember, crate::admission::Member, {
     provider: bool,
 });
 
-product_struct!(FrozenAdmissionSourceExpression, crate::admission::SourceExpression, {
+product_struct!(FrozenTypedContractSourceExpression, crate::typed::contract::SourceExpression, {
     origin: crate::resolve::Origin,
     module: Rc<crate::ast::Module>,
     value: crate::ast::ExprId,
 });
 
-product_struct!(FrozenAdmissionPlace, crate::admission::Place, {
+product_struct!(FrozenTypedContractPlace, crate::typed::contract::Place, {
     place: crate::typed::Place,
     ty: crate::types::Type,
-    default: Option<crate::admission::SourceExpression>,
+    default: Option<crate::typed::contract::SourceExpression>,
 });
 
-product_struct!(FrozenAdmissionNamed, crate::admission::Named, {
+product_struct!(FrozenTypedContractNamed, crate::typed::contract::Named, {
     module: Rc<crate::ast::Module>,
     shape: crate::typed::Shape,
     parameters: Vec<(bool, Vec<crate::types::Type>, Option<crate::types::Type>)>,
     members: Vec<crate::types::Obligation>,
-    predicates: Vec<crate::admission::SourceExpression>,
+    predicates: Vec<crate::typed::contract::SourceExpression>,
 });
 
-product_struct!(FrozenAdmissionSourceContract, crate::admission::SourceContract, {
-    member: crate::admission::Member,
+product_struct!(FrozenTypedContractSourceContract, crate::typed::contract::SourceContract, {
+    member: crate::typed::contract::Member,
     scheme: crate::types::Scheme,
-    places: Vec<crate::admission::Place>,
+    places: Vec<crate::typed::contract::Place>,
     self_spot: Option<usize>,
-    body: Option<crate::admission::SourceExpression>,
-    named: Vec<crate::admission::Named>,
+    body: Option<crate::typed::contract::SourceExpression>,
+    named: Vec<crate::typed::contract::Named>,
 });
 
-product_struct!(FrozenAdmissionContractUse, crate::admission::ContractUse, {
-    source: crate::admission::ContractLink,
+product_struct!(FrozenTypedContractContractUse, crate::typed::contract::ContractUse, {
+    source: crate::typed::contract::ContractLink,
     callable: crate::types::Type,
     meanings: Vec<crate::types::Type>,
     receiver: Option<crate::types::Type>,
 });
 
-product_struct!(FrozenAdmissionIndexedUse, crate::admission::IndexedUse, {
+product_struct!(FrozenTypedContractIndexedUse, crate::typed::contract::IndexedUse, {
     node: usize,
     origin: crate::resolve::Origin,
-    site: crate::admission::UseSite,
-    usage: crate::admission::ContractUse,
+    site: crate::typed::contract::UseSite,
+    usage: crate::typed::contract::ContractUse,
     callable: crate::ir::Type,
     meanings: Vec<crate::ir::Type>,
 });
 
-product_struct!(FrozenAdmissionIndexedTarget, crate::admission::IndexedTarget, {
+product_struct!(FrozenTypedContractIndexedTarget, crate::typed::contract::IndexedTarget, {
     origin: crate::resolve::Origin,
     site: crate::token::Span,
     target: crate::ir::Implementation,
+});
+
+product_struct!(FrozenTypedContractIndexedRow, crate::typed::contract::IndexedRow, {
+    dispatch: usize,
+    row: usize,
+    usage: crate::typed::contract::ContractUse,
+    callable: crate::ir::Type,
+    meanings: Vec<crate::ir::Type>,
 });
 
 product_enum!(FrozenAdmissionOperation, crate::admission::Operation,
@@ -934,18 +939,10 @@ product_struct!(FrozenAdmissionBodyRecord, crate::admission::BodyRecord, {
     operation: crate::admission::Operation,
 });
 
-product_struct!(FrozenAdmissionIndexedRow, crate::admission::IndexedRow, {
-    dispatch: usize,
-    row: usize,
-    usage: crate::admission::ContractUse,
-    callable: crate::ir::Type,
-    meanings: Vec<crate::ir::Type>,
-});
-
 product_struct!(FrozenAdmissionUse, crate::admission::Use, {
     source: usize,
     origin: crate::resolve::Origin,
-    site: crate::admission::UseSite,
+    site: crate::typed::contract::UseSite,
     callable: crate::types::Type,
     meanings: Vec<crate::types::Type>,
     receiver: Option<crate::types::Type>,
@@ -960,7 +957,7 @@ product_struct!(FrozenAdmissionRow, crate::admission::Row, {
 });
 
 product_struct!(FrozenAdmissionRequirements, crate::admission::Requirements, {
-    sources: crate::admission::Contracts,
+    sources: crate::typed::contract::Contracts,
     uses: Vec<crate::admission::Use>,
     bodies: Vec<Vec<usize>>,
     operations: Vec<Vec<crate::admission::BodyOperation>>,

@@ -65,9 +65,9 @@ pub struct Withdrawn {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tables {
     pub(crate) instantiations: Vec<Instantiation>,
-    pub(crate) host_targets: Vec<crate::admission::IndexedTarget>,
-    pub(crate) host_uses: Vec<crate::admission::IndexedUse>,
-    pub(crate) host_rows: Vec<crate::admission::IndexedRow>,
+    pub(crate) host_targets: Vec<crate::typed::contract::IndexedTarget>,
+    pub(crate) host_uses: Vec<crate::typed::contract::IndexedUse>,
+    pub(crate) host_rows: Vec<crate::typed::contract::IndexedRow>,
     pub(crate) host_checked: Vec<crate::typed::DeclaredExpression>,
     pub(crate) resource_cache: crate::value::resource::ResourceCache,
     /// Any marked Host declaration, including private and unused types.

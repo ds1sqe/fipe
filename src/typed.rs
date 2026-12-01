@@ -1,6 +1,8 @@
 //! The typed tree: a type per expression and a scheme per binding, over
 //! a module and its [`Resolved`](crate::resolve::Resolved) names.
 
+pub(crate) mod contract;
+
 use crate::limits::known::Known;
 pub use crate::limits::{
     Check, Frequency, Holding, Phase, Place, Reason as CheckReason,
@@ -11,16 +13,14 @@ use crate::{
     types::{Obligation, Scheme, SourceTypes, Subst, Type},
 };
 use alloc::vec::Vec;
+use contract::{ContractUse, SourceContract, UseSite};
 
 /// What inference learned about one module. Types are fully applied:
 /// a variable left in them is unsolved.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Typed {
     /// Original Host signatures and distinct actual source operations.
-    pub host_uses: alloc::collections::BTreeMap<
-        crate::admission::UseSite,
-        crate::admission::ContractUse,
-    >,
+    pub host_uses: alloc::collections::BTreeMap<UseSite, ContractUse>,
     /// Checked value-member documentation, separate from executable decisions.
     pub documentation: Vec<DocumentationLink>,
     /// Declaration contracts at exact instantiated member uses, separate from meanings.
@@ -120,7 +120,7 @@ pub struct Typed {
 // drain through here.
 enum OwnedMetadata {
     Typed(alloc::rc::Rc<Typed>),
-    Contract(alloc::rc::Rc<crate::admission::SourceContract>),
+    Contract(alloc::rc::Rc<SourceContract>),
     Default(DefaultValue),
     Known(Known),
 }
@@ -146,9 +146,7 @@ pub(crate) fn drain_typed(
 /// Releases shared source contracts; any contract they last own is drained
 /// iteratively.
 pub(crate) fn drain_contracts(
-    contracts: impl IntoIterator<
-        Item = alloc::rc::Rc<crate::admission::SourceContract>,
-    >,
+    contracts: impl IntoIterator<Item = alloc::rc::Rc<SourceContract>>,
 ) {
     let mut work = Teardown::default();
     work.0
@@ -180,7 +178,7 @@ impl Teardown {
             SourceTypes::drain(ty);
         }
     }
-    fn usage(&mut self, mut usage: crate::admission::ContractUse) {
+    fn usage(&mut self, mut usage: ContractUse) {
         SourceTypes::drain(&mut usage.callable);
         Self::types(&mut usage.meanings);
         if let Some(mut receiver) = usage.receiver.take() {
@@ -246,7 +244,7 @@ impl Teardown {
         Self::types(&mut comparison.meanings);
         SourceTypes::drain(&mut comparison.ty);
     }
-    fn contract(&mut self, contract: &mut crate::admission::SourceContract) {
+    fn contract(&mut self, contract: &mut SourceContract) {
         if let Some(mut owner) = contract.member.owner.take() {
             SourceTypes::drain(&mut owner);
         }
@@ -650,7 +648,7 @@ pub enum DefaultValue {
     Expression(alloc::boxed::Box<DeclaredExpression>),
     Prepared {
         /// Selected source contract kept with the default's lexical decisions.
-        contract: Option<crate::admission::ContractUse>,
+        contract: Option<ContractUse>,
         selected: alloc::boxed::Box<Selected>,
         meanings: Vec<Type>,
         ty: Type,
@@ -992,7 +990,7 @@ pub struct DispatchRow {
     /// Checked execution of a derived default with declared field expressions.
     pub default: Option<DefaultValue>,
     /// Successful row capture, owned before the candidate trial is restored.
-    pub host_contract: Option<crate::admission::ContractUse>,
+    pub host_contract: Option<ContractUse>,
     pub receiver: Type,
     pub receiver_spot: Option<usize>,
     pub argument: Option<Type>,

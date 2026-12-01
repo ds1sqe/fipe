@@ -27,8 +27,9 @@ GROUPS = {
     "decl": "Declarations Namespace Declared Kind Spot",
     "limits/plan": "Place Check",
     "limits/holding": "Holding",
-    "admission": """Member SourceExpression Place Named SourceContract ContractUse IndexedUse
-        IndexedTarget Operation BodyOperation BodyRecord IndexedRow Use Row Requirements""",
+    "typed/contract": """Member SourceExpression Place Named SourceContract ContractUse IndexedUse
+        IndexedTarget IndexedRow""",
+    "admission": "Operation BodyOperation BodyRecord Use Row Requirements",
     "types": "TypeName Obligation Scheme",
     "infer": "Local",
     "compile/admission": "CallShape BodyShape",
@@ -62,6 +63,9 @@ IMPORTS = {
     "Module": "crate::ast::Module", "Rebuild": "crate::ir::Rebuild",
     "Mode": "crate::ir::Mode", "RefCell": "core::cell::RefCell",
     "Value": "crate::value::Value", "Text": "crate::documentation::Text",
+    "Contracts": "crate::typed::contract::Contracts",
+    "UseSite": "crate::typed::contract::UseSite",
+    "ContractUse": "crate::typed::contract::ContractUse",
     "Forest": "crate::value::resource::Forest",
 }
 

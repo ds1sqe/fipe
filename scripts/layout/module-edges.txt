@@ -98,7 +98,6 @@ infer resolve
 infer token
 infer typed
 infer types
-ir admission
 ir token
 ir typed
 ir value
@@ -155,7 +154,6 @@ session resolve
 session token
 session typed
 session types
-typed admission
 typed ast
 typed infer
 typed ir
