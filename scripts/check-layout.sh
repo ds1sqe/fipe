@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Layout guard: file length, test separation and no mechanical pagination.
+# Layout guard: file length, test separation, pagination and root module edges.
 # Today's violations live in scripts/layout/*.txt; a listed item may not get
 # worse, an unlisted file must comply and a fixed item must leave its list.
 # In a checkout, add new files to git to check them. Elsewhere use find.
@@ -27,6 +27,7 @@ generated=" tools/tree-sitter/src/parser.c src/admission/transfer/schema.rs "
 source_ext='rs|sh|py|toml|js|lua|c|h'
 
 declare -A long=() inline=() pag=() want_long=() want_inline=() want_pag=()
+declare -A edges=() want_edges=()
 failures=0
 fail() { echo "FAIL: $1"; failures=$((failures + 1)); $fix && echo "  -> $2"; return 0; }
 
@@ -89,7 +90,12 @@ done
 if (( ${#rust_files[@]} )); then
     hits=$(printf '%s\0' "${rust_files[@]}" | xargs -0 python3 "$scripts/layout/inline-modules.py")
     while read -r l f; do
-        [[ -z $f ]] || inline[$f]=$l
+        if [[ $l == edge ]]; then
+            read -r owner target location <<< "$f"
+            edges["$owner $target"]=$location
+        elif [[ -n $f ]]; then
+            inline[$f]=$l
+        fi
     done <<< "$hits"
 fi
 
@@ -109,6 +115,16 @@ read_list long-files.txt 2
 for e in "${entries[@]}"; do read -r n f <<< "$e"; want_long[$f]=$n; done
 read_list inline-tests.txt 1; for e in "${entries[@]}"; do want_inline[$e]=1; done
 read_list pagination.txt 1; for e in "${entries[@]}"; do want_pag[${e%% *}]=1; done
+read_list module-edges.txt 0; for e in "${entries[@]}"; do want_edges[$e]=1; done
+
+for e in "${!edges[@]}"; do
+    [[ -n ${want_edges[$e]:-} ]] || fail "new module edge $e at ${edges[$e]}" \
+        "remove the cross-module dependency"
+done
+for e in "${!want_edges[@]}"; do
+    [[ -n ${edges[$e]:-} ]] || fail "stale module edge $e" \
+        "delete its line from $lists/module-edges.txt"
+done
 
 for f in "${!long[@]}"; do
     n=${long[$f]} w=${want_long[$f]:-}
@@ -144,5 +160,5 @@ if (( failures > 0 )); then
     $fix || echo "layout: $failures violation(s); run scripts/check-layout.sh --fix for guidance"
     exit 1
 fi
-printf 'OK: layout (%d long, %d inline-test, %d pagination items listed)\n' \
-    "${#want_long[@]}" "${#want_inline[@]}" "${#want_pag[@]}"
+printf 'OK: layout (%d long, %d inline-test, %d pagination items, %d module edges listed)\n' \
+    "${#want_long[@]}" "${#want_inline[@]}" "${#want_pag[@]}" "${#want_edges[@]}"

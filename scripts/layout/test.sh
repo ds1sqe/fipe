@@ -126,6 +126,61 @@ expect pass "include! word boundary"
 base; echo 'src/gone.rs reason' > scripts/layout/pagination.txt
 expect fail "stale pagination entry"
 
+# Module edges. Each spelling supplies the only evidence for its listed edge.
+base
+mkdir -p src/a/tests src/a/x
+printf 'mod %s;\n' a b c y limits > src/lib.rs
+touch src/{a,b,c,y}.rs
+edges=scripts/layout/module-edges.txt
+echo 'use crate::b;' > src/a.rs
+expect fail "new module edge"
+echo 'a b' > "$edges"
+expect pass "listed module edge"
+: > src/a.rs
+expect fail "stale module edge"
+: > "$edges"
+cat > src/a.rs <<'RS'
+// crate::b
+/* crate::b */
+/// crate::b
+const S: &str = "crate::b";
+const RAW: &str = r#"quoted "crate::b" text"#;
+RS
+for f in src/a/x_tests.rs src/a/tests.rs src/a/tests/x.rs; do
+    echo 'use crate::b;' > "$f"
+done
+echo 'use super::y;' > src/a/x.rs
+echo 'use crate::alloc;' >> src/a.rs
+expect pass "comments, literals, test files, local super and extern crate"
+
+printf 'a b\na c\n' > "$edges"
+echo 'use crate::{b, c::d};' > src/a.rs
+expect pass "grouped use"
+printf 'use crate::{\n    b::{y, d},\n    {c::d},\n};\n' > src/a.rs
+expect pass "multiline nested group"
+echo 'a b' > "$edges"
+for code in 'pub use crate::b::X;' 'fn f() { crate::b::f() }' \
+    'macro_rules! f { () => { $crate::b::f() } }' 'use super::b;'; do
+    echo "$code" > src/a.rs
+    expect pass "$code"
+done
+mv src/a.rs src/a/mod.rs
+expect pass "super from mod.rs"
+: > src/a/mod.rs
+echo 'use super::super::b;' > src/a/x.rs
+expect pass "super chain from nested file"
+mv src/a/x.rs src/a/x/mod.rs
+echo 'use super::super::{b::X, c};' > src/a/x/mod.rs
+printf 'a b\na c\n' > "$edges"
+expect pass "super chain to group from nested mod.rs"
+printf 'a b\na c\nlimits b\n' > "$edges"
+echo 'use super::y; use super::super::b;' > src/coverage.rs
+expect pass "coverage belongs to limits at depth two"
+echo 'limits b' >> "$edges"
+expect fail "duplicate module edge"
+printf 'a c\na b\nlimits b\n' > "$edges"
+expect fail "unsorted module edges"
+
 # Lists: no duplicate, unsorted lists.
 base; echo '1200 src/big.rs' >> scripts/layout/long-files.txt; expect fail "duplicate long entry"
 base; echo 'src/old.rs' >> scripts/layout/inline-tests.txt; expect fail "duplicate inline entry"
