@@ -16,6 +16,7 @@ mod places;
 mod plan;
 mod purity;
 mod seed;
+mod syntax;
 mod values;
 use conditions::{
     binary, bool_op, bytes_place, conditions, exact, integer_type,
