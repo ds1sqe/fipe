@@ -26,18 +26,31 @@ standard-host scripts from the language/conformance examples.
 
 ## Verify a change
 
-```sh
-cargo fmt --all --check
-cargo test --workspace --locked
-cargo clippy --workspace --locked --all-targets -- -D warnings \
-  -D clippy::all -D clippy::pedantic -D clippy::nursery
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --locked --no-deps
-```
+- `bash scripts/check.sh` checks schemas and layout, fetches locked dependencies,
+  and runs formatting, Clippy and documentation checks.
+- `bash scripts/test.sh` runs workspace tests offline. Run `cargo fetch --locked`
+  first if dependencies are missing.
+- `bash scripts/ci.sh MODE [debug|release]` runs the CI job described below.
 
-Use `cargo fetch --locked` once before working offline, then add `--offline`
-to the commands. Release tests use `cargo test --workspace --release --locked`.
-For core-only changes, `cargo test -p fipe --locked` runs its tests and README
-doctests. `cargo test -p fipe-cli --test tour` checks the README, tour and
+| Test flag | Effect |
+| --- | --- |
+| `--unit` | Run library and binary unit tests. |
+| `--integration` | Run all matching integration targets, including `four_paths` and `equivalence` when their packages are selected. |
+| `--cross` | Run only `fipe`'s `four_paths` and `fipe-native`'s `equivalence`, regardless of package selection. |
+| `--doc` | Run library doctests. |
+| `-p PACKAGE` | Select a package. Repeat to select several. The default is the workspace. |
+| `--release` | Use the release profile. |
+| `-- HARNESS_ARGS...` | Forward the remaining arguments to the test harness. |
+
+With no kind flag, the script runs a single Cargo test command for the selected
+packages. Combined kinds run once each in table order. Cargo uses
+`--no-fail-fast` within each invocation. A failing kind stops the script.
+
+For a single package, `--unit` works with a library alone. Both `--unit` and
+`--doc` fail if the package has no library. `--integration` fails if the
+selected packages have no matching integration target.
+
+`cargo test -p fipe-cli --test tour` checks the README, tour and
 agent guide's Fipe snippets against the standard host.
 
 The core tests use Python 3 to check the generated transfer mappings in

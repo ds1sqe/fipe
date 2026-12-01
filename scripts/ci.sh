@@ -10,11 +10,8 @@ case "$profile" in
     release) profile_arg=--release ;;
     *) echo "unknown profile: $profile" >&2; exit 2 ;;
 esac
-export RUSTUP_AUTO_INSTALL=0
-export CARGO_TERM_COLOR=never
-unset FIPE_BLESS
+source scripts/lib.sh
 
-cargo_ci() { cargo +1.98.1 "$@"; }
 # The outside fixture pins Core by version. Each check supplies its own
 # sibling core directory (checkout or freshly unpacked archive).
 env_consumer() {
@@ -26,19 +23,6 @@ env_consumer() {
 fipe = { path = "../core" }
 TOML
 }
-identity() {
-    rustc +1.98.1 -Vv
-    cargo_ci -V
-    if [ -n "${CI_EXPECTED_HOST:-}" ]; then
-        host=$(rustc +1.98.1 -Vv | sed -n 's/^host: //p')
-        if [ "$host" != "$CI_EXPECTED_HOST" ]; then
-            echo "expected host $CI_EXPECTED_HOST, found $host" >&2
-            exit 1
-        fi
-    fi
-}
-# Native test helpers invoke offline Cargo in separate target directories.
-fetch() { cargo_ci fetch --locked; }
 expect_rejection() {
     text=$1
     shift
@@ -61,14 +45,7 @@ expect_rejection() {
 identity
 case "$mode" in
     quality)
-        python3 scripts/generate-source-schemas.py --check
-        fetch
-        bash scripts/check-layout.sh --check
-        bash scripts/layout/test.sh
-        cargo_ci fmt --all --check
-        cargo_ci clippy --workspace --locked --all-targets --offline -- \
-            -D warnings -D clippy::all -D clippy::pedantic -D clippy::nursery
-        RUSTDOCFLAGS='-D warnings' cargo_ci doc --workspace --locked --offline --no-deps
+        bash scripts/check.sh
         ;;
     linux)
         if [ "$(rustc +1.98.1 -Vv | sed -n 's/^host: //p')" != x86_64-unknown-linux-gnu ]; then
