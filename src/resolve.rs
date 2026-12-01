@@ -8,7 +8,7 @@ use crate::{
         Literal, Member, Module, Name, PatternId, PatternKind, TypeId,
         TypeKind,
     },
-    decl::{Declarations, Kind, Namespace},
+    decl::{origin::origin, Declarations, Kind, Namespace},
     token::Span,
 };
 use alloc::{
@@ -157,7 +157,7 @@ impl Resolved {
                     .map(|alias| {
                         meter.add(TransferBound::Bytes, 16)?;
                         Ok::<_, crate::meter::transfer::TransferError>(Alias {
-                            origin: meter.origin(&alias.origin)?,
+                            origin: origin(meter, &alias.origin)?,
                             site: alias.site,
                         })
                     })
@@ -193,8 +193,8 @@ impl Resolved {
                 spans.push(*span);
             }
             copied.imports.push(Import {
-                root: meter.origin(&import.root)?,
-                module: meter.origin(&import.module)?,
+                root: origin(meter, &import.root)?,
+                module: origin(meter, &import.module)?,
                 module_span: import.module_span,
                 module_spans: spans,
                 name_span: import.name_span,
@@ -298,19 +298,19 @@ fn transfer_target(
             Target::Local { site: *site }
         }
         Target::Value { origin, name } => Target::Value {
-            origin: meter.origin(origin)?,
+            origin: self::origin(meter, origin)?,
             name: meter.text(name)?,
         },
         Target::Type { origin, name } => Target::Type {
-            origin: meter.origin(origin)?,
+            origin: self::origin(meter, origin)?,
             name: meter.text(name)?,
         },
         Target::Constructor { origin, ty, name } => Target::Constructor {
-            origin: meter.origin(origin)?,
+            origin: self::origin(meter, origin)?,
             ty: meter.text(ty)?,
             name: meter.text(name)?,
         },
-        Target::Module(origin) => Target::Module(meter.origin(origin)?),
+        Target::Module(origin) => Target::Module(self::origin(meter, origin)?),
         Target::Variable(name) => Target::Variable(meter.text(name)?),
         Target::Word => Target::Word,
         Target::SelfType => Target::SelfType,

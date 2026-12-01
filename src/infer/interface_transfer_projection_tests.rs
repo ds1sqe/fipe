@@ -1,7 +1,7 @@
 use super::*;
+use crate::admission::transfer;
 use crate::admission::{RunBound, RunError, TransferError, TransferLimits};
 use crate::infer::catalog::Interface;
-use crate::meter::transfer::TransferMeter;
 
 #[test]
 fn stored_atoms_decode_on_first_use_as_they_were_built() {
@@ -48,7 +48,7 @@ fn actual_projection_copy_has_exact_bound_and_same_correspondence() {
         Interface::check(&declarations, &[], Limits::default()).unwrap();
     assert_eq!(interface.projections.len(), 1);
     let source = &interface.projections[0];
-    let mut measured = TransferMeter::new(TransferLimits::default()).unwrap();
+    let mut measured = transfer::new(TransferLimits::default()).unwrap();
     let copied = source.transfer_copy(&mut measured).unwrap();
     let required = measured.finish().run.nodes;
     let restored = Interface {
@@ -62,7 +62,7 @@ fn actual_projection_copy_has_exact_bound_and_same_correspondence() {
     for nodes in [required, required - 1] {
         let mut limits = TransferLimits::default();
         limits.run.nodes = nodes;
-        let mut meter = TransferMeter::new(limits).unwrap();
+        let mut meter = transfer::new(limits).unwrap();
         let result = source.transfer_copy(&mut meter);
         if nodes == required {
             assert_eq!(

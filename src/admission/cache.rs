@@ -63,7 +63,7 @@ crate::codec::codec_struct!(Side {
 // limits stay unbounded for the encode-side copiers that charge the run
 // meter directly. The depth bound stays the transfer's.
 pub(super) fn meter() -> Result<TransferMeter, TransferError> {
-    TransferMeter::new(TransferLimits {
+    super::transfer::new(TransferLimits {
         run: super::RunLimits {
             nodes: usize::MAX,
             edges: usize::MAX,

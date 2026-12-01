@@ -1,5 +1,6 @@
 extern crate std;
 use super::*;
+use crate::admission::transfer;
 use crate::{
     admission::TransferLimits,
     value::{resource::Values, Value},
@@ -37,8 +38,7 @@ fn distinct_container_depth_work_scales_below_quadratic() {
                 .collect(),
         );
         let mut meter =
-            TransferMeter::new(super::super::TransferLimits::default())
-                .unwrap();
+            transfer::new(super::super::TransferLimits::default()).unwrap();
         meter.value_depth(&value).unwrap();
         meter.finish().run.work
     };
@@ -68,7 +68,7 @@ fn saved_numeric_equations_pay_content_depth_and_exact_copy_limits() {
         .unwrap());
     assert!(subst.bindings().iter().all(Option::is_none));
     assert_eq!(subst.saved_lengths().len(), 1);
-    let mut measured = TransferMeter::new(TransferLimits::default()).unwrap();
+    let mut measured = transfer::new(TransferLimits::default()).unwrap();
     let copied = measured.substitution(&subst).unwrap();
     assert_eq!(copied, subst);
     let used = measured.finish();
@@ -97,7 +97,7 @@ fn saved_numeric_equations_pay_content_depth_and_exact_copy_limits() {
                     TransferBound::Roots => unreachable!(),
                 }
             }
-            let result = TransferMeter::new(limits)
+            let result = transfer::new(limits)
                 .and_then(|mut meter| meter.substitution(&subst));
             if less {
                 assert!(
@@ -117,14 +117,14 @@ fn shared_value_height_counts_the_longest_alias_path() {
         Value::seq(alloc::vec![Value::Seq(Rc::clone(&shared))]),
         Value::Seq(shared)
     ]);
-    let mut exact = TransferMeter::new(TransferLimits {
+    let mut exact = transfer::new(TransferLimits {
         depth: 4,
         ..TransferLimits::default()
     })
     .unwrap();
     exact.value_depth(&root).unwrap();
     assert_eq!(exact.finish().depth, 4);
-    let mut short = TransferMeter::new(TransferLimits {
+    let mut short = transfer::new(TransferLimits {
         depth: 3,
         ..TransferLimits::default()
     })
@@ -158,14 +158,14 @@ fn deep_indexed_patterns_use_the_original_iterative_owner() {
                 };
             }
             let owner = crate::capture::copier::Patterns(alloc::vec![pattern]);
-            let mut exact = TransferMeter::new(TransferLimits {
+            let mut exact = transfer::new(TransferLimits {
                 depth: 10_001,
                 ..TransferLimits::default()
             })
             .unwrap();
             let copied = exact.pattern(&owner.0[0]).unwrap();
             assert_eq!(exact.finish().depth, 10_001);
-            let mut short = TransferMeter::new(TransferLimits {
+            let mut short = transfer::new(TransferLimits {
                 depth: 10_000,
                 ..TransferLimits::default()
             })

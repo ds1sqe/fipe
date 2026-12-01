@@ -5,9 +5,10 @@ use crate::infer::catalog::Interface;
 use crate::ir::{owned::Forest, Type};
 use crate::meter::transfer::TransferBound;
 use crate::meter::transfer::{invalid, TransferError, TransferMeter};
+use crate::value::Value;
 use alloc::collections::BTreeMap;
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
-use core::marker::PhantomData;
+use core::{marker::PhantomData, mem::take};
 
 type Result<T> = core::result::Result<T, TransferError>;
 
@@ -232,17 +233,17 @@ impl<T: Product, const N: usize> Product for [T; N] {
 
 // A cache import moves the decoded leaf out with `$take`.
 macro_rules! copied_product {
-    ($ty:ty, $method:ident, $take:expr) => {
+    ($ty:ty, $function:path, $take:expr) => {
         impl Product for $ty {
             type Owned = Self;
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self> {
-                out.meter.$method(self)
+                $function(out.meter, self)
             }
             fn thaw(value: &mut Self, input: &mut Import<'_>) -> Result<Self> {
                 if input.moving {
                     return Ok($take(value));
                 }
-                input.meter.$method(value)
+                $function(input.meter, value)
             }
             fn refs(
                 _: &Self,
@@ -260,14 +261,16 @@ macro_rules! copied_product {
         }
     };
 }
-copied_product!(crate::token::Magnitude, magnitude, core::mem::take);
-copied_product!(crate::ast::Literal, literal, |value| {
+copied_product!(crate::token::Magnitude, TransferMeter::magnitude, take);
+copied_product!(crate::ast::Literal, TransferMeter::literal, |value| {
     core::mem::replace(value, crate::ast::Literal::Unit)
 });
-copied_product!(crate::resolve::Origin, origin, |value| {
-    core::mem::replace(value, crate::resolve::Origin::This)
-});
-copied_product!(crate::types::Subst, substitution, core::mem::take);
+copied_product!(
+    crate::resolve::Origin,
+    crate::decl::origin::origin,
+    |value| { core::mem::replace(value, crate::resolve::Origin::This) }
+);
+copied_product!(crate::types::Subst, TransferMeter::substitution, take);
 
 macro_rules! owner_copy {
     ($ty:ty) => {
@@ -1685,9 +1688,9 @@ impl Data {
         meter.payload::<crate::value::Value>(1)?;
         meter.run.nodes(self.nodes.len())?;
         self.data_depth(meter)?;
-        // TransferMeter::new already reserved the root cleanup worklist.
+        // transfer::new already reserved the root cleanup worklist.
         let mut input = self.import(meter)?;
-        crate::value::Value::thaw_prepaid(&mut self.root, &mut input)
+        thaw_prepaid(&mut self.root, &mut input)
     }
 
     // Each previously decoded backing allocation has one height, even when
@@ -2017,52 +2020,48 @@ crate::codec::codec_enum!(FrozenValue {
     Packed(a),
 });
 
-impl crate::value::Value {
-    fn thaw_prepaid(
-        value: &mut FrozenValue,
-        input: &mut Import<'_>,
-    ) -> Result<Self> {
-        input.meter.add(TransferBound::Bytes, 1)?;
-        Ok(match value {
-            FrozenValue::Unit => Self::Unit,
-            FrozenValue::Int(v) => Self::Int(i64::thaw(v, input)?),
-            FrozenValue::F32(v) if f32::from_bits(*v).is_finite() => {
-                Self::F32(f32::from_bits(u32::thaw(v, input)?))
-            }
-            FrozenValue::F64(v) if f64::from_bits(*v).is_finite() => {
-                Self::F64(f64::from_bits(u64::thaw(v, input)?))
-            }
-            FrozenValue::Big(v) => Self::Big(
-                <Rc<crate::value::BigInt> as Product>::thaw(v, input)?,
-            ),
-            FrozenValue::Text(v) => {
-                Self::Text(<Rc<String> as Product>::thaw(v, input)?)
-            }
-            FrozenValue::Seq(v) => {
-                Self::Seq(<Rc<Vec<Self>> as Product>::thaw(v, input)?)
-            }
-            FrozenValue::Tuple(v) => {
-                Self::Tuple(<Rc<Vec<Self>> as Product>::thaw(v, input)?)
-            }
-            FrozenValue::Record(v) => Self::Record(
-                <Rc<crate::value::Record> as Product>::thaw(v, input)?,
-            ),
-            FrozenValue::Closure(v) => {
-                Self::Function(<Rc<crate::value::Closure> as Product>::thaw(
-                    v, input,
-                )?)
-            }
-            FrozenValue::Meaning(v) => {
-                Self::Meaning(<Rc<crate::ir::owned::Meaning> as Product>::thaw(
-                    v, input,
-                )?)
-            }
-            FrozenValue::Packed(v) => Self::Packed(
-                <Rc<crate::value::Packed> as Product>::thaw(v, input)?,
-            ),
-            FrozenValue::F32(_) | FrozenValue::F64(_) => return Err(invalid()),
-        })
-    }
+fn thaw_prepaid(
+    value: &mut FrozenValue,
+    input: &mut Import<'_>,
+) -> Result<Value> {
+    input.meter.add(TransferBound::Bytes, 1)?;
+    Ok(match value {
+        FrozenValue::Unit => Value::Unit,
+        FrozenValue::Int(v) => Value::Int(i64::thaw(v, input)?),
+        FrozenValue::F32(v) if f32::from_bits(*v).is_finite() => {
+            Value::F32(f32::from_bits(u32::thaw(v, input)?))
+        }
+        FrozenValue::F64(v) if f64::from_bits(*v).is_finite() => {
+            Value::F64(f64::from_bits(u64::thaw(v, input)?))
+        }
+        FrozenValue::Big(v) => {
+            Value::Big(<Rc<crate::value::BigInt> as Product>::thaw(v, input)?)
+        }
+        FrozenValue::Text(v) => {
+            Value::Text(<Rc<String> as Product>::thaw(v, input)?)
+        }
+        FrozenValue::Seq(v) => {
+            Value::Seq(<Rc<Vec<Value>> as Product>::thaw(v, input)?)
+        }
+        FrozenValue::Tuple(v) => {
+            Value::Tuple(<Rc<Vec<Value>> as Product>::thaw(v, input)?)
+        }
+        FrozenValue::Record(v) => Value::Record(
+            <Rc<crate::value::Record> as Product>::thaw(v, input)?,
+        ),
+        FrozenValue::Closure(v) => Value::Function(
+            <Rc<crate::value::Closure> as Product>::thaw(v, input)?,
+        ),
+        FrozenValue::Meaning(v) => {
+            Value::Meaning(<Rc<crate::ir::owned::Meaning> as Product>::thaw(
+                v, input,
+            )?)
+        }
+        FrozenValue::Packed(v) => Value::Packed(
+            <Rc<crate::value::Packed> as Product>::thaw(v, input)?,
+        ),
+        FrozenValue::F32(_) | FrozenValue::F64(_) => return Err(invalid()),
+    })
 }
 
 impl Product for crate::value::Value {
@@ -2102,7 +2101,7 @@ impl Product for crate::value::Value {
     }
     fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         input.meter.allocation::<Self>(4)?;
-        Self::thaw_prepaid(value, input)
+        thaw_prepaid(value, input)
     }
     fn refs(
         value: &Self::Owned,
@@ -2571,7 +2570,7 @@ impl Product for crate::ir::resource_cache::ResourceCache {
         }
         let stamps = FreshStamps(&input.locals);
         input.meter.inspect(|meter| {
-            Self::transfer_reconstruct(&ordinals, &stamps, usize::MAX, meter)
+            stamps::transfer_reconstruct(&ordinals, &stamps, usize::MAX, meter)
         })
     }
     fn refs(

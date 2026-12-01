@@ -1,5 +1,5 @@
 use crate::codec::codec_enum;
-use crate::meter::transfer::{TransferBound, TransferError};
+use crate::meter::transfer::{TransferBound, TransferError, TransferMeter};
 use alloc::string::String;
 
 /// Where a declaration lives.
@@ -27,23 +27,21 @@ codec_enum!(Origin {
     Line(a),
 });
 
-impl crate::meter::transfer::TransferMeter {
-    pub(crate) fn origin(
-        &mut self,
-        origin: &Origin,
-    ) -> Result<Origin, TransferError> {
-        use Origin as O;
-        self.add(TransferBound::Bytes, 1)?;
-        Ok(match origin {
-            O::This => O::This,
-            O::Prelude => O::Prelude,
-            O::Commands => O::Commands,
-            O::Host(name) => O::Host(self.text(name)?),
-            O::File(name) => O::File(self.text(name)?),
-            O::Line(line) => {
-                self.add(TransferBound::Bytes, 8)?;
-                O::Line(*line)
-            }
-        })
-    }
+pub fn origin(
+    meter: &mut TransferMeter,
+    origin: &Origin,
+) -> Result<Origin, TransferError> {
+    use Origin as O;
+    meter.add(TransferBound::Bytes, 1)?;
+    Ok(match origin {
+        O::This => O::This,
+        O::Prelude => O::Prelude,
+        O::Commands => O::Commands,
+        O::Host(name) => O::Host(meter.text(name)?),
+        O::File(name) => O::File(meter.text(name)?),
+        O::Line(line) => {
+            meter.add(TransferBound::Bytes, 8)?;
+            O::Line(*line)
+        }
+    })
 }

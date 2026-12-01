@@ -7,6 +7,7 @@
 //! brought, a definition's, a test's or a global's, is not brought
 //! again. A body's index there never changes while the tables are the
 //! same.
+use crate::capture::copier::Copier;
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::mir::{
     Body, Callee, Operand, Program, Rvalue, Statement, Terminator,
@@ -25,255 +26,248 @@ impl Drop for BodyCopy {
     }
 }
 
-impl crate::capture::copier::Copier {
-    fn mir_scalars<T: Copy>(
-        &self,
-        values: &[T],
-    ) -> Result<Vec<T>, crate::meter::RunBound> {
-        self.meter.edges(values.len())?;
-        Ok(values.to_vec())
+fn mir_scalars<T: Copy>(
+    copier: &Copier,
+    values: &[T],
+) -> Result<Vec<T>, crate::meter::RunBound> {
+    copier.meter.edges(values.len())?;
+    Ok(values.to_vec())
+}
+fn mir_body(
+    body_copier: &Copier,
+    body: &Body,
+) -> Result<BodyCopy, crate::meter::RunBound> {
+    body_copier.meter.nodes(1)?;
+    let mut owned = BodyCopy(Some(Body {
+        node: body.node,
+        arity: body.arity,
+        captures: body.captures,
+        binding: None,
+        hidden: Vec::new(),
+        locals: Vec::new(),
+        blocks: Vec::new(),
+    }));
+    let copied = owned.0.as_mut().expect("owned body copy");
+    copied.hidden = mir_scalars(body_copier, &body.hidden)?;
+    if let Some(binding) = &body.binding {
+        body_copier.meter.nodes(1)?;
+        copied.binding = Some(crate::mir::OpenBinding {
+            callee_capture: binding.callee_capture,
+            open: mir_scalars(body_copier, &binding.open)?,
+        });
     }
-    fn mir_body(
-        &self,
-        body: &Body,
-    ) -> Result<BodyCopy, crate::meter::RunBound> {
-        self.meter.nodes(1)?;
-        let mut owned = BodyCopy(Some(Body {
-            node: body.node,
-            arity: body.arity,
-            captures: body.captures,
-            binding: None,
-            hidden: Vec::new(),
-            locals: Vec::new(),
-            blocks: Vec::new(),
-        }));
-        let copied = owned.0.as_mut().expect("owned body copy");
-        copied.hidden = self.mir_scalars(&body.hidden)?;
-        if let Some(binding) = &body.binding {
-            self.meter.nodes(1)?;
-            copied.binding = Some(crate::mir::OpenBinding {
-                callee_capture: binding.callee_capture,
-                open: self.mir_scalars(&binding.open)?,
-            });
-        }
-        self.meter.edges(body.locals.len())?;
-        for local in &body.locals {
-            self.meter.nodes(1)?;
-            copied.locals.push(crate::mir::Local {
-                ty: self.ty(&local.ty)?,
-                slot: local.slot,
-            });
-        }
-        self.meter.edges(body.blocks.len())?;
-        for block in &body.blocks {
-            self.meter.nodes(1)?;
-            copied.blocks.push(crate::mir::Block {
-                statements: Vec::new(),
-                terminator: Terminator::Unreachable,
-                nodes: self.mir_scalars(&block.nodes)?,
-            });
-            let copied = copied.blocks.last_mut().expect("owned block copy");
-            self.meter.edges(block.statements.len())?;
-            for statement in &block.statements {
-                self.meter.nodes(1)?;
-                copied.statements.push(match statement {
-                    Statement::Assign(local, value) => {
-                        Statement::Assign(*local, self.mir_rvalue(value)?)
-                    }
-                    Statement::Charge(nodes) => {
-                        Statement::Charge(self.mir_scalars(nodes)?)
-                    }
-                    Statement::Store { definition, value } => {
-                        Statement::Store {
-                            definition: *definition,
-                            value: *value,
-                        }
-                    }
-                    Statement::Enter { entry, value } => Statement::Enter {
-                        entry: *entry,
-                        value: *value,
-                    },
-                    Statement::Push { key, value } => Statement::Push {
-                        key: *key,
-                        value: *value,
-                    },
-                    Statement::Pop => Statement::Pop,
-                    Statement::Line(value) => Statement::Line(*value),
-                });
-            }
-            copied.terminator = self.mir_terminator(&block.terminator)?;
-        }
-        Ok(owned)
+    body_copier.meter.edges(body.locals.len())?;
+    for local in &body.locals {
+        body_copier.meter.nodes(1)?;
+        copied.locals.push(crate::mir::Local {
+            ty: body_copier.ty(&local.ty)?,
+            slot: local.slot,
+        });
     }
-    fn mir_rvalue(
-        &self,
-        value: &Rvalue,
-    ) -> Result<Rvalue, crate::meter::RunBound> {
-        self.meter.nodes(1)?;
-        Ok(match value {
-            Rvalue::Use(value) => Rvalue::Use(*value),
-            Rvalue::Admit { values, spot } => Rvalue::Admit {
-                values: *values,
-                spot: *spot,
-            },
-            Rvalue::Construct {
-                meaning,
-                constructor,
-                fields,
-            } => Rvalue::Construct {
-                meaning: *meaning,
-                constructor: *constructor,
-                fields: self.mir_scalars(fields)?,
-            },
-            Rvalue::Tuple(values) => Rvalue::Tuple(self.mir_scalars(values)?),
-            Rvalue::Array(values) => Rvalue::Array(self.mir_scalars(values)?),
-            Rvalue::Repeat { value, length } => Rvalue::Repeat {
-                value: *value,
-                length: *length,
-            },
-            Rvalue::Field(value, index) => Rvalue::Field(*value, *index),
-            Rvalue::Length(value) => Rvalue::Length(*value),
+    body_copier.meter.edges(body.blocks.len())?;
+    for block in &body.blocks {
+        body_copier.meter.nodes(1)?;
+        copied.blocks.push(crate::mir::Block {
+            statements: Vec::new(),
+            terminator: Terminator::Unreachable,
+            nodes: mir_scalars(body_copier, &block.nodes)?,
+        });
+        let copied = copied.blocks.last_mut().expect("owned block copy");
+        body_copier.meter.edges(block.statements.len())?;
+        for statement in &block.statements {
+            body_copier.meter.nodes(1)?;
+            copied.statements.push(match statement {
+                Statement::Assign(local, value) => {
+                    Statement::Assign(*local, mir_rvalue(body_copier, value)?)
+                }
+                Statement::Charge(nodes) => {
+                    Statement::Charge(mir_scalars(body_copier, nodes)?)
+                }
+                Statement::Store { definition, value } => Statement::Store {
+                    definition: *definition,
+                    value: *value,
+                },
+                Statement::Enter { entry, value } => Statement::Enter {
+                    entry: *entry,
+                    value: *value,
+                },
+                Statement::Push { key, value } => Statement::Push {
+                    key: *key,
+                    value: *value,
+                },
+                Statement::Pop => Statement::Pop,
+                Statement::Line(value) => Statement::Line(*value),
+            });
+        }
+        copied.terminator = mir_terminator(body_copier, &block.terminator)?;
+    }
+    Ok(owned)
+}
+fn mir_rvalue(
+    copier: &Copier,
+    value: &Rvalue,
+) -> Result<Rvalue, crate::meter::RunBound> {
+    copier.meter.nodes(1)?;
+    Ok(match value {
+        Rvalue::Use(value) => Rvalue::Use(*value),
+        Rvalue::Admit { values, spot } => Rvalue::Admit {
+            values: *values,
+            spot: *spot,
+        },
+        Rvalue::Construct {
+            meaning,
+            constructor,
+            fields,
+        } => Rvalue::Construct {
+            meaning: *meaning,
+            constructor: *constructor,
+            fields: mir_scalars(copier, fields)?,
+        },
+        Rvalue::Tuple(values) => Rvalue::Tuple(mir_scalars(copier, values)?),
+        Rvalue::Array(values) => Rvalue::Array(mir_scalars(copier, values)?),
+        Rvalue::Repeat { value, length } => Rvalue::Repeat {
+            value: *value,
+            length: *length,
+        },
+        Rvalue::Field(value, index) => Rvalue::Field(*value, *index),
+        Rvalue::Length(value) => Rvalue::Length(*value),
+        Rvalue::Closure {
+            body,
+            captures,
+            meanings,
+        } => {
+            let captures = mir_scalars(copier, captures)?;
             Rvalue::Closure {
-                body,
+                body: *body,
                 captures,
-                meanings,
-            } => {
-                let captures = self.mir_scalars(captures)?;
-                Rvalue::Closure {
-                    body: *body,
-                    captures,
-                    meanings: self.types(meanings)?,
-                }
+                meanings: copier.types(meanings)?,
             }
-            Rvalue::Wrap {
-                meaning,
-                constructor,
-                value,
-            } => Rvalue::Wrap {
-                meaning: *meaning,
-                constructor: *constructor,
-                value: *value,
-            },
+        }
+        Rvalue::Wrap {
+            meaning,
+            constructor,
+            value,
+        } => Rvalue::Wrap {
+            meaning: *meaning,
+            constructor: *constructor,
+            value: *value,
+        },
+        Rvalue::Cast {
+            row,
+            from,
+            to,
+            value,
+        } => {
+            let mut types = typework::copy_type(from, &copier.meter)?;
+            copier.meter.edges(1)?;
+            types.0.push(copier.ty(to)?);
+            let to = types.0.pop().expect("copied cast target");
             Rvalue::Cast {
-                row,
-                from,
+                row: *row,
+                from: types.0.pop().expect("copied cast source"),
                 to,
-                value,
-            } => {
-                let mut types = typework::copy_type(from, &self.meter)?;
-                self.meter.edges(1)?;
-                types.0.push(self.ty(to)?);
-                let to = types.0.pop().expect("copied cast target");
-                Rvalue::Cast {
-                    row: *row,
-                    from: types.0.pop().expect("copied cast source"),
-                    to,
-                    value: *value,
-                }
+                value: *value,
             }
+        }
+        Rvalue::Convert {
+            mode,
+            predicate,
+            value,
+        } => {
+            let mut predicate =
+                typework::copy_predicate(predicate, &copier.meter)?;
             Rvalue::Convert {
-                mode,
-                predicate,
-                value,
-            } => {
-                let mut predicate =
-                    typework::copy_predicate(predicate, &self.meter)?;
-                Rvalue::Convert {
-                    mode: *mode,
-                    predicate: predicate
-                        .0
-                        .pop()
-                        .expect("copied conversion predicate"),
-                    value: *value,
-                }
+                mode: *mode,
+                predicate: predicate
+                    .0
+                    .pop()
+                    .expect("copied conversion predicate"),
+                value: *value,
             }
-            Rvalue::Pack { tag, value } => Rvalue::Pack {
-                tag: self.ty(tag)?,
-                value: *value,
-            },
-            Rvalue::Native { op, args } => Rvalue::Native {
-                op: *op,
-                args: self.mir_scalars(args)?,
-            },
-        })
-    }
-    fn mir_terminator(
-        &self,
-        terminator: &Terminator,
-    ) -> Result<Terminator, crate::meter::RunBound> {
-        self.meter.nodes(1)?;
-        Ok(match terminator {
-            Terminator::Goto(block) => Terminator::Goto(*block),
-            Terminator::Switch {
-                value,
-                cases,
-                otherwise,
-            } => Terminator::Switch {
-                value: *value,
-                cases: self.mir_scalars(cases)?,
-                otherwise: *otherwise,
-            },
+        }
+        Rvalue::Pack { tag, value } => Rvalue::Pack {
+            tag: copier.ty(tag)?,
+            value: *value,
+        },
+        Rvalue::Native { op, args } => Rvalue::Native {
+            op: *op,
+            args: mir_scalars(copier, args)?,
+        },
+    })
+}
+fn mir_terminator(
+    copier: &Copier,
+    terminator: &Terminator,
+) -> Result<Terminator, crate::meter::RunBound> {
+    copier.meter.nodes(1)?;
+    Ok(match terminator {
+        Terminator::Goto(block) => Terminator::Goto(*block),
+        Terminator::Switch {
+            value,
+            cases,
+            otherwise,
+        } => Terminator::Switch {
+            value: *value,
+            cases: mir_scalars(copier, cases)?,
+            otherwise: *otherwise,
+        },
+        Terminator::Test {
+            predicate,
+            value,
+            pass,
+            fail,
+        } => {
+            let mut predicate =
+                typework::copy_predicate(predicate, &copier.meter)?;
             Terminator::Test {
-                predicate,
-                value,
-                pass,
-                fail,
-            } => {
-                let mut predicate =
-                    typework::copy_predicate(predicate, &self.meter)?;
-                Terminator::Test {
-                    predicate: predicate
-                        .0
-                        .pop()
-                        .expect("copied test predicate"),
-                    value: *value,
-                    pass: *pass,
-                    fail: *fail,
-                }
+                predicate: predicate.0.pop().expect("copied test predicate"),
+                value: *value,
+                pass: *pass,
+                fail: *fail,
             }
+        }
+        Terminator::Call {
+            callee,
+            args,
+            meanings,
+            dest,
+            target,
+        } => {
+            let args = mir_scalars(copier, args)?;
+            let mut meanings =
+                crate::ir::owned::Forest(copier.types(meanings)?);
+            let callee = match callee {
+                Callee::Body(body) => Callee::Body(*body),
+                Callee::Native(op) => Callee::Native(*op),
+                Callee::Host(declaration) => Callee::Host(*declaration),
+                Callee::Value(value) => Callee::Value(*value),
+                Callee::Derived { kind, ty } => Callee::Derived {
+                    kind: *kind,
+                    ty: copier.ty(ty)?,
+                },
+                Callee::Dispatch { member, witness } => Callee::Dispatch {
+                    member: *member,
+                    witness: match witness {
+                        crate::mir::Witness::Value(value) => {
+                            crate::mir::Witness::Value(*value)
+                        }
+                        crate::mir::Witness::Meaning(ty) => {
+                            crate::mir::Witness::Meaning(copier.ty(ty)?)
+                        }
+                    },
+                },
+            };
             Terminator::Call {
                 callee,
                 args,
-                meanings,
-                dest,
-                target,
-            } => {
-                let args = self.mir_scalars(args)?;
-                let mut meanings =
-                    crate::ir::owned::Forest(self.types(meanings)?);
-                let callee = match callee {
-                    Callee::Body(body) => Callee::Body(*body),
-                    Callee::Native(op) => Callee::Native(*op),
-                    Callee::Host(declaration) => Callee::Host(*declaration),
-                    Callee::Value(value) => Callee::Value(*value),
-                    Callee::Derived { kind, ty } => Callee::Derived {
-                        kind: *kind,
-                        ty: self.ty(ty)?,
-                    },
-                    Callee::Dispatch { member, witness } => Callee::Dispatch {
-                        member: *member,
-                        witness: match witness {
-                            crate::mir::Witness::Value(value) => {
-                                crate::mir::Witness::Value(*value)
-                            }
-                            crate::mir::Witness::Meaning(ty) => {
-                                crate::mir::Witness::Meaning(self.ty(ty)?)
-                            }
-                        },
-                    },
-                };
-                Terminator::Call {
-                    callee,
-                    args,
-                    meanings: core::mem::take(&mut meanings.0),
-                    dest: *dest,
-                    target: *target,
-                }
+                meanings: core::mem::take(&mut meanings.0),
+                dest: *dest,
+                target: *target,
             }
-            Terminator::Return => Terminator::Return,
-            Terminator::Unreachable => Terminator::Unreachable,
-        })
-    }
+        }
+        Terminator::Return => Terminator::Return,
+        Terminator::Unreachable => Terminator::Unreachable,
+    })
 }
 
 /// Unpublished original join destination. The caller proves lineage/generations
@@ -360,7 +354,7 @@ pub fn prepare(
             prepared.program.as_mut().expect("scratch destination");
         meter.edges(kept.bodies.len())?;
         for body in &kept.bodies {
-            let mut body = copier.mir_body(body)?;
+            let mut body = mir_body(&copier, body)?;
             destination
                 .bodies
                 .push(body.0.take().expect("completed kept body copy"));
@@ -385,10 +379,10 @@ pub fn prepare(
                 | crate::value::Value::Packed(_) => value.clone(),
             });
         }
-        destination.definitions = copier.mir_scalars(&kept.definitions)?;
-        destination.tests = copier.mir_scalars(&kept.tests)?;
-        destination.globals = copier.mir_scalars(&kept.globals)?;
-        destination.inits = copier.mir_scalars(&kept.inits)?;
+        destination.definitions = mir_scalars(&copier, &kept.definitions)?;
+        destination.tests = mir_scalars(&copier, &kept.tests)?;
+        destination.globals = mir_scalars(&copier, &kept.globals)?;
+        destination.inits = mir_scalars(&copier, &kept.inits)?;
         destination.main = kept.main;
         destination.input = kept.input;
         meter.nodes(kept.receiver_adapters.len())?;
@@ -422,7 +416,7 @@ fn copy_receiver_context(
     copier.meter.nodes(1)?;
     Ok(Some(crate::mir::ReceiverContext {
         input_contract: context.input_contract,
-        input_parameters: copier.mir_scalars(&context.input_parameters)?,
+        input_parameters: mir_scalars(copier, &context.input_parameters)?,
         receiver_meaning: context.receiver_meaning,
         comparison: context.comparison,
         protocol_result: context.protocol_result.clone(),
@@ -787,10 +781,12 @@ impl<'a> Joining<'a> {
     /// A body of `program` with its body and constant indices in `kept`.
     fn renumbered(&mut self, body: &Body) -> Result<Body, RunError> {
         let mut owned = match &self.meter {
-            Some(meter) => crate::capture::copier::Copier {
-                meter: Rc::clone(meter),
-            }
-            .mir_body(body)?,
+            Some(meter) => mir_body(
+                &Copier {
+                    meter: Rc::clone(meter),
+                },
+                body,
+            )?,
             None => BodyCopy(Some(body.clone())),
         };
         let body = owned.0.as_mut().expect("owned renumbered body");

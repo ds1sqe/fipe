@@ -1,18 +1,16 @@
 //! Queries use original declarations and disposable inference/cache state.
-use super::declare::check_declarations;
-use super::{catalog::Interface, Infer};
+use super::{catalog::Interface, declare::check_declarations, Infer};
 use crate::typed::lowering::{ConversionMode, Derived, Mode, Rebuild};
 use crate::{
     ast::{
         self, Entry, ExprId, ExprKind, ItemKind, Name, PatternId, PatternKind,
         TypeId, TypeKind,
     },
-    decl::{Declarations, Kind},
+    decl::{origin::origin, Declarations, Kind},
     limits::meanings::{canonical_body_type, meaning, walked_members},
     meter::interface::{Bound, Error, InterfaceMeter, Limits},
     meter::transfer::{TransferBound, TransferError, TransferMeter},
-    resolve::sources::SourceContext,
-    resolve::{self, Origin, Resolved, Target},
+    resolve::{self, sources::SourceContext, Origin, Resolved, Target},
     token::Span,
     typed::contract::{SourceContract, SourceExpression},
     typed::{self, files::FileCache, Selected},
@@ -225,7 +223,7 @@ impl Projection {
             modules: self
                 .modules
                 .iter()
-                .map(|module| meter.origin(module))
+                .map(|module| origin(meter, module))
                 .collect::<Result<_, _>>()?,
             members: self.members,
         })
@@ -334,7 +332,9 @@ impl Projection {
                     meter.allocation::<Identity>(1)?;
                     Atom::Global(Box::new(identity.transfer_copy(meter)?))
                 }
-                Atom::Origin(origin) => Atom::Origin(meter.origin(origin)?),
+                Atom::Origin(origin) => {
+                    Atom::Origin(self::origin(meter, origin)?)
+                }
                 Atom::Place(place) => {
                     use typed::Place as P;
                     meter.add(TransferBound::Bytes, 1)?;
@@ -412,7 +412,7 @@ impl Projection {
         meter.payload::<Origin>(self.modules.len())?;
         meter.grow(&mut copied.modules, self.modules.len())?;
         for module in &self.modules {
-            copied.modules.push(meter.origin(module)?);
+            copied.modules.push(origin(meter, module)?);
         }
         Ok(copied)
     }
@@ -426,7 +426,7 @@ impl Identity {
         meter.node()?;
         meter.add(TransferBound::Bytes, 11)?;
         let mut copied = Self {
-            origin: meter.origin(&self.origin)?,
+            origin: origin(meter, &self.origin)?,
             owner: None,
             name: meter.text(&self.name)?,
             claim: None,
@@ -436,7 +436,7 @@ impl Identity {
         };
         if let Some(owner) = &self.owner {
             copied.owner = Some(TypeName {
-                origin: meter.origin(&owner.origin)?,
+                origin: origin(meter, &owner.origin)?,
                 name: meter.text(&owner.name)?,
             });
         }

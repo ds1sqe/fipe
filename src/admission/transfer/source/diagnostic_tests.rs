@@ -1,4 +1,5 @@
 use super::*;
+use crate::admission::transfer;
 use crate::{admission::TransferLimits, infer, typed};
 
 #[test]
@@ -21,7 +22,7 @@ fn deep_diagnostic_causes_are_omitted_from_the_packet() {
             }
         )],
     });
-    let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
+    let mut meter = transfer::new(TransferLimits::default()).unwrap();
     let mut out = Export::new(&mut meter);
     let mut frozen = typed.freeze(&mut out).unwrap();
     let mut input = Import {

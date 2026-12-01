@@ -14,7 +14,7 @@ use alloc::{string::String, vec::Vec};
 
 pub(crate) mod claims;
 pub(crate) mod docs;
-mod origin;
+pub(crate) mod origin;
 pub(crate) mod spots;
 pub(crate) mod unchecked;
 pub use origin::Origin;

@@ -21,6 +21,7 @@ pub use crate::meter::{
 };
 pub use cache::Store;
 pub use input::{AcquireError, InputDescriptor};
+pub use interface::check_cached;
 pub use producer::{
     CheckedAccepted, CheckedReport, CheckedSession, CheckedWithdrawal,
     Executable,

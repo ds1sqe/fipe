@@ -214,6 +214,8 @@ fn each_entry_count_counts_once() {
     for (name, take) in frame {
         removed(name, |f| (0, take(&mut f.s.frame)));
     }
+    // A line's module adds its nodes and no bytes, and its typing the
+    // nodes of its expressions' and bindings' types.
     // Isolate the parsed and typed lines from the frame's other charges.
     let mut f = fixture();
     for (_, take) in frame {
@@ -231,7 +233,8 @@ fn each_entry_count_counts_once() {
     let after = f.s.admission_copy_size();
     assert_eq!(
         (before.0 - after.0, before.1 - after.1),
-        (0, f.line_nodes + types)
+        (0, f.line_nodes + types),
+        "frame lines"
     );
     removed("declared expressions", |f| {
         (0, f.s.declared.expressions.take().len())

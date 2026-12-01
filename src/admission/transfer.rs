@@ -180,35 +180,33 @@ fn canonical_big(negative: bool, magnitude: &crate::token::Magnitude) -> bool {
     })
 }
 
-impl TransferMeter {
-    pub(crate) fn new(limits: TransferLimits) -> Result<Self, TransferError> {
-        let allocation = core::mem::size_of::<RunMeter>()
-            + core::mem::size_of::<crate::meter::TransferAllocations>()
-            + 4 * core::mem::size_of::<usize>();
-        if allocation > limits.allocations {
-            return Err(bounded(TransferBound::Allocations));
-        }
-        let allocations =
-            Rc::new(crate::meter::TransferAllocations::new(limits.allocations));
-        let mut meter = Self {
-            run: Rc::new(RunMeter::for_transfer(
-                limits.run,
-                Rc::clone(&allocations),
-            )),
-            limits,
-            used: TransferCharges::default(),
-            inspecting: false,
-            data_only: false,
-            trusted: false,
-            allocations,
-        };
-        meter.add(TransferBound::Allocations, allocation)?;
-        // Iterative root/failure guards start with a Value worklist.
-        meter.allocation::<Value>(4)?;
-        meter.add(TransferBound::Roots, 1)?;
-        meter.add(TransferBound::Bytes, HEADER)?;
-        Ok(meter)
+pub fn new(limits: TransferLimits) -> Result<TransferMeter, TransferError> {
+    let allocation = core::mem::size_of::<RunMeter>()
+        + core::mem::size_of::<crate::meter::TransferAllocations>()
+        + 4 * core::mem::size_of::<usize>();
+    if allocation > limits.allocations {
+        return Err(bounded(TransferBound::Allocations));
     }
+    let allocations =
+        Rc::new(crate::meter::TransferAllocations::new(limits.allocations));
+    let mut meter = TransferMeter {
+        run: Rc::new(RunMeter::for_transfer(
+            limits.run,
+            Rc::clone(&allocations),
+        )),
+        limits,
+        used: TransferCharges::default(),
+        inspecting: false,
+        data_only: false,
+        trusted: false,
+        allocations,
+    };
+    meter.add(TransferBound::Allocations, allocation)?;
+    // Iterative root/failure guards start with a Value worklist.
+    meter.allocation::<Value>(4)?;
+    meter.add(TransferBound::Roots, 1)?;
+    meter.add(TransferBound::Bytes, HEADER)?;
+    Ok(meter)
 }
 
 #[cfg(test)]
@@ -216,7 +214,7 @@ fn freeze(
     value: &Value,
     limits: TransferLimits,
 ) -> Result<TransferPacket, TransferError> {
-    freeze_data(value, TransferMeter::new(limits)?)
+    freeze_data(value, new(limits)?)
 }
 
 fn freeze_data(
@@ -243,7 +241,7 @@ fn thaw(
     {
         return Err(invalid());
     }
-    let mut meter = TransferMeter::new(limits)?;
+    let mut meter = new(limits)?;
     thaw_data(packet, &mut meter)
 }
 
@@ -338,7 +336,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         if !crate::admission::machine::transfer_idle(&self.machine) {
             return Err(RunError::RunPaused.into());
         }
-        let mut meter = TransferMeter::new(limits)?;
+        let mut meter = new(limits)?;
         let mut source = false;
         meter.observe(|meter| {
             Ok(crate::vm::retained::visit_values(
@@ -400,7 +398,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
                 let Contents::Source(snapshot) = &mut packet.contents else {
                     return Err(invalid());
                 };
-                let mut meter = TransferMeter::new(limits)?;
+                let mut meter = new(limits)?;
                 let run = source::Owner::new(snapshot.thaw(&mut meter)?);
                 if !packet.matches_content(&meter) {
                     return Err(invalid());
@@ -429,7 +427,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
             {
                 return Err(invalid());
             }
-            let mut meter = TransferMeter::new(limits)?;
+            let mut meter = new(limits)?;
             let value = source::Owner::new(thaw_data(&mut packet, &mut meter)?);
             meter.allocation::<usize>(2)?;
             let machine = Self::new(profile, fuel);
@@ -471,7 +469,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         &self,
         limits: TransferLimits,
     ) -> Result<Capture, TransferError> {
-        let mut meter = TransferMeter::new(limits)?;
+        let mut meter = new(limits)?;
         let run = source::Owner::new(
             meter.observe(|meter| self.capture_using(meter))?,
         );
@@ -504,7 +502,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
             }
             .into());
         }
-        let mut meter = TransferMeter::new(limits)?;
+        let mut meter = new(limits)?;
         let run = source::Owner::new(capture.snapshot.thaw(&mut meter)?);
         meter.inspect(|meter| {
             meter.observe(|meter| {

@@ -547,7 +547,7 @@ fn measure_entries_against_the_gates() {
 }
 
 // The store path. Entries are written by `check_script_cached` and
-// `Interface::check_cached` into an in-memory store that counts puts.
+// `admission::check_cached` into an in-memory store that counts puts.
 
 use super::{InterfaceKey, Keys, Kind, Miss, Store};
 use crate::admission::{CheckedReport, PrepareError, RunLimits};
@@ -1139,7 +1139,7 @@ fn interface_entries_hit_and_refuse_corruption() {
         Interface::check(&declarations, &files, Limits::default()).unwrap();
     let store = Memory::default();
     let check = || {
-        Interface::check_cached(
+        crate::admission::check_cached(
             &declarations,
             &files,
             Limits::default(),

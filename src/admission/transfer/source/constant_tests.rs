@@ -1,12 +1,12 @@
 extern crate std;
 use super::super::Owner;
 use super::*;
+use crate::admission::transfer;
 use crate::admission::TransferLimits;
-use crate::meter::transfer::TransferMeter;
 
 #[test]
 fn prepared_constant_tree_rejects_an_unreferenced_node() {
-    let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
+    let mut meter = transfer::new(TransferLimits::default()).unwrap();
     let mut input = Import {
         meter: &mut meter,
         locals: Vec::new(),
@@ -34,11 +34,11 @@ fn deep_prepared_constants_copy_and_drop_on_a_small_stack() {
                 depth: 10_001,
                 ..TransferLimits::default()
             };
-            let mut meter = TransferMeter::new(limits).unwrap();
+            let mut meter = transfer::new(limits).unwrap();
             let mut out = Export::new(&mut meter);
             let mut frozen = source.get().freeze(&mut out).unwrap();
             assert_eq!(frozen.0.len(), 10_001);
-            let mut meter = TransferMeter::new(limits).unwrap();
+            let mut meter = transfer::new(limits).unwrap();
             let mut input = Import {
                 meter: &mut meter,
                 locals: Vec::new(),
@@ -60,7 +60,7 @@ fn deep_prepared_constants_copy_and_drop_on_a_small_stack() {
                 depth: 10_000,
                 ..limits
             };
-            let mut meter = TransferMeter::new(less).unwrap();
+            let mut meter = transfer::new(less).unwrap();
             let mut out = Export::new(&mut meter);
             assert!(matches!(
                 source.get().freeze(&mut out),
@@ -69,7 +69,7 @@ fn deep_prepared_constants_copy_and_drop_on_a_small_stack() {
                     ..
                 })
             ));
-            let mut meter = TransferMeter::new(less).unwrap();
+            let mut meter = transfer::new(less).unwrap();
             let mut input = Import {
                 meter: &mut meter,
                 locals: Vec::new(),

@@ -1,5 +1,6 @@
 extern crate std;
 use super::super::*;
+use crate::admission::transfer;
 use crate::admission::{
     CheckedMachine, CheckedSession, Limits, ProducerLimits, Profile,
     ProfileLimits, RunLimits, TransferLimits,
@@ -15,7 +16,7 @@ use crate::value::Value;
 )]
 fn failed_copies_and_staged_proof_leave_source_values_fuel_and_stamps() {
     fn stamps(code: &crate::admission::Executable) -> Vec<(usize, Rc<()>)> {
-        let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
+        let mut meter = transfer::new(TransferLimits::default()).unwrap();
         let tables = code.0.catalog.tables.borrow();
         tables
             .resource_cache
@@ -191,7 +192,7 @@ fn whole_source_packet_and_staged_owner_drop_on_a_small_stack() {
                     allocations: 1024 * 1024 * 1024,
                     ..TransferLimits::default()
                 };
-                let mut meter = TransferMeter::new(limits).unwrap();
+                let mut meter = transfer::new(limits).unwrap();
                 let mut run = Owner::new(
                     machine
                         .transfer_export(
@@ -334,7 +335,7 @@ fn callable_import_quotas_accept_exact_and_refuse_one_less() {
         ..TransferLimits::default()
     };
     let mut sample = machine.export(&root, generous).unwrap();
-    let mut meter = TransferMeter::new(generous).unwrap();
+    let mut meter = transfer::new(generous).unwrap();
     let run =
         Owner::new(sample.contents.source_mut().thaw(&mut meter).unwrap());
     let staged = meter

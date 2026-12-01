@@ -1,9 +1,9 @@
 use super::*;
+use crate::admission::transfer;
 use crate::admission::{
     CheckedSession, Limits, ProducerLimits, RunBound, RunError, TransferError,
     TransferLimits,
 };
-use crate::meter::transfer::TransferMeter;
 
 #[test]
 fn checked_resolution_copy_pays_exact_and_one_less() {
@@ -21,14 +21,14 @@ fn checked_resolution_copy_pays_exact_and_one_less() {
     };
     let report = report.unwrap();
     let source = report.resolved().expect("original checked resolution");
-    let mut measured = TransferMeter::new(TransferLimits::default()).unwrap();
+    let mut measured = transfer::new(TransferLimits::default()).unwrap();
     assert_eq!(source.transfer_copy(&mut measured).unwrap(), *source);
     let required = measured.finish().run.nodes;
     assert!(required > 0);
     for nodes in [required, required - 1] {
         let mut limits = TransferLimits::default();
         limits.run.nodes = nodes;
-        let mut meter = TransferMeter::new(limits).unwrap();
+        let mut meter = transfer::new(limits).unwrap();
         let result = source.transfer_copy(&mut meter);
         if nodes == required {
             assert_eq!(result.unwrap(), *source);

@@ -1115,7 +1115,7 @@ impl Executable {
     /// producer's entry, and the context and script entries only when it
     /// has no diagnostic.
     ///
-    /// Unlike [`Interface::check_cached`],
+    /// Unlike [`super::check_cached`],
     /// nothing a caller can read differs on a hit: the report's source,
     /// warnings, diagnostics and entries and the executable's source,
     /// charges and run are the cold ones. The stored entries omit

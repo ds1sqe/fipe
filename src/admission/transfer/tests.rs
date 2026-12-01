@@ -1,6 +1,6 @@
 #[test]
 fn prepaid_layout_counters_leave_opaque_proof_observation_active() {
-    let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
+    let mut meter = new(TransferLimits::default()).unwrap();
     meter
         .observe(|meter| {
             let before = meter.allocations.used.get();
@@ -92,7 +92,7 @@ fn numeric_data_exports_and_imports_enforce_value_invariants() {
         Value::F64(f64::MAX),
     ] {
         let mut packet = freeze(&value, TransferLimits::default()).unwrap();
-        let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
+        let mut meter = new(TransferLimits::default()).unwrap();
         let restored = thaw_data(&mut packet, &mut meter).unwrap();
         match (value, restored) {
             (Value::F32(a), Value::F32(b)) => {
@@ -108,7 +108,7 @@ fn numeric_data_exports_and_imports_enforce_value_invariants() {
         freeze(&Value::F64(1.0), TransferLimits::default()).unwrap();
     packet.contents.data_mut().root =
         source::FrozenValue::F64(f64::NAN.to_bits());
-    let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
+    let mut meter = new(TransferLimits::default()).unwrap();
     assert!(matches!(
         thaw_data(&mut packet, &mut meter),
         Err(TransferError::InvalidPacket { .. })
@@ -134,12 +134,12 @@ fn transfer_allocation_observer_shares_explicit_layout_charges() {
         assert_eq!(meter.allocations.used.get(), before);
         Ok(())
     };
-    let mut measured = TransferMeter::new(TransferLimits::default()).unwrap();
+    let mut measured = new(TransferLimits::default()).unwrap();
     operation(&mut measured).unwrap();
     let used = measured.finish();
     assert_eq!(used.run.work, 17);
     for less in [false, true] {
-        let mut meter = TransferMeter::new(TransferLimits {
+        let mut meter = new(TransferLimits {
             allocations: used.allocations - usize::from(less),
             ..TransferLimits::default()
         })
@@ -158,7 +158,7 @@ fn transfer_allocation_observer_shares_explicit_layout_charges() {
             assert_eq!(meter.finish(), used);
         }
     }
-    let mut overflow = TransferMeter::new(TransferLimits {
+    let mut overflow = new(TransferLimits {
         allocations: usize::MAX,
         run: RunLimits {
             work: u64::MAX,
@@ -275,7 +275,7 @@ fn import_data_quotas_are_inclusive_and_failure_keeps_packet() {
     ]);
     let make = || freeze(&value, TransferLimits::default()).unwrap();
     let mut sample = make();
-    let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
+    let mut meter = new(TransferLimits::default()).unwrap();
     let decoded =
         source::Owner::new(thaw_data(&mut sample, &mut meter).unwrap());
     meter.allocation::<usize>(2).unwrap(); // destination identity
@@ -452,7 +452,7 @@ fn data_depth_includes_the_full_height_of_an_aliased_child() {
         let mut packet =
             freeze(&Value::seq(parts), TransferLimits::default()).unwrap();
         assert_eq!(packet.charges().depth, 4);
-        let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
+        let mut meter = new(TransferLimits::default()).unwrap();
         thaw_data(&mut packet, &mut meter).unwrap();
         assert_eq!(meter.finish().depth, 4);
     }

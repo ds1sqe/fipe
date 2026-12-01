@@ -42,8 +42,9 @@ use cache::Cache;
 
 use fipe::{
     admission::{
-        AcquireError, CallId, CheckedMachine, InputDescriptor, Interface,
-        Limits, Profile, RunBound, RunError, RunLimits, RunView, Store,
+        check_cached, AcquireError, CallId, CheckedMachine, InputDescriptor,
+        Interface, Limits, Profile, RunBound, RunError, RunLimits, RunView,
+        Store,
     },
     decl::Declarations,
     embed::{Outcome, Reply},
@@ -225,9 +226,7 @@ impl SourceProfile {
         store
             .map_or_else(
                 || Interface::check(&declarations, &[], limits),
-                |store| {
-                    Interface::check_cached(&declarations, &[], limits, store)
-                },
+                |store| check_cached(&declarations, &[], limits, store),
             )
             .unwrap_or_else(|error| panic!("the {self:?} interface: {error:?}"))
     }

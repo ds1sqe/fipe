@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::admission::transfer;
 use crate::admission::{
     CheckedMachine, CheckedSession, Limits, ProducerLimits, Profile,
     ProfileLimits, RunLimits, TransferLimits,
@@ -32,7 +33,7 @@ fn malformed_numeric_source_nodes_refuse_before_reconstruction() {
         FrozenValue::F64(f64::NAN.to_bits()),
         FrozenValue::F64(f64::NEG_INFINITY.to_bits()),
     ] {
-        let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
+        let mut meter = transfer::new(TransferLimits::default()).unwrap();
         let mut input = Import {
             meter: &mut meter,
             locals: Vec::new(),
@@ -54,7 +55,7 @@ fn malformed_numeric_source_nodes_refuse_before_reconstruction() {
             negative,
             magnitude: crate::token::Magnitude::parse(number, 10).unwrap(),
         }));
-        let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
+        let mut meter = transfer::new(TransferLimits::default()).unwrap();
         let mut input = Import {
             meter: &mut meter,
             locals: Vec::new(),
@@ -439,7 +440,7 @@ fn the_program_index_scan_is_charged_per_index() {
         + program.tests.len();
     assert!(indices > 4, "{indices}");
     for (work, admitted) in [(indices - 1, false), (indices, true)] {
-        let meter = TransferMeter::new(TransferLimits {
+        let meter = transfer::new(TransferLimits {
             run: RunLimits {
                 work: u64::try_from(work).unwrap(),
                 ..RunLimits::default()

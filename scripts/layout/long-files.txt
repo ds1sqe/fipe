@@ -5,7 +5,7 @@
 9369 src/admission/graph.rs
 2554 src/admission/producer.rs
 2999 src/admission/runtime.rs
-2596 src/admission/transfer/source.rs
+2595 src/admission/transfer/source.rs
 1072 src/check/evaluate.rs
 1121 src/check/lower.rs
 1819 src/check/lower/emit.rs
@@ -53,7 +53,7 @@
 1591 tools/host-runtime/src/data.rs
 1005 tools/host-runtime/src/work/native_io.rs
 1097 tools/host-runtime/tests/engine_clock.rs
-1032 tools/host/src/lib.rs
+1031 tools/host/src/lib.rs
 1563 tools/lsp/src/analysis.rs
 1575 tools/lsp/src/lib.rs
 1210 tools/lsp/tests/interfaces.rs
