@@ -12,7 +12,7 @@
 pub use crate::ir::Withdrawn;
 use crate::{
     ast::{syntax, Entry, ExprKind, Module},
-    check::{local, timed_compile, within},
+    check::{local, timed_compile, within, Preparation},
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     frame::Frame,
@@ -641,14 +641,14 @@ impl Session {
     pub(crate) fn admission_line(
         &mut self,
         text: &str,
-        context: &crate::admission::producer::CompileContext,
+        context: &dyn Preparation,
     ) -> Outcome<Report> {
         self.start(text, true, Some(context))
     }
     pub(crate) fn admission_query(
         &mut self,
         text: &str,
-        context: &crate::admission::producer::CompileContext,
+        context: &dyn Preparation,
     ) -> Outcome<Report> {
         self.start(text, false, Some(context))
     }
@@ -745,14 +745,14 @@ impl Session {
     pub(crate) fn admission_reply(
         &mut self,
         reply: Reply,
-        context: &crate::admission::producer::CompileContext,
+        context: &dyn Preparation,
     ) -> Outcome<Report> {
         self.reply_with_context(reply, Some(context))
     }
     fn reply_with_context(
         &mut self,
         reply: Reply,
-        context: Option<&crate::admission::producer::CompileContext>,
+        context: Option<&dyn Preparation>,
     ) -> Outcome<Report> {
         let mut pending = self.pending.take().expect("no line awaits a reply");
         let stem = pending.waiting.take().expect("no request is pending");
@@ -788,7 +788,7 @@ impl Session {
         &mut self,
         text: &str,
         accept: bool,
-        context: Option<&crate::admission::producer::CompileContext>,
+        context: Option<&dyn Preparation>,
     ) -> Outcome<Report> {
         if context.is_some() {
             self.admission_abandon();
@@ -820,7 +820,7 @@ impl Session {
     fn step(
         &mut self,
         mut pending: Pending,
-        context: Option<&crate::admission::producer::CompileContext>,
+        context: Option<&dyn Preparation>,
     ) -> Outcome<Report> {
         let offset = self.source.len();
         let module =
@@ -951,7 +951,7 @@ impl Session {
         typed: &mut Typed,
         offset: usize,
         accept: bool,
-        context: Option<&crate::admission::producer::CompileContext>,
+        context: Option<&dyn Preparation>,
     ) -> Result<Option<Lowered>, Vec<Diagnostic>> {
         // An accepted line is emitted into the session's index, journaled
         // so a refusal by the compile phase undoes it; a query owns a copy.
@@ -997,10 +997,7 @@ impl Session {
             }
         }
         let index = self.index.get_or_insert_with(Default::default);
-        index.capture_instantiations(
-            context
-                .map(crate::admission::producer::CompileContext::shared_meter),
-        );
+        index.capture_instantiations(context.map(Preparation::shared_meter));
         let mut query;
         let index = if accept {
             index.begin();
@@ -1057,7 +1054,7 @@ impl Session {
         (module, resolved): (&Module, &Resolved),
         typed: &mut Typed,
         (offset, origins): (usize, &[resolve::Origin]),
-        context: Option<&crate::admission::producer::CompileContext>,
+        context: Option<&dyn Preparation>,
     ) -> Result<Vec<crate::check::Settled>, Vec<Diagnostic>> {
         let demands = crate::check::demands(module, typed);
         let phase = match context {

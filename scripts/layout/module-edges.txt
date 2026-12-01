@@ -39,7 +39,6 @@ capture token
 capture typed
 capture types
 capture value
-check admission
 check ast
 check capture
 check compile
@@ -136,7 +135,6 @@ resolve documentation
 resolve meter
 resolve parse
 resolve token
-session admission
 session ast
 session capture
 session check

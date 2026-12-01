@@ -9,7 +9,7 @@
 //! Last a test on an exact value is settled: proved, it leaves the plan;
 //! refuted, or Faulting, it is a check error; out of budget, it stays
 //! open with that reason.
-use super::{Error, Evaluated};
+use super::{Error, Evaluated, Preparation};
 use crate::{
     compile::{self, Unavailable},
     embed::{Outcome, Request},
@@ -73,7 +73,7 @@ pub fn run(
 /// The guarded producer's context and the source it checks.
 #[derive(Clone, Copy)]
 pub struct Checked<'a> {
-    pub context: &'a crate::admission::producer::CompileContext,
+    pub context: &'a dyn Preparation,
     pub declarations: &'a crate::decl::Declarations,
     pub sources: crate::resolve::sources::SourceContext<'a>,
 }

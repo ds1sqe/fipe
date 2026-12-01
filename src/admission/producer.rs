@@ -1,14 +1,11 @@
 //! Source-owned snapshots. Copies use the original representations and VM helpers.
 use crate::capture::copier::{prepare_error, tables::TableCopy, Copier};
+use crate::check::{self, Preparation};
+use crate::embed::{Outcome, Reply, Request};
+use crate::infer::catalog::Interface;
 use crate::meter::{transfer::TransferMeter, RunBound, RunMeter};
-use crate::{
-    check,
-    embed::{Outcome, Reply, Request},
-    infer::catalog::Interface,
-    ir,
-    resolve::sources::SourceContext,
-    session::{self, Session},
-};
+use crate::session::{self, Session};
+use crate::{ir, resolve::sources::SourceContext};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::cell::{OnceCell, RefCell};
@@ -2310,7 +2307,10 @@ impl CompileContext {
             Err(error) => Err(prepare_error(error, &self.meter)),
         }
     }
-    pub(crate) fn representations(
+}
+
+impl Preparation for CompileContext {
+    fn representations(
         &self,
         unit: &ir::Unit,
         declarations: &crate::decl::Declarations,
@@ -2380,7 +2380,7 @@ impl CompileContext {
         }
         Ok(())
     }
-    pub(crate) fn install(
+    fn install(
         &self,
         machine: &mut crate::vm::Machine,
         program: &crate::mir::Program,
@@ -2442,16 +2442,16 @@ impl CompileContext {
         crate::vm::admission::install_prelude(machine, program, prelude);
         Ok(())
     }
-    pub(crate) fn meter(&self) -> &RunMeter {
+    fn meter(&self) -> &RunMeter {
         &self.meter
     }
-    pub(crate) fn shared_meter(&self) -> Rc<RunMeter> {
+    fn shared_meter(&self) -> Rc<RunMeter> {
         Rc::clone(&self.meter)
     }
-    pub(crate) fn is_failed(&self) -> bool {
+    fn is_failed(&self) -> bool {
         self.error.borrow().is_some()
     }
-    pub(crate) fn failed(&self, error: super::PrepareError) {
+    fn failed(&self, error: super::PrepareError) {
         self.remember(error);
     }
 }

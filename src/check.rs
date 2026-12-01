@@ -633,6 +633,26 @@ fn check_with_cache(
     .map(|context| context.unit)
 }
 
+pub(crate) trait Preparation {
+    fn meter(&self) -> &crate::meter::RunMeter;
+    fn shared_meter(&self) -> alloc::rc::Rc<crate::meter::RunMeter>;
+    fn is_failed(&self) -> bool;
+    fn failed(&self, error: crate::meter::PrepareError);
+    fn representations(
+        &self,
+        unit: &crate::ir::Unit,
+        declarations: &Declarations,
+        sources: crate::resolve::sources::SourceContext<'_>,
+    ) -> Result<(), crate::meter::PrepareError>;
+    fn install(
+        &self,
+        machine: &mut crate::vm::Machine,
+        program: &crate::mir::Program,
+        declarations: &Declarations,
+        sources: crate::resolve::sources::SourceContext<'_>,
+    ) -> Result<(), crate::meter::PrepareError>;
+}
+
 /// [`check_at`] inside the guarded producer's private checking boundary:
 /// the compile phase evaluates under `context`, and the unit's lowering
 /// pays its meter. Also returns the checked source's warnings.
@@ -642,7 +662,7 @@ pub(crate) fn check_at_checked(
     sources: crate::resolve::sources::SourceContext<'_>,
     options: Options,
     home: Option<&str>,
-    context: &crate::admission::producer::CompileContext,
+    context: &dyn Preparation,
 ) -> (
     Result<crate::ir::Unit, Vec<Error>>,
     Vec<crate::typed::Warning>,
@@ -687,7 +707,7 @@ fn finish(
     cache: &FileCache,
     mut checked: Checked,
     fragment_start: Option<usize>,
-    context: Option<&crate::admission::producer::CompileContext>,
+    context: Option<&dyn Preparation>,
 ) -> Result<ContextUnit, Vec<Error>> {
     let loaded: Vec<_> = cache.files.borrow().keys().cloned().collect();
     for stem in loaded {
@@ -781,7 +801,7 @@ fn finish(
 
 fn standalone_pricing(
     unit: &mut crate::ir::Unit,
-    context: Option<&crate::admission::producer::CompileContext>,
+    context: Option<&dyn Preparation>,
 ) -> Result<(), Vec<Error>> {
     if unit.tables().has_resources {
         let local = crate::compile::resources::local_meter();
@@ -818,7 +838,7 @@ fn checked_emit(
     declarations: &Declarations,
     files: &[(String, Module)],
     cache: &FileCache,
-    context: &crate::admission::producer::CompileContext,
+    context: &dyn Preparation,
 ) -> Result<crate::ir::Unit, Vec<Error>> {
     let refuse = |bound| {
         context.failed(crate::meter::PrepareError::LimitExceeded { bound });
