@@ -117,6 +117,7 @@ limits resolve
 limits token
 limits typed
 limits types
+meter token
 mir admission
 mir ir
 mir value

@@ -1,4 +1,10 @@
 //! Inclusive logical accounting shared by independent preparation/event meters.
+mod error;
+mod interface;
+
+pub use error::{Locator, PrepareError, RunError};
+pub use interface::{Bound, Error, Limits, Meter};
+
 use alloc::rc::Rc;
 use core::cell::Cell;
 

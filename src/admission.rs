@@ -8,21 +8,20 @@ pub(crate) mod producer;
 mod profile;
 mod runtime;
 pub(crate) mod transfer;
-pub(crate) use crate::meter::RunMeter;
-pub use crate::meter::{Charges, ProducerLimits, ProfileLimits};
-pub use crate::meter::{RunBound, RunLimits};
+pub use crate::meter::{
+    Bound, Charges, Error, Limits, Locator, PrepareError, ProducerLimits,
+    ProfileLimits, RunBound, RunError, RunLimits,
+};
+pub(crate) use crate::meter::{Meter, RunMeter};
 pub use cache::Store;
 pub use input::{AcquireError, InputDescriptor};
-pub(crate) use interface::Meter;
-pub use interface::{Bound, Error, Interface, Limits, ProviderMember};
+pub use interface::{Interface, ProviderMember};
 pub use producer::{
     CheckedAccepted, CheckedReport, CheckedSession, CheckedWithdrawal,
     Executable,
 };
 pub use profile::{CallId, Dispatched, Entry, Invocation, Profile, Transport};
-pub use runtime::{
-    CheckedMachine, ExternalCall, Locator, PrepareError, RunError, RunView,
-};
+pub use runtime::{CheckedMachine, ExternalCall, RunView};
 pub use transfer::{
     ImportFailure, TransferBound, TransferCharges, TransferError,
     TransferLimits, TransferPacket, TransferRoot,
