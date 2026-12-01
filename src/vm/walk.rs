@@ -6,6 +6,7 @@ use super::{
     natives::{Ctx, Step},
     pending::{member_call, written_presence as written_row},
 };
+use crate::typed::lowering::Derived;
 use crate::{
     ir,
     value::resource::Forest,
@@ -158,23 +159,23 @@ impl Walk {
     /// A derived member with the call's arguments: `other` then `self`
     /// for `eq` and `cmp`, `self` for `show`, none for `default`.
     pub(super) fn derived(
-        kind: ir::Derived,
+        kind: Derived,
         mut args: Vec<Value>,
         ty: ir::Type,
     ) -> Self {
         let mut arg =
             |index: usize| core::mem::replace(&mut args[index], Value::Unit);
         match kind {
-            ir::Derived::Eq => {
+            Derived::Eq => {
                 let (other, this) = (arg(0), arg(1));
                 Self::eq(this, other)
             }
-            ir::Derived::Cmp => {
+            Derived::Cmp => {
                 let (other, this) = (arg(0), arg(1));
                 Self::cmp(this, other)
             }
-            ir::Derived::Show => Self::show(arg(0)),
-            ir::Derived::Default => Self::default(ty),
+            Derived::Show => Self::show(arg(0)),
+            Derived::Default => Self::default(ty),
         }
     }
 

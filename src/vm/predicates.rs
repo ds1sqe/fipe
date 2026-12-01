@@ -4,6 +4,7 @@ use super::{
     calls::Invoke,
     natives::{Ctx, Step},
 };
+use crate::typed::lowering::ConversionMode;
 use crate::{
     ir::{self, Predicate},
     value::{Reason, Value},
@@ -17,7 +18,7 @@ pub(super) enum After {
     Branch,
     /// The value on a pass; a `Cast` Fault or an `Err LimitError` on a
     /// failure, by the mode.
-    Convert(ir::ConversionMode),
+    Convert(ConversionMode),
     /// Nothing on a pass; a Fault naming the entry on a failure.
     Enter(usize),
 }
@@ -333,7 +334,7 @@ impl Run {
         }
         let output = match self.after {
             After::Branch => ctx.work.allocation(1, 0, 1),
-            After::Convert(ir::ConversionMode::TryCheck) => {
+            After::Convert(ConversionMode::TryCheck) => {
                 ctx.work.allocation(if verdict { 1 } else { 2 }, 1, 1)
             }
             _ => Ok(()),
@@ -356,7 +357,7 @@ impl Run {
                     Err(reason) => reason,
                 })
             }
-            After::Convert(ir::ConversionMode::TryCheck) => {
+            After::Convert(ConversionMode::TryCheck) => {
                 Step::Done(if verdict {
                     ctx.prelude.ok(value.take(0))
                 } else {

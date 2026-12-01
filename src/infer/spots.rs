@@ -171,7 +171,7 @@ impl Infer<'_> {
                     |s| &mut s.conversions,
                     (span.start, span.end),
                     crate::typed::Conversion {
-                        mode: crate::ir::ConversionMode::Check,
+                        mode: crate::typed::lowering::ConversionMode::Check,
                         from: from.clone(),
                         parameter: from.clone(),
                         to: limited.clone(),
@@ -779,7 +779,7 @@ impl Infer<'_> {
             .iter()
             .filter_map(|(site, selected)| {
                 if let crate::typed::Selected::Derived {
-                    kind: crate::ir::Derived::Default,
+                    kind: crate::typed::lowering::Derived::Default,
                     ty,
                 } = selected
                 {

@@ -3,6 +3,7 @@ use super::{
     TypeReason,
 };
 use crate::typed::known::{Known, Range};
+use crate::typed::lowering::Projection;
 use crate::typed::plan::{Check, Frequency, Phase, Place, Reason};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -12,13 +13,13 @@ impl Pass<'_> {
     fn enter_part(
         &mut self,
         kind: Place,
-        projection: crate::ir::Projection,
+        projection: Projection,
         ty: &Type,
         known: &Known,
         place: Span,
         frequency: Frequency,
     ) {
-        use crate::ir::Projection as P;
+        use crate::typed::lowering::Projection as P;
         // The entering value's own type follows it into its parts, as
         // far as its structure shows them; a record's field has the
         // place's field type when the value is of the place's type.
@@ -448,7 +449,7 @@ impl Pass<'_> {
             for (constructor, field, ty) in parts {
                 self.enter_part(
                     Place::Payload,
-                    crate::ir::Projection::CaseField { constructor, field },
+                    Projection::CaseField { constructor, field },
                     &ty,
                     &Known::default(),
                     place,
@@ -478,7 +479,7 @@ impl Pass<'_> {
                     owner: name.name.clone(),
                     name: label,
                 },
-                crate::ir::Projection::Field(index),
+                Projection::Field(index),
                 &ty,
                 &fact,
                 place,
@@ -531,7 +532,7 @@ impl Pass<'_> {
             for (_, part) in parts {
                 self.enter_part(
                     Place::Element,
-                    crate::ir::Projection::Element,
+                    Projection::Element,
                     element,
                     part,
                     place,
@@ -546,7 +547,7 @@ impl Pass<'_> {
             let each = known.element.as_deref().cloned().unwrap_or_default();
             self.enter_part(
                 Place::Element,
-                crate::ir::Projection::Element,
+                Projection::Element,
                 element,
                 &each,
                 place,
@@ -569,7 +570,7 @@ impl Pass<'_> {
                 .map_or_else(Known::default, |k| (*k).clone());
             self.enter_part(
                 Place::Part(index),
-                crate::ir::Projection::Part(index),
+                Projection::Part(index),
                 ty,
                 &fact,
                 place,
@@ -596,7 +597,7 @@ impl Pass<'_> {
                         .map_or_else(Known::default, |(_, part)| part.clone());
                     self.enter_part(
                         Place::Payload,
-                        crate::ir::Projection::Payload(index),
+                        Projection::Payload(index),
                         argument,
                         &payload,
                         place,
@@ -615,7 +616,7 @@ impl Pass<'_> {
                         .map_or(&payload, |(_, part)| part);
                     self.enter_part(
                         Place::Payload,
-                        crate::ir::Projection::Payload(index),
+                        Projection::Payload(index),
                         argument,
                         part,
                         place,

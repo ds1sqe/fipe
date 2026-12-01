@@ -6,11 +6,14 @@ pub(crate) mod bindings;
 pub(crate) mod contract;
 pub(crate) mod diagnostic;
 pub mod known;
+pub(crate) mod lowering;
 pub(crate) mod plan;
 use crate::types::{Obligation, Scheme, SourceTypes, Subst, Type};
 use crate::{ast::ExprId, typed::binding::SpotSupply};
 use alloc::{string::String, vec::Vec};
 use contract::{ContractUse, SourceContract, UseSite};
+#[doc(no_inline)]
+pub use lowering::{Mode, Rebuild};
 #[doc(no_inline)]
 pub use plan::{
     Check, Frequency, Holding, Phase, Place, Reason as CheckReason,
@@ -427,13 +430,12 @@ impl Teardown {
         }
     }
     fn error(mut reason: diagnostic::Reason) {
-        use diagnostic::Reason as R;
         loop {
             match reason {
-                R::Default {
+                diagnostic::Reason::Default {
                     cause: Some(cause), ..
                 } => reason = *cause,
-                R::Mismatch {
+                diagnostic::Reason::Mismatch {
                     expected, actual, ..
                 } => {
                     drop(crate::types::SourceTypes(alloc::vec![
@@ -441,25 +443,25 @@ impl Teardown {
                     ]));
                     break;
                 }
-                R::OutcomeText { family: ty }
-                | R::NoField { ty, .. }
-                | R::ClaimBlock { claim: ty, .. }
-                | R::MissingMember { ty, .. }
-                | R::NotExact { ty }
-                | R::NoBracketForm { ty }
-                | R::MissingPayload { ty, .. } => {
+                diagnostic::Reason::OutcomeText { family: ty }
+                | diagnostic::Reason::NoField { ty, .. }
+                | diagnostic::Reason::ClaimBlock { claim: ty, .. }
+                | diagnostic::Reason::MissingMember { ty, .. }
+                | diagnostic::Reason::NotExact { ty }
+                | diagnostic::Reason::NoBracketForm { ty }
+                | diagnostic::Reason::MissingPayload { ty, .. } => {
                     drop(crate::types::SourceTypes(alloc::vec![ty]));
                     break;
                 }
-                R::MissingClaim { ty, claim } => {
+                diagnostic::Reason::MissingClaim { ty, claim } => {
                     drop(crate::types::SourceTypes(alloc::vec![ty, claim]));
                     break;
                 }
-                R::FamilyClash { left, right } => {
+                diagnostic::Reason::FamilyClash { left, right } => {
                     drop(crate::types::SourceTypes(alloc::vec![left, right]));
                     break;
                 }
-                R::Conversion {
+                diagnostic::Reason::Conversion {
                     source,
                     target,
                     candidates,
@@ -703,8 +705,6 @@ impl CastRow {
     }
 }
 
-pub use crate::ir::{Mode, Rebuild};
-
 /// A selected implementation, before source identities become IR indices.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Selected {
@@ -735,7 +735,7 @@ pub enum Selected {
     },
     Derived {
         ty: Type,
-        kind: crate::ir::Derived,
+        kind: crate::typed::lowering::Derived,
     },
 }
 
@@ -905,7 +905,7 @@ impl Typed {
             matches!(
                 row.selected,
                 Selected::Derived {
-                    kind: crate::ir::Derived::Default,
+                    kind: crate::typed::lowering::Derived::Default,
                     ..
                 }
             )
@@ -1021,7 +1021,7 @@ pub struct Comparison {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conversion {
     pub result: Type,
-    pub mode: crate::ir::ConversionMode,
+    pub mode: crate::typed::lowering::ConversionMode,
     pub from: Type,
     pub to: Type,
     pub parameter: Type,

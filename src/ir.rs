@@ -1,6 +1,9 @@
 //! Checked, indexed input to a backend. Names here are display labels;
 //! every executable reference is a table index or a value slot.
 use crate::token::{Magnitude, Span};
+pub use crate::typed::lowering::{
+    ConversionMode, Derived, Mode, Projection, Rebuild,
+};
 use alloc::{
     boxed::Box, collections::BTreeMap, rc::Rc, string::String, vec::Vec,
 };
@@ -65,9 +68,9 @@ pub struct Withdrawn {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tables {
     pub(crate) instantiations: Vec<Instantiation>,
-    pub(crate) host_targets: Vec<crate::typed::contract::IndexedTarget>,
-    pub(crate) host_uses: Vec<crate::typed::contract::IndexedUse>,
-    pub(crate) host_rows: Vec<crate::typed::contract::IndexedRow>,
+    pub(crate) host_targets: Vec<IndexedTarget>,
+    pub(crate) host_uses: Vec<IndexedUse>,
+    pub(crate) host_rows: Vec<IndexedRow>,
     pub(crate) host_checked: Vec<crate::typed::DeclaredExpression>,
     pub(crate) resource_cache: crate::value::resource::ResourceCache,
     /// Any marked Host declaration, including private and unused types.
@@ -310,7 +313,7 @@ pub struct Test {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    pub path: Vec<Projection>,
+    pub path: Vec<crate::typed::lowering::Projection>,
     pub span: Span,
     pub namespace: usize,
     pub label: String,
@@ -318,20 +321,6 @@ pub struct Entry {
     pub phase: Phase,
     pub frequency: Frequency,
     pub reason: Reason,
-}
-/// A component reached from the value at an entry site.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Projection {
-    Field(usize),
-    /// Visit the field only when the value has this constructor.
-    CaseField {
-        constructor: usize,
-        field: usize,
-    },
-    Part(usize),
-    Element,
-    /// Good/left payload is zero; the bad/right payload is one.
-    Payload(usize),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -381,7 +370,7 @@ pub enum Kind {
     /// Callable adapter for a statically selected explicit conversion.
     Convert {
         callee: Option<usize>,
-        mode: ConversionMode,
+        mode: crate::typed::lowering::ConversionMode,
         from: Type,
         to: Type,
         parameter: Predicate,
@@ -405,7 +394,7 @@ pub enum Kind {
     },
     Declared(usize),
     Derived {
-        kind: Derived,
+        kind: crate::typed::lowering::Derived,
         ty: Type,
     },
     Construct {
@@ -469,7 +458,7 @@ pub enum Kind {
         pattern: Pattern,
         value: usize,
         body: usize,
-        rebuild: Rebuild,
+        rebuild: crate::typed::lowering::Rebuild,
     },
     Pipe {
         left: usize,
@@ -479,16 +468,16 @@ pub enum Kind {
         good: bool,
         left: usize,
         stage: usize,
-        rebuild: Rebuild,
+        rebuild: crate::typed::lowering::Rebuild,
     },
     Or {
-        mode: Mode,
+        mode: crate::typed::lowering::Mode,
         left: usize,
         right: usize,
     },
     And {
-        mode: Mode,
-        rebuild: Option<Rebuild>,
+        mode: crate::typed::lowering::Mode,
+        rebuild: Option<crate::typed::lowering::Rebuild>,
         left: usize,
         right: usize,
     },
@@ -578,19 +567,6 @@ pub enum Form {
     Text(String),
     Bytes(Vec<u8>),
 }
-/// The rebuild selected by the checker, never rediscovered by a backend.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rebuild {
-    Direct,
-    Wrap,
-    Discard,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
-    Bool,
-    Family,
-    Payload,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CastRow {
     Number,
@@ -622,9 +598,15 @@ pub struct DispatchRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Implementation {
     Field(usize),
-    Definition { index: usize, meanings: Vec<Type> },
+    Definition {
+        index: usize,
+        meanings: Vec<Type>,
+    },
     Declared(usize),
-    Derived { kind: Derived, ty: Type },
+    Derived {
+        kind: crate::typed::lowering::Derived,
+        ty: Type,
+    },
 }
 impl Implementation {
     /// A matching written member replaces a derived fallback, including a
@@ -644,13 +626,6 @@ impl Implementation {
         };
         priority(self) > priority(earlier)
     }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Derived {
-    Eq,
-    Cmp,
-    Show,
-    Default,
 }
 
 /// A generic member reads a value tag or a supplied hidden meaning.
@@ -679,11 +654,27 @@ pub enum Predicate {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConversionMode {
-    Direct,
-    Wrap,
-    Unwrap,
-    Check,
-    TryCheck,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IndexedUse {
+    pub node: usize,
+    pub origin: crate::resolve::Origin,
+    pub site: crate::typed::contract::UseSite,
+    pub usage: crate::typed::contract::ContractUse,
+    pub callable: Type,
+    pub meanings: Vec<Type>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IndexedTarget {
+    pub origin: crate::resolve::Origin,
+    pub site: Span,
+    pub target: Implementation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IndexedRow {
+    pub dispatch: usize,
+    pub row: usize,
+    pub usage: crate::typed::contract::ContractUse,
+    pub callable: Type,
+    pub meanings: Vec<Type>,
 }

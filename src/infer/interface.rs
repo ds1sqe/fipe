@@ -1,5 +1,6 @@
 //! Queries use original declarations and disposable inference/cache state.
 use super::{files::FileCache, Infer};
+use crate::typed::lowering::{ConversionMode, Derived, Mode, Rebuild};
 use crate::{
     admission::Interface,
     ast::{
@@ -70,7 +71,7 @@ enum Work {
     },
     Derived {
         ty: Type,
-        kind: crate::ir::Derived,
+        kind: Derived,
         home: Origin,
     },
     Builtin {
@@ -506,13 +507,13 @@ enum Atom {
     Global(Box<Identity>),
     Origin(Origin),
     Local(usize),
-    Derived(crate::ir::Derived),
+    Derived(Derived),
     Cast(typed::CastRow),
     Forms(crate::types::Lit),
     Bounds(Vec<Type>),
-    Mode(crate::ir::Mode),
-    Rebuild(crate::ir::Rebuild),
-    Conversion(crate::ir::ConversionMode),
+    Mode(Mode),
+    Rebuild(Rebuild),
+    Conversion(ConversionMode),
 }
 
 const fn invalid(module: usize, site: Span) -> Error {
@@ -1590,7 +1591,7 @@ struct Projector<'a> {
     source_cache: BTreeMap<(Origin, Span), Rc<SourceContract>>,
     pending: VecDeque<Work>,
     instances: Vec<(Origin, Span, Vec<Type>)>,
-    walked: Vec<(Type, crate::ir::Derived)>,
+    walked: Vec<(Type, Derived)>,
     bindings: Vec<(Type, Type)>,
     builtins: Vec<(Span, Type)>,
     meter: &'a mut InterfaceMeter,
@@ -2928,7 +2929,7 @@ impl<'a> Projector<'a> {
     fn queue_derived(
         &mut self,
         ty: &Type,
-        kind: crate::ir::Derived,
+        kind: Derived,
         home: &Origin,
     ) -> Result<(), Error> {
         let ty = self.applied(ty, home)?;
@@ -2952,7 +2953,7 @@ impl<'a> Projector<'a> {
     fn walk_derived(
         &mut self,
         ty: &Type,
-        kind: crate::ir::Derived,
+        kind: Derived,
         home: &Origin,
     ) -> Result<(), Error> {
         self.bindings.clear();
@@ -2986,7 +2987,7 @@ impl<'a> Projector<'a> {
                         .collect();
                     for constructor in &schema.shape.constructors {
                         for field in &constructor.fields {
-                            if kind != crate::ir::Derived::Default
+                            if kind != Derived::Default
                                 || field.default.is_none()
                             {
                                 fields.push(crate::types::replace(
@@ -3000,10 +3001,10 @@ impl<'a> Projector<'a> {
             _ => {}
         }
         let (name, receiverless) = match kind {
-            crate::ir::Derived::Eq => ("eq", false),
-            crate::ir::Derived::Cmp => ("cmp", false),
-            crate::ir::Derived::Show => ("show", false),
-            crate::ir::Derived::Default => ("default", true),
+            Derived::Eq => ("eq", false),
+            Derived::Cmp => ("cmp", false),
+            Derived::Show => ("show", false),
+            Derived::Default => ("default", true),
         };
         self.tag(227)?;
         self.checked_type(ty, home)?;
@@ -3012,11 +3013,8 @@ impl<'a> Projector<'a> {
             self.checked_type(&field, home)?;
             if !matches!(super::meaning(&field), Type::Var(_) | Type::Rigid(_))
             {
-                let argument = matches!(
-                    kind,
-                    crate::ir::Derived::Eq | crate::ir::Derived::Cmp
-                )
-                .then_some(&field);
+                let argument = matches!(kind, Derived::Eq | Derived::Cmp)
+                    .then_some(&field);
                 self.actual_member(home, &field, name, argument, receiverless)?;
             }
         }

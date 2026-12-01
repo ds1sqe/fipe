@@ -1,5 +1,6 @@
 //! A body under construction: locals, blocks, statements and charges.
 use super::Lowering;
+use crate::typed::lowering::Derived;
 use crate::{
     ir,
     mir::{self, Operand, Rvalue, Statement, Terminator},
@@ -402,10 +403,10 @@ impl<'l, 'a> Builder<'l, 'a> {
                 }
                 mir::Callee::Derived { kind, .. } => {
                     let member = match kind {
-                        ir::Derived::Eq => "eq",
-                        ir::Derived::Cmp => "cmp",
-                        ir::Derived::Show => "show",
-                        ir::Derived::Default => "default",
+                        Derived::Eq => "eq",
+                        Derived::Cmp => "cmp",
+                        Derived::Show => "show",
+                        Derived::Default => "default",
                     };
                     self.record_walked_contracts(&[member])?;
                 }

@@ -83,7 +83,6 @@ infer codec
 infer decl
 infer documentation
 infer frame
-infer ir
 infer limits
 infer meter
 infer parse
@@ -91,6 +90,7 @@ infer resolve
 infer token
 infer typed
 infer types
+ir resolve
 ir token
 ir typed
 ir value
@@ -107,7 +107,6 @@ limits ast
 limits decl
 limits frame
 limits infer
-limits ir
 limits parse
 limits resolve
 limits token
@@ -116,6 +115,7 @@ limits types
 meter token
 mir admission
 mir ir
+mir typed
 mir value
 parse ast
 parse documentation
@@ -149,7 +149,6 @@ session types
 typed ast
 typed codec
 typed decl
-typed ir
 typed meter
 typed resolve
 typed token
@@ -170,6 +169,7 @@ vm meter
 vm mir
 vm resolve
 vm token
+vm typed
 vm types
 vm value
 words ast

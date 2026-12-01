@@ -3,6 +3,7 @@ use super::{
     builder::Builder,
     meanings::{bool_cases, meaning_of, sides},
 };
+use crate::typed::lowering::{Mode, Rebuild};
 use crate::{
     ir,
     mir::{Callee, Operand, Rvalue, Statement, Terminator},
@@ -59,7 +60,7 @@ impl<'a> Builder<'_, 'a> {
         good: bool,
         left: usize,
         stage: usize,
-        rebuild: ir::Rebuild,
+        rebuild: Rebuild,
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         Ok({
@@ -159,7 +160,7 @@ impl<'a> Builder<'_, 'a> {
     /// A stage's result into the outcome `ty` by the recorded rebuild.
     fn rebuild(
         &mut self,
-        rebuild: ir::Rebuild,
+        rebuild: Rebuild,
         side: usize,
         ty: &ir::Type,
         result: Operand,
@@ -167,13 +168,13 @@ impl<'a> Builder<'_, 'a> {
         node: usize,
     ) -> super::Lowered<()> {
         let rvalue = match rebuild {
-            ir::Rebuild::Direct => Rvalue::Use(result),
-            ir::Rebuild::Wrap => Rvalue::Wrap {
+            Rebuild::Direct => Rvalue::Use(result),
+            Rebuild::Wrap => Rvalue::Wrap {
                 meaning: meaning_of(self.tables(), ty),
                 constructor: side,
                 value: result,
             },
-            ir::Rebuild::Discard => Rvalue::Construct {
+            Rebuild::Discard => Rvalue::Construct {
                 meaning: meaning_of(self.tables(), ty),
                 constructor: sides(self.tables(), ty).1,
                 fields: Vec::new(),
@@ -325,7 +326,7 @@ impl<'a> Builder<'_, 'a> {
     fn fallback(
         &mut self,
         node: usize,
-        mode: ir::Mode,
+        mode: Mode,
         left: usize,
         right: usize,
         dest: Option<usize>,
@@ -339,8 +340,8 @@ impl<'a> Builder<'_, 'a> {
             )?;
             let value = self.lower(left)?;
             let (keep, take) = match mode {
-                ir::Mode::Bool => bool_cases(tables, &tables.nodes[left].ty),
-                ir::Mode::Family | ir::Mode::Payload => {
+                Mode::Bool => bool_cases(tables, &tables.nodes[left].ty),
+                Mode::Family | Mode::Payload => {
                     sides(tables, &tables.nodes[left].ty)
                 }
             };
@@ -358,8 +359,8 @@ impl<'a> Builder<'_, 'a> {
             self.switch_to(kept);
             self.count(node)?;
             let rvalue = match mode {
-                ir::Mode::Payload => Rvalue::Field(value, 0),
-                ir::Mode::Bool | ir::Mode::Family => Rvalue::Use(value),
+                Mode::Payload => Rvalue::Field(value, 0),
+                Mode::Bool | Mode::Family => Rvalue::Use(value),
             };
             self.assign(dest, rvalue, node)?;
             self.terminate(Terminator::Goto(join), node)?;
@@ -380,8 +381,8 @@ impl<'a> Builder<'_, 'a> {
     fn sequencing(
         &mut self,
         node: usize,
-        mode: ir::Mode,
-        rebuild: Option<ir::Rebuild>,
+        mode: Mode,
+        rebuild: Option<Rebuild>,
         left: usize,
         right: usize,
         dest: Option<usize>,
@@ -395,8 +396,8 @@ impl<'a> Builder<'_, 'a> {
             )?;
             let value = self.lower(left)?;
             let (take, keep) = match mode {
-                ir::Mode::Bool => bool_cases(tables, &tables.nodes[left].ty),
-                ir::Mode::Family | ir::Mode::Payload => {
+                Mode::Bool => bool_cases(tables, &tables.nodes[left].ty),
+                Mode::Family | Mode::Payload => {
                     sides(tables, &tables.nodes[left].ty)
                 }
             };

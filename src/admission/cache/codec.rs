@@ -1,6 +1,7 @@
 use crate::codec::{
     codec_enum, codec_struct, Codec, DecodeError, Reader, Result, Writer,
 };
+use crate::typed::lowering::{ConversionMode, Derived, Mode, Rebuild};
 use alloc::vec::Vec;
 
 // Only the canonical spelling, with no high zero limb, decodes.
@@ -66,18 +67,18 @@ codec_enum!(crate::ast::PipeOp {
     Or,
     And
 });
-codec_enum!(crate::ir::Derived {
+codec_enum!(Derived {
     Eq,
     Cmp,
     Show,
     Default
 });
-codec_enum!(crate::ir::Mode {
+codec_enum!(Mode {
     Bool,
     Family,
     Payload
 });
-codec_enum!(crate::ir::Rebuild {
+codec_enum!(Rebuild {
     Direct,
     Wrap,
     Discard
@@ -89,7 +90,7 @@ codec_enum!(crate::ir::CastRow {
     Codec,
     Bytes
 });
-codec_enum!(crate::ir::ConversionMode {
+codec_enum!(ConversionMode {
     Direct,
     Wrap,
     Unwrap,

@@ -4,6 +4,7 @@ use super::{
     builder::Builder,
     calls::{Arguments, Site, Target},
 };
+use crate::typed::lowering::Derived;
 use crate::{
     ir,
     mir::{Operand, Rvalue, Terminator},
@@ -354,10 +355,10 @@ impl super::Lowering<'_> {
                 }
                 crate::mir::ReceiverTarget::Derived(kind) => {
                     self.reach_members(&[match kind {
-                        ir::Derived::Eq => "eq",
-                        ir::Derived::Cmp => "cmp",
-                        ir::Derived::Show => "show",
-                        ir::Derived::Default => "default",
+                        Derived::Eq => "eq",
+                        Derived::Cmp => "cmp",
+                        Derived::Show => "show",
+                        Derived::Default => "default",
                     }])?;
                 }
                 _ => (),
@@ -452,9 +453,9 @@ impl super::Lowering<'_> {
             }
             ir::Implementation::Derived { kind, ty } => {
                 let arity = match kind {
-                    ir::Derived::Eq | ir::Derived::Cmp => 2,
-                    ir::Derived::Show => 1,
-                    ir::Derived::Default => 0,
+                    Derived::Eq | Derived::Cmp => 2,
+                    Derived::Show => 1,
+                    Derived::Default => 0,
                 };
                 self.charge(0, 1, 1)?;
                 let (parameters, result) = self.signature(signature, arity)?;

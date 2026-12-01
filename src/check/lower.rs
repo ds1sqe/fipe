@@ -962,15 +962,14 @@ impl Index {
             .iter()
             .map(|ty| self.source_ty(source, ty))
             .collect();
-        self.store
-            .push_host_use(crate::typed::contract::IndexedUse {
-                node,
-                origin: source.home.clone(),
-                site,
-                usage,
-                callable,
-                meanings,
-            });
+        self.store.push_host_use(crate::ir::IndexedUse {
+            node,
+            origin: source.home.clone(),
+            site,
+            usage,
+            callable,
+            meanings,
+        });
     }
 }
 

@@ -1,4 +1,5 @@
 use super::{form, ir, Index, Origin, Rc, Scope, Source, Type, Vec};
+use crate::typed::lowering::ConversionMode as C;
 
 /// A literal's form; a fraction the checker read as an integer is handed
 /// over as that integer.
@@ -374,7 +375,7 @@ impl Index {
             };
             let own = match &step.selected {
                 crate::typed::Selected::Derived {
-                    kind: ir::Derived::Default,
+                    kind: crate::typed::lowering::Derived::Default,
                     ty,
                 } => self.own_test_default(source, span, ty),
                 _ => None,
@@ -1148,10 +1149,7 @@ impl Index {
 
         let conversion = source.typed.conversions.get(&site);
         let limited = conversion.is_some_and(|conversion| {
-            matches!(
-                conversion.mode,
-                ir::ConversionMode::Check | ir::ConversionMode::TryCheck
-            )
+            matches!(conversion.mode, C::Check | C::TryCheck)
         });
         let callee = (!limited).then(|| {
             self.selected(

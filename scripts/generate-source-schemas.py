@@ -19,15 +19,15 @@ GROUPS = {
         FieldShape Root Access Dispatch DispatchRow Comparison Conversion MemberContractRead
         MemberContractUse MemberContract""",
     "ir": """Tables Instantiation InstantiationBindings Slot Meaning Constructor Field
-        Definition Declaration Module Test Entry Projection Frequency Reason Node Kind Supply Arm
-        Form Dispatch DispatchRow Implementation Receiver""",
+        Definition Declaration Module Test Entry Frequency Reason Node Kind Supply Arm
+        Form Dispatch DispatchRow Implementation Receiver IndexedUse IndexedTarget IndexedRow""",
     "mir": """Program ReceiverTarget ReceiverAdapter ReceiverComparison ReceiverContext
         ReceiverResult Body OpenBinding Local Block Statement Operand Rvalue Length Terminator
         Callee Witness""",
     "decl": "Declarations Namespace Declared Kind Spot",
+    "typed/lowering": "Projection",
     "typed/plan": "Place Check Holding",
-    "typed/contract": """Member SourceExpression Place Named SourceContract ContractUse IndexedUse
-        IndexedTarget IndexedRow""",
+    "typed/contract": """Member SourceExpression Place Named SourceContract ContractUse""",
     "admission": "Operation BodyOperation BodyRecord Use Row Requirements",
     "types": "TypeName Obligation Scheme",
     "typed/binding": "Local",
@@ -61,8 +61,8 @@ IMPORTS = {
     "Check": "crate::typed::Check", "Local": "crate::typed::binding::Local",
     "SpotSupply": "crate::typed::binding::SpotSupply",
     "ExprId": "crate::ast::ExprId", "TypeId": "crate::ast::TypeId",
-    "Module": "crate::ast::Module", "Rebuild": "crate::ir::Rebuild",
-    "Mode": "crate::ir::Mode", "RefCell": "core::cell::RefCell",
+    "Module": "crate::ast::Module", "Rebuild": "crate::typed::lowering::Rebuild",
+    "Mode": "crate::typed::lowering::Mode", "RefCell": "core::cell::RefCell",
     "Value": "crate::value::Value", "Text": "crate::documentation::Text",
     "Contracts": "crate::typed::contract::Contracts",
     "UseSite": "crate::typed::contract::UseSite",

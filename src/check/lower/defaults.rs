@@ -1,4 +1,5 @@
 use super::{home_origin, ir, owner, Index, Origin, Rc, Source, Type, Vec};
+use crate::typed::lowering::Derived;
 use crate::{
     token::Span,
     typed::{Bound, DeclaredExpression, DefaultValue},
@@ -91,7 +92,7 @@ impl Index {
                     span,
                     ty,
                     ir::Kind::Derived {
-                        kind: ir::Derived::Default,
+                        kind: Derived::Default,
                         ty: meaning,
                     },
                 )

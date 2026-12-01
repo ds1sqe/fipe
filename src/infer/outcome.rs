@@ -5,6 +5,7 @@
 //! `&&` work on `Bool`, `Maybe` and `Result` only.
 
 use super::{prelude_of, Expected, Infer, Reason};
+use crate::typed::lowering::{Mode, Rebuild};
 use crate::{ast::ExprId, resolve::Origin, token::Span, types::Type};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -251,17 +252,13 @@ impl Infer<'_> {
 
     /// A return of the same family is used directly; a plain one is
     /// wrapped, or discarded by `Maybe`'s `|!`.
-    const fn reading(
-        family: Family,
-        good: bool,
-        same: bool,
-    ) -> crate::typed::Rebuild {
+    const fn reading(family: Family, good: bool, same: bool) -> Rebuild {
         if same {
-            crate::typed::Rebuild::Direct
+            Rebuild::Direct
         } else if matches!(family, Family::Maybe) && !good {
-            crate::typed::Rebuild::Discard
+            Rebuild::Discard
         } else {
-            crate::typed::Rebuild::Wrap
+            Rebuild::Wrap
         }
     }
 
@@ -270,20 +267,20 @@ impl Infer<'_> {
     fn settle_rebuild(
         &mut self,
         site: (usize, usize),
-        reading: crate::typed::Rebuild,
+        reading: Rebuild,
         (rebuilt, payload, result): (&Type, &Type, &Type),
         span: Span,
         other: Span,
     ) {
         self.insert(|s| &mut s.rebuilds, site, reading);
         match reading {
-            crate::typed::Rebuild::Direct => {
+            Rebuild::Direct => {
                 self.unify(rebuilt, result, span, other);
             }
-            crate::typed::Rebuild::Wrap => {
+            Rebuild::Wrap => {
                 self.unify(payload, result, span, other);
             }
-            crate::typed::Rebuild::Discard => {}
+            Rebuild::Discard => {}
         }
     }
 
@@ -351,7 +348,7 @@ impl Infer<'_> {
             self.insert(
                 |s| &mut s.modes,
                 (operator.start, operator.end),
-                crate::typed::Mode::Bool,
+                Mode::Bool,
             );
             self.expr(right, Some(&Expected::new(applied.clone(), left_span)));
             return applied;
@@ -373,7 +370,7 @@ impl Infer<'_> {
             self.insert(
                 |s| &mut s.modes,
                 (operator.start, operator.end),
-                crate::typed::Mode::Family,
+                Mode::Family,
             );
             return applied;
         }
@@ -382,7 +379,7 @@ impl Infer<'_> {
         self.insert(
             |s| &mut s.modes,
             (operator.start, operator.end),
-            crate::typed::Mode::Payload,
+            Mode::Payload,
         );
         let errors = self.state.errors.len();
         self.expr(
@@ -434,7 +431,7 @@ impl Infer<'_> {
             self.insert(
                 |s| &mut s.modes,
                 (operator.start, operator.end),
-                crate::typed::Mode::Bool,
+                Mode::Bool,
             );
             self.expr(right, Some(&Expected::new(applied.clone(), left_span)));
             return applied;
@@ -451,7 +448,7 @@ impl Infer<'_> {
         self.insert(
             |s| &mut s.modes,
             (operator.start, operator.end),
-            crate::typed::Mode::Family,
+            Mode::Family,
         );
         self.rebuild(&applied, true, result, self.span(right), left_span)
     }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::typed::lowering::Derived;
 use alloc::{boxed::Box, rc::Rc, vec};
 
 #[test]
@@ -51,7 +52,7 @@ fn retained_default_edges_keep_receiving_sites_and_distinct_roots() {
             result: Type::Unit,
             selected: Selected::Derived {
                 ty: Type::Unit,
-                kind: crate::ir::Derived::Default,
+                kind: Derived::Default,
             },
             meanings: vec![],
             bound: Some(crate::typed::Bound {

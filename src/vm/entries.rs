@@ -7,11 +7,7 @@ use super::{
     predicates::{After, Run},
     Flow, Machine, Return,
 };
-use crate::{
-    ir::{self, Projection},
-    mir,
-    value::Value,
-};
+use crate::{ir, mir, typed::lowering::Projection, value::Value};
 use alloc::vec::Vec;
 
 impl Machine {

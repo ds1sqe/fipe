@@ -3,6 +3,7 @@ use super::{
     builder::Builder,
     calls::{Arguments, Target},
 };
+use crate::typed::lowering::ConversionMode;
 use crate::{
     ir,
     mir::{Operand, Rvalue, Statement, Terminator},
@@ -140,7 +141,7 @@ impl Builder<'_, '_> {
                     let checked =
                         self.local(self.lowering.copied_type(from)?, None)?;
                     let rvalue = Rvalue::Convert {
-                        mode: ir::ConversionMode::Check,
+                        mode: ConversionMode::Check,
                         predicate: self.lowering.copied_predicate(parameter)?,
                         value,
                     };

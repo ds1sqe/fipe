@@ -1,5 +1,6 @@
 use super::super::*;
 use super::support::*;
+use crate::typed::lowering::Derived;
 use crate::{
     admission::{producer::Executable, Limits, ProducerLimits, RunLimits},
     embed::Outcome,
@@ -407,7 +408,7 @@ fn ordinary_retained_root_enters_and_proves_its_written_walk() {
                     program.bodies[call.site.0].blocks[call.site.1].terminator,
                     crate::mir::Terminator::Call {
                         callee: crate::mir::Callee::Derived {
-                            kind: ir::Derived::Show,
+                            kind: Derived::Show,
                             ..
                         },
                         ..

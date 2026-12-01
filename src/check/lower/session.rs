@@ -271,10 +271,7 @@ impl Store {
         }
     }
 
-    pub fn capture_host_target(
-        &self,
-        target: crate::typed::contract::IndexedTarget,
-    ) {
+    pub fn capture_host_target(&self, target: crate::ir::IndexedTarget) {
         if target.origin == Origin::Prelude
             || self.tables().host_targets.contains(&target)
         {
@@ -367,9 +364,9 @@ impl Store {
 
     append! {
         push_instantiation: instantiations, ir::Instantiation;
-        push_host_target: host_targets, crate::typed::contract::IndexedTarget;
-        push_host_use: host_uses, crate::typed::contract::IndexedUse;
-        push_host_row: host_rows, crate::typed::contract::IndexedRow;
+        push_host_target: host_targets, crate::ir::IndexedTarget;
+        push_host_use: host_uses, crate::ir::IndexedUse;
+        push_host_row: host_rows, crate::ir::IndexedRow;
         push_host_checked: host_checked, crate::typed::DeclaredExpression;
         push_key: keys, alloc::string::String;
         push_meaning: meanings, ir::Meaning;

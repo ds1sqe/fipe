@@ -1,5 +1,6 @@
 //! Hidden meanings follow actual runtime type reads and references.
 use super::Infer;
+use crate::typed::lowering::ConversionMode as Mode;
 use crate::{
     ast::{ExprKind, PatternKind},
     resolve::Origin,
@@ -582,8 +583,7 @@ impl Infer<'_> {
         }
         for (site, conversion) in &typed.conversions {
             let target = match conversion.mode {
-                crate::ir::ConversionMode::Check
-                | crate::ir::ConversionMode::TryCheck => &conversion.to,
+                Mode::Check | Mode::TryCheck => &conversion.to,
                 _ => &conversion.parameter,
             };
             collect(
@@ -866,7 +866,7 @@ impl Infer<'_> {
                         | Selected::Member { head, .. } => contains(head),
                         Selected::Derived {
                             ty,
-                            kind: crate::ir::Derived::Default,
+                            kind: crate::typed::lowering::Derived::Default,
                         } => contains(ty),
                         Selected::Declared { .. } => {
                             let Some(ty) = decisions.callee_types.get(site)

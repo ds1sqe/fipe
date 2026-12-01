@@ -1,4 +1,5 @@
 use super::*;
+use crate::typed::lowering::Derived;
 use crate::{decl::Declarations, resolve::Origin, token::Span};
 use alloc::rc::Rc;
 
@@ -111,7 +112,7 @@ fn member_contract_trial_restore_and_selection_keep_preserve_source_ownership()
     let contract = crate::typed::MemberContract {
         selected: crate::typed::Selected::Derived {
             ty: Type::Unit,
-            kind: crate::ir::Derived::Default,
+            kind: Derived::Default,
         },
         home: Origin::This,
         meanings: Vec::new(),

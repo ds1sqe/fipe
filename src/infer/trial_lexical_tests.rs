@@ -1,11 +1,12 @@
 use super::*;
+use crate::typed::lowering::Derived;
 use crate::{ast::ExprId, decl::Declarations, resolve::Origin, token::Span};
 use alloc::rc::Rc;
 
 fn selection() -> crate::typed::Selected {
     crate::typed::Selected::Derived {
         ty: Type::Unit,
-        kind: crate::ir::Derived::Default,
+        kind: Derived::Default,
     }
 }
 

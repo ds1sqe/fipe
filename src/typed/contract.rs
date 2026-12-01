@@ -1,5 +1,5 @@
 use crate::{
-    ast, ir,
+    ast,
     resolve::Origin,
     token::Span,
     typed,
@@ -187,29 +187,4 @@ impl UseSite {
             | Self::Default(s, _) => s,
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IndexedUse {
-    pub node: usize,
-    pub origin: Origin,
-    pub site: UseSite,
-    pub usage: ContractUse,
-    pub callable: ir::Type,
-    pub meanings: Vec<ir::Type>,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IndexedTarget {
-    pub origin: Origin,
-    pub site: Span,
-    pub target: ir::Implementation,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IndexedRow {
-    pub dispatch: usize,
-    pub row: usize,
-    pub usage: ContractUse,
-    pub callable: ir::Type,
-    pub meanings: Vec<ir::Type>,
 }

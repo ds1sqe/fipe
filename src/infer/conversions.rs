@@ -1,4 +1,5 @@
 use super::{Callee, Infer, Key, Reason, Slot};
+use crate::typed::lowering::ConversionMode;
 use crate::{resolve::Origin, token::Span, types::Type};
 use alloc::{string::String, vec, vec::Vec};
 
@@ -115,9 +116,9 @@ impl Infer<'_> {
                 crate::typed::Conversion {
                     result: result.clone(),
                     mode: if kind == "try" {
-                        crate::ir::ConversionMode::TryCheck
+                        ConversionMode::TryCheck
                     } else {
-                        crate::ir::ConversionMode::Check
+                        ConversionMode::Check
                     },
                     from: source,
                     parameter: target.clone(),
@@ -198,9 +199,9 @@ impl Infer<'_> {
     ) {
         self.record_callee(callee, span);
         let mode = match (member, kind) {
-            ("try_from", "to") => crate::ir::ConversionMode::Unwrap,
-            ("from", "try") => crate::ir::ConversionMode::Wrap,
-            _ => crate::ir::ConversionMode::Direct,
+            ("try_from", "to") => ConversionMode::Unwrap,
+            ("from", "try") => ConversionMode::Wrap,
+            _ => ConversionMode::Direct,
         };
         let Type::Function { parameter, .. } = callee.whole() else {
             unreachable!("conversion input")
@@ -211,7 +212,7 @@ impl Infer<'_> {
             crate::typed::Conversion {
                 result: if kind == "to" {
                     target.clone()
-                } else if mode == crate::ir::ConversionMode::Wrap {
+                } else if mode == ConversionMode::Wrap {
                     super::prelude_of(
                         "Result",
                         vec![target.clone(), super::prelude("LimitError")],

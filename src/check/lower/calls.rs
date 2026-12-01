@@ -287,16 +287,14 @@ impl Index {
             Selected::Value { origin, site } => {
                 let origin = home_origin(&source.home, origin);
                 let index = self.definitions[&(origin.clone(), *site)];
-                self.store.capture_host_target(
-                    crate::typed::contract::IndexedTarget {
-                        origin,
-                        site: *site,
-                        target: ir::Implementation::Definition {
-                            index,
-                            meanings: Vec::new(),
-                        },
+                self.store.capture_host_target(crate::ir::IndexedTarget {
+                    origin,
+                    site: *site,
+                    target: ir::Implementation::Definition {
+                        index,
+                        meanings: Vec::new(),
                     },
-                );
+                });
                 let count = self.store.tables().definitions[index].hidden.len();
                 let meanings = (0..count)
                     .map(|position| {
@@ -343,13 +341,11 @@ impl Index {
                     self.declarations.insert(key, index);
                     index
                 };
-                self.store.capture_host_target(
-                    crate::typed::contract::IndexedTarget {
-                        origin,
-                        site: *site,
-                        target: ir::Implementation::Declared(index),
-                    },
-                );
+                self.store.capture_host_target(crate::ir::IndexedTarget {
+                    origin,
+                    site: *site,
+                    target: ir::Implementation::Declared(index),
+                });
                 ir::Kind::Declared(index)
             }
             Selected::Derived { ty, kind } => ir::Kind::Derived {
@@ -503,15 +499,13 @@ impl Index {
                         .iter()
                         .map(|ty| self.source_ty(source, ty))
                         .collect();
-                    self.store.push_host_row(
-                        crate::typed::contract::IndexedRow {
-                            dispatch: index,
-                            row: row_index,
-                            usage,
-                            callable,
-                            meanings,
-                        },
-                    );
+                    self.store.push_host_row(crate::ir::IndexedRow {
+                        dispatch: index,
+                        row: row_index,
+                        usage,
+                        callable,
+                        meanings,
+                    });
                 }
                 self.store.push_row(index, row);
             }

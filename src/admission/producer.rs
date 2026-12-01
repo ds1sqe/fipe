@@ -1,6 +1,6 @@
 //! Source-owned snapshots. Copies use the original representations and VM helpers.
+use crate::ir::{IndexedRow, IndexedTarget, IndexedUse};
 use crate::meter::{transfer::TransferMeter, RunBound, RunMeter};
-use crate::typed::contract::{IndexedRow, IndexedTarget, IndexedUse};
 use crate::{
     check,
     embed::{Outcome, Reply, Request},

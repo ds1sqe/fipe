@@ -4,6 +4,7 @@ use super::{
     TypeName, TypeReason, Vec,
 };
 use crate::typed::known::Known;
+use crate::typed::lowering::{Derived, Projection};
 use crate::typed::plan::{CheckRole, Frequency, Phase};
 impl Pass<'_> {
     pub(super) fn construction_entry(&mut self, id: ExprId, known: &mut Known) {
@@ -51,7 +52,7 @@ impl Pass<'_> {
             )
             .filter_map(|selected| match selected {
                 crate::typed::Selected::Derived {
-                    kind: crate::ir::Derived::Default,
+                    kind: Derived::Default,
                     ty,
                 } => Some(ty.clone()),
                 _ => None,
@@ -145,7 +146,7 @@ impl Pass<'_> {
             })
             .collect();
         for (field, value) in defaults {
-            self.path.push(crate::ir::Projection::Field(field));
+            self.path.push(Projection::Field(field));
             self.default_entry(&value, place, frequency);
             self.path.pop();
         }
@@ -194,7 +195,7 @@ impl Pass<'_> {
                                     spot_test(module, default, &parts)
                                 })
                         } else {
-                            self.path.push(crate::ir::Projection::Field(index));
+                            self.path.push(Projection::Field(index));
                             let fact =
                                 self.default_entry(value, place, frequency);
                             self.path.pop();
@@ -244,7 +245,7 @@ impl Pass<'_> {
                 known
             }
             DefaultValue::Array { element, .. } => {
-                self.path.push(crate::ir::Projection::Element);
+                self.path.push(Projection::Element);
                 self.default_entry(element, place, frequency);
                 self.path.pop();
                 Known::default()

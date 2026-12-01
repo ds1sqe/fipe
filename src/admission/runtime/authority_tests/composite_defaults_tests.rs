@@ -2,6 +2,7 @@ use super::super::*;
 use super::support::{checked, meter};
 use crate::admission::producer::CheckedSession;
 use crate::admission::{Limits, ProducerLimits, ProfileLimits};
+use crate::typed::lowering::Derived;
 
 #[test]
 #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
@@ -51,7 +52,7 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
                     let block = &program.bodies[frame.body].blocks[frame.block];
                     if frame.statement == block.statements.len()
                         && matches!(&block.terminator, crate::mir::Terminator::Call {
-                            callee: crate::mir::Callee::Derived {kind: crate::ir::Derived::Default,
+                            callee: crate::mir::Callee::Derived {kind: Derived::Default,
                                 ty: crate::ir::Type::Meaning {index, ..}}, args, ..}
                                 if *index == holder && args.is_empty())
                     {
@@ -311,7 +312,7 @@ fn actual_composite_default_specializes_each_generic_written_value_initializer()
                     if frame.body == program.main
                         && frame.statement == block.statements.len()
                         && matches!(&block.terminator, crate::mir::Terminator::Call {
-                            callee: crate::mir::Callee::Derived {kind: crate::ir::Derived::Default,
+                            callee: crate::mir::Callee::Derived {kind: Derived::Default,
                                 ty: crate::ir::Type::Meaning {index, ..}}, args, ..}
                                 if *index == holder && args.is_empty())
                     {
@@ -527,7 +528,7 @@ fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
                                 &program.bodies[frame.body].blocks[frame.block];
                             if frame.statement == block.statements.len()
                                 && matches!(&block.terminator, crate::mir::Terminator::Call {
-                                    callee: crate::mir::Callee::Derived {kind: crate::ir::Derived::Default,
+                                    callee: crate::mir::Callee::Derived {kind: Derived::Default,
                                         ty: crate::ir::Type::Meaning {index, ..}}, args, ..}
                                         if *index == holder && args.is_empty())
                             {

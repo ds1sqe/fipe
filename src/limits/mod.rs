@@ -1,4 +1,5 @@
 //! Static facts and entry checks over the typed tree; never unification.
+use crate::typed::lowering::Projection;
 mod conditions;
 #[path = "../coverage.rs"]
 mod coverage;
@@ -355,7 +356,7 @@ struct Pass<'a> {
     errors: Vec<Error>,
     active: Vec<TypeName>,
     place_kind: Place,
-    path: Vec<crate::ir::Projection>,
+    path: Vec<Projection>,
     entry_phase: Option<Phase>,
     /// Whether the value being entered is ready at compile time, so an
     /// exact fact of it may be evaluated then (07-checks §The plan).
@@ -367,8 +368,7 @@ struct Pass<'a> {
     /// Each reachable type declaration's entry, found when first read.
     declarations_by_name: core::cell::OnceCell<BTreeMap<TypeName, usize>>,
     contexts: BTreeMap<usize, (Phase, Frequency, Option<String>)>,
-    checks_seen:
-        BTreeSet<(Span, Place, Span, Origin, Vec<crate::ir::Projection>)>,
+    checks_seen: BTreeSet<(Span, Place, Span, Origin, Vec<Projection>)>,
     /// The one declared expression this pass types for a use site, a
     /// default for a call or construction or a limited type's test.
     instance: Option<ExprId>,

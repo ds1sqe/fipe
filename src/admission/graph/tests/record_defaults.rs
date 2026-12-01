@@ -1,5 +1,6 @@
 use super::super::*;
 use super::support::*;
+use crate::typed::lowering::Derived;
 use crate::{
     admission::{producer::Executable, Limits, ProducerLimits, RunLimits},
     embed::Outcome,
@@ -71,7 +72,7 @@ fn retained_expanded_record_default_keeps_its_literal_child_source() {
                 program.bodies[call.site.0].blocks[call.site.1].terminator,
                 crate::mir::Terminator::Call {
                     callee: crate::mir::Callee::Derived {
-                        kind: ir::Derived::Default,
+                        kind: Derived::Default,
                         ..
                     },
                     ..
@@ -242,7 +243,7 @@ fn actual_composite_default_written_siblings_share_the_stored_initializer_value(
         &program.bodies[site.0].blocks[site.1].terminator,
         crate::mir::Terminator::Call {
             callee: crate::mir::Callee::Derived {
-                kind: crate::ir::Derived::Default,
+                kind: Derived::Default,
                 ..
             },
             ..
@@ -515,7 +516,7 @@ fn actual_composite_default_children_keep_native_consumers_and_proof_bounds() {
     let used = measured.charges();
     let root = trace.calls.iter().enumerate().find_map(|(index, call)| {
         matches!(&program.bodies[call.site.0].blocks[call.site.1].terminator,
-            crate::mir::Terminator::Call {callee: crate::mir::Callee::Derived {kind: crate::ir::Derived::Default,
+            crate::mir::Terminator::Call {callee: crate::mir::Callee::Derived {kind: Derived::Default,
                 ty: ir::Type::Meaning {index, ..}}, ..} if program.tables.borrow().meanings[*index].label == "Holder")
             .then_some(index)
     }).expect("actual main contains the source value-member Derived root");

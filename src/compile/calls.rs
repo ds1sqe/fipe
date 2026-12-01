@@ -2,6 +2,7 @@
 //! hands its arguments to; open spots and bare members are thunks in
 //! `thunks`, a known receiver's row is selected in `dispatch`.
 use super::{builder::Builder, thunks::argument_spot};
+use crate::typed::lowering::Derived;
 use crate::{
     ir,
     mir::{Callee, Operand, Rvalue, Statement, Terminator},
@@ -208,15 +209,15 @@ impl Builder<'_, '_> {
     /// of its member are reached.
     pub(super) fn derived(
         &mut self,
-        kind: ir::Derived,
+        kind: Derived,
         ty: ir::Type,
     ) -> super::Lowered<Callee> {
         Ok({
             let member = match kind {
-                ir::Derived::Eq => "eq",
-                ir::Derived::Cmp => "cmp",
-                ir::Derived::Show => "show",
-                ir::Derived::Default => "default",
+                Derived::Eq => "eq",
+                Derived::Cmp => "cmp",
+                Derived::Show => "show",
+                Derived::Default => "default",
             };
             if let Err(bound) = self.lowering.reach_members(&[member]) {
                 drop(crate::value::resource::Forest(alloc::vec![ty]));

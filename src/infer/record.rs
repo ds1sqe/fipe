@@ -3,6 +3,7 @@ use super::{
     lower::{SelfKind, Vars},
     Infer,
 };
+use crate::typed::lowering::Derived;
 use crate::{
     ast::{Entry, ItemKind, Member},
     typed::{ConstructorShape, DefaultValue, FieldShape, Shape},
@@ -64,20 +65,18 @@ impl Infer<'_> {
                     Some((self.apply(&access.head), None))
                 }
                 crate::typed::Selected::Derived {
-                    kind:
-                        kind @ (crate::ir::Derived::Default
-                        | crate::ir::Derived::Show),
+                    kind: kind @ (Derived::Default | Derived::Show),
                     ..
                 } => Some((self.apply(&access.head), Some(*kind))),
                 _ => None,
             })
             .chain(self.state.roots.values().filter_map(|root| {
                 if let crate::typed::Selected::Derived {
-                    kind: crate::ir::Derived::Default,
+                    kind: Derived::Default,
                     ty,
                 } = &root.root.selected
                 {
-                    Some((self.apply(ty), Some(crate::ir::Derived::Default)))
+                    Some((self.apply(ty), Some(Derived::Default)))
                 } else {
                     None
                 }
@@ -106,9 +105,7 @@ impl Infer<'_> {
                     _ => known.ty == shape.ty,
                 })
             });
-            if let Some(kind) =
-                kind.filter(|kind| *kind != crate::ir::Derived::Default)
-            {
+            if let Some(kind) = kind.filter(|kind| *kind != Derived::Default) {
                 let (name, receiverless) =
                     super::dispatch::derived_member(kind);
                 // These walkers dispatch only written members of their parts;

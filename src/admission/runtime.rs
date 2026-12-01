@@ -2528,7 +2528,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                     )
                 }
                 crate::mir::Callee::Derived {
-                    kind: crate::ir::Derived::Default,
+                    kind: crate::typed::lowering::Derived::Default,
                     ..
                 } => {
                     let Some((declaration, _)) = selected else {

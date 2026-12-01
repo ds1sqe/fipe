@@ -1,6 +1,7 @@
 //! Typed roots for the pure admission graph. Collecting roots is not admission.
 //! Memo lookup and insertion are charged, so a previously exact quota may now
 //! refuse; outcomes otherwise stay unchanged.
+use crate::typed::lowering::Derived;
 mod source_run;
 
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
@@ -757,15 +758,13 @@ impl<'a> InputRoots<'a> {
                     // its root, which this graph does not model.
                     if let crate::mir::Callee::Derived {
                         kind:
-                            kind @ (ir::Derived::Eq
-                            | ir::Derived::Cmp
-                            | ir::Derived::Show),
+                            kind @ (Derived::Eq | Derived::Cmp | Derived::Show),
                         ..
                     } = callee
                     {
                         let label = match kind {
-                            ir::Derived::Eq => "eq",
-                            ir::Derived::Cmp => "cmp",
+                            Derived::Eq => "eq",
+                            Derived::Cmp => "cmp",
                             _ => "show",
                         };
                         let live = trace.contexts[cursor].entered_by.is_some();
@@ -782,7 +781,7 @@ impl<'a> InputRoots<'a> {
                     if matches!(
                         callee,
                         crate::mir::Callee::Derived {
-                            kind: ir::Derived::Default,
+                            kind: Derived::Default,
                             ..
                         }
                     ) {
@@ -8356,7 +8355,7 @@ impl<'a> Trace<'a> {
                 if matches!(
                     callee,
                     Callee::Derived {
-                        kind: ir::Derived::Default,
+                        kind: Derived::Default,
                         ..
                     }
                 ) && call.complete

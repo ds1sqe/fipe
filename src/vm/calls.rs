@@ -7,6 +7,7 @@ use super::{
     walk::Walk,
     Fault, Flow, Machine, Return,
 };
+use crate::typed::lowering::Derived;
 use crate::{
     compile::dispatch::Selected,
     ir, mir,
@@ -24,7 +25,7 @@ pub(super) const fn receiver_row(receiver: ir::Type) -> ir::DispatchRow {
         receiver_spot: Some(0),
         argument: None,
         target: ir::Implementation::Derived {
-            kind: ir::Derived::Default,
+            kind: Derived::Default,
             ty: ir::Type::Unit,
         },
     }
@@ -220,8 +221,7 @@ impl Machine {
                 let ty = { self.substitute(program, ty).map_err(&fault)? };
                 let checked = self.has_checked_context();
                 let mut owned = crate::value::resource::Forest(alloc::vec![ty]);
-                let projected = if checked
-                    && !matches!(kind, ir::Derived::Default)
+                let projected = if checked && !matches!(kind, Derived::Default)
                 {
                     let work = self.resource_work().independent();
                     Some(
@@ -551,8 +551,7 @@ impl Machine {
                     .expect("derived type");
                 let checked = self.has_checked_context();
                 let mut owned = crate::value::resource::Forest(alloc::vec![ty]);
-                let projected = if checked
-                    && !matches!(kind, ir::Derived::Default)
+                let projected = if checked && !matches!(kind, Derived::Default)
                 {
                     let work = self.resource_work().independent();
                     Some(

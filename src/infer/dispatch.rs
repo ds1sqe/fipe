@@ -1,5 +1,6 @@
 //! Resolve each tag-dispatched member to indexed-lowering inputs.
 use super::Infer;
+use crate::typed::lowering::Derived;
 use crate::{typed::Shape, types::Type};
 use alloc::vec::Vec;
 
@@ -45,7 +46,7 @@ impl Infer<'_> {
             .collect();
         pending.extend(self.state.roots.values().filter_map(|root| {
             if let crate::typed::Selected::Derived {
-                kind: crate::ir::Derived::Default,
+                kind: Derived::Default,
                 ty,
             } = &root.root.selected
             {
@@ -158,7 +159,7 @@ impl Infer<'_> {
                     if matches!(
                         row.selected,
                         crate::typed::Selected::Derived {
-                            kind: crate::ir::Derived::Default,
+                            kind: Derived::Default,
                             ..
                         }
                     ) {
@@ -300,7 +301,7 @@ impl Infer<'_> {
                     Selected::Member { .. }
                         | Selected::Static { .. }
                         | Selected::Derived {
-                            kind: crate::ir::Derived::Default,
+                            kind: Derived::Default,
                             ..
                         }
                 )
@@ -328,7 +329,7 @@ impl Infer<'_> {
                 }
                 Selected::Derived {
                     ty,
-                    kind: crate::ir::Derived::Default,
+                    kind: Derived::Default,
                 } => Some(self.apply(ty)),
                 _ => None,
             })
@@ -447,7 +448,7 @@ impl Infer<'_> {
                 matches!(
                     root.root.selected,
                     Selected::Derived {
-                        kind: crate::ir::Derived::Default,
+                        kind: Derived::Default,
                         ..
                     }
                 )
@@ -676,7 +677,7 @@ impl Infer<'_> {
             }
             Selected::Derived {
                 ty,
-                kind: crate::ir::Derived::Default,
+                kind: Derived::Default,
             } if access => Some(ty.clone()),
             _ => None,
         };
@@ -873,14 +874,12 @@ fn renamed(ty: &Type, weak: u32) -> Type {
 }
 
 /// The member a derived operation performs on each part it meets.
-pub(super) fn derived_member(
-    kind: crate::ir::Derived,
-) -> (alloc::string::String, bool) {
+pub(super) fn derived_member(kind: Derived) -> (alloc::string::String, bool) {
     let (name, receiverless) = match kind {
-        crate::ir::Derived::Eq => ("eq", false),
-        crate::ir::Derived::Cmp => ("cmp", false),
-        crate::ir::Derived::Show => ("show", false),
-        crate::ir::Derived::Default => ("default", true),
+        Derived::Eq => ("eq", false),
+        Derived::Cmp => ("cmp", false),
+        Derived::Show => ("show", false),
+        Derived::Default => ("default", true),
     };
     (alloc::string::String::from(name), receiverless)
 }

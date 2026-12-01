@@ -6,6 +6,7 @@ use super::{
     pending::Pending,
     Flow, Machine, Return,
 };
+use crate::typed::lowering::ConversionMode;
 use crate::{
     ir, mir,
     mir::Rvalue,
@@ -352,15 +353,15 @@ impl Machine {
         &mut self,
         program: &mir::Program,
         dest: usize,
-        mode: ir::ConversionMode,
+        mode: ConversionMode,
         predicate: &ir::Predicate,
         value: Value,
         node: usize,
     ) -> Result<Flow, Reason> {
         let prelude = self.prelude();
         let value = match mode {
-            ir::ConversionMode::Direct => value,
-            ir::ConversionMode::Wrap => {
+            ConversionMode::Direct => value,
+            ConversionMode::Wrap => {
                 let ty = crate::value::resource::Forest(alloc::vec![
                     self.local_type(program, dest)?
                 ]);
@@ -373,13 +374,13 @@ impl Machine {
                     _ => prelude.ok(value),
                 }
             }
-            ir::ConversionMode::Unwrap => match &value {
+            ConversionMode::Unwrap => match &value {
                 Value::Record(record) if record.constructor == 0 => {
                     record.fields[0].clone()
                 }
                 _ => return Err(Reason::Cast),
             },
-            ir::ConversionMode::Check | ir::ConversionMode::TryCheck => {
+            ConversionMode::Check | ConversionMode::TryCheck => {
                 let witnesses =
                     self.predicate_witnesses(program, predicate, false)?;
                 let frame = self.top();
