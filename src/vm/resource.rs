@@ -968,6 +968,10 @@ impl Frozen {
         self.issued = tables.resource_cache.issued();
         Ok(())
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn summary(
         &self,
         ty: &Type,
@@ -1044,6 +1048,10 @@ impl Frozen {
         }
         Ok(done.pop().expect("summary"))
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn joined_summary(
         &self,
         node: &Type,
@@ -1097,6 +1105,10 @@ impl Frozen {
             .clone()
             .ok_or(crate::value::resource::ResourceError::NotResourceResult)
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn required_stamps(&self, work: &Work) -> Result<BTreeSet<usize>, Reason> {
         let mut required = BTreeSet::new();
         let mut expanded = BTreeSet::new();

@@ -1183,6 +1183,10 @@ impl<'a> Infer<'a> {
             .next()
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn supplied_members(
         &mut self,
         origin: &Origin,

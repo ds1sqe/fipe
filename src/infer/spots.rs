@@ -1043,6 +1043,10 @@ impl Infer<'_> {
     }
 
     /// Step 1: named arguments fill their spots.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn flags(
         &mut self,
         slots: &[Slot],
@@ -1392,6 +1396,10 @@ impl Infer<'_> {
     /// Type every supply against its spot: typed values first, then
     /// operands, arm lists and selectors last so that their parameters
     /// meet known types.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn supply(
         &mut self,
         slots: &[Slot],
@@ -3664,6 +3672,10 @@ impl Infer<'_> {
             );
         }
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn refine_contract_arguments(
         &mut self,
         binding: &super::ContractBindingUse,

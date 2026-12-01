@@ -148,6 +148,10 @@ fn lower_evaluation(
     clippy::too_many_lines,
     reason = "one worklist rebuild with an arm per constant variant"
 )]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 pub(crate) fn constant_value(
     root: &ir::Constant,
     meter: Option<&Rc<crate::admission::RunMeter>>,

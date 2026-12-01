@@ -212,6 +212,10 @@ fn declaration_files_report_each_unchecked_form_once() {
 }
 
 #[test]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 fn public_prelude_and_host_declarations_have_docs() {
     use fipe::ast::{Entry, ExprKind, ImplMember, ItemKind, Member};
     let declarations = host();

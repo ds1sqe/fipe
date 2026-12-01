@@ -3,6 +3,10 @@ use super::{check, lex, parse, Declarations};
 use fipe::vm::Natives;
 
 /// The labels the prelude declares: its words and its members.
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 fn prelude_labels() -> Vec<String> {
     let mut labels = Vec::new();
     let mut in_impl = false;

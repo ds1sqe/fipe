@@ -555,6 +555,10 @@ impl<'a> Joining<'a> {
         clippy::too_many_lines,
         reason = "one metered join whose phases share the body order"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn join(mut self) -> Result<Vec<Option<usize>>, RunError> {
         let program = self.program;
         // A body the kept program holds already is the same body: the

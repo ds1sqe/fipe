@@ -405,6 +405,10 @@ fn map(ty: &Type, leaf: &dyn Fn(&Type) -> Option<Type>) -> Type {
 }
 
 impl Builder<'_, '_> {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn selected_receiver_adapter(
         &mut self,
         member: usize,

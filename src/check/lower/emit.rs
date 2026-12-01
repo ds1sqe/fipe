@@ -939,6 +939,10 @@ impl Index {
 
     /// A nested function that uses a generic local lambda re-creates
     /// its closure, so it captures what the lambda captures.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn lambda_captures(
         scope: &Scope,
         tables: &ir::Tables,

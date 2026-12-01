@@ -56,6 +56,10 @@ impl Module {
     /// Enumerate owner-aware Markdown exactly once, in original source order.
     /// Raw `documentation_blocks` and AST fields remain source-preserving APIs.
     #[must_use]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub fn logical_documentation_blocks(&self) -> Vec<LogicalBlock<'_>> {
         let mut result = Vec::new();
         let arms_by_owner = self.documentation_arm_owners();
@@ -156,6 +160,10 @@ impl Module {
 
     /// Separate attachment diagnostics, including preserved unknown bodies.
     #[must_use]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub fn documentation_issues(&self) -> Vec<Issue> {
         let mut result = Vec::new();
         let arms_by_owner = self.documentation_arm_owners();
@@ -260,6 +268,10 @@ impl Module {
         result
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn documentation_labels(
         &self,
     ) -> BTreeMap<(usize, usize), Vec<Option<String>>> {
@@ -298,6 +310,10 @@ impl Module {
         owners
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn documentation_arm_owners(&self) -> BTreeMap<(usize, usize), &[Arm]> {
         let mut owners = BTreeMap::new();
         for (index, (owner, _)) in self.header_owners() {
@@ -322,6 +338,10 @@ impl Module {
         owners
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn header_owners(&self) -> BTreeMap<usize, (Span, Option<Span>)> {
         let mut owners = BTreeMap::new();
         for expression in &self.expressions {

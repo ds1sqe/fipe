@@ -883,6 +883,10 @@ pub fn resolve_prepared_file(
     ))
 }
 
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 pub(crate) fn imported_modules_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
@@ -2085,6 +2089,10 @@ impl<'a> Resolver<'a> {
         clippy::too_many_lines,
         reason = "ordered replay preserves raw diagnostics and bound-owner shadows"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn reexported(
         &self,
         module: &Module,
@@ -2262,6 +2270,10 @@ impl<'a> Resolver<'a> {
     /// Whether an impl of the type `name` in `module` has `member`; with
     /// `public`, an inherent member that is not `pub` is [`Membership::
     /// Private`] rather than visible.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn impl_has(
         &self,
         module: &Module,
@@ -2647,6 +2659,10 @@ impl<'a> Resolver<'a> {
 
     // ---- the walk ---------------------------------------------------
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn walk(&mut self) {
         self.scopes.push(Vec::new());
         for entry in &self.module.entries {
@@ -3748,6 +3764,10 @@ fn file_export(
 }
 
 /// Bindings before a default in its actual lambda head, including destructuring.
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 pub(crate) fn declared_pattern_scope(
     module: &Module,
     value: ExprId,

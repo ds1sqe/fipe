@@ -476,6 +476,10 @@ impl Scope {
     /// One Host pass shares stop/observation/delivery allowances among runnable tasks.
     // One pass with shared allowances; splitting it would thread them through.
     #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub fn drive(&mut self, host: &mut Host) -> Result<(), Refusal> {
         self.host(host)?;
         host.state.borrow_mut().begin_pass(self.limits.attempts);

@@ -964,6 +964,10 @@ impl Pass<'_> {
     /// Whether every written `name` member of `owner` (of any type when
     /// `None`) is pure; only accepted lines that write an `impl` are
     /// read.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn pure_member_uncached(
         &self,
         name: &str,
@@ -1075,6 +1079,10 @@ impl Pass<'_> {
         !may_derive || written || self.pure_member(name, visited)
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub(super) fn demands(&mut self) {
         for (index, expression) in self.module.expressions.iter().enumerate() {
             if let ExprKind::Call {
@@ -1118,6 +1126,10 @@ impl Pass<'_> {
         }
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn demand(&mut self, value: ExprId, demand: Phase, _span: Span) {
         let phase = self.typed.known[value.0].phase;
         if demand == Phase::Compile && phase == Phase::Compile {

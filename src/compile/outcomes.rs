@@ -522,6 +522,10 @@ fn supplied_stage(tables: &ir::Tables, mut stage: usize, left: usize) -> bool {
     }
 }
 
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 pub(super) fn supplied_target(
     tables: &ir::Tables,
     mut stage: usize,

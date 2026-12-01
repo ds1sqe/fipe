@@ -677,6 +677,10 @@ fn check_mode(
     clippy::too_many_lines,
     reason = "the interface check's ordered phases share one meter and cache"
 )]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 fn check_with(
     declarations: &Declarations,
     context: SourceContext<'_>,
@@ -1360,6 +1364,10 @@ fn equivalent(
 #[allow(
     clippy::too_many_lines,
     reason = "one structural walk over every arena of a module"
+)]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
 )]
 fn validate(
     module: &ast::Module,
@@ -2170,6 +2178,10 @@ impl<'a> Projector<'a> {
             _ => None,
         }
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn code_binders(
         &mut self,
         source: &SourceExpression,
@@ -2364,6 +2376,10 @@ impl<'a> Projector<'a> {
     #[allow(
         clippy::too_many_lines,
         reason = "one detached context query, built and read in order"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn probe(
         &mut self,
@@ -3031,6 +3047,10 @@ impl<'a> Projector<'a> {
         });
         Ok(())
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn walk_derived(
         &mut self,
         ty: &Type,
@@ -3107,6 +3127,10 @@ impl<'a> Projector<'a> {
     #[allow(
         clippy::too_many_lines,
         reason = "one detached contract query, built and read in order"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn foreign_contract(
         &mut self,
@@ -4370,6 +4394,10 @@ fn binding_named(module: &ast::Module, name: &str) -> Option<(Span, ExprId)> {
     clippy::too_many_lines,
     reason = "one search over the declaration scopes of a code site"
 )]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 fn code_scope(
     module: &ast::Module,
     value: ExprId,
@@ -4687,6 +4715,10 @@ fn charge_arm(arm: &ast::Arm, meter: &mut Meter) -> Result<(), Error> {
 #[allow(
     clippy::too_many_lines,
     reason = "one charge per arena slot, in a fixed order"
+)]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
 )]
 fn charge_module(module: &ast::Module, meter: &mut Meter) -> Result<(), Error> {
     meter.nodes(module.comments.len())?;

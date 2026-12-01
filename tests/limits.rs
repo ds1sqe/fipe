@@ -294,6 +294,10 @@ fn reordered_constructor_arguments_and_piped_spots_enter_the_right_place() {
 }
 
 #[test]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 fn interval_arithmetic_contains_all_small_integer_results() {
     use fipe::{
         ast::BinaryOp as B,

@@ -34,3 +34,6 @@ cc = "1.2"
 [dev-dependencies]
 fipe.workspace = true
 tree-sitter = "0.25.10"
+
+[lints.clippy]
+excessive_nesting = "warn"

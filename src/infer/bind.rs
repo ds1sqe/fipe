@@ -336,6 +336,10 @@ impl Infer<'_> {
 
     /// Generalize `parts`, typed together, over the obligations owed
     /// since `mark`. An error while typing them silences ambiguity.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub(super) fn generalize(
         &mut self,
         parts: &[Part],

@@ -7661,6 +7661,10 @@ fn depth2_catalog(
     }
 }
 
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 fn observe_depth2_execution(
     machine: &Machine,
     stop: &fipe::vm::Stop,
@@ -8874,6 +8878,10 @@ fn observe_fold_copy_original(
     }
 }
 
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 fn observe_fold_copy_boundary(
     machine: &Machine,
     source: &str,

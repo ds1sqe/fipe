@@ -156,6 +156,10 @@ impl<'a> InputRoots<'a> {
         clippy::too_many_lines,
         reason = "one bounded queue: each callable's checks feed the callbacks it appends"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub(super) fn closure_parts(
         &mut self,
         program: &crate::mir::Program,
@@ -375,6 +379,10 @@ impl<'a> InputRoots<'a> {
     #[expect(
         clippy::too_many_arguments,
         reason = "shared fixed point takes its existing physical run context plus an optional retained entry"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn calls_using(
         &self,
@@ -1894,6 +1902,10 @@ impl Feasible {
     #[expect(
         clippy::too_many_lines,
         reason = "one finite constructor-flow worklist"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn build(
         program: &crate::mir::Program,
@@ -5661,6 +5673,10 @@ impl<'a> Trace<'a> {
         }
         Ok((body, Rc::clone(&view.meanings), arguments))
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn guard_argument(
         &mut self,
         job: &GuardSource<'a>,
@@ -6447,6 +6463,10 @@ impl<'a> Trace<'a> {
         clippy::too_many_lines,
         reason = "one worklist that applies each callee view to the supplied arguments"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn apply_sources(
         &mut self,
         program: &'a crate::mir::Program,
@@ -6719,6 +6739,10 @@ impl<'a> Trace<'a> {
     #[expect(
         clippy::too_many_lines,
         reason = "one native callback model; its outputs share the same input walk"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn native_callback_application(
         &mut self,
@@ -7720,6 +7744,10 @@ impl<'a> Trace<'a> {
         clippy::too_many_lines,
         reason = "one worklist over callable parts of a type and their sources"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn retain_callable_parts(
         &mut self,
         program: &'a crate::mir::Program,
@@ -8482,6 +8510,10 @@ impl<'a> Trace<'a> {
         clippy::too_many_lines,
         reason = "one worklist over execution edges and the writes they reach"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn call_preserves_global(
         &self,
         program: &crate::mir::Program,
@@ -9116,6 +9148,10 @@ impl<'a> Trace<'a> {
         clippy::too_many_lines,
         reason = "one explicit-stack walk over the walked types' positions"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn walk_rows(
         &mut self,
         program: &crate::mir::Program,
@@ -9501,6 +9537,10 @@ impl<'a> Trace<'a> {
 
     /// Every type `fields` (innermost last) can project out of `ty`, or
     /// `None` where a projection is not a field of it.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn projected(
         &self,
         program: &crate::mir::Program,
@@ -9572,6 +9612,10 @@ impl<'a> Trace<'a> {
     #[expect(
         clippy::too_many_lines,
         reason = "the source interpreter: one worklist whose arms share pending and results"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn source_work(
         &mut self,
@@ -13562,6 +13606,10 @@ mod tests {
         SecondCompacted,
         EmptyInput,
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn selection_chain(map: bool, case: SelectionCase) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", "pub echo: Integer -> Integer\npub other: Integer -> Integer\npub keep: () -> Bool").unwrap();
@@ -14511,6 +14559,10 @@ mod tests {
     ) {
         active_map_output(true, true);
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn active_map_output(distinct: bool, chain: bool) {
         let mut declarations = crate::decl::Declarations::new();
         declarations
@@ -17012,6 +17064,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn emitted_pack_switch_keys_keep_unresolved_creator_tags_pending() {
         for applied in [false, true] {
             let tail = if applied { "make 7" } else { "(make, ())" };
@@ -18766,6 +18822,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn returned_partial_adapters_project_body_results_without_changing_stored_callables(
     ) {
         use crate::embed::{Reply, Request};
@@ -19484,6 +19544,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn borrowed_local_sources_follow_reachable_branch_and_constructor_definitions(
     ) {
         for (source,roots_count) in [
@@ -19702,6 +19766,10 @@ mod tests {
         admit_projection(true);
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn admit_projection(guarded_supported: bool) {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host","pub type Positive: Integer where self > 0\npub type M { pub n: Integer }\nimpl M { op: ((Positive -> Integer) -> Integer) -> (self: Self) -> Integer }\npub echo: Integer -> Integer").unwrap();
@@ -20113,6 +20181,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn guarded_admit_rebuilds_actual_nested_binding_capture_paths() {
         fn path<'a>(
             program: &crate::mir::Program,
@@ -20877,6 +20949,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn repeated_function_guards_preserve_actual_bound_aliases_and_order() {
         let mut declarations = crate::decl::Declarations::new();
         declarations
@@ -23382,6 +23458,10 @@ mod tests {
         higher_order_guard_carrier(true);
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn higher_order_guard_carrier(terminal_mapping: bool) {
         let mut declarations = crate::decl::Declarations::new();
         declarations
@@ -24304,6 +24384,10 @@ mod tests {
         excess_application_result(true);
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn excess_application_result(filled: bool) {
         let source = if filled {
             "identity_tail: Integer -> U8 -> U8 = a b => b\npartial_inner: (Integer -> U8 -> U8) -> Integer -> U8 -> U8 = fn x => fn x\npartial_outer: (Integer -> () -> U8 -> U8) -> Integer -> () -> U8 -> U8 = fn x => fn x\nk: Integer -> () -> U8 -> U8 = seed _ => partial_inner identity_tail seed\nouter = partial_outer k 7\nid = x => x\napply2 = g a b => g a b\nwrapper = n => apply2 (id outer) () n\n"

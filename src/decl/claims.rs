@@ -89,6 +89,10 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
         clippy::too_many_lines,
         reason = "one ordered pass over a module's claim entries"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn check(
         &mut self,
         module: &Module,
@@ -217,6 +221,10 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
         }
         Ok(())
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn check_listed(
         &mut self,
         module: &Module,
@@ -267,6 +275,10 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
         }
         Ok(())
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn member_count(
         &mut self,
         module: &Module,
@@ -463,6 +475,10 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
         visiting.pop();
         Ok(result)
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn listed(
         &mut self,
         module: &Module,
@@ -532,6 +548,10 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
     #[allow(
         clippy::too_many_lines,
         reason = "one ordered pass over a module's entries, charging work as it goes"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn check_missing(
         &mut self,

@@ -1607,6 +1607,10 @@ impl Subst {
         clippy::too_many_lines,
         reason = "one enumeration step over a shared trial substitution"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub(crate) fn consistency_step_using(
         &self,
         numeric: &[Var],
@@ -2697,6 +2701,10 @@ mod consistency_query_tests {
         }
     }
     #[test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn coupled_queries_rigid_residuals_and_failed_physical_trials_are_bounded()
     {
         for kind in [0, 4, 5, 6, 7, 8, 9] {

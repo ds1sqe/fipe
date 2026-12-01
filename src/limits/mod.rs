@@ -1076,6 +1076,10 @@ impl Pass<'_> {
     /// known of the default. A declared field default is an expression
     /// checked where it is written, and a written `default` member
     /// constructs its value in its own body.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn default_entry(
         &mut self,
         value: &crate::typed::DefaultValue,
@@ -1194,6 +1198,10 @@ impl Pass<'_> {
             })
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn check_purity(&mut self) {
         for entry in &self.module.entries {
             if let Entry::Item(item) = entry {
@@ -2838,6 +2846,10 @@ impl Pass<'_> {
     /// The pairs `(a, c)` of a declared scheme's limits saying that the
     /// argument of type `c` holds values of type `a`: `Items<a> c`, or a
     /// member limit on `c` taking a function of `a`, as `c.map`.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn contents_limits(
         &self,
         module: &Module,

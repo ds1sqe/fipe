@@ -1128,6 +1128,10 @@ mod machine_owner_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn dropping_machine_preserves_deep_external_alias_until_its_owner_releases()
     {
         std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {

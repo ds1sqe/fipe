@@ -101,6 +101,10 @@ impl<'a> Infer<'a> {
         query
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub(super) fn source_binders(
         &mut self,
         source: &SourceContract,
@@ -305,6 +309,10 @@ impl<'a> Infer<'a> {
         clippy::too_many_lines,
         reason = "one contract query whose steps share the detached query state"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub(super) fn query_original_written(
         &mut self,
         origin: &Origin,
@@ -485,6 +493,10 @@ impl<'a> Infer<'a> {
     }
 
     /// Supplied annotations must be read with their symbolic owner, not the caller's.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub(super) fn original_supplied(
         &mut self,
         origin: &Origin,
@@ -650,6 +662,10 @@ impl<'a> Infer<'a> {
     #[allow(
         clippy::too_many_lines,
         reason = "one detached query over the named seeds and their members"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     pub(super) fn source_named(&mut self, seeds: Vec<Type>) -> Vec<Named> {
         let cache = self.file_cache.documentation_fork();

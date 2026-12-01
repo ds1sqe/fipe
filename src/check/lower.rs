@@ -167,6 +167,10 @@ impl Index {
         clippy::too_many_lines,
         reason = "one worklist translation with an arm per type input shape"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn type_input_with(
         &mut self,
         input: TypeInput<'_>,

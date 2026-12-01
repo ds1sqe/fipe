@@ -1446,6 +1446,10 @@ impl Frozen {
         Ok(())
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn summary(
         &self,
         ty: &Type,
@@ -1521,6 +1525,10 @@ impl Frozen {
         Ok(done.pop().expect("summary"))
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn joined_summary(
         &self,
         next: &Type,
@@ -1567,6 +1575,10 @@ impl Frozen {
         Ok(result)
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn required_stamps(&self, node: usize) -> Result<BTreeSet<usize>, Faulted> {
         let mut required = BTreeSet::new();
         let mut expanded = BTreeSet::new();

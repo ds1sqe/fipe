@@ -15,5 +15,5 @@ fipe.workspace = true
 [dev-dependencies]
 fipe-llvm.workspace = true
 
-[lints.rust]
-unsafe_code = "forbid"
+[lints]
+workspace = true

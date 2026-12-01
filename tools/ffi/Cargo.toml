@@ -14,3 +14,6 @@ fipe.workspace = true
 [dev-dependencies]
 fipe-native.workspace = true
 fipe-llvm.workspace = true
+
+[lints.clippy]
+excessive_nesting = "warn"

@@ -859,6 +859,10 @@ mod native {
         (host, context, scope, tasks, peers, cursor)
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn owners_fail_once(count: usize, live_sibling: bool) {
         for first in 0..count {
             for recover in [false, true] {

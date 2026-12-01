@@ -89,6 +89,10 @@ impl Session {
         }
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn target_owner<'a>(
         &'a self,
         current: &'a Module,

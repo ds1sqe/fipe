@@ -649,6 +649,10 @@ fn repeated_style_cycles_preserve_external_blanks_and_never_add_rows() {
 }
 
 #[test]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 fn nested_documented_headers_compose_through_defaults_and_guards() {
     let leading = "f =\n## Outer.\n(x = (\n## Inner.\ny => y\n)) => x\n";
     let beside = "f =\n## Outer.\n(x = (y ## Inner.\n=> y)) => x\n";

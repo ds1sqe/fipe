@@ -18,5 +18,5 @@ test-support = []
 fipe.workspace = true
 fipe-io = { workspace = true, features = ["std"] }
 
-[lints.rust]
-unsafe_code = "forbid"
+[lints]
+workspace = true

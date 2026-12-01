@@ -320,6 +320,10 @@ fn module_result_span(module: &Module, span: Span) -> Span {
 }
 
 impl Infer<'_> {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub(super) fn record_pattern_equals(&mut self) {
         if !self.state.errors.is_empty() {
             return;

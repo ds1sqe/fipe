@@ -539,6 +539,10 @@ impl Pass<'_> {
         self.uncovered(&rows, &types[1..])
             .map(|w| core::iter::once(String::from("_")).chain(w).collect())
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn gates_cover(&self, rows: &[Vec<Pattern>], types: &[Type]) -> bool {
         let gates: Vec<_> = rows
             .iter()

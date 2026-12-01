@@ -1180,6 +1180,10 @@ impl Infer<'_> {
 }
 
 impl Infer<'_> {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn check_claim_names(
         &mut self,
         head: &Type,
@@ -1391,6 +1395,10 @@ impl Infer<'_> {
 }
 
 impl<'a> Infer<'a> {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn supplied_claim_type(
         &mut self,
         module: &crate::ast::Module,
@@ -1470,6 +1478,10 @@ impl<'a> Infer<'a> {
 
 impl Infer<'_> {
     /// Member-local variables are promises, not choices for the impl.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn universal_member(
         &self,
         class: &Type,

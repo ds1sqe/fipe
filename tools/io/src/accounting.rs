@@ -223,6 +223,10 @@ mod tests {
         DropDrop,
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn opposite_roles(mode: Interleaving) {
         use std::sync::Barrier;
         let a = Ledger::new(Limits::default());

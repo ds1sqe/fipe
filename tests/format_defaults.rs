@@ -78,6 +78,10 @@ fn shared_spacing_is_width_bound_and_a_fixed_point() {
 }
 
 #[test]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 fn default_wrapping_keeps_rich_markdown_and_source_maps() {
     let source = SOURCE.replace("Fourth input.", "Fourth input with a long description that must wrap around indivisible [`blend`] links and preserve every word in its original order.");
     for width in [60, 80, 100, 120] {

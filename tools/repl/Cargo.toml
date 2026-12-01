@@ -30,3 +30,6 @@ linux = []
 [dependencies]
 fipe.workspace = true
 fipe-repl-core.workspace = true
+
+[lints.clippy]
+excessive_nesting = "warn"

@@ -1416,6 +1416,10 @@ impl<'a> ValueWriter<'a> {
         })
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn value(&mut self, value: &Value, shown: bool) -> Result<(), Error> {
         enum Job<'a> {
             Read(&'a Value, usize),

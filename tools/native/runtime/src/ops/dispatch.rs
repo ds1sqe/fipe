@@ -408,6 +408,10 @@ pub fn select_for(
 }
 
 /// Validate every operand before committing an opened receiver.
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 pub fn unpack(
     args: &mut [Value],
     spot: usize,

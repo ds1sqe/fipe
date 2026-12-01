@@ -20,5 +20,5 @@ fipe-llvm.workspace = true
 fipe-native.workspace = true
 fipe-repl.workspace = true
 
-[lints.rust]
-unsafe_code = "forbid"
+[lints]
+workspace = true

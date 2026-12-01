@@ -311,6 +311,10 @@ pub(super) fn unpack_borrowed<'a>(
     }
     Ok(true)
 }
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 fn comparison_operands<'a>(
     count: usize,
     get: &impl Fn(usize) -> &'a Value,

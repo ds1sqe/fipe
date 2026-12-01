@@ -13,5 +13,5 @@ std = []
 
 [dependencies]
 
-[lints.rust]
-unsafe_code = "forbid"
+[lints]
+workspace = true

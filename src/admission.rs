@@ -797,6 +797,10 @@ impl Requirements {
         clippy::too_many_lines,
         reason = "one metered join whose phases shift indices into one shared result"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn joined_using(
         kept: Option<&Self>,
         incoming: Option<&Self>,
@@ -1065,6 +1069,10 @@ impl Requirements {
     #[allow(
         clippy::too_many_lines,
         reason = "one metered retain pass whose phases share the failure and liveness state"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn retain_rows_using(
         &mut self,

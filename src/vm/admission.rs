@@ -8190,6 +8190,10 @@ impl<'a> Prototype<'a> {
         clippy::too_many_lines,
         reason = "one explicit-stack conversion; each arm is one type former"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn convert(
         &mut self,
         root: &Type,
@@ -8424,6 +8428,10 @@ impl<'a> Prototype<'a> {
         clippy::too_many_lines,
         reason = "one proof step: collect the sources, class them, then freeze them in order"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn freeze_sources(
         &mut self,
         schemas: &[(
@@ -8643,6 +8651,10 @@ impl<'a> Prototype<'a> {
     #[expect(
         clippy::too_many_lines,
         reason = "one ordered projection of a retained closure's images"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn retained_images(
         &mut self,
@@ -8890,6 +8902,10 @@ impl<'a> Prototype<'a> {
     #[expect(
         clippy::too_many_lines,
         reason = "one explicit-stack projection; each arm is one type former"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn projected(
         &self,
@@ -9309,6 +9325,10 @@ impl<'a> Prototype<'a> {
     #[expect(
         clippy::too_many_lines,
         reason = "one bounded fixpoint pass over the branch's obligations"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn validate_branch(
         &mut self,
@@ -10941,6 +10961,10 @@ impl References<'_> {
     #[expect(
         clippy::too_many_lines,
         reason = "test scenario: one linear fixture and its assertions"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn run(&mut self) -> Result<(), crate::value::Reason> {
         use crate::mir::{Callee, Statement, Terminator, Witness};
@@ -12617,11 +12641,19 @@ mod proof_replay_tests {
         clippy::too_many_lines,
         reason = "test scenario: one linear fixture and its assertions"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn numeric_source_alignment_handles_sums_roles_and_quota_replay() {
         use alloc::boxed::Box;
         #[expect(
             clippy::too_many_lines,
             reason = "test scenario: one linear fixture and its assertions"
+        )]
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "nesting ratchet: restructure when this function is next changed"
         )]
         fn run(
             case: usize,
@@ -12931,6 +12963,10 @@ mod proof_replay_tests {
     }
     #[test]
     fn prefix_rounds_do_not_starve_later_choices_and_restore_at_every_quota() {
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "nesting ratchet: restructure when this function is next changed"
+        )]
         fn run(
             limits: RunLimits,
         ) -> (
@@ -13597,6 +13633,10 @@ mod prepared_program_tests {
         clippy::too_many_lines,
         reason = "test scenario: one linear fixture and its assertions"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn accepted_excess_application_specializes_the_returned_callable_own_parameter(
     ) {
         let mut declarations = crate::decl::Declarations::new();
@@ -13817,6 +13857,10 @@ mod prepared_program_tests {
         clippy::too_many_lines,
         reason = "test scenario: one linear fixture and its assertions"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn exact_program_proof_budget_preserves_repeated_execution_fuel_and_owed_shapes(
     ) {
         let mut declarations = crate::decl::Declarations::new();
@@ -13966,6 +14010,10 @@ mod generation_reference_tests {
     #[expect(
         clippy::too_many_lines,
         reason = "test scenario: one linear fixture and its assertions"
+    )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses()
     {

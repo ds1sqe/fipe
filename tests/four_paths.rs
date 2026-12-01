@@ -3261,6 +3261,10 @@ fn written_ahead(
 }
 
 #[test]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 fn written_members_survive_checking_ahead() {
     for (claim, result, expression, member, expected) in [
         (

@@ -36,6 +36,10 @@ pub enum ContinuationReason {
 /// is significant. Colon commands and a terminal REPL's blank-line policy are
 /// not part of this query.
 #[must_use]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 pub fn source_continuation(text: &str) -> SourceContinuation {
     use ContinuationReason::{
         Delimiter, Documentation, LineContinuation, Quote,

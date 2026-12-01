@@ -669,6 +669,10 @@ mod transfer_entry_proof_tests {
         clippy::too_many_lines,
         reason = "one reply transaction preserves the request, fuel and counters across refusal and recovery"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn imported_root_refuses_uncovered_reply_before_publishing_it() {
         use crate::admission::{Entry, Invocation, Transport};
         use crate::embed::{Outcome, Reply};
@@ -3026,6 +3030,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         clippy::too_many_lines,
         reason = "one metered pass over traced calls with an arm per call kind"
     )]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn prove_calls<'trace>(
         profile: &Profile<'binding, H, R>,
         prepared: &crate::vm::admission::PreparedProgram,
@@ -4657,6 +4665,10 @@ mod authority_tests {
 
     #[test]
     #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn actual_composite_default_array_keeps_one_declared_child_even_when_empty()
     {
         use super::super::profile::{Entry, Transport};
@@ -5257,6 +5269,10 @@ mod authority_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
         use super::super::profile::{Entry, Transport};
         let mut declarations = crate::decl::Declarations::new();

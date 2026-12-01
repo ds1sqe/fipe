@@ -17,5 +17,5 @@ yaml-rust2 = { version = "0.10.4", default-features = false }
 # Scenario 5 reads its rows from shared records.
 fipe-host-runtime = { workspace = true, features = ["data"] }
 
-[lints.rust]
-unsafe_code = "forbid"
+[lints]
+workspace = true

@@ -226,6 +226,10 @@ mod tests {
         .unwrap()
     }
     #[test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn group_gate_refuses_before_every_call_and_counts_selected_handlers() {
         for monotonic in [false, true] {
             for wall in [false, true] {

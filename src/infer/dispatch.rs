@@ -108,6 +108,10 @@ impl Infer<'_> {
             .collect()
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn close_default_rows(
         &mut self,
         receivers: &[Type],

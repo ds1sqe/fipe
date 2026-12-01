@@ -587,6 +587,10 @@ fn resource_same_tables_and_new_machine_preserve_type_without_granting_authority
     assert_eq!(alias, domain.issue(&ty, Rc::from(&b"entry"[..])));
 }
 #[test]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 fn resource_free_generic_empty_sum_keeps_full_zero_arguments() {
     for reverse in [false, true] {
         for wrong_at in [None, Some(0usize), Some(1usize)] {
@@ -1721,6 +1725,10 @@ fn generic_read_reply(
     }
 }
 #[test]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "nesting ratchet: restructure when this function is next changed"
+)]
 fn resource_declared_generic_leaf_defaults_zero_and_whole_read_results_ignore_first_use(
 ) {
     let declarations="pub type resource Rd<T>\npub integer: Rd<Integer>\npub text: Rd<String>\nimpl Rd<a>: Default { default: Self }\nimpl Rd<a>: Zero { zero: Self }\nimpl Rd<a>: Add { add: Self -> (self: Self) -> Self }\nimpl Rd<a>: Read { read: String -> Result<Self, ParseError> }";

@@ -263,6 +263,10 @@ impl Count {
         })))
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub(super) fn step(
         &mut self,
         ctx: &Ctx<'_>,
@@ -410,6 +414,10 @@ mod native_owner_tests {
     use crate::value::resource::Values;
 
     #[test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn sort_cross_field_aliases_and_weak_final_owners_drop_iteratively() {
         std::thread::Builder::new()
             .stack_size(64 * 1024)

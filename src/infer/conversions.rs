@@ -3,6 +3,10 @@ use crate::{resolve::Origin, token::Span, types::Type};
 use alloc::{string::String, vec, vec::Vec};
 
 impl Infer<'_> {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub(super) fn check_conversions(&mut self) {
         let mut seen: Vec<(String, Type)> = Vec::new();
         for index in 0..self.items.len() {
@@ -344,6 +348,10 @@ impl Infer<'_> {
         choices
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     pub(super) fn overloaded_member(
         &mut self,
         head: &Type,

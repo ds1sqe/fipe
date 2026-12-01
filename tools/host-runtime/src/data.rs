@@ -2203,6 +2203,10 @@ mod tests {
             .map_err(|_| "parent disconnected")?;
         Ok(())
     }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn cohort(
         p: &SharedRecord,
         n: usize,

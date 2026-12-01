@@ -905,6 +905,10 @@ impl Server {
 
     /// The symbols matching `query` in every open document and the
     /// file modules beside them, as flat symbol information.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
     fn workspace_symbols(&self, query: &str) -> Value {
         let mut found = Vec::new();
         let mut seen: Vec<PathBuf> = Vec::new();
