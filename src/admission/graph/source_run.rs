@@ -1,6 +1,6 @@
 use super::{
     CallableView, Demand, GuardSource, OperandUse, RunBound, RunError,
-    RunMeter, ValueSource,
+    RunMeter, Trace, ValueSource,
 };
 use alloc::{rc::Rc, vec::Vec};
 
@@ -262,5 +262,97 @@ impl<'a> SourceWork<'a> {
             goal,
         });
         Ok(())
+    }
+}
+
+impl<'a> Trace<'a> {
+    pub(super) fn source_work(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        initial: SourceWork<'a>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<SourceResult<'a>, RunError> {
+        SourceRun::new(self, program, references, initial, meter)?.run()
+    }
+}
+
+pub(super) struct SourceRun<'a, 't> {
+    pub(super) trace: &'t mut Trace<'a>,
+    pub(super) program: &'a crate::mir::Program,
+    pub(super) references: &'t [(usize, usize)],
+    pub(super) meter: &'t Rc<RunMeter>,
+    pub(super) results: Vec<SourceResult<'a>>,
+    pub(super) pending: Vec<SourceWork<'a>>,
+    pub(super) visited: alloc::collections::VecDeque<(usize, OperandUse)>,
+    pub(super) preflight: Vec<(ValueSource<'a>, usize)>,
+    pub(super) receivers: Vec<(usize, usize, usize)>,
+    pub(super) switch_inputs: Vec<(OperandUse, usize)>,
+    pub(super) outcome_inputs: Vec<(OperandUse, usize)>,
+    pub(super) slot_paths: (bool, bool),
+}
+
+impl<'a, 't> SourceRun<'a, 't> {
+    fn new(
+        trace: &'t mut Trace<'a>,
+        program: &'a crate::mir::Program,
+        references: &'t [(usize, usize)],
+        initial: SourceWork<'a>,
+        meter: &'t Rc<RunMeter>,
+    ) -> Result<Self, RunError> {
+        meter.nodes(4)?;
+        meter.edges(1)?;
+        let results = alloc::vec![SourceResult {
+            values: Vec::new(),
+            complete: true,
+            done: false
+        }];
+        let mut pending = Vec::new();
+        let visited = alloc::collections::VecDeque::new();
+        let preflight: Vec<(ValueSource<'a>, usize)> = Vec::new();
+        let receivers: Vec<(usize, usize, usize)> = Vec::new();
+        meter.nodes(1)?;
+        let switch_inputs: Vec<(OperandUse, usize)> = Vec::new();
+        meter.nodes(1)?;
+        let outcome_inputs: Vec<(OperandUse, usize)> = Vec::new();
+        // A default's global slot as (initialized by an earlier read, unset)
+        // on some path; both mean no single slot state dominates the site.
+        let slot_paths = (false, false);
+        SourceWork::reserve(0, meter)?;
+        pending.push(SourceWork::Done { goal: 0 });
+        let extent = if let SourceWork::Read { value, .. } = &initial {
+            value.fields.len()
+        } else {
+            0
+        };
+        SourceWork::reserve(extent, meter)?;
+        pending.push(initial);
+        Ok(Self {
+            trace,
+            program,
+            references,
+            meter,
+            results,
+            pending,
+            visited,
+            preflight,
+            receivers,
+            switch_inputs,
+            outcome_inputs,
+            slot_paths,
+        })
+    }
+
+    pub(super) fn finish(
+        mut self,
+        invalid: impl FnOnce() -> RunError,
+    ) -> Result<SourceResult<'a>, RunError> {
+        if !self.results[0].done {
+            return Err(invalid());
+        }
+        if self.slot_paths.0 && self.slot_paths.1 {
+            self.results[0].complete = false;
+        }
+        Ok(self.results.swap_remove(0))
     }
 }

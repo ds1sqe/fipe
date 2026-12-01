@@ -10,7 +10,7 @@ use crate::{
 };
 use alloc::{rc::Rc, vec::Vec};
 use core::cell::OnceCell;
-use source_run::{AdmissionUse, SourceResult, SourceWork};
+use source_run::{AdmissionUse, SourceResult, SourceRun, SourceWork};
 
 /// An instantiated call site; requirements are compared only after graph closure.
 pub(super) struct Call {
@@ -9359,7 +9359,9 @@ impl<'a> Trace<'a> {
         }
         Ok(Some(current))
     }
+}
 
+impl<'a> SourceRun<'a, '_> {
     #[expect(
         clippy::too_many_lines,
         reason = "the source interpreter: one worklist whose arms share pending and results"
@@ -9368,54 +9370,23 @@ impl<'a> Trace<'a> {
         clippy::excessive_nesting,
         reason = "nesting ratchet: restructure when this function is next changed"
     )]
-    fn source_work(
-        &mut self,
-        program: &'a crate::mir::Program,
-        references: &[(usize, usize)],
-        initial: SourceWork<'a>,
-        meter: &Rc<RunMeter>,
-    ) -> Result<SourceResult<'a>, RunError> {
+    fn run(mut self) -> Result<SourceResult<'a>, RunError> {
         use crate::mir::{Operand, Rvalue, Statement, Terminator};
         let invalid = || RunError::InvalidReference {
             at: Locator::default(),
         };
-        meter.nodes(4)?;
-        meter.edges(1)?;
-        let mut results = alloc::vec![SourceResult {
-            values: Vec::new(),
-            complete: true,
-            done: false
-        }];
-        let mut pending = Vec::new();
-        let mut visited = alloc::collections::VecDeque::new();
-        let mut preflight: Vec<(ValueSource<'a>, usize)> = Vec::new();
-        let mut receivers: Vec<(usize, usize, usize)> = Vec::new();
-        meter.nodes(1)?;
-        let mut switch_inputs: Vec<(OperandUse, usize)> = Vec::new();
-        meter.nodes(1)?;
-        let mut outcome_inputs: Vec<(OperandUse, usize)> = Vec::new();
-        // A default's global slot as (initialized by an earlier read, unset)
-        // on some path; both mean no single slot state dominates the site.
-        let mut slot_paths = (false, false);
-        SourceWork::reserve(0, meter)?;
-        pending.push(SourceWork::Done { goal: 0 });
-        let extent = if let SourceWork::Read { value, .. } = &initial {
-            value.fields.len()
-        } else {
-            0
-        };
-        SourceWork::reserve(extent, meter)?;
-        pending.push(initial);
-        'work: while let Some(job) = pending.pop() {
+        let (trace, program, references, meter) =
+            (&mut *self.trace, self.program, self.references, self.meter);
+        'work: while let Some(job) = self.pending.pop() {
             meter.work(1)?;
             let (mut item, goal) = match job {
                 SourceWork::Done { goal } => {
-                    results[goal].done = true;
+                    self.results[goal].done = true;
                     continue;
                 }
                 SourceWork::Readiness { goal, prior } => {
-                    results[goal].complete &=
-                        results[prior].done && results[prior].complete;
+                    self.results[goal].complete &= self.results[prior].done
+                        && self.results[prior].complete;
                     continue;
                 }
                 SourceWork::Receiver {
@@ -9423,43 +9394,43 @@ impl<'a> Trace<'a> {
                     count,
                     goal,
                 } => {
-                    let body = self.view_body(&view, program)?;
+                    let body = trace.view_body(&view, program)?;
                     if count > program.bodies[body].arity {
                         return Err(invalid());
                     }
-                    let canonical = self.insert_view(view, meter)?;
+                    let canonical = trace.insert_view(view, meter)?;
                     meter.work(
-                        u64::try_from(receivers.len())
+                        u64::try_from(self.receivers.len())
                             .map_err(|_| meter.refuse(RunBound::Work))?,
                     )?;
                     if let Some((_, _, prior)) =
-                        receivers.iter().find(|(index, extent, _)| {
+                        self.receivers.iter().find(|(index, extent, _)| {
                             *index == canonical && *extent == count
                         })
                     {
                         let prior = *prior;
-                        let ready =
-                            results[prior].done && results[prior].complete;
-                        results[goal].complete &= ready;
-                        let count = results[prior].values.len();
+                        let ready = self.results[prior].done
+                            && self.results[prior].complete;
+                        self.results[goal].complete &= ready;
+                        let count = self.results[prior].values.len();
                         meter.edges(count)?;
                         meter.work(
                             u64::try_from(count)
                                 .map_err(|_| meter.refuse(RunBound::Work))?,
                         )?;
                         for index in 0..count {
-                            let value = results[prior].values[index];
-                            results[goal].values.push(value);
+                            let value = self.results[prior].values[index];
+                            self.results[goal].values.push(value);
                         }
                         continue;
                     }
                     meter.edges(1)?;
-                    receivers.push((canonical, count, goal));
-                    view = self.views[canonical].copied(meter)?;
+                    self.receivers.push((canonical, count, goal));
+                    view = trace.views[canonical].copied(meter)?;
                     meter.nodes(1)?;
                     meter.edges(count)?;
                     let mut arguments = Vec::new();
-                    let before = pending.len();
+                    let before = self.pending.len();
                     if view.arguments.len() < count {
                         let growth = count - view.arguments.len();
                         meter.edges(growth)?;
@@ -9473,19 +9444,20 @@ impl<'a> Trace<'a> {
                         meter.work(1)?;
                         meter.nodes(2)?;
                         meter.edges(1)?;
-                        let child = results.len();
+                        let child = self.results.len();
                         arguments.push(child);
                         match view.arguments[index].take() {
                             Some(ArgumentSource::Operand(query)) => {
-                                results.push(SourceResult {
+                                self.results.push(SourceResult {
                                     values: Vec::new(),
                                     complete: true,
                                     done: false,
                                 });
                                 SourceWork::reserve(0, meter)?;
-                                pending.push(SourceWork::Done { goal: child });
+                                self.pending
+                                    .push(SourceWork::Done { goal: child });
                                 SourceWork::reserve(query.fields.len(), meter)?;
-                                pending.push(SourceWork::Read {
+                                self.pending.push(SourceWork::Read {
                                     value: query,
                                     goal: child,
                                 });
@@ -9500,15 +9472,15 @@ impl<'a> Trace<'a> {
                                 let mut complete = !values.is_empty()
                                     || crate::vm::admission::primitive_local(
                                         program,
-                                        self.shapes,
+                                        trace.shapes,
                                         body,
                                         index + 1,
                                         &view.meanings.0,
-                                        &self.prelude,
+                                        &trace.prelude,
                                         meter,
                                     )?;
                                 if !complete
-                                    && self.data_local(
+                                    && trace.data_local(
                                         program,
                                         (body, index + 1),
                                         &view.meanings.0,
@@ -9520,7 +9492,7 @@ impl<'a> Trace<'a> {
                                     values.push(ValueSource::Data);
                                     complete = true;
                                 }
-                                results.push(SourceResult {
+                                self.results.push(SourceResult {
                                     values,
                                     complete,
                                     done: true,
@@ -9530,10 +9502,10 @@ impl<'a> Trace<'a> {
                     }
                     SourceWork::reserve(0, meter)?;
                     meter.work(
-                        u64::try_from(pending.len() - before)
+                        u64::try_from(self.pending.len() - before)
                             .map_err(|_| meter.refuse(RunBound::Work))?,
                     )?;
-                    pending.insert(
+                    self.pending.insert(
                         before,
                         SourceWork::ReceiverReads {
                             view,
@@ -9552,24 +9524,25 @@ impl<'a> Trace<'a> {
                 } => {
                     meter.nodes(2)?;
                     meter.edges(1)?;
-                    let ready = results.len();
-                    results.push(SourceResult {
+                    let ready = self.results.len();
+                    self.results.push(SourceResult {
                         values: Vec::new(),
                         complete: true,
                         done: false,
                     });
-                    let before = pending.len();
+                    let before = self.pending.len();
                     SourceWork::reserve(0, meter)?;
-                    pending.push(SourceWork::Done { goal: ready });
+                    self.pending.push(SourceWork::Done { goal: ready });
                     for (index, child) in arguments.into_iter().enumerate() {
                         meter.work(1)?;
-                        results[ready].complete &=
-                            results[child].done && results[child].complete;
+                        self.results[ready].complete &= self.results[child]
+                            .done
+                            && self.results[child].complete;
                         let values =
-                            core::mem::take(&mut results[child].values);
+                            core::mem::take(&mut self.results[child].values);
                         for source in &values {
                             SourceWork::reserve(0, meter)?;
-                            pending.push(SourceWork::Preflight {
+                            self.pending.push(SourceWork::Preflight {
                                 source: *source,
                                 goal: ready,
                             });
@@ -9579,10 +9552,10 @@ impl<'a> Trace<'a> {
                     }
                     SourceWork::reserve(0, meter)?;
                     meter.work(
-                        u64::try_from(pending.len() - before)
+                        u64::try_from(self.pending.len() - before)
                             .map_err(|_| meter.refuse(RunBound::Work))?,
                     )?;
-                    pending.insert(
+                    self.pending.insert(
                         before,
                         SourceWork::FinishReceiver {
                             view,
@@ -9599,20 +9572,24 @@ impl<'a> Trace<'a> {
                     goal,
                     ready,
                 } => {
-                    if !results[ready].done || !results[ready].complete {
-                        results[goal].complete = false;
+                    if !self.results[ready].done
+                        || !self.results[ready].complete
+                    {
+                        self.results[goal].complete = false;
                         continue;
                     }
-                    match self.open_resolved_receiver(
+                    match trace.open_resolved_receiver(
                         &mut view, count, program, meter,
                     )? {
                         Some(true) => {
-                            let view = self.insert_view(view, meter)?;
+                            let view = trace.insert_view(view, meter)?;
                             meter.edges(1)?;
-                            results[goal].values.push(ValueSource::View(view));
+                            self.results[goal]
+                                .values
+                                .push(ValueSource::View(view));
                         }
                         Some(false) => (),
-                        None => results[goal].complete = false,
+                        None => self.results[goal].complete = false,
                     }
                     continue;
                 }
@@ -9624,16 +9601,18 @@ impl<'a> Trace<'a> {
                     receiver,
                 } => {
                     let goal = value.goal;
-                    if !results[receiver].done || !results[receiver].complete {
-                        results[goal].complete = false;
+                    if !self.results[receiver].done
+                        || !self.results[receiver].complete
+                    {
+                        self.results[goal].complete = false;
                         continue;
                     }
                     let Some(source) =
-                        results[receiver].values.first().copied()
+                        self.results[receiver].values.first().copied()
                     else {
                         if value.part == 0 {
                             SourceWork::emit(
-                                &mut pending,
+                                &mut self.pending,
                                 value.original,
                                 &value.value.fields,
                                 goal,
@@ -9641,7 +9620,7 @@ impl<'a> Trace<'a> {
                             )?;
                         } else {
                             SourceWork::read(
-                                &mut pending,
+                                &mut self.pending,
                                 value.value.context,
                                 (value.value.block, value.value.before),
                                 value.value.operand,
@@ -9655,44 +9634,44 @@ impl<'a> Trace<'a> {
                         }
                         continue;
                     };
-                    let mut view = self
-                        .view_state(source, program, self.shapes, meter)?
+                    let mut view = trace
+                        .view_state(source, program, trace.shapes, meter)?
                         .ok_or_else(invalid)?;
                     meter.work(
                         u64::try_from(view.guards.len())
                             .map_err(|_| meter.refuse(RunBound::Work))?,
                     )?;
                     view.guards.retain(|guard| {
-                        Self::guard_entry(guard.root) != entry
+                        Trace::guard_entry(guard.root) != entry
                             || guard.spot != position
                     });
                     let mut source =
-                        ValueSource::View(self.insert_view(view, meter)?);
+                        ValueSource::View(trace.insert_view(view, meter)?);
                     for (parent, capture, _) in value.path.drain(..).rev() {
-                        let mut view = self
+                        let mut view = trace
                             .view_state(
                                 ValueSource::View(parent),
                                 program,
-                                self.shapes,
+                                trace.shapes,
                                 meter,
                             )?
                             .ok_or_else(invalid)?;
-                        Self::replace_capture(
+                        Trace::replace_capture(
                             &mut view, capture, source, meter,
                         )?;
                         source =
-                            ValueSource::View(self.insert_view(view, meter)?);
+                            ValueSource::View(trace.insert_view(view, meter)?);
                     }
                     meter.nodes(2)?;
                     meter.edges(1)?;
-                    let argument = results.len();
-                    results.push(SourceResult {
+                    let argument = self.results.len();
+                    self.results.push(SourceResult {
                         values: Vec::new(),
                         complete: true,
                         done: false,
                     });
                     SourceWork::reserve(value.value.fields.len(), meter)?;
-                    pending.push(SourceWork::FinishAdmitJobs {
+                    self.pending.push(SourceWork::FinishAdmitJobs {
                         context: value.value.context,
                         goal,
                         argument,
@@ -9702,9 +9681,9 @@ impl<'a> Trace<'a> {
                         fields: value.value.fields,
                     });
                     SourceWork::reserve(0, meter)?;
-                    pending.push(SourceWork::Done { goal: argument });
+                    self.pending.push(SourceWork::Done { goal: argument });
                     SourceWork::read(
-                        &mut pending,
+                        &mut self.pending,
                         value.value.context,
                         (value.value.block, value.value.before),
                         value.value.operand,
@@ -9724,25 +9703,25 @@ impl<'a> Trace<'a> {
                     block,
                     statement,
                 } => {
-                    let mut complete = results[goal].complete
-                        && results[sources].done
-                        && results[sources].complete;
-                    for source in &results[sources].values {
+                    let mut complete = self.results[goal].complete
+                        && self.results[sources].done
+                        && self.results[sources].complete;
+                    for source in &self.results[sources].values {
                         meter.work(1)?;
-                        let original = self.native_base(*source, meter)?;
+                        let original = trace.native_base(*source, meter)?;
                         if original == ValueSource::Data {
                             SourceWork::emit(
-                                &mut pending,
+                                &mut self.pending,
                                 ValueSource::Data,
                                 &[],
                                 goal,
                                 meter,
                             )?;
                         } else if let Some(key) =
-                            self.switch_source_key(original, program, meter)?
+                            trace.switch_source_key(original, program, meter)?
                         {
                             SourceWork::emit(
-                                &mut pending,
+                                &mut self.pending,
                                 ValueSource::Outcome {
                                     context,
                                     block,
@@ -9757,7 +9736,7 @@ impl<'a> Trace<'a> {
                             complete = false;
                         }
                     }
-                    results[goal].complete = complete;
+                    self.results[goal].complete = complete;
                     continue;
                 }
                 SourceWork::SwitchSources {
@@ -9768,11 +9747,11 @@ impl<'a> Trace<'a> {
                     target,
                     fields,
                 } => {
-                    let mut complete = results[goal].complete
-                        && results[sources].done
-                        && results[sources].complete;
+                    let mut complete = self.results[goal].complete
+                        && self.results[sources].done
+                        && self.results[sources].complete;
                     let parent =
-                        self.contexts.get(context).ok_or_else(invalid)?;
+                        trace.contexts.get(context).ok_or_else(invalid)?;
                     let Some(Terminator::Switch {
                         cases, otherwise, ..
                     }) = program
@@ -9783,14 +9762,14 @@ impl<'a> Trace<'a> {
                     else {
                         return Err(invalid());
                     };
-                    for source in &results[sources].values {
+                    for source in &self.results[sources].values {
                         meter.work(1)?;
-                        let physical = self.native_base(*source, meter)?;
+                        let physical = trace.native_base(*source, meter)?;
                         // Data-only values may take any case; every part
                         // of them is data-only.
                         if physical == ValueSource::Data {
                             SourceWork::emit(
-                                &mut pending,
+                                &mut self.pending,
                                 ValueSource::Data,
                                 &[],
                                 goal,
@@ -9798,8 +9777,8 @@ impl<'a> Trace<'a> {
                             )?;
                             continue;
                         }
-                        let key =
-                            self.switch_source_key(physical, program, meter)?;
+                        let key = trace
+                            .switch_source_key(physical, program, meter)?;
                         if let Some(key) = key {
                             meter.work(
                                 u64::try_from(cases.len()).map_err(|_| {
@@ -9818,14 +9797,14 @@ impl<'a> Trace<'a> {
                             complete = false;
                         }
                         SourceWork::emit(
-                            &mut pending,
+                            &mut self.pending,
                             *source,
                             &fields,
                             goal,
                             meter,
                         )?;
                     }
-                    results[goal].complete = complete;
+                    self.results[goal].complete = complete;
                     continue;
                 }
                 SourceWork::PreflightSources {
@@ -9833,14 +9812,14 @@ impl<'a> Trace<'a> {
                     goal,
                     allow_empty,
                 } => {
-                    if results[sources].values.is_empty() && !allow_empty {
-                        results[goal].complete = false;
+                    if self.results[sources].values.is_empty() && !allow_empty {
+                        self.results[goal].complete = false;
                     }
-                    results[goal].complete &=
-                        results[sources].done && results[sources].complete;
-                    for source in &results[sources].values {
+                    self.results[goal].complete &= self.results[sources].done
+                        && self.results[sources].complete;
+                    for source in &self.results[sources].values {
                         SourceWork::reserve(0, meter)?;
-                        pending.push(SourceWork::Preflight {
+                        self.pending.push(SourceWork::Preflight {
                             source: *source,
                             goal,
                         });
@@ -9850,53 +9829,56 @@ impl<'a> Trace<'a> {
                 SourceWork::Preflight { source, goal } => {
                     if let ValueSource::NativeOutput(index) = source {
                         let output =
-                            self.outputs.get(index).ok_or_else(invalid)?;
-                        results[goal].complete &= self
+                            trace.outputs.get(index).ok_or_else(invalid)?;
+                        self.results[goal].complete &= trace
                             .calls
                             .get(output.call)
                             .ok_or_else(invalid)?
                             .complete;
                     }
-                    let source = self.native_base(source, meter)?;
+                    let source = trace.native_base(source, meter)?;
                     meter.work(
-                        u64::try_from(preflight.len())
+                        u64::try_from(self.preflight.len())
                             .map_err(|_| meter.refuse(RunBound::Work))?,
                     )?;
-                    if let Some((_, prior)) =
-                        preflight.iter().find(|(prior, _)| *prior == source)
+                    if let Some((_, prior)) = self
+                        .preflight
+                        .iter()
+                        .find(|(prior, _)| *prior == source)
                     {
-                        results[goal].complete &=
-                            results[*prior].done && results[*prior].complete;
+                        self.results[goal].complete &= self.results[*prior]
+                            .done
+                            && self.results[*prior].complete;
                         continue;
                     }
                     meter.nodes(2)?;
                     meter.edges(2)?;
-                    let owner = results.len();
-                    results.push(SourceResult {
+                    let owner = self.results.len();
+                    self.results.push(SourceResult {
                         values: Vec::new(),
                         complete: true,
                         done: false,
                     });
-                    preflight.push((source, owner));
+                    self.preflight.push((source, owner));
                     SourceWork::reserve(0, meter)?;
-                    pending.push(SourceWork::PreflightSources {
+                    self.pending.push(SourceWork::PreflightSources {
                         sources: owner,
                         goal,
                         allow_empty: true,
                     });
                     SourceWork::reserve(0, meter)?;
-                    pending.push(SourceWork::Done { goal: owner });
+                    self.pending.push(SourceWork::Done { goal: owner });
                     if let ValueSource::NativeOutput(index) = source {
                         let output =
-                            self.outputs.get(index).ok_or_else(invalid)?;
+                            trace.outputs.get(index).ok_or_else(invalid)?;
                         if output.kind.selection().is_some() {
-                            results[owner].complete &= self
+                            self.results[owner].complete &= trace
                                 .calls
                                 .get(output.call)
                                 .ok_or_else(invalid)?
                                 .complete;
                             SourceWork::reserve(0, meter)?;
-                            pending.push(SourceWork::Preflight {
+                            self.pending.push(SourceWork::Preflight {
                                 source: output.source,
                                 goal: owner,
                             });
@@ -9905,10 +9887,10 @@ impl<'a> Trace<'a> {
                     }
                     if let ValueSource::DefaultPart(index) = source {
                         let part =
-                            self.defaults.get(index).ok_or_else(invalid)?;
-                        results[owner].complete &= part.complete
+                            trace.defaults.get(index).ok_or_else(invalid)?;
+                        self.results[owner].complete &= part.complete
                             && part.source_complete
-                            && self.calls[part.call].complete;
+                            && trace.calls[part.call].complete;
                         for child in part.children.iter().filter(|_| {
                             !matches!(
                                 part.kind,
@@ -9916,14 +9898,14 @@ impl<'a> Trace<'a> {
                             )
                         }) {
                             SourceWork::reserve(0, meter)?;
-                            pending.push(SourceWork::Preflight {
+                            self.pending.push(SourceWork::Preflight {
                                 source: ValueSource::DefaultPart(*child),
                                 goal: owner,
                             });
                         }
                         for value in &part.values {
                             SourceWork::reserve(0, meter)?;
-                            pending.push(SourceWork::Preflight {
+                            self.pending.push(SourceWork::Preflight {
                                 source: *value,
                                 goal: owner,
                             });
@@ -9933,18 +9915,18 @@ impl<'a> Trace<'a> {
                         }
                     }
                     if let ValueSource::DefaultLeaf(source) = source {
-                        results[owner].complete &=
-                            self.default_leaf_schema(source, meter)?.1;
+                        self.results[owner].complete &=
+                            trace.default_leaf_schema(source, meter)?.1;
                         continue;
                     }
                     if let ValueSource::MappedOutput(index) = source {
-                        let output = self
+                        let output = trace
                             .mapped_outputs
                             .get(index)
                             .ok_or_else(invalid)?;
                         let call =
-                            self.calls.get(output.call).ok_or_else(invalid)?;
-                        results[owner].complete &= call.complete;
+                            trace.calls.get(output.call).ok_or_else(invalid)?;
+                        self.results[owner].complete &= call.complete;
                         let invocation =
                             crate::vm::admission::native_callback_shape(
                                 program,
@@ -9953,9 +9935,9 @@ impl<'a> Trace<'a> {
                                 meter,
                             )?;
                         let primitive =
-                            primitive_type(invocation.result(), &self.prelude);
+                            primitive_type(invocation.result(), &trace.prelude);
                         SourceWork::reserve(0, meter)?;
-                        pending.push(SourceWork::Preflight {
+                        self.pending.push(SourceWork::Preflight {
                             source: output.source,
                             goal: owner,
                         });
@@ -9965,35 +9947,35 @@ impl<'a> Trace<'a> {
                                 | MapLayout::SequenceSelection(0)
                         ) && output.elements.is_empty()
                         {
-                            results[owner].complete = false;
+                            self.results[owner].complete = false;
                         }
                         for element in &output.elements {
                             meter.work(1)?;
                             meter.nodes(2)?;
                             meter.edges(1)?;
-                            let child = results.len();
-                            results.push(SourceResult {
+                            let child = self.results.len();
+                            self.results.push(SourceResult {
                                 values: Vec::new(),
                                 complete: !element.results.is_empty(),
                                 done: false,
                             });
                             SourceWork::reserve(0, meter)?;
-                            pending.push(SourceWork::PreflightSources {
+                            self.pending.push(SourceWork::PreflightSources {
                                 sources: child,
                                 goal: owner,
                                 allow_empty: primitive,
                             });
                             SourceWork::reserve(0, meter)?;
-                            pending.push(SourceWork::Done { goal: child });
+                            self.pending.push(SourceWork::Done { goal: child });
                             for result in &element.results {
-                                results[child].complete &= self
+                                self.results[child].complete &= trace
                                     .emit_completed(
                                         *result,
                                         Demand {
                                             fields: &[],
                                             goal: child,
                                         },
-                                        &mut pending,
+                                        &mut self.pending,
                                         program,
                                         references,
                                         meter,
@@ -10003,7 +9985,7 @@ impl<'a> Trace<'a> {
                         continue;
                     }
                     if let ValueSource::Value(value) = source {
-                        self.preflight_stored(value, meter)?;
+                        trace.preflight_stored(value, meter)?;
                         continue;
                     }
                     // Data-only values hold no code to preflight; the reply
@@ -10021,7 +10003,7 @@ impl<'a> Trace<'a> {
                     } = source
                     {
                         let parent =
-                            self.contexts.get(context).ok_or_else(invalid)?;
+                            trace.contexts.get(context).ok_or_else(invalid)?;
                         let Some(Statement::Assign(_, value)) = program
                             .bodies
                             .get(parent.body)
@@ -10039,7 +10021,7 @@ impl<'a> Trace<'a> {
                                 &parent.meanings.0,
                                 meter,
                             )?;
-                        results[owner].complete &= ready;
+                        self.results[owner].complete &= ready;
                         meter.nodes(fields.len())?;
                         meter.edges(fields.len())?;
                         for operand in fields {
@@ -10054,17 +10036,17 @@ impl<'a> Trace<'a> {
                             });
                         }
                     } else {
-                        let Some(view) = self.view_state(
+                        let Some(view) = trace.view_state(
                             source,
                             program,
-                            self.shapes,
+                            trace.shapes,
                             meter,
                         )?
                         else {
-                            results[owner].complete = false;
+                            self.results[owner].complete = false;
                             continue;
                         };
-                        let body = self.view_body(&view, program)?;
+                        let body = trace.view_body(&view, program)?;
                         for (index, argument) in view
                             .arguments
                             .iter()
@@ -10075,15 +10057,17 @@ impl<'a> Trace<'a> {
                             match argument {
                                 Some(ArgumentSource::Sources(sources)) => {
                                     if sources.is_empty() {
-                                        results[owner].complete &= crate::vm::admission::primitive_local(program,self.shapes,body,index+1,&view.meanings.0,&self.prelude,meter)?
-                                            || self.data_local(program, (body, index + 1), &view.meanings.0, &[], meter)?;
+                                        self.results[owner].complete &= crate::vm::admission::primitive_local(program,trace.shapes,body,index+1,&view.meanings.0,&trace.prelude,meter)?
+                                            || trace.data_local(program, (body, index + 1), &view.meanings.0, &[], meter)?;
                                     }
                                     for source in sources {
                                         SourceWork::reserve(0, meter)?;
-                                        pending.push(SourceWork::Preflight {
-                                            source: *source,
-                                            goal: owner,
-                                        });
+                                        self.pending.push(
+                                            SourceWork::Preflight {
+                                                source: *source,
+                                                goal: owner,
+                                            },
+                                        );
                                     }
                                 }
                                 Some(ArgumentSource::Operand(query)) => {
@@ -10094,16 +10078,16 @@ impl<'a> Trace<'a> {
                                     queries.push(query.clone());
                                 }
                                 None => {
-                                    results[owner].complete &=
+                                    self.results[owner].complete &=
                                         crate::vm::admission::primitive_local(
                                             program,
-                                            self.shapes,
+                                            trace.shapes,
                                             body,
                                             index + 1,
                                             &view.meanings.0,
-                                            &self.prelude,
+                                            &trace.prelude,
                                             meter,
-                                        )? || self.data_local(
+                                        )? || trace.data_local(
                                             program,
                                             (body, index + 1),
                                             &view.meanings.0,
@@ -10119,7 +10103,7 @@ impl<'a> Trace<'a> {
                                 block,
                                 statement,
                             } => {
-                                let parent = self
+                                let parent = trace
                                     .contexts
                                     .get(context)
                                     .ok_or_else(invalid)?;
@@ -10157,10 +10141,12 @@ impl<'a> Trace<'a> {
                                         .find(|(slot, _)| *slot == index)
                                     {
                                         SourceWork::reserve(0, meter)?;
-                                        pending.push(SourceWork::Preflight {
-                                            source: *source,
-                                            goal: owner,
-                                        });
+                                        self.pending.push(
+                                            SourceWork::Preflight {
+                                                source: *source,
+                                                goal: owner,
+                                            },
+                                        );
                                     } else {
                                         queries.push(OperandUse {
                                             default: None,
@@ -10196,7 +10182,7 @@ impl<'a> Trace<'a> {
                                             |(_, source)| *source,
                                         );
                                     SourceWork::reserve(0, meter)?;
-                                    pending.push(SourceWork::Preflight {
+                                    self.pending.push(SourceWork::Preflight {
                                         source,
                                         goal: owner,
                                     });
@@ -10204,18 +10190,18 @@ impl<'a> Trace<'a> {
                             }
                             ValueSource::Dispatch { .. }
                             | ValueSource::DefaultPart(_) => (),
-                            _ => results[owner].complete = false,
+                            _ => self.results[owner].complete = false,
                         }
                     }
                     for query in queries {
                         meter.nodes(2)?;
                         meter.edges(1)?;
-                        let child = results.len();
+                        let child = self.results.len();
                         // Any primitive scalar place, not only a parameter,
                         // holds no callable part to preflight.
                         let empty = if query.fields.is_empty() {
                             if let Operand::Local(local) = query.operand {
-                                let context = self
+                                let context = trace
                                     .contexts
                                     .get(query.context)
                                     .ok_or_else(invalid)?;
@@ -10223,14 +10209,14 @@ impl<'a> Trace<'a> {
                                 primitive_type(
                                     &crate::vm::admission::local_context(
                                         program,
-                                        self.shapes,
+                                        trace.shapes,
                                         context.body,
                                         local,
                                         &context.meanings.0,
                                         meter,
                                     )?
                                     .0[0],
-                                    &self.prelude,
+                                    &trace.prelude,
                                 )
                             } else {
                                 false
@@ -10238,21 +10224,21 @@ impl<'a> Trace<'a> {
                         } else {
                             false
                         };
-                        results.push(SourceResult {
+                        self.results.push(SourceResult {
                             values: Vec::new(),
                             complete: true,
                             done: false,
                         });
                         SourceWork::reserve(0, meter)?;
-                        pending.push(SourceWork::PreflightSources {
+                        self.pending.push(SourceWork::PreflightSources {
                             sources: child,
                             goal: owner,
                             allow_empty: empty,
                         });
                         SourceWork::reserve(0, meter)?;
-                        pending.push(SourceWork::Done { goal: child });
+                        self.pending.push(SourceWork::Done { goal: child });
                         SourceWork::reserve(query.fields.len(), meter)?;
-                        pending.push(SourceWork::Read {
+                        self.pending.push(SourceWork::Read {
                             value: query,
                             goal: child,
                         });
@@ -10267,19 +10253,19 @@ impl<'a> Trace<'a> {
                     if let ValueSource::DefaultPart(index) = source {
                         use crate::vm::admission::DefaultPartKind as Kind;
                         let part =
-                            self.defaults.get(index).ok_or_else(invalid)?;
-                        results[goal].complete &= part.complete
+                            trace.defaults.get(index).ok_or_else(invalid)?;
+                        self.results[goal].complete &= part.complete
                             && part.source_complete
-                            && self.calls[part.call].complete;
+                            && trace.calls[part.call].complete;
                         if matches!(part.kind, Kind::Written)
                             && part.function.is_none()
                         {
                             if part.values.is_empty() {
-                                results[goal].complete = false;
+                                self.results[goal].complete = false;
                             }
                             for value in &part.values {
                                 SourceWork::emit(
-                                    &mut pending,
+                                    &mut self.pending,
                                     *value,
                                     &fields,
                                     goal,
@@ -10300,14 +10286,14 @@ impl<'a> Trace<'a> {
                             };
                             if let Some(child) = child {
                                 SourceWork::emit(
-                                    &mut pending,
+                                    &mut self.pending,
                                     ValueSource::DefaultPart(child),
                                     &fields,
                                     goal,
                                     meter,
                                 )?;
                             } else {
-                                results[goal].complete = false;
+                                self.results[goal].complete = false;
                             }
                             continue;
                         }
@@ -10318,7 +10304,8 @@ impl<'a> Trace<'a> {
                     }
                     let input = match source {
                         ValueSource::MappedOutput(index) => Some(
-                            self.mapped_outputs
+                            trace
+                                .mapped_outputs
                                 .get(index)
                                 .ok_or_else(invalid)?
                                 .source,
@@ -10327,7 +10314,7 @@ impl<'a> Trace<'a> {
                             if fields.is_empty() =>
                         {
                             let output =
-                                self.outputs.get(index).ok_or_else(invalid)?;
+                                trace.outputs.get(index).ok_or_else(invalid)?;
                             output
                                 .kind
                                 .selection()
@@ -10338,19 +10325,19 @@ impl<'a> Trace<'a> {
                     };
                     if let Some(source) = input {
                         meter.nodes(2)?;
-                        let input = results.len();
-                        results.push(SourceResult {
+                        let input = self.results.len();
+                        self.results.push(SourceResult {
                             values: Vec::new(),
                             complete: true,
                             done: false,
                         });
                         SourceWork::reserve(0, meter)?;
-                        pending
+                        self.pending
                             .push(SourceWork::Readiness { goal, prior: input });
                         SourceWork::reserve(0, meter)?;
-                        pending.push(SourceWork::Done { goal: input });
+                        self.pending.push(SourceWork::Done { goal: input });
                         SourceWork::emit(
-                            &mut pending,
+                            &mut self.pending,
                             source,
                             &[],
                             input,
@@ -10359,27 +10346,27 @@ impl<'a> Trace<'a> {
                     }
                     if let ValueSource::NativeOutput(index) = source {
                         let output =
-                            self.outputs.get(index).ok_or_else(invalid)?;
-                        results[goal].complete &= self
+                            trace.outputs.get(index).ok_or_else(invalid)?;
+                        self.results[goal].complete &= trace
                             .calls
                             .get(output.call)
                             .ok_or_else(invalid)?
                             .complete;
                     }
                     if let ValueSource::DefaultLeaf(source) = source {
-                        results[goal].complete &=
-                            self.default_leaf_schema(source, meter)?.1;
+                        self.results[goal].complete &=
+                            trace.default_leaf_schema(source, meter)?.1;
                         if !fields.is_empty() {
-                            results[goal].complete = false;
+                            self.results[goal].complete = false;
                             continue;
                         }
                     }
                     if let ValueSource::MappedOutput(index) = source {
-                        let output = self
+                        let output = trace
                             .mapped_outputs
                             .get(index)
                             .ok_or_else(invalid)?;
-                        results[goal].complete &= self
+                        self.results[goal].complete &= trace
                             .calls
                             .get(output.call)
                             .ok_or_else(invalid)?
@@ -10394,7 +10381,7 @@ impl<'a> Trace<'a> {
                                 MapLayout::Record { .. } => field == 0,
                             };
                             if !valid {
-                                results[goal].complete = false;
+                                self.results[goal].complete = false;
                                 continue;
                             }
                             let mut found = false;
@@ -10408,14 +10395,14 @@ impl<'a> Trace<'a> {
                                 }
                                 for result in &element.results {
                                     found = true;
-                                    results[goal].complete &= self
+                                    self.results[goal].complete &= trace
                                         .emit_completed(
                                             *result,
                                             Demand {
                                                 fields: &fields,
                                                 goal,
                                             },
-                                            &mut pending,
+                                            &mut self.pending,
                                             program,
                                             references,
                                             meter,
@@ -10423,43 +10410,43 @@ impl<'a> Trace<'a> {
                                 }
                             }
                             if !found {
-                                results[goal].complete = false;
+                                self.results[goal].complete = false;
                             }
                             continue;
                         }
                         // Publishing the known layout does not certify unknown
                         // callback returns; resolve their original result sources.
                         meter.nodes(2)?;
-                        let ready = results.len();
+                        let ready = self.results.len();
                         let empty = matches!(
                             output.layout,
                             MapLayout::Sequence(0)
                                 | MapLayout::SequenceSelection(0)
                         );
-                        results.push(SourceResult {
+                        self.results.push(SourceResult {
                             values: Vec::new(),
                             complete: empty || !output.elements.is_empty(),
                             done: false,
                         });
                         SourceWork::reserve(0, meter)?;
-                        pending
+                        self.pending
                             .push(SourceWork::Readiness { goal, prior: ready });
                         SourceWork::reserve(0, meter)?;
-                        pending.push(SourceWork::Done { goal: ready });
+                        self.pending.push(SourceWork::Done { goal: ready });
                         for element in &output.elements {
                             meter.work(1)?;
                             if element.results.is_empty() {
-                                results[ready].complete = false;
+                                self.results[ready].complete = false;
                             }
                             for result in &element.results {
-                                results[ready].complete &= self
+                                self.results[ready].complete &= trace
                                     .emit_completed(
                                         *result,
                                         Demand {
                                             fields: &[],
                                             goal: ready,
                                         },
-                                        &mut pending,
+                                        &mut self.pending,
                                         program,
                                         references,
                                         meter,
@@ -10470,7 +10457,7 @@ impl<'a> Trace<'a> {
                     if !fields.is_empty() {
                         if let ValueSource::NativeOutput(index) = source {
                             let output =
-                                self.outputs.get(index).ok_or_else(invalid)?;
+                                trace.outputs.get(index).ok_or_else(invalid)?;
                             if let Some(input_extent) = output.kind.selection()
                             {
                                 let field = u64::try_from(
@@ -10488,7 +10475,7 @@ impl<'a> Trace<'a> {
                                     field
                                 };
                                 if field >= input_extent {
-                                    results[goal].complete = false;
+                                    self.results[goal].complete = false;
                                 } else {
                                     for index in first..input_extent {
                                         meter.work(1)?;
@@ -10500,7 +10487,7 @@ impl<'a> Trace<'a> {
                                             )?,
                                         );
                                         SourceWork::emit(
-                                            &mut pending,
+                                            &mut self.pending,
                                             output.source,
                                             &fields,
                                             goal,
@@ -10511,7 +10498,7 @@ impl<'a> Trace<'a> {
                                 }
                             } else {
                                 SourceWork::emit(
-                                    &mut pending,
+                                    &mut self.pending,
                                     output.source,
                                     &fields,
                                     goal,
@@ -10529,7 +10516,7 @@ impl<'a> Trace<'a> {
                     } = source
                     {
                         if !fields.is_empty() {
-                            let parent = self
+                            let parent = trace
                                 .contexts
                                 .get(context)
                                 .ok_or_else(invalid)?;
@@ -10547,7 +10534,7 @@ impl<'a> Trace<'a> {
                                 return Err(invalid());
                             };
                             SourceWork::read(
-                                &mut pending,
+                                &mut self.pending,
                                 context,
                                 (block, statement),
                                 *operand,
@@ -10569,7 +10556,7 @@ impl<'a> Trace<'a> {
                     } = source
                     {
                         if !fields.is_empty() {
-                            let parent = self
+                            let parent = trace
                                 .contexts
                                 .get(context)
                                 .ok_or_else(invalid)?;
@@ -10587,7 +10574,7 @@ impl<'a> Trace<'a> {
                                 return Err(invalid());
                             }
                             SourceWork::read(
-                                &mut pending,
+                                &mut self.pending,
                                 context,
                                 (block, statement + 1),
                                 Operand::Local(*local),
@@ -10609,7 +10596,7 @@ impl<'a> Trace<'a> {
                                 | ValueSource::Dispatch { .. }
                         )
                     {
-                        results[goal].complete = false;
+                        self.results[goal].complete = false;
                         continue;
                     }
                     if let ValueSource::Value(mut value) = source {
@@ -10624,13 +10611,13 @@ impl<'a> Trace<'a> {
                                 }
                                 Value::Packed(packed) => Some(packed.value()),
                                 Value::Text(_) => {
-                                    results[goal].complete = false;
+                                    self.results[goal].complete = false;
                                     None
                                 }
                                 _ => None,
                             };
                             let Some(next) = next else {
-                                results[goal].complete = false;
+                                self.results[goal].complete = false;
                                 continue 'work;
                             };
                             value = next;
@@ -10640,12 +10627,12 @@ impl<'a> Trace<'a> {
                         continue;
                     }
                     meter.work(
-                        u64::try_from(results[goal].values.len())
+                        u64::try_from(self.results[goal].values.len())
                             .map_err(|_| meter.refuse(super::RunBound::Work))?,
                     )?;
-                    if !results[goal].values.contains(&source) {
+                    if !self.results[goal].values.contains(&source) {
                         meter.edges(1)?;
-                        results[goal].values.push(source);
+                        self.results[goal].values.push(source);
                     }
                     continue;
                 }
@@ -10656,28 +10643,30 @@ impl<'a> Trace<'a> {
                     entry,
                     fields,
                 } => {
-                    if !results[sources].done || !results[sources].complete {
-                        results[goal].complete = false;
+                    if !self.results[sources].done
+                        || !self.results[sources].complete
+                    {
+                        self.results[goal].complete = false;
                     }
-                    for index in 0..results[sources].values.len() {
+                    for index in 0..self.results[sources].values.len() {
                         meter.work(1)?;
-                        let source = results[sources].values[index];
-                        if let Some(mut view) = self.view_state(
+                        let source = self.results[sources].values[index];
+                        if let Some(mut view) = trace.view_state(
                             source,
                             program,
-                            self.shapes,
+                            trace.shapes,
                             meter,
                         )? {
-                            self.append_guards(
+                            trace.append_guards(
                                 &mut view,
                                 GuardRoot::Entry { context, entry },
                                 &[],
                                 program,
                                 meter,
                             )?;
-                            let view = self.insert_view(view, meter)?;
+                            let view = trace.insert_view(view, meter)?;
                             SourceWork::emit(
-                                &mut pending,
+                                &mut self.pending,
                                 ValueSource::View(view),
                                 &fields,
                                 goal,
@@ -10685,7 +10674,7 @@ impl<'a> Trace<'a> {
                             )?;
                         } else {
                             SourceWork::emit(
-                                &mut pending,
+                                &mut self.pending,
                                 source,
                                 &fields,
                                 goal,
@@ -10704,15 +10693,17 @@ impl<'a> Trace<'a> {
                 } => {
                     // A complete callee without values is a callable a Host
                     // reply carries, gated when it arrives: nothing to admit.
-                    if !results[callee].done || !results[callee].complete {
-                        results[goal].complete = false;
+                    if !self.results[callee].done
+                        || !self.results[callee].complete
+                    {
+                        self.results[goal].complete = false;
                     }
-                    for index in 0..results[callee].values.len() {
+                    for index in 0..self.results[callee].values.len() {
                         meter.work(1)?;
-                        let source = results[callee].values[index];
+                        let source = self.results[callee].values[index];
                         SourceWork::reserve(value.fields.len(), meter)?;
                         meter.nodes(1)?;
-                        pending.push(SourceWork::Admit(AdmissionUse {
+                        self.pending.push(SourceWork::Admit(AdmissionUse {
                             goal,
                             original: source,
                             source,
@@ -10726,14 +10717,14 @@ impl<'a> Trace<'a> {
                 }
                 SourceWork::Admit(mut item) => {
                     let goal = item.goal;
-                    let mut view = self.view_state(
+                    let mut view = trace.view_state(
                         item.source,
                         program,
-                        self.shapes,
+                        trace.shapes,
                         meter,
                     )?;
                     let binding = if let Some(view) = &view {
-                        let body = self.view_body(view, program)?;
+                        let body = trace.view_body(view, program)?;
                         let position = item
                             .spot
                             .checked_add(view.supplied)
@@ -10764,7 +10755,7 @@ impl<'a> Trace<'a> {
                         None
                     };
                     if let Some((relative, capture, position)) = binding {
-                        let parent = self.insert_view(
+                        let parent = trace.insert_view(
                             view.take().expect("binding has a callable view"),
                             meter,
                         )?;
@@ -10773,7 +10764,7 @@ impl<'a> Trace<'a> {
                                 .map_err(|_| meter.refuse(RunBound::Work))?,
                         )?;
                         if item.path.contains(&(parent, capture, position)) {
-                            results[goal].complete = false;
+                            self.results[goal].complete = false;
                             continue;
                         }
                         meter.edges(1)?;
@@ -10782,21 +10773,21 @@ impl<'a> Trace<'a> {
                         item.spot = relative;
                         meter.nodes(2)?;
                         meter.edges(1)?;
-                        let sources = results.len();
-                        results.push(SourceResult {
+                        let sources = self.results.len();
+                        self.results.push(SourceResult {
                             values: Vec::new(),
                             complete: true,
                             done: false,
                         });
                         SourceWork::reserve(0, meter)?;
-                        pending.push(SourceWork::FinishAdmitCapture {
+                        self.pending.push(SourceWork::FinishAdmitCapture {
                             value: item,
                             sources,
                         });
                         SourceWork::reserve(0, meter)?;
-                        pending.push(SourceWork::Done { goal: sources });
-                        if !self.read_capture(
-                            &mut pending,
+                        self.pending.push(SourceWork::Done { goal: sources });
+                        if !trace.read_capture(
+                            &mut self.pending,
                             ValueSource::View(parent),
                             capture,
                             Demand {
@@ -10806,19 +10797,19 @@ impl<'a> Trace<'a> {
                             program,
                             meter,
                         )? {
-                            results[sources].complete = false;
+                            self.results[sources].complete = false;
                         }
                         continue;
                     }
                     let plan = if let Some(view) = &view {
-                        self.admission_jobs(view, item.spot, program, meter)?
+                        trace.admission_jobs(view, item.spot, program, meter)?
                     } else {
                         None
                     };
                     let Some((entry, position, jobs)) = plan else {
                         if item.part == 0 {
                             SourceWork::emit(
-                                &mut pending,
+                                &mut self.pending,
                                 item.original,
                                 &item.value.fields,
                                 goal,
@@ -10826,7 +10817,7 @@ impl<'a> Trace<'a> {
                             )?;
                         } else {
                             SourceWork::read(
-                                &mut pending,
+                                &mut self.pending,
                                 item.value.context,
                                 (item.value.block, item.value.before),
                                 item.value.operand,
@@ -10846,14 +10837,14 @@ impl<'a> Trace<'a> {
                     let count = view.supplied;
                     meter.nodes(2)?;
                     meter.edges(1)?;
-                    let receiver = results.len();
-                    results.push(SourceResult {
+                    let receiver = self.results.len();
+                    self.results.push(SourceResult {
                         values: Vec::new(),
                         complete: true,
                         done: false,
                     });
                     SourceWork::reserve(item.value.fields.len(), meter)?;
-                    pending.push(SourceWork::FinishAdmitReceiver {
+                    self.pending.push(SourceWork::FinishAdmitReceiver {
                         value: item,
                         jobs,
                         entry,
@@ -10861,9 +10852,9 @@ impl<'a> Trace<'a> {
                         receiver,
                     });
                     SourceWork::reserve(0, meter)?;
-                    pending.push(SourceWork::Done { goal: receiver });
+                    self.pending.push(SourceWork::Done { goal: receiver });
                     SourceWork::reserve(0, meter)?;
-                    pending.push(SourceWork::Receiver {
+                    self.pending.push(SourceWork::Receiver {
                         view,
                         count,
                         goal: receiver,
@@ -10871,17 +10862,17 @@ impl<'a> Trace<'a> {
                     continue;
                 }
                 SourceWork::FinishAdmitCapture { value, sources } => {
-                    if !results[sources].done
-                        || !results[sources].complete
-                        || results[sources].values.is_empty()
+                    if !self.results[sources].done
+                        || !self.results[sources].complete
+                        || self.results[sources].values.is_empty()
                     {
-                        results[value.goal].complete = false;
+                        self.results[value.goal].complete = false;
                     }
-                    for source in &results[sources].values {
+                    for source in &self.results[sources].values {
                         meter.work(1)?;
                         let mut child = value.copied(meter)?;
                         child.source = *source;
-                        pending.push(SourceWork::Admit(child));
+                        self.pending.push(SourceWork::Admit(child));
                     }
                     continue;
                 }
@@ -10894,28 +10885,30 @@ impl<'a> Trace<'a> {
                     part,
                     fields,
                 } => {
-                    if !results[argument].done || !results[argument].complete {
-                        results[goal].complete = false;
+                    if !self.results[argument].done
+                        || !self.results[argument].complete
+                    {
+                        self.results[goal].complete = false;
                     }
                     meter.nodes(1)?;
-                    meter.edges(results[argument].values.len())?;
+                    meter.edges(self.results[argument].values.len())?;
                     let mut value = Some(ArgumentSource::Sources(
-                        results[argument].values.clone(),
+                        self.results[argument].values.clone(),
                     ));
                     let mut ready = true;
                     for job in jobs {
-                        let (next, complete) = self.guard_argument(
+                        let (next, complete) = trace.guard_argument(
                             &job, context, value, program, references, meter,
                         )?;
                         value = next;
                         ready &= complete;
                     }
                     if !ready {
-                        results[goal].complete = false;
+                        self.results[goal].complete = false;
                     }
                     if part == 0 {
                         SourceWork::emit(
-                            &mut pending,
+                            &mut self.pending,
                             source,
                             &fields,
                             goal,
@@ -10925,7 +10918,7 @@ impl<'a> Trace<'a> {
                     {
                         for source in sources {
                             SourceWork::emit(
-                                &mut pending,
+                                &mut self.pending,
                                 source,
                                 &fields,
                                 goal,
@@ -10933,18 +10926,18 @@ impl<'a> Trace<'a> {
                             )?;
                         }
                     } else {
-                        results[goal].complete = false;
+                        self.results[goal].complete = false;
                     }
                     continue;
                 }
                 SourceWork::Read { value, goal } => (value, goal),
             };
             // Both active and finished reads already contribute to their goal.
-            if !item.visit(goal, &mut visited, meter)? {
+            if !item.visit(goal, &mut self.visited, meter)? {
                 continue;
             }
             let context =
-                self.contexts.get(item.context).ok_or_else(invalid)?;
+                trace.contexts.get(item.context).ok_or_else(invalid)?;
             let body = program.bodies.get(context.body).ok_or_else(invalid)?;
             let block = body.blocks.get(item.block).ok_or_else(invalid)?;
             if item.before > block.statements.len() {
@@ -10952,7 +10945,7 @@ impl<'a> Trace<'a> {
             }
             match item.operand {
                 Operand::Const(index) => SourceWork::emit(
-                    &mut pending,
+                    &mut self.pending,
                     ValueSource::Value(
                         program.constants.get(index).ok_or_else(invalid)?,
                     ),
@@ -10962,8 +10955,8 @@ impl<'a> Trace<'a> {
                 )?,
                 Operand::Capture(index) => {
                     if let Some(origin) = context.origin {
-                        if !self.read_capture(
-                            &mut pending,
+                        if !trace.read_capture(
+                            &mut self.pending,
                             origin,
                             index,
                             Demand {
@@ -10973,10 +10966,10 @@ impl<'a> Trace<'a> {
                             program,
                             meter,
                         )? {
-                            results[goal].complete = false;
+                            self.results[goal].complete = false;
                         }
                     } else {
-                        results[goal].complete = false;
+                        self.results[goal].complete = false;
                     }
                 }
                 Operand::Global(index) => {
@@ -11008,7 +11001,7 @@ impl<'a> Trace<'a> {
                     }
                     if let Some((before, value)) = stored {
                         SourceWork::read(
-                            &mut pending,
+                            &mut self.pending,
                             item.context,
                             (item.block, before),
                             value,
@@ -11025,9 +11018,9 @@ impl<'a> Trace<'a> {
                     // result, so this read returns that slot as the earlier
                     // reader saw it, without entering the initializer again.
                     if let Some(before) = read {
-                        slot_paths.0 = true;
+                        self.slot_paths.0 = true;
                         SourceWork::read(
-                            &mut pending,
+                            &mut self.pending,
                             item.context,
                             (item.block, before),
                             item.operand,
@@ -11043,7 +11036,7 @@ impl<'a> Trace<'a> {
                     if item.block != 0 {
                         let mut found = false;
                         for predecessor in Predecessors::get(
-                            self.predecessors.as_ref(),
+                            trace.predecessors.as_ref(),
                             program,
                             references,
                             context.body,
@@ -11077,29 +11070,31 @@ impl<'a> Trace<'a> {
                                     };
                                     let (sources, fresh) = SourceResult::query(
                                         &query,
-                                        &mut switch_inputs,
-                                        &mut results,
+                                        &mut self.switch_inputs,
+                                        &mut self.results,
                                         meter,
                                     )?;
                                     SourceWork::reserve(
                                         item.fields.len(),
                                         meter,
                                     )?;
-                                    pending.push(SourceWork::SwitchSources {
-                                        sources,
-                                        goal,
-                                        context: item.context,
-                                        block: predecessor,
-                                        target: item.block,
-                                        fields: item.fields.clone(),
-                                    });
+                                    self.pending.push(
+                                        SourceWork::SwitchSources {
+                                            sources,
+                                            goal,
+                                            context: item.context,
+                                            block: predecessor,
+                                            target: item.block,
+                                            fields: item.fields.clone(),
+                                        },
+                                    );
                                     if fresh {
                                         SourceWork::reserve(0, meter)?;
-                                        pending.push(SourceWork::Done {
+                                        self.pending.push(SourceWork::Done {
                                             goal: sources,
                                         });
                                         SourceWork::reserve(0, meter)?;
-                                        pending.push(SourceWork::Read {
+                                        self.pending.push(SourceWork::Read {
                                             value: query,
                                             goal: sources,
                                         });
@@ -11114,14 +11109,14 @@ impl<'a> Trace<'a> {
                             ) {
                                 let mut safe = false;
                                 for (call, value) in
-                                    self.calls.iter().enumerate()
+                                    trace.calls.iter().enumerate()
                                 {
                                     meter.work(1)?;
                                     if value.context == item.context
                                         && value.site
                                             == (context.body, predecessor)
                                     {
-                                        safe = self.call_preserves_global(
+                                        safe = trace.call_preserves_global(
                                             program, references, call, index,
                                             meter,
                                         )?;
@@ -11133,19 +11128,19 @@ impl<'a> Trace<'a> {
                                 // to the slot as the call found it, which
                                 // still must be set.
                                 if !safe
-                                    && !self.data_global(
+                                    && !trace.data_global(
                                         program,
                                         index,
                                         &item.fields,
                                         meter,
                                     )?
                                 {
-                                    results[goal].complete = false;
+                                    self.results[goal].complete = false;
                                     continue;
                                 }
                                 if !safe {
                                     SourceWork::emit(
-                                        &mut pending,
+                                        &mut self.pending,
                                         ValueSource::Data,
                                         &[],
                                         goal,
@@ -11156,17 +11151,17 @@ impl<'a> Trace<'a> {
                                 prior.terminator,
                                 Terminator::Test { .. }
                             ) {
-                                if !self.data_global(
+                                if !trace.data_global(
                                     program,
                                     index,
                                     &item.fields,
                                     meter,
                                 )? {
-                                    results[goal].complete = false;
+                                    self.results[goal].complete = false;
                                     continue;
                                 }
                                 SourceWork::emit(
-                                    &mut pending,
+                                    &mut self.pending,
                                     ValueSource::Data,
                                     &[],
                                     goal,
@@ -11180,13 +11175,13 @@ impl<'a> Trace<'a> {
                                     index,
                                     meter,
                                 )? {
-                                slot_paths.0 = true;
+                                self.slot_paths.0 = true;
                                 None
                             } else {
                                 item.default
                             };
                             SourceWork::read(
-                                &mut pending,
+                                &mut self.pending,
                                 item.context,
                                 (predecessor, prior.statements.len()),
                                 item.operand,
@@ -11199,14 +11194,14 @@ impl<'a> Trace<'a> {
                             )?;
                         }
                         if !found {
-                            results[goal].complete = false;
+                            self.results[goal].complete = false;
                         }
                         continue;
                     }
-                    let value = self
+                    let value = trace
                         .machine
                         .map(|machine| {
-                            self.prepared.map_or_else(
+                            trace.prepared.map_or_else(
                                 || {
                                     crate::vm::admission::known_global(
                                         machine, program, index, meter,
@@ -11228,7 +11223,7 @@ impl<'a> Trace<'a> {
                             meter,
                         )?;
                         SourceWork::emit(
-                            &mut pending,
+                            &mut self.pending,
                             ValueSource::Value(value),
                             &item.fields,
                             goal,
@@ -11237,13 +11232,13 @@ impl<'a> Trace<'a> {
                     } else if let Some(target) = {
                         if let Some(part) = item
                             .default
-                            .and_then(|part| self.defaults.get(part))
+                            .and_then(|part| trace.defaults.get(part))
                             .filter(|part| part.global == Some(index))
                         {
                             part.context
-                        } else if let Some((target, meanings)) = self
+                        } else if let Some((target, meanings)) = trace
                             .prepared
-                            .zip(self.machine)
+                            .zip(trace.machine)
                             .map(|(prepared, machine)| {
                                 prepared.global_context(machine, index, meter)
                             })
@@ -11251,7 +11246,7 @@ impl<'a> Trace<'a> {
                             .flatten()
                         {
                             meter.nodes(1)?;
-                            Some(self.insert(
+                            Some(trace.insert(
                                 target,
                                 Rc::new(meanings),
                                 None,
@@ -11263,8 +11258,8 @@ impl<'a> Trace<'a> {
                         }
                     } {
                         if let Some(part) = item.default {
-                            slot_paths.1 = true;
-                            let owner = self
+                            self.slot_paths.1 = true;
+                            let owner = trace
                                 .defaults
                                 .get_mut(part)
                                 .ok_or_else(invalid)?;
@@ -11274,11 +11269,11 @@ impl<'a> Trace<'a> {
                                 owner.initializer_used = true;
                             }
                             let call = owner.call;
-                            if self.contexts[self.calls[call].context]
+                            if trace.contexts[trace.calls[call].context]
                                 .entered_by
                                 .is_some()
                             {
-                                self.enter(
+                                trace.enter(
                                     target,
                                     EnteredBy::Call(call),
                                     meter,
@@ -11288,8 +11283,8 @@ impl<'a> Trace<'a> {
                         let mut found = false;
                         for &(body_index, returned) in references {
                             meter.work(1)?;
-                            if body_index != self.contexts[target].body
-                                || !self.contexts[target]
+                            if body_index != trace.contexts[target].body
+                                || !trace.contexts[target]
                                     .feasible
                                     .block(returned)
                             {
@@ -11306,7 +11301,7 @@ impl<'a> Trace<'a> {
                             ) {
                                 found = true;
                                 SourceWork::read(
-                                    &mut pending,
+                                    &mut self.pending,
                                     target,
                                     (returned, returned_block.statements.len()),
                                     Operand::Local(0),
@@ -11319,9 +11314,9 @@ impl<'a> Trace<'a> {
                                 )?;
                             }
                         }
-                        results[goal].complete &= found;
+                        self.results[goal].complete &= found;
                     } else if let Some((main, stores)) =
-                        self.stored_by_main(program, index, meter)?
+                        trace.stored_by_main(program, index, meter)?
                     {
                         // Main stores this global on every path to its
                         // return and nothing else writes it, so after main
@@ -11330,26 +11325,26 @@ impl<'a> Trace<'a> {
                         // before, unless the read is data-only: that holds
                         // no code whenever it runs, and a slot without an
                         // initializer body runs none when read.
-                        if !self.data_global(
+                        if !trace.data_global(
                             program,
                             index,
                             &item.fields,
                             meter,
                         )? {
                             meter.work(
-                                u64::try_from(self.stored_reads.len())
+                                u64::try_from(trace.stored_reads.len())
                                     .map_err(|_| {
                                         meter.refuse(RunBound::Work)
                                     })?,
                             )?;
-                            if !self.stored_reads.contains(&item.context) {
+                            if !trace.stored_reads.contains(&item.context) {
                                 meter.edges(1)?;
-                                self.stored_reads.push(item.context);
+                                trace.stored_reads.push(item.context);
                             }
                         }
                         for (block, statement, value) in stores {
                             SourceWork::read(
-                                &mut pending,
+                                &mut self.pending,
                                 main,
                                 (block, statement),
                                 value,
@@ -11362,10 +11357,10 @@ impl<'a> Trace<'a> {
                             )?;
                         }
                     } else {
-                        results[goal].complete = false;
+                        self.results[goal].complete = false;
                     }
                 }
-                Operand::Hidden(_) => results[goal].complete = false,
+                Operand::Hidden(_) => self.results[goal].complete = false,
                 Operand::Local(local) => {
                     if local >= body.locals.len() {
                         return Err(invalid());
@@ -11386,18 +11381,19 @@ impl<'a> Trace<'a> {
                                             program, site, meter,
                                         )?.is_some();
                                         if copied {
-                                            let _schema = self.outcome_schema(
-                                                item.context,
-                                                item.block,
-                                                index,
-                                                program,
-                                                meter,
-                                            )?;
+                                            let _schema = trace
+                                                .outcome_schema(
+                                                    item.context,
+                                                    item.block,
+                                                    index,
+                                                    program,
+                                                    meter,
+                                                )?;
                                             if item.fields.is_empty() {
                                                 SourceWork::outcome(
-                                                    &mut pending,
-                                                    &mut outcome_inputs,
-                                                    &mut results,
+                                                    &mut self.pending,
+                                                    &mut self.outcome_inputs,
+                                                    &mut self.results,
                                                     &item,
                                                     (index, *operand),
                                                     goal,
@@ -11407,7 +11403,7 @@ impl<'a> Trace<'a> {
                                             }
                                         }
                                         SourceWork::read(
-                                            &mut pending,
+                                            &mut self.pending,
                                             item.context,
                                             (item.block, index),
                                             *operand,
@@ -11423,7 +11419,7 @@ impl<'a> Trace<'a> {
                                         meter.edges(1)?;
                                         item.fields.push(*field);
                                         SourceWork::read(
-                                            &mut pending,
+                                            &mut self.pending,
                                             item.context,
                                             (item.block, index),
                                             *operand,
@@ -11441,7 +11437,7 @@ impl<'a> Trace<'a> {
                                                 .is_some() =>
                                     {
                                         SourceWork::emit(
-                                            &mut pending,
+                                            &mut self.pending,
                                             ValueSource::Aggregate {
                                                 kind: AggregateKind::of(value)
                                                     .expect(
@@ -11466,7 +11462,7 @@ impl<'a> Trace<'a> {
                                                 parts.get(field)
                                             {
                                                 SourceWork::read(
-                                                    &mut pending,
+                                                    &mut self.pending,
                                                     item.context,
                                                     (item.block, index),
                                                     *operand,
@@ -11478,17 +11474,19 @@ impl<'a> Trace<'a> {
                                                     meter,
                                                 )?;
                                             } else {
-                                                results[goal].complete = false;
+                                                self.results[goal].complete =
+                                                    false;
                                             }
                                         } else {
-                                            results[goal].complete = false;
+                                            self.results[goal].complete = false;
                                         }
                                     }
                                     Rvalue::Repeat { value, length } => {
                                         if let Some(field) = item.fields.pop() {
                                             let length = crate::vm::admission::repeat_length(length, &context.meanings.0, meter)?;
                                             if length.is_none() {
-                                                results[goal].complete = false;
+                                                self.results[goal].complete =
+                                                    false;
                                             }
                                             if length.is_none_or(|length| {
                                                 u64::try_from(field).is_ok_and(
@@ -11496,7 +11494,7 @@ impl<'a> Trace<'a> {
                                                 )
                                             }) {
                                                 SourceWork::read(
-                                                    &mut pending,
+                                                    &mut self.pending,
                                                     item.context,
                                                     (item.block, index),
                                                     *value,
@@ -11508,16 +11506,17 @@ impl<'a> Trace<'a> {
                                                     meter,
                                                 )?;
                                             } else {
-                                                results[goal].complete = false;
+                                                self.results[goal].complete =
+                                                    false;
                                             }
                                         } else {
-                                            results[goal].complete = false;
+                                            self.results[goal].complete = false;
                                         }
                                     }
                                     Rvalue::Wrap { value, .. } => {
                                         if item.fields.pop() == Some(0) {
                                             SourceWork::read(
-                                                &mut pending,
+                                                &mut self.pending,
                                                 item.context,
                                                 (item.block, index),
                                                 *value,
@@ -11529,13 +11528,13 @@ impl<'a> Trace<'a> {
                                                 meter,
                                             )?;
                                         } else {
-                                            results[goal].complete = false;
+                                            self.results[goal].complete = false;
                                         }
                                     }
                                     Rvalue::Pack { value, .. } => {
                                         if item.fields.pop().is_some() {
                                             SourceWork::read(
-                                                &mut pending,
+                                                &mut self.pending,
                                                 item.context,
                                                 (item.block, index),
                                                 *value,
@@ -11547,14 +11546,14 @@ impl<'a> Trace<'a> {
                                                 meter,
                                             )?;
                                         } else {
-                                            results[goal].complete = false;
+                                            self.results[goal].complete = false;
                                         }
                                     }
                                     Rvalue::Closure { .. }
                                         if item.fields.is_empty() =>
                                     {
                                         SourceWork::emit(
-                                            &mut pending,
+                                            &mut self.pending,
                                             ValueSource::Closure {
                                                 context: item.context,
                                                 block: item.block,
@@ -11573,14 +11572,14 @@ impl<'a> Trace<'a> {
                                             let operand = values[1];
                                             meter.nodes(2)?;
                                             meter.edges(1)?;
-                                            let callee = results.len();
-                                            results.push(SourceResult {
+                                            let callee = self.results.len();
+                                            self.results.push(SourceResult {
                                                 values: Vec::new(),
                                                 complete: true,
                                                 done: false,
                                             });
                                             SourceWork::reserve(0, meter)?;
-                                            pending.push(
+                                            self.pending.push(
                                                 SourceWork::FinishAdmission {
                                                     goal,
                                                     callee,
@@ -11599,11 +11598,13 @@ impl<'a> Trace<'a> {
                                                 },
                                             );
                                             SourceWork::reserve(0, meter)?;
-                                            pending.push(SourceWork::Done {
-                                                goal: callee,
-                                            });
+                                            self.pending.push(
+                                                SourceWork::Done {
+                                                    goal: callee,
+                                                },
+                                            );
                                             SourceWork::read(
-                                                &mut pending,
+                                                &mut self.pending,
                                                 item.context,
                                                 (item.block, index),
                                                 values[0],
@@ -11615,7 +11616,7 @@ impl<'a> Trace<'a> {
                                                 meter,
                                             )?;
                                         } else {
-                                            results[goal].complete = false;
+                                            self.results[goal].complete = false;
                                         }
                                     }
                                     // A cast, conversion or length making a
@@ -11625,30 +11626,30 @@ impl<'a> Trace<'a> {
                                     | Rvalue::Length(_) => {
                                         let ty = crate::vm::admission::local_context(
                                             program,
-                                            self.shapes,
+                                            trace.shapes,
                                             context.body,
                                             local,
                                             &context.meanings.0,
                                             meter,
                                         )?;
-                                        if self.projected_data_only(
+                                        if trace.projected_data_only(
                                             program,
                                             ty.0.first().ok_or_else(invalid)?,
                                             &item.fields,
                                             meter,
                                         )? {
                                             SourceWork::emit(
-                                                &mut pending,
+                                                &mut self.pending,
                                                 ValueSource::Data,
                                                 &[],
                                                 goal,
                                                 meter,
                                             )?;
                                         } else {
-                                            results[goal].complete = false;
+                                            self.results[goal].complete = false;
                                         }
                                     }
-                                    _ => results[goal].complete = false,
+                                    _ => self.results[goal].complete = false,
                                 }
                                 break;
                             }
@@ -11671,7 +11672,7 @@ impl<'a> Trace<'a> {
                                     Some(ir::Predicate::Function { .. }) | None
                                 );
                                 if !contract
-                                    && self.data_only(
+                                    && trace.data_only(
                                         program,
                                         &body.locals[local].ty,
                                         meter,
@@ -11691,8 +11692,8 @@ impl<'a> Trace<'a> {
                                 ) {
                                     meter.nodes(2)?;
                                     meter.edges(1)?;
-                                    let sources = results.len();
-                                    results.push(SourceResult {
+                                    let sources = self.results.len();
+                                    self.results.push(SourceResult {
                                         values: Vec::new(),
                                         complete: true,
                                         done: false,
@@ -11701,21 +11702,23 @@ impl<'a> Trace<'a> {
                                         item.fields.len(),
                                         meter,
                                     )?;
-                                    pending.push(SourceWork::FinishEntry {
-                                        goal,
-                                        sources,
-                                        context: item.context,
-                                        entry: *entry,
-                                        fields: core::mem::take(
-                                            &mut item.fields,
-                                        ),
-                                    });
+                                    self.pending.push(
+                                        SourceWork::FinishEntry {
+                                            goal,
+                                            sources,
+                                            context: item.context,
+                                            entry: *entry,
+                                            fields: core::mem::take(
+                                                &mut item.fields,
+                                            ),
+                                        },
+                                    );
                                     SourceWork::reserve(0, meter)?;
-                                    pending.push(SourceWork::Done {
+                                    self.pending.push(SourceWork::Done {
                                         goal: sources,
                                     });
                                     SourceWork::read(
-                                        &mut pending,
+                                        &mut self.pending,
                                         item.context,
                                         (item.block, index),
                                         item.operand,
@@ -11727,7 +11730,7 @@ impl<'a> Trace<'a> {
                                         meter,
                                     )?;
                                 } else {
-                                    results[goal].complete = false;
+                                    self.results[goal].complete = false;
                                 }
                                 break;
                             }
@@ -11736,7 +11739,7 @@ impl<'a> Trace<'a> {
                     }
                     if !defined {
                         for predecessor in Predecessors::get(
-                            self.predecessors.as_ref(),
+                            trace.predecessors.as_ref(),
                             program,
                             references,
                             context.body,
@@ -11769,29 +11772,31 @@ impl<'a> Trace<'a> {
                                     };
                                     let (sources, fresh) = SourceResult::query(
                                         &query,
-                                        &mut switch_inputs,
-                                        &mut results,
+                                        &mut self.switch_inputs,
+                                        &mut self.results,
                                         meter,
                                     )?;
                                     SourceWork::reserve(
                                         item.fields.len(),
                                         meter,
                                     )?;
-                                    pending.push(SourceWork::SwitchSources {
-                                        sources,
-                                        goal,
-                                        context: item.context,
-                                        block: predecessor,
-                                        target: item.block,
-                                        fields: item.fields.clone(),
-                                    });
+                                    self.pending.push(
+                                        SourceWork::SwitchSources {
+                                            sources,
+                                            goal,
+                                            context: item.context,
+                                            block: predecessor,
+                                            target: item.block,
+                                            fields: item.fields.clone(),
+                                        },
+                                    );
                                     if fresh {
                                         SourceWork::reserve(0, meter)?;
-                                        pending.push(SourceWork::Done {
+                                        self.pending.push(SourceWork::Done {
                                             goal: sources,
                                         });
                                         SourceWork::reserve(0, meter)?;
-                                        pending.push(SourceWork::Read {
+                                        self.pending.push(SourceWork::Read {
                                             value: query,
                                             goal: sources,
                                         });
@@ -11804,7 +11809,7 @@ impl<'a> Trace<'a> {
                                 let mut targets = false;
                                 let mut scalar = None;
                                 let mut data = None;
-                                for call in &self.calls {
+                                for call in &trace.calls {
                                     meter.work(1)?;
                                     if call.context != item.context
                                         || call.site
@@ -11813,7 +11818,7 @@ impl<'a> Trace<'a> {
                                         continue;
                                     }
                                     if !call.complete {
-                                        results[goal].complete = false;
+                                        self.results[goal].complete = false;
                                     }
                                     // A complete call answering a primitive
                                     // scalar (a native, a host reply, a
@@ -11823,7 +11828,7 @@ impl<'a> Trace<'a> {
                                     // generic result is read at the
                                     // destination's type in this context.
                                     if call.complete && scalar.is_none() {
-                                        let mut primitive = self
+                                        let mut primitive = trace
                                             .projected_primitive(
                                                 program,
                                                 call.shape.result(),
@@ -11833,13 +11838,13 @@ impl<'a> Trace<'a> {
                                         if !primitive {
                                             let local_type = crate::vm::admission::local_context(
                                                 program,
-                                                self.shapes,
+                                                trace.shapes,
                                                 context.body,
                                                 local,
                                                 &context.meanings.0,
                                                 meter,
                                             )?;
-                                            primitive = self
+                                            primitive = trace
                                                 .projected_primitive(
                                                     program,
                                                     local_type
@@ -11864,7 +11869,7 @@ impl<'a> Trace<'a> {
                                         && scalar == Some(false)
                                     {
                                         if data.is_none() {
-                                            let mut found = self
+                                            let mut found = trace
                                                 .projected_data_only(
                                                     program,
                                                     call.shape.result(),
@@ -11874,13 +11879,13 @@ impl<'a> Trace<'a> {
                                             if !found {
                                                 let local_type = crate::vm::admission::local_context(
                                                     program,
-                                                    self.shapes,
+                                                    trace.shapes,
                                                     context.body,
                                                     local,
                                                     &context.meanings.0,
                                                     meter,
                                                 )?;
-                                                found = self
+                                                found = trace
                                                     .projected_data_only(
                                                         program,
                                                         local_type
@@ -11906,7 +11911,7 @@ impl<'a> Trace<'a> {
                                                     }
                                                 )
                                             {
-                                                found = Self::prelude_arguments(
+                                                found = Trace::prelude_arguments(
                                                     program,
                                                     call.shape.parameters(),
                                                     meter,
@@ -11917,7 +11922,7 @@ impl<'a> Trace<'a> {
                                         if data == Some(true) {
                                             targets = true;
                                             SourceWork::emit(
-                                                &mut pending,
+                                                &mut self.pending,
                                                 ValueSource::Data,
                                                 &[],
                                                 goal,
@@ -11937,7 +11942,7 @@ impl<'a> Trace<'a> {
                                             ..
                                         }
                                     ) && call.complete
-                                        && self.reply_part_gated(
+                                        && trace.reply_part_gated(
                                             program,
                                             call.shape.result(),
                                             &item.fields,
@@ -11949,14 +11954,14 @@ impl<'a> Trace<'a> {
                                     for result in &call.results {
                                         targets = true;
                                         meter.work(1)?;
-                                        results[goal].complete &= self
+                                        self.results[goal].complete &= trace
                                             .emit_completed(
                                                 *result,
                                                 Demand {
                                                     fields: &item.fields,
                                                     goal,
                                                 },
-                                                &mut pending,
+                                                &mut self.pending,
                                                 program,
                                                 references,
                                                 meter,
@@ -11964,11 +11969,11 @@ impl<'a> Trace<'a> {
                                     }
                                 }
                                 if !targets {
-                                    results[goal].complete = false;
+                                    self.results[goal].complete = false;
                                 }
                             } else {
                                 SourceWork::read(
-                                    &mut pending,
+                                    &mut self.pending,
                                     item.context,
                                     (predecessor, prior.statements.len()),
                                     item.operand,
@@ -11989,7 +11994,7 @@ impl<'a> Trace<'a> {
                             {
                                 Some(ArgumentSource::Operand(source)) => {
                                     SourceWork::read(
-                                        &mut pending,
+                                        &mut self.pending,
                                         source.context,
                                         (source.block, source.before),
                                         source.operand,
@@ -12007,7 +12012,7 @@ impl<'a> Trace<'a> {
                                     for source in sources {
                                         meter.work(1)?;
                                         SourceWork::emit(
-                                            &mut pending,
+                                            &mut self.pending,
                                             *source,
                                             &item.fields,
                                             goal,
@@ -12018,9 +12023,9 @@ impl<'a> Trace<'a> {
                                 _ => {
                                     // A data-only parameter with no source
                                     // holds no callable: `Data`.
-                                    if self.data_local(program, (context.body, local), &context.meanings.0, &item.fields, meter)? {
-                                        SourceWork::emit(&mut pending, ValueSource::Data, &[], goal, meter)?;
-                                    } else if !item.fields.is_empty()||!crate::vm::admission::primitive_local(program,self.shapes,context.body,local,&context.meanings.0,&self.prelude,meter)? {results[goal].complete=false;}
+                                    if trace.data_local(program, (context.body, local), &context.meanings.0, &item.fields, meter)? {
+                                        SourceWork::emit(&mut self.pending, ValueSource::Data, &[], goal, meter)?;
+                                    } else if !item.fields.is_empty()||!crate::vm::admission::primitive_local(program,trace.shapes,context.body,local,&context.meanings.0,&trace.prelude,meter)? {self.results[goal].complete=false;}
                                 }
                             }
                         }
@@ -12028,13 +12033,7 @@ impl<'a> Trace<'a> {
                 }
             }
         }
-        if !results[0].done {
-            return Err(invalid());
-        }
-        if slot_paths.0 && slot_paths.1 {
-            results[0].complete = false;
-        }
-        Ok(results.swap_remove(0))
+        self.finish(invalid)
     }
 }
 
