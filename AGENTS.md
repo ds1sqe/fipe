@@ -20,6 +20,9 @@ recorded actual integration tip. Record its integration base, scope, owned
 resources, and acceptance criteria before work begins. Fresh fix or rebase
 agents may start from the candidate tip while retaining the recorded
 integration base.
+Create the worktree with `scripts/dev.sh new <name>` from the integration
+checkout. Run builds and tests through `scripts/dev.sh run <name> -- ...`
+(see "Worktrees with a warm cache" in `Documentation/development.md`).
 
 ## 3. Audit and test
 
@@ -28,6 +31,8 @@ candidate commit against the requirements and runs appropriate tests. Record
 both SHAs, commands, results, and evidence. The auditor may create owned
 build/test artifacts but must not edit reviewed source or fix findings.
 Send findings to a fresh fix agent, then obtain a fresh independent re-audit.
+Use `scripts/check.sh` and `scripts/test.sh` for checks (see "Verify a change"
+in `Documentation/development.md`).
 
 ## 4. Integrate
 
@@ -47,6 +52,8 @@ evidence outside the task worktree. A fresh cleanup agent ends owned task
 agents and removes only exact task-owned clean, merged worktrees, branches,
 and runtime resources. Completed native agent histories may remain archived.
 
-Never force-remove dirty or unmerged work or delete unrelated resources.
+After a verified merge, remove the worktree with `scripts/dev.sh drop <name>`.
+Never use `--force` on dirty or unmerged work without the owner's approval.
+Never delete unrelated resources.
 Retain and report anything that cannot be safely removed.
 Do not push or publish without an explicit user request.
