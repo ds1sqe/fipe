@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Layout guard: file length, test separation, pagination and acyclic root module edges.
+# Layout guard: file length, test separation, pagination and acyclic module edges per crate.
 # Today's violations live in scripts/layout/*.txt; a listed item may not get
 # worse, an unlisted file must comply and a fixed item must leave its list.
 # In a checkout, add new files to git to check them. Elsewhere use find.
@@ -71,7 +71,7 @@ while IFS= read -r -d '' f; do
     [[ -f $f && ! -L $f ]] || continue
     if [[ $f == *.rs ]]; then
         if test_named "$f"; then
-            if [[ $f == src/* ]]; then test_files+=("$f"); fi
+            test_files+=("$f")
         else
             rust_files+=("$f")
         fi
@@ -106,6 +106,8 @@ if (( ${#rust_files[@]} + ${#test_files[@]} )); then
             edges["$owner $target"]=$location
         elif [[ $l == guard ]]; then
             fail "$f" "keep test sources behind a test-gated mod declaration"
+        elif [[ $l == duplicate ]]; then
+            fail "module $f" "give root modules distinct names across crates"
         elif [[ -n $f ]]; then
             inline[$f]=$l
         fi

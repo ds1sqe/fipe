@@ -1,4 +1,4 @@
-"""Check test separation and dependencies between root crate modules."""
+"""Check test separation and dependencies between each crate's root modules."""
 
 import os
 import re
@@ -97,11 +97,11 @@ def group_names(code, start):
             yield name
 
 
-def module_edges(path, code, modules):
+def module_edges(path, src, code, modules):
     # limits/mod.rs mounts this file with #[path = "../coverage.rs"].
     if path == Path("src/coverage.rs"):
         path = Path("src/limits/coverage.rs")
-    parts = path.relative_to("src").with_suffix("").parts
+    parts = path.relative_to(src).with_suffix("").parts
     owner = parts[0]
     if owner not in modules:
         return
@@ -202,7 +202,7 @@ def declarations(code, literals, directory, path_base, gated, start=0, end=None)
             yield child_dir / "mod.rs", child_dir, local_gate
 
 
-def check_test_modules(sources, tests):
+def check_test_modules(lib, sources, tests):
     pending = [(lib, lib.parent, False)]
     visited = set()
     reached = set()
@@ -225,27 +225,41 @@ def check_test_modules(sources, tests):
         print("guard", path, "has no mod declaration reachable from", lib)
 
 
-lib = Path("src/lib.rs")
 paths = os.fsdecode(sys.stdin.buffer.read()).split("\0")[:-1]
 separator = paths.index("--")
 tests = set(map(Path, paths[:separator]))
 production = list(map(Path, paths[separator + 1:]))
 exempt = set(map(Path, sys.argv[1:]))
-modules = set()
-if lib.is_file():
+modules = {}
+owners = {}
+for lib in sorted([*production, *tests]):
+    if lib != Path("src/lib.rs") and not (lib.parts[0] == "core" and lib.match("src/lib.rs")):
+        continue
     root_code = mask_literals_and_comments(lib.read_text(encoding="utf-8"))
-    modules.update(re.findall(r"\bmod\s+(?:r#)?(\w+)\s*;", root_code))
+    modules[lib.parent] = set(re.findall(r"\bmod\s+(?:r#)?(\w+)\s*;", root_code))
+    for name in sorted(modules[lib.parent]):
+        if name in owners:
+            print("duplicate", name, "declared in both", owners[name], "and", lib)
+        else:
+            owners[name] = lib
+crate_src = {}
+for path in [*production, *tests]:
+    for parent in path.parents:
+        if parent in modules:
+            crate_src[path] = parent
+            break
+tests.intersection_update(crate_src)
 seen = set()
-sources = {}
+sources = {src: {} for src in modules}
 for path in [*production, *tests]:
     source = path.read_text(encoding="utf-8")
-    in_root = path.parts[0] == "src"
-    if not in_root and "test" not in source:
+    src = crate_src.get(path)
+    if src is None and "test" not in source:
         continue
     literals = {}
-    code = mask_literals_and_comments(source, literals if in_root else None)
-    if in_root:
-        sources[path] = code, literals
+    code = mask_literals_and_comments(source, literals if src else None)
+    if src:
+        sources[src][path] = code, literals
         if path in tests:
             continue
         for include in INCLUDE.finditer(code):
@@ -258,11 +272,12 @@ for path in [*production, *tests]:
     line = inline_line(code)
     if line:
         print(line, path)
-    if in_root and path != lib:
-        for edge, offset in module_edges(path, code, modules):
+    if src and path != src / "lib.rs":
+        for edge, offset in module_edges(path, src, code, modules[src]):
             if edge not in seen:
                 seen.add(edge)
                 line = 1 + code.count("\n", 0, offset)
                 print("edge", *edge, f"{path}:{line}")
 
-check_test_modules(sources, tests)
+for src, files in sources.items():
+    check_test_modules(src / "lib.rs", files, tests.intersection(files))

@@ -189,7 +189,8 @@ expect pass "listed module edge"
 expect fail "stale module edge"
 printf 'a b\nb c\nc a\n' > "$edges"
 expect fail "cycle in listed module edges"
-grep -Eq '^FAIL: module edges form a cycle: (a b c|b c a|c a b)$' "$work/out"
+grep -Eq '^FAIL: module edges form a cycle: (a b c|b c a|c a b)$' "$work/out" ||
+    { echo "FAIL cycle names: expected a, b and c" >&2; cat "$work/out"; exit 1; }
 : > "$edges"
 cat > src/a.rs <<'RS'
 // crate::b
@@ -237,6 +238,18 @@ echo 'limits b' >> "$edges"
 expect fail "duplicate module edge"
 printf 'a c\na b\nlimits b\n' > "$edges"
 expect fail "unsorted module edges"
+
+base
+mkdir -p core/a/src
+printf 'mod %s;\n' left right > core/a/src/lib.rs
+echo 'use crate::right;' > core/a/src/left.rs
+touch core/a/src/right.rs
+echo 'left right' > "$edges"
+expect pass "listed edge in a second crate"
+echo 'mod m;' >> core/a/src/lib.rs
+expect fail "duplicate module name across crates"
+grep -Fq 'module m declared in both core/a/src/lib.rs and src/lib.rs' "$work/out" ||
+    { echo "FAIL duplicate module: expected m and both crates" >&2; cat "$work/out"; exit 1; }
 
 # Lists: no duplicate, unsorted lists.
 base; echo '1200 src/big.rs' >> scripts/layout/long-files.txt; expect fail "duplicate long entry"
