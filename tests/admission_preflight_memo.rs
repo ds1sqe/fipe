@@ -1,4 +1,6 @@
 //! Stored-value preflight is shared by passes, while each proof stays fresh.
+mod common;
+
 use fipe::{
     admission::{
         CheckedMachine, CheckedSession, Entry, Executable, Interface,
@@ -15,14 +17,9 @@ use fipe::{
 use std::rc::Rc;
 
 fn header() -> Declarations {
-    let mut declarations = Declarations::new();
-    declarations
-        .module(
-            "host",
-            "pub good: Integer -> Integer\npub sentinel: Integer -> Integer",
-        )
-        .unwrap();
-    declarations
+    common::host::header(
+        "pub good: Integer -> Integer\npub sentinel: Integer -> Integer",
+    )
 }
 
 fn profile() -> Rc<Profile<'static, (), Reply>> {

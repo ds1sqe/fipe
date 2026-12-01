@@ -1,4 +1,7 @@
 //! Source contracts are captured metadata, never an execution permission.
+mod common;
+
+use common::host::header as host;
 use fipe::{
     admission::{Requirements, SourceContract},
     ast::ExprKind,
@@ -12,11 +15,6 @@ use fipe::{
     types::{Type, Var},
 };
 
-fn host(text: &str) -> Declarations {
-    let mut declarations = Declarations::new();
-    declarations.module("host", text).unwrap();
-    declarations
-}
 fn program(declarations: &Declarations, text: &str) -> fipe::mir::Program {
     let module = parse(lex(text)).unwrap();
     let unit =

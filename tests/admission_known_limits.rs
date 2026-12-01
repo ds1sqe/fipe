@@ -7,6 +7,8 @@
 //! program to its value. A fix is expected to turn these refusals into
 //! admitted runs; update this file when it does.
 
+mod common;
+
 use fipe::admission::{
     CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
     Limits, ProducerLimits, Profile, ProfileLimits, RunBound, RunError,
@@ -43,9 +45,7 @@ struct Host {
 }
 
 fn header() -> Declarations {
-    let mut declarations = Declarations::new();
-    declarations.module("host", HOST).unwrap();
-    declarations
+    common::host::header(HOST)
 }
 
 /// The JSON-only `std` bundle over the host declarations.

@@ -3,6 +3,8 @@
 //! same way on all four: the value the reference gives, or the same
 //! diagnostic.
 
+mod common;
+
 use fipe::admission::{
     CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
     Limits, ProducerLimits, Profile, ProfileLimits, RunLimits, Transport,
@@ -42,9 +44,7 @@ const HOST: &str = "pub good: Integer -> Integer";
 const FUEL: u64 = 10_000_000;
 
 fn header() -> Declarations {
-    let mut declarations = Declarations::new();
-    declarations.module("host", HOST).unwrap();
-    declarations
+    common::host::header(HOST)
 }
 
 /// A member's answer on every path: `read` wraps its text in `Ok`, `name`
@@ -1226,11 +1226,9 @@ fn a_defaulted_head_calls_the_host_once() {
 /// made.
 fn unbound_ends(entries: &[&str]) -> [(End, usize); 2] {
     let header = || {
-        let mut declarations = Declarations::new();
-        declarations
-            .module("host", "pub good: Integer -> Integer\npub sentinel: Integer -> Integer")
-            .unwrap();
-        declarations
+        common::host::header(
+            "pub good: Integer -> Integer\npub sentinel: Integer -> Integer",
+        )
     };
     let interface =
         Interface::check(&header(), &[], Limits::default()).unwrap();
@@ -3129,14 +3127,9 @@ fn unbounded_generic_show_is_not_selected() {
 }
 
 fn ahead_header() -> Declarations {
-    let mut declarations = Declarations::new();
-    declarations
-        .module(
-            "host",
-            "pub good: Integer -> Integer\npub sentinel: Integer -> Integer",
-        )
-        .unwrap();
-    declarations
+    common::host::header(
+        "pub good: Integer -> Integer\npub sentinel: Integer -> Integer",
+    )
 }
 
 fn ahead_profile() -> Rc<Profile<'static, (), Reply>> {
@@ -4697,9 +4690,7 @@ mod gate_g {
                            pub small: Integer -> U8\npub id: a -> a";
 
     fn limited() -> Declarations {
-        let mut declarations = Declarations::new();
-        declarations.module("host", LIMITED).unwrap();
-        declarations
+        crate::common::host::header(LIMITED)
     }
 
     fn ordinary_run(
@@ -5575,19 +5566,12 @@ mod vec_opaque {
     use super::*;
 
     fn header(rows: &str) -> Declarations {
-        let mut declarations = Declarations::new();
-        declarations
-            .module(
-                "host",
-                &format!(
-                    "pub type P\n\
-                     impl P: Read {{ read: String -> Result<Self, ParseError> }}\n\
-                     {rows}\n\
-                     pub take: P -> String\npub mk: Integer -> P"
-                ),
-            )
-            .unwrap();
-        declarations
+        crate::common::host::header(&format!(
+            "pub type P\n\
+             impl P: Read {{ read: String -> Result<Self, ParseError> }}\n\
+             {rows}\n\
+             pub take: P -> String\npub mk: Integer -> P"
+        ))
     }
 
     const SHOW: &str = "impl P: Show { show: (self: Self) -> String }";

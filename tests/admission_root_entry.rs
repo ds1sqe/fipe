@@ -1,4 +1,6 @@
 //! Ordinary roots prove written bodies without acquiring main's privileges.
+mod common;
+
 use fipe::{
     admission::{
         CheckedMachine, CheckedSession, Entry, Executable, Interface,
@@ -17,14 +19,9 @@ use std::rc::Rc;
 type Calls = Vec<(String, Vec<Value>)>;
 
 fn header() -> Declarations {
-    let mut declarations = Declarations::new();
-    declarations
-        .module(
-            "host",
-            "pub good: Integer -> Integer\npub sentinel: Integer -> Integer\npub load: () -> ((Integer -> String) * ())",
-        )
-        .unwrap();
-    declarations
+    common::host::header(
+        "pub good: Integer -> Integer\npub sentinel: Integer -> Integer\npub load: () -> ((Integer -> String) * ())",
+    )
 }
 
 fn profile(good: bool) -> Rc<Profile<'static, Calls, Reply>> {
