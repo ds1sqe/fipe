@@ -39,13 +39,9 @@ impl<'a> SourceRun<'a, '_> {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the source interpreter: resolve bindings and schedule receiver admission"
-    )]
     pub(in super::super) fn admit(
         &mut self,
-        mut item: AdmissionUse<'a>,
+        item: AdmissionUse<'a>,
     ) -> Result<(), RunError> {
         let trace = &mut *self.trace;
         let program = self.program;
@@ -81,51 +77,12 @@ impl<'a> SourceRun<'a, '_> {
             None
         };
         if let Some((relative, capture, position)) = binding {
-            let parent = trace.insert_view(
-                view.take().expect("binding has a callable view"),
-                meter,
-            )?;
-            meter.work(
-                u64::try_from(item.path.len())
-                    .map_err(|_| meter.refuse(RunBound::Work))?,
-            )?;
-            if item.path.contains(&(parent, capture, position)) {
-                self.results[goal].complete = false;
-                return Ok(());
-            }
-            meter.edges(1)?;
-            item.path.push((parent, capture, position));
-            item.source = ValueSource::View(parent);
-            item.spot = relative;
-            meter.nodes(2)?;
-            meter.edges(1)?;
-            let sources = self.results.len();
-            self.results.push(SourceResult {
-                values: Vec::new(),
-                complete: true,
-                done: false,
-            });
-            SourceWork::reserve(0, meter)?;
-            self.pending.push(SourceWork::FinishAdmitCapture {
-                value: item,
-                sources,
-            });
-            SourceWork::reserve(0, meter)?;
-            self.pending.push(SourceWork::Done { goal: sources });
-            if !trace.read_capture(
-                &mut self.pending,
-                ValueSource::View(parent),
-                capture,
-                Demand {
-                    fields: &[],
-                    goal: sources,
-                },
-                program,
-                meter,
-            )? {
-                self.results[sources].complete = false;
-            }
-            return Ok(());
+            return self.admit_binding(
+                item,
+                goal,
+                view,
+                (relative, capture, position),
+            );
         }
         let plan = if let Some(view) = &view {
             trace.admission_jobs(view, item.spot, program, meter)?
@@ -133,29 +90,7 @@ impl<'a> SourceRun<'a, '_> {
             None
         };
         let Some((entry, position, jobs)) = plan else {
-            if item.part == 0 {
-                SourceWork::emit(
-                    &mut self.pending,
-                    item.original,
-                    &item.value.fields,
-                    goal,
-                    meter,
-                )?;
-            } else {
-                SourceWork::read(
-                    &mut self.pending,
-                    item.value.context,
-                    (item.value.block, item.value.before),
-                    item.value.operand,
-                    Demand {
-                        fields: &item.value.fields,
-                        goal,
-                    },
-                    None,
-                    meter,
-                )?;
-            }
-            return Ok(());
+            return self.admit_without_jobs(&item, goal);
         };
         let view = view.take().expect("guard jobs belong to a callable view");
         let count = view.supplied;
@@ -257,6 +192,94 @@ impl<'a> SourceRun<'a, '_> {
             }
         } else {
             self.results[goal].complete = false;
+        }
+        Ok(())
+    }
+
+    fn admit_binding(
+        &mut self,
+        mut item: AdmissionUse<'a>,
+        goal: usize,
+        mut view: Option<super::CallableView<'a>>,
+        (relative, capture, position): (usize, usize, usize),
+    ) -> Result<(), RunError> {
+        let trace = &mut *self.trace;
+        let program = self.program;
+        let meter = self.meter;
+        let parent = trace.insert_view(
+            view.take().expect("binding has a callable view"),
+            meter,
+        )?;
+        meter.work(
+            u64::try_from(item.path.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        if item.path.contains(&(parent, capture, position)) {
+            self.results[goal].complete = false;
+            return Ok(());
+        }
+        meter.edges(1)?;
+        item.path.push((parent, capture, position));
+        item.source = ValueSource::View(parent);
+        item.spot = relative;
+        meter.nodes(2)?;
+        meter.edges(1)?;
+        let sources = self.results.len();
+        self.results.push(SourceResult {
+            values: Vec::new(),
+            complete: true,
+            done: false,
+        });
+        SourceWork::reserve(0, meter)?;
+        self.pending.push(SourceWork::FinishAdmitCapture {
+            value: item,
+            sources,
+        });
+        SourceWork::reserve(0, meter)?;
+        self.pending.push(SourceWork::Done { goal: sources });
+        if !trace.read_capture(
+            &mut self.pending,
+            ValueSource::View(parent),
+            capture,
+            Demand {
+                fields: &[],
+                goal: sources,
+            },
+            program,
+            meter,
+        )? {
+            self.results[sources].complete = false;
+        }
+        Ok(())
+    }
+
+    fn admit_without_jobs(
+        &mut self,
+        item: &AdmissionUse<'a>,
+        goal: usize,
+    ) -> Result<(), RunError> {
+        let meter = self.meter;
+        if item.part == 0 {
+            SourceWork::emit(
+                &mut self.pending,
+                item.original,
+                &item.value.fields,
+                goal,
+                meter,
+            )?;
+        } else {
+            SourceWork::read(
+                &mut self.pending,
+                item.value.context,
+                (item.value.block, item.value.before),
+                item.value.operand,
+                Demand {
+                    fields: &item.value.fields,
+                    goal,
+                },
+                None,
+                meter,
+            )?;
         }
         Ok(())
     }
