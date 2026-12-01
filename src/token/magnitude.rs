@@ -5,23 +5,7 @@ use core::{cmp::Ordering, fmt};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Magnitude {
     /// Base 2^64 digits, least significant first, with no trailing zero.
-    limbs: Vec<u64>,
-}
-
-// Only the canonical spelling, with no high zero limb, decodes.
-impl crate::admission::cache::Codec for Magnitude {
-    fn put(&self, out: &mut crate::admission::cache::Writer) {
-        self.limbs.put(out);
-    }
-    fn get(
-        input: &mut crate::admission::cache::Reader<'_>,
-    ) -> crate::admission::cache::codec::Result<Self> {
-        let limbs = Vec::<u64>::get(input)?;
-        if limbs.last() == Some(&0) {
-            return Err(crate::admission::cache::DecodeError::Malformed);
-        }
-        Ok(Self { limbs })
-    }
+    pub(crate) limbs: Vec<u64>,
 }
 
 /// The most decimal digits a limb step takes: 10^19 < 2^64.

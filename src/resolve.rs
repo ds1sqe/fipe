@@ -354,7 +354,7 @@ mod transfer_resolved_tests;
 #[derive(Clone, PartialEq, Eq)]
 struct Targets(Vec<Option<Target>>);
 // A copied resolution keeps no documentation links; see `transfer_copy`.
-crate::admission::cache::codec::codec_struct!(Resolved {
+crate::codec::codec_struct!(Resolved {
     context_owner,
     references,
     expressions,
@@ -365,15 +365,15 @@ crate::admission::cache::codec::codec_struct!(Resolved {
     definitions;
     documentation_links
 });
-crate::admission::cache::codec::codec_struct!(Targets { 0 });
-crate::admission::cache::codec::codec_struct!(Alias { origin, site });
-crate::admission::cache::codec::codec_struct!(Reference {
+crate::codec::codec_struct!(Targets { 0 });
+crate::codec::codec_struct!(Alias { origin, site });
+crate::codec::codec_struct!(Reference {
     span,
     target,
     alias
 });
-crate::admission::cache::codec::codec_struct!(Export { name, target, span });
-crate::admission::cache::codec::codec_struct!(Import {
+crate::codec::codec_struct!(Export { name, target, span });
+crate::codec::codec_struct!(Import {
     root,
     module,
     module_span,
@@ -382,13 +382,13 @@ crate::admission::cache::codec::codec_struct!(Import {
     alias_span,
     targets
 });
-crate::admission::cache::codec::codec_struct!(Definition {
+crate::codec::codec_struct!(Definition {
     name,
     ty,
     target,
     site
 });
-crate::admission::cache::codec::codec_enum!(Target {
+crate::codec::codec_enum!(Target {
     Local { site },
     Value { origin, name },
     Constructor { origin, ty, name },

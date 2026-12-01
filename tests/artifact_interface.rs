@@ -7,7 +7,7 @@ use fipe::artifact::{
 };
 
 // The build script includes the same file; it names only `core`.
-#[path = "../src/admission/cache/sha256.rs"]
+#[path = "../src/codec/sha256.rs"]
 mod sha256;
 
 /// The frozen empty fixture: package `p`, revision 1, nothing else.

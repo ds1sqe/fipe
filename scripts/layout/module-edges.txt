@@ -1,5 +1,6 @@
 admission ast
 admission check
+admission codec
 admission compile
 admission decl
 admission documentation
@@ -30,7 +31,7 @@ analysis resolve
 analysis token
 analysis typed
 analysis value
-artifact admission
+artifact codec
 ast parse
 ast token
 check admission
@@ -51,6 +52,7 @@ check typed
 check types
 check value
 check vm
+codec meter
 compile admission
 compile ir
 compile mir
@@ -83,6 +85,7 @@ frame typed
 frame types
 infer admission
 infer ast
+infer codec
 infer decl
 infer documentation
 infer frame
@@ -127,8 +130,8 @@ parse ast
 parse documentation
 parse lex
 parse token
-resolve admission
 resolve ast
+resolve codec
 resolve decl
 resolve documentation
 resolve frame
@@ -152,7 +155,6 @@ session resolve
 session token
 session typed
 session types
-token admission
 typed admission
 typed ast
 typed infer
@@ -161,8 +163,8 @@ typed limits
 typed resolve
 typed token
 typed types
-types admission
 types ast
+types codec
 types parse
 types resolve
 types token

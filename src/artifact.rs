@@ -30,7 +30,7 @@
 //!          u32 count, u32 dependency[count]
 //! Export = T path; u32 member
 //! ```
-use crate::admission::cache::sha256::Sha256;
+use crate::codec::sha256::Sha256;
 use alloc::vec::Vec;
 use core::{fmt, mem::size_of, ops::Range};
 

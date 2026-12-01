@@ -9,6 +9,7 @@ pub mod analysis;
 pub mod artifact;
 pub mod ast;
 pub mod check;
+mod codec;
 pub mod compile;
 pub mod decl;
 pub mod documentation;

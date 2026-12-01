@@ -975,7 +975,7 @@ pub(crate) struct Head {
     value: Option<ExprId>,
     site: Span,
 }
-crate::admission::cache::codec::codec_struct!(Head {
+crate::codec::codec_struct!(Head {
     name,
     default,
     value,
