@@ -4055,4 +4055,5 @@ mod original_context_tests;
 mod teardown_tests;
 
 #[cfg(test)]
+#[path = "resolve/nonowner_gates_tests.rs"]
 mod nonowner_gates;

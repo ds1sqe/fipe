@@ -2993,4 +2993,5 @@ impl<'a> Infer<'a> {
 
 // Proof-only preparation; a live binding adoption caller is not implemented.
 #[cfg(test)]
+#[path = "infer/publication_proof_tests.rs"]
 pub(crate) mod publication_proof;

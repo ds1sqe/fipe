@@ -14,7 +14,7 @@
 1270 src/compile.rs
 1167 src/decl/claims.rs
 1085 src/format/documentation.rs
-2996 src/infer.rs
+2997 src/infer.rs
 1052 src/infer/bind.rs
 2057 src/infer/claims.rs
 1863 src/infer/dot.rs
@@ -27,7 +27,7 @@
 4321 src/limits/mod.rs
 1514 src/limits/phase.rs
 1071 src/parse.rs
-4058 src/resolve.rs
+4059 src/resolve.rs
 1302 src/session.rs
 1097 src/typed.rs
 2169 src/types.rs
