@@ -129,7 +129,6 @@ resolve decl
 resolve documentation
 resolve frame
 resolve library
-resolve limits
 resolve parse
 resolve token
 session admission

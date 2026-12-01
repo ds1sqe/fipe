@@ -1,15 +1,8 @@
 use super::known::Known;
+pub use crate::resolve::phase::Phase;
 use crate::{resolve::Origin, token::Span};
 use alloc::string::String;
 
-/// When an expression is ready or an open test runs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Phase {
-    Compile,
-    Init,
-    #[default]
-    Eval,
-}
 /// Why the static rules could not settle a test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
@@ -94,16 +87,6 @@ impl core::fmt::Display for Reason {
             Self::NoRule => "no rule",
             Self::CompileTimeEvaluation => "compile-time evaluation",
             Self::CompileBudget => "compile budget exhausted",
-        })
-    }
-}
-
-impl core::fmt::Display for Phase {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(match self {
-            Self::Compile => "compile",
-            Self::Init => "init",
-            Self::Eval => "eval",
         })
     }
 }

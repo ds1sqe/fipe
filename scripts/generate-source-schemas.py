@@ -54,6 +54,7 @@ OMIT = {
 IMPORTS = {
     "Span": "crate::token::Span", "Magnitude": "crate::token::Magnitude",
     "Origin": "crate::resolve::Origin", "Type": "crate::types::Type",
+    "Phase": "crate::limits::Phase",
     "Scheme": "crate::types::Scheme", "Obligation": "crate::types::Obligation",
     "Subst": "crate::types::Subst", "Known": "crate::limits::known::Known",
     "Check": "crate::limits::Check", "Local": "crate::infer::Local",

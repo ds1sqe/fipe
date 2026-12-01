@@ -22,12 +22,12 @@ use alloc::{
 mod bindings;
 mod documentation;
 mod imports;
+pub(crate) mod phase;
 mod references;
-pub(crate) use imports::imported_modules_in;
-pub use imports::{imported_modules, imported_modules_after, module_key};
-
 pub(crate) use crate::decl::bytes;
 pub use crate::decl::{Origin, Unchecked};
+pub(crate) use imports::imported_modules_in;
+pub use imports::{imported_modules, imported_modules_after, module_key};
 
 /// What a name means.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -3912,16 +3912,16 @@ fn test_base(
 }
 
 /// Timing forms are identified by origin, so user declarations may shadow them.
-pub(crate) fn timing(target: Option<&Target>) -> Option<crate::limits::Phase> {
+pub(crate) fn timing(target: Option<&Target>) -> Option<phase::Phase> {
     match target {
         Some(Target::Type {
             origin: Origin::Prelude,
             name,
-        }) if name == "Compile" => Some(crate::limits::Phase::Compile),
+        }) if name == "Compile" => Some(phase::Phase::Compile),
         Some(Target::Type {
             origin: Origin::Prelude,
             name,
-        }) if name == "Init" => Some(crate::limits::Phase::Init),
+        }) if name == "Init" => Some(phase::Phase::Init),
         _ => None,
     }
 }
