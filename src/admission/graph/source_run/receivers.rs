@@ -7,10 +7,6 @@ use super::{
 use alloc::vec::Vec;
 
 impl<'a> SourceRun<'a, '_> {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the source interpreter: resolve receiver arguments before scheduling reads"
-    )]
     pub(in super::super) fn receiver(
         &mut self,
         mut view: CallableView<'a>,
@@ -35,24 +31,11 @@ impl<'a> SourceRun<'a, '_> {
             .find(|(index, extent, _)| *index == canonical && *extent == count)
         {
             let prior = *prior;
-            let ready =
-                self.results[prior].done && self.results[prior].complete;
-            self.results[goal].complete &= ready;
-            let count = self.results[prior].values.len();
-            meter.edges(count)?;
-            meter.work(
-                u64::try_from(count)
-                    .map_err(|_| meter.refuse(RunBound::Work))?,
-            )?;
-            for index in 0..count {
-                let value = self.results[prior].values[index];
-                self.results[goal].values.push(value);
-            }
-            return Ok(());
+            return self.reuse_receiver(prior, goal);
         }
         meter.edges(1)?;
         self.receivers.push((canonical, count, goal));
-        view = trace.views[canonical].copied(meter)?;
+        view = self.trace.views[canonical].copied(meter)?;
         meter.nodes(1)?;
         meter.edges(count)?;
         let mut arguments = Vec::new();
@@ -74,52 +57,10 @@ impl<'a> SourceRun<'a, '_> {
             arguments.push(child);
             match view.arguments[index].take() {
                 Some(ArgumentSource::Operand(query)) => {
-                    self.results.push(SourceResult {
-                        values: Vec::new(),
-                        complete: true,
-                        done: false,
-                    });
-                    SourceWork::reserve(0, meter)?;
-                    self.pending.push(SourceWork::Done { goal: child });
-                    SourceWork::reserve(query.fields.len(), meter)?;
-                    self.pending.push(SourceWork::Read {
-                        value: query,
-                        goal: child,
-                    });
+                    self.schedule_receiver_operand(query, child)?;
                 }
                 source => {
-                    let mut values = match source {
-                        Some(ArgumentSource::Sources(values)) => values,
-                        _ => Vec::new(),
-                    };
-                    let mut complete = !values.is_empty()
-                        || crate::vm::admission::primitive_local(
-                            program,
-                            trace.shapes,
-                            body,
-                            index + 1,
-                            &view.meanings.0,
-                            &trace.prelude,
-                            meter,
-                        )?;
-                    if !complete
-                        && trace.data_local(
-                            program,
-                            (body, index + 1),
-                            &view.meanings.0,
-                            &[],
-                            meter,
-                        )?
-                    {
-                        meter.edges(1)?;
-                        values.push(ValueSource::Data);
-                        complete = true;
-                    }
-                    self.results.push(SourceResult {
-                        values,
-                        complete,
-                        done: true,
-                    });
+                    self.resolve_receiver_argument(source, &view, body, index)?;
                 }
             }
         }
@@ -314,6 +255,92 @@ impl<'a> SourceRun<'a, '_> {
             None,
             meter,
         )?;
+        Ok(())
+    }
+
+    fn reuse_receiver(
+        &mut self,
+        prior: usize,
+        goal: usize,
+    ) -> Result<(), RunError> {
+        let meter = self.meter;
+        let ready = self.results[prior].done && self.results[prior].complete;
+        self.results[goal].complete &= ready;
+        let count = self.results[prior].values.len();
+        meter.edges(count)?;
+        meter.work(
+            u64::try_from(count).map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        for index in 0..count {
+            let value = self.results[prior].values[index];
+            self.results[goal].values.push(value);
+        }
+        Ok(())
+    }
+
+    fn schedule_receiver_operand(
+        &mut self,
+        query: super::OperandUse,
+        child: usize,
+    ) -> Result<(), RunError> {
+        let meter = self.meter;
+        self.results.push(SourceResult {
+            values: Vec::new(),
+            complete: true,
+            done: false,
+        });
+        SourceWork::reserve(0, meter)?;
+        self.pending.push(SourceWork::Done { goal: child });
+        SourceWork::reserve(query.fields.len(), meter)?;
+        self.pending.push(SourceWork::Read {
+            value: query,
+            goal: child,
+        });
+        Ok(())
+    }
+
+    fn resolve_receiver_argument(
+        &mut self,
+        source: Option<ArgumentSource<'a>>,
+        view: &CallableView<'a>,
+        body: usize,
+        index: usize,
+    ) -> Result<(), RunError> {
+        let trace = &mut *self.trace;
+        let program = self.program;
+        let meter = self.meter;
+        let mut values = match source {
+            Some(ArgumentSource::Sources(values)) => values,
+            _ => Vec::new(),
+        };
+        let mut complete = !values.is_empty()
+            || crate::vm::admission::primitive_local(
+                program,
+                trace.shapes,
+                body,
+                index + 1,
+                &view.meanings.0,
+                &trace.prelude,
+                meter,
+            )?;
+        if !complete
+            && trace.data_local(
+                program,
+                (body, index + 1),
+                &view.meanings.0,
+                &[],
+                meter,
+            )?
+        {
+            meter.edges(1)?;
+            values.push(ValueSource::Data);
+            complete = true;
+        }
+        self.results.push(SourceResult {
+            values,
+            complete,
+            done: true,
+        });
         Ok(())
     }
 }
