@@ -29,12 +29,5 @@ pub const LANGUAGE: LanguageFn =
 pub const NODE_TYPES: &str = include_str!("../../src/node-types.json");
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn the_grammar_loads() {
-        let mut parser = tree_sitter::Parser::new();
-        parser
-            .set_language(&super::LANGUAGE.into())
-            .expect("the Fipe grammar loads");
-    }
-}
+#[path = "lib_tests.rs"]
+mod tests;
