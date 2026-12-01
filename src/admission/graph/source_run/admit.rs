@@ -1,4 +1,5 @@
 use super::super::ArgumentSource;
+use super::invalid;
 use super::{
     AdmissionUse, Demand, GuardSource, OperandUse, RunBound, RunError,
     SourceResult, SourceRun, SourceWork, ValueSource,
@@ -45,7 +46,6 @@ impl<'a> SourceRun<'a, '_> {
     pub(in super::super) fn admit(
         &mut self,
         mut item: AdmissionUse<'a>,
-        invalid: &impl Fn() -> RunError,
     ) -> Result<(), RunError> {
         let trace = &mut *self.trace;
         let program = self.program;

@@ -1,6 +1,7 @@
 use super::super::{
     primitive_type, AggregateKind, ArgumentSource, MapLayout, Value,
 };
+use super::invalid;
 use super::{
     Demand, OperandUse, RunBound, RunError, SourceResult, SourceRun,
     SourceWork, ValueSource,
@@ -17,7 +18,6 @@ impl<'a> SourceRun<'a, '_> {
         &mut self,
         source: ValueSource<'a>,
         goal: usize,
-        invalid: &impl Fn() -> RunError,
     ) -> Result<(), RunError> {
         let trace = &mut *self.trace;
         let program = self.program;

@@ -1,4 +1,5 @@
 use super::super::GuardRoot;
+use super::invalid;
 use super::{RunBound, RunError, SourceRun, SourceWork, ValueSource};
 use crate::mir::Terminator;
 
@@ -58,7 +59,6 @@ impl SourceRun<'_, '_> {
         context: usize,
         (block, target): (usize, usize),
         fields: &[usize],
-        invalid: &impl Fn() -> RunError,
     ) -> Result<(), RunError> {
         let trace = &mut *self.trace;
         let program = self.program;

@@ -1,4 +1,5 @@
 use super::super::{AggregateKind, MapLayout, NativeOutputKind, Value};
+use super::invalid;
 use super::{
     Demand, RunBound, RunError, SourceResult, SourceRun, SourceWork,
     ValueSource,
@@ -20,7 +21,6 @@ impl<'a> SourceRun<'a, '_> {
         mut source: ValueSource<'a>,
         mut fields: Vec<usize>,
         goal: usize,
-        invalid: &impl Fn() -> RunError,
     ) -> Result<(), RunError> {
         let trace = &mut *self.trace;
         let program = self.program;

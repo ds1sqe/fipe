@@ -1,5 +1,12 @@
+use SourceWork::{
+    Admit, Done, Emit, FinishAdmission, FinishAdmitCapture, FinishAdmitJobs,
+    FinishAdmitReceiver, FinishEntry, FinishReceiver, OutcomeSources,
+    Preflight, PreflightSources, Read, Readiness, Receiver, ReceiverReads,
+    SwitchSources,
+};
 mod admit;
 mod emit;
+mod local;
 mod preflight;
 mod read;
 mod receivers;
@@ -350,10 +357,21 @@ impl<'a, 't> SourceRun<'a, 't> {
         })
     }
 
-    pub(super) fn finish(
-        mut self,
-        invalid: impl FnOnce() -> RunError,
-    ) -> Result<SourceResult<'a>, RunError> {
+    fn readiness(&mut self, goal: usize, prior: usize) {
+        self.results[goal].complete &=
+            self.results[prior].done && self.results[prior].complete;
+    }
+
+    fn run(mut self) -> Result<SourceResult<'a>, RunError> {
+        let meter = self.meter;
+        while let Some(job) = self.pending.pop() {
+            meter.work(1)?;
+            job.dispatch(&mut self)?;
+        }
+        self.finish()
+    }
+
+    pub(super) fn finish(mut self) -> Result<SourceResult<'a>, RunError> {
         if !self.results[0].done {
             return Err(invalid());
         }
@@ -361,5 +379,114 @@ impl<'a, 't> SourceRun<'a, 't> {
             self.results[0].complete = false;
         }
         Ok(self.results.swap_remove(0))
+    }
+}
+
+fn invalid() -> RunError {
+    RunError::InvalidReference {
+        at: super::Locator::default(),
+    }
+}
+
+impl<'a> SourceWork<'a> {
+    fn dispatch(self, run: &mut SourceRun<'a, '_>) -> Result<(), RunError> {
+        match self {
+            Done { goal } => run.results[goal].done = true,
+            Readiness { goal, prior } => run.readiness(goal, prior),
+            Receiver { view, count, goal } => {
+                run.receiver(view, count, goal)?;
+            }
+            ReceiverReads {
+                view,
+                count,
+                goal,
+                arguments,
+            } => run.receiver_reads(view, count, goal, arguments)?,
+            FinishReceiver {
+                view,
+                count,
+                goal,
+                ready,
+            } => run.finish_receiver(view, count, goal, ready)?,
+            FinishAdmitReceiver {
+                value,
+                jobs,
+                entry,
+                position,
+                receiver,
+            } => run.finish_admit_receiver(
+                value, jobs, entry, position, receiver,
+            )?,
+            OutcomeSources {
+                sources,
+                goal,
+                context,
+                block,
+                statement,
+            } => {
+                run.outcome_sources(sources, goal, context, block, statement)?;
+            }
+            SwitchSources {
+                sources,
+                goal,
+                context,
+                block,
+                target,
+                fields,
+            } => run.switch_sources(
+                sources,
+                goal,
+                context,
+                (block, target),
+                &fields,
+            )?,
+            PreflightSources {
+                sources,
+                goal,
+                allow_empty,
+            } => run.preflight_sources(sources, goal, allow_empty)?,
+            Preflight { source, goal } => run.preflight(source, goal)?,
+            Emit {
+                source,
+                fields,
+                goal,
+            } => run.emit(source, fields, goal)?,
+            FinishEntry {
+                goal,
+                sources,
+                context,
+                entry,
+                fields,
+            } => run.finish_entry(goal, sources, context, entry, &fields)?,
+            FinishAdmission {
+                goal,
+                callee,
+                value,
+                part,
+                spot,
+            } => run.finish_admission(goal, callee, &value, part, spot)?,
+            Admit(item) => run.admit(item)?,
+            FinishAdmitCapture { value, sources } => {
+                run.finish_admit_capture(&value, sources)?;
+            }
+            FinishAdmitJobs {
+                context,
+                goal,
+                argument,
+                source,
+                jobs,
+                part,
+                fields,
+            } => run.finish_admit_jobs(
+                context,
+                (goal, argument),
+                source,
+                jobs,
+                part,
+                &fields,
+            )?,
+            Read { value, goal } => run.read(value, goal)?,
+        }
+        Ok(())
     }
 }

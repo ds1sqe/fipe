@@ -1,12 +1,13 @@
-use super::super::{Context, EnteredBy, Predecessors};
+use super::super::{EnteredBy, Predecessors};
+use super::invalid;
 use super::{
     Demand, OperandUse, RunBound, RunError, SourceResult, SourceRun,
-    SourceWork, Trace, ValueSource,
+    SourceWork, ValueSource,
 };
-use crate::mir::{self, Operand, Statement, Terminator};
+use crate::mir::{Operand, Statement, Terminator};
 use alloc::{rc::Rc, vec::Vec};
 
-impl<'a> SourceRun<'a, '_> {
+impl SourceRun<'_, '_> {
     #[expect(
         clippy::too_many_lines,
         reason = "the source interpreter: read operands and follow global definitions"
@@ -19,17 +20,6 @@ impl<'a> SourceRun<'a, '_> {
         &mut self,
         item: OperandUse,
         goal: usize,
-        invalid: &impl Fn() -> RunError,
-        read_local: impl FnOnce(
-            OperandUse,
-            usize,
-            &Trace<'a>,
-            (&Context<'a>, &mir::Body, &mir::Block),
-            &mut Vec<SourceWork<'a>>,
-            &mut Vec<SourceResult<'a>>,
-            &mut Vec<(OperandUse, usize)>,
-            &mut Vec<(OperandUse, usize)>,
-        ) -> Result<(), RunError>,
     ) -> Result<(), RunError> {
         let trace = &mut *self.trace;
         let program = self.program;
@@ -447,13 +437,11 @@ impl<'a> SourceRun<'a, '_> {
                 }
             }
             Operand::Hidden(_) => self.results[goal].complete = false,
-            Operand::Local(local) => read_local(
-                item,
-                local,
-                trace,
+            Operand::Local(local) => trace.read_local(
+                (item, local, goal),
                 (context, body, block),
-                &mut self.pending,
-                &mut self.results,
+                (program, self.references, meter),
+                (&mut self.pending, &mut self.results),
                 &mut self.switch_inputs,
                 &mut self.outcome_inputs,
             )?,

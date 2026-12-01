@@ -1,4 +1,5 @@
 use super::super::ArgumentSource;
+use super::invalid;
 use super::{
     AdmissionUse, CallableView, Demand, GuardSource, RunBound, RunError,
     SourceResult, SourceRun, SourceWork, Trace, ValueSource,
@@ -15,7 +16,6 @@ impl<'a> SourceRun<'a, '_> {
         mut view: CallableView<'a>,
         count: usize,
         goal: usize,
-        invalid: &impl Fn() -> RunError,
     ) -> Result<(), RunError> {
         let trace = &mut *self.trace;
         let program = self.program;
@@ -224,7 +224,6 @@ impl<'a> SourceRun<'a, '_> {
         entry: usize,
         position: usize,
         receiver: usize,
-        invalid: &impl Fn() -> RunError,
     ) -> Result<(), RunError> {
         let trace = &mut *self.trace;
         let program = self.program;
