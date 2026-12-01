@@ -1,3 +1,7 @@
+//! `RetainedCall` holds the checked call that `enter_retained` runs after
+//! initialization. Admission uses `visit_values` and `visit_environment` to
+//! inspect the machine, `install_meter` and `install_shapes` to configure it,
+//! and `evaluate_prepared` to run a prepared program.
 use super::shape::InvocationShape;
 use crate::{
     meter::{RunBound, RunMeter},

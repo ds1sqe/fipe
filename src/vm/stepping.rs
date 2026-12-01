@@ -1,5 +1,7 @@
 //! A stepped run: the same steps as `run`, handed out as stops before
 //! each statement and terminator and after each write.
+//! `checked_meanings` and `apply_instantiation` fill in a body's meanings.
+//! `specialize_meanings` specializes them or returns `SpecializationError`.
 use super::shape::{
     normalize_projected, project_context, project_frame, InvocationShape,
 };

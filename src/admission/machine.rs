@@ -1,4 +1,5 @@
-//! Pure bounded access to the existing VM type operations.
+//! VM bridge for admission. Its modules inspect values and call sites,
+//! prepare and install programs, and transfer machine state.
 mod aggregates;
 mod body_contexts;
 mod call_contracts;

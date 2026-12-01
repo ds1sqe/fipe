@@ -306,19 +306,19 @@ Sources: [`CheckedMachine::enter`](../src/admission/runtime.rs),
 [`CheckedMachine::prepare_code`](../src/admission/runtime.rs),
 [`validate_join_keys`](../src/admission/runtime.rs),
 [`Executable::in_latest`](../src/admission/producer.rs),
-[`input_spot`](../src/vm/admission.rs),
+[`input_spot`](../src/admission/machine/prepared_programs.rs),
 [`CheckedMachine::prove`](../src/admission/runtime.rs),
 [`Trace::first_incomplete`](../src/admission/graph.rs),
 [`Trace::data_only`](../src/admission/graph.rs),
 [`Trace::walk_rows`](../src/admission/graph.rs),
-[`walked_row`](../src/vm/admission.rs),
+[`walked_row`](../src/admission/machine/walked_rows.rs),
 [`Trace::stored_by_main`](../src/admission/graph.rs),
 [`Trace::early_stored_read`](../src/admission/graph.rs),
 [`Trace::settle_admit`](../src/admission/graph.rs),
-[`native_members`](../src/vm/admission.rs),
-[`statement_code`](../src/vm/admission.rs),
+[`native_members`](../src/admission/machine/native_members.rs),
+[`statement_code`](../src/admission/machine/native_members.rs),
 [`Trace::site_code`](../src/admission/graph.rs),
-[`begin_installed_with_input`](../src/vm/admission.rs).
+[`begin_installed_with_input`](../src/admission/machine/prepared_programs.rs).
 
 ## Lifecycle
 
