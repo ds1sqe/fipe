@@ -63,11 +63,12 @@ is exclusive, so `--all-features` is not a valid workspace check. On x86-64
 Linux, check it separately:
 
 ```sh
-cargo build -p fipe-repl --no-default-features --features linux --locked
+cargo build -p fipe-repl --no-default-features --features linux --locked \
+    --config 'profile.dev.panic="abort"'
 ```
 
-The workspace sets `panic = "abort"` in development and release profiles
-for native code and the no_std REPL. Cargo's test harness uses unwinding.
+The release profile sets `panic = "abort"`. The dev profile unwinds, so the
+no_std Linux REPL needs the override shown above for dev builds.
 Consumers compiling the no_std REPL outside this workspace must set the same
 panic policy (for installation, `CARGO_PROFILE_RELEASE_PANIC=abort`).
 

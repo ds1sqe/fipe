@@ -66,7 +66,7 @@ to observed errors; external process termination, including an inherited fatal
 SIGPIPE disposition, has no restoration guarantee.
 
 Private output tests use a direct `rustc --test` harness with std dependency
-artifacts built using a task-local `profile.dev.panic="unwind"` override; Cargo's
+artifacts built with the dev profile's default unwind strategy; Cargo's
 library test=false stays unchanged. The linux private worker remains panic abort
 and links the actual main against a cfg(test) rlib with `-nostartfiles`. Test-only
 workers inject failure through `run_driver`, not a separate cleanup implementation.

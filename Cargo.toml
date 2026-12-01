@@ -30,15 +30,14 @@ members = [
 default-members = ["."]
 resolver = "2"
 
-# Native code and the no_std Linux REPL must not unwind.
 [profile.dev]
-panic = "abort"
 # Tests are CPU-bound in the type checker and VM; opt-level 1 cuts their
 # run time about 3x for a slower rebuild. Backtraces keep file:line.
 opt-level = 1
 debug = "line-tables-only"
 
 [profile.release]
+# Shipped binaries and the no_std Linux REPL must not unwind.
 panic = "abort"
 
 [workspace.lints.rust]

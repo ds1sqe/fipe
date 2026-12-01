@@ -138,7 +138,8 @@ case "$mode" in
         ;;
     features)
         fetch
-        cargo_ci build -p fipe-repl --no-default-features --features linux --locked --offline
+        cargo_ci build -p fipe-repl --no-default-features --features linux --locked --offline \
+            --config 'profile.dev.panic="abort"'
         expect_rejection 'enable one platform feature: `std` or `linux`' \
             check -p fipe-repl --lib --no-default-features --locked --offline
         expect_rejection 'enable exactly one platform feature: `std` or `linux`' \
