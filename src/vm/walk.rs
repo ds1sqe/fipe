@@ -10,7 +10,7 @@ use crate::typed::lowering::Derived;
 use crate::{
     ir,
     ir::owned::Forest,
-    value::{structural, Reason, Value},
+    value::{structural, typework, Reason, Value},
 };
 use alloc::{string::String, vec::Vec};
 use core::cmp::Ordering;
@@ -226,7 +226,7 @@ fn children<'a>(
                     super::resource::packed_type(a, false, ctx.tables, &work)?;
                 let b =
                     super::resource::packed_type(b, false, ctx.tables, &work)?;
-                super::resource::equal_current(&a.0[0], &b.0[0], &work)?
+                typework::equal_current(&a.0[0], &b.0[0], &work)?
             } else {
                 crate::ir::owned::type_equal(a.source_type(), b.source_type())
             };
@@ -496,7 +496,7 @@ fn cmp_step(
                             ir::Type::Meaning { index: a, .. },
                             ir::Type::Meaning { index: b, .. },
                         ) => Some(a.cmp(b)),
-                        (a, b) => match super::resource::equal_current(
+                        (a, b) => match typework::equal_current(
                             a,
                             b,
                             &ctx.work.independent(),
@@ -823,7 +823,7 @@ fn record_field(
         .and_then(|ctor| ctor.fields.get(field))
         .ok_or_else(missing)?
         .ty;
-    super::resource::materialize(
+    typework::materialize(
         original,
         &meaning.parameters,
         arguments,
@@ -866,7 +866,7 @@ fn child(
         _ => None,
     }
     .ok_or_else(missing)?;
-    super::resource::materialize(
+    typework::materialize(
         original,
         &[],
         &[],

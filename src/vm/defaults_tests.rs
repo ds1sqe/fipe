@@ -1,3 +1,4 @@
+use crate::value::typework;
 extern crate std;
 use super::*;
 use crate::meter::RunMeter;
@@ -36,8 +37,7 @@ fn zero_array_and_refused_assembly_release_final_deep_elements() {
                     nodes: if refuse { 0 } else { 32 },
                     ..RunLimits::default()
                 }));
-                let work =
-                    super::super::resource::Work::bounded(Rc::clone(&meter));
+                let work = typework::Work::bounded(Rc::clone(&meter));
                 let prelude = crate::value::Prelude::new(&tables);
                 let natives = super::super::natives::Natives::default();
                 let ctx = Ctx {

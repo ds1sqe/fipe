@@ -4,6 +4,7 @@ use super::{
     InvocationShape, PreparedProgram, Rc, ReferenceOrigins, References,
     RunMeter, Space, Type,
 };
+use crate::value::typework;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DefaultLeafEvidence {
@@ -20,7 +21,7 @@ pub(super) fn selected_row_references(
     target: Option<&crate::admission::producer::Catalog>,
     meter: &Rc<RunMeter>,
 ) -> Result<(), crate::value::Reason> {
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     work.nodes(3)?;
     let scan = References {
         program,
@@ -129,7 +130,7 @@ pub fn default_part_plan(
         }
     }
     let target = prepared.map(|prepared| prepared.code.0.catalog.as_ref());
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let mut native_failure = None;
     let result = (|| {
         let invalid =
@@ -156,7 +157,7 @@ pub fn default_part_plan(
                     target,
                     meter,
                 )?;
-                let projected = super::resource::materialize(
+                let projected = typework::materialize(
                     &row.ty,
                     &[],
                     &[],
@@ -392,7 +393,7 @@ pub fn default_output_type(
     {
         return Err(RunError::InvalidReference { at });
     }
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let actual = (|| {
         let invalid = || {
             crate::value::Reason::Host("invalid derived default source".into())
@@ -420,8 +421,7 @@ pub fn default_output_type(
         let tables = program.tables.borrow();
         let actual =
             project_context(ty, body, metadata, meanings, &tables, &work)?;
-        if !super::resource::equal_current(&actual.0[0], shape.result(), &work)?
-        {
+        if !typework::equal_current(&actual.0[0], shape.result(), &work)? {
             return Err(invalid());
         }
         Ok(actual)
@@ -508,7 +508,7 @@ pub(super) fn row_target(
     meter: &Rc<RunMeter>,
 ) -> Result<Option<DefaultTarget>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let target = (|| {
         let invalid = || {
             crate::value::Reason::Host("invalid selected default target".into())
@@ -561,7 +561,7 @@ pub(super) fn row_target(
                 )?;
                 let mut projected = Forest::default();
                 for ty in meanings {
-                    projected.0.push(super::resource::substitute_bindings(
+                    projected.0.push(typework::substitute_bindings(
                         ty,
                         &selection.bindings,
                         &tables,
@@ -606,7 +606,7 @@ pub(super) fn row_target(
                 }))
             }
             ir::Implementation::Declared(declaration) => {
-                let mut actual = super::resource::materialize(
+                let mut actual = typework::materialize(
                     result,
                     &[],
                     &[],

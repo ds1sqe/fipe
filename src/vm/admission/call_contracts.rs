@@ -2,6 +2,7 @@ use super::{
     project_context, project_record, Forest, InvocationShape, NativeCallback,
     Rc, RunMeter, Type,
 };
+use crate::value::typework;
 
 /// The selected operation: its index, its witness types and its contract row.
 type CallUse<'a> = (usize, &'a [(usize, Type)], Option<(usize, usize)>);
@@ -11,7 +12,7 @@ type CallUse<'a> = (usize, &'a [(usize, Type)], Option<(usize, usize)>);
 fn selected_call_use<'a>(
     requirements: &'a crate::admission::Requirements,
     site: (usize, usize),
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<Option<CallUse<'a>>, crate::value::Reason> {
     let operations = requirements.body_operations(site.0).unwrap_or(&[]);
     for priority in 0..3 {
@@ -84,7 +85,7 @@ pub fn call_contract<'a>(
     let Some(requirements) = &program.host_contracts else {
         return Ok(None);
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let selected = selected_call_use(requirements, site, &work)
         .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))?;
     let Some((index, _, _)) = selected else {
@@ -102,7 +103,7 @@ pub(super) fn invocation_context(
     program: &crate::mir::Program,
     site: (usize, usize),
     metadata: &crate::compile::admission::BodyShape,
-    work: &super::resource::Work,
+    work: &typework::Work,
     project: &mut impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
 ) -> Result<InvocationShape, crate::value::Reason> {
     let invalid = || crate::value::Reason::Host("invalid call context".into());
@@ -167,7 +168,7 @@ fn lowered_witnesses(
     program: &crate::mir::Program,
     site: (usize, usize),
     shape: &mut InvocationShape,
-    work: &super::resource::Work,
+    work: &typework::Work,
     project: &mut impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
 ) -> Result<(), crate::value::Reason> {
     let invalid = || crate::value::Reason::Host("invalid call context".into());
@@ -217,10 +218,9 @@ fn lowered_witnesses(
         }
         work.edges(usage.lowered_meanings.len())?;
         for ty in &usage.lowered_meanings {
-            let bound =
-                Forest(alloc::vec![super::resource::substitute_bindings(
-                    ty, bindings, &tables, work
-                )?]);
+            let bound = Forest(alloc::vec![typework::substitute_bindings(
+                ty, bindings, &tables, work
+            )?]);
             let mut copied = project(&bound.0[0])?;
             if !inferred.is_empty() {
                 copied = super::resource::materialize_borrowed(
@@ -254,7 +254,7 @@ pub fn call_context(
         block: Some(site.1),
         ..Locator::default()
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid = || Reason::Host("invalid call context".into());
         let body = program.bodies.get(site.0).ok_or_else(invalid)?;
@@ -289,7 +289,7 @@ pub(super) fn checked_native(
     let native = super::Natives::checked_one(
         &program.tables.borrow(),
         declaration,
-        &super::resource::Work::bounded(Rc::clone(meter)),
+        &typework::Work::bounded(Rc::clone(meter)),
     );
     native.map_err(|error| match error {
         super::natives::CheckedNativeError::InvalidReference(_) => {

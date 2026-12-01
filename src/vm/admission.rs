@@ -16,7 +16,6 @@ mod prototype;
 mod references;
 mod retained_call;
 mod transfer_state;
-mod type_utilities;
 mod walked_rows;
 mod witnesses;
 
@@ -113,10 +112,6 @@ pub use transfer_state::{
     idle, transfer_check_coverage, transfer_dependencies, transfer_global,
     transfer_idle, transfer_install, transfer_pending_initializers,
     transfer_shapes, transfer_state, transfer_value_generations,
-};
-pub use type_utilities::{
-    bound_type, copy_predicate, copy_type, predicates_equal, project_type,
-    types_equal,
 };
 pub use walked_rows::{
     dispatched_adapter_context, nested_comparisons, opaque_meaning,

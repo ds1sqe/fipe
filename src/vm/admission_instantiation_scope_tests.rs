@@ -1,5 +1,6 @@
 use super::*;
 use crate::admission::RunLimits;
+use crate::value::typework;
 use alloc::{vec, vec::Vec};
 
 #[test]
@@ -72,7 +73,7 @@ fn explicit_caller_arguments_are_atomic_and_fallback_substitution_is_parallel()
         )
     };
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let work = super::super::resource::Work::bounded(Rc::clone(&meter));
+    let work = typework::Work::bounded(Rc::clone(&meter));
     let mut meanings = initial();
     apply_instantiation(body, shape, &mut meanings, &record, &tables, &work)
         .unwrap();
@@ -104,7 +105,7 @@ fn explicit_caller_arguments_are_atomic_and_fallback_substitution_is_parallel()
         &mut meanings,
         &record,
         &tables,
-        &super::super::resource::Work::bounded(Rc::new(RunMeter::new(exact))),
+        &typework::Work::bounded(Rc::new(RunMeter::new(exact))),
     )
     .unwrap();
     for bound in [RunBound::Nodes, RunBound::Edges, RunBound::Work] {
@@ -123,7 +124,7 @@ fn explicit_caller_arguments_are_atomic_and_fallback_substitution_is_parallel()
             &mut meanings,
             &record,
             &tables,
-            &super::super::resource::Work::bounded(Rc::clone(&meter))
+            &typework::Work::bounded(Rc::clone(&meter))
         )
         .is_err());
         assert_eq!(meter.exhausted(), Some(bound));

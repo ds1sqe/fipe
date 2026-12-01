@@ -4,6 +4,7 @@ use super::{
     specialize_meanings, unchanged_record_fields, DefaultLeaf, Forest,
     InvocationShape, NativeCallback, Rc, RunMeter, Type,
 };
+use crate::value::typework;
 
 /// Project only the runtime fields created by the selected Map operation.
 pub fn mapped_output_fields(
@@ -17,7 +18,7 @@ pub fn mapped_output_fields(
 ) -> Result<Option<Forest>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let (input, result) = types;
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid = || {
             crate::value::Reason::Host("invalid mapped output layout".into())
@@ -70,7 +71,7 @@ pub fn mapped_output_fields(
                     return Ok(None);
                 };
                 (
-                    super::resource::materialize(
+                    typework::materialize(
                         input,
                         &[],
                         &[],
@@ -78,7 +79,7 @@ pub fn mapped_output_fields(
                         &work,
                         &mut Ok,
                     )?,
-                    super::resource::materialize(
+                    typework::materialize(
                         output,
                         &[],
                         &[],
@@ -91,12 +92,12 @@ pub fn mapped_output_fields(
         normalize_projected(&mut input_fields, tables, &work)?;
         normalize_projected(&mut output_fields, tables, &work)?;
         if invocation.parameters().len() != 1
-            || !super::resource::equal_current(
+            || !typework::equal_current(
                 &input_fields.0[0],
                 &invocation.parameters()[0],
                 &work,
             )?
-            || !super::resource::equal_current(
+            || !typework::equal_current(
                 &output_fields.0[0],
                 invocation.result(),
                 &work,
@@ -127,7 +128,7 @@ pub fn filtered_output_element(
 ) -> Result<Option<Forest>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
     let (input, result) = types;
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let checked = (|| {
         let invalid = || {
             crate::value::Reason::Host("invalid filtered output schema".into())
@@ -149,15 +150,9 @@ pub fn filtered_output_element(
         {
             return Err(invalid());
         }
-        let mut input = super::resource::materialize(
-            input,
-            &[],
-            &[],
-            tables,
-            &work,
-            &mut Ok,
-        )?;
-        let mut output = super::resource::materialize(
+        let mut input =
+            typework::materialize(input, &[], &[], tables, &work, &mut Ok)?;
+        let mut output = typework::materialize(
             &arguments[0],
             &[],
             &[],
@@ -167,9 +162,9 @@ pub fn filtered_output_element(
         )?;
         normalize_projected(&mut input, tables, &work)?;
         normalize_projected(&mut output, tables, &work)?;
-        if !super::resource::equal_current(&input.0[0], &output.0[0], &work)?
+        if !typework::equal_current(&input.0[0], &output.0[0], &work)?
             || predicate.parameters().len() != 1
-            || !super::resource::equal_current(
+            || !typework::equal_current(
                 &input.0[0],
                 &predicate.parameters()[0],
                 &work,
@@ -200,7 +195,7 @@ pub fn native_record_output_leaf(
     meter: &Rc<RunMeter>,
 ) -> Result<(), crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let checked = (|| {
         let invalid = || {
             crate::value::Reason::Host(
@@ -257,7 +252,7 @@ pub fn native_record_output_value(
     meter: &Rc<RunMeter>,
 ) -> Result<(), crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let projected = (|| {
         let invalid =
             || crate::value::Reason::Host("invalid native record value".into());
@@ -325,7 +320,7 @@ pub fn native_record_output_fields<'a>(
         input,
         meter,
     )?;
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let projected = (|| {
         let invalid = || {
             crate::value::Reason::Host("invalid native record output".into())
@@ -378,7 +373,7 @@ pub fn constructed_receiver(
         block: Some(site.1),
         ..Locator::default()
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid =
             || Reason::Host("invalid constructed receiver source".into());
@@ -427,7 +422,7 @@ pub fn constructed_receiver(
             .and_then(Option::as_ref)
             .ok_or_else(invalid)?;
         work.allocation(1, 1, 0)?;
-        let expected = super::resource::substitute_bindings(
+        let expected = typework::substitute_bindings(
             meanings
                 .get(receiver.receiver_meaning)
                 .ok_or_else(invalid)?,
@@ -436,7 +431,7 @@ pub fn constructed_receiver(
             &work,
         )?;
         let expected = Forest(alloc::vec![expected]);
-        super::resource::equal_current(&actual.0[0], &expected.0[0], &work)
+        typework::equal_current(&actual.0[0], &expected.0[0], &work)
     })();
     result.map_err(|_: Reason| {
         meter
@@ -472,11 +467,11 @@ pub fn receiver_openings<'a>(
         .ok_or_else(invalid)?;
     let ty = meanings.get(context.receiver_meaning).ok_or_else(invalid)?;
     let tables = program.tables.borrow();
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let mut receiver = Forest::default();
     let result = (|| {
         work.nodes(1)?;
-        let ty = super::resource::substitute_bindings(ty, &[], &tables, &work)?;
+        let ty = typework::substitute_bindings(ty, &[], &tables, &work)?;
         receiver.0.push(ty);
         let mut row =
             super::calls::receiver_row(receiver.0.pop().expect("one receiver"));
@@ -528,16 +523,15 @@ pub fn constructed_pair<'a>(
         .ok_or_else(invalid)?;
     let ty = meanings.get(context.receiver_meaning).ok_or_else(invalid)?;
     let tables = program.tables.borrow();
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         work.nodes(1)?;
-        let receiver =
-            Forest(alloc::vec![super::resource::substitute_bindings(
-                ty,
-                &[],
-                &tables,
-                &work
-            )?]);
+        let receiver = Forest(alloc::vec![typework::substitute_bindings(
+            ty,
+            &[],
+            &tables,
+            &work
+        )?]);
         super::dispatch::constructed_pair(other, &receiver.0[0], &tables, &work)
     })();
     result.map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))
@@ -677,11 +671,7 @@ pub fn remaining_invocation(
     meter: &Rc<RunMeter>,
 ) -> Result<InvocationShape, crate::admission::RunError> {
     shape
-        .remainder(
-            applied,
-            tables,
-            &super::resource::Work::bounded(Rc::clone(meter)),
-        )
+        .remainder(applied, tables, &typework::Work::bounded(Rc::clone(meter)))
         .map_err(|_| {
             meter.exhausted().map_or_else(
                 || crate::admission::RunError::InvalidInputReference {
@@ -705,7 +695,7 @@ pub fn supplied_context(
         admission::{Locator, RunError},
         value::Reason,
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid =
             || Reason::Host("invalid supplied callable context".into());
@@ -725,14 +715,8 @@ pub fn supplied_context(
         work.allocation(1, meanings.len(), meanings.len())?;
         let mut copied = Forest::default();
         for ty in meanings {
-            let mut ty = super::resource::materialize(
-                ty,
-                &[],
-                &[],
-                &tables,
-                &work,
-                &mut Ok,
-            )?;
+            let mut ty =
+                typework::materialize(ty, &[], &[], &tables, &work, &mut Ok)?;
             copied.0.append(&mut ty.0);
         }
         if shape.parameters.is_empty() {

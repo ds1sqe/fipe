@@ -1,3 +1,4 @@
+use crate::value::typework;
 extern crate std;
 use super::*;
 use alloc::rc::Rc;
@@ -39,7 +40,7 @@ fn popped_values_stay_owned_through_checked_projection_refusal() {
                         ..crate::admission::RunLimits::default()
                     },
                 ));
-                let work = super::super::resource::Work::bounded(meter);
+                let work = typework::Work::bounded(meter);
                 let prelude = crate::value::Prelude::new(&tables);
                 let natives = super::super::natives::Natives::default();
                 let ctx = Ctx {

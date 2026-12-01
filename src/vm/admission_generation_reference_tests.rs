@@ -2,6 +2,7 @@ use super::*;
 use crate::admission::producer::{CheckedReport, CheckedSession};
 use crate::admission::{Limits, ProducerLimits, RunError, RunLimits};
 use crate::embed::Outcome;
+use crate::value::typework;
 use alloc::vec::Vec;
 
 fn checked(source: &mut CheckedSession, text: &str) -> CheckedReport {
@@ -50,9 +51,8 @@ fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses() {
         .expect("actual weak Session slot");
     let mut pending =
         alloc::vec![&code.0.program.bodies[code.0.program.main].locals[0].ty];
-    let setup = super::super::resource::Work::bounded(Rc::new(RunMeter::new(
-        RunLimits::default(),
-    )));
+    let setup =
+        typework::Work::bounded(Rc::new(RunMeter::new(RunLimits::default())));
     let mut observed = false;
     while let Some(ty) = pending.pop() {
         if matches!(ty, Type::Session(index) if *index == slot) {
@@ -200,7 +200,7 @@ fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses() {
             shape,
             &[],
             &program.tables.borrow(),
-            &super::super::resource::Work::bounded(Rc::clone(&proof)),
+            &typework::Work::bounded(Rc::clone(&proof)),
         )
         .unwrap();
         let Type::Array { element, .. } = &actual.0[0] else {
@@ -222,7 +222,7 @@ fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses() {
             .is_none(),
             "the actual newly selected written route remains nonintrinsic"
         );
-        let work = super::super::resource::Work::bounded(proof);
+        let work = typework::Work::bounded(proof);
         let tables = program.tables.borrow();
         let member =
             super::super::natives::default_member(&tables, &work).unwrap();

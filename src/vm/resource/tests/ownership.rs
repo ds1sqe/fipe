@@ -1,5 +1,7 @@
 extern crate std;
 use super::super::*;
+use crate::value::typework::{materialize, Work};
+use alloc::boxed::Box;
 
 fn deep(depth: usize) -> Type {
     let mut ty = Type::Unit;

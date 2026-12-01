@@ -6,6 +6,7 @@ use super::{
     pending::Pending,
     walk::Walk,
 };
+use crate::value::typework;
 use crate::value::{arith, float, structural, text, Reason, Value};
 use alloc::{rc::Rc, string::String, vec::Vec};
 
@@ -547,7 +548,7 @@ pub(super) fn equal_leaf(
     comparison(left, right, ctx)?;
     if ctx.work.is_bounded() {
         if let (Value::Meaning(left), Value::Meaning(right)) = (left, right) {
-            return super::resource::equal_current(
+            return typework::equal_current(
                 left.as_type(),
                 right.as_type(),
                 &ctx.work.independent(),

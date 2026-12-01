@@ -4,7 +4,7 @@ use super::natives::{Ctx, Step};
 use super::walk::{Build, Shape};
 use crate::{
     ir,
-    value::{structural, Reason, Record, Value},
+    value::{structural, typework, Reason, Record, Value},
 };
 use alloc::{rc::Rc, string::String, vec::Vec};
 
@@ -49,7 +49,7 @@ pub(super) fn selection(
     prelude: &crate::value::Prelude,
     member: Option<usize>,
     ty: &ir::Type,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<Option<(usize, super::resource::Selection)>, Reason> {
     let Some(member) = member else {
         return Ok(None);
@@ -95,7 +95,7 @@ pub(super) fn parts<'a>(
     parameters: &[usize],
     arguments: &[ir::Type],
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<crate::ir::owned::Forest, Reason> {
     let mut copied = crate::ir::owned::Forest::default();
     for ty in parts {
@@ -106,7 +106,7 @@ pub(super) fn parts<'a>(
         } else {
             &ordinary
         };
-        let mut result = super::resource::materialize(
+        let mut result = typework::materialize(
             ty, parameters, arguments, tables, paid, &mut Ok,
         )?;
         copied.0.push(result.0.pop().expect("default type"));
@@ -249,7 +249,7 @@ pub(super) fn default_step(
         } else {
             &ordinary
         };
-        let copied = match super::resource::materialize(
+        let copied = match typework::materialize(
             &build.parts[build.built.len()],
             &[],
             &[],

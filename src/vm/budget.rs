@@ -4,7 +4,7 @@
 use super::{natives::Native, Fault, Machine};
 use crate::{
     mir,
-    value::{Reason, Value},
+    value::{typework, Reason, Value},
 };
 use alloc::vec::Vec;
 
@@ -45,9 +45,10 @@ impl Machine {
         args: &[Value],
     ) -> Result<(), Reason> {
         let remaining = self.left();
-        let proof = self.admission_meter.as_ref().map(|meter| {
-            super::resource::Work::bounded(alloc::rc::Rc::clone(meter))
-        });
+        let proof = self
+            .admission_meter
+            .as_ref()
+            .map(|meter| typework::Work::bounded(alloc::rc::Rc::clone(meter)));
         let units = size_with(native, args, remaining, proof.as_ref());
         if self
             .admission_meter
@@ -103,7 +104,7 @@ fn visited(value: &Value, allowance: u64) -> Option<u64> {
 fn visited_with(
     value: &Value,
     allowance: u64,
-    proof: Option<&super::resource::Work>,
+    proof: Option<&typework::Work>,
 ) -> Option<u64> {
     if let Some(proof) = proof {
         proof.edges(1).ok()?;
@@ -142,7 +143,7 @@ fn size_with(
     native: Native,
     args: &[Value],
     allowance: u64,
-    proof: Option<&super::resource::Work>,
+    proof: Option<&typework::Work>,
 ) -> Option<u64> {
     if let Some(proof) = proof {
         proof.nodes(args.len()).ok()?;

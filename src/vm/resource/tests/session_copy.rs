@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::value::typework::{predicate::copy_predicate, Work};
 
 fn session_copy_program(fixed: bool, integer: &Type) -> crate::mir::Program {
     let mut tables = ir::Tables {

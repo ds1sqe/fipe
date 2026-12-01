@@ -1,5 +1,6 @@
 //! Frames: a body with its locals, or a native in progress.
 use super::{pending::Pending, Return};
+use crate::value::typework;
 use crate::{ir, mir, value::Value};
 use alloc::vec::Vec;
 
@@ -97,7 +98,7 @@ pub struct NativeFrame {
 
 impl NativeFrame {
     pub(super) fn reserve(
-        work: &super::resource::Work,
+        work: &typework::Work,
     ) -> Result<(), crate::value::Reason> {
         work.allocation(1, 1, 1)
     }
@@ -123,7 +124,7 @@ impl BodyFrame {
     pub(super) fn reserve(
         program: &mir::Program,
         body: usize,
-        work: &super::resource::Work,
+        work: &typework::Work,
     ) -> Result<(), crate::value::Reason> {
         let shape = &program.bodies[body];
         work.nodes(1)?;

@@ -1,7 +1,8 @@
 use super::{
-    checked_native, copy_type, ir, InvocationShape, NativeCallback, Rc,
-    RunMeter, Type, WalkedMember,
+    checked_native, ir, InvocationShape, NativeCallback, Rc, RunMeter, Type,
+    WalkedMember,
 };
+use crate::value::typework::{self, copy_type};
 
 /// The dispatch members a prelude native can hand values to, as the VM's
 /// natives call them (`natives::Members` and its readers). The match is
@@ -283,7 +284,7 @@ pub fn native_callback_shape(
         callable,
         callback.arity(),
         &program.tables.borrow(),
-        &super::resource::Work::bounded(Rc::clone(meter)),
+        &typework::Work::bounded(Rc::clone(meter)),
     )
     .map_err(|_| {
         meter

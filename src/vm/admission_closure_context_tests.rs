@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     admission::{RunError, RunLimits},
     embed::Outcome,
-    value::Value,
+    value::{typework, Value},
 };
 use alloc::{boxed::Box, vec, vec::Vec};
 
@@ -96,9 +96,9 @@ fn original_prefix_only_closures_project_from_actual_callable_without_caller() {
             meanings.0.len(),
             body.hidden.len() + shape.parameters.len()
         );
-        let work = super::super::resource::Work::bounded(Rc::new(
-            RunMeter::new(RunLimits::default()),
-        ));
+        let work = typework::Work::bounded(Rc::new(RunMeter::new(
+            RunLimits::default(),
+        )));
         let projected = project_context(
             &shape.callable.0[0],
             body,
@@ -108,12 +108,9 @@ fn original_prefix_only_closures_project_from_actual_callable_without_caller() {
             &work,
         )
         .unwrap();
-        assert!(super::super::resource::equal_current(
-            &projected.0[0],
-            expected,
-            &work
-        )
-        .unwrap());
+        assert!(
+            typework::equal_current(&projected.0[0], expected, &work).unwrap()
+        );
         if !closure.captures.is_empty() {
             assert_eq!(closure.captures.len(), 1);
             assert!(matches!(closure.captures[0], Value::Int(7)));

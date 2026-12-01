@@ -3,7 +3,7 @@
 //! constructor and its field count, a primitive's kind, through every
 //! part. Limits are the host's; a parameter or a function type admits
 //! any value of its kind, an opaque type any data the Host could build.
-use super::resource::materialize;
+use crate::value::typework::{self, materialize};
 use crate::{
     ir,
     value::{Prelude, Value},
@@ -18,7 +18,7 @@ pub(super) fn fits(
     ty: &ir::Type,
     tables: &ir::Tables,
     prelude: &Prelude,
-    meter: &super::resource::Work,
+    meter: &typework::Work,
 ) -> Result<bool, crate::value::Reason> {
     fit(value, ty, tables, prelude, meter, Mode::Ordinary)
 }
@@ -33,7 +33,7 @@ pub(super) fn source_receiver(
     ty: &ir::Type,
     tables: &ir::Tables,
     prelude: &Prelude,
-    meter: &super::resource::Work,
+    meter: &typework::Work,
 ) -> Result<bool, crate::value::Reason> {
     fit(value, ty, tables, prelude, meter, Mode::Source)
 }
@@ -43,7 +43,7 @@ pub(super) fn retained_receiver(
     field: bool,
     tables: &ir::Tables,
     prelude: &Prelude,
-    meter: &super::resource::Work,
+    meter: &typework::Work,
 ) -> Result<bool, crate::value::Reason> {
     if field && !matches!(value, Value::Record(_)) {
         return Ok(false);
@@ -55,7 +55,7 @@ fn fit(
     ty: &ir::Type,
     tables: &ir::Tables,
     prelude: &Prelude,
-    meter: &super::resource::Work,
+    meter: &typework::Work,
     mode: Mode,
 ) -> Result<bool, crate::value::Reason> {
     visit(
@@ -81,7 +81,7 @@ pub(super) fn inspect<'a>(
     ty: &ir::Type,
     tables: &ir::Tables,
     prelude: &Prelude,
-    meter: &super::resource::Work,
+    meter: &typework::Work,
     visit: impl FnMut(
         &'a Value,
         crate::ir::owned::Forest,
@@ -106,7 +106,7 @@ pub(super) fn inspect<'a>(
 fn visit<'a>(
     value: &'a Value,
     ty: &ir::Type,
-    context: (&ir::Tables, &Prelude, &super::resource::Work),
+    context: (&ir::Tables, &Prelude, &typework::Work),
     mode: Mode,
     mut visit: impl FnMut(
         &'a Value,
@@ -169,7 +169,7 @@ fn visit<'a>(
             let mut known = false;
             for expected in met.iter() {
                 context.charge(1)?;
-                if super::resource::equal_current(ty, &expected.0[0], paid)? {
+                if typework::equal_current(ty, &expected.0[0], paid)? {
                     known = true;
                     break;
                 }
@@ -201,8 +201,8 @@ fn visit<'a>(
 struct Fit<'a> {
     tables: &'a ir::Tables,
     prelude: &'a Prelude,
-    paid: &'a super::resource::Work,
-    scan: &'a super::resource::Work,
+    paid: &'a typework::Work,
+    scan: &'a typework::Work,
     syntax: &'a ir::Tables,
     mode: Mode,
 }
@@ -297,8 +297,7 @@ impl Fit<'_> {
                 };
                 let mut part = None;
                 for candidate in parts {
-                    if super::resource::equal_current(candidate, source, paid)?
-                    {
+                    if typework::equal_current(candidate, source, paid)? {
                         part = Some(candidate);
                         break;
                     }
@@ -360,7 +359,7 @@ impl Fit<'_> {
                     tables,
                     paid,
                 )?;
-                super::resource::equal_current(ty, &current.0[0], paid)?
+                typework::equal_current(ty, &current.0[0], paid)?
             } else {
                 false
             }
@@ -436,7 +435,7 @@ impl Fit<'_> {
                     let target = super::resource::packed_type(
                         packed, true, tables, paid,
                     )?;
-                    if super::resource::equal_current(ty, &target.0[0], paid)? {
+                    if typework::equal_current(ty, &target.0[0], paid)? {
                         super::resource::validate_current(value, tables, paid)?;
                         true
                     } else {
@@ -467,7 +466,7 @@ pub(super) fn host_built(
     value: &Value,
     ty: &ir::Type,
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<bool, crate::value::Reason> {
     let ir::Type::Meaning { index, .. } = ty else {
         return Ok(false);
@@ -546,14 +545,14 @@ pub(super) fn host_built(
 /// `a Vec<String>`, `a ()`.
 #[cfg(test)]
 fn named(ty: &ir::Type, tables: &ir::Tables) -> String {
-    named_with(ty, tables, &super::resource::Work::new(None))
+    named_with(ty, tables, &typework::Work::new(None))
         .expect("ordinary type spelling")
 }
 
 pub(super) fn named_with(
     ty: &ir::Type,
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<String, crate::value::Reason> {
     let spelled = spell_with(ty, tables, work)?;
     let vowel = spelled
@@ -571,7 +570,7 @@ pub(super) fn named_with(
 
 #[cfg(test)]
 fn spell(ty: &ir::Type, tables: &ir::Tables) -> String {
-    spell_with(ty, tables, &super::resource::Work::new(None))
+    spell_with(ty, tables, &typework::Work::new(None))
         .expect("ordinary type spelling")
 }
 #[allow(
@@ -581,7 +580,7 @@ fn spell(ty: &ir::Type, tables: &ir::Tables) -> String {
 fn spell_with(
     ty: &ir::Type,
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<String, crate::value::Reason> {
     use crate::value::Reason;
     enum Job<'a> {

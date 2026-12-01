@@ -1,15 +1,13 @@
 use super::{tests::shared, *};
 use crate::admission::{RunBound, RunLimits};
 use crate::meter::RunMeter;
+use crate::value::typework;
 use alloc::rc::Rc;
 #[test]
 fn bounded_occurrence_prices_keep_original_fuel_and_stop_shared_dags() {
     let value = shared(4);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let work = super::super::resource::Work::bounded_with_left(
-        Rc::clone(&meter),
-        Some(0),
-    );
+    let work = typework::Work::bounded_with_left(Rc::clone(&meter), Some(0));
     assert_eq!(
         visited_with(&value, u64::MAX, Some(&work)),
         visited(&value, u64::MAX)
@@ -26,9 +24,7 @@ fn bounded_occurrence_prices_keep_original_fuel_and_stop_shared_dags() {
         visited_with(
             &value,
             u64::MAX,
-            Some(&super::super::resource::Work::bounded(Rc::new(
-                RunMeter::new(limits)
-            )))
+            Some(&typework::Work::bounded(Rc::new(RunMeter::new(limits))))
         ),
         Some(30)
     );
@@ -54,9 +50,7 @@ fn bounded_occurrence_prices_keep_original_fuel_and_stop_shared_dags() {
             visited_with(
                 &value,
                 u64::MAX,
-                Some(&super::super::resource::Work::bounded(Rc::new(
-                    RunMeter::new(limits)
-                )))
+                Some(&typework::Work::bounded(Rc::new(RunMeter::new(limits))))
             ),
             None
         );

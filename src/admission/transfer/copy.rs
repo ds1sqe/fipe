@@ -2,6 +2,7 @@
 use crate::meter::transfer::{
     bounded, invalid, TransferBound, TransferError, TransferMeter,
 };
+use crate::value::typework;
 use crate::{
     resolve::Origin,
     types::{SourceTypes, Type},
@@ -290,10 +291,7 @@ impl TransferMeter {
         source: &crate::ir::Type,
     ) -> Result<crate::ir::owned::Forest, TransferError> {
         self.reserve_ir_type(source)?;
-        Ok(crate::vm::admission::copy_type(
-            source,
-            &Rc::clone(&self.run),
-        )?)
+        Ok(typework::copy_type(source, &Rc::clone(&self.run))?)
     }
 
     fn reserve_ir_type(
@@ -390,10 +388,7 @@ impl TransferMeter {
         source: &crate::ir::Predicate,
     ) -> Result<crate::ir::owned::Predicates, TransferError> {
         self.reserve_predicate(source)?;
-        Ok(crate::vm::admission::copy_predicate(
-            source,
-            &Rc::clone(&self.run),
-        )?)
+        Ok(typework::copy_predicate(source, &Rc::clone(&self.run))?)
     }
 
     fn reserve_predicate(

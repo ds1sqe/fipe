@@ -1,6 +1,7 @@
 use super::super::*;
 use super::support::*;
 use crate::typed::lowering::Derived;
+use crate::value::typework;
 use crate::{
     admission::{producer::Executable, Limits, ProducerLimits, RunLimits},
     embed::Outcome,
@@ -259,7 +260,7 @@ fn actual_composite_default_written_siblings_share_the_stored_initializer_value(
     assert_eq!(trace.contexts[main].body, program.main);
     let children = trace.defaults[root].children.clone();
     assert_eq!(children.len(), 2);
-    assert!(crate::vm::admission::types_equal(
+    assert!(typework::types_equal(
         &trace.defaults[children[0]].schema.0[0],
         &trace.defaults[children[1]].schema.0[0],
         &meter
@@ -887,11 +888,9 @@ fn inactive_default_leaf(chain: bool) {
             && returned.iter().any(|source| matches!(source,
         ValueSource::NativeOutput(index) if *index == output))
     );
-    let expected = crate::vm::admission::copy_type(
-        trace.calls[native].shape.result(),
-        &meter,
-    )
-    .unwrap();
+    let expected =
+        typework::copy_type(trace.calls[native].shape.result(), &meter)
+            .unwrap();
     assert!(trace.retain_callable_parts(program, &references, expected,
         &CallableParts::Return(main), &meter).unwrap(),
         "post-native-unwrapping leaf retention validates the changed phantom result schema");

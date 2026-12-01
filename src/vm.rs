@@ -37,7 +37,7 @@ use crate::{
     ir::{self, Withdrawn},
     mir,
     token::Span,
-    value::{Prelude, Reason, Value},
+    value::{typework, Prelude, Reason, Value},
 };
 use alloc::{collections::VecDeque, rc::Rc, vec::Vec};
 pub use frames::{BodyFrame, Frame, NativeFrame};
@@ -838,14 +838,14 @@ impl Machine {
         }))
     }
 
-    fn resource_work(&self) -> resource::Work {
+    fn resource_work(&self) -> typework::Work {
         let left = self.budget.map(|limit| limit.saturating_sub(self.charged));
         self.admission_meter
             .as_ref()
             .map_or_else(
-                || resource::Work::new(left),
+                || typework::Work::new(left),
                 |meter| {
-                    resource::Work::bounded_with_left(Rc::clone(meter), left)
+                    typework::Work::bounded_with_left(Rc::clone(meter), left)
                 },
             )
             .with_pricing(self.ordinary_resources)
@@ -988,7 +988,7 @@ impl Machine {
             };
             let body = &program.bodies[frame.body];
             let tables = program.tables.borrow();
-            resource::materialize(
+            typework::materialize(
                 ty,
                 &body.hidden,
                 &frame.meanings,

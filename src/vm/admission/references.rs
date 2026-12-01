@@ -3,6 +3,7 @@ use super::{
     value_reference, visit_predicate_tests_using, HiddenUse, Rc, RunMeter,
     Space, Type,
 };
+use crate::value::typework;
 
 /// Trusted-code reference inventory, before input shape or installed membership.
 /// The returned sites belong only to this borrowed prospective physical program.
@@ -48,7 +49,7 @@ fn references_using(
     generations: Option<GenerationReferences<'_>>,
     meter: &Rc<RunMeter>,
 ) -> Result<alloc::vec::Vec<(usize, usize)>, crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let mut scan = References {
         program,
         shapes,
@@ -87,7 +88,7 @@ fn references_using(
 pub(super) struct References<'a> {
     pub(super) program: &'a crate::mir::Program,
     pub(super) shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
-    pub(super) work: &'a super::resource::Work,
+    pub(super) work: &'a typework::Work,
     pub(super) at: crate::admission::Locator,
     pub(super) pending: alloc::vec::Vec<(usize, usize)>,
     pub(super) seen: alloc::vec::Vec<(usize, usize)>,

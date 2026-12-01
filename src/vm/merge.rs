@@ -11,6 +11,7 @@ use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::mir::{
     Body, Callee, Operand, Program, Rvalue, Statement, Terminator,
 };
+use crate::value::typework;
 use alloc::{rc::Rc, vec, vec::Vec};
 
 struct BodyCopy(Option<Body>);
@@ -159,8 +160,7 @@ impl crate::admission::producer::Copier {
                 to,
                 value,
             } => {
-                let mut types =
-                    crate::vm::admission::copy_type(from, &self.meter)?;
+                let mut types = typework::copy_type(from, &self.meter)?;
                 self.meter.edges(1)?;
                 types.0.push(self.ty(to)?);
                 let to = types.0.pop().expect("copied cast target");
@@ -176,10 +176,8 @@ impl crate::admission::producer::Copier {
                 predicate,
                 value,
             } => {
-                let mut predicate = crate::vm::admission::copy_predicate(
-                    predicate,
-                    &self.meter,
-                )?;
+                let mut predicate =
+                    typework::copy_predicate(predicate, &self.meter)?;
                 Rvalue::Convert {
                     mode: *mode,
                     predicate: predicate
@@ -221,10 +219,8 @@ impl crate::admission::producer::Copier {
                 pass,
                 fail,
             } => {
-                let mut predicate = crate::vm::admission::copy_predicate(
-                    predicate,
-                    &self.meter,
-                )?;
+                let mut predicate =
+                    typework::copy_predicate(predicate, &self.meter)?;
                 Terminator::Test {
                     predicate: predicate
                         .0

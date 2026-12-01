@@ -8,7 +8,7 @@ use super::{
 use crate::{
     ir, mir,
     mir::{Operand, Statement, Terminator},
-    value::{Reason, Value},
+    value::{typework, Reason, Value},
 };
 use alloc::{rc::Rc, vec::Vec};
 
@@ -224,7 +224,7 @@ impl Machine {
                 if !work.charges_resources(&tables) {
                     work = work.independent();
                 }
-                super::resource::materialize(
+                typework::materialize(
                     &frame.meanings[index],
                     &[],
                     &[],
@@ -513,7 +513,7 @@ impl Machine {
 fn returns(
     body: &mir::Body,
     mut block: usize,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<bool, Reason> {
     for _ in 0..body.blocks.len() {
         work.proof(1)?;

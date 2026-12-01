@@ -33,7 +33,7 @@ pub use crate::typed::contract::{
     ContractLink, ContractUse, Member, Named, Place, SourceContract,
     SourceExpression, UseSite,
 };
-use crate::{ir, resolve::Origin, typed, types::Type};
+use crate::{ir, resolve::Origin, typed, types::Type, value::typework};
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -146,11 +146,8 @@ impl Operation {
                 {
                     return Ok(false);
                 }
-                if !crate::vm::admission::types_equal(
-                    left_receiver,
-                    right_receiver,
-                    meter,
-                )? {
+                if !typework::types_equal(left_receiver, right_receiver, meter)?
+                {
                     return Ok(false);
                 }
                 meter.work(
@@ -161,9 +158,7 @@ impl Operation {
                     left_bindings.iter().zip(right_bindings)
                 {
                     if left_key != right_key
-                        || !crate::vm::admission::types_equal(
-                            left_ty, right_ty, meter,
-                        )?
+                        || !typework::types_equal(left_ty, right_ty, meter)?
                     {
                         return Ok(false);
                     }
@@ -315,8 +310,7 @@ impl Requirements {
         let entry = if let Some(copier) = copier {
             let origin = copier.origin(origin)?;
             let mut lowered = crate::ir::owned::Forest(copier.types(meanings)?);
-            let mut callable =
-                crate::vm::admission::copy_type(callable, &copier.meter)?;
+            let mut callable = typework::copy_type(callable, &copier.meter)?;
             // Move the source roots only after every fallible IR copy succeeds.
             let usage = copier.contract_use(usage)?;
             Use {
@@ -796,18 +790,14 @@ impl Requirements {
         if left.input_contract != right.input_contract
             || left.declared_arity != right.declared_arity
             || left.receiver_spot != right.receiver_spot
-            || !crate::vm::admission::types_equal(&left.ty, &right.ty, meter)?
-            || !crate::vm::admission::types_equal(
-                &left.receiver,
-                &right.receiver,
-                meter,
-            )?
+            || !typework::types_equal(&left.ty, &right.ty, meter)?
+            || !typework::types_equal(&left.receiver, &right.receiver, meter)?
         {
             return Ok(false);
         }
         match (&left.argument, &right.argument) {
             (Some(left), Some(right)) => {
-                if !crate::vm::admission::types_equal(left, right, meter)? {
+                if !typework::types_equal(left, right, meter)? {
                     return Ok(false);
                 }
             }
@@ -841,7 +831,7 @@ impl Requirements {
                         .map_err(|_| meter.refuse(RunBound::Work))?,
                 )?;
                 for (a, b) in a.iter().zip(b) {
-                    if !crate::vm::admission::types_equal(a, b, meter)? {
+                    if !typework::types_equal(a, b, meter)? {
                         return Ok(false);
                     }
                 }
@@ -850,9 +840,7 @@ impl Requirements {
             (
                 ir::Implementation::Derived { kind: left, ty: a },
                 ir::Implementation::Derived { kind: right, ty: b },
-            ) => {
-                left == right && crate::vm::admission::types_equal(a, b, meter)?
-            }
+            ) => left == right && typework::types_equal(a, b, meter)?,
             _ => false,
         })
     }

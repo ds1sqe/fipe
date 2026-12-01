@@ -24,7 +24,7 @@ use crate::{
     ir::{self, owned::Forest},
     mir,
     mir::Terminator,
-    value::Value,
+    value::{typework, Value},
 };
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 use builder::Builder;
@@ -638,7 +638,7 @@ impl Lowering<'_> {
     }
     fn copied_type(&self, ty: &ir::Type) -> Lowered<ir::Type> {
         match &self.admission_meter {
-            Some(meter) => Ok(crate::vm::admission::copy_type(ty, meter)?
+            Some(meter) => Ok(typework::copy_type(ty, meter)?
                 .0
                 .pop()
                 .expect("one copied type")),
@@ -652,7 +652,7 @@ impl Lowering<'_> {
         arguments: &[ir::Type],
     ) -> Lowered<ir::Type> {
         match &self.admission_meter {
-            Some(meter) => Ok(crate::vm::admission::project_type(
+            Some(meter) => Ok(typework::project_type(
                 ty,
                 parameters,
                 arguments,
@@ -672,7 +672,7 @@ impl Lowering<'_> {
     ) -> Lowered<ir::Type> {
         self.admission_meter.as_ref().map_or_else(
             || Ok(dispatch::substitute(ty, bindings)),
-            |meter| crate::vm::admission::bound_type(ty, bindings, meter),
+            |meter| typework::bound_type(ty, bindings, meter),
         )
     }
     fn field_type(
@@ -714,7 +714,7 @@ impl Lowering<'_> {
     ) -> Lowered<bool> {
         self.admission_meter.as_ref().map_or_else(
             || Ok(a == b),
-            |meter| crate::vm::admission::predicates_equal(a, b, meter),
+            |meter| typework::predicates_equal(a, b, meter),
         )
     }
 
@@ -723,12 +723,10 @@ impl Lowering<'_> {
         predicate: &ir::Predicate,
     ) -> Lowered<ir::Predicate> {
         match &self.admission_meter {
-            Some(meter) => {
-                Ok(crate::vm::admission::copy_predicate(predicate, meter)?
-                    .0
-                    .pop()
-                    .expect("one copied predicate"))
-            }
+            Some(meter) => Ok(typework::copy_predicate(predicate, meter)?
+                .0
+                .pop()
+                .expect("one copied predicate")),
             None => Ok(predicate.clone()),
         }
     }
@@ -737,21 +735,13 @@ impl Lowering<'_> {
     pub(super) fn fixed(&self, ty: &ir::Type) -> Lowered<Forest> {
         self.admission_meter.as_ref().map_or_else(
             || Ok(Forest(alloc::vec![dispatch::fixed(self.tables, ty)])),
-            |meter| {
-                crate::vm::admission::project_type(
-                    ty,
-                    &[],
-                    &[],
-                    self.tables,
-                    meter,
-                )
-            },
+            |meter| typework::project_type(ty, &[], &[], self.tables, meter),
         )
     }
     fn copied_forest(&self, ty: &ir::Type) -> Lowered<Forest> {
         self.admission_meter.as_ref().map_or_else(
             || Ok(Forest(alloc::vec![ty.clone()])),
-            |meter| crate::vm::admission::copy_type(ty, meter),
+            |meter| typework::copy_type(ty, meter),
         )
     }
 

@@ -3,6 +3,7 @@ use super::{
     normalize_projected, predicate_references, project_context,
     type_references, Forest, InvocationShape, Rc, RunMeter, Type,
 };
+use crate::value::typework;
 
 pub(super) enum SpecializationError {
     ShapeMismatch,
@@ -33,7 +34,7 @@ pub(super) fn specialize_meanings(
     filled: usize,
     tables: &ir::Tables,
     from: usize,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<(), SpecializationError> {
     use crate::value::Reason;
     let mut callable = shape
@@ -52,7 +53,7 @@ pub(super) fn specialize_meanings(
     }
     let pattern =
         project_context(callable, body, shape, &meanings.0, tables, work)?;
-    let mut actual = super::resource::materialize(
+    let mut actual = typework::materialize(
         actual,
         &[],
         &[],
@@ -108,7 +109,7 @@ pub fn closure_context(
         ..Locator::default()
     };
     let invalid = || RunError::InvalidInputReference { at };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = closure_meanings(program, shapes, closure, expected, &work);
     result.map_err(|_: Reason| {
         meter
@@ -127,7 +128,7 @@ pub fn invocation_callable(
         admission::{Locator, RunError},
         value::Reason,
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     invocation.callable(&work, tables).map_err(|_: Reason| {
         meter.exhausted().map_or_else(
             || RunError::InvalidReference {
@@ -146,7 +147,7 @@ pub(super) fn closure_meanings(
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
     closure: &crate::value::Closure,
     expected: Option<&Type>,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<Forest, crate::value::Reason> {
     use crate::value::Reason;
     work.nodes(1)?;
@@ -184,7 +185,7 @@ pub(super) fn closure_meanings(
     for ty in &closure.meanings {
         type_references(ty, &tables, work)?;
         let mut copied =
-            super::resource::materialize(ty, &[], &[], &tables, work, &mut Ok)?;
+            typework::materialize(ty, &[], &[], &tables, work, &mut Ok)?;
         meanings.0.append(&mut copied.0);
     }
     if meanings.0.len() == prefix {
@@ -267,7 +268,7 @@ pub fn visit_closure_parts<'a>(
         ..Locator::default()
     };
     let invalid = || RunError::InvalidInputReference { at };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let project = |ty: &Type| {
         let result = (|| {
             let body = program
@@ -323,7 +324,7 @@ pub fn closure_callable(
     closure: &crate::value::Closure,
     meter: &Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let meanings = closure_meanings(program, shapes, closure, None, &work)?;
         let body = &program.bodies[closure.body];

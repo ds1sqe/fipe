@@ -7,7 +7,7 @@ use super::{
 use crate::typed::lowering::ConversionMode;
 use crate::{
     ir::{self, Predicate},
-    value::{Reason, Value},
+    value::{typework, Reason, Value},
 };
 use alloc::vec::Vec;
 
@@ -72,7 +72,7 @@ impl Run {
         after: After,
         witnesses: super::resource::Witnesses,
         tables: &ir::Tables,
-        work: &super::resource::Work,
+        work: &typework::Work,
     ) -> Result<Self, Reason> {
         Self::prepare(
             RunRoot::Owned(predicate),
@@ -88,7 +88,7 @@ impl Run {
         job: super::pending::GuardJob,
         value: Value,
         tables: &ir::Tables,
-        work: &super::resource::Work,
+        work: &typework::Work,
     ) -> Result<Self, Reason> {
         let entry = job.guard().entry;
         if let Err(reason) = work.allocation(1, 1, 1) {
@@ -111,12 +111,15 @@ impl Run {
         after: After,
         witnesses: Option<super::resource::Witnesses>,
         tables: &ir::Tables,
-        work: &super::resource::Work,
+        work: &typework::Work,
     ) -> Result<Self, Reason> {
         let mut values = crate::value::resource::Values(values);
         work.allocation(1, 1, values.0.len())?;
-        let mut copied =
-            super::resource::copy_predicate(root.predicate(), tables, work)?;
+        let mut copied = typework::predicate::copy_predicate(
+            root.predicate(),
+            tables,
+            work,
+        )?;
         values.0.reverse();
         let value = values.0.pop().expect("a value to test");
         Ok(Self {
@@ -147,7 +150,7 @@ impl Run {
     /// passed and more remain, else the run ends.
     fn conclude(&mut self, verdict: bool, ctx: &Ctx<'_>) -> Option<Step> {
         if verdict && !self.rest.is_empty() {
-            let mut copied = match super::resource::copy_predicate(
+            let mut copied = match typework::predicate::copy_predicate(
                 self.root.predicate(),
                 ctx.tables,
                 ctx.work,
@@ -302,7 +305,7 @@ impl Run {
     fn settle(
         &mut self,
         mut decided: bool,
-        work: &super::resource::Work,
+        work: &typework::Work,
     ) -> Result<Option<bool>, Reason> {
         loop {
             work.proof(1)?;

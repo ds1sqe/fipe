@@ -1,6 +1,7 @@
 //! Private creation-site metadata, produced alongside the original compiler MIR.
 use super::{builder::Builder, Lowering};
 use crate::meter::{RunBound, RunMeter};
+use crate::value::typework;
 use crate::{ir, ir::owned::Forest, mir};
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 
@@ -129,7 +130,7 @@ impl BodyShape {
         let mut captures = Forest::default();
         if builder.capture_sources.is_empty() {
             for slot in &builder.captured {
-                let mut copied = crate::vm::admission::copy_type(
+                let mut copied = typework::copy_type(
                     &builder.tables().slots[*slot].ty,
                     meter,
                 )?;
@@ -145,18 +146,16 @@ impl BodyShape {
                         &builder.tables().nodes[*node].ty
                     }
                 };
-                let mut copied = crate::vm::admission::copy_type(ty, meter)?;
+                let mut copied = typework::copy_type(ty, meter)?;
                 captures.0.append(&mut copied.0);
             }
         }
         assert_eq!(builder.captures, captures.0.len());
-        let mut callable =
-            crate::vm::admission::copy_type(&builder.locals[0].ty, meter)?;
+        let mut callable = typework::copy_type(&builder.locals[0].ty, meter)?;
         for parameter in builder.locals[1..=builder.arity].iter().rev() {
             meter.nodes(1)?;
             meter.edges(2)?;
-            let mut copied =
-                crate::vm::admission::copy_type(&parameter.ty, meter)?;
+            let mut copied = typework::copy_type(&parameter.ty, meter)?;
             let result = callable.0.pop().expect("one callable result");
             callable.0.push(ir::Type::Function {
                 parameter: Box::new(
@@ -394,7 +393,7 @@ impl super::builder::Builder<'_, '_> {
                     mir::Operand::Global(_)
                     | mir::Operand::Const(_)
                     | mir::Operand::Hidden(_) => {
-                        crate::vm::admission::copy_type(ty, &meter)?
+                        typework::copy_type(ty, &meter)?
                     }
                 };
                 parameters.0.append(&mut copied.0);
@@ -438,7 +437,7 @@ impl super::builder::Builder<'_, '_> {
                     prototype = Some(result);
                     parameter.as_ref()
                 });
-                let mut copied = crate::vm::admission::copy_type(ty, meter)?;
+                let mut copied = typework::copy_type(ty, meter)?;
                 parameters.0.append(&mut copied.0);
             }
             parameters

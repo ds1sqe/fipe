@@ -1,4 +1,5 @@
 use super::{Rc, RunMeter, Type};
+use crate::value::typework;
 
 pub fn pending_shape(
     machine: &super::Machine,
@@ -118,8 +119,8 @@ pub fn external_site_result(
     let Some(local) = body.locals.get(dest) else {
         return Ok(None);
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
-    let mut copied = super::resource::materialize(
+    let work = typework::Work::bounded(Rc::clone(meter));
+    let mut copied = typework::materialize(
         &local.ty,
         &body.hidden,
         meanings,
@@ -149,7 +150,7 @@ pub fn external_projection(
         return Err(ResourceError::NoPendingCall);
     };
     meter.work(1).map_err(|_| ResourceError::Budget)?;
-    let work = super::resource::Work::bounded(Rc::clone(meter))
+    let work = typework::Work::bounded(Rc::clone(meter))
         .with_pricing(machine.ordinary_resources);
     let expected = super::resource::Frozen::capture(
         result,
@@ -185,8 +186,7 @@ pub fn pending_projection(
         .as_ref()
         .ok_or(ResourceError::NoPendingCall)?;
     meter.work(1).map_err(|_| ResourceError::Budget)?;
-    owed.expected
-        .project(path, &super::resource::Work::bounded(meter))
+    owed.expected.project(path, &typework::Work::bounded(meter))
 }
 
 /// Borrow the sole frozen result domain before any reply consumes waiting.
@@ -207,7 +207,7 @@ pub fn pending_result_fits(
     let result = owed.expected.fits(
         value,
         &program.tables.borrow(),
-        &super::resource::Work::bounded(Rc::clone(meter)),
+        &typework::Work::bounded(Rc::clone(meter)),
     );
     result.map_err(|_| {
         meter

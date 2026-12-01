@@ -7,7 +7,11 @@ use super::{
     predicates::{After, Run},
     Flow, Machine, Return,
 };
-use crate::{ir, mir, typed::lowering::Projection, value::Value};
+use crate::{
+    ir, mir,
+    typed::lowering::Projection,
+    value::{typework, Value},
+};
 use alloc::vec::Vec;
 
 impl Machine {
@@ -408,7 +412,7 @@ impl Machine {
                     return Ok(None);
                 }
                 work.pay(2)?;
-                super::resource::copy_predicate(
+                typework::predicate::copy_predicate(
                     parameter,
                     &program.tables.borrow(),
                     &work,
@@ -438,7 +442,7 @@ impl Machine {
         predicate: &ir::Predicate,
     ) -> Result<crate::ir::owned::Predicates, crate::value::Reason> {
         let work = self.resource_work();
-        let copied = super::resource::copy_predicate(
+        let copied = typework::predicate::copy_predicate(
             predicate,
             &program.tables.borrow(),
             &work,

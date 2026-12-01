@@ -12,7 +12,7 @@ use crate::{
     compile::dispatch::Selected,
     ir, mir,
     mir::Callee,
-    value::{Closure, Reason, Value},
+    value::{typework, Closure, Reason, Value},
 };
 use alloc::{format, rc::Rc, vec::Vec};
 
@@ -38,7 +38,7 @@ pub(super) fn adapter_prefix(
     adapter: &mir::ReceiverAdapter,
     row: &ir::DispatchRow,
     bindings: &[(usize, ir::Type)],
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<crate::ir::owned::Forest, Reason> {
     use crate::ir::owned::Forest;
     let tables = program.tables.borrow();
@@ -52,21 +52,16 @@ pub(super) fn adapter_prefix(
     work.nodes(1)?;
     work.edges(1)?;
     let mut types = Forest::default();
-    let receiver = super::resource::substitute_bindings(
-        &row.receiver,
-        bindings,
-        &tables,
-        work,
-    )?;
+    let receiver =
+        typework::substitute_bindings(&row.receiver, bindings, &tables, work)?;
     types.0.push(receiver);
     let mut operation = Forest::default();
     if let ir::Implementation::Definition { meanings, .. } = &row.target {
         work.nodes(1)?;
         work.edges(meanings.len())?;
         for ty in meanings {
-            let ty = super::resource::substitute_bindings(
-                ty, bindings, &tables, work,
-            )?;
+            let ty =
+                typework::substitute_bindings(ty, bindings, &tables, work)?;
             operation.0.push(ty);
         }
     } else {
@@ -85,7 +80,7 @@ pub(super) fn adapter_prefix(
         work.nodes(1)?;
         work.edges(hidden.len())?;
         for id in hidden {
-            let ty = super::resource::substitute_bindings(
+            let ty = typework::substitute_bindings(
                 &ir::Type::Parameter(*id),
                 bindings,
                 &tables,
@@ -225,7 +220,7 @@ impl Machine {
                 {
                     let work = self.resource_work().independent();
                     Some(
-                        super::resource::materialize(
+                        typework::materialize(
                             &owned.0[0],
                             &[],
                             &[],
@@ -555,7 +550,7 @@ impl Machine {
                 {
                     let work = self.resource_work().independent();
                     Some(
-                        super::resource::materialize(
+                        typework::materialize(
                             &owned.0[0],
                             &[],
                             &[],
@@ -684,7 +679,7 @@ impl Machine {
         let result = (|| {
             let tables = program.tables.borrow();
             for ty in types {
-                let ty = super::resource::substitute_bindings(
+                let ty = typework::substitute_bindings(
                     ty, bindings, &tables, &work,
                 )?;
                 copied.0.push(ty);
@@ -761,7 +756,7 @@ impl Machine {
         for (position, ty) in closure.meanings.iter().enumerate() {
             if position >= prefix && !self.admission_shapes.is_empty() {
                 let work = self.resource_work().independent();
-                let mut copied = super::resource::materialize(
+                let mut copied = typework::materialize(
                     ty,
                     &[],
                     &[],
@@ -775,14 +770,7 @@ impl Machine {
                 let work = self.resource_work();
                 let copied = {
                     let tables = program.tables.borrow();
-                    super::resource::materialize(
-                        ty,
-                        &[],
-                        &[],
-                        &tables,
-                        &work,
-                        &mut Ok,
-                    )
+                    typework::materialize(ty, &[], &[], &tables, &work, &mut Ok)
                 };
                 self.pay(work.spent())
                     .map_err(|reason| Self::fault(program, node, reason))?;
@@ -1230,7 +1218,7 @@ pub(super) fn definition_invoke(
 pub(super) fn peel_protocol_result(
     meanings: &mut crate::ir::owned::Forest,
     result: &mir::ReceiverResult,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<crate::ir::owned::Forest, Reason> {
     work.allocation(2, 1, 0)?;
     let source = meanings

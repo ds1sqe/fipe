@@ -1,6 +1,7 @@
 //! Source-owned snapshots. Copies use the original representations and VM helpers.
 use crate::ir::{IndexedRow, IndexedTarget, IndexedUse};
 use crate::meter::{transfer::TransferMeter, RunBound, RunMeter};
+use crate::value::typework;
 use crate::{
     check,
     embed::{Outcome, Reply, Request},
@@ -47,7 +48,7 @@ impl Copier {
             return Ok(operation.clone());
         };
         self.meter.edges(bindings.len())?;
-        let mut types = crate::vm::admission::copy_type(receiver, &self.meter)?;
+        let mut types = typework::copy_type(receiver, &self.meter)?;
         for (_, ty) in bindings {
             types.0.push(self.ty(ty)?);
         }
@@ -65,7 +66,7 @@ impl Copier {
         })
     }
     pub(crate) fn ty(&self, ty: &ir::Type) -> Result<ir::Type, RunBound> {
-        Ok(crate::vm::admission::copy_type(ty, &self.meter)?
+        Ok(typework::copy_type(ty, &self.meter)?
             .0
             .pop()
             .expect("one copied type"))
@@ -85,12 +86,10 @@ impl Copier {
         &self,
         predicate: &ir::Predicate,
     ) -> Result<ir::Predicate, RunBound> {
-        Ok(
-            crate::vm::admission::copy_predicate(predicate, &self.meter)?
-                .0
-                .pop()
-                .expect("one copied predicate"),
-        )
+        Ok(typework::copy_predicate(predicate, &self.meter)?
+            .0
+            .pop()
+            .expect("one copied predicate"))
     }
     fn text(&self, text: &str) -> Result<String, RunBound> {
         self.meter
@@ -132,7 +131,7 @@ impl Copier {
         row: &ir::DispatchRow,
     ) -> Result<ir::DispatchRow, RunBound> {
         self.meter.nodes(1)?;
-        let mut types = crate::vm::admission::copy_type(&row.ty, &self.meter)?;
+        let mut types = typework::copy_type(&row.ty, &self.meter)?;
         types.0.push(self.ty(&row.receiver)?);
         if let Some(argument) = &row.argument {
             types.0.push(self.ty(argument)?);
@@ -351,13 +350,10 @@ impl Copier {
                 parameter,
                 target,
             } => {
-                let mut types =
-                    crate::vm::admission::copy_type(from, &self.meter)?;
+                let mut types = typework::copy_type(from, &self.meter)?;
                 types.0.push(self.ty(to)?);
-                let mut predicates = crate::vm::admission::copy_predicate(
-                    parameter,
-                    &self.meter,
-                )?;
+                let mut predicates =
+                    typework::copy_predicate(parameter, &self.meter)?;
                 predicates.0.push(self.predicate(target)?);
                 let target = predicates.0.pop().expect("conversion target");
                 let parameter =
@@ -543,8 +539,7 @@ impl Copier {
                 to,
                 value,
             } => {
-                let mut types =
-                    crate::vm::admission::copy_type(from, &self.meter)?;
+                let mut types = typework::copy_type(from, &self.meter)?;
                 types.0.push(self.ty(to)?);
                 let to = types.0.pop().expect("cast target");
                 let from = types.0.pop().expect("cast source");
@@ -811,7 +806,7 @@ impl Copier {
     }
     pub(crate) fn node(&self, node: &ir::Node) -> Result<ir::Node, RunBound> {
         self.meter.nodes(1)?;
-        let mut ty = crate::vm::admission::copy_type(&node.ty, &self.meter)?;
+        let mut ty = typework::copy_type(&node.ty, &self.meter)?;
         let kind = self.kind(&node.kind)?;
         Ok(ir::Node {
             namespace: node.namespace,
@@ -866,10 +861,8 @@ impl Copier {
     ) -> Result<super::Use, RunBound> {
         self.meter.nodes(1)?;
         let origin = self.origin(&usage.origin)?;
-        let mut lowered = crate::vm::admission::copy_type(
-            &usage.lowered_callable,
-            &self.meter,
-        )?;
+        let mut lowered =
+            typework::copy_type(&usage.lowered_callable, &self.meter)?;
         let mut meanings = Forest(self.types(&usage.lowered_meanings)?);
         let copied = self.source_use(
             source,
@@ -1037,7 +1030,7 @@ impl Copier {
             self.meter.nodes(1)?;
             let origin = self.origin(&usage.origin)?;
             let mut lowered =
-                crate::vm::admission::copy_type(&usage.callable, &self.meter)?;
+                typework::copy_type(&usage.callable, &self.meter)?;
             lowered.0.extend(self.types(&usage.meanings)?);
             let source = self.contract_use(&usage.usage)?;
             let meanings = lowered.0.split_off(1);
@@ -1052,8 +1045,7 @@ impl Copier {
         }
         for row in &original.host_rows {
             self.meter.nodes(1)?;
-            let mut lowered =
-                crate::vm::admission::copy_type(&row.callable, &self.meter)?;
+            let mut lowered = typework::copy_type(&row.callable, &self.meter)?;
             lowered.0.extend(self.types(&row.meanings)?);
             let usage = self.contract_use(&row.usage)?;
             let meanings = lowered.0.split_off(1);

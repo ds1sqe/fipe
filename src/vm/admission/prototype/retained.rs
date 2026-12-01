@@ -1,3 +1,4 @@
+use crate::value::typework;
 #[cfg(test)]
 use crate::vm::admission::closure_context;
 use crate::vm::admission::{
@@ -71,7 +72,7 @@ impl<'a> Prototype<'a> {
                 _ => (&[][..], &[][..]),
             },
         };
-        let work = super::resource::Work::bounded(Rc::clone(&self.meter));
+        let work = typework::Work::bounded(Rc::clone(&self.meter));
         for id in body
             .hidden
             .iter()
@@ -208,7 +209,7 @@ impl<'a> Prototype<'a> {
             if known != scope || !formal {
                 continue;
             }
-            let work = super::resource::Work::bounded(Rc::clone(&self.meter));
+            let work = typework::Work::bounded(Rc::clone(&self.meter));
             let image = project_context(
                 &Type::Parameter(id),
                 body,

@@ -7,7 +7,7 @@ mod source_run;
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::{
     ir::{self, owned::Forest},
-    value::{Prelude, Value},
+    value::{typework, Prelude, Value},
 };
 use alloc::{rc::Rc, vec::Vec};
 use core::cell::OnceCell;
@@ -242,7 +242,7 @@ impl<'a> InputRoots<'a> {
                                     continue;
                                 }
                                 known = if let Some(prior) = &prior.expected {
-                                    crate::vm::admission::types_equal(
+                                    typework::types_equal(
                                         &prior.0[0],
                                         &expected.0[0],
                                         meter,
@@ -267,7 +267,7 @@ impl<'a> InputRoots<'a> {
                         },
                         |_, _, packed| {
                             Ok(Some((
-                                crate::vm::admission::copy_type(
+                                typework::copy_type(
                                     packed.source_type(),
                                     meter,
                                 )?,
@@ -818,9 +818,7 @@ impl<'a> InputRoots<'a> {
                             complete &= trace.retain_callable_parts(
                                 program,
                                 &references,
-                                crate::vm::admission::copy_type(
-                                    expected, meter,
-                                )?,
+                                typework::copy_type(expected, meter)?,
                                 &CallableParts::Argument(OperandUse {
                                     default: None,
                                     context: cursor,
@@ -2284,11 +2282,7 @@ impl<'a> Trace<'a> {
             while let Some(index) = prior {
                 meter.work(1)?;
                 let ancestor = self.defaults.get(index).ok_or_else(invalid)?;
-                if crate::vm::admission::types_equal(
-                    &ancestor.schema.0[0],
-                    ty,
-                    meter,
-                )? {
+                if typework::types_equal(&ancestor.schema.0[0], ty, meter)? {
                     cycle = true;
                     break;
                 }
@@ -2455,10 +2449,8 @@ impl<'a> Trace<'a> {
             // Placeholder children keep occurrence identity while the same
             // flat builder processes arbitrary structural depth.
             let parent = self.defaults[cursor].parent;
-            let schema = crate::vm::admission::copy_type(
-                &self.defaults[cursor].schema.0[0],
-                meter,
-            )?;
+            let schema =
+                typework::copy_type(&self.defaults[cursor].schema.0[0], meter)?;
             self.default_part(
                 program,
                 call,
@@ -3701,11 +3693,7 @@ impl<'a> Trace<'a> {
                 if source.evidence.leaf
                     != crate::vm::admission::DefaultLeaf::Sequence
                     || layout != MapLayout::Sequence(0)
-                    || !crate::vm::admission::types_equal(
-                        producer_type,
-                        input,
-                        meter,
-                    )?
+                    || !typework::types_equal(producer_type, input, meter)?
                 {
                     return Err(invalid());
                 }
@@ -3721,7 +3709,7 @@ impl<'a> Trace<'a> {
                 let producer =
                     self.calls.get(prior.call).ok_or_else(invalid)?;
                 if layout != MapLayout::SequenceSelection(input_extent)
-                    || !crate::vm::admission::types_equal(
+                    || !typework::types_equal(
                         producer.shape.result(),
                         input,
                         meter,
@@ -3736,7 +3724,7 @@ impl<'a> Trace<'a> {
                 let previous =
                     self.calls.get(prior.call).ok_or_else(invalid)?;
                 if prior.layout != layout
-                    || !crate::vm::admission::types_equal(
+                    || !typework::types_equal(
                         previous.shape.result(),
                         input,
                         meter,
@@ -4031,7 +4019,7 @@ impl<'a> Trace<'a> {
                 }
                 let producer =
                     self.calls.get(prior.call).ok_or_else(invalid)?;
-                if !crate::vm::admission::types_equal(
+                if !typework::types_equal(
                     producer.shape.result(),
                     input,
                     meter,
@@ -4045,7 +4033,7 @@ impl<'a> Trace<'a> {
                 let producer =
                     self.calls.get(prior.call).ok_or_else(invalid)?;
                 if !matches!(prior.layout, MapLayout::Sequence(extent) | MapLayout::SequenceSelection(extent) if extent == input_extent)
-                    || !crate::vm::admission::types_equal(
+                    || !typework::types_equal(
                         producer.shape.result(),
                         input,
                         meter,
@@ -4060,11 +4048,7 @@ impl<'a> Trace<'a> {
                 if source.evidence.leaf
                     != crate::vm::admission::DefaultLeaf::Sequence
                     || input_extent != 0
-                    || !crate::vm::admission::types_equal(
-                        producer_type,
-                        input,
-                        meter,
-                    )?
+                    || !typework::types_equal(producer_type, input, meter)?
                 {
                     return Err(invalid());
                 }
@@ -4200,11 +4184,7 @@ impl<'a> Trace<'a> {
             ValueSource::DefaultLeaf(source) => {
                 let (producer_type, _) =
                     self.default_leaf_schema(source, meter)?;
-                if !crate::vm::admission::types_equal(
-                    producer_type,
-                    input,
-                    meter,
-                )? {
+                if !typework::types_equal(producer_type, input, meter)? {
                     return Err(invalid());
                 }
                 crate::vm::admission::native_record_output_leaf(
@@ -4244,11 +4224,7 @@ impl<'a> Trace<'a> {
             if prior.kind != NativeOutputKind::RecordPassthrough {
                 return Err(invalid());
             }
-            if !crate::vm::admission::types_equal(
-                owner.shape.result(),
-                input,
-                meter,
-            )? {
+            if !typework::types_equal(owner.shape.result(), input, meter)? {
                 return Err(invalid());
             }
             (prior.origin, prior.source)
@@ -4919,7 +4895,7 @@ impl<'a> Trace<'a> {
                 complete &= self.retain_callable_parts(
                     program,
                     references,
-                    crate::vm::admission::copy_type(expected, meter)?,
+                    typework::copy_type(expected, meter)?,
                     &CallableParts::Argument(OperandUse {
                         default: None,
                         context,
@@ -5567,11 +5543,7 @@ impl<'a> Trace<'a> {
         for prior in &self.stored_roots {
             meter.work(1)?;
             if core::ptr::eq(prior.value, value)
-                && crate::vm::admission::types_equal(
-                    &prior.expected.0[0],
-                    expected,
-                    meter,
-                )?
+                && typework::types_equal(&prior.expected.0[0], expected, meter)?
             {
                 return Ok(());
             }
@@ -5586,7 +5558,7 @@ impl<'a> Trace<'a> {
         roots.closure_parts(self.program, self.shapes, &self.prelude, meter)?;
         // Retention inserts immutable contexts that this proof never removes.
         self.retain_roots(&roots, meter)?;
-        let expected = crate::vm::admission::copy_type(expected, meter)?;
+        let expected = typework::copy_type(expected, meter)?;
         meter.nodes(1)?;
         meter.edges(1)?;
         meter.work(1)?;
@@ -5960,7 +5932,7 @@ impl<'a> Trace<'a> {
             }
             let mut same = true;
             for (a, b) in prior.meanings.0.iter().zip(&view.meanings.0) {
-                if !crate::vm::admission::types_equal(a, b, meter)? {
+                if !typework::types_equal(a, b, meter)? {
                     same = false;
                     break;
                 }
@@ -6032,7 +6004,7 @@ impl<'a> Trace<'a> {
                 continue;
             }
             for (a, b) in prior.meanings.0.iter().zip(&meanings.0) {
-                if !crate::vm::admission::types_equal(a, b, meter)? {
+                if !typework::types_equal(a, b, meter)? {
                     equal = false;
                     break;
                 }
@@ -6827,7 +6799,7 @@ impl<'a> Trace<'a> {
                         self.mapped_outputs.get(index).ok_or_else(invalid)?;
                     let previous =
                         self.calls.get(prior.call).ok_or_else(invalid)?;
-                    if !crate::vm::admission::types_equal(
+                    if !typework::types_equal(
                         previous.shape.result(),
                         shape.parameters().get(input).ok_or_else(invalid)?,
                         meter,
@@ -6949,7 +6921,7 @@ impl<'a> Trace<'a> {
                                 .get(prior.call)
                                 .ok_or_else(invalid)?;
                             ready &= owner.complete;
-                            if !crate::vm::admission::types_equal(
+                            if !typework::types_equal(
                                 owner.shape.result(),
                                 current_input,
                                 meter,
@@ -6963,7 +6935,7 @@ impl<'a> Trace<'a> {
                         } else {
                             current_input
                         };
-                    if !crate::vm::admission::types_equal(
+                    if !typework::types_equal(
                         producer_type,
                         original_input,
                         meter,
@@ -7030,7 +7002,7 @@ impl<'a> Trace<'a> {
                         ready = false;
                         continue;
                     }
-                    if !crate::vm::admission::types_equal(
+                    if !typework::types_equal(
                         producer.shape.result(),
                         shape.parameters().get(input).ok_or_else(invalid)?,
                         meter,
@@ -7535,7 +7507,7 @@ impl<'a> Trace<'a> {
                         path.push(field);
                         path.extend_from_slice(&fields);
                         pending.push((
-                            crate::vm::admission::copy_type(ty, meter)?,
+                            typework::copy_type(ty, meter)?,
                             path,
                             anchor,
                         ));
@@ -7598,7 +7570,7 @@ impl<'a> Trace<'a> {
                         for (prior, ty) in &visited {
                             meter.work(1)?;
                             if *prior == source
-                                && crate::vm::admission::types_equal(
+                                && typework::types_equal(
                                     &ty.0[0], expected, meter,
                                 )?
                             {
@@ -7612,7 +7584,7 @@ impl<'a> Trace<'a> {
                         meter.edges(1)?;
                         visited.push((
                             source,
-                            crate::vm::admission::copy_type(expected, meter)?,
+                            typework::copy_type(expected, meter)?,
                         ));
                         if let ValueSource::Outcome {
                             context,
@@ -7624,7 +7596,7 @@ impl<'a> Trace<'a> {
                             let schema = self.outcome_schema(
                                 context, block, statement, program, meter,
                             )?;
-                            if !crate::vm::admission::types_equal(
+                            if !typework::types_equal(
                                 &schema.0[1],
                                 expected,
                                 meter,
@@ -7662,10 +7634,7 @@ impl<'a> Trace<'a> {
                             for original in sources {
                                 meter.nodes(1)?;
                                 pending.push((
-                                    crate::vm::admission::copy_type(
-                                        &schema.0[0],
-                                        meter,
-                                    )?,
+                                    typework::copy_type(&schema.0[0], meter)?,
                                     Vec::new(),
                                     Some(original),
                                 ));
@@ -7679,7 +7648,7 @@ impl<'a> Trace<'a> {
                                         at: Locator::default(),
                                     }
                                 })?;
-                            if !crate::vm::admission::types_equal(
+                            if !typework::types_equal(
                                 &part.schema.0[0],
                                 expected,
                                 meter,
@@ -7693,15 +7662,13 @@ impl<'a> Trace<'a> {
                                 && self.calls[part.call].complete;
                             for child in part.children.iter().filter(|_| !matches!(part.kind, crate::vm::admission::DefaultPartKind::Array(0))) {
                                 meter.nodes(1)?;
-                                pending.push((crate::vm::admission::copy_type(&self.defaults[*child].schema.0[0], meter)?,
+                                pending.push((typework::copy_type(&self.defaults[*child].schema.0[0], meter)?,
                                     Vec::new(), Some(ValueSource::DefaultPart(*child))));
                             }
                             for value in &part.values {
                                 meter.nodes(1)?;
                                 pending.push((
-                                    crate::vm::admission::copy_type(
-                                        expected, meter,
-                                    )?,
+                                    typework::copy_type(expected, meter)?,
                                     Vec::new(),
                                     Some(*value),
                                 ));
@@ -7713,7 +7680,7 @@ impl<'a> Trace<'a> {
                         if let ValueSource::DefaultLeaf(source) = source {
                             let (producer_type, ready) =
                                 self.default_leaf_schema(source, meter)?;
-                            if !crate::vm::admission::types_equal(
+                            if !typework::types_equal(
                                 producer_type,
                                 expected,
                                 meter,
@@ -7738,7 +7705,7 @@ impl<'a> Trace<'a> {
                                 .ok_or_else(|| RunError::InvalidReference {
                                     at: Locator::default(),
                                 })?;
-                            if !crate::vm::admission::types_equal(
+                            if !typework::types_equal(
                                 owner.shape.result(),
                                 expected,
                                 meter,
@@ -7801,10 +7768,7 @@ impl<'a> Trace<'a> {
                                 meter.nodes(2)?;
                                 meter.edges(2)?;
                                 pending.push((
-                                    crate::vm::admission::copy_type(
-                                        &fields.0[0],
-                                        meter,
-                                    )?,
+                                    typework::copy_type(&fields.0[0], meter)?,
                                     alloc::vec![element.index.unwrap_or(0)],
                                     Some(source),
                                 ));
@@ -7827,7 +7791,7 @@ impl<'a> Trace<'a> {
                                 .ok_or_else(|| RunError::InvalidReference {
                                     at: Locator::default(),
                                 })?;
-                            if !crate::vm::admission::types_equal(
+                            if !typework::types_equal(
                                 owner.shape.result(),
                                 expected,
                                 meter,
@@ -7893,7 +7857,7 @@ impl<'a> Trace<'a> {
                                         at: Locator::default(),
                                     },
                                 )?;
-                            if !crate::vm::admission::types_equal(
+                            if !typework::types_equal(
                                 producer_type,
                                 input,
                                 meter,
@@ -8039,9 +8003,7 @@ impl<'a> Trace<'a> {
                                     meter.nodes(1)?;
                                     meter.edges(1)?;
                                     pending.push((
-                                        crate::vm::admission::copy_type(
-                                            &ty.0[0], meter,
-                                        )?,
+                                        typework::copy_type(&ty.0[0], meter)?,
                                         Vec::new(),
                                         Some(member),
                                     ));
@@ -8096,7 +8058,7 @@ impl<'a> Trace<'a> {
                     &parent.meanings.0,
                     meter,
                 )?;
-                crate::vm::admission::types_equal(source, &target.0[0], meter)
+                typework::types_equal(source, &target.0[0], meter)
                     .map_err(Into::into)
             }
             ValueSource::Value(Value::Packed(inner)) => {
@@ -8823,7 +8785,7 @@ impl<'a> Trace<'a> {
         let mut seen: Vec<ir::Type> = Vec::new();
         let mut pending = Vec::new();
         for ty in parameters {
-            pending.append(&mut crate::vm::admission::copy_type(ty, meter)?.0);
+            pending.append(&mut typework::copy_type(ty, meter)?.0);
         }
         while let Some(ty) = pending.pop() {
             meter.work(
@@ -8844,7 +8806,7 @@ impl<'a> Trace<'a> {
             let mut push = |ty: &ir::Type,
                             parameters: &[usize],
                             arguments: &[ir::Type]| {
-                let mut ty = crate::vm::admission::project_type(
+                let mut ty = typework::project_type(
                     ty, parameters, arguments, &tables, meter,
                 )?;
                 pending.append(&mut ty.0);
@@ -8935,7 +8897,7 @@ impl<'a> Trace<'a> {
         let mut seen: Vec<ir::Type> = Vec::new();
         let mut pending = Vec::new();
         for ty in parameters {
-            pending.append(&mut crate::vm::admission::copy_type(ty, meter)?.0);
+            pending.append(&mut typework::copy_type(ty, meter)?.0);
         }
         while let Some(ty) = pending.pop() {
             meter.work(
@@ -8996,7 +8958,7 @@ impl<'a> Trace<'a> {
             let mut push = |ty: &ir::Type,
                             parameters: &[usize],
                             arguments: &[ir::Type]| {
-                let mut ty = crate::vm::admission::project_type(
+                let mut ty = typework::project_type(
                     ty, parameters, arguments, &tables, meter,
                 )?;
                 pending.append(&mut ty.0);
@@ -9095,7 +9057,7 @@ impl<'a> Trace<'a> {
             {
                 return Ok(false);
             }
-            crate::vm::admission::copy_type(&definition.ty, meter)?
+            typework::copy_type(&definition.ty, meter)?
         };
         self.projected_data_only(program, &ty.0[0], fields, meter)
     }
@@ -9223,7 +9185,7 @@ impl<'a> Trace<'a> {
         let tables = program.tables.borrow();
         let mut seen: Vec<ir::Type> = Vec::new();
         let mut pending =
-            core::mem::take(&mut crate::vm::admission::copy_type(ty, meter)?.0);
+            core::mem::take(&mut typework::copy_type(ty, meter)?.0);
         while let Some(ty) = pending.pop() {
             meter.work(
                 u64::try_from(seen.len())
@@ -9243,7 +9205,7 @@ impl<'a> Trace<'a> {
             let mut push = |ty: &ir::Type,
                             parameters: &[usize],
                             arguments: &[ir::Type]| {
-                let mut ty = crate::vm::admission::project_type(
+                let mut ty = typework::project_type(
                     ty, parameters, arguments, &tables, meter,
                 )?;
                 pending.append(&mut ty.0);
@@ -9303,7 +9265,7 @@ impl<'a> Trace<'a> {
         };
         let tables = program.tables.borrow();
         let mut current =
-            core::mem::take(&mut crate::vm::admission::copy_type(ty, meter)?.0);
+            core::mem::take(&mut typework::copy_type(ty, meter)?.0);
         for field in fields.iter().rev() {
             let mut next = Vec::new();
             for ty in &current {
@@ -9312,7 +9274,7 @@ impl<'a> Trace<'a> {
                     |ty: &ir::Type,
                      parameters: &[usize],
                      arguments: &[ir::Type]| {
-                        let mut ty = crate::vm::admission::project_type(
+                        let mut ty = typework::project_type(
                             ty, parameters, arguments, &tables, meter,
                         )?;
                         next.append(&mut ty.0);

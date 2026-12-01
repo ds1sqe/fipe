@@ -1,4 +1,5 @@
 use super::*;
+use crate::value::typework;
 use alloc::boxed::Box;
 
 #[test]
@@ -8,8 +9,7 @@ fn ordinary_fit_does_not_enter_transfer_prepayment() {
     let meter = alloc::rc::Rc::new(crate::meter::RunMeter::new(
         crate::admission::RunLimits::default(),
     ));
-    let work =
-        super::super::resource::Work::bounded(alloc::rc::Rc::clone(&meter));
+    let work = typework::Work::bounded(alloc::rc::Rc::clone(&meter));
     let value =
         Value::Tuple(alloc::rc::Rc::new(vec![Value::Unit, Value::Unit]));
     let ty = ir::Type::Tuple(vec![ir::Type::Unit, ir::Type::Unit]);
@@ -77,7 +77,7 @@ fn an_opaque_type_takes_only_what_its_host_can_build() {
         let k = named(index("K"));
         let show = named(index("Show"));
         let integer = named(prelude.integer.unwrap());
-        let work = super::super::resource::Work::new(None);
+        let work = typework::Work::new(None);
         let expected = super::super::resource::Frozen::capture(
             &opaque,
             &tables,
@@ -136,7 +136,7 @@ fn resource_packs_fit_at_their_own_target(
     show: &ir::Type,
 ) {
     use alloc::rc::Rc;
-    let work = super::super::resource::Work::new(None);
+    let work = typework::Work::new(None);
     let handle = crate::value::resource::ResourceType::registered(
         tables, "plain", "Handle",
     )
@@ -171,13 +171,7 @@ fn fits_ordinary(
     tables: &ir::Tables,
     prelude: &Prelude,
 ) -> Result<bool, crate::value::Reason> {
-    fits(
-        value,
-        ty,
-        tables,
-        prelude,
-        &super::super::resource::Work::new(None),
-    )
+    fits(value, ty, tables, prelude, &typework::Work::new(None))
 }
 
 /// The reply fit pays one unit per allocation it looks up and one per
@@ -198,7 +192,7 @@ fn the_reply_fit_pays_linearly_for_its_allocations() {
     };
     let pair = || Value::Tuple(Rc::new(vec![Value::Unit, Value::Unit]));
     let spent = |value: &Value| {
-        let work = super::super::resource::Work::new(None);
+        let work = typework::Work::new(None);
         assert!(fits(value, &ty, &tables, &prelude, &work).unwrap());
         work.spent()
     };

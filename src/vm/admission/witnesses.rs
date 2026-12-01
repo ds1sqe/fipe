@@ -1,4 +1,5 @@
 use super::{ir, Forest, Rc, RunBound, RunMeter, Type};
+use crate::value::typework;
 
 /// The original domain matcher transfers owned, projected expectations. This
 /// collects evidence only: the caller must discard it if any later part fails.
@@ -30,7 +31,7 @@ pub fn inspect_typed<'a>(
         crate::admission::RunError,
     >,
 ) -> Result<(bool, bool), crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let mut failure = None;
     let result = super::fits::inspect(
         value,
@@ -71,7 +72,7 @@ pub fn inspect_typed<'a>(
 pub(super) fn type_references(
     root: &Type,
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<(), crate::value::Reason> {
     type_references_using(root, tables, tables, work, &mut |_, _, _| Ok(()))
 }
@@ -79,7 +80,7 @@ pub(super) fn type_references_using(
     root: &Type,
     tables: &ir::Tables,
     resolved: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
     check: &mut impl FnMut(
         crate::admission::producer::Space,
         usize,
@@ -147,7 +148,7 @@ pub fn concrete_type(
     root: &Type,
     meter: &Rc<RunMeter>,
 ) -> Result<bool, RunBound> {
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         work.edges(1)?;
         let mut pending = alloc::vec![root];
@@ -177,7 +178,7 @@ pub enum TestReach {
 pub(super) fn predicate_references(
     predicate: &ir::Predicate,
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<(), crate::value::Reason> {
     visit_predicate_tests(predicate, tables, work, &mut |_, _, _| Ok(()))
 }
@@ -185,7 +186,7 @@ pub(super) fn predicate_references(
 fn visit_predicate_tests(
     predicate: &ir::Predicate,
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
     visit: &mut impl FnMut(usize, &[Type], bool) -> Result<(), crate::value::Reason>,
 ) -> Result<(), crate::value::Reason> {
     visit_predicate_tests_using(
@@ -201,7 +202,7 @@ pub(super) fn visit_predicate_tests_using(
     predicate: &ir::Predicate,
     tables: &ir::Tables,
     resolved: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
     visit: &mut impl FnMut(usize, &[Type], bool) -> Result<(), crate::value::Reason>,
     check: &mut impl FnMut(
         crate::admission::producer::Space,
@@ -308,7 +309,7 @@ pub fn predicate_test_contexts(
         value::Reason,
     };
     let (entry, predicate, witnesses) = test;
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid = || Reason::Host("invalid guard test context".into());
         let tables = program.tables.borrow();
@@ -408,7 +409,7 @@ fn captured_witnesses(
     entry: bool,
     meter: &Rc<RunMeter>,
 ) -> Result<super::resource::Witnesses, crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let body = program.bodies.get(body_index).ok_or_else(|| {
         crate::admission::RunError::InvalidReference {
             at: crate::admission::Locator::default(),
@@ -443,7 +444,7 @@ pub fn value_references(
         admission::{Locator, RunError},
         value::Reason,
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = value_reference(value, tables, &work);
     result.map_err(|_: Reason| {
         meter.exhausted().map_or_else(
@@ -458,7 +459,7 @@ pub fn value_references(
 pub(super) fn value_reference(
     value: &crate::value::Value,
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<(), crate::value::Reason> {
     use crate::value::{Reason, Value};
     let invalid = || Reason::Host("invalid value reference".into());

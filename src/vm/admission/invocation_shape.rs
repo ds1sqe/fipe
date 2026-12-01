@@ -2,6 +2,7 @@ use super::{
     instantiation_parameters, invocation_context, ir, project_frame,
     project_record, Forest, Rc, Type,
 };
+use crate::value::typework;
 
 /// One actual invocation owns its parameter, result and hidden witness syntax.
 /// Parameters precede the result; remaining roots are the selected witnesses.
@@ -34,7 +35,7 @@ impl InvocationShape {
         arity: usize,
         result: Type,
         tables: &ir::Tables,
-        work: &super::resource::Work,
+        work: &typework::Work,
     ) -> Result<Self, crate::value::Reason> {
         use crate::value::Reason;
         work.nodes(1)?;
@@ -48,7 +49,7 @@ impl InvocationShape {
                 ));
             };
             work.edges(1)?;
-            types.0.push(super::resource::substitute_bindings(
+            types.0.push(typework::substitute_bindings(
                 parameter, bindings, tables, work,
             )?);
             callable = result;
@@ -57,14 +58,8 @@ impl InvocationShape {
         types.0.push(result);
         work.edges(bindings.len())?;
         for (_, ty) in bindings {
-            let mut copied = super::resource::materialize(
-                ty,
-                &[],
-                &[],
-                tables,
-                work,
-                &mut Ok,
-            )?;
+            let mut copied =
+                typework::materialize(ty, &[], &[], tables, work, &mut Ok)?;
             types.0.append(&mut copied.0);
         }
         Ok(Self {
@@ -120,10 +115,10 @@ impl super::Machine {
 impl InvocationShape {
     pub(super) fn callable(
         &self,
-        work: &super::resource::Work,
+        work: &typework::Work,
         tables: &ir::Tables,
     ) -> Result<Forest, crate::value::Reason> {
-        let mut callable = super::resource::materialize(
+        let mut callable = typework::materialize(
             self.result(),
             &[],
             &[],
@@ -133,7 +128,7 @@ impl InvocationShape {
         )?;
         for parameter in self.parameters().iter().rev() {
             work.allocation(1, 2, 2)?;
-            let mut parameter = super::resource::materialize(
+            let mut parameter = typework::materialize(
                 parameter,
                 &[],
                 &[],
@@ -158,7 +153,7 @@ impl InvocationShape {
         callable: &Type,
         arity: usize,
         tables: &ir::Tables,
-        work: &super::resource::Work,
+        work: &typework::Work,
     ) -> Result<Self, crate::value::Reason> {
         let mut callable = callable;
         let mut types = Forest::default();
@@ -169,7 +164,7 @@ impl InvocationShape {
                     "invalid checked callback arity".into(),
                 ));
             };
-            let mut parameter = super::resource::materialize(
+            let mut parameter = typework::materialize(
                 parameter,
                 &[],
                 &[],
@@ -180,14 +175,8 @@ impl InvocationShape {
             types.0.append(&mut parameter.0);
             callable = result;
         }
-        let mut result = super::resource::materialize(
-            callable,
-            &[],
-            &[],
-            tables,
-            work,
-            &mut Ok,
-        )?;
+        let mut result =
+            typework::materialize(callable, &[], &[], tables, work, &mut Ok)?;
         types.0.append(&mut result.0);
         Ok(Self {
             types,
@@ -200,7 +189,7 @@ impl InvocationShape {
         &self,
         applied: usize,
         tables: &ir::Tables,
-        work: &super::resource::Work,
+        work: &typework::Work,
     ) -> Result<Self, crate::value::Reason> {
         if applied > self.arity {
             return Err(crate::value::Reason::Host(
@@ -214,14 +203,8 @@ impl InvocationShape {
             .iter()
             .chain(core::iter::once(self.result()))
         {
-            let mut copied = super::resource::materialize(
-                ty,
-                &[],
-                &[],
-                tables,
-                work,
-                &mut Ok,
-            )?;
+            let mut copied =
+                typework::materialize(ty, &[], &[], tables, work, &mut Ok)?;
             types.0.append(&mut copied.0);
         }
         Ok(Self {
@@ -240,7 +223,7 @@ impl InvocationShape {
         result: Option<&Type>,
         checked: bool,
         tables: &ir::Tables,
-        work: &super::resource::Work,
+        work: &typework::Work,
     ) -> Result<Option<Self>, crate::value::Reason> {
         let (row, bindings) = selected;
         if !checked {
@@ -279,16 +262,9 @@ impl InvocationShape {
             selected = result;
         }
         let mut result = if let Some(result) = result {
-            super::resource::materialize(
-                result,
-                &[],
-                &[],
-                tables,
-                &work,
-                &mut Ok,
-            )?
+            typework::materialize(result, &[], &[], tables, &work, &mut Ok)?
         } else {
-            Forest(alloc::vec![super::resource::substitute_bindings(
+            Forest(alloc::vec![typework::substitute_bindings(
                 selected, bindings, tables, &work
             )?])
         };
@@ -321,11 +297,9 @@ impl InvocationShape {
                 arguments: Forest::default(),
             };
             for ty in &record.bindings.arguments.0 {
-                projected.arguments.0.push(
-                    super::resource::substitute_bindings(
-                        ty, bindings, tables, &work,
-                    )?,
-                );
+                projected.arguments.0.push(typework::substitute_bindings(
+                    ty, bindings, tables, &work,
+                )?);
             }
             shape.instantiation = Some(ir::Instantiation {
                 node: record.node,
@@ -342,7 +316,7 @@ impl InvocationShape {
 /// the receiver, at `receiver_spot`. The row with that callable prototype.
 fn field_prototype(
     row: &ir::DispatchRow,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<ir::DispatchRow, crate::value::Reason> {
     let spot = row.receiver_spot.unwrap_or(0);
     let mut peeled = alloc::vec::Vec::new();
@@ -375,7 +349,7 @@ impl InvocationShape {
     pub(in crate::vm) fn without_parameter(
         mut self,
         index: usize,
-        work: &super::resource::Work,
+        work: &typework::Work,
     ) -> Result<Self, crate::value::Reason> {
         if index >= self.arity {
             return Err(crate::value::Reason::Host(
@@ -397,7 +371,7 @@ fn project_instantiation(
     frame: &super::BodyFrame,
     program: &crate::mir::Program,
     record: &ir::Instantiation,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<ir::Instantiation, crate::value::Reason> {
     let work = work.independent();
     project_record(record, &program.tables.borrow(), &work, &mut |ty| {

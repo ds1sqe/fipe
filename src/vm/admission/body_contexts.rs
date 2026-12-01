@@ -2,13 +2,14 @@ use super::{
     ir, specialize_meanings, Forest, InvocationShape, Rc, RunMeter,
     SpecializationError, Type,
 };
+use crate::value::typework;
 
 /// Canonicalize only positions whose original type establishes number kind.
 /// Standalone witnesses and contextual alternatives keep their original role.
 pub(super) fn normalize_projected(
     types: &mut Forest,
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<(), crate::value::Reason> {
     use crate::value::Reason;
     let work = work.independent();
@@ -86,7 +87,7 @@ pub(super) fn normalize_projected(
 
 fn normalize_number(
     owned: &mut Forest,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<(), crate::value::Reason> {
     use crate::{
         types::{SourceTypes, Type as S, TypeWork},
@@ -189,7 +190,7 @@ pub(super) fn project_context(
     shape: &crate::compile::admission::BodyShape,
     meanings: &[Type],
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<Forest, crate::value::Reason> {
     use crate::value::Reason;
     if shape.source_node != body.node
@@ -198,7 +199,7 @@ pub(super) fn project_context(
     {
         return Err(Reason::Host("invalid checked witness layout".into()));
     }
-    let prefix = super::resource::materialize(
+    let prefix = typework::materialize(
         ty,
         &body.hidden,
         &meanings[..body.hidden.len()],
@@ -209,7 +210,7 @@ pub(super) fn project_context(
     let mut projected = if shape.parameters.is_empty() {
         prefix
     } else {
-        super::resource::materialize(
+        typework::materialize(
             &prefix.0[0],
             &shape.parameters,
             &meanings[body.hidden.len()..],
@@ -228,7 +229,7 @@ pub(super) fn apply_instantiation(
     meanings: &mut Forest,
     explicit: &ir::Instantiation,
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<(), crate::value::Reason> {
     use crate::value::Reason;
     let prefix = body.hidden.len();
@@ -248,7 +249,7 @@ pub(super) fn apply_instantiation(
         if let Some((_, known)) =
             actual.iter().find(|(known, _)| known == parameter)
         {
-            if !super::resource::equal_current(known, ty, work)? {
+            if !typework::equal_current(known, ty, work)? {
                 return Err(Reason::Host(
                     "inconsistent checked source binder".into(),
                 ));
@@ -285,7 +286,7 @@ pub(super) fn extend_parameters(
     projected: &mut Forest,
     shape: &crate::compile::admission::BodyShape,
     capture_creator: bool,
-    work: &super::resource::Work,
+    work: &typework::Work,
     mut project: impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
 ) -> Result<(), crate::value::Reason> {
     work.edges(shape.parameters.len())?;
@@ -329,7 +330,7 @@ pub(super) fn initial_body_context(
     {
         return Err(invalid());
     }
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let mut meanings = Forest::default();
     extend_parameters(&mut meanings, shape, false, &work, |_| {
         unreachable!("no creator frame")
@@ -360,7 +361,7 @@ pub fn emitted_body_context(
         block: Some(site.1),
         ..Locator::default()
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid = || {
             SpecializationError::from(Reason::Host(
@@ -536,7 +537,7 @@ pub fn emitted_body_context(
 pub(super) fn instantiation_parameters<'a>(
     tables: &'a ir::Tables,
     record: &ir::Instantiation,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<&'a [usize], crate::value::Reason> {
     use crate::value::Reason;
     let node = tables
@@ -603,7 +604,7 @@ pub(super) fn instantiation_parameters<'a>(
 pub(super) fn project_record(
     record: &ir::Instantiation,
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
     project: &mut impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
 ) -> Result<ir::Instantiation, crate::value::Reason> {
     let parameters = instantiation_parameters(tables, record, work)?;

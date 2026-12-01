@@ -1,4 +1,5 @@
 use super::*;
+use crate::value::typework::{self, copy_type};
 use crate::{
     admission::producer::Executable,
     admission::{Limits, ProducerLimits},
@@ -40,7 +41,7 @@ fn comparison_false_discards_staged_receiver_openings_without_changing_operands(
     .unwrap();
     let mut row = super::super::calls::receiver_row(receiver.0.pop().unwrap());
     let meter = Rc::new(RunMeter::new(crate::admission::RunLimits::default()));
-    let work = super::super::resource::Work::bounded(Rc::clone(&meter));
+    let work = typework::Work::bounded(Rc::clone(&meter));
     work.nodes(1).unwrap();
     let mut staged = alloc::vec::Vec::new();
     let result = super::super::dispatch::unpack_borrowed(
@@ -70,7 +71,7 @@ fn comparison_false_discards_staged_receiver_openings_without_changing_operands(
         &[],
         (true, false),
         &tables,
-        &super::super::resource::Work::bounded(Rc::new(RunMeter::new(
+        &typework::Work::bounded(Rc::new(RunMeter::new(
             crate::admission::RunLimits::default()
         )))
     )

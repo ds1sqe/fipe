@@ -1,6 +1,7 @@
+use crate::value::typework::{copy_type, types_equal};
 use crate::vm::admission::{
-    closure_context, copy_type, inspect_typed, ir, types_equal, Forest,
-    ProofStep, Prototype, PrototypeNamespace, Rc, Type,
+    closure_context, inspect_typed, ir, Forest, ProofStep, Prototype,
+    PrototypeNamespace, Rc, Type,
 };
 
 impl<'a> Prototype<'a> {

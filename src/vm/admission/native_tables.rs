@@ -2,18 +2,15 @@ use super::{
     ir, native_members, CheckedNativeError, InvocationShape, NativeMembers, Rc,
     RunBound, RunMeter,
 };
+use crate::value::typework;
 
 pub fn checked_natives(
     tables: &ir::Tables,
     selected: &[usize],
     meter: Rc<RunMeter>,
 ) -> Result<Rc<super::Natives>, CheckedNativeError> {
-    super::Natives::checked(
-        tables,
-        selected,
-        &super::resource::Work::bounded(meter),
-    )
-    .map(Rc::new)
+    super::Natives::checked(tables, selected, &typework::Work::bounded(meter))
+        .map(Rc::new)
 }
 /// The checked natives for `selected`, with admission refusals.
 pub fn checked_native_table(
@@ -58,7 +55,7 @@ pub fn has_checked_native(
     match super::Natives::checked_one(
         tables,
         declaration,
-        &super::resource::Work::bounded(Rc::clone(meter)),
+        &typework::Work::bounded(Rc::clone(meter)),
     ) {
         Ok(_) => Ok(true),
         Err(

@@ -5,7 +5,7 @@
 use super::calls::Invoke;
 use crate::{
     ir, mir,
-    value::{Prelude, Reason, Value},
+    value::{typework, Prelude, Reason, Value},
 };
 use alloc::vec::Vec;
 
@@ -61,7 +61,7 @@ pub(super) struct Ctx<'a> {
     pub(super) shape: Option<&'a super::admission::InvocationShape>,
     /// Internal Walk frames can be checked without owning an invocation shape.
     pub(super) checked: bool,
-    pub(super) work: &'a super::resource::Work,
+    pub(super) work: &'a typework::Work,
 }
 
 impl Ctx<'_> {
@@ -121,7 +121,7 @@ impl Ctx<'_> {
             .ok_or_else(|| {
                 Reason::Host("missing native argument shape".into())
             })?;
-        super::resource::materialize(
+        typework::materialize(
             ty,
             &[],
             &[],
@@ -256,7 +256,7 @@ impl Natives {
     pub(super) fn checked(
         tables: &ir::Tables,
         used: &[usize],
-        work: &super::resource::Work,
+        work: &typework::Work,
     ) -> Result<Self, CheckedNativeError> {
         work.nodes(tables.declarations.len())
             .map_err(|_| CheckedNativeError::Work(()))?;
@@ -284,7 +284,7 @@ impl Natives {
     pub(super) fn checked_one(
         tables: &ir::Tables,
         index: usize,
-        work: &super::resource::Work,
+        work: &typework::Work,
     ) -> Result<Native, CheckedNativeError> {
         work.pay(1).map_err(|_| CheckedNativeError::Work(()))?;
         let declaration = tables
@@ -398,7 +398,7 @@ impl Natives {
 
 pub(super) fn cmp_member(
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<Option<usize>, Reason> {
     work.proof(
         u64::try_from(tables.dispatch.len())
@@ -411,7 +411,7 @@ pub(super) fn cmp_member(
 
 pub(super) fn default_member(
     tables: &ir::Tables,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<Option<usize>, Reason> {
     work.proof(
         u64::try_from(tables.dispatch.len())

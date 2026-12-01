@@ -3,6 +3,7 @@ use super::{
     ir, project_context, row_target, selected_row_references, DefaultTarget,
     Forest, InvocationShape, PreparedProgram, Rc, RunBound, RunMeter, Type,
 };
+use crate::value::typework;
 
 /// The row a Dispatch call selects for one receiver, as the VM's `row` runs it.
 pub enum DispatchedRow {
@@ -43,7 +44,7 @@ pub fn dispatched_adapter_context(
         block: Some(site.1),
         ..Locator::default()
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid =
             || Reason::Host("invalid dispatched receiver context".into());
@@ -118,7 +119,7 @@ pub fn dispatched_adapter_context(
             return Ok(None);
         }
         let ty = if let Some(ty) = receiver_type {
-            Some(super::resource::materialize(
+            Some(typework::materialize(
                 ty,
                 &[],
                 &[],
@@ -419,7 +420,7 @@ pub fn walked_row(
         admission::{Locator, RunError},
         value::Reason,
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let selected = (|| {
         let invalid = || Reason::Host("invalid walked comparison".into());
         let tables = program.tables.borrow();
@@ -532,7 +533,7 @@ pub fn sum_zero_target(
     prepared: Option<&PreparedProgram>,
 ) -> Result<Option<DefaultTarget>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let selected = (|| {
         let tables = program.tables.borrow();
         work.proof(
@@ -644,7 +645,7 @@ pub fn nested_comparisons(
                 RunError::LimitExceeded { bound, at }
             })
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let mut found = Vec::new();
     let mut unplaced: Vec<Type> = Vec::new();
     let mut pending: Vec<KeyPosition> =
@@ -715,7 +716,7 @@ pub fn nested_comparisons(
                     for (field, original) in
                         constructor.fields.iter().enumerate()
                     {
-                        let mut projected = super::resource::materialize(
+                        let mut projected = typework::materialize(
                             &original.ty,
                             &meaning.parameters,
                             arguments,
@@ -785,21 +786,15 @@ pub fn protocol_body_context(
         body: Some(body),
         ..Locator::default()
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let tables = program.tables.borrow();
         work.nodes(1)?;
         work.edges(meanings.len())?;
         let mut copied = Forest::default();
         for ty in meanings {
-            let mut ty = super::resource::materialize(
-                ty,
-                &[],
-                &[],
-                &tables,
-                &work,
-                &mut Ok,
-            )?;
+            let mut ty =
+                typework::materialize(ty, &[], &[], &tables, &work, &mut Ok)?;
             copied.0.append(&mut ty.0);
         }
         let context =

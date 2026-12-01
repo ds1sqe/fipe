@@ -2,6 +2,7 @@ use super::{
     apply_instantiation, ir, project_context, specialize_meanings, Forest,
     InvocationShape, Rc, RunBound, RunMeter, Type,
 };
+use crate::value::typework;
 
 pub fn visit_values<'a>(
     value: &'a crate::value::Value,
@@ -13,7 +14,7 @@ pub fn visit_values<'a>(
     if meter.is_transfer() {
         return visit_transfer_values(value, meter, visit);
     }
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     crate::value::resource::bounded_values(
         value,
         &mut |kind, amount| {
@@ -112,7 +113,7 @@ pub fn visit_environment<'a>(
     ) -> Result<(), crate::admission::RunError>,
 ) -> Result<(), crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     for entry in &machine.environment {
         meter.nodes(1)?;
         let (frame_index, body_index, node_index) =
@@ -143,7 +144,7 @@ pub fn visit_environment<'a>(
         }
         let original = &tables.nodes.get(*value).ok_or_else(invalid)?.ty;
         let projected = if machine.admission_shapes.is_empty() {
-            super::resource::materialize(
+            typework::materialize(
                 original,
                 &body.hidden,
                 &frame.meanings,
@@ -222,7 +223,7 @@ pub(in crate::vm) fn project_frame(
     frame: &super::BodyFrame,
     program: &crate::mir::Program,
     ty: &Type,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<Forest, crate::value::Reason> {
     use crate::value::Reason;
     let independent = work.independent();

@@ -9,6 +9,7 @@ use super::{
     pending::Pending,
     walk::Walk,
 };
+use crate::value::typework;
 use crate::value::{structural, Reason, Value};
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use core::cmp::Ordering;
@@ -367,7 +368,7 @@ fn key_type(
             "missing sort key result shape".into(),
         ));
     };
-    super::resource::materialize(
+    typework::materialize(
         result,
         &[],
         &[],
@@ -396,7 +397,7 @@ fn item_type(
     .ok_or_else(|| {
         crate::value::Reason::Host("missing count element shape".into())
     })?;
-    super::resource::materialize(
+    typework::materialize(
         original,
         &[],
         &[],

@@ -1,5 +1,6 @@
 //! Full-type dispatch and checked opening of immutable Packed layers.
-use super::resource::{self, Selection, Work};
+use super::resource::{self, Selection};
+use crate::value::typework::{self, Work};
 use crate::{
     ir,
     ir::owned::Forest,
@@ -47,7 +48,7 @@ fn packed_select(
         for ty in explicit.into_iter().chain(core::iter::once(&target.0[0])) {
             if let Some(selected) = full_select(tables, member, ty, work)? {
                 let row = &tables.dispatch[member].rows[selected.row];
-                let receiver = resource::substitute_bindings(
+                let receiver = typework::substitute_bindings(
                     &row.receiver,
                     &selected.bindings,
                     tables,
@@ -172,7 +173,7 @@ fn open_for<'a>(
     while let Value::Packed(packed) = value {
         let target = resource::packed_type(packed, true, tables, work)?;
         let source = resource::packed_type(packed, false, tables, work)?;
-        if resource::equal_current(receiver, &target.0[0], work)?
+        if typework::equal_current(receiver, &target.0[0], work)?
             && super::fits::retained_receiver(
                 value, receiver, field, tables, prelude, work,
             )?
@@ -194,7 +195,7 @@ fn open_for<'a>(
             }
             value = packed.value();
         } else {
-            return if resource::equal_current(receiver, &source.0[0], work)? {
+            return if typework::equal_current(receiver, &source.0[0], work)? {
                 Ok(Some((packed.value(), false)))
             } else {
                 Ok(None)
@@ -268,7 +269,7 @@ pub(super) fn unpack_borrowed<'a>(
     } else {
         &ordinary
     };
-    let receiver = Forest(alloc::vec![resource::substitute_bindings(
+    let receiver = Forest(alloc::vec![typework::substitute_bindings(
         &row.receiver,
         bindings,
         tables,
@@ -373,7 +374,7 @@ fn comparison_operands<'a>(
             if let Value::Packed(other_packed) = other {
                 if eq {
                     if let Value::Packed(this) = value {
-                        if !resource::equal_current(
+                        if !typework::equal_current(
                             this.source_type(),
                             other_packed.source_type(),
                             work,
@@ -505,7 +506,7 @@ pub(super) fn resource_pair(
     };
     match (current(a)?, current(b)?) {
         (Some(a), Some(b)) => {
-            resource::equal_current(&a.0[0], &b.0[0], work).map(Some)
+            typework::equal_current(&a.0[0], &b.0[0], work).map(Some)
         }
         (None, None) => Ok(None),
         _ => Ok(Some(false)),

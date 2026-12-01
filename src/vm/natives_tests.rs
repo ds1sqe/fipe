@@ -1,6 +1,7 @@
 use super::*;
 use crate::admission::RunLimits;
 use crate::meter::RunMeter;
+use crate::value::typework;
 use alloc::rc::Rc;
 
 #[test]
@@ -30,9 +31,8 @@ fn checked_table_uses_actual_selected_subset_and_refuses_unknown() {
         .iter()
         .position(|declaration| declaration.label == "unknown")
         .unwrap();
-    let work = super::super::resource::Work::bounded(Rc::new(RunMeter::new(
-        RunLimits::default(),
-    )));
+    let work =
+        typework::Work::bounded(Rc::new(RunMeter::new(RunLimits::default())));
     let natives = Natives::checked(&tables, &[add], &work).ok().unwrap();
     assert_eq!(natives.get(add), Some(Native::Add));
     assert_eq!(natives.get(unknown), None);

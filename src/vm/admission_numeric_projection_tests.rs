@@ -1,5 +1,6 @@
 use super::*;
 use crate::admission::RunLimits;
+use crate::value::typework;
 use alloc::{boxed::Box, vec, vec::Vec};
 fn sum() -> Type {
     Type::Sum(vec![Type::Number(3.into()), Type::Number(2.into())])
@@ -12,7 +13,7 @@ fn run(
     Option<RunBound>,
 ) {
     let meter = Rc::new(RunMeter::new(limits));
-    let work = super::super::resource::Work::bounded(Rc::clone(&meter));
+    let work = typework::Work::bounded(Rc::clone(&meter));
     let mut tables = ir::Tables::default();
     tables.meanings.push(ir::Meaning {
         resource: false,
@@ -102,11 +103,11 @@ fn large_numeric_normalization_and_deep_refusal_drop_use_original_kernel() {
         let large=crate::token::Magnitude::parse(&"9".repeat(1000),10).unwrap();let expected=crate::token::Magnitude::parse(&alloc::format!("1{}","0".repeat(1000)),10).unwrap();
         let mut roots=Forest(vec![Type::Array {element:Box::new(Type::Unit),length:Box::new(Type::Sum(vec![Type::Number(large),Type::Number(1.into())]))}]);
         for _ in 0..20_000 {let parts=core::mem::take(&mut roots.0);roots.0.push(Type::Tuple(parts));}
-        let mut refused=Forest::default();let work=super::super::resource::Work::bounded(Rc::new(RunMeter::new(RunLimits::default())));refused.0.append(&mut super::super::resource::materialize(&roots.0[0],&[],&[],&ir::Tables::default(),&work,&mut Ok).unwrap().0);
-        let meter=Rc::new(RunMeter::new(RunLimits {work:20_060,..RunLimits::default()}));assert!(normalize_projected(&mut refused,&ir::Tables::default(),&super::super::resource::Work::bounded(Rc::clone(&meter))).is_err());assert!(meter.exhausted().is_some());drop(refused);
+        let mut refused=Forest::default();let work=typework::Work::bounded(Rc::new(RunMeter::new(RunLimits::default())));refused.0.append(&mut typework::materialize(&roots.0[0],&[],&[],&ir::Tables::default(),&work,&mut Ok).unwrap().0);
+        let meter=Rc::new(RunMeter::new(RunLimits {work:20_060,..RunLimits::default()}));assert!(normalize_projected(&mut refused,&ir::Tables::default(),&typework::Work::bounded(Rc::clone(&meter))).is_err());assert!(meter.exhausted().is_some());drop(refused);
         normalize_projected(&mut roots,&ir::Tables::default(),&work).unwrap();let mut ty=&roots.0[0];for _ in 0..20_000 {let Type::Tuple(parts)=ty else {panic!("original tuple structure")};ty=&parts[0];}
         assert!(matches!(ty,Type::Array {length,..} if matches!(&**length,Type::Number(n) if *n==expected)));drop(roots);
         let mut numeric=Forest(vec![sum()]);for _ in 0..20_000 {let parts=core::mem::take(&mut numeric.0);numeric.0.push(Type::Sum(parts));}let length=numeric.0.pop().unwrap();numeric.0.push(Type::Array {element:Box::new(Type::Unit),length:Box::new(length)});
-        let meter=Rc::new(RunMeter::new(RunLimits {work:30_000,..RunLimits::default()}));assert!(normalize_projected(&mut numeric,&ir::Tables::default(),&super::super::resource::Work::bounded(Rc::clone(&meter))).is_err());assert_eq!(meter.exhausted(),Some(RunBound::Work));drop(numeric);
+        let meter=Rc::new(RunMeter::new(RunLimits {work:30_000,..RunLimits::default()}));assert!(normalize_projected(&mut numeric,&ir::Tables::default(),&typework::Work::bounded(Rc::clone(&meter))).is_err());assert_eq!(meter.exhausted(),Some(RunBound::Work));drop(numeric);
     }).unwrap().join().unwrap();
 }

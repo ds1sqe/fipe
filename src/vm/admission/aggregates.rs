@@ -1,7 +1,8 @@
 use super::{
-    ir, normalize_projected, project_context, record_parts, types_equal,
-    Forest, Rc, RunMeter, Type,
+    ir, normalize_projected, project_context, record_parts, Forest, Rc,
+    RunMeter, Type,
 };
+use crate::value::typework::{self, types_equal};
 
 /// Which VM read a hidden witness feeds (contract C4); a position has one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,7 +231,7 @@ pub fn aggregate_schema<'a>(
         )
         .map(|fields| (fields, operands, ready, false));
     }
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let tables = program.tables.borrow();
         let actual = project_context(
@@ -241,7 +242,7 @@ pub fn aggregate_schema<'a>(
             &tables,
             &work,
         )?;
-        if !super::resource::equal_current(&actual.0[0], expected, &work)? {
+        if !typework::equal_current(&actual.0[0], expected, &work)? {
             return Err(invalid());
         }
         work.nodes(1)?;
@@ -257,7 +258,7 @@ pub fn aggregate_schema<'a>(
                     return Err(invalid());
                 }
                 for field in fields {
-                    let mut ty = super::resource::materialize(
+                    let mut ty = typework::materialize(
                         field,
                         &[],
                         &[],
@@ -282,7 +283,7 @@ pub fn aggregate_schema<'a>(
                     _ => return Err(invalid()),
                 };
                 for _ in operands {
-                    let mut ty = super::resource::materialize(
+                    let mut ty = typework::materialize(
                         element,
                         &[],
                         &[],
@@ -306,17 +307,13 @@ pub fn aggregate_schema<'a>(
                     let mut found = false;
                     for part in parts {
                         work.proof(1)?;
-                        if super::resource::equal_current(
-                            part,
-                            &source.0[0],
-                            &work,
-                        )? {
+                        if typework::equal_current(part, &source.0[0], &work)? {
                             found = true;
                             break;
                         }
                     }
                     if !found {
-                        if !super::resource::equal_current(
+                        if !typework::equal_current(
                             &source.0[0],
                             &actual.0[0],
                             &work,
@@ -347,7 +344,7 @@ pub fn packed_source_link(
     inner: &crate::value::Packed,
     meter: &Rc<RunMeter>,
 ) -> Result<bool, crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let tables = program.tables.borrow();
     let result = (|| {
         let bindings =
@@ -372,7 +369,7 @@ pub(super) fn record_field_types(
     arguments: &[Type],
     constructor: usize,
     count: usize,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<Forest, crate::value::Reason> {
     let invalid =
         || crate::value::Reason::Host("invalid selected record fields".into());
@@ -385,7 +382,7 @@ pub(super) fn record_field_types(
     let mut result = Forest::default();
     for field in &variant.fields {
         work.proof(1)?;
-        let mut ty = super::resource::materialize(
+        let mut ty = typework::materialize(
             &field.ty,
             &meaning.parameters,
             arguments,
@@ -416,7 +413,7 @@ pub fn constructed_fields(
     let invalid = || {
         crate::value::Reason::Host("invalid constructed field source".into())
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         work.nodes(1)?;
         work.proof(1)?;
@@ -447,7 +444,7 @@ pub fn constructed_fields(
             return Err(invalid());
         };
         if *index != meaning
-            || !super::resource::equal_current(&actual.0[0], expected, &work)?
+            || !typework::equal_current(&actual.0[0], expected, &work)?
         {
             return Err(invalid());
         }
@@ -554,7 +551,7 @@ pub fn outcome_copy_schema(
     else {
         return Err(invalid());
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let tables = program.tables.borrow();
         let reason =
@@ -639,7 +636,7 @@ pub(super) fn unchanged_record_fields(
     meaning: usize,
     constructor: usize,
     count: usize,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<Forest, crate::value::Reason> {
     let invalid =
         || crate::value::Reason::Host("invalid native record output".into());
@@ -662,7 +659,7 @@ pub(super) fn unchanged_record_fields(
     }
     for (source, result) in source.0.iter().zip(&fields.0) {
         work.proof(1)?;
-        if !super::resource::equal_current(source, result, work)? {
+        if !typework::equal_current(source, result, work)? {
             return Err(invalid());
         }
     }
@@ -673,7 +670,7 @@ pub(super) fn sequence_element<'a>(
     ty: &'a Type,
     length: u64,
     prelude: &crate::value::Prelude,
-    work: &super::resource::Work,
+    work: &typework::Work,
 ) -> Result<Option<&'a Type>, crate::value::Reason> {
     work.proof(1)?;
     match ty {

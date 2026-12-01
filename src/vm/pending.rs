@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     ir,
-    value::{arith, float, Reason, Value},
+    value::{arith, float, typework, Reason, Value},
 };
 use alloc::{rc::Rc, vec::Vec};
 
@@ -34,7 +34,7 @@ pub(super) struct GuardJobs {
 impl GuardJobs {
     pub(super) fn select(
         owner: &Rc<crate::value::Closure>,
-        work: &super::resource::Work,
+        work: &typework::Work,
         mut select: impl FnMut(&crate::value::Guard) -> Option<usize>,
     ) -> Result<Self, Reason> {
         work.allocation(1, owner.guards.len(), 0)?;
@@ -970,7 +970,7 @@ pub(super) fn supplied_target(
             let mut copied = crate::ir::owned::Forest::default();
             for ty in meanings {
                 ctx.work.edges(1)?;
-                copied.0.push(super::resource::substitute_bindings(
+                copied.0.push(typework::substitute_bindings(
                     ty, bindings, ctx.tables, ctx.work,
                 )?);
             }
@@ -991,7 +991,7 @@ pub(super) fn supplied_target(
             let result = result.ok_or_else(|| {
                 Reason::Message("missing actual supplied member result".into())
             })?;
-            let mut copied = super::resource::materialize(
+            let mut copied = typework::materialize(
                 result,
                 &[],
                 &[],

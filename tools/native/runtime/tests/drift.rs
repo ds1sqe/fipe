@@ -28,6 +28,10 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../../../../src/value/resource.rs"),
     ),
     (
+        "src/value/typework.rs",
+        include_str!("../../../../src/value/typework.rs"),
+    ),
+    (
         "src/vm/assign.rs",
         include_str!("../../../../src/vm/assign.rs"),
     ),

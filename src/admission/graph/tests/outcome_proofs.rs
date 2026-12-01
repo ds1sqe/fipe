@@ -1,5 +1,6 @@
 use super::super::*;
 use super::support::*;
+use crate::value::typework;
 use crate::{
     admission::{Limits, ProducerLimits, RunLimits},
     embed::Outcome,
@@ -325,8 +326,7 @@ fn inactive_native_callback_output(then: bool, chain: bool) {
     let input_type =
         trace.calls[native_index].shape.parameters().get(1).unwrap();
     let result_type = trace.calls[native_index].shape.result();
-    let mut wrong =
-        crate::vm::admission::copy_type(result_type, &meter).unwrap();
+    let mut wrong = typework::copy_type(result_type, &meter).unwrap();
     let ir::Type::Meaning { arguments, .. } = &mut wrong.0[0] else {
         unreachable!()
     };

@@ -57,7 +57,6 @@ compile token
 compile typed
 compile types
 compile value
-compile vm
 decl ast
 decl documentation
 decl lex

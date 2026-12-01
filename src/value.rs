@@ -10,6 +10,7 @@ pub mod float;
 pub mod resource;
 pub mod structural;
 pub mod text;
+pub(crate) mod typework;
 
 use crate::{ir, token::Magnitude};
 use alloc::{rc::Rc, string::String, vec::Vec};

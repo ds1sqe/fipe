@@ -1,6 +1,5 @@
-use super::{
-    copy_type, ir, project_context, Forest, InvocationShape, Rc, RunMeter, Type,
-};
+use super::{ir, project_context, Forest, InvocationShape, Rc, RunMeter, Type};
+use crate::value::typework::{self, copy_type};
 
 pub fn local_context(
     program: &crate::mir::Program,
@@ -28,7 +27,7 @@ pub fn local_context(
         shape,
         meanings,
         &program.tables.borrow(),
-        &super::resource::Work::bounded(Rc::clone(meter)),
+        &typework::Work::bounded(Rc::clone(meter)),
     )
     .map_err(|_| meter.exhausted().map_or_else(invalid, Into::into))
 }
@@ -119,7 +118,7 @@ pub fn parameter_type(
         body: Some(body_index),
         ..Locator::default()
     };
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid =
             || Reason::Host("invalid projected parameter place".into());
@@ -154,7 +153,7 @@ pub fn preflight_value(
     value: &crate::value::Value,
     meter: &Rc<RunMeter>,
 ) -> Result<(), crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     super::dispatch::preflight(value, &program.tables.borrow(), &work).map_err(
         |_| {
             meter.exhausted().map_or_else(
@@ -215,7 +214,7 @@ pub fn switch_aggregate_key(
         return Ok(Some(constructor));
     }
     if let crate::mir::Rvalue::Pack { tag, .. } = value {
-        let work = super::resource::Work::bounded(Rc::clone(meter));
+        let work = typework::Work::bounded(Rc::clone(meter));
         let shape = shapes
             .get(site.0)
             .and_then(Option::as_ref)
@@ -224,7 +223,7 @@ pub fn switch_aggregate_key(
         {
             return Err(invalid());
         }
-        let source = super::resource::materialize(
+        let source = typework::materialize(
             tag,
             &body.hidden,
             &meanings[..body.hidden.len()],

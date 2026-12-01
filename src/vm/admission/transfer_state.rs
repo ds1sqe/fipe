@@ -2,6 +2,7 @@ use super::{
     visit_values, GenerationReferences, Rc, ReferenceOrigins, References,
     RunMeter, Space, TransferMeter,
 };
+use crate::value::typework;
 
 /// Live slots describe a new body's entry only between runs.
 pub const fn idle(machine: &super::Machine) -> bool {
@@ -404,7 +405,7 @@ pub fn transfer_value_generations(
     target: &crate::admission::producer::Catalog,
     meter: &Rc<RunMeter>,
 ) -> Result<(), crate::admission::RunError> {
-    let work = super::resource::Work::bounded(Rc::clone(meter));
+    let work = typework::Work::bounded(Rc::clone(meter));
     let scan = References {
         program,
         shapes,

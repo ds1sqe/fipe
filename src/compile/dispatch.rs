@@ -4,6 +4,7 @@
 use super::admission::charge as pay;
 use super::{builder::Builder, calls::Arguments};
 use crate::meter::{RunBound, RunMeter};
+use crate::value::typework;
 use crate::{
     ir::{self, Type},
     mir::{self, Callee, Operand, Rvalue},
@@ -37,7 +38,7 @@ impl Selected {
         };
         for (parameter, ty) in &self.bindings {
             let copied = match meter {
-                Some(meter) => crate::vm::admission::copy_type(ty, meter)?
+                Some(meter) => typework::copy_type(ty, meter)?
                     .0
                     .pop()
                     .expect("one copied binding"),
@@ -126,9 +127,9 @@ fn unify(
                     bindings.iter().find(|(bound, _)| bound == parameter)
                 {
                     let equal = match meter {
-                        Some(meter) => crate::vm::admission::types_equal(
-                            bound, actual, meter,
-                        )?,
+                        Some(meter) => {
+                            typework::types_equal(bound, actual, meter)?
+                        }
                         None => bound == actual,
                     };
                     if !equal {
@@ -137,12 +138,10 @@ fn unify(
                 } else {
                     pay(meter, 1, 1, 1)?;
                     let copied = match meter {
-                        Some(meter) => {
-                            crate::vm::admission::copy_type(actual, meter)?
-                                .0
-                                .pop()
-                                .expect("one row binding")
-                        }
+                        Some(meter) => typework::copy_type(actual, meter)?
+                            .0
+                            .pop()
+                            .expect("one row binding"),
                         None => actual.clone(),
                     };
                     bindings.push((*parameter, copied));
