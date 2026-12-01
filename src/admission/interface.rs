@@ -7,7 +7,7 @@ use alloc::{rc::Rc, string::String, vec::Vec};
 /// portable identities, provider membership, transport support or permission.
 #[derive(Clone, Debug)]
 pub struct Interface {
-    pub(crate) members: Rc<super::Contracts>,
+    pub(crate) members: Rc<crate::typed::contract::Contracts>,
     pub(crate) projections: Rc<Vec<crate::infer::interface::Projection>>,
     pub(crate) checked: Rc<Vec<crate::typed::DeclaredExpression>>,
 }
@@ -80,9 +80,9 @@ impl Interface {
         bindable.then(|| ProviderMember {
             selector,
             contract: Self {
-                members: Rc::new(super::Contracts(alloc::vec![Rc::clone(
-                    source
-                )])),
+                members: Rc::new(crate::typed::contract::Contracts(
+                    alloc::vec![Rc::clone(source)],
+                )),
                 projections: Rc::new(alloc::vec![projection.clone()]),
                 checked: Rc::new(Vec::new()),
             },

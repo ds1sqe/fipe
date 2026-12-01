@@ -1,10 +1,7 @@
 extern crate std;
 use super::*;
-use crate::{
-    admission::{RunLimits, RunMeter},
-    mir,
-    value::resource::Values,
-};
+use crate::meter::RunMeter;
+use crate::{admission::RunLimits, mir, value::resource::Values};
 
 #[test]
 fn zero_array_and_refused_assembly_release_final_deep_elements() {

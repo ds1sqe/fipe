@@ -1,8 +1,12 @@
 //! Source-owned snapshots. Copies use the original representations and VM helpers.
-use super::{RunBound, RunMeter};
+use crate::meter::{transfer::TransferMeter, RunBound, RunMeter};
+use crate::typed::contract::{IndexedRow, IndexedTarget, IndexedUse};
 use crate::{
+    check,
+    embed::{Outcome, Reply, Request},
     ir,
     library::SourceContext,
+    session::{self, Session},
     value::resource::{Forest, Predicates},
 };
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
@@ -1022,7 +1026,7 @@ impl Copier {
         for target in &original.host_targets {
             self.meter.nodes(1)?;
             let origin = self.origin(&target.origin)?;
-            snapshot.0.host_targets.push(super::IndexedTarget {
+            snapshot.0.host_targets.push(IndexedTarget {
                 origin,
                 site: target.site,
                 target: self.implementation(&target.target)?,
@@ -1036,7 +1040,7 @@ impl Copier {
             lowered.0.extend(self.types(&usage.meanings)?);
             let source = self.contract_use(&usage.usage)?;
             let meanings = lowered.0.split_off(1);
-            snapshot.0.host_uses.push(super::IndexedUse {
+            snapshot.0.host_uses.push(IndexedUse {
                 node: usage.node,
                 origin,
                 site: usage.site,
@@ -1052,7 +1056,7 @@ impl Copier {
             lowered.0.extend(self.types(&row.meanings)?);
             let usage = self.contract_use(&row.usage)?;
             let meanings = lowered.0.split_off(1);
-            snapshot.0.host_rows.push(super::IndexedRow {
+            snapshot.0.host_rows.push(IndexedRow {
                 dispatch: row.dispatch,
                 row: row.row,
                 usage,
@@ -1387,11 +1391,6 @@ fn drain_kind(kind: ir::Kind) {
 #[path = "producer_table_tests.rs"]
 mod table_tests;
 
-use crate::{
-    check,
-    embed::{Outcome, Reply, Request},
-    session::{self, Session},
-};
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::cell::{OnceCell, RefCell};
 
@@ -1419,11 +1418,11 @@ pub struct Generations {
     spaces: Vec<Vec<u64>>,
     rows: Vec<Vec<u64>>,
 }
-super::cache::codec::codec_struct!(Generations { spaces, rows });
+crate::codec::codec_struct!(Generations { spaces, rows });
 impl Generations {
     pub(crate) fn transfer_copy(
         &self,
-        meter: &mut super::transfer::Meter,
+        meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
         meter.node()?;
         let mut spaces = Vec::new();
@@ -1446,7 +1445,7 @@ impl Generations {
     fn transfer_valid(
         &self,
         tables: &ir::Tables,
-        meter: &mut super::transfer::Meter,
+        meter: &mut TransferMeter,
     ) -> Result<bool, super::TransferError> {
         let lengths = [
             tables.namespaces.len(),
@@ -1593,7 +1592,7 @@ impl Catalog {
         prelude_selectors: Vec<Option<usize>>,
         generations: Generations,
         revision: u64,
-        meter: &mut super::transfer::Meter,
+        meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
         let table = tables.borrow();
         meter.work(table.declarations.len())?;
@@ -1752,7 +1751,7 @@ impl Producer {
     pub(crate) fn transfer_catalog_valid(
         &self,
         catalog: &Catalog,
-        meter: &super::transfer::Meter,
+        meter: &TransferMeter,
     ) -> Result<bool, super::TransferError> {
         let published = self.published.borrow();
         if published.next_generation == 0
@@ -1792,7 +1791,7 @@ impl Producer {
     /// checking/cache state is exported and no authority is granted.
     pub(crate) fn transfer_view(
         &self,
-        meter: &super::transfer::Meter,
+        meter: &TransferMeter,
     ) -> Result<TransferProducerView<'_>, super::TransferError> {
         meter.node()?;
         meter.edges(1)?;
@@ -3728,7 +3727,7 @@ impl CompileContext {
                 &self.owner.canonical,
                 &self.owner.intrinsics,
                 &meaning.label,
-                &mut super::Meter::with_run(
+                &mut crate::meter::interface::InterfaceMeter::with_run(
                     self.limits,
                     Rc::clone(&self.meter),
                 ),

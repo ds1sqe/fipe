@@ -102,9 +102,9 @@ impl Resolved {
     )]
     pub(crate) fn transfer_copy(
         &self,
-        meter: &mut crate::meter::Meter,
-    ) -> Result<Self, crate::meter::TransferError> {
-        use crate::meter::TransferBound;
+        meter: &mut crate::meter::transfer::TransferMeter,
+    ) -> Result<Self, crate::meter::transfer::TransferError> {
+        use crate::meter::transfer::TransferBound;
         meter.node()?;
         meter.add(TransferBound::Bytes, 1)?;
         let mut staged = TransferResolution(Some(Self {
@@ -155,7 +155,7 @@ impl Resolved {
                     .as_ref()
                     .map(|alias| {
                         meter.add(TransferBound::Bytes, 16)?;
-                        Ok::<_, crate::meter::TransferError>(Alias {
+                        Ok::<_, crate::meter::transfer::TransferError>(Alias {
                             origin: meter.origin(&alias.origin)?,
                             site: alias.site,
                         })
@@ -268,9 +268,9 @@ impl Drop for TransferTarget {
 
 fn transfer_target(
     source: &Target,
-    meter: &mut crate::meter::Meter,
-) -> Result<Target, crate::meter::TransferError> {
-    use crate::meter::{TransferBound, TransferError};
+    meter: &mut crate::meter::transfer::TransferMeter,
+) -> Result<Target, crate::meter::transfer::TransferError> {
+    use crate::meter::transfer::{TransferBound, TransferError};
     let mut source = source;
     let mut chain = Vec::new();
     loop {

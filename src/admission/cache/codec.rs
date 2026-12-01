@@ -1,6 +1,5 @@
-pub(crate) use crate::codec::{codec_enum, codec_struct};
-pub use crate::codec::{
-    Codec, DecodeError, Reader, Result, Writer, DEPTH, FORMAT,
+use crate::codec::{
+    codec_enum, codec_struct, Codec, DecodeError, Reader, Result, Writer,
 };
 use alloc::vec::Vec;
 

@@ -988,9 +988,9 @@ impl Head {
     /// This preserves source evidence; it grants no construction or run permit.
     pub(crate) fn transfer_copy(
         &self,
-        meter: &mut crate::meter::Meter,
-    ) -> Result<Self, crate::meter::TransferError> {
-        use crate::meter::TransferBound;
+        meter: &mut crate::meter::transfer::TransferMeter,
+    ) -> Result<Self, crate::meter::transfer::TransferError> {
+        use crate::meter::transfer::TransferBound;
         meter.node()?;
         meter.add(
             TransferBound::Bytes,

@@ -169,7 +169,7 @@ fn prepared_role_copy_reservations_have_exact_independent_boundaries() {
         )
         .unwrap();
     let meter =
-        crate::admission::RunMeter::new(crate::admission::RunLimits::default());
+        crate::meter::RunMeter::new(crate::admission::RunLimits::default());
     Index::precharge_shape_roles(&prepared, &meter).unwrap();
     let used = meter.charges();
     assert!(used.edges >= 4 && used.work > u64::try_from(used.edges).unwrap());
@@ -181,7 +181,7 @@ fn prepared_role_copy_reservations_have_exact_independent_boundaries() {
     };
     Index::precharge_shape_roles(
         &prepared,
-        &crate::admission::RunMeter::new(exact),
+        &crate::meter::RunMeter::new(exact),
     )
     .unwrap();
     for bound in [
@@ -197,7 +197,7 @@ fn prepared_role_copy_reservations_have_exact_independent_boundaries() {
         assert_eq!(
             Index::precharge_shape_roles(
                 &prepared,
-                &crate::admission::RunMeter::new(limits)
+                &crate::meter::RunMeter::new(limits)
             ),
             Err(bound)
         );

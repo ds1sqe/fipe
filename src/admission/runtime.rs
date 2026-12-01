@@ -3,11 +3,11 @@ use super::{
     input::{AcquireError, InputDescriptor},
     producer::{Catalog, CheckedWithdrawal, Executable},
     profile::{CallId, Dispatched, Invocation, Profile},
-    Locator, RunError, RunMeter,
 };
-use crate::ir::Ingress;
+use crate::meter::{transfer::TransferMeter, Locator, RunError, RunMeter};
 use crate::{
     embed::{Outcome, Reply, Request},
+    ir::Ingress,
     value::Value,
     vm::Stop,
 };
@@ -250,7 +250,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         &self,
         root: &Value,
         coverage: super::transfer::source::Coverage,
-        meter: &mut super::transfer::Meter,
+        meter: &mut TransferMeter,
     ) -> Result<super::transfer::source::Run, super::TransferError> {
         let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
         let state = crate::vm::admission::transfer_state(
@@ -282,7 +282,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         &self,
         root: &Value,
         origin: &Executable,
-        meter: &mut super::transfer::Meter,
+        meter: &mut TransferMeter,
     ) -> Result<super::transfer::source::Run, super::TransferError> {
         meter.observe(|meter| self.transfer_export_using(root, origin, meter))
     }
@@ -295,12 +295,12 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         &self,
         root: &Value,
         origin: &Executable,
-        meter: &mut super::transfer::Meter,
+        meter: &mut TransferMeter,
     ) -> Result<super::transfer::source::Run, super::TransferError> {
         fn add_body(
             bodies: &mut Vec<usize>,
             body: usize,
-            meter: &mut super::transfer::Meter,
+            meter: &mut TransferMeter,
         ) -> Result<bool, super::TransferError> {
             meter.work(bodies.len())?;
             if bodies.contains(&body) {
@@ -464,7 +464,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         run: &super::transfer::source::Run,
         profile: Rc<Profile<'binding, H, R>>,
         fuel: Option<u64>,
-        meter: &mut super::transfer::Meter,
+        meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
         meter.observe(|meter| {
             Self::transfer_import_using(run, profile, fuel, meter)
@@ -475,7 +475,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         run: &super::transfer::source::Run,
         profile: Rc<Profile<'binding, H, R>>,
         fuel: Option<u64>,
-        meter: &mut super::transfer::Meter,
+        meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
         use super::transfer::source::Coverage;
         use crate::vm::admission as vm;
@@ -549,7 +549,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// module and global, with no result root.
     pub(super) fn capture_using(
         &self,
-        meter: &mut super::transfer::Meter,
+        meter: &mut TransferMeter,
     ) -> Result<super::transfer::source::Run, super::TransferError> {
         use super::transfer::source::Coverage;
         if !crate::vm::admission::transfer_idle(&self.machine) {
@@ -602,7 +602,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         code: &Executable,
         profile: Rc<Profile<'binding, H, R>>,
         fuel: Option<u64>,
-        meter: &mut super::transfer::Meter,
+        meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
         use super::transfer::source::Global;
         use crate::vm::admission as vm;

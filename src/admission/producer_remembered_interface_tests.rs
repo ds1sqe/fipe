@@ -242,7 +242,7 @@ fn comparisons_match_fresh_ones(warm: &CheckedSession) {
             &warm.owner.canonical,
             intrinsics,
             label,
-            &mut super::super::Meter::with_run(
+            &mut crate::meter::interface::InterfaceMeter::with_run(
                 Limits::default(),
                 Rc::new(RunMeter::new(ProducerLimits::default())),
             ),

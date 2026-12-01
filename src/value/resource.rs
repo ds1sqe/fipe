@@ -237,9 +237,13 @@ impl ResourceCache {
     pub(crate) fn transfer_snapshot(
         &self,
         meanings: usize,
-        meter: &mut crate::meter::Meter,
-    ) -> Result<Vec<(usize, Rc<()>)>, crate::meter::TransferError> {
-        use crate::meter::{Locator, TransferBound, TransferError};
+        meter: &mut crate::meter::transfer::TransferMeter,
+    ) -> Result<Vec<(usize, Rc<()>)>, crate::meter::transfer::TransferError>
+    {
+        use crate::meter::{
+            transfer::{TransferBound, TransferError},
+            Locator,
+        };
         meter.node()?;
         meter.add(TransferBound::Bytes, 8)?;
         let store = self.0.borrow().clone();

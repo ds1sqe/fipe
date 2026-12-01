@@ -1,4 +1,4 @@
-use crate::meter::{TransferBound, TransferError};
+use crate::meter::transfer::{TransferBound, TransferError};
 use alloc::string::String;
 
 /// Where a declaration lives.
@@ -17,7 +17,7 @@ pub enum Origin {
     Line(usize),
 }
 
-impl crate::meter::Meter {
+impl crate::meter::transfer::TransferMeter {
     pub(crate) fn origin(
         &mut self,
         origin: &Origin,

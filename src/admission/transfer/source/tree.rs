@@ -1,6 +1,7 @@
 //! Owned children have one parent and a greater ordinal. Registry references
 //! inside a node remain the responsibility of its product.
-use super::{invalid, Export, Import, Owner, Product, Result};
+use super::{Export, Import, Owner, Product, Result};
+use crate::meter::transfer::{invalid, TransferBound};
 use alloc::vec::Vec;
 
 pub(super) fn freeze<'a, T, N>(
@@ -23,7 +24,7 @@ pub(super) fn freeze<'a, T, N>(
         out.meter.depth(depth)?;
         if charge_ordinal {
             out.meter.edges(1)?;
-            out.meter.add(super::super::TransferBound::Bytes, 8)?;
+            out.meter.add(TransferBound::Bytes, 8)?;
         }
         out.meter.grow(nodes, 1)?;
         out.meter.grow(pending, 1)?;
@@ -70,7 +71,7 @@ pub(super) fn thaw<N, T: Product>(
         &mut Import<'_>,
     ) -> Result<T>,
 ) -> Result<T> {
-    input.meter.add(super::super::TransferBound::Bytes, 8)?;
+    input.meter.add(TransferBound::Bytes, 8)?;
     let mut locals = Locals(Vec::new());
     input.meter.grow(&mut locals.0, nodes.len())?;
     input.meter.work(nodes.len())?;

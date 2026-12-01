@@ -1,5 +1,6 @@
 use super::*;
-use crate::admission::{RunLimits, RunMeter};
+use crate::admission::RunLimits;
+use crate::meter::RunMeter;
 
 /// One interface check, with the probe memo on or bypassed: its outcome
 /// as Debug text, its run charges, and the stored probe count.
@@ -293,7 +294,7 @@ fn probe_all(
     steps: &[Step],
     bypass: bool,
 ) -> (Vec<String>, String, usize) {
-    let mut meter = Meter::new(Limits::default());
+    let mut meter = InterfaceMeter::new(Limits::default());
     let mut probes = Probes {
         bypass,
         ..Probes::default()

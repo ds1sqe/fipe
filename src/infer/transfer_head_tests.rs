@@ -1,8 +1,9 @@
 use super::*;
 use crate::admission::{
-    transfer::Meter, CheckedSession, Limits, ProducerLimits, RunBound,
-    RunError, TransferError, TransferLimits,
+    CheckedSession, Limits, ProducerLimits, RunBound, RunError, TransferError,
+    TransferLimits,
 };
+use crate::meter::transfer::TransferMeter;
 
 #[test]
 fn checked_head_copy_pays_its_exact_node_bound() {
@@ -35,9 +36,9 @@ fn checked_head_copy_pays_its_exact_node_bound() {
         },
         ..TransferLimits::default()
     };
-    let mut exact = Meter::new(limits).unwrap();
+    let mut exact = TransferMeter::new(limits).unwrap();
     assert_eq!(head.transfer_copy(&mut exact).unwrap(), *head);
-    let mut short = Meter::new(TransferLimits {
+    let mut short = TransferMeter::new(TransferLimits {
         run: crate::admission::RunLimits {
             nodes: 0,
             ..limits.run

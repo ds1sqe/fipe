@@ -134,7 +134,7 @@ pub fn bounded(bound: TransferBound) -> TransferError {
     }
 }
 
-pub struct Meter {
+pub struct TransferMeter {
     pub(crate) run: Rc<RunMeter>,
     pub(crate) limits: TransferLimits,
     pub(crate) used: TransferCharges,
@@ -147,7 +147,7 @@ pub struct Meter {
     pub(crate) trusted: bool,
     pub(crate) allocations: Rc<crate::meter::TransferAllocations>,
 }
-impl Meter {
+impl TransferMeter {
     /// This meter, charging no transfer quota from now on.
     pub(crate) const fn trusted(mut self) -> Self {
         self.trusted = true;

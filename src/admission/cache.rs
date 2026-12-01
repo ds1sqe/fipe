@@ -11,18 +11,15 @@
 //! the payload and of the base entries it was encoded over.
 pub mod codec;
 pub use super::transfer::source::Base;
-pub use crate::codec::sha256;
-pub use codec::{Codec, DecodeError, Reader, Writer};
+use crate::codec::{sha256, DecodeError};
 
 use super::{
     producer::{Code, Producer},
-    transfer::{
-        source::{self, Graph, Product},
-        Meter, TransferError, TransferLimits,
-    },
+    transfer::source::{self, Graph, Product},
     Charges, Interface, Limits,
 };
 use crate::ir::Assessment;
+use crate::meter::transfer::{TransferError, TransferLimits, TransferMeter};
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use sha256::Sha256;
 
@@ -53,7 +50,7 @@ pub struct Side {
     pub ingress: Option<Assessment>,
     pub next_generation: u64,
 }
-codec::codec_struct!(Side {
+crate::codec::codec_struct!(Side {
     totals,
     warnings,
     written,
@@ -65,8 +62,8 @@ codec::codec_struct!(Side {
 // and the store is trusted like the binary, so nothing is charged. The run
 // limits stay unbounded for the encode-side copiers that charge the run
 // meter directly. The depth bound stays the transfer's.
-pub(super) fn meter() -> Result<Meter, TransferError> {
-    Meter::new(TransferLimits {
+pub(super) fn meter() -> Result<TransferMeter, TransferError> {
+    TransferMeter::new(TransferLimits {
         run: super::RunLimits {
             nodes: usize::MAX,
             edges: usize::MAX,
@@ -79,7 +76,7 @@ pub(super) fn meter() -> Result<Meter, TransferError> {
         roots: usize::MAX,
         ..TransferLimits::default()
     })
-    .map(Meter::trusted)
+    .map(TransferMeter::trusted)
 }
 
 /// Encode `value` with its side record over `base`, and the base that a
@@ -221,7 +218,7 @@ impl Key {
     fn new(kind: Kind, build: &Digest) -> Self {
         let mut key = Self(Sha256::new());
         key.bytes(b"fipe-cache");
-        key.uint(codec::FORMAT);
+        key.uint(crate::codec::FORMAT);
         key.uint(kind as u64);
         key.0.update(build);
         key
@@ -270,7 +267,7 @@ pub(super) fn seal(
     let sum = checksum(payload);
     let mut bytes = Vec::with_capacity(payload.len() + 120);
     bytes.extend_from_slice(MAGIC);
-    bytes.extend_from_slice(&codec::FORMAT.to_le_bytes());
+    bytes.extend_from_slice(&crate::codec::FORMAT.to_le_bytes());
     bytes.push(kind as u8);
     bytes.extend_from_slice(build);
     bytes.extend_from_slice(key);
@@ -305,7 +302,7 @@ pub(super) fn open<'a>(
     if take(MAGIC.len())? != MAGIC {
         return Err(Miss::Header);
     }
-    if take(8)? != codec::FORMAT.to_le_bytes() {
+    if take(8)? != crate::codec::FORMAT.to_le_bytes() {
         return Err(Miss::Format);
     }
     if take(1)? != [kind as u8] {

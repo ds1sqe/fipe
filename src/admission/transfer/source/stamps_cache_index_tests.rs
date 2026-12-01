@@ -1,11 +1,13 @@
 use super::*;
-use crate::admission::{transfer::Meter, TransferError, TransferLimits};
+use crate::admission::{TransferError, TransferLimits};
+use crate::meter::transfer::TransferMeter;
 
 #[test]
 fn reconstruction_refuses_one_stamp_for_two_meanings() {
     crate::admission::transfer::source::test_fresh_stamps(2, |fresh| {
         let rebuild = |entries: &[(usize, usize)]| {
-            let mut meter = Meter::new(TransferLimits::default()).unwrap();
+            let mut meter =
+                TransferMeter::new(TransferLimits::default()).unwrap();
             ResourceCache::transfer_reconstruct(
                 entries,
                 fresh,

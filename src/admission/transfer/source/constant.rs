@@ -1,7 +1,8 @@
 //! Prepared constants keep their nominal roots in the shared registry, while
 //! their owned children use a separate flat arena.
-use super::{invalid, Export, Import, Product, Ref, Result};
-use crate::admission::cache::codec::{codec_enum, codec_struct};
+use super::{Export, Import, Product, Ref, Result};
+use crate::codec::{codec_enum, codec_struct};
+use crate::meter::transfer::{invalid, TransferBound};
 use crate::{ir::Constant, token::Magnitude, value::Meaning};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 
@@ -49,7 +50,7 @@ fn children(
     let mut values = crate::admission::producer::Constants(Vec::new());
     input.meter.payload::<Constant>(indices.len())?;
     input.meter.add(
-        super::super::TransferBound::Bytes,
+        TransferBound::Bytes,
         indices.len().checked_mul(8).ok_or_else(invalid)?,
     )?;
     input.meter.grow(&mut values.0, indices.len())?;
@@ -64,7 +65,7 @@ impl Product for Constant {
     fn freeze(&self, out: &mut Export<'_>) -> Result<Frozen> {
         let nodes =
             super::tree::freeze(self, out, true, |value, enqueue, out| {
-                out.meter.add(super::super::TransferBound::Bytes, 1)?;
+                out.meter.add(TransferBound::Bytes, 1)?;
                 let node = match value {
                     Self::Unit => Node::Unit,
                     Self::Integer {
@@ -81,7 +82,7 @@ impl Product for Constant {
                     | Self::Tuple(parts)
                     | Self::Record { fields: parts, .. } => {
                         out.meter.payload::<Self>(parts.len())?;
-                        out.meter.add(super::super::TransferBound::Bytes, 8)?;
+                        out.meter.add(TransferBound::Bytes, 8)?;
                         let mut children = Vec::new();
                         out.meter.grow(&mut children, parts.len())?;
                         for child in parts {
@@ -121,13 +122,13 @@ impl Product for Constant {
     }
     fn thaw(frozen: &mut Frozen, input: &mut Import<'_>) -> Result<Self> {
         super::tree::thaw(&mut frozen.0, input, |node, child, input| {
-            input.meter.add(super::super::TransferBound::Bytes, 1)?;
+            input.meter.add(TransferBound::Bytes, 1)?;
             match &*node {
                 Node::Sequence(parts)
                 | Node::Tuple(parts)
                 | Node::Record { fields: parts, .. } => {
                     input.meter.add(
-                        super::super::TransferBound::Bytes,
+                        TransferBound::Bytes,
                         if matches!(node, Node::Record { .. }) {
                             24
                         } else {
@@ -181,7 +182,7 @@ impl Product for Constant {
                     target,
                     value,
                 } => {
-                    input.meter.add(super::super::TransferBound::Bytes, 8)?;
+                    input.meter.add(TransferBound::Bytes, 8)?;
                     let source = Rc::<Meaning>::thaw(source, input)?;
                     let target = Rc::<Meaning>::thaw(target, input)?;
                     input.meter.allocation::<Self>(1)?;

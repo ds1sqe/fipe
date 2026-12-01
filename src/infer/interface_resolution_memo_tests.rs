@@ -30,7 +30,7 @@ fn projector_rechecks_a_bound_file_and_its_expression() {
         }],
     )
     .unwrap();
-    let mut meter = Meter::new(Limits::default());
+    let mut meter = InterfaceMeter::new(Limits::default());
     let mut probes = Probes::default();
     let mut projector = Projector::new(
         &declarations,
@@ -68,7 +68,7 @@ fn resolutions(
     inputs: &[ResolutionInput],
     bypass: bool,
 ) -> Vec<Rc<Resolved>> {
-    let mut meter = Meter::new(Limits::default());
+    let mut meter = InterfaceMeter::new(Limits::default());
     let mut probes = Probes {
         bypass,
         ..Probes::default()

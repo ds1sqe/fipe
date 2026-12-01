@@ -1,8 +1,8 @@
 use super::*;
 use crate::admission::{
-    transfer::Meter, Executable, Limits, ProducerLimits, RunError,
-    TransferError, TransferLimits,
+    Executable, Limits, ProducerLimits, RunError, TransferError, TransferLimits,
 };
+use crate::meter::transfer::TransferMeter;
 
 #[test]
 fn transfer_selects_only_pending_initializers_needed_by_unset_reads() {
@@ -54,7 +54,7 @@ fn transfer_selects_only_pending_initializers_needed_by_unset_reads() {
     machine.initialized.resize(tables.modules.len(), false);
     drop(tables);
     machine.program = Some(Rc::clone(&program));
-    let mut meter = Meter::new(TransferLimits::default()).unwrap();
+    let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
     assert_eq!(
         transfer_pending_initializers(&machine, &sites, &mut meter).unwrap(),
         [(module, init)]

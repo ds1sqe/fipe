@@ -37,7 +37,7 @@ fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_
                 .unwrap();
         assert_eq!(result.0, expected);
         assert_eq!(ordinary.spent(), fuel);
-        let meter = Rc::new(crate::admission::RunMeter::new(
+        let meter = Rc::new(crate::meter::RunMeter::new(
             crate::admission::RunLimits::default(),
         ));
         let checked = Work::bounded_with_left(Rc::clone(&meter), Some(fuel));
@@ -53,7 +53,7 @@ fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_
             continue;
         }
         for guarded in [false, true] {
-            let meter = Rc::new(crate::admission::RunMeter::new(
+            let meter = Rc::new(crate::meter::RunMeter::new(
                 crate::admission::RunLimits::default(),
             ));
             let work = if guarded {
@@ -83,7 +83,7 @@ fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_
             &arguments,
             &witnesses,
             &tables,
-            &Work::bounded(Rc::new(crate::admission::RunMeter::new(exact))),
+            &Work::bounded(Rc::new(crate::meter::RunMeter::new(exact))),
         )
         .unwrap();
         for bound in [
@@ -98,7 +98,7 @@ fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_
                 crate::admission::RunBound::Work => limits.work -= 1,
                 crate::admission::RunBound::Members => unreachable!(),
             }
-            let meter = Rc::new(crate::admission::RunMeter::new(limits));
+            let meter = Rc::new(crate::meter::RunMeter::new(limits));
             assert!(matches!(
                 predicate_meanings(
                     &arguments,

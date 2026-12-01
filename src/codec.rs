@@ -27,7 +27,7 @@ pub enum DecodeError {
     /// Nesting exceeds the codec's bound.
     Depth,
     /// The decoded graph failed the transfer reconstruction checks.
-    Thaw(crate::meter::TransferError),
+    Thaw(crate::meter::transfer::TransferError),
 }
 
 pub type Result<T> = core::result::Result<T, DecodeError>;

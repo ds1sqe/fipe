@@ -10,11 +10,11 @@ use crate::value::Value;
 #[test]
 fn derived_defaults_and_bound_roots_roundtrip() {
     fn roundtrip<T: Product + PartialEq + core::fmt::Debug>(value: T) {
-        let mut meter = Meter::new(TransferLimits::default()).unwrap();
+        let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
         let mut export = Export::new(&mut meter);
         let mut frozen = value.freeze(&mut export).unwrap();
         assert!(export.finish().unwrap().is_empty());
-        let mut meter = Meter::new(TransferLimits::default()).unwrap();
+        let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
         let mut input = Import {
             meter: &mut meter,
             locals: Vec::new(),
@@ -141,7 +141,7 @@ fn pending_initializer_runs_once_before_root_and_never_source_main() {
         allocations: 256 * 1024 * 1024,
         ..TransferLimits::default()
     };
-    let mut meter = Meter::new(limits).unwrap();
+    let mut meter = TransferMeter::new(limits).unwrap();
     let mut run = Owner::new(
         machine
             .transfer_export(
@@ -210,7 +210,7 @@ fn pending_initializer_runs_once_before_root_and_never_source_main() {
     }
     staged.coverage = coverage;
     assert!(!staged.coverage.bodies[staged.program.main]);
-    let mut meter = Meter::new(limits).unwrap();
+    let mut meter = TransferMeter::new(limits).unwrap();
     let snapshot = Snapshot::freeze(run.get(), &mut meter).unwrap();
     let packet = super::super::super::TransferPacket {
         schema: super::super::super::SCHEMA,
@@ -297,7 +297,7 @@ fn complete_checked_source_and_captured_alias_roundtrip() {
         allocations: 256 * 1024 * 1024,
         ..TransferLimits::default()
     };
-    let mut meter = Meter::new(generous).unwrap();
+    let mut meter = TransferMeter::new(generous).unwrap();
     let run = Owner::new(
         machine
             .transfer_export(
@@ -320,7 +320,7 @@ fn complete_checked_source_and_captured_alias_roundtrip() {
     };
     assert!(original.program.constants.iter().any(|value| matches!(value, Value::Text(text) if Rc::ptr_eq(text, original_text))));
     std::thread::spawn(move || {
-        let mut meter = Meter::new(generous).unwrap();
+        let mut meter = TransferMeter::new(generous).unwrap();
         let restored = Owner::new(snapshot.thaw(&mut meter).unwrap());
         let restored = restored.0.as_ref().unwrap();
         let Value::Function(function) = &restored.root else { panic!("restored closure") };
@@ -376,7 +376,7 @@ fn owned_graph_preserves_pack_associations_and_witness_array_classes() {
         allocations: 256 * 1024 * 1024,
         ..TransferLimits::default()
     };
-    let mut meter = Meter::new(limits).unwrap();
+    let mut meter = TransferMeter::new(limits).unwrap();
     let mut run = Owner::new(
         machine
             .transfer_export(
@@ -451,7 +451,7 @@ fn owned_graph_preserves_pack_associations_and_witness_array_classes() {
     ]));
     let mut snapshot = Snapshot::freeze(run.get(), &mut meter).unwrap();
     std::thread::spawn(move || {
-        let mut meter = Meter::new(limits).unwrap();
+        let mut meter = TransferMeter::new(limits).unwrap();
         let restored = Owner::new(snapshot.thaw(&mut meter).unwrap());
         let Value::Tuple(values) = &restored.get().root else {
             panic!("identity tuple")
@@ -552,7 +552,7 @@ fn retargeted_writer_exports_bodies_without_delivery_input() {
     let _ = machine.run(code, RunLimits::default()).unwrap();
     let root = machine.retain_result().unwrap();
     let limits = TransferLimits::default();
-    let mut meter = Meter::new(limits).unwrap();
+    let mut meter = TransferMeter::new(limits).unwrap();
     let run = Owner::new(
         machine
             .transfer_export(
@@ -569,7 +569,7 @@ fn retargeted_writer_exports_bodies_without_delivery_input() {
     let definitions = run.get().program.definitions.clone();
     let bodies = run.get().program.bodies.len();
     let mut snapshot = Snapshot::freeze(run.get(), &mut meter).unwrap();
-    let mut meter = Meter::new(limits).unwrap();
+    let mut meter = TransferMeter::new(limits).unwrap();
     let restored = Owner::new(snapshot.thaw(&mut meter).unwrap());
     assert_eq!(restored.get().program.definitions, definitions);
     assert_eq!(restored.get().program.bodies.len(), bodies);
@@ -643,8 +643,7 @@ fn imported_code_never_lowers_unrelated_definitions() {
     .unwrap_or_else(|error| panic!("import: {:?}", error.into_parts().1));
     let installed = destination.terminal_code().unwrap();
     for imported in [root.origin.as_ref().unwrap(), &installed] {
-        let meter =
-            Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+        let meter = Rc::new(crate::meter::RunMeter::new(RunLimits::default()));
         let latest = imported.0.owner.latest(&meter).unwrap().unwrap();
         assert!(!Rc::ptr_eq(&latest, &imported.0.catalog));
         assert_eq!(counts(imported), expected, "import preserves the program");

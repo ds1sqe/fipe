@@ -1,5 +1,6 @@
 use super::{tests::shared, *};
-use crate::admission::{RunBound, RunLimits, RunMeter};
+use crate::admission::{RunBound, RunLimits};
+use crate::meter::RunMeter;
 use alloc::rc::Rc;
 #[test]
 fn bounded_occurrence_prices_keep_original_fuel_and_stop_shared_dags() {

@@ -3,7 +3,7 @@
 //! refuse; outcomes otherwise stay unchanged.
 mod source_run;
 
-use super::{Locator, RunBound, RunError, RunMeter};
+use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::{
     ir,
     value::{resource::Forest, Prelude, Value},

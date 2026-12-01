@@ -31,7 +31,7 @@ fn popped_values_stay_owned_through_checked_projection_refusal() {
                     main: 0,
                     input: None,
                 };
-                let meter = Rc::new(crate::admission::RunMeter::new(
+                let meter = Rc::new(crate::meter::RunMeter::new(
                     crate::admission::RunLimits {
                         nodes: 128,
                         edges: 128,

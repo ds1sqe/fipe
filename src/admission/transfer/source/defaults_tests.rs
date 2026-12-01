@@ -1,6 +1,7 @@
 extern crate std;
 use super::*;
-use crate::admission::{transfer::Meter, TransferLimits};
+use crate::admission::TransferLimits;
+use crate::meter::transfer::TransferMeter;
 
 #[test]
 fn deep_default_metadata_copies_and_drops_on_a_small_stack() {
@@ -19,11 +20,11 @@ fn deep_default_metadata_copies_and_drops_on_a_small_stack() {
                 depth: 10_001,
                 ..TransferLimits::default()
             };
-            let mut meter = Meter::new(limits).unwrap();
+            let mut meter = TransferMeter::new(limits).unwrap();
             let mut out = Export::new(&mut meter);
             let mut frozen = source.get().freeze(&mut out).unwrap();
             assert_eq!(frozen.0.len(), 10_001);
-            let mut short = Meter::new(TransferLimits {
+            let mut short = TransferMeter::new(TransferLimits {
                 depth: 10_000,
                 ..limits
             })
@@ -36,7 +37,7 @@ fn deep_default_metadata_copies_and_drops_on_a_small_stack() {
                     ..
                 })
             ));
-            let mut meter = Meter::new(limits).unwrap();
+            let mut meter = TransferMeter::new(limits).unwrap();
             let mut input = Import {
                 meter: &mut meter,
                 locals: Vec::new(),

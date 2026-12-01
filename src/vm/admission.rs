@@ -3,8 +3,8 @@ mod prototype;
 
 use crate::{
     admission::producer::Space,
-    admission::{RunBound, RunMeter},
     ir::{self, Type},
+    meter::{transfer::TransferMeter, RunBound, RunMeter},
     value::resource::Forest,
 };
 use alloc::rc::Rc;
@@ -3254,7 +3254,7 @@ pub struct TransferState {
 pub fn transfer_state(
     machine: &super::Machine,
     coverage: &crate::admission::transfer::source::Coverage,
-    meter: &mut crate::admission::transfer::Meter,
+    meter: &mut TransferMeter,
 ) -> Result<TransferState, crate::admission::TransferError> {
     use crate::admission::{transfer::source::Global, RunError};
     if !transfer_idle(machine) {
@@ -3313,7 +3313,7 @@ pub fn transfer_state(
 pub fn transfer_install(
     machine: &mut super::Machine,
     run: &crate::admission::transfer::source::Run,
-    meter: &mut crate::admission::transfer::Meter,
+    meter: &mut TransferMeter,
 ) -> Result<(), crate::admission::TransferError> {
     use crate::admission::transfer::source::Global;
     let mut globals = alloc::vec::Vec::new();
@@ -3353,7 +3353,7 @@ pub fn transfer_global(
 pub fn transfer_pending_initializers(
     machine: &super::Machine,
     sites: &[(usize, usize)],
-    meter: &mut crate::admission::transfer::Meter,
+    meter: &mut TransferMeter,
 ) -> Result<alloc::vec::Vec<(usize, usize)>, crate::admission::TransferError> {
     use crate::admission::{Locator, RunError};
     let invalid = || RunError::InvalidReference {
@@ -3537,7 +3537,7 @@ pub fn transfer_check_coverage(
 pub fn transfer_dependencies(
     program: &crate::mir::Program,
     sites: &[(usize, usize)],
-    meter: &mut crate::admission::transfer::Meter,
+    meter: &mut TransferMeter,
 ) -> Result<
     crate::admission::transfer::source::Coverage,
     crate::admission::TransferError,

@@ -1,5 +1,6 @@
 use super::*;
-use crate::admission::{producer::Constants, RunBound, RunLimits, RunMeter};
+use crate::admission::{producer::Constants, RunBound, RunLimits};
+use crate::meter::RunMeter;
 use alloc::rc::Rc;
 
 #[test]

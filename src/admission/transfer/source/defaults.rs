@@ -1,6 +1,7 @@
 //! Constructor defaults retain their actual source links in a flat tree.
-use super::{invalid, Export, Import, Owner, Product, Result};
-use crate::admission::cache::codec::{codec_enum, codec_struct};
+use super::{Export, Import, Owner, Product, Result};
+use crate::codec::{codec_enum, codec_struct};
+use crate::meter::transfer::{invalid, TransferBound};
 use crate::{token::Span, typed::DefaultValue, types::Type};
 use alloc::{boxed::Box, vec::Vec};
 
@@ -192,13 +193,13 @@ impl Product for DefaultValue {
     fn freeze(&self, out: &mut Export<'_>) -> Result<Frozen> {
         let nodes =
             super::tree::freeze(self, out, true, |value, enqueue, out| {
-                out.meter.add(super::super::TransferBound::Bytes, 1)?;
+                out.meter.add(TransferBound::Bytes, 1)?;
                 let node = match value {
                     Self::Record { ty, fields } => {
                         out.meter
                             .payload::<(Span, Type, Self)>(fields.len())?;
                         let ty = ty.freeze(out)?;
-                        out.meter.add(super::super::TransferBound::Bytes, 8)?;
+                        out.meter.add(TransferBound::Bytes, 8)?;
                         let mut copied = Vec::new();
                         out.meter.grow(&mut copied, fields.len())?;
                         for (span, ty, child) in fields {
@@ -225,11 +226,11 @@ impl Product for DefaultValue {
     }
     fn thaw(frozen: &mut Frozen, input: &mut Import<'_>) -> Result<Self> {
         super::tree::thaw(&mut frozen.0, input, |node, child, input| {
-            input.meter.add(super::super::TransferBound::Bytes, 1)?;
+            input.meter.add(TransferBound::Bytes, 1)?;
             let value = match node {
                 Node::Record { ty, fields } => {
                     input.meter.add(
-                        super::super::TransferBound::Bytes,
+                        TransferBound::Bytes,
                         fields
                             .len()
                             .checked_mul(8)
@@ -256,7 +257,7 @@ impl Product for DefaultValue {
                     value.take()
                 }
                 Node::Array { ty, element } => {
-                    input.meter.add(super::super::TransferBound::Bytes, 8)?;
+                    input.meter.add(TransferBound::Bytes, 8)?;
                     input.meter.payload::<Self>(1)?;
                     let mut ty = Owner::new(Type::thaw(ty, input)?);
                     input.meter.allocation::<Self>(1)?;

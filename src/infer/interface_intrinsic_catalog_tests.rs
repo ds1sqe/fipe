@@ -12,7 +12,7 @@ fn private_context_includes_original_prelude_public_interface_excludes_it() {
         &declarations,
         SourceContext::raw(&[]),
         Limits::default(),
-        Rc::new(crate::admission::RunMeter::new(
+        Rc::new(crate::meter::RunMeter::new(
             crate::admission::RunLimits::default(),
         )),
     )

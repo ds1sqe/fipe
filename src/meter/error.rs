@@ -1,5 +1,5 @@
 //! Guarded execution error and locator boundary. No executable indexes are permits.
-use super::{Error, RunBound};
+use super::{interface::Error, RunBound};
 use crate::token::Span;
 
 /// Bounded original-source coordinates, without copied source or value dumps.

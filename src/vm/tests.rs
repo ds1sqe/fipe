@@ -15,7 +15,7 @@ fn original_machine_release_sites_drain_deep_values_after_exhaustion() {
                 for _ in 0..20_000 {
                     value = Value::Tuple(Rc::new(alloc::vec![value]));
                 }
-                let meter = Rc::new(crate::admission::RunMeter::new(
+                let meter = Rc::new(crate::meter::RunMeter::new(
                     crate::admission::RunLimits {
                         work: 0,
                         ..crate::admission::RunLimits::default()

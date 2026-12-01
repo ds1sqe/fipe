@@ -34,9 +34,12 @@ impl ResourceCache {
         entries: &[(usize, usize)],
         stamps: &FreshStamps<'_>,
         meanings: usize,
-        meter: &mut crate::meter::Meter,
-    ) -> Result<Self, crate::meter::TransferError> {
-        use crate::meter::{Locator, TransferBound, TransferError};
+        meter: &mut crate::meter::transfer::TransferMeter,
+    ) -> Result<Self, crate::meter::transfer::TransferError> {
+        use crate::meter::{
+            transfer::{TransferBound, TransferError},
+            Locator,
+        };
         let invalid = || TransferError::InvalidPacket {
             at: Locator::default(),
         };

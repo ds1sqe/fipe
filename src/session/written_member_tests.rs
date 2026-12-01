@@ -1,5 +1,6 @@
 use super::*;
-use crate::admission::{RunLimits, RunMeter};
+use crate::admission::RunLimits;
+use crate::meter::RunMeter;
 use alloc::rc::Rc;
 
 fn unit(session: &mut Session, text: &str) -> crate::ir::Unit {

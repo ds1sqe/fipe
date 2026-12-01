@@ -1,6 +1,7 @@
 //! Known facts are owned trees; their packet representation is a flat arena.
-use super::{invalid, Export, Import, Owner, Product, Result};
-use crate::admission::cache::codec::codec_struct;
+use super::{Export, Import, Owner, Product, Result};
+use crate::codec::codec_struct;
+use crate::meter::transfer::{invalid, TransferBound};
 use crate::{
     limits::known::{Failure, Feed, Function, Known, Range, Take},
     types::{Type, TypeName},
@@ -61,12 +62,12 @@ codec_struct!(FrozenFunction {
 impl Product for Known {
     type Owned = Frozen;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Frozen> {
-        out.meter.add(super::super::TransferBound::Bytes, 8)?;
+        out.meter.add(TransferBound::Bytes, 8)?;
         let nodes =
             super::tree::freeze(self, out, false, |value, enqueue, out| {
-                out.meter.add(super::super::TransferBound::Bytes, 10)?;
+                out.meter.add(TransferBound::Bytes, 10)?;
                 out.meter.add(
-                    super::super::TransferBound::Bytes,
+                    TransferBound::Bytes,
                     value.parts.len().checked_mul(8).ok_or_else(invalid)?,
                 )?;
                 let mut parts = Vec::new();
@@ -86,13 +87,13 @@ impl Product for Known {
                 if element.is_some() {
                     out.meter.payload::<Self>(1)?;
                     out.meter.edges(1)?;
-                    out.meter.add(super::super::TransferBound::Bytes, 8)?;
+                    out.meter.add(TransferBound::Bytes, 8)?;
                 }
                 let function = if let Some(function) = &value.function {
                     out.meter.payload::<Function>(1)?;
                     out.meter.node()?;
                     out.meter.edges(1)?;
-                    out.meter.add(super::super::TransferBound::Bytes, 8)?;
+                    out.meter.add(TransferBound::Bytes, 8)?;
                     Some(FrozenFunction {
                         parameters: function.parameters.freeze(out)?,
                         result: enqueue(&function.result, out)?,
@@ -124,7 +125,7 @@ impl Product for Known {
     fn thaw(frozen: &mut Frozen, input: &mut Import<'_>) -> Result<Self> {
         super::tree::thaw(&mut frozen.nodes, input, |node, child, input| {
             input.meter.add(
-                super::super::TransferBound::Bytes,
+                TransferBound::Bytes,
                 10_usize
                     .checked_add(
                         node.parts.len().checked_mul(8).ok_or_else(invalid)?,

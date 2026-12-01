@@ -298,9 +298,7 @@ fn refused_entry_preserves_entire_old_machine_and_fuel() {
     // Later lines moved `running` into their newer snapshot; the ordinary
     // Machine runs that same latest program.
     let latest = running
-        .in_latest(&Rc::new(crate::admission::RunMeter::new(
-            RunLimits::default(),
-        )))
+        .in_latest(&Rc::new(crate::meter::RunMeter::new(RunLimits::default())))
         .unwrap();
     let mut control = Machine::new(Some(1_000_000));
     control.begin(&latest.0.program);
@@ -456,7 +454,7 @@ fn retargeted_writer_rejects_withdrawn_and_reused_definitions() {
     let indices = old.1.as_ref().unwrap();
     assert!(!indices.is_empty());
     source.withdraw(&ticket).unwrap().unwrap();
-    let limits = Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+    let limits = Rc::new(crate::meter::RunMeter::new(RunLimits::default()));
     assert!(matches!(
         old.in_latest(&limits),
         Err(RunError::StaleContext { .. })
@@ -464,7 +462,7 @@ fn retargeted_writer_rejects_withdrawn_and_reused_definitions() {
     let replacement =
         checked(&mut source, "impl P: Show { show = self => \"new\" }");
     assert_eq!(replacement.1.as_ref().unwrap(), indices);
-    let limits = Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+    let limits = Rc::new(crate::meter::RunMeter::new(RunLimits::default()));
     assert!(matches!(
         old.in_latest(&limits),
         Err(RunError::StaleContext { .. })
@@ -479,7 +477,7 @@ fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
     let writer =
         checked(&mut source, "impl P: Show { show = self => \"written\" }");
     let control = checked(&mut source, "0");
-    let meter = Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+    let meter = Rc::new(crate::meter::RunMeter::new(RunLimits::default()));
     let latest = writer.in_latest(&meter).unwrap();
     assert!(Rc::ptr_eq(
         writer.1.as_ref().unwrap(),
@@ -495,7 +493,7 @@ fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
         input: None,
     };
     let direct_meter =
-        Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+        Rc::new(crate::meter::RunMeter::new(RunLimits::default()));
     let mut direct =
         crate::compile::admission::compile(&unit, Rc::clone(&direct_meter))
             .unwrap();
@@ -510,13 +508,13 @@ fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
         ..unit
     };
     let empty_meter =
-        Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+        Rc::new(crate::meter::RunMeter::new(RunLimits::default()));
     let mut without =
         crate::compile::admission::compile(&empty, Rc::clone(&empty_meter))
             .unwrap();
     let without_source = Executable(Rc::clone(&writer.0), None, None, writer.3);
     let without_meter =
-        Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+        Rc::new(crate::meter::RunMeter::new(RunLimits::default()));
     let _ = without_source.in_latest(&without_meter).unwrap();
     let retarget = meter.charges();
     let no_source = without_meter.charges();
@@ -561,7 +559,7 @@ fn retargeted_nonwriter_preparation_counts() {
     checked(&mut source, "g: () -> String = u => (P 1).show");
     let code = checked(&mut source, "0");
     checked(&mut source, "1");
-    let meter = Rc::new(crate::admission::RunMeter::new(RunLimits::default()));
+    let meter = Rc::new(crate::meter::RunMeter::new(RunLimits::default()));
     let _ = code.in_latest(&meter).unwrap();
     assert_eq!(
         meter.charges(),

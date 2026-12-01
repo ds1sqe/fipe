@@ -1,8 +1,9 @@
 use super::*;
 use crate::admission::{
-    transfer::Meter, CheckedSession, Limits, ProducerLimits, RunBound,
-    RunError, TransferError, TransferLimits,
+    CheckedSession, Limits, ProducerLimits, RunBound, RunError, TransferError,
+    TransferLimits,
 };
+use crate::meter::transfer::TransferMeter;
 
 #[test]
 fn checked_cache_copy_and_reconstruction_have_exact_bounds() {
@@ -29,7 +30,7 @@ fn checked_cache_copy_and_reconstruction_have_exact_bounds() {
     let code = report.executable().expect("genuine checked catalog");
     let tables = code.0.catalog.tables.borrow();
     let source = &tables.resource_cache;
-    let mut measured = Meter::new(TransferLimits::default()).unwrap();
+    let mut measured = TransferMeter::new(TransferLimits::default()).unwrap();
     let entries = source
         .transfer_snapshot(tables.meanings.len(), &mut measured)
         .unwrap();
@@ -38,7 +39,7 @@ fn checked_cache_copy_and_reconstruction_have_exact_bounds() {
     for nodes in [required, required - 1] {
         let mut limits = TransferLimits::default();
         limits.run.nodes = nodes;
-        let mut meter = Meter::new(limits).unwrap();
+        let mut meter = TransferMeter::new(limits).unwrap();
         let copied =
             source.transfer_snapshot(tables.meanings.len(), &mut meter);
         if nodes == required {
@@ -64,7 +65,7 @@ fn checked_cache_copy_and_reconstruction_have_exact_bounds() {
             for nodes in [required, required - 1] {
                 let mut limits = TransferLimits::default();
                 limits.run.nodes = nodes;
-                let mut meter = Meter::new(limits).unwrap();
+                let mut meter = TransferMeter::new(limits).unwrap();
                 let rebuilt = ResourceCache::transfer_reconstruct(
                     &indexes,
                     fresh,

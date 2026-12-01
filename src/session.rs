@@ -488,7 +488,7 @@ impl Session {
         &self,
         line: Accepted,
         checkpoint: Option<&Last>,
-        limits: crate::meter::Limits,
+        limits: crate::meter::interface::Limits,
         meter: &alloc::rc::Rc<crate::meter::RunMeter>,
     ) -> Result<
         Option<crate::admission::producer::WithdrawalPreview>,

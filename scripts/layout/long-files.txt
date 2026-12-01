@@ -1,10 +1,10 @@
 1047 library/std/codec/csv.fipe
 1232 library/std/codec/json.fipe
 2297 library/std/codec/yaml.fipe
-1013 src/admission.rs
+1012 src/admission.rs
 1314 src/admission/cache/tests.rs
 9452 src/admission/graph.rs
-3945 src/admission/producer.rs
+3944 src/admission/producer.rs
 3020 src/admission/runtime.rs
 2601 src/admission/transfer/source.rs
 1073 src/check/evaluate.rs
@@ -19,12 +19,12 @@
 2057 src/infer/claims.rs
 1863 src/infer/dot.rs
 1019 src/infer/hidden.rs
-4855 src/infer/interface.rs
+4854 src/infer/interface.rs
 1729 src/infer/lower.rs
 1034 src/infer/record.rs
 3778 src/infer/spots.rs
 1071 src/parse.rs
-4059 src/resolve.rs
+4042 src/resolve.rs
 1294 src/session.rs
 1068 src/typed.rs
 2167 src/types.rs

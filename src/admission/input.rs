@@ -1,6 +1,7 @@
 //! Delayed host input: what a run's input spot takes, described before the
 //! caller reads anything, and the refusal of a combined read-and-run entry.
-use super::{Executable, RunError, RunLimits, RunMeter};
+use super::{Executable, RunError, RunLimits};
+use crate::meter::RunMeter;
 use crate::{ir, value::Prelude};
 use alloc::rc::Rc;
 

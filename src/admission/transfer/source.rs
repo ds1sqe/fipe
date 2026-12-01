@@ -1,13 +1,10 @@
 //! Owned source products. Shared ownership becomes typed private ordinals;
 //! source syntax, compiler bodies and handler proof remain distinct.
-use super::{invalid, Meter, TransferError};
-use crate::admission::cache::{
-    codec::{self, Result as Decoded},
-    Codec, DecodeError, Reader, Writer,
-};
-use alloc::{
-    boxed::Box, collections::BTreeMap, rc::Rc, string::String, vec::Vec,
-};
+use crate::codec::{Codec, DecodeError, Reader, Result as Decoded, Writer};
+use crate::meter::transfer::TransferBound;
+use crate::meter::transfer::{invalid, TransferError, TransferMeter};
+use alloc::collections::BTreeMap;
+use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::marker::PhantomData;
 
 type Result<T> = core::result::Result<T, TransferError>;
@@ -70,7 +67,7 @@ impl<T: Product> Owner<T> {
     fn thaw_leaf(
         &mut self,
         input: &mut Import<'_>,
-        copy: impl FnOnce(&T, &mut Meter) -> Result<T>,
+        copy: impl FnOnce(&T, &mut TransferMeter) -> Result<T>,
     ) -> Result<T> {
         if input.moving {
             self.0.take().ok_or_else(invalid)
@@ -104,7 +101,7 @@ macro_rules! copied_scalar {
                     out.meter.work(1)?;
                 }
                 let $value = self;
-                out.meter.add(super::TransferBound::Bytes, $bytes)?;
+                out.meter.add(TransferBound::Bytes, $bytes)?;
                 Ok(*self)
             }
             fn thaw(value: &mut Self, input: &mut Import<'_>) -> Result<Self> {
@@ -112,7 +109,7 @@ macro_rules! copied_scalar {
                     input.meter.work(1)?;
                 }
                 let $value = &*value;
-                input.meter.add(super::TransferBound::Bytes, $bytes)?;
+                input.meter.add(TransferBound::Bytes, $bytes)?;
                 Ok(*value)
             }
             fn refs(
@@ -513,11 +510,11 @@ impl Product for String {
 
 fn freeze_vector<T: Product>(
     len: usize,
-    meter: &mut Meter,
+    meter: &mut TransferMeter,
 ) -> Result<Vec<T::Owned>> {
     meter.edges(len)?;
     meter.payload::<T>(len)?;
-    meter.add(super::TransferBound::Bytes, 8)?;
+    meter.add(TransferBound::Bytes, 8)?;
     let mut values = Vec::new();
     meter.grow(&mut values, len)?;
     Ok(values)
@@ -534,7 +531,7 @@ impl<T: Product> Product for Vec<T> {
     }
     fn thaw(values: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         input.meter.edges(values.len())?;
-        input.meter.add(super::TransferBound::Bytes, 8)?;
+        input.meter.add(TransferBound::Bytes, 8)?;
         input.meter.payload::<T>(values.len())?;
         let mut owned = Owner::new(Self::new());
         input
@@ -575,12 +572,12 @@ impl<T: Product> Product for Vec<T> {
 impl<T: Product> Product for Option<T> {
     type Owned = Option<T::Owned>;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
-        out.meter.add(super::TransferBound::Bytes, 1)?;
+        out.meter.add(TransferBound::Bytes, 1)?;
         self.as_ref().map(|value| value.freeze(out)).transpose()
     }
     fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         input.meter.work(1)?;
-        input.meter.add(super::TransferBound::Bytes, 1)?;
+        input.meter.add(TransferBound::Bytes, 1)?;
         value
             .as_mut()
             .map(|value| T::thaw(value, input))
@@ -696,7 +693,7 @@ impl<K: Product + Ord + MapKey, V: Product> Product for BTreeMap<K, V> {
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         out.meter.edges(self.len())?;
         out.meter.payload::<(K, V)>(self.len())?;
-        out.meter.add(super::TransferBound::Bytes, 8)?;
+        out.meter.add(TransferBound::Bytes, 8)?;
         let mut values = Vec::new();
         out.meter.grow(&mut values, self.len())?;
         for (key, value) in self {
@@ -705,7 +702,7 @@ impl<K: Product + Ord + MapKey, V: Product> Product for BTreeMap<K, V> {
         Ok(values)
     }
     fn thaw(values: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
-        input.meter.add(super::TransferBound::Bytes, 8)?;
+        input.meter.add(TransferBound::Bytes, 8)?;
         let mut owned = Owner::new(Self::new());
         for (key, value) in values {
             input.meter.work(1)?;
@@ -804,7 +801,7 @@ macro_rules! product_struct {
     };
     ($frozen:ident, $original:path, {$($field:ident: $ty:ty),* $(,)? $(; $($omitted:ident),+)?}, $release:ident) => {
         pub struct $frozen { $($field: <$ty as Product>::Owned,)* }
-        codec::codec_struct!($frozen { $($field),* });
+        crate::codec::codec_struct!($frozen { $($field),* });
         impl Product for $original {
             type Owned = $frozen;
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
@@ -884,7 +881,7 @@ macro_rules! product_enum {
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
                 out.product(|out| {
                 out.meter.node()?;
-                out.meter.add(super::TransferBound::Bytes, 1)?;
+                out.meter.add(TransferBound::Bytes, 1)?;
                 Ok(match self {
                     $(Self::$named { $($field,)* $($($omitted: _,)+)? } => $frozen::$named { $($field: $field.freeze(out)?,)* },)*
                     $(Self::$tuple($($item,)+) => $frozen::$tuple($($item.freeze(out)?,)+),)*
@@ -895,7 +892,7 @@ macro_rules! product_enum {
             fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
                 input.product(|input| {
                 input.meter.node()?;
-                input.meter.add(super::TransferBound::Bytes, 1)?;
+                input.meter.add(TransferBound::Bytes, 1)?;
                 Ok(match value {
                     $($frozen::$named { $($field,)* } => {
                         $(let mut $field = Owner::new(<$field_ty as Product>::thaw($field, input)?);)*
@@ -949,7 +946,7 @@ macro_rules! registry {
                         FrozenNode::$kind(Box::new((**value).freeze(out)?))
                     },)+
                     Self::Witnesses(values) => {
-                        out.meter.add(super::TransferBound::Bytes, 8)?; out.meter.edges(values.len())?;
+                        out.meter.add(TransferBound::Bytes, 8)?; out.meter.edges(values.len())?;
                         out.meter.payload::<Witness>(values.len())?;
                         let mut copied = Vec::new(); out.meter.grow(&mut copied, values.len())?;
                         for value in values.iter() { copied.push(value.freeze(out)?); }
@@ -1033,7 +1030,7 @@ macro_rules! registry {
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
                 let key = (Kind::$kind, Rc::as_ptr(self) as usize);
                 if !out.meter.data_only { out.meter.edges(1)?; }
-                out.meter.add(super::TransferBound::Bytes, 8)?;
+                out.meter.add(TransferBound::Bytes, 8)?;
                 if let Some(index) = out.find(key)? { return Ok(Ref(index, PhantomData)); }
                 let index = out.reserve(key)?;
                 out.schedule(index, Pending::$kind(Rc::clone(self)))?;
@@ -1041,7 +1038,7 @@ macro_rules! registry {
             }
             fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
                 if !input.meter.data_only { input.meter.edges(1)?; }
-                input.meter.add(super::TransferBound::Bytes, 8)?;
+                input.meter.add(TransferBound::Bytes, 8)?;
                 match input.locals.get(value.0) { Some(Local::$kind(value)) => Ok(Rc::clone(value)), _ => Err(invalid()) }
             }
             fn refs(value: &Self::Owned, visit: &mut dyn FnMut(Option<usize>) -> Result<()>) -> Result<()> {
@@ -1067,7 +1064,7 @@ registry!(
     Shape: crate::compile::admission::BodyShape,
     Requirements: crate::admission::Requirements,
     Interface: crate::admission::Interface,
-    Contracts: crate::admission::Contracts,
+    Contracts: crate::typed::contract::Contracts,
     Projections: Vec<crate::infer::interface::Projection>,
     Checked: Vec<crate::typed::DeclaredExpression>,
     Tables: core::cell::RefCell<crate::ir::Tables>,
@@ -1086,7 +1083,7 @@ registry!(
 );
 
 pub struct Export<'m> {
-    pub meter: &'m mut Meter,
+    pub meter: &'m mut TransferMeter,
     keys: BTreeMap<(Kind, usize), usize>,
     nodes: Vec<FrozenNode>,
     pending: Vec<(usize, Pending)>,
@@ -1098,7 +1095,7 @@ pub struct Export<'m> {
     retained: Option<Vec<Option<Local>>>,
 }
 impl<'m> Export<'m> {
-    const fn new(meter: &'m mut Meter) -> Self {
+    const fn new(meter: &'m mut TransferMeter) -> Self {
         Self {
             meter,
             keys: BTreeMap::new(),
@@ -1109,7 +1106,7 @@ impl<'m> Export<'m> {
             retained: None,
         }
     }
-    fn seeded(meter: &'m mut Meter, base: Option<&Base>) -> Self {
+    fn seeded(meter: &'m mut TransferMeter, base: Option<&Base>) -> Self {
         let mut export = Self::new(meter);
         if let Some(base) = base {
             export.keys.clone_from(&base.keys);
@@ -1236,12 +1233,12 @@ pub type Snapshot = Graph<FrozenRun>;
 pub(super) type Data = Graph<FrozenValue>;
 
 impl Snapshot {
-    pub fn freeze(run: &Run, meter: &mut Meter) -> Result<Self> {
+    pub fn freeze(run: &Run, meter: &mut TransferMeter) -> Result<Self> {
         meter.payload::<Run>(1)?;
         meter.work(run.coverage.constants.len())?;
         meter.work(run.coverage.globals.len())?;
         meter.add(
-            super::TransferBound::Roots,
+            TransferBound::Roots,
             run.coverage
                 .constants
                 .iter()
@@ -1271,7 +1268,7 @@ impl Snapshot {
 
 fn freeze_graph<T: Product>(
     value: &T,
-    meter: &mut Meter,
+    meter: &mut TransferMeter,
 ) -> Result<Graph<T::Owned>> {
     let mut export = Export::new(meter);
     let root = value.freeze(&mut export)?;
@@ -1291,7 +1288,7 @@ fn order_graph<T: Product>(
     mut nodes: Vec<FrozenNode>,
     base: usize,
     mut cache: Option<Retained<'_>>,
-    meter: &mut Meter,
+    meter: &mut TransferMeter,
 ) -> Result<Graph<T::Owned>> {
     if base == 0 && nodes.len() <= 1 {
         if let Some(node) = nodes.first() {
@@ -1353,7 +1350,7 @@ fn order_graph<T: Product>(
 fn node_order(
     nodes: &[FrozenNode],
     base: usize,
-    meter: &mut Meter,
+    meter: &mut TransferMeter,
 ) -> Result<Vec<usize>> {
     let end = base.checked_add(nodes.len()).ok_or_else(invalid)?;
     let mut indexes = Vec::new();
@@ -1439,13 +1436,16 @@ fn node_order(
 }
 
 impl<F> Graph<F> {
-    fn import<'m>(&mut self, meter: &'m mut Meter) -> Result<Import<'m>> {
+    fn import<'m>(
+        &mut self,
+        meter: &'m mut TransferMeter,
+    ) -> Result<Import<'m>> {
         self.import_from(meter, None, false)
     }
     // A cache entry's first ordinals are the nodes of its decoded base.
     fn import_from<'m>(
         &mut self,
-        meter: &'m mut Meter,
+        meter: &'m mut TransferMeter,
         base: Option<&Base>,
         moving: bool,
     ) -> Result<Import<'m>> {
@@ -1491,7 +1491,7 @@ impl<F> Graph<F> {
 }
 
 impl Snapshot {
-    pub fn thaw(&mut self, meter: &mut Meter) -> Result<Run> {
+    pub fn thaw(&mut self, meter: &mut TransferMeter) -> Result<Run> {
         meter.payload::<Run>(1)?;
         let mut input = self.import(meter)?;
         let mut run = Owner::new(Run::thaw(&mut self.root, &mut input)?);
@@ -1523,7 +1523,7 @@ impl Snapshot {
         input.meter.work(value.coverage.constants.len())?;
         input.meter.work(value.coverage.globals.len())?;
         input.meter.add(
-            super::TransferBound::Roots,
+            TransferBound::Roots,
             value
                 .coverage
                 .constants
@@ -1588,7 +1588,7 @@ impl Snapshot {
 /// or whose init names no module of its tables.
 fn check_program_indices(
     program: &crate::mir::Program,
-    meter: &Meter,
+    meter: &TransferMeter,
 ) -> Result<()> {
     let tables = program.tables.borrow();
     if program
@@ -1625,7 +1625,7 @@ fn check_program_indices(
 impl Data {
     pub(super) fn freeze_data(
         root: &crate::value::Value,
-        meter: &mut Meter,
+        meter: &mut TransferMeter,
     ) -> Result<Self> {
         use crate::value::Value;
         meter.data_only = true;
@@ -1679,21 +1679,21 @@ impl Data {
 
     pub(super) fn thaw_data(
         &mut self,
-        meter: &mut Meter,
+        meter: &mut TransferMeter,
     ) -> Result<crate::value::Value> {
         meter.data_only = true;
         meter.edges(1)?;
         meter.payload::<crate::value::Value>(1)?;
         meter.run.nodes(self.nodes.len())?;
         self.data_depth(meter)?;
-        // Meter::new already reserved the root cleanup worklist.
+        // TransferMeter::new already reserved the root cleanup worklist.
         let mut input = self.import(meter)?;
         crate::value::Value::thaw_prepaid(&mut self.root, &mut input)
     }
 
     // Each previously decoded backing allocation has one height, even when
     // reached under both Seq and Tuple tags or along paths of different depth.
-    fn data_depth(&self, meter: &mut Meter) -> Result<()> {
+    fn data_depth(&self, meter: &mut TransferMeter) -> Result<()> {
         fn container(value: &FrozenValue) -> Result<Option<usize>> {
             match value {
                 FrozenValue::Unit
@@ -1756,7 +1756,7 @@ pub use stamps::test_fresh_stamps;
 pub use stamps::FreshStamps;
 
 pub struct Import<'m> {
-    pub meter: &'m mut Meter,
+    pub meter: &'m mut TransferMeter,
     locals: Vec<Local>,
     depth: usize,
     // A cache import consumes its decoded graph: owned leaves move out of
@@ -1903,7 +1903,7 @@ impl<F: Codec> Graph<F> {
     /// The entry payload: format, base length, nodes and root.
     pub fn encode(&self, base: usize, side: &impl Codec) -> Option<Vec<u8>> {
         let mut out = Writer::new();
-        out.uint(codec::FORMAT);
+        out.uint(crate::codec::FORMAT);
         side.put(&mut out);
         base.put(&mut out);
         self.nodes.put(&mut out);
@@ -1916,7 +1916,7 @@ impl<F: Codec> Graph<F> {
     /// Any byte that `encode` would not write for a graph over `base`.
     pub fn decode<S: Codec>(bytes: &[u8], base: usize) -> Decoded<(Self, S)> {
         let mut input = Reader::new(bytes);
-        if input.uint()? != codec::FORMAT {
+        if input.uint()? != crate::codec::FORMAT {
             return Err(DecodeError::Format);
         }
         let side = S::get(&mut input)?;
@@ -1937,7 +1937,7 @@ impl<F: Codec> Graph<F> {
 pub fn freeze_entry<T: Product>(
     value: &T,
     base: Option<&Base>,
-    meter: &mut Meter,
+    meter: &mut TransferMeter,
 ) -> Result<(Graph<T::Owned>, Base)> {
     let mut export = Export::seeded(meter, base);
     let root = value.freeze(&mut export)?;
@@ -1973,7 +1973,7 @@ pub fn freeze_entry<T: Product>(
 pub fn thaw_entry<T: Product>(
     mut graph: Graph<T::Owned>,
     base: Option<&Base>,
-    meter: &mut Meter,
+    meter: &mut TransferMeter,
 ) -> Result<(T, Base)> {
     let offset = base.map_or(0, Base::len);
     let mut input = graph.import_from(meter, base, true)?;
@@ -2003,7 +2003,7 @@ pub enum FrozenValue {
     Meaning(Ref<crate::value::Meaning>),
     Packed(Ref<crate::value::Packed>),
 }
-codec::codec_enum!(FrozenValue {
+crate::codec::codec_enum!(FrozenValue {
     Unit,
     Int(a),
     F32(a),
@@ -2023,7 +2023,7 @@ impl crate::value::Value {
         value: &mut FrozenValue,
         input: &mut Import<'_>,
     ) -> Result<Self> {
-        input.meter.add(super::TransferBound::Bytes, 1)?;
+        input.meter.add(TransferBound::Bytes, 1)?;
         Ok(match value {
             FrozenValue::Unit => Self::Unit,
             FrozenValue::Int(v) => Self::Int(i64::thaw(v, input)?),
@@ -2070,7 +2070,7 @@ impl Product for crate::value::Value {
     type Owned = FrozenValue;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         out.meter.allocation::<Self>(4)?;
-        out.meter.add(super::TransferBound::Bytes, 1)?;
+        out.meter.add(TransferBound::Bytes, 1)?;
         Ok(match self {
             Self::Unit => FrozenValue::Unit,
             Self::Int(v) => FrozenValue::Int(v.freeze(out)?),
@@ -2172,7 +2172,7 @@ impl Product for Rc<Witnesses> {
     type Owned = Ref<Witnesses>;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         out.meter.edges(1)?;
-        out.meter.add(super::TransferBound::Bytes, 8)?;
+        out.meter.add(TransferBound::Bytes, 8)?;
         let key = (Kind::Witnesses, Self::as_ptr(self).cast::<()>() as usize);
         if let Some(index) = out.find(key)? {
             return Ok(Ref(index, PhantomData));
@@ -2182,7 +2182,7 @@ impl Product for Rc<Witnesses> {
         Ok(Ref(index, PhantomData))
     }
     fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
-        input.meter.add(super::TransferBound::Bytes, 8)?;
+        input.meter.add(TransferBound::Bytes, 8)?;
         input.meter.edges(1)?;
         match input.locals.get(value.0) {
             Some(Local::Witnesses(value)) => Ok(Self::clone(value)),
@@ -2234,7 +2234,7 @@ pub struct FrozenPacked {
     value: FrozenValue,
     association: Option<Ref<crate::value::PackAssociation>>,
 }
-codec::codec_struct!(FrozenPacked {
+crate::codec::codec_struct!(FrozenPacked {
     source,
     target,
     value,
@@ -2261,10 +2261,10 @@ impl Product for crate::value::Packed {
         } else {
             None
         };
-        out.meter.add(super::TransferBound::Bytes, 1)?;
+        out.meter.add(TransferBound::Bytes, 1)?;
         if association.is_some() {
             out.meter.edges(1)?;
-            out.meter.add(super::TransferBound::Bytes, 8)?;
+            out.meter.add(TransferBound::Bytes, 8)?;
         }
         Ok(FrozenPacked {
             source: source.freeze(out)?,
@@ -2332,7 +2332,7 @@ impl Product for crate::value::Packed {
 
 owner_copy!(crate::admission::producer::Generations);
 
-impl Product for crate::admission::Contracts {
+impl Product for crate::typed::contract::Contracts {
     type Owned = <Vec<Rc<crate::admission::SourceContract>> as Product>::Owned;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         self.0.freeze(out)
@@ -2364,7 +2364,7 @@ impl Product for crate::admission::Contracts {
 }
 
 product_struct!(FrozenInterface, crate::admission::Interface, {
-    members: Rc<crate::admission::Contracts>,
+    members: Rc<crate::typed::contract::Contracts>,
     projections: Rc<Vec<crate::infer::interface::Projection>>,
     checked: Rc<Vec<crate::typed::DeclaredExpression>>,
 }, drop);
@@ -2376,7 +2376,7 @@ pub struct FrozenCatalog {
     generations: <crate::admission::producer::Generations as Product>::Owned,
     revision: u64,
 }
-codec::codec_struct!(FrozenCatalog {
+crate::codec::codec_struct!(FrozenCatalog {
     tables,
     interface,
     prelude_selectors,
@@ -2448,7 +2448,7 @@ pub struct FrozenProducer {
     intrinsics: <Rc<crate::admission::Interface> as Product>::Owned,
     canonical: <crate::decl::Declarations as Product>::Owned,
 }
-codec::codec_struct!(FrozenProducer {
+crate::codec::codec_struct!(FrozenProducer {
     latest,
     next_revision,
     next_generation,

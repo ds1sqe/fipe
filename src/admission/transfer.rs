@@ -1,10 +1,10 @@
 //! Private owned snapshots; source pointers are never packet contents.
-use super::{CheckedMachine, Locator, Profile, RunError, RunLimits, RunMeter};
-pub use crate::meter::Meter;
-use crate::meter::{bounded, invalid};
-pub use crate::meter::{
-    TransferBound, TransferCharges, TransferError, TransferLimits,
+use super::{CheckedMachine, Locator, Profile, RunError, RunLimits};
+use crate::meter::transfer::{
+    bounded, invalid, TransferBound, TransferCharges, TransferError,
+    TransferLimits, TransferMeter,
 };
+use crate::meter::RunMeter;
 use crate::value::{BigInt, Closure, Meaning, Packed, Record, Value};
 use alloc::{
     rc::{Rc, Weak},
@@ -87,7 +87,7 @@ impl Contents {
     }
 }
 impl TransferPacket {
-    const fn matches_content(&self, meter: &Meter) -> bool {
+    const fn matches_content(&self, meter: &TransferMeter) -> bool {
         self.charges.bytes == meter.used.bytes
             && self.charges.payload == meter.used.payload
             && self.charges.depth == meter.used.depth
@@ -179,7 +179,7 @@ fn canonical_big(negative: bool, magnitude: &crate::token::Magnitude) -> bool {
     })
 }
 
-impl Meter {
+impl TransferMeter {
     pub(crate) fn new(limits: TransferLimits) -> Result<Self, TransferError> {
         let allocation = core::mem::size_of::<RunMeter>()
             + core::mem::size_of::<crate::meter::TransferAllocations>()
@@ -215,12 +215,12 @@ fn freeze(
     value: &Value,
     limits: TransferLimits,
 ) -> Result<TransferPacket, TransferError> {
-    freeze_data(value, Meter::new(limits)?)
+    freeze_data(value, TransferMeter::new(limits)?)
 }
 
 fn freeze_data(
     value: &Value,
-    mut meter: Meter,
+    mut meter: TransferMeter,
 ) -> Result<TransferPacket, TransferError> {
     let contents =
         Contents::Data(source::Data::freeze_data(value, &mut meter)?);
@@ -242,13 +242,13 @@ fn thaw(
     {
         return Err(invalid());
     }
-    let mut meter = Meter::new(limits)?;
+    let mut meter = TransferMeter::new(limits)?;
     thaw_data(packet, &mut meter)
 }
 
 fn thaw_data(
     packet: &mut TransferPacket,
-    meter: &mut Meter,
+    meter: &mut TransferMeter,
 ) -> Result<Value, TransferError> {
     let Contents::Data(data) = &mut packet.contents else {
         return Err(invalid());
@@ -337,7 +337,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         if !crate::vm::admission::transfer_idle(&self.machine) {
             return Err(RunError::RunPaused.into());
         }
-        let mut meter = Meter::new(limits)?;
+        let mut meter = TransferMeter::new(limits)?;
         let mut source = false;
         meter.observe(|meter| {
             Ok(crate::vm::admission::visit_values(
@@ -399,7 +399,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
                 let Contents::Source(snapshot) = &mut packet.contents else {
                     return Err(invalid());
                 };
-                let mut meter = Meter::new(limits)?;
+                let mut meter = TransferMeter::new(limits)?;
                 let run = source::Owner::new(snapshot.thaw(&mut meter)?);
                 if !packet.matches_content(&meter) {
                     return Err(invalid());
@@ -428,7 +428,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
             {
                 return Err(invalid());
             }
-            let mut meter = Meter::new(limits)?;
+            let mut meter = TransferMeter::new(limits)?;
             let value = source::Owner::new(thaw_data(&mut packet, &mut meter)?);
             meter.allocation::<usize>(2)?;
             let machine = Self::new(profile, fuel);
@@ -470,7 +470,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         &self,
         limits: TransferLimits,
     ) -> Result<Capture, TransferError> {
-        let mut meter = Meter::new(limits)?;
+        let mut meter = TransferMeter::new(limits)?;
         let run = source::Owner::new(
             meter.observe(|meter| self.capture_using(meter))?,
         );
@@ -503,7 +503,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
             }
             .into());
         }
-        let mut meter = Meter::new(limits)?;
+        let mut meter = TransferMeter::new(limits)?;
         let run = source::Owner::new(capture.snapshot.thaw(&mut meter)?);
         meter.inspect(|meter| {
             meter.observe(|meter| {

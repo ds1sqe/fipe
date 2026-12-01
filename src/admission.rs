@@ -8,11 +8,15 @@ pub(crate) mod producer;
 mod profile;
 mod runtime;
 pub(crate) mod transfer;
-pub use crate::meter::{
-    Bound, Charges, Error, Limits, Locator, PrepareError, ProducerLimits,
-    ProfileLimits, RunBound, RunError, RunLimits,
+pub use crate::meter::interface::{Bound, Error, Limits};
+pub use crate::meter::transfer::{
+    TransferBound, TransferCharges, TransferError, TransferLimits,
 };
-pub(crate) use crate::meter::{InterfaceMeter as Meter, RunMeter};
+use crate::meter::RunMeter;
+pub use crate::meter::{
+    Charges, Locator, PrepareError, ProducerLimits, ProfileLimits, RunBound,
+    RunError, RunLimits,
+};
 pub use cache::Store;
 pub use input::{AcquireError, InputDescriptor};
 pub use interface::{Interface, ProviderMember};
@@ -22,17 +26,12 @@ pub use producer::{
 };
 pub use profile::{CallId, Dispatched, Entry, Invocation, Profile, Transport};
 pub use runtime::{CheckedMachine, ExternalCall, RunView};
-pub use transfer::{
-    ImportFailure, TransferBound, TransferCharges, TransferError,
-    TransferLimits, TransferPacket, TransferRoot,
-};
+pub use transfer::{ImportFailure, TransferPacket, TransferRoot};
 
+use crate::typed::contract::Contracts;
 pub use crate::typed::contract::{
     ContractLink, ContractUse, Member, Named, Place, SourceContract,
     SourceExpression, UseSite,
-};
-pub(crate) use crate::typed::contract::{
-    Contracts, IndexedRow, IndexedTarget, IndexedUse,
 };
 use crate::{ir, resolve::Origin, typed, types::Type};
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};

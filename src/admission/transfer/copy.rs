@@ -1,5 +1,7 @@
 //! Accounting before the existing bounded, iterative source-type copier.
-use super::{invalid, Meter, TransferBound, TransferError};
+use crate::meter::transfer::{
+    bounded, invalid, TransferBound, TransferError, TransferMeter,
+};
 use crate::{
     resolve::Origin,
     types::{SourceTypes, Type},
@@ -18,7 +20,7 @@ fn nests_within(ty: &Type, limit: usize) -> bool {
     true
 }
 
-impl Meter {
+impl TransferMeter {
     pub(crate) fn pattern(
         &mut self,
         root: &crate::ir::Pattern,
@@ -184,7 +186,7 @@ impl Meter {
         fn find(
             value: &V,
             seen: &Heights,
-            meter: &Meter,
+            meter: &TransferMeter,
         ) -> Result<Option<Height>, TransferError> {
             let Some(key) = key(value) else {
                 return Ok(None);
@@ -352,7 +354,7 @@ impl Meter {
             self.grow(&mut pending, count)?;
             let depth = depth
                 .checked_add(1)
-                .ok_or_else(|| super::bounded(TransferBound::Depth))?;
+                .ok_or_else(|| bounded(TransferBound::Depth))?;
             match ty {
                 T::Meaning {
                     index: _,
@@ -424,7 +426,7 @@ impl Meter {
             self.grow(&mut pending, count)?;
             let depth = depth
                 .checked_add(1)
-                .ok_or_else(|| super::bounded(TransferBound::Depth))?;
+                .ok_or_else(|| bounded(TransferBound::Depth))?;
             match predicate {
                 P::All(parts) | P::Any(parts) => {
                     self.add(TransferBound::Bytes, 8)?;
@@ -563,7 +565,7 @@ impl Meter {
             // A cache entry charges nothing, and its codec refuses a type
             // nested past its bound, so a deeper one is refused here and
             // a recursive clone of a shallower one cannot exhaust the stack.
-            return nests_within(source, crate::admission::cache::codec::DEPTH)
+            return nests_within(source, crate::codec::DEPTH)
                 .then(|| SourceTypes(alloc::vec![source.clone()]))
                 .ok_or_else(invalid);
         }
@@ -653,7 +655,7 @@ impl Meter {
             self.work(children)?;
             let depth = depth
                 .checked_add(1)
-                .ok_or_else(|| super::bounded(TransferBound::Depth))?;
+                .ok_or_else(|| bounded(TransferBound::Depth))?;
             match source {
                 Type::Named {
                     name: _,

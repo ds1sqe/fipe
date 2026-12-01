@@ -3,26 +3,21 @@ use super::Infer;
 use crate::{
     admission::Interface,
     ast::{
-        self, Entry, ExprId, ExprKind, ItemKind, PatternId, PatternKind,
+        self, Entry, ExprId, ExprKind, ItemKind, Name, PatternId, PatternKind,
         TypeId, TypeKind,
     },
     decl::{Declarations, Kind},
     library::SourceContext,
-    meter::{Error, InterfaceMeter as Meter, Limits},
+    meter::interface::{Bound, Error, InterfaceMeter, Limits},
+    meter::transfer::{TransferBound, TransferError, TransferMeter},
     resolve::{self, Origin, Resolved, Target},
     token::Span,
     typed::contract::{SourceContract, SourceExpression},
     typed::{self, Selected},
     types::{Obligation, Type, TypeName, Var},
 };
-use alloc::{
-    boxed::Box,
-    collections::{BTreeMap, BTreeSet, VecDeque},
-    rc::Rc,
-    string::String,
-    vec,
-    vec::Vec,
-};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use alloc::{boxed::Box, rc::Rc, string::String, vec, vec::Vec};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Identity {
@@ -212,8 +207,8 @@ impl Projection {
     /// dropped again before they are written.
     pub(crate) fn cache_copy(
         &self,
-        meter: &mut crate::meter::Meter,
-    ) -> Result<Self, crate::meter::TransferError> {
+        meter: &mut TransferMeter,
+    ) -> Result<Self, TransferError> {
         let Some(stored) = self.atoms.encoded() else {
             // Too deep to store; the entry is refused when it is written.
             return self.transfer_copy(meter);
@@ -241,9 +236,8 @@ impl Projection {
     )]
     pub(crate) fn transfer_copy(
         &self,
-        meter: &mut crate::meter::Meter,
-    ) -> Result<Self, crate::meter::TransferError> {
-        use crate::meter::TransferBound;
+        meter: &mut TransferMeter,
+    ) -> Result<Self, TransferError> {
         meter.node()?;
         meter.add(TransferBound::Bytes, 25)?;
         let mut copied = Self {
@@ -385,7 +379,7 @@ impl Projection {
                                     .as_ref()
                                     .map(|(negative, magnitude)| {
                                         meter.add(TransferBound::Bytes, 1)?;
-                                        Ok::<_, crate::meter::TransferError>((
+                                        Ok::<_, TransferError>((
                                             *negative,
                                             meter.magnitude(magnitude)?,
                                         ))
@@ -425,9 +419,8 @@ impl Projection {
 impl Identity {
     fn transfer_copy(
         &self,
-        meter: &mut crate::meter::Meter,
-    ) -> Result<Self, crate::meter::TransferError> {
-        use crate::meter::TransferBound;
+        meter: &mut TransferMeter,
+    ) -> Result<Self, TransferError> {
         meter.node()?;
         meter.add(TransferBound::Bytes, 11)?;
         let mut copied = Self {
@@ -593,8 +586,10 @@ fn check_with(
     probes: &mut Probes,
 ) -> Result<Interface, Error> {
     let files = context.files;
-    let mut meter = run
-        .map_or_else(|| Meter::new(limits), |run| Meter::with_run(limits, run));
+    let mut meter = run.map_or_else(
+        || InterfaceMeter::new(limits),
+        |run| InterfaceMeter::with_run(limits, run),
+    );
     let declared_contexts = preflight_context(declarations, files, &mut meter)?;
     for (index, (context, origin)) in declared_contexts {
         if let Some(error) = super::check_declarations(&context, origin).first()
@@ -857,8 +852,12 @@ pub fn preflight_declarations(
     limits: Limits,
     run: Rc<crate::meter::RunMeter>,
 ) -> Result<(), Error> {
-    preflight_context(declarations, &[], &mut Meter::with_run(limits, run))
-        .map(|_| ())
+    preflight_context(
+        declarations,
+        &[],
+        &mut InterfaceMeter::with_run(limits, run),
+    )
+    .map(|_| ())
 }
 
 /// Copy the exact file set the original Last.loaded withdrawal will retain.
@@ -869,17 +868,15 @@ pub fn copy_files_without(
     limits: Limits,
     run: Rc<crate::meter::RunMeter>,
 ) -> Result<Vec<(String, ast::Module)>, Error> {
-    let mut meter = Meter::with_run(limits, run);
+    let mut meter = InterfaceMeter::with_run(limits, run);
     let mut copied = Vec::new();
     for (index, (stem, module)) in files.iter().enumerate() {
         let mut removed = false;
         for name in without {
             meter.work(
-                (name.len() as u64).checked_add(stem.len() as u64).ok_or(
-                    Error::LimitExceeded {
-                        bound: crate::meter::Bound::Work,
-                    },
-                )?,
+                (name.len() as u64)
+                    .checked_add(stem.len() as u64)
+                    .ok_or(Error::LimitExceeded { bound: Bound::Work })?,
             )?;
             if name == stem {
                 removed = true;
@@ -906,7 +903,7 @@ type DeclaredContext = (usize, (Declarations, Origin));
 fn preflight_context(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
-    meter: &mut Meter,
+    meter: &mut InterfaceMeter,
 ) -> Result<Vec<DeclaredContext>, Error> {
     meter.modules(
         declarations.modules.len()
@@ -932,9 +929,7 @@ fn preflight_context(
         meter.work(
             (namespace.module.entries.len() as u64)
                 .checked_mul(2)
-                .ok_or(Error::LimitExceeded {
-                    bound: crate::meter::Bound::Work,
-                })?,
+                .ok_or(Error::LimitExceeded { bound: Bound::Work })?,
         )?;
         if let Some(error) = crate::decl::resource_errors(namespace).first() {
             return Err(invalid(index, error.span));
@@ -959,11 +954,11 @@ fn preflight_context(
     let mut homes = BTreeSet::new();
     for (offset, namespace) in declarations.modules.iter().enumerate() {
         meter.work(namespace.name.len() as u64)?;
-        meter.work((namespace.name.len() as u64).checked_mul(4).ok_or(
-            Error::LimitExceeded {
-                bound: crate::meter::Bound::Work,
-            },
-        )?)?;
+        meter.work(
+            (namespace.name.len() as u64)
+                .checked_mul(4)
+                .ok_or(Error::LimitExceeded { bound: Bound::Work })?,
+        )?;
         if !crate::decl::valid_module_name(&namespace.name)
             || !homes.insert(namespace.name.as_str())
         {
@@ -1078,7 +1073,7 @@ pub fn compatible(
     selected: &[usize],
     limits: Limits,
 ) -> Result<(), Error> {
-    let mut meter = Meter::new(limits);
+    let mut meter = InterfaceMeter::new(limits);
     let mut modules = BTreeSet::new();
     for &index in selected {
         meter.work(1)?;
@@ -1101,7 +1096,7 @@ fn matching_projection(
     target: &Interface,
     required: &Projection,
     index: usize,
-    meter: &mut Meter,
+    meter: &mut InterfaceMeter,
 ) -> Result<usize, Error> {
     let mut matched = None;
     let mut ambiguous = false;
@@ -1144,7 +1139,7 @@ pub fn corresponding(
     limits: Limits,
     run: Rc<crate::meter::RunMeter>,
 ) -> Result<usize, Error> {
-    let mut meter = Meter::with_run(limits, run);
+    let mut meter = InterfaceMeter::with_run(limits, run);
     meter.work(1)?;
     let required = required
         .projections
@@ -1163,7 +1158,7 @@ fn project_builtin_type(
     context: SourceContext<'_>,
     interface: &Interface,
     label: &str,
-    meter: &mut Meter,
+    meter: &mut InterfaceMeter,
 ) -> Result<Vec<Atom>, Error> {
     meter.work(interface.checked.len() as u64)?;
     let mut probes = Probes::default();
@@ -1190,7 +1185,7 @@ pub fn compatible_builtin_type(
     canonical_declarations: &Declarations,
     canonical: &Interface,
     label: &str,
-    meter: &mut Meter,
+    meter: &mut InterfaceMeter,
 ) -> Result<(), Error> {
     meter.members(1)?;
     let original =
@@ -1212,7 +1207,7 @@ pub fn compatible_builtin_type(
 fn equivalent(
     a: &[Atom],
     b: &[Atom],
-    meter: &mut Meter,
+    meter: &mut InterfaceMeter,
 ) -> Result<bool, Error> {
     meter.nodes(a.len().max(b.len()))?;
     if a.len() != b.len() {
@@ -1275,7 +1270,7 @@ fn equivalent(
 fn validate(
     module: &ast::Module,
     index: usize,
-    meter: &mut Meter,
+    meter: &mut InterfaceMeter,
 ) -> Result<(), Error> {
     meter.nodes(
         module.expressions.len()
@@ -1598,7 +1593,7 @@ struct Projector<'a> {
     walked: Vec<(Type, crate::ir::Derived)>,
     bindings: Vec<(Type, Type)>,
     builtins: Vec<(Span, Type)>,
-    meter: &'a mut Meter,
+    meter: &'a mut InterfaceMeter,
     atoms: Vec<Atom>,
     dependencies: Vec<(Origin, Span)>,
     modules: BTreeSet<Origin>,
@@ -1691,7 +1686,7 @@ impl<'a> Projector<'a> {
         context: SourceContext<'a>,
         sources: &'a [Rc<SourceContract>],
         checked: &'a [typed::DeclaredExpression],
-        meter: &'a mut Meter,
+        meter: &'a mut InterfaceMeter,
         probes: &'a mut Probes,
     ) -> Self {
         Self {
@@ -2584,7 +2579,7 @@ impl<'a> Projector<'a> {
                 Type::Var(var) => replacements.push((*var, argument.clone())),
                 Type::Rigid(name) => {
                     next = next.checked_add(1).ok_or(Error::LimitExceeded {
-                        bound: crate::meter::Bound::Nodes,
+                        bound: Bound::Nodes,
                     })?;
                     let var = Var(next);
                     rigid.push((name.clone(), var));
@@ -4507,7 +4502,7 @@ fn obligation_cost(obligation: &Obligation) -> u64 {
 
 fn charge_metadata(
     namespace: &crate::decl::Namespace,
-    meter: &mut Meter,
+    meter: &mut InterfaceMeter,
 ) -> Result<(), Error> {
     meter.work(namespace.name.len() as u64)?;
     // Collection checks duplicate names quadratically; precharge before rebuilding.
@@ -4516,19 +4511,17 @@ fn charge_metadata(
         .checked_add(namespace.module.types.len() as u64)
         .and_then(|n| n.checked_add(namespace.module.patterns.len() as u64))
         .and_then(|n| n.checked_add(1));
-    let cost = width.and_then(|n| entries.checked_mul(n)).ok_or(
-        Error::LimitExceeded {
-            bound: crate::meter::Bound::Work,
-        },
-    )?;
+    let cost = width
+        .and_then(|n| entries.checked_mul(n))
+        .ok_or(Error::LimitExceeded { bound: Bound::Work })?;
     meter.work(cost)?;
     for table in [&namespace.types, &namespace.values] {
         let count = table.len() as u64;
-        meter.work(count.checked_mul(count).ok_or(
-            Error::LimitExceeded {
-                bound: crate::meter::Bound::Work,
-            },
-        )?)?;
+        meter.work(
+            count
+                .checked_mul(count)
+                .ok_or(Error::LimitExceeded { bound: Bound::Work })?,
+        )?;
         for declaration in table {
             meter.work(declaration.name.len() as u64)?;
             match &declaration.kind {
@@ -4553,7 +4546,7 @@ fn charge_metadata(
     Ok(())
 }
 
-fn charge_name(name: &ast::Name, meter: &mut Meter) -> Result<(), Error> {
+fn charge_name(name: &Name, meter: &mut InterfaceMeter) -> Result<(), Error> {
     meter.work(1)?;
     if name.segments.is_empty() {
         return Err(invalid(0, name.span));
@@ -4569,7 +4562,7 @@ fn charge_name(name: &ast::Name, meter: &mut Meter) -> Result<(), Error> {
 }
 fn charge_doc(
     doc: Option<&crate::documentation::Text>,
-    meter: &mut Meter,
+    meter: &mut InterfaceMeter,
 ) -> Result<(), Error> {
     if let Some(doc) = doc {
         meter.nodes(doc.lines.len())?;
@@ -4577,11 +4570,14 @@ fn charge_doc(
     }
     Ok(())
 }
-fn charge_field(field: &ast::Field, meter: &mut Meter) -> Result<(), Error> {
+fn charge_field(
+    field: &ast::Field,
+    meter: &mut InterfaceMeter,
+) -> Result<(), Error> {
     charge_name(&field.name, meter)?;
     charge_doc(field.doc.as_ref(), meter)
 }
-fn charge_arm(arm: &ast::Arm, meter: &mut Meter) -> Result<(), Error> {
+fn charge_arm(arm: &ast::Arm, meter: &mut InterfaceMeter) -> Result<(), Error> {
     meter.work(arm.patterns.len() as u64)?;
     meter.work(arm.documentation.len() as u64)?;
     for doc in &arm.documentation {
@@ -4602,7 +4598,10 @@ fn charge_arm(arm: &ast::Arm, meter: &mut Meter) -> Result<(), Error> {
     clippy::excessive_nesting,
     reason = "nesting ratchet: restructure when this function is next changed"
 )]
-fn charge_module(module: &ast::Module, meter: &mut Meter) -> Result<(), Error> {
+fn charge_module(
+    module: &ast::Module,
+    meter: &mut InterfaceMeter,
+) -> Result<(), Error> {
     meter.nodes(module.comments.len())?;
     charge_doc(module.doc.as_ref(), meter)?;
     meter.work(module.expressions.len() as u64)?;

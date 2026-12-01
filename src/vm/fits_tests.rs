@@ -5,7 +5,7 @@ use alloc::boxed::Box;
 fn ordinary_fit_does_not_enter_transfer_prepayment() {
     let tables = ir::Tables::default();
     let prelude = Prelude::new(&tables);
-    let meter = alloc::rc::Rc::new(crate::admission::RunMeter::new(
+    let meter = alloc::rc::Rc::new(crate::meter::RunMeter::new(
         crate::admission::RunLimits::default(),
     ));
     let work =

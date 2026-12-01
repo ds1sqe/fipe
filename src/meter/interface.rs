@@ -39,7 +39,7 @@ pub enum Error {
     LimitExceeded { bound: Bound },
 }
 
-pub struct Meter {
+pub struct InterfaceMeter {
     limits: Limits,
     modules: usize,
     members: usize,
@@ -47,7 +47,7 @@ pub struct Meter {
     work: u64,
     run: Option<Rc<super::RunMeter>>,
 }
-impl Meter {
+impl InterfaceMeter {
     #[cfg(test)]
     pub(crate) const fn usage(&self) -> Limits {
         Limits {

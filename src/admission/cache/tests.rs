@@ -1,12 +1,11 @@
 extern crate std;
-use super::{
-    codec, decode, encode, Base, Codec, DecodeError, Reader, Side, Writer,
-};
+use super::{decode, encode, Base, Side};
 use crate::admission::transfer::source::{Graph, Ref};
 use crate::admission::{
     producer::{Code, Executable, Producer},
     Interface, Limits, ProducerLimits,
 };
+use crate::codec::{self, Codec, DecodeError, Reader, Writer};
 use crate::decl::Declarations;
 use alloc::{
     boxed::Box,
@@ -550,8 +549,9 @@ fn measure_entries_against_the_gates() {
 // The store path. Entries are written by `check_script_cached` and
 // `Interface::check_cached` into an in-memory store that counts puts.
 
-use super::{sha256, InterfaceKey, Keys, Kind, Miss, Store};
+use super::{InterfaceKey, Keys, Kind, Miss, Store};
 use crate::admission::{CheckedReport, PrepareError, RunLimits};
+use crate::codec::sha256;
 use alloc::{collections::BTreeMap, format};
 use core::cell::{Cell, RefCell};
 
