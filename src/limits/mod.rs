@@ -8,11 +8,13 @@ mod entry_inputs;
 mod feeds;
 mod holding;
 pub mod known;
+mod members;
 mod narrow;
 mod operations;
 mod phase;
 mod places;
 mod plan;
+mod purity;
 mod seed;
 mod values;
 use conditions::{
