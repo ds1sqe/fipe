@@ -29,7 +29,7 @@
 1001 src/vm.rs
 1250 src/vm/calls.rs
 1027 src/vm/pending.rs
-1878 src/vm/resource.rs
+1454 src/vm/resource.rs
 1135 tests/admission_incomplete.rs
 1629 tests/admission_transfer.rs
 1143 tests/check/binding.rs

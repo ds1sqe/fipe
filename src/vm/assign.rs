@@ -10,7 +10,7 @@ use crate::typed::lowering::ConversionMode;
 use crate::{
     ir, mir,
     mir::Rvalue,
-    value::{Closure, Reason, Record, Value},
+    value::{current, Closure, Reason, Record, Value},
 };
 use alloc::{rc::Rc, vec::Vec};
 
@@ -124,10 +124,9 @@ impl Machine {
             };
             let valid = (|| {
                 let tables = program.tables.borrow();
-                super::resource::validate_current(&value, &tables, &work)?;
-                let source = super::resource::packed_type(
-                    packed, false, &tables, &work,
-                )?;
+                current::validate_current(&value, &tables, &work)?;
+                let source =
+                    current::packed_type(packed, false, &tables, &work)?;
                 super::fits::source_receiver(
                     packed.value(),
                     &source.0[0],
@@ -293,12 +292,8 @@ impl Machine {
         } else {
             self.resource_work().independent()
         };
-        let result = super::resource::pack(
-            roots,
-            value,
-            &program.tables.borrow(),
-            &work,
-        );
+        let result =
+            current::pack(roots, value, &program.tables.borrow(), &work);
         if budgeted {
             self.pay(work.spent())?;
         }

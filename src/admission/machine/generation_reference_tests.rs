@@ -59,7 +59,7 @@ fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses() {
         if matches!(ty, Type::Session(index) if *index == slot) {
             observed = true;
         }
-        crate::vm::resource::children(ty, &mut pending, &setup).unwrap();
+        crate::value::current::children(ty, &mut pending, &setup).unwrap();
     }
     assert!(
         observed,

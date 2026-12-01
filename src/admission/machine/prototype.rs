@@ -3,7 +3,6 @@ mod retained;
 mod validate;
 
 use super::{Rc, RunBound, RunMeter};
-use crate::vm::resource;
 
 /// Scoped scratch equations for retained callable prototypes. A solution is
 /// consistency evidence only; invocation and creator authority stay separate.

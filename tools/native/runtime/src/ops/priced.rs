@@ -1,6 +1,6 @@
-//! The full resource price of a Carried program, copied from
-//! `src/value/typework.rs` (type copies), `src/vm/resource.rs` (selection,
-//! packed metadata and frozen expectations), `src/vm/fits.rs` (receiver
+//! The full Carried resource price, copied from `src/value/typework.rs`
+//! (type copies), `src/vm/resource.rs` (selection and frozen expectations),
+//! `src/value/current.rs` (packed metadata), `src/vm/fits.rs` (receiver
 //! fitting) and `src/vm/dispatch.rs` (charged selection and unpacking).
 //! Each function pays what the VM's `Work` pays where
 //! `charges_resources` holds; the admission meter and transfer layout do

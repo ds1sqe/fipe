@@ -3,7 +3,7 @@ use super::{
     value_reference, visit_predicate_tests_using, HiddenUse, Rc, RunMeter,
     Space, Type,
 };
-use crate::value::typework;
+use crate::value::{current, typework};
 
 /// Trusted-code reference inventory, before input shape or installed membership.
 /// The returned sites belong only to this borrowed prospective physical program.
@@ -423,7 +423,7 @@ impl References<'_> {
                     crate::value::resource::bounded_values(
                         value,
                         &mut |kind, amount| {
-                            super::resource::data_charge(kind, amount, work)
+                            current::data_charge(kind, amount, work)
                         },
                         &mut |value| {
                             self.constant(

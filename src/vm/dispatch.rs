@@ -4,7 +4,7 @@ use crate::value::typework::{self, Work};
 use crate::{
     ir,
     ir::owned::Forest,
-    value::{Prelude, Reason, Value},
+    value::{current, Prelude, Reason, Value},
 };
 use alloc::vec::Vec;
 
@@ -43,8 +43,8 @@ fn packed_select(
     let mut value = value;
     let mut explicit = explicit;
     while let Value::Packed(packed) = value {
-        let target = resource::packed_type(packed, true, tables, work)?;
-        let source = resource::packed_type(packed, false, tables, work)?;
+        let target = current::packed_type(packed, true, tables, work)?;
+        let source = current::packed_type(packed, false, tables, work)?;
         for ty in explicit.into_iter().chain(core::iter::once(&target.0[0])) {
             if let Some(selected) = full_select(tables, member, ty, work)? {
                 let row = &tables.dispatch[member].rows[selected.row];
@@ -83,7 +83,7 @@ fn packed_select(
         let Value::Packed(inner) = packed.value() else {
             return Ok(None);
         };
-        if !resource::packed_link(packed, inner, work)? {
+        if !current::packed_link(packed, inner, work)? {
             return Err(Reason::Host("packed layers do not agree".into()));
         }
         if !super::fits::source_receiver(
@@ -121,7 +121,7 @@ pub fn select_for(
     }
     if let Some(Value::Resource(reference)) = value {
         let current =
-            resource::current(reference.resource_type(), tables, work)?;
+            current::current(reference.resource_type(), tables, work)?;
         return full_select(tables, member, &current.0[0], work);
     }
     if let Some(ty) = ty {
@@ -171,8 +171,8 @@ fn open_for<'a>(
 ) -> Result<Option<(&'a Value, bool)>, Reason> {
     let mut value = value;
     while let Value::Packed(packed) = value {
-        let target = resource::packed_type(packed, true, tables, work)?;
-        let source = resource::packed_type(packed, false, tables, work)?;
+        let target = current::packed_type(packed, true, tables, work)?;
+        let source = current::packed_type(packed, false, tables, work)?;
         if typework::equal_current(receiver, &target.0[0], work)?
             && super::fits::retained_receiver(
                 value, receiver, field, tables, prelude, work,
@@ -190,7 +190,7 @@ fn open_for<'a>(
             return Ok(None);
         }
         if let Value::Packed(inner) = packed.value() {
-            if !resource::packed_link(packed, inner, work)? {
+            if !current::packed_link(packed, inner, work)? {
                 return Ok(None);
             }
             value = packed.value();
@@ -210,11 +210,11 @@ pub fn preflight(
     tables: &ir::Tables,
     work: &Work,
 ) -> Result<(), Reason> {
-    resource::validate_current(value, tables, work)?;
+    current::validate_current(value, tables, work)?;
     let mut value = value;
     while let Value::Packed(packed) = value {
-        drop(resource::packed_type(packed, false, tables, work)?);
-        drop(resource::packed_type(packed, true, tables, work)?);
+        drop(current::packed_type(packed, false, tables, work)?);
+        drop(current::packed_type(packed, true, tables, work)?);
         value = packed.value();
     }
     Ok(())
@@ -460,7 +460,7 @@ fn comparison_sources<'a>(
             continue;
         }
         if let Value::Packed(other) = other {
-            let source = resource::packed_type(other, false, tables, work)?;
+            let source = current::packed_type(other, false, tables, work)?;
             if !super::fits::source_receiver(
                 other.value(),
                 &source.0[0],
@@ -488,18 +488,18 @@ pub(super) fn resource_pair(
     } else {
         &ordinary
     };
-    if resource::data_only(a, work)? && resource::data_only(b, work)? {
+    if current::data_only(a, work)? && current::data_only(b, work)? {
         return Ok(None);
     }
-    resource::validate_current(a, tables, work)?;
-    resource::validate_current(b, tables, work)?;
+    current::validate_current(a, tables, work)?;
+    current::validate_current(b, tables, work)?;
     let current = |value: &Value| -> Result<Option<Forest>, Reason> {
         match value {
             Value::Resource(x) => {
-                resource::current(x.resource_type(), tables, work).map(Some)
+                current::current(x.resource_type(), tables, work).map(Some)
             }
             Value::Packed(x) => {
-                resource::packed_type(x, false, tables, work).map(Some)
+                current::packed_type(x, false, tables, work).map(Some)
             }
             _ => Ok(None),
         }

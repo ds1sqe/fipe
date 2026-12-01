@@ -10,7 +10,7 @@ fn resource_free_shared_dag_is_paid_by_nodes_edges_and_comparisons() {
     }
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
     let work = typework::Work::bounded(Rc::clone(&meter));
-    assert!(crate::vm::resource::logical_data_only(&value, &work).unwrap());
+    assert!(crate::value::current::logical_data_only(&value, &work).unwrap());
     let exact = meter.charges();
     assert!(exact.nodes < 300);
     assert!(exact.edges < 200);
@@ -30,7 +30,7 @@ fn resource_free_shared_dag_is_paid_by_nodes_edges_and_comparisons() {
         },
     ] {
         let meter = Rc::new(RunMeter::new(limits));
-        assert!(crate::vm::resource::logical_data_only(
+        assert!(crate::value::current::logical_data_only(
             &value,
             &typework::Work::bounded(meter)
         )

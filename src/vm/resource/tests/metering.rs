@@ -1,4 +1,8 @@
 use super::super::*;
+use crate::value::current::{
+    capture_bindings, current, data_only, packed_link, packed_type,
+    validate_current,
+};
 use crate::value::typework::Work;
 
 #[test]

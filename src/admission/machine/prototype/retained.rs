@@ -3,7 +3,7 @@ use crate::admission::machine::closure_context;
 use crate::admission::machine::{
     ir, Forest, Prototype, PrototypeNamespace, Rc, Type,
 };
-use crate::value::typework;
+use crate::value::{current, typework};
 use crate::vm::shape::project_context;
 
 impl<'a> Prototype<'a> {
@@ -143,7 +143,7 @@ impl<'a> Prototype<'a> {
                         self.images.push((scope, *parameter, retained));
                     }
                 }
-                super::resource::children(part, &mut pending, &work)
+                current::children(part, &mut pending, &work)
                     .map_err(|_| self.limit())?;
             }
         }

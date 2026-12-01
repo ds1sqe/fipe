@@ -1,5 +1,5 @@
 use super::{ir, Forest, Rc, RunBound, RunMeter, Type};
-use crate::value::typework;
+use crate::value::{current, typework};
 
 /// The original domain matcher transfers owned, projected expectations. This
 /// collects evidence only: the caller must discard it if any later part fails.
@@ -136,9 +136,7 @@ pub(super) fn type_references_using(
             }
             _ => (),
         }
-        super::resource::children_with(ty, &mut pending, work, |ty| {
-            (ty, current)
-        })?;
+        current::children_with(ty, &mut pending, work, |ty| (ty, current))?;
     }
     Ok(())
 }
@@ -158,7 +156,7 @@ pub fn concrete_type(
             if matches!(ty, Type::Parameter(_) | Type::Session(_)) {
                 return Ok(false);
             }
-            super::resource::children(ty, &mut pending, &work)?;
+            current::children(ty, &mut pending, &work)?;
         }
         Ok::<_, crate::value::Reason>(true)
     })();
@@ -479,24 +477,18 @@ pub(super) fn value_reference(
             type_references(meaning.as_type(), tables, work)?;
         }
         Value::Resource(reference) => {
-            drop(super::resource::current(
-                reference.resource_type(),
-                tables,
-                work,
-            )?);
+            drop(current::current(reference.resource_type(), tables, work)?);
         }
         Value::Packed(packed) => {
             if packed.association().is_some() {
-                drop(super::resource::packed_type(
-                    packed, false, tables, work,
-                )?);
-                drop(super::resource::packed_type(packed, true, tables, work)?);
+                drop(current::packed_type(packed, false, tables, work)?);
+                drop(current::packed_type(packed, true, tables, work)?);
             } else {
                 type_references(packed.source_type(), tables, work)?;
                 type_references(packed.target_type(), tables, work)?;
             }
             if let Value::Packed(inner) = packed.value() {
-                if !super::resource::packed_link(packed, inner, work)? {
+                if !current::packed_link(packed, inner, work)? {
                     return Err(invalid());
                 }
             }

@@ -10,7 +10,7 @@ use crate::typed::lowering::Derived;
 use crate::{
     ir,
     ir::owned::Forest,
-    value::{structural, typework, Reason, Value},
+    value::{current, structural, typework, Reason, Value},
 };
 use alloc::{string::String, vec::Vec};
 use core::cmp::Ordering;
@@ -222,10 +222,8 @@ fn children<'a>(
         (Value::Packed(a), Value::Packed(b)) => {
             let equal = if ctx.work.is_bounded() {
                 let work = ctx.work.independent();
-                let a =
-                    super::resource::packed_type(a, false, ctx.tables, &work)?;
-                let b =
-                    super::resource::packed_type(b, false, ctx.tables, &work)?;
+                let a = current::packed_type(a, false, ctx.tables, &work)?;
+                let b = current::packed_type(b, false, ctx.tables, &work)?;
                 typework::equal_current(&a.0[0], &b.0[0], &work)?
             } else {
                 crate::ir::owned::type_equal(a.source_type(), b.source_type())
@@ -846,7 +844,7 @@ fn child(
         return record_field(ctx, ty, record, index);
     }
     if let Value::Packed(packed) = value {
-        return super::resource::packed_type(
+        return current::packed_type(
             packed,
             false,
             ctx.tables,

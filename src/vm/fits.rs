@@ -6,7 +6,7 @@
 use crate::value::typework::{self, materialize};
 use crate::{
     ir,
-    value::{Prelude, Value},
+    value::{current, Prelude, Value},
 };
 use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 use core::fmt::Write as _;
@@ -163,7 +163,7 @@ fn visit<'a>(
         paid.layout_nodes(1)?;
         paid.layout_pay(1)?;
         let ty = &owned.0[0];
-        if let Some(identity) = super::resource::allocation(value) {
+        if let Some(identity) = current::allocation(value) {
             context.charge(1)?;
             let met = seen.entry(identity).or_default();
             let mut known = false;
@@ -218,9 +218,9 @@ impl Fit<'_> {
 
     fn data_only(&self, value: &Value) -> Result<bool, crate::value::Reason> {
         if matches!(self.mode, Mode::Ordinary) {
-            super::resource::logical_data_only(value, self.scan)
+            current::logical_data_only(value, self.scan)
         } else {
-            super::resource::data_only(value, self.scan)
+            current::data_only(value, self.scan)
         }
     }
 
@@ -354,11 +354,8 @@ impl Fit<'_> {
         };
         Ok(if meaning.resource && !matches!(mode, Mode::Ordinary) {
             if let Value::Resource(reference) = value {
-                let current = super::resource::current(
-                    reference.resource_type(),
-                    tables,
-                    paid,
-                )?;
+                let current =
+                    current::current(reference.resource_type(), tables, paid)?;
                 typework::equal_current(ty, &current.0[0], paid)?
             } else {
                 false
@@ -432,11 +429,10 @@ impl Fit<'_> {
         } else if matches!(mode, Mode::Retained | Mode::Source) {
             if let Value::Packed(packed) = value {
                 if packed.association().is_some() {
-                    let target = super::resource::packed_type(
-                        packed, true, tables, paid,
-                    )?;
+                    let target =
+                        current::packed_type(packed, true, tables, paid)?;
                     if typework::equal_current(ty, &target.0[0], paid)? {
-                        super::resource::validate_current(value, tables, paid)?;
+                        current::validate_current(value, tables, paid)?;
                         true
                     } else {
                         false
@@ -490,7 +486,7 @@ pub(super) fn host_built(
     let mut values = vec![value];
     let mut types = Vec::new();
     while let Some(value) = values.pop() {
-        if let Some(identity) = super::resource::allocation(value) {
+        if let Some(identity) = current::allocation(value) {
             if !seen.insert(identity) {
                 continue;
             }

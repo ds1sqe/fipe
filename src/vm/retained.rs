@@ -5,7 +5,7 @@
 use super::shape::InvocationShape;
 use crate::{
     meter::{RunBound, RunMeter},
-    value::typework,
+    value::{current, typework},
 };
 use alloc::rc::Rc;
 
@@ -70,7 +70,7 @@ pub fn visit_values<'a>(
     crate::value::resource::bounded_values(
         value,
         &mut |kind, amount| {
-            super::resource::data_charge(kind, amount, &work).map_err(|_| {
+            current::data_charge(kind, amount, &work).map_err(|_| {
                 crate::meter::RunError::from(
                     meter
                         .exhausted()
@@ -101,7 +101,7 @@ fn visit_transfer_values<'a>(
             work: 1,
             ..crate::meter::Charges::default()
         })?;
-        if let Some(identity) = super::resource::allocation(value) {
+        if let Some(identity) = current::allocation(value) {
             meter.transfer_identity_work(seen.len())?;
             if seen.contains(&identity) {
                 continue;

@@ -1,5 +1,8 @@
 use super::{ir, record_parts, Forest, Rc, RunMeter, Type};
-use crate::value::typework::{self, types_equal};
+use crate::value::{
+    current,
+    typework::{self, types_equal},
+};
 use crate::vm::shape::{normalize_projected, project_context};
 
 /// Which VM read a hidden witness feeds (contract C4); a position has one.
@@ -345,9 +348,8 @@ pub fn packed_source_link(
     let work = typework::Work::bounded(Rc::clone(meter));
     let tables = program.tables.borrow();
     let result = (|| {
-        let bindings =
-            super::resource::capture_bindings(&[source], &tables, &work)?;
-        super::resource::source_link(source, &bindings, inner, &work)
+        let bindings = current::capture_bindings(&[source], &tables, &work)?;
+        current::source_link(source, &bindings, inner, &work)
     })();
     result.map_err(|_: crate::value::Reason| {
         meter.exhausted().map_or_else(
