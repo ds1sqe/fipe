@@ -13,7 +13,7 @@ use crate::{
     ast::{Argument, ArgumentKind, ExprId, ExprKind},
     resolve::{Origin, Target},
     token::Span,
-    typed::contract::UseSite,
+    typed::{bindings::Bindings, contract::UseSite},
     types::{Scheme, Type},
 };
 use alloc::{rc::Rc, string::String, vec, vec::Vec};
@@ -23,7 +23,7 @@ use alloc::{rc::Rc, string::String, vec, vec::Vec};
 pub enum Supply {
     Expr(ExprId),
     Collected(Vec<ExprId>),
-    Default(crate::limits::known::Known),
+    Default(crate::typed::known::Known),
     /// A bare Bool flag.
     True(Span),
     /// A value typed already: the pipe's input or a dot's head.
@@ -1980,13 +1980,13 @@ impl<'a> Infer<'a> {
     /// kept in the declaring module.
     fn adopt_checks(
         &mut self,
-        checks: Vec<crate::limits::Check>,
+        checks: Vec<crate::typed::plan::Check>,
         home: &Origin,
         stage: Span,
         rehome_types: bool,
     ) {
         for mut check in checks {
-            check.role = crate::limits::CheckRole::CallerReport;
+            check.role = crate::typed::plan::CheckRole::CallerReport;
             check.place = stage;
             check.receiving_call = None;
             check.frequency = crate::limits::frequency(self.module, stage);
@@ -2362,7 +2362,7 @@ impl<'a> Infer<'a> {
         }
         for (index, known) in typed.known.iter_mut().enumerate() {
             if !nodes.expressions.contains(&index) {
-                *known = crate::limits::known::Known::default();
+                *known = crate::typed::known::Known::default();
             }
         }
         typed
@@ -3412,8 +3412,7 @@ impl Infer<'_> {
         {
             return;
         }
-        let Some(value) = crate::limits::Bindings::of(self.module).site(site)
-        else {
+        let Some(value) = Bindings::of(self.module).site(site) else {
             return;
         };
         if let Some(ty) = self.contract_of_value(value, &mut Vec::new()) {
@@ -3433,13 +3432,9 @@ impl Infer<'_> {
         visited.push(value);
         let result = match &self.module.expressions[value.0].kind {
             ExprKind::Name(_) => match self.resolved.expr(value) {
-                Some(Target::Local { site }) => {
-                    crate::limits::Bindings::of(self.module)
-                        .site(*site)
-                        .and_then(|value| {
-                            self.contract_of_value(value, visited)
-                        })
-                }
+                Some(Target::Local { site }) => Bindings::of(self.module)
+                    .site(*site)
+                    .and_then(|value| self.contract_of_value(value, visited)),
                 _ => None,
             },
             ExprKind::Group(parts) => parts
@@ -3476,8 +3471,7 @@ impl Infer<'_> {
         if !bound.open.is_empty() || !bound.applied.is_empty() {
             return None;
         }
-        let source =
-            crate::limits::Bindings::of(self.module).site(binding.site)?;
+        let source = Bindings::of(self.module).site(binding.site)?;
         let ExprKind::Arms(arms) = &self.module.expressions[source.0].kind
         else {
             return None;
@@ -3510,13 +3504,9 @@ impl Infer<'_> {
             }),
             ExprKind::Name(_) => match self.resolved.expr(value) {
                 Some(Target::Local { site }) => {
-                    crate::limits::Bindings::of(self.module)
-                        .site(*site)
-                        .and_then(|value| {
-                            self.contract_of_returned_read(
-                                binding, value, visited,
-                            )
-                        })
+                    Bindings::of(self.module).site(*site).and_then(|value| {
+                        self.contract_of_returned_read(binding, value, visited)
+                    })
                 }
                 Some(Target::Members { .. }) => self
                     .final_member_read(value, &mut Vec::new())
@@ -3578,8 +3568,7 @@ impl Infer<'_> {
                         members.len().checked_sub(1)?
                     }
                     Some(Target::Local { site }) => {
-                        let value = crate::limits::Bindings::of(self.module)
-                            .site(*site)?;
+                        let value = Bindings::of(self.module).site(*site)?;
                         return self.final_member_read(value, visited);
                     }
                     _ => return None,
@@ -3606,8 +3595,7 @@ impl Infer<'_> {
         }
         visited.push(argument);
         let result = (|| {
-            let value =
-                crate::limits::Bindings::of(self.module).site(binding)?;
+            let value = Bindings::of(self.module).site(binding)?;
             let ExprKind::Arms(arms) = &self.module.expressions[value.0].kind
             else {
                 return None;
@@ -3628,7 +3616,7 @@ impl Infer<'_> {
                                 crate::ast::PatternKind::Name(name) if name.span == *site)
                         })
                         .or_else(|| {
-                            crate::limits::Bindings::of(self.module)
+                            Bindings::of(self.module)
                                 .site(*site)
                                 .and_then(|value| self.contract_formal(binding, value, visited))
                         }),

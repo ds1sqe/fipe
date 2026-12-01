@@ -1,9 +1,10 @@
 use super::{
-    declaration_index, known, BTreeMap, BTreeSet, Bindings, Entry, ExprId,
-    ExprKind, Frequency, ItemKind, Known, Module, Origin, Pass, PipeOp, Range,
-    Rc, Span, String, Type, TypeName, Vec,
+    declaration_index, BTreeMap, BTreeSet, Entry, ExprId, ExprKind, ItemKind,
+    Module, Origin, Pass, PipeOp, Rc, Span, String, Type, TypeName, Vec,
 };
-
+use crate::typed::bindings::Bindings;
+use crate::typed::known::{self, Known, Range};
+use crate::typed::plan::Frequency;
 /// The arm lists a signature declares: annotated bindings' values and
 /// annotated `impl` members.
 pub(super) fn signed(module: &Module) -> BTreeSet<usize> {

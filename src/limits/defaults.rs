@@ -1,9 +1,10 @@
 use super::{
-    call_head, construction_fields, spot_test, CheckRole, Entry, Error, ExprId,
-    ExprKind, Frequency, ItemKind, Known, Limit, Origin, Pass, Phase, PipeOp,
-    Span, String, Target, Type, TypeName, TypeReason, Vec,
+    call_head, construction_fields, spot_test, Entry, Error, ExprId, ExprKind,
+    ItemKind, Limit, Origin, Pass, PipeOp, Span, String, Target, Type,
+    TypeName, TypeReason, Vec,
 };
-
+use crate::typed::known::Known;
+use crate::typed::plan::{CheckRole, Frequency, Phase};
 impl Pass<'_> {
     pub(super) fn construction_entry(&mut self, id: ExprId, known: &mut Known) {
         let ready = known.demanded || known.phase == Phase::Compile;

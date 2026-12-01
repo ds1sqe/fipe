@@ -1,8 +1,9 @@
 use super::{
-    Error, ExprId, ExprKind, Module, Origin, Pass, Phase, Span, Target, Type,
+    Error, ExprId, ExprKind, Module, Origin, Pass, Span, Target, Type,
     TypeReason,
 };
 use crate::ast::{ArgumentKind, Entry, ItemKind, TypeId, TypeKind};
+use crate::typed::{known::Known, plan::Phase};
 use alloc::format;
 use alloc::vec::Vec;
 
@@ -423,8 +424,8 @@ impl Pass<'_> {
         module: &Module,
         origin: &Origin,
         id: ExprId,
-        known: &super::Known,
-    ) -> super::Known {
+        known: &Known,
+    ) -> Known {
         if let Some((_, value)) = self.timed_test(module, origin, id) {
             return self.test_value(module, origin, value, known);
         }
@@ -460,7 +461,7 @@ impl Pass<'_> {
                 result
             }
             ExprKind::Group(ids) => {
-                ids.last().map_or_else(super::Known::default, |id| {
+                ids.last().map_or_else(Known::default, |id| {
                     self.test_value(module, origin, *id, known)
                 })
             }

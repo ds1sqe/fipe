@@ -1,36 +1,15 @@
 use super::{
-    End, Error, Known, Module, Origin, Pass, Span, Type, TypeId, TypeKind,
-    TypeName, TypeReason,
+    Error, Module, Origin, Pass, Span, Type, TypeId, TypeKind, TypeName,
+    TypeReason,
 };
+use crate::typed::known::{End, Known};
+use crate::typed::plan::Holding;
 use crate::{
     ast::{Entry, ItemKind, Member},
     token::Magnitude,
 };
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
 
-/// A checked storage width, separate from a value's meaning.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Holding {
-    pub bits: Magnitude,
-    pub needed: Magnitude,
-}
-impl core::fmt::Display for Holding {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let (bytes, remainder) = self
-            .bits
-            .div_rem(&Magnitude::from(8))
-            .expect("nonzero divisor");
-        if remainder.is_zero() {
-            write!(f, "held Size<{bytes}>")?;
-        } else {
-            write!(f, "held Bits<{}>", self.bits)?;
-        }
-        if self.needed < self.bits {
-            write!(f, ", {} of {} bits", self.needed, self.bits)?;
-        }
-        Ok(())
-    }
-}
 impl Pass<'_> {
     pub(super) fn holdings(&mut self) {
         for entry in &self.module.entries {

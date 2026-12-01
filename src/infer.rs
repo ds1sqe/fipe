@@ -2433,7 +2433,7 @@ impl Infer<'_> {
                 let (mut variables, mut written) = (Vec::new(), Vec::new());
                 target.variables(&mut variables);
                 bind::rigids(target, &mut written);
-                check.role == crate::limits::CheckRole::Local
+                check.role == crate::typed::plan::CheckRole::Local
                     && !check.gate
                     && check.place_origin == Origin::This
                     && span.start <= check.place.start

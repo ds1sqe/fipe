@@ -104,21 +104,21 @@ codec_enum!(crate::typed::CastRow {
     Bytes,
     Pack,
 });
-codec_enum!(crate::limits::Phase {
+codec_enum!(crate::typed::plan::Phase {
     Compile,
     Init,
     Eval
 });
-codec_enum!(crate::limits::Frequency {
+codec_enum!(crate::typed::plan::Frequency {
     Once,
     PerCall,
     PerElement
 });
-codec_enum!(crate::limits::CheckRole {
+codec_enum!(crate::typed::plan::CheckRole {
     Local,
     CallerReport
 });
-codec_enum!(crate::limits::Reason {
+codec_enum!(crate::typed::plan::Reason {
     UnknownInput,
     NoRule,
     CompileTimeEvaluation,
@@ -163,12 +163,12 @@ codec_enum!(crate::mir::Length {
     Fixed(a),
     Hidden(a)
 });
-codec_enum!(crate::limits::known::Failure {
+codec_enum!(crate::typed::known::Failure {
     Fault,
     Dependency,
     Never
 });
-codec_enum!(crate::limits::known::Feed {
+codec_enum!(crate::typed::known::Feed {
     Value(a),
     Returns(a, b),
     Element(a),
@@ -197,7 +197,7 @@ codec_enum!(crate::resolve::Origin {
     File(a),
     Line(a),
 });
-codec_enum!(crate::limits::Place {
+codec_enum!(crate::typed::plan::Place {
     Binding(a),
     Parameter(a),
     Result,

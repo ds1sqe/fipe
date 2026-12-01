@@ -5,6 +5,11 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{cmp::Ordering, fmt};
 
 /// A signed exact integer, with canonical positive zero.
+///
+/// ```
+/// use fipe::typed::known::Integer;
+/// assert_eq!(Integer::from(3).negated().to_string(), "-3");
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Integer {
     pub negative: bool,
@@ -84,6 +89,11 @@ impl fmt::Display for Integer {
 }
 
 /// An interval endpoint, including infinities.
+///
+/// ```
+/// use fipe::typed::known::End;
+/// assert!(End::Negative < End::Positive);
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum End {
     Negative,
@@ -138,6 +148,11 @@ impl fmt::Display for End {
 }
 
 /// An inclusive Integer range; lower greater than upper is empty.
+///
+/// ```
+/// use fipe::typed::known::Range;
+/// assert!(Range::unknown().contains_zero());
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Range {
     pub lo: End,
@@ -343,6 +358,11 @@ pub(crate) enum Failure {
 }
 
 /// Facts held of a value, independent of its type.
+///
+/// ```
+/// use fipe::typed::known::Known;
+/// assert_eq!(Known::default().boolean, None);
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Known {
     pub(crate) failure: Option<Failure>,

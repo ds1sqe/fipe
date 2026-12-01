@@ -730,7 +730,7 @@ pub(super) fn replace_default(
 }
 
 fn apply_known(
-    known: &mut crate::limits::known::Known,
+    known: &mut crate::typed::known::Known,
     subst: &crate::types::Subst,
 ) {
     for (_, part) in &mut known.parts {

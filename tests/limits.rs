@@ -301,7 +301,7 @@ fn reordered_constructor_arguments_and_piped_spots_enter_the_right_place() {
 fn interval_arithmetic_contains_all_small_integer_results() {
     use fipe::{
         ast::BinaryOp as B,
-        limits::known::{End, Integer, Range},
+        typed::known::{End, Integer, Range},
     };
     let end = |n: i64| {
         End::Finite(Integer::new(n < 0, Magnitude::from(n.unsigned_abs())))
@@ -987,7 +987,7 @@ fn known_array_length_does_not_make_elements_exact() {
 fn empty_ranges_stay_empty_and_prove_entries() {
     use fipe::{
         ast::BinaryOp as B,
-        limits::known::{End, Range},
+        typed::known::{End, Range},
     };
     let empty = Range {
         lo: End::Finite(10.into()),
@@ -1128,7 +1128,7 @@ fn fact_names_contain_only_passed_tests() {
 
 #[test]
 fn fact_printer_distinguishes_unknown_empty_and_exact_parts() {
-    use fipe::limits::known::{End, Known, Range};
+    use fipe::typed::known::{End, Known, Range};
     let mut unknown = Known::default();
     unknown.range = Some(Range::unknown());
     assert_eq!(unknown.to_string(), "");

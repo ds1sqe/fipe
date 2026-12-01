@@ -1,7 +1,6 @@
-use super::{
-    bool_op, Known, Limit, Module, Origin, Pass, Type, TypeId, TypeKind,
-};
+use super::{bool_op, Limit, Module, Origin, Pass, Type, TypeId, TypeKind};
 use crate::ast::PipeOp;
+use crate::typed::known::Known;
 use alloc::string::String;
 use alloc::vec::Vec;
 

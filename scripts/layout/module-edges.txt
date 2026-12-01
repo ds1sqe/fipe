@@ -9,7 +9,6 @@ admission infer
 admission ir
 admission lex
 admission library
-admission limits
 admission meter
 admission mir
 admission parse
@@ -39,7 +38,6 @@ check embed
 check frame
 check infer
 check ir
-check limits
 check meter
 check mir
 check resolve
@@ -76,7 +74,6 @@ format parse
 format token
 frame ast
 frame infer
-frame limits
 frame resolve
 frame token
 frame typed
@@ -153,7 +150,6 @@ session types
 typed ast
 typed infer
 typed ir
-typed limits
 typed resolve
 typed token
 typed types

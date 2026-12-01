@@ -546,7 +546,7 @@ impl Infer<'_> {
             );
         };
         for check in &typed.checks {
-            if check.role == crate::limits::CheckRole::CallerReport
+            if check.role == crate::typed::plan::CheckRole::CallerReport
                 || check.gate
                 || check.place_origin != Origin::This
             {

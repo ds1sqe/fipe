@@ -7,17 +7,18 @@ mod entry;
 mod entry_inputs;
 mod feeds;
 mod holding;
-pub mod known;
 mod members;
 mod narrow;
 mod operations;
 mod phase;
 mod places;
-mod plan;
 mod purity;
 mod seed;
 mod syntax;
 mod values;
+pub use crate::typed::plan::{
+    Check, CheckRole, Frequency, Holding, Phase, Place, Reason,
+};
 use conditions::{
     binary, bool_op, bytes_place, conditions, exact, integer_type,
     literal_fact, spot_test, test, test_binary,
@@ -28,9 +29,11 @@ use feeds::{
     signed, takes, variable,
 };
 pub(crate) use feeds::{frequency, has_limits, modifier};
-pub use holding::Holding;
-pub use plan::{Check, CheckRole, Frequency, Phase, Place, Reason};
 
+use crate::typed::{
+    bindings::Bindings,
+    known::{Known, Range},
+};
 use crate::{
     ast::{
         BinaryOp, Entry, ExprId, ExprKind, ItemKind, Limit, Literal, Module,
@@ -52,7 +55,6 @@ use alloc::{
     vec,
     vec::Vec,
 };
-use known::{End, Integer, Known, Range};
 
 type Site = (usize, usize);
 
@@ -96,63 +98,6 @@ pub(crate) struct Inputs<'a> {
     pub files: &'a [(String, Module)],
     pub cache: &'a crate::infer::files::FileCache,
     pub frame: Option<&'a Frame>,
-}
-
-/// A module's bindings, found once: by the site of a binding's pattern
-/// (the first such binding), and by a top-level line's name (the last).
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Bindings {
-    sites: BTreeMap<Site, ExprId>,
-    names: BTreeMap<String, ExprId>,
-    /// Whether the module writes an `impl`.
-    pub(crate) impls: bool,
-    /// Whether the module declares a type.
-    pub(crate) types: bool,
-}
-
-impl Bindings {
-    pub(crate) fn of(module: &Module) -> Self {
-        let mut bindings = Self::default();
-        for expression in &module.expressions {
-            if let ExprKind::Bind { pattern, value, .. } = expression.kind {
-                let span = module.patterns[pattern.0].span;
-                bindings
-                    .sites
-                    .entry((span.start, span.end))
-                    .or_insert(value);
-            }
-        }
-        bindings.impls = module.entries.iter().any(|entry| {
-            matches!(entry, Entry::Item(item) if matches!(item.kind, ItemKind::Impl { .. }))
-        });
-        bindings.types = module.entries.iter().any(|entry| {
-            matches!(entry, Entry::Item(item) if matches!(item.kind, ItemKind::Type { .. }))
-        });
-        for entry in &module.entries {
-            let Entry::Line(id) = entry else { continue };
-            let ExprKind::Bind { pattern, value, .. } =
-                module.expressions[id.0].kind
-            else {
-                continue;
-            };
-            if let PatternKind::Name(name) = &module.patterns[pattern.0].kind {
-                if let Some(last) = name.segments.last() {
-                    bindings.names.insert(last.clone(), value);
-                }
-            }
-        }
-        bindings
-    }
-
-    /// The value bound by the pattern at `site`.
-    pub(crate) fn site(&self, site: Span) -> Option<ExprId> {
-        self.sites.get(&(site.start, site.end)).copied()
-    }
-
-    /// The value of the module's last top-level binding of `name`.
-    pub(crate) fn name(&self, name: &str) -> Option<ExprId> {
-        self.names.get(name).copied()
-    }
 }
 
 pub(crate) type EntryInput = (ExprId, Type, Span, Place, bool, Option<Span>);

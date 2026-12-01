@@ -1,10 +1,10 @@
 use super::{
-    bytes_place, call_head, construction_fields, exact, known, spot_test,
-    BTreeSet, Entry, Error, ExprId, ExprKind, Frequency, Integer, ItemKind,
-    Known, Literal, Origin, Pass, Phase, PipeOp, Range, Reason, Span, String,
-    Target, ToString, Type, TypeReason, Vec,
+    bytes_place, call_head, construction_fields, exact, spot_test, BTreeSet,
+    Entry, Error, ExprId, ExprKind, ItemKind, Literal, Origin, Pass, PipeOp,
+    Span, String, Target, ToString, Type, TypeReason, Vec,
 };
-
+use crate::typed::known::{self, Integer, Known, Range};
+use crate::typed::plan::{Frequency, Phase, Reason};
 impl Pass<'_> {
     pub(super) fn marked_payload(
         &self,

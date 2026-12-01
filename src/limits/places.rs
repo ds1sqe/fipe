@@ -1,9 +1,10 @@
 use super::{
-    feeds, known, named_arguments, takes, Entry, Error, ExprId, ExprKind,
-    Frequency, ItemKind, Known, Origin, Pass, PatternKind, Phase, Span, String,
-    Target, ToString, Type, TypeName, TypeReason, Vec,
+    feeds, named_arguments, takes, Entry, Error, ExprId, ExprKind, ItemKind,
+    Origin, Pass, PatternKind, Span, String, Target, ToString, Type, TypeName,
+    TypeReason, Vec,
 };
-
+use crate::typed::known::{self, Known};
+use crate::typed::plan::{Frequency, Phase};
 impl Pass<'_> {
     pub(super) fn seed_places(&mut self) {
         for (site, local) in &self.typed.frozen {

@@ -150,10 +150,10 @@ scalars!(
     crate::ir::ConversionMode,
     crate::types::Var,
     crate::typed::CastRow,
-    crate::limits::Phase,
-    crate::limits::Frequency,
-    crate::limits::CheckRole,
-    crate::limits::Reason,
+    crate::typed::plan::Phase,
+    crate::typed::plan::Frequency,
+    crate::typed::plan::CheckRole,
+    crate::typed::plan::Reason,
     crate::admission::Charges,
     crate::compile::admission::HiddenRole,
 );
@@ -2163,7 +2163,7 @@ product_enum!(FrozenLit, crate::types::Lit, {
 }, {}, { Text, Bytes });
 product_enum!(FrozenSupply, crate::infer::Supply, {}, {
     Expr(value: crate::ast::ExprId), Collected(values: Vec<crate::ast::ExprId>),
-    Default(value: crate::limits::known::Known), True(value: crate::token::Span),
+    Default(value: crate::typed::known::Known), True(value: crate::token::Span),
     Typed(value: crate::types::Type, span: crate::token::Span),
     Declared(origin: crate::resolve::Origin, value: crate::ast::ExprId),
 }, {});

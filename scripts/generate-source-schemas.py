@@ -25,21 +25,20 @@ GROUPS = {
         ReceiverResult Body OpenBinding Local Block Statement Operand Rvalue Length Terminator
         Callee Witness""",
     "decl": "Declarations Namespace Declared Kind Spot",
-    "limits/plan": "Place Check",
-    "limits/holding": "Holding",
+    "typed/plan": "Place Check Holding",
     "typed/contract": """Member SourceExpression Place Named SourceContract ContractUse IndexedUse
         IndexedTarget IndexedRow""",
     "admission": "Operation BodyOperation BodyRecord Use Row Requirements",
     "types": "TypeName Obligation Scheme",
     "infer": "Local",
     "compile/admission": "CallShape BodyShape",
-    "limits/known": "Integer End Range Failure Take Feed",
+    "typed/known": "Integer End Range Failure Take Feed",
 }
 SCALARS = set("""ir::Frequency ir::Reason mir::ReceiverComparison mir::Operand mir::Length
-    limits::known::Failure limits::known::Feed""".split())
+    typed::known::Failure typed::known::Feed""".split())
 RELEASE = {"mir::Program": "program", "admission::Requirements": "drop"}
 REEXPORT = {file: file.split("/")[0] for file in
-            ("documentation/header", "documentation/source", "limits/plan", "limits/holding")}
+            ("documentation/header", "documentation/source", "typed/plan")}
 
 # The destination rebuilds these parser and checker outputs as empty fields.
 OMIT = {
@@ -55,10 +54,11 @@ OMIT = {
 IMPORTS = {
     "Span": "crate::token::Span", "Magnitude": "crate::token::Magnitude",
     "Origin": "crate::resolve::Origin", "Type": "crate::types::Type",
-    "Phase": "crate::limits::Phase",
+    "Phase": "crate::typed::Phase",
     "Scheme": "crate::types::Scheme", "Obligation": "crate::types::Obligation",
-    "Subst": "crate::types::Subst", "Known": "crate::limits::known::Known",
-    "Check": "crate::limits::Check", "Local": "crate::infer::Local",
+    "Subst": "crate::types::Subst", "Known": "crate::typed::known::Known",
+    "known::Known": "crate::typed::known::Known",
+    "Check": "crate::typed::Check", "Local": "crate::infer::Local",
     "ExprId": "crate::ast::ExprId", "TypeId": "crate::ast::TypeId",
     "Module": "crate::ast::Module", "Rebuild": "crate::ir::Rebuild",
     "Mode": "crate::ir::Mode", "RefCell": "core::cell::RefCell",

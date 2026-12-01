@@ -251,13 +251,13 @@ product_struct!(FrozenTypedTyped, crate::typed::Typed, {
     expressions: Vec<Option<crate::types::Type>>,
     bindings: Vec<Option<crate::types::Scheme>>,
     unsolved: Vec<crate::types::Obligation>,
-    checks: Vec<crate::limits::Check>,
-    known: Vec<crate::limits::known::Known>,
+    checks: Vec<crate::typed::Check>,
+    known: Vec<crate::typed::known::Known>,
     supplied: alloc::collections::BTreeMap<
         (usize, usize),
         Vec<(alloc::string::String, crate::infer::Supply)>,
     >,
-    facts: Vec<((usize, usize), crate::limits::known::Known)>,
+    facts: Vec<((usize, usize), crate::typed::known::Known)>,
     frozen: Vec<((usize, usize), crate::infer::Local)>,
     weak: crate::types::Subst,
     ; documentation, tests, warnings
@@ -810,7 +810,7 @@ product_struct!(FrozenDeclSpot, crate::decl::Spot, {
     span: crate::token::Span,
 });
 
-product_enum!(FrozenLimitsPlanPlace, crate::limits::Place,
+product_enum!(FrozenTypedPlanPlace, crate::typed::Place,
     {
         Field { owner: String, name: String },
     },
@@ -821,29 +821,29 @@ product_enum!(FrozenLimitsPlanPlace, crate::limits::Place,
     },
     { Result, Element, Payload });
 
-product_struct!(FrozenLimitsPlanCheck, crate::limits::Check, {
-    role: crate::limits::CheckRole,
+product_struct!(FrozenTypedPlanCheck, crate::typed::Check, {
+    role: crate::typed::plan::CheckRole,
     receiving_call: Option<crate::token::Span>,
     value: Option<crate::ast::ExprId>,
     path: alloc::vec::Vec<crate::ir::Projection>,
     target: Option<crate::types::Type>,
     place: crate::token::Span,
-    place_kind: crate::limits::Place,
+    place_kind: crate::typed::Place,
     limit: crate::token::Span,
-    phase: crate::limits::Phase,
-    reason: crate::limits::Reason,
-    frequency: crate::limits::Frequency,
+    phase: crate::typed::Phase,
+    reason: crate::typed::plan::Reason,
+    frequency: crate::typed::Frequency,
     place_origin: crate::resolve::Origin,
     limit_origin: crate::resolve::Origin,
     name: String,
     test_count: usize,
-    known: crate::limits::known::Known,
+    known: crate::typed::known::Known,
     gate: bool,
     when_integer: bool,
     owner: Option<String>,
 });
 
-product_struct!(FrozenLimitsHoldingHolding, crate::limits::Holding, {
+product_struct!(FrozenTypedPlanHolding, crate::typed::Holding, {
     bits: crate::token::Magnitude,
     needed: crate::token::Magnitude,
 });
@@ -1011,29 +1011,29 @@ product_struct!(FrozenCompileAdmissionBodyShape, crate::compile::admission::Body
     creations: Vec<((usize, usize), crate::ir::Instantiation)>,
 });
 
-product_struct!(FrozenLimitsKnownInteger, crate::limits::known::Integer, {
+product_struct!(FrozenTypedKnownInteger, crate::typed::known::Integer, {
     negative: bool,
     magnitude: crate::token::Magnitude,
 });
 
-product_enum!(FrozenLimitsKnownEnd, crate::limits::known::End,
+product_enum!(FrozenTypedKnownEnd, crate::typed::known::End,
     {
     },
     {
-        Finite(v0: crate::limits::known::Integer),
+        Finite(v0: crate::typed::known::Integer),
     },
     { Negative, Positive });
 
-product_struct!(FrozenLimitsKnownRange, crate::limits::known::Range, {
-    lo: crate::limits::known::End,
-    hi: crate::limits::known::End,
+product_struct!(FrozenTypedKnownRange, crate::typed::known::Range, {
+    lo: crate::typed::known::End,
+    hi: crate::typed::known::End,
 });
 
-scalars!(crate::limits::known::Failure);
-product_struct!(FrozenLimitsKnownTake, crate::limits::known::Take, {
+scalars!(crate::typed::known::Failure);
+product_struct!(FrozenTypedKnownTake, crate::typed::known::Take, {
     spot: usize,
     parameter: usize,
-    feeds: Vec<crate::limits::known::Feed>,
+    feeds: Vec<crate::typed::known::Feed>,
 });
 
-scalars!(crate::limits::known::Feed);
+scalars!(crate::typed::known::Feed);

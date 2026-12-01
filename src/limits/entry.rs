@@ -1,7 +1,9 @@
 use super::{
-    Check, Error, Frequency, Known, Limit, Module, Origin, Pass, Phase, Place,
-    Range, Reason, Span, Type, TypeId, TypeName, TypeReason,
+    Error, Limit, Module, Origin, Pass, Span, Type, TypeId, TypeName,
+    TypeReason,
 };
+use crate::typed::known::{Known, Range};
+use crate::typed::plan::{Check, Frequency, Phase, Place, Reason};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -173,7 +175,7 @@ impl Pass<'_> {
         span: Span,
     ) -> Option<bool> {
         if value.is_dead()
-            || value.failure == Some(super::known::Failure::Dependency)
+            || value.failure == Some(crate::typed::known::Failure::Dependency)
         {
             return Some(true);
         }
@@ -324,7 +326,7 @@ impl Pass<'_> {
     ) {
         // A value that never arrives, as a `fault` call's, is dead code
         // and proves anything (07-checks §What is known 3, 4).
-        if known.failure == Some(super::known::Failure::Never) {
+        if known.failure == Some(crate::typed::known::Failure::Never) {
             return;
         }
         let start = self.typed.checks.len();
@@ -639,7 +641,7 @@ impl Pass<'_> {
         known: &Known,
         result: &Known,
     ) {
-        match if result.failure == Some(super::known::Failure::Fault) {
+        match if result.failure == Some(crate::typed::known::Failure::Fault) {
             Some(false)
         } else {
             result.boolean
@@ -672,7 +674,7 @@ impl Pass<'_> {
                     return;
                 }
                 self.typed.checks.push(Check {
-                    role: crate::limits::CheckRole::Local,
+                    role: crate::typed::plan::CheckRole::Local,
                     receiving_call: None,
                     value: None,
                     path: self.path.clone(),
@@ -832,7 +834,7 @@ impl Pass<'_> {
                 });
             }
             if result.boolean == Some(false)
-                || result.failure == Some(super::known::Failure::Fault)
+                || result.failure == Some(crate::typed::known::Failure::Fault)
             {
                 break;
             }

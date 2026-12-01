@@ -1044,8 +1044,8 @@ impl Infer<'_> {
     pub(super) fn type_default(
         &mut self,
         ty: &Type,
-    ) -> Option<crate::limits::known::Known> {
-        use crate::limits::known::{Integer, Known, Range};
+    ) -> Option<crate::typed::known::Known> {
+        use crate::typed::known::{Integer, Known, Range};
         let length_fact = |length| Known {
             parts: alloc::vec![(
                 "len".into(),
@@ -1126,8 +1126,8 @@ impl Infer<'_> {
         ty: &Type,
         name: &crate::types::TypeName,
         arguments: &[Type],
-    ) -> Option<crate::limits::known::Known> {
-        use crate::limits::known::Known;
+    ) -> Option<crate::typed::known::Known> {
+        use crate::typed::known::Known;
         if (name.origin == crate::resolve::Origin::Prelude
             && name.name == "String")
             || self.state.lowering.contains(name)

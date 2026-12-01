@@ -1,5 +1,6 @@
 use super::known::Known;
 pub use crate::resolve::phase::Phase;
+use crate::token::Magnitude;
 use crate::{resolve::Origin, token::Span};
 use alloc::string::String;
 
@@ -42,7 +43,7 @@ pub enum CheckRole {
 /// One open entry, with source identity for each span.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Check {
-    pub role: CheckRole,
+    pub role: crate::typed::plan::CheckRole,
     /// The receiving call in `place_origin` source, when this checks a supply.
     /// Nested projections retain the original call; diagnostic copies may omit it.
     pub receiving_call: Option<Span>,
@@ -55,7 +56,7 @@ pub struct Check {
     pub place_kind: Place,
     pub limit: Span,
     pub phase: Phase,
-    pub reason: Reason,
+    pub reason: crate::typed::plan::Reason,
     pub frequency: Frequency,
     pub place_origin: Origin,
     pub limit_origin: Origin,
@@ -88,5 +89,29 @@ impl core::fmt::Display for Reason {
             Self::CompileTimeEvaluation => "compile-time evaluation",
             Self::CompileBudget => "compile budget exhausted",
         })
+    }
+}
+
+/// A checked storage width, separate from a value's meaning.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holding {
+    pub bits: Magnitude,
+    pub needed: Magnitude,
+}
+impl core::fmt::Display for Holding {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let (bytes, remainder) = self
+            .bits
+            .div_rem(&Magnitude::from(8))
+            .expect("nonzero divisor");
+        if remainder.is_zero() {
+            write!(f, "held Size<{bytes}>")?;
+        } else {
+            write!(f, "held Bits<{}>", self.bits)?;
+        }
+        if self.needed < self.bits {
+            write!(f, ", {} of {} bits", self.needed, self.bits)?;
+        }
+        Ok(())
     }
 }

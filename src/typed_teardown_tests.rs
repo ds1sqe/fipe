@@ -1,5 +1,6 @@
 extern crate std;
 use super::*;
+use crate::typed::known::Known;
 use alloc::{boxed::Box, rc::Rc, vec};
 fn deep() -> Type {
     let mut ty = Type::Unit;
@@ -46,7 +47,7 @@ fn deep_metadata_drop_uses_original_owners_without_recursive_destruction() {
             let mut default =
                 DefaultValue::Expression(Box::new(expression(child)));
             let mut known = Known::default();
-            known.function = Some(Box::new(crate::limits::known::Function {
+            known.function = Some(Box::new(crate::typed::known::Function {
                 parameters: vec![Some(deep())],
                 result: Known::default(),
                 feeds: None,

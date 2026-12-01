@@ -1,9 +1,9 @@
 use super::{
-    exact, has_limits, known, meet_path, vec, Entry, ExprKind, Integer,
-    ItemKind, Known, Limit, Module, Origin, Pass, PatternKind, Site, Span,
-    String, Target, ToString, Type, TypeId, TypeKind, TypeName, Vec,
+    exact, has_limits, meet_path, vec, Entry, ExprKind, ItemKind, Limit,
+    Module, Origin, Pass, PatternKind, Site, Span, String, Target, ToString,
+    Type, TypeId, TypeKind, TypeName, Vec,
 };
-
+use crate::typed::known::{self, Integer, Known};
 impl Pass<'_> {
     /// A local read at `read` meets each range it is narrowed to there.
     fn local(&self, site: Span, read: Option<Span>) -> Known {

@@ -7,7 +7,7 @@
 3944 src/admission/producer.rs
 3020 src/admission/runtime.rs
 2601 src/admission/transfer/source.rs
-1073 src/check/evaluate.rs
+1072 src/check/evaluate.rs
 1122 src/check/lower.rs
 1819 src/check/lower/emit.rs
 1209 src/check/lower/expressions.rs
@@ -22,7 +22,7 @@
 4854 src/infer/interface.rs
 1729 src/infer/lower.rs
 1034 src/infer/record.rs
-3778 src/infer/spots.rs
+3766 src/infer/spots.rs
 4039 src/resolve.rs
 1294 src/session.rs
 1068 src/typed.rs

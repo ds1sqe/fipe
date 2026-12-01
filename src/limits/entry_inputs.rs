@@ -1,10 +1,10 @@
 use super::{
-    annotated_bindings, call_head, has_limits, known, last_value, own_limits,
-    Entry, EntryInput, ExprId, ExprKind, ItemKind, Known, Limit, Module,
-    Origin, Pass, Phase, Place, Span, Target, Type, TypeId, TypeKind, TypeName,
-    Vec,
+    annotated_bindings, call_head, has_limits, last_value, own_limits, Entry,
+    EntryInput, ExprId, ExprKind, ItemKind, Limit, Module, Origin, Pass, Span,
+    Target, Type, TypeId, TypeKind, TypeName, Vec,
 };
-
+use crate::typed::known::{self, Known};
+use crate::typed::plan::{Phase, Place};
 impl Pass<'_> {
     pub(super) fn entries(&mut self, entries: &[EntryInput]) {
         let module = self.module;

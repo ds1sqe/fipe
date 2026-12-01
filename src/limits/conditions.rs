@@ -1,9 +1,9 @@
 use super::{
-    format, known, narrow_path, vec, BTreeMap, BinaryOp, End, ExprId, ExprKind,
-    Integer, Known, Literal, Module, Narrowed, Narrows, Origin, Pass,
-    PatternKind, PipeOp, Range, Site, String, Target, Type, Vec,
+    format, narrow_path, vec, BTreeMap, BinaryOp, ExprId, ExprKind, Literal,
+    Module, Narrowed, Narrows, Origin, Pass, PatternKind, PipeOp, Site, String,
+    Target, Type, Vec,
 };
-
+use crate::typed::known::{self, End, Integer, Known, Range};
 /// A `Vec<U8>` place, the bytes of a text.
 pub(super) fn bytes_place(ty: &Type) -> bool {
     let Type::Named { name, arguments } = crate::infer::meaning(ty) else {

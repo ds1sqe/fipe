@@ -3,7 +3,7 @@ use super::{Export, Import, Owner, Product, Result};
 use crate::codec::codec_struct;
 use crate::meter::transfer::{invalid, TransferBound};
 use crate::{
-    limits::known::{Failure, Feed, Function, Known, Range, Take},
+    typed::known::{Failure, Feed, Function, Known, Range, Take},
     types::{Type, TypeName},
 };
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -16,10 +16,10 @@ pub struct Frozen {
 struct Node {
     failure: Owned<Option<Failure>>,
     meaning: Owned<Option<TypeName>>,
-    phase: Owned<crate::limits::Phase>,
+    phase: Owned<crate::typed::plan::Phase>,
     pure: bool,
     demanded: bool,
-    holding: Owned<Option<crate::limits::Holding>>,
+    holding: Owned<Option<crate::typed::plan::Holding>>,
     range: Owned<Option<Range>>,
     exact: Option<String>,
     boolean: Option<bool>,
@@ -145,10 +145,10 @@ impl Product for Known {
             let mut value = Owner::new(Self {
                 failure: Option::<Failure>::thaw(&mut node.failure, input)?,
                 meaning: Option::<TypeName>::thaw(&mut node.meaning, input)?,
-                phase: crate::limits::Phase::thaw(&mut node.phase, input)?,
+                phase: crate::typed::plan::Phase::thaw(&mut node.phase, input)?,
                 pure: bool::thaw(&mut node.pure, input)?,
                 demanded: bool::thaw(&mut node.demanded, input)?,
-                holding: Option::<crate::limits::Holding>::thaw(
+                holding: Option::<crate::typed::plan::Holding>::thaw(
                     &mut node.holding,
                     input,
                 )?,

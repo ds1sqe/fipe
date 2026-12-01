@@ -315,7 +315,7 @@ impl Index {
         plan: &mut Vec<ir::Entry>,
     ) {
         for check in &source.typed.checks {
-            if check.role == crate::limits::CheckRole::CallerReport {
+            if check.role == crate::typed::plan::CheckRole::CallerReport {
                 continue;
             }
             let emitted = scope.nodes.iter().enumerate().any(|(id, node)| {

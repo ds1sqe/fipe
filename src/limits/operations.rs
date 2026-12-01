@@ -1,12 +1,12 @@
 use super::{
     binary, call_head, construction_fields, declared_takes, exact, first_input,
-    format, has_limits, integer_type, known, literal_fact, named_arguments,
-    spot_test, test, variable, vec, BinaryOp, Check, Entry, Error, ExprId,
-    ExprKind, Integer, ItemKind, Known, Literal, Module, Origin, Pass, PipeOp,
-    Place, Range, Reason, String, Target, ToString, Type, TypeId, TypeKind,
-    TypeName, TypeReason, Vec,
+    format, has_limits, integer_type, literal_fact, named_arguments, spot_test,
+    test, variable, vec, BinaryOp, Entry, Error, ExprId, ExprKind, ItemKind,
+    Literal, Module, Origin, Pass, PipeOp, String, Target, ToString, Type,
+    TypeId, TypeKind, TypeName, TypeReason, Vec,
 };
-
+use crate::typed::known::{self, Integer, Known, Range};
+use crate::typed::plan::{Check, Place, Reason};
 impl Pass<'_> {
     pub(super) fn literal_value(&self, id: ExprId) -> Known {
         let expression = &self.module.expressions[id.0];
@@ -122,7 +122,7 @@ impl Pass<'_> {
                 });
             } else if range.contains_zero() {
                 self.typed.checks.push(Check {
-                    role: crate::limits::CheckRole::Local,
+                    role: crate::typed::plan::CheckRole::Local,
                     receiving_call: None,
                     value: Some(*right),
                     path: Vec::new(),

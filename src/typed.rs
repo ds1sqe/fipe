@@ -3,17 +3,17 @@
 
 pub(crate) mod contract;
 
-use crate::limits::known::Known;
-pub use crate::limits::{
-    Check, Frequency, Holding, Phase, Place, Reason as CheckReason,
-};
-use crate::{
-    ast::ExprId,
-    infer::Local,
-    types::{Obligation, Scheme, SourceTypes, Subst, Type},
-};
+pub(crate) mod bindings;
+pub mod known;
+pub(crate) mod plan;
+use crate::types::{Obligation, Scheme, SourceTypes, Subst, Type};
+use crate::{ast::ExprId, infer::Local};
 use alloc::vec::Vec;
 use contract::{ContractUse, SourceContract, UseSite};
+#[doc(no_inline)]
+pub use plan::{
+    Check, Frequency, Holding, Phase, Place, Reason as CheckReason,
+};
 
 /// What inference learned about one module. Types are fully applied:
 /// a variable left in them is unsolved.
@@ -99,12 +99,12 @@ pub struct Typed {
     pub unsolved: Vec<Obligation>,
     /// Open entries to be tested when evaluation reaches their places.
     pub checks: Vec<Check>,
-    pub(crate) known: Vec<Known>,
+    pub(crate) known: Vec<known::Known>,
     pub(crate) supplied: alloc::collections::BTreeMap<
         (usize, usize),
         Vec<(alloc::string::String, crate::infer::Supply)>,
     >,
-    pub(crate) facts: Vec<((usize, usize), Known)>,
+    pub(crate) facts: Vec<((usize, usize), known::Known)>,
     /// Every binding and item by its site, for a session's frame.
     pub(crate) frozen: Vec<((usize, usize), Local)>,
     /// The weak variables after this module: those its frozen
@@ -122,7 +122,7 @@ enum OwnedMetadata {
     Typed(alloc::rc::Rc<Typed>),
     Contract(alloc::rc::Rc<SourceContract>),
     Default(DefaultValue),
-    Known(Known),
+    Known(known::Known),
 }
 #[derive(Default)]
 struct Teardown(Vec<OwnedMetadata>);
@@ -574,7 +574,7 @@ impl Typed {
 
     /// Facts held of an expression, separate from its type.
     #[must_use]
-    pub fn known(&self, id: ExprId) -> Option<&Known> {
+    pub fn known(&self, id: ExprId) -> Option<&known::Known> {
         self.known.get(id.0)
     }
 

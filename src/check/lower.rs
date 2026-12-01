@@ -646,7 +646,7 @@ fn form(literal: &crate::ast::Literal) -> ir::Form {
 }
 
 fn fraction(text: &str) -> ir::Form {
-    use crate::{limits::known::Integer, token::Magnitude};
+    use crate::{token::Magnitude, typed::known::Integer};
     let (mantissa, exponent) =
         text.split_once(['e', 'E']).unwrap_or((text, "0"));
     let negative = mantissa.starts_with('-');

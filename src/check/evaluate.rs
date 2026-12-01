@@ -13,11 +13,10 @@ use super::{Error, Evaluated};
 use crate::{
     compile::{self, Unavailable},
     embed::{Outcome, Request},
-    ir,
-    limits::known::Known,
-    mir,
+    ir, mir,
     resolve::Origin,
     token::Span,
+    typed::known::Known,
     value::{self, Value},
     vm::{Fault, Machine},
 };
@@ -508,7 +507,7 @@ fn known(
     tables: &ir::Tables,
     meter: Option<&crate::meter::RunMeter>,
 ) -> Result<Known, crate::meter::PrepareError> {
-    use crate::limits::known::{Integer, Range};
+    use crate::typed::known::{Integer, Range};
     if let Some(meter) = meter {
         let limbs = match value {
             Value::Big(big) => big.magnitude.bit_length().div_ceil(64),

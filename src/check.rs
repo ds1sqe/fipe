@@ -294,10 +294,10 @@ fn exact_from_now(
     typed: &mut crate::typed::Typed,
     module: &Module,
     span: Span,
-    known: &crate::limits::known::Known,
+    known: &crate::typed::known::Known,
 ) {
     use crate::ast::{ExprKind, PatternKind};
-    let exact = |fact: &mut crate::limits::known::Known| {
+    let exact = |fact: &mut crate::typed::known::Known| {
         if known.range.is_some() {
             fact.range.clone_from(&known.range);
         }

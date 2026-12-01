@@ -29,7 +29,7 @@ pub struct Frame {
     pub values: BTreeMap<String, Target>,
     pub types: BTreeMap<String, Target>,
     pub locals: BTreeMap<Site, Local>,
-    pub facts: BTreeMap<Site, crate::limits::known::Known>,
+    pub facts: BTreeMap<Site, crate::typed::known::Known>,
     /// The lines holding impls of a type, in order.
     pub impls: BTreeMap<Owner, Vec<usize>>,
     /// An inherent member of a type, by name: its binding's site.
@@ -48,7 +48,7 @@ pub struct Line {
     pub resolved: Resolved,
     pub typed: Typed,
     /// The line's bindings, found once when it is accepted.
-    pub(crate) bindings: alloc::rc::Rc<crate::limits::Bindings>,
+    pub(crate) bindings: alloc::rc::Rc<crate::typed::bindings::Bindings>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -56,7 +56,7 @@ struct Delta {
     values: Vec<(String, Target)>,
     types: Vec<(String, Target)>,
     locals: Vec<(Site, Local)>,
-    facts: Vec<(Site, crate::limits::known::Known)>,
+    facts: Vec<(Site, crate::typed::known::Known)>,
     impls: Vec<Owner>,
     members: Vec<((Owner, String), Site)>,
     constructors: Vec<(Owner, Site)>,
@@ -96,7 +96,8 @@ impl Frame {
         }
         // The weak variables live in the frame, once, not in every line.
         typed.weak = Subst::default();
-        let bindings = alloc::rc::Rc::new(crate::limits::Bindings::of(&module));
+        let bindings =
+            alloc::rc::Rc::new(crate::typed::bindings::Bindings::of(&module));
         self.lines.push(Line {
             module,
             resolved,
@@ -159,7 +160,7 @@ pub struct Undo {
     values: Vec<(String, Option<Target>)>,
     types: Vec<(String, Option<Target>)>,
     locals: Vec<(Site, Option<Local>)>,
-    facts: Vec<(Site, Option<crate::limits::known::Known>)>,
+    facts: Vec<(Site, Option<crate::typed::known::Known>)>,
     impls: Vec<Owner>,
     members: Vec<((Owner, String), Option<Site>)>,
     constructors: Vec<(Owner, Option<Site>)>,

@@ -1,8 +1,10 @@
 use super::{
-    bool_op, call_head, exact, first_input, has_limits, known, last_value,
-    peel, vec, ExprId, ExprKind, Integer, Known, Origin, Pass, PipeOp, Place,
-    Range, Span, String, Target, ToString, Type, TypeName, Vec,
+    bool_op, call_head, exact, first_input, has_limits, last_value, peel, vec,
+    ExprId, ExprKind, Origin, Pass, PipeOp, Span, String, Target, ToString,
+    Type, TypeName, Vec,
 };
+use crate::typed::known::{self, Integer, Known, Range};
+use crate::typed::plan::Place;
 impl Pass<'_> {
     pub(super) fn value(&mut self, id: ExprId) -> Known {
         let expression = &self.module.expressions[id.0];
