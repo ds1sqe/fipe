@@ -1492,7 +1492,7 @@ impl<'a> Infer<'a> {
         let mut scopes = alloc::vec![(self.module, Scope::This)];
         let lines = self
             .frame
-            .and_then(|frame| frame.impls.get(&(*line, String::from(ty))));
+            .and_then(|f| f.accepted.impls.get(&(*line, String::from(ty))));
         for index in lines.into_iter().flatten() {
             let origin = Origin::Line(*index);
             if let (Some(module), Some(scope)) =
@@ -1514,7 +1514,7 @@ impl<'a> Infer<'a> {
             return None;
         };
         let key = ((line, owner.name.clone()), String::from(member));
-        let (start, end) = *self.frame?.members.get(&key)?;
+        let (start, end) = *self.frame?.accepted.members.get(&key)?;
         Some(Span { start, end })
     }
 

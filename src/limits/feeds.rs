@@ -511,17 +511,20 @@ impl Pass<'_> {
         if let Some(bindings) = self.bindings.borrow().get(&key) {
             return Rc::clone(bindings);
         }
-        let bindings =
-            self.frame
-                .and_then(|frame| {
-                    frame.lines.iter().find(|line| {
-                        core::ptr::eq(&raw const line.module, module)
-                    })
-                })
-                .map_or_else(
-                    || Rc::new(Bindings::of(module)),
-                    |line| Rc::clone(&line.bindings),
-                );
+        let bindings = self
+            .frame
+            .and_then(|frame| {
+                let index = frame
+                    .accepted
+                    .modules
+                    .iter()
+                    .position(|m| core::ptr::eq(m, module))?;
+                frame.lines.get(index)
+            })
+            .map_or_else(
+                || Rc::new(Bindings::of(module)),
+                |line| Rc::clone(&line.bindings),
+            );
         self.bindings.borrow_mut().insert(key, Rc::clone(&bindings));
         bindings
     }

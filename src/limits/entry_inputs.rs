@@ -235,7 +235,7 @@ impl Pass<'_> {
             Origin::File(name) => {
                 self.files.iter().find(|(n, _)| n == name).map(|(_, m)| m)
             }
-            Origin::Line(_) => self.frame?.module(origin),
+            Origin::Line(_) => self.frame?.accepted.module(origin),
         }
     }
     pub(super) fn declaration(

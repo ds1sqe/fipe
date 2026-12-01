@@ -410,7 +410,7 @@ pub(crate) fn stages(
         module,
         declarations,
         cache.sources(files),
-        frame,
+        frame.map(|f| &f.accepted),
         home,
     );
     resolved_stages(

@@ -9,7 +9,6 @@ use crate::{
         TypeKind,
     },
     decl::{Declarations, Kind, Namespace},
-    frame::Frame,
     token::Span,
 };
 use alloc::{
@@ -19,6 +18,7 @@ use alloc::{
     vec::Vec,
 };
 
+pub(crate) mod accepted;
 mod bindings;
 mod documentation;
 mod imports;
@@ -728,7 +728,7 @@ pub(crate) fn resolve_in(
     module: &Module,
     declarations: &Declarations,
     files: &[(String, Module)],
-    frame: Option<&Frame>,
+    frame: Option<&accepted::Accepted>,
 ) -> (Resolved, Vec<Error>) {
     resolve_in_at(module, declarations, files, frame, None)
 }
@@ -737,7 +737,7 @@ pub(crate) fn resolve_in_at<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
     files: &'a [(String, Module)],
-    frame: Option<&'a Frame>,
+    frame: Option<&'a accepted::Accepted>,
     home: Option<&'a str>,
 ) -> (Resolved, Vec<Error>) {
     resolve_in_sources(
@@ -753,7 +753,7 @@ pub(crate) fn resolve_in_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
     sources: sources::SourceContext<'a>,
-    frame: Option<&'a Frame>,
+    frame: Option<&'a accepted::Accepted>,
     home: Option<&'a str>,
 ) -> (Resolved, Vec<Error>) {
     let mut resolver = Resolver::new(module, declarations, sources.files);
@@ -827,7 +827,7 @@ pub(crate) fn imported_modules_sources<'a>(
     declarations: &'a Declarations,
     sources: sources::SourceContext<'a>,
     home: Option<&'a str>,
-    frame: Option<&'a Frame>,
+    frame: Option<&'a accepted::Accepted>,
 ) -> Vec<(String, Span)> {
     if !sources.owns_row(home) {
         return imported_modules_in(module, frame);
@@ -1492,7 +1492,7 @@ struct Resolver<'a> {
     frame: Vec<Defined>,
     frame_index: [alloc::collections::BTreeMap<String, usize>; 2],
     /// A session's accepted lines, after the module frame.
-    frame_in: Option<&'a Frame>,
+    frame_in: Option<&'a accepted::Accepted>,
     context: Option<(&'a str, &'a Resolved)>,
     /// The file-level bindings after the walk.
     top: Vec<(String, Target)>,
@@ -2158,11 +2158,10 @@ impl<'a> Resolver<'a> {
             // Its impls are in this module or in accepted lines.
             let frame = self.frame_in?;
             let lines = frame.impls.get(&(*line, name.clone()));
+            let module = |index: &usize| frame.modules.get(*index);
             let found = core::iter::once(self.module)
-                .chain(frame.lines.get(*line).map(|l| &l.module))
-                .chain(lines.into_iter().flatten().filter_map(|index| {
-                    frame.lines.get(*index).map(|line| &line.module)
-                }))
+                .chain(module(line))
+                .chain(lines.into_iter().flatten().filter_map(module))
                 .map(|module| self.impl_has(module, name, member, false))
                 .find(|membership| *membership != Membership::Absent)
                 .unwrap_or(Membership::Absent);
@@ -2458,7 +2457,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn claim_site(&self, site: Span) -> bool {
-        core::iter::once(self.module).chain(self.frame_in.into_iter().flat_map(|f| f.lines.iter().map(|l| &l.module))).any(|module| module.entries.iter().any(|e| matches!(e,Entry::Item(item) if matches!(item.kind,ItemKind::Impl { claim: Some(_), .. }) && item.span.start <= site.start && site.end <= item.span.end)))
+        core::iter::once(self.module).chain(self.frame_in.into_iter().flat_map(|f| &f.modules)).any(|module| module.entries.iter().any(|e| matches!(e,Entry::Item(item) if matches!(item.kind,ItemKind::Impl { claim: Some(_), .. }) && item.span.start <= site.start && site.end <= item.span.end)))
     }
 
     /// A used module holds items and bindings only.

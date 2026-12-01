@@ -11,8 +11,8 @@
 
 pub use crate::ir::Withdrawn;
 use crate::{
-    ast::{syntax, Entry, Module},
-    check::{local, within},
+    ast::{syntax, Entry, ExprKind, Module},
+    check::{local, timed_compile, within},
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     frame::Frame,
@@ -289,13 +289,16 @@ impl Session {
             lines: Vec::new(),
             frame: Frame {
                 lines: Vec::new(),
-                values: alloc::collections::BTreeMap::new(),
-                types: alloc::collections::BTreeMap::new(),
+                accepted: resolve::accepted::Accepted {
+                    modules: Vec::new(),
+                    values: alloc::collections::BTreeMap::new(),
+                    types: alloc::collections::BTreeMap::new(),
+                    impls: alloc::collections::BTreeMap::new(),
+                    members: alloc::collections::BTreeMap::new(),
+                    constructors: alloc::collections::BTreeMap::new(),
+                },
                 locals: alloc::collections::BTreeMap::new(),
                 facts: alloc::collections::BTreeMap::new(),
-                impls: alloc::collections::BTreeMap::new(),
-                members: alloc::collections::BTreeMap::new(),
-                constructors: alloc::collections::BTreeMap::new(),
                 weak: Subst::from_bindings(Vec::new()),
             },
             files: Files::Owned(Vec::new()),
@@ -362,7 +365,7 @@ impl Session {
         check_of: fn(&T) -> &crate::typed::Check,
     ) -> Vec<&'a T> {
         let local_site = name
-            .and_then(|name| self.frame.values.get(name))
+            .and_then(|name| self.frame.accepted.values.get(name))
             .and_then(|target| {
                 if let resolve::Target::Local { site } = target {
                     Some(*site)
@@ -373,7 +376,7 @@ impl Session {
         let file_binding = name.and_then(|name| {
             let (head, member) = name.split_once('.')?;
             let resolve::Target::Module(origin @ resolve::Origin::File(stem)) =
-                self.frame.values.get(head)?
+                self.frame.accepted.values.get(head)?
             else {
                 return None;
             };
@@ -381,8 +384,7 @@ impl Session {
             module.entries.iter().find_map(|entry| {
                 let Entry::Line(id) = entry else { return None };
                 let expr = module.expr(*id)?;
-                let crate::ast::ExprKind::Bind { pattern, .. } = expr.kind
-                else {
+                let ExprKind::Bind { pattern, .. } = expr.kind else {
                     return None;
                 };
                 let crate::ast::PatternKind::Name(n) =
@@ -396,20 +398,19 @@ impl Session {
         });
         let mut seen = alloc::collections::BTreeSet::new();
         self.frame
-            .lines
+            .accepted
+            .modules
             .iter()
             .enumerate()
-            .flat_map(|(index, line)| {
+            .flat_map(|(index, module)| {
                 let span = local_site.and_then(|site| {
-                    line.module.entries.iter().find_map(|entry| {
+                    module.entries.iter().find_map(|entry| {
                         let Entry::Line(id) = entry else { return None };
-                        let expr = line.module.expr(*id)?;
-                        let crate::ast::ExprKind::Bind { pattern, .. } =
-                            expr.kind
-                        else {
+                        let expr = module.expr(*id)?;
+                        let ExprKind::Bind { pattern, .. } = expr.kind else {
                             return None;
                         };
-                        (line.module.pattern(pattern)?.span == site)
+                        (module.pattern(pattern)?.span == site)
                             .then_some(expr.span)
                     })
                 });
@@ -694,11 +695,12 @@ impl Session {
             entries = entries.saturating_add(nodes(m));
         }
         let scheme = |s: &crate::types::Scheme| type_nodes(&s.ty);
-        for line in &self.frame.lines {
+        let frame = &self.frame;
+        for (index, line) in frame.lines.iter().enumerate() {
             let expressions = line.typed.expressions.iter().flatten();
             let bindings = line.typed.bindings.iter().flatten().map(scheme);
             entries = expressions.map(type_nodes).chain(bindings).fold(
-                entries.saturating_add(nodes(&line.module)),
+                entries.saturating_add(nodes(&frame.accepted.modules[index])),
                 usize::saturating_add,
             );
         }
@@ -724,16 +726,15 @@ impl Session {
             }
             entries = entries.saturating_add(p.errors.len());
         }
-        let frame = &self.frame;
         let declared = &self.declared;
         let counts = [
-            frame.values.len(),
-            frame.types.len(),
+            frame.accepted.values.len(),
+            frame.accepted.types.len(),
             frame.locals.len(),
             frame.facts.len(),
-            frame.impls.len(),
-            frame.members.len(),
-            frame.constructors.len(),
+            frame.accepted.impls.len(),
+            frame.accepted.members.len(),
+            frame.accepted.constructors.len(),
             declared.expressions.borrow().len(),
             declared.values.borrow().len(),
             self.settled.iter().map(Vec::len).sum(),
@@ -1092,13 +1093,11 @@ impl Session {
         let mut errors = crate::check::unsettled(
             typed,
             |origin, span| match origin {
-                resolve::Origin::This => {
-                    crate::check::timed_compile(module, resolved, span)
-                }
-                resolve::Origin::Line(line) => {
-                    frame.lines.get(*line).is_some_and(|line| {
-                        crate::check::timed_compile(
-                            &line.module,
+                resolve::Origin::This => timed_compile(module, resolved, span),
+                resolve::Origin::Line(index) => {
+                    frame.lines.get(*index).is_some_and(|line| {
+                        timed_compile(
+                            &frame.accepted.modules[*index],
                             &line.resolved,
                             span,
                         )
@@ -1180,7 +1179,7 @@ impl Session {
             &self.declarations,
             self.declared.sources(&self.files),
             home,
-            frame,
+            frame.map(|f| &f.accepted),
         )
         .into_iter()
         .filter_map(|(root, _)| {

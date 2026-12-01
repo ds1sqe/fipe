@@ -1,8 +1,7 @@
 //! Lexical import roots shared by dependency discovery and initialization.
-use super::{Origin, Resolved, Target};
+use super::{accepted::Accepted, Origin, Resolved, Target};
 use crate::{
     ast::{Entry, ExprKind, ImportName, ItemKind, Module, PatternKind},
-    frame::Frame,
     token::Span,
 };
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
@@ -18,7 +17,7 @@ pub fn imported_modules(module: &Module) -> Vec<(String, Span)> {
 
 pub fn imported_modules_in(
     module: &Module,
-    frame: Option<&Frame>,
+    frame: Option<&Accepted>,
 ) -> Vec<(String, Span)> {
     imported_modules_bound(module, frame, &[])
 }
@@ -47,7 +46,7 @@ pub fn imported_modules_after(
 
 pub(super) fn imported_modules_bound(
     module: &Module,
-    frame: Option<&Frame>,
+    frame: Option<&Accepted>,
     selected: &[Option<String>],
 ) -> Vec<(String, Span)> {
     let mut roots = BTreeMap::new();

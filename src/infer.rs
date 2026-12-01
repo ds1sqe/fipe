@@ -1345,11 +1345,7 @@ impl Infer<'_> {
             return false;
         }
         core::iter::once(self.module)
-            .chain(
-                self.frame
-                    .into_iter()
-                    .flat_map(|f| f.lines.iter().map(|l| &l.module)),
-            )
+            .chain(self.frame.into_iter().flat_map(|f| &f.accepted.modules))
             .any(|module| {
                 module.expressions.iter().any(|e| {
                     let ExprKind::Bind { pattern, value, .. } = e.kind else {

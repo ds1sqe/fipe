@@ -163,6 +163,7 @@ fn each_part_of_the_session_counts_once() {
     // A line's module adds its nodes and no bytes, and its typing the
     // nodes of its expressions' and bindings' types.
     removed("frame lines", |f| {
+        f.s.frame.accepted.modules.clear();
         let types: usize = core::mem::take(&mut f.s.frame.lines)
             .iter()
             .map(|line| typing_nodes(&line.typed))
@@ -199,8 +200,8 @@ fn each_part_of_the_session_counts_once() {
 fn each_entry_count_counts_once() {
     type Take = fn(&mut Frame) -> usize;
     let frame: [(&str, Take); 7] = [
-        ("values", |f| core::mem::take(&mut f.values).len()),
-        ("types", |f| core::mem::take(&mut f.types).len()),
+        ("values", |f| core::mem::take(&mut f.accepted.values).len()),
+        ("types", |f| core::mem::take(&mut f.accepted.types).len()),
         ("locals", |f| {
             let locals = core::mem::take(&mut f.locals);
             locals.len()
@@ -213,10 +214,12 @@ fn each_entry_count_counts_once() {
                     .sum::<usize>()
         }),
         ("facts", |f| core::mem::take(&mut f.facts).len()),
-        ("impls", |f| core::mem::take(&mut f.impls).len()),
-        ("members", |f| core::mem::take(&mut f.members).len()),
+        ("impls", |f| core::mem::take(&mut f.accepted.impls).len()),
+        ("members", |f| {
+            core::mem::take(&mut f.accepted.members).len()
+        }),
         ("constructors", |f| {
-            core::mem::take(&mut f.constructors).len()
+            core::mem::take(&mut f.accepted.constructors).len()
         }),
     ];
     for (name, take) in frame {

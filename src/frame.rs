@@ -8,6 +8,7 @@
 
 use crate::{
     ast::{Entry, ImplMember, ItemKind, Module},
+    resolve::accepted::{Accepted, Owner, Site},
     resolve::{Definition, Origin, Resolved, Target},
     token::Span,
     typed::binding::Local,
@@ -16,35 +17,21 @@ use crate::{
 };
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
-/// A name's span in the session's text: the key of a frozen binding.
-pub type Site = (usize, usize);
-
-/// A type an accepted line declared: its line and its name.
-pub type Owner = (usize, String);
-
 /// The definitions of every accepted line, the latest winning.
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
     pub lines: Vec<Line>,
-    pub values: BTreeMap<String, Target>,
-    pub types: BTreeMap<String, Target>,
+    pub accepted: Accepted,
     pub locals: BTreeMap<Site, Local>,
     pub facts: BTreeMap<Site, crate::typed::known::Known>,
-    /// The lines holding impls of a type, in order.
-    pub impls: BTreeMap<Owner, Vec<usize>>,
-    /// An inherent member of a type, by name: its binding's site.
-    pub members: BTreeMap<(Owner, String), Site>,
-    /// A type's written constructor: its binding's site.
-    pub constructors: BTreeMap<Owner, Site>,
     /// The weak variables: a monomorphic binding's variables, which a
     /// later line may solve. Every line's inference starts from them.
     pub weak: Subst,
 }
 
-/// One accepted line: its parse, its resolution, its typing.
+/// One accepted line: its resolution and typing.
 #[derive(Clone, Debug)]
 pub struct Line {
-    pub module: Module,
     pub resolved: Resolved,
     pub typed: Typed,
     /// The line's bindings, found once when it is accepted.
@@ -65,14 +52,6 @@ struct Delta {
 }
 
 impl Frame {
-    /// The module of an accepted line's declaration.
-    pub fn module(&self, origin: &Origin) -> Option<&Module> {
-        match origin {
-            Origin::Line(index) => Some(&self.lines.get(*index)?.module),
-            _ => None,
-        }
-    }
-
     /// Freeze a checked line as the next accepted one. What it replaced
     /// is returned: given back to `withdraw` while it is the last line,
     /// it takes the line back.
@@ -98,8 +77,8 @@ impl Frame {
         typed.weak = Subst::default();
         let bindings =
             alloc::rc::Rc::new(crate::typed::bindings::Bindings::of(&module));
+        self.accepted.modules.push(module);
         self.lines.push(Line {
-            module,
             resolved,
             typed,
             bindings,
@@ -111,17 +90,18 @@ impl Frame {
     /// returned.
     pub fn withdraw(&mut self, undo: Undo) {
         self.lines.pop();
-        restore(&mut self.values, undo.values);
-        restore(&mut self.types, undo.types);
+        self.accepted.modules.pop();
+        restore(&mut self.accepted.values, undo.values);
+        restore(&mut self.accepted.types, undo.types);
         restore(&mut self.locals, undo.locals);
         restore(&mut self.facts, undo.facts);
-        restore(&mut self.members, undo.members);
-        restore(&mut self.constructors, undo.constructors);
+        restore(&mut self.accepted.members, undo.members);
+        restore(&mut self.accepted.constructors, undo.constructors);
         for owner in undo.impls.iter().rev() {
-            if let Some(lines) = self.impls.get_mut(owner) {
+            if let Some(lines) = self.accepted.impls.get_mut(owner) {
                 lines.pop();
                 if lines.is_empty() {
-                    self.impls.remove(owner);
+                    self.accepted.impls.remove(owner);
                 }
             }
         }
@@ -135,16 +115,23 @@ impl Frame {
 
     fn add(&mut self, index: usize, delta: Delta) -> Undo {
         for owner in &delta.impls {
-            self.impls.entry(owner.clone()).or_default().push(index);
+            self.accepted
+                .impls
+                .entry(owner.clone())
+                .or_default()
+                .push(index);
         }
         Undo {
-            values: insert(&mut self.values, delta.values),
-            types: insert(&mut self.types, delta.types),
+            values: insert(&mut self.accepted.values, delta.values),
+            types: insert(&mut self.accepted.types, delta.types),
             locals: insert(&mut self.locals, delta.locals),
             facts: insert(&mut self.facts, delta.facts),
             impls: delta.impls,
-            members: insert(&mut self.members, delta.members),
-            constructors: insert(&mut self.constructors, delta.constructors),
+            members: insert(&mut self.accepted.members, delta.members),
+            constructors: insert(
+                &mut self.accepted.constructors,
+                delta.constructors,
+            ),
             weak: weak_undo(
                 &core::mem::replace(&mut self.weak, delta.weak),
                 &self.weak,

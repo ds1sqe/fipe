@@ -128,7 +128,7 @@ impl<'a> Infer<'a> {
                 .iter()
                 .find(|(file, _)| file == stem)
                 .map(|(_, module)| module),
-            Origin::Line(_) => self.frame?.module(origin),
+            Origin::Line(_) => self.frame?.accepted.module(origin),
             _ => self.namespace(origin).map(|namespace| &namespace.module),
         }
     }
@@ -150,7 +150,7 @@ impl<'a> Infer<'a> {
         if let Origin::Line(index) = origin {
             let line = self.frame?.lines.get(*index)?;
             return Some(Scope::Line {
-                module: &line.module,
+                module: &self.frame?.accepted.modules[*index],
                 resolved: &line.resolved,
                 index: *index,
             });
@@ -1165,7 +1165,7 @@ impl<'a> Infer<'a> {
                 return Some(self.item_callee(index, Span::default()));
             }
             let key = (*line, String::from(ty));
-            let (start, end) = *self.frame?.constructors.get(&key)?;
+            let (start, end) = *self.frame?.accepted.constructors.get(&key)?;
             return Some(self.local(Span { start, end }, Span::default()));
         }
         let arms: Vec<_> = impls(module, ty)

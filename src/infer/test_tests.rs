@@ -23,8 +23,12 @@ fn closed_row_test_discovery_preserves_existing_caller_obligations() {
     let mut frame = crate::frame::Frame::default();
     frame.accept(caller, caller_resolved, &caller_typed);
     let current = crate::parse::parse(crate::lex::lex("plus")).unwrap();
-    let (resolved, errors) =
-        crate::resolve::resolve_in(&current, &declarations, &[], Some(&frame));
+    let (resolved, errors) = crate::resolve::resolve_in(
+        &current,
+        &declarations,
+        &[],
+        Some(&frame.accepted),
+    );
     assert!(errors.is_empty());
     let cache = crate::infer::files::FileCache::default();
     let mut infer = Infer::new(

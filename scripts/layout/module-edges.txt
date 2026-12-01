@@ -125,7 +125,6 @@ resolve ast
 resolve codec
 resolve decl
 resolve documentation
-resolve frame
 resolve meter
 resolve parse
 resolve token

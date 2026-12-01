@@ -87,9 +87,12 @@ impl Pass<'_> {
             return self.field_chain_pure_in(self.typed, module, id, visited);
         }
         if let Some(line) = self.frame.and_then(|frame| {
-            frame.lines.iter().find(|line| {
-                core::ptr::eq(core::ptr::from_ref(&line.module), module)
-            })
+            let index = frame
+                .accepted
+                .modules
+                .iter()
+                .position(|m| core::ptr::eq(m, module))?;
+            frame.lines.get(index)
         }) {
             return self.field_chain_pure_in(&line.typed, module, id, visited);
         }
@@ -475,10 +478,12 @@ impl Pass<'_> {
             return get(self.typed).cloned();
         }
         if let Some((index, line)) = self.frame.and_then(|f| {
-            f.lines
+            let index = f
+                .accepted
+                .modules
                 .iter()
-                .enumerate()
-                .find(|(_, l)| core::ptr::eq(&raw const l.module, module))
+                .position(|m| core::ptr::eq(m, module))?;
+            Some((index, f.lines.get(index)?))
         }) {
             return get(&line.typed).map(|ty| ty.rehome(&Origin::Line(index)));
         }
@@ -506,9 +511,10 @@ impl Pass<'_> {
             .or_else(|| {
                 self.frame
                     .and_then(|f| {
-                        f.lines.iter().position(|l| {
-                            core::ptr::eq(&raw const l.module, module)
-                        })
+                        f.accepted
+                            .modules
+                            .iter()
+                            .position(|m| core::ptr::eq(m, module))
                     })
                     .map(Origin::Line)
             })

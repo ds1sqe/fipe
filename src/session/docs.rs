@@ -85,7 +85,7 @@ impl Session {
                 .iter()
                 .find(|(stem, _)| stem == name)
                 .map(|(_, module)| module),
-            Origin::Line(_) => self.frame.module(origin),
+            Origin::Line(_) => self.frame.accepted.module(origin),
         }
     }
 
@@ -102,9 +102,10 @@ impl Session {
             Target::Local { site } => {
                 local_owner(current, *site).or_else(|| {
                     self.frame
-                        .lines
+                        .accepted
+                        .modules
                         .iter()
-                        .find_map(|line| local_owner(&line.module, *site))
+                        .find_map(|module| local_owner(module, *site))
                 })
             }
             Target::Module(origin) => {
@@ -167,10 +168,10 @@ impl Session {
                 let module = self.doc_module(current, origin)?;
                 if let Origin::Line(index) = origin {
                     let owner = (*index, name.clone());
-                    if let Some(lines) = self.frame.impls.get(&owner) {
+                    if let Some(lines) = self.frame.accepted.impls.get(&owner) {
                         return lines.iter().rev().find_map(|index| {
                             member_owner(
-                                &self.frame.lines[*index].module,
+                                &self.frame.accepted.modules[*index],
                                 name,
                                 member,
                             )

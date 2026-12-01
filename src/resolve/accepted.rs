@@ -1,0 +1,33 @@
+use super::{Origin, Target};
+use crate::ast::Module;
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
+
+/// A name's span in the session's text: the key of a frozen binding.
+pub type Site = (usize, usize);
+
+/// A type an accepted line declared: its line and its name.
+pub type Owner = (usize, String);
+
+/// The definitions and modules available to subsequent lines during resolution.
+#[derive(Clone, Debug, Default)]
+pub struct Accepted {
+    pub modules: Vec<Module>,
+    pub values: BTreeMap<String, Target>,
+    pub types: BTreeMap<String, Target>,
+    /// The lines holding impls of a type, in order.
+    pub impls: BTreeMap<Owner, Vec<usize>>,
+    /// An inherent member of a type, by name: its binding's site.
+    pub members: BTreeMap<(Owner, String), Site>,
+    /// A type's written constructor: its binding's site.
+    pub constructors: BTreeMap<Owner, Site>,
+}
+
+impl Accepted {
+    /// The module of an accepted line's declaration.
+    pub fn module(&self, origin: &Origin) -> Option<&Module> {
+        match origin {
+            Origin::Line(index) => self.modules.get(*index),
+            _ => None,
+        }
+    }
+}

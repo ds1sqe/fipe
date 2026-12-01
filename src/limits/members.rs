@@ -1,3 +1,4 @@
+use super::Origin::Line;
 use super::{Origin, Pass, Target};
 use crate::ast::{Entry, ImplMember, ItemKind};
 use alloc::format;
@@ -60,14 +61,15 @@ impl Pass<'_> {
                     .site(*site)
                     .map(|value| (self.module, self.resolved, value))
                     .or_else(|| {
-                        let lines = &self.frame?.lines;
-                        let after = lines.partition_point(|line| {
-                            line.module.span.start <= site.start
-                        });
-                        let line = lines.get(after.checked_sub(1)?)?;
-                        line.bindings
-                            .site(*site)
-                            .map(|value| (&line.module, &line.resolved, value))
+                        let frame = self.frame?;
+                        let modules = &frame.accepted.modules;
+                        let after = modules
+                            .partition_point(|m| m.span.start <= site.start);
+                        let index = after.checked_sub(1)?;
+                        let line = frame.lines.get(index)?;
+                        line.bindings.site(*site).map(|value| {
+                            (&modules[index], &line.resolved, value)
+                        })
                     });
                 if let Some((module, resolved, value)) = found {
                     self.pure_tree(module, resolved, value, visited)
@@ -141,10 +143,11 @@ impl Pass<'_> {
         let mut modules =
             core::iter::once((self.module, Origin::This))
                 .chain(self.frame.into_iter().flat_map(|f| {
-                    f.lines
+                    f.accepted
+                        .modules
                         .iter()
                         .enumerate()
-                        .map(|(i, line)| (&line.module, Origin::Line(i)))
+                        .map(|(i, module)| (module, Origin::Line(i)))
                 }))
                 .chain(self.files.iter().map(|(name, module)| {
                     (module, Origin::File(name.clone()))
@@ -298,7 +301,7 @@ impl Pass<'_> {
                     .iter()
                     .enumerate()
                     .filter(|(_, l)| l.bindings.impls)
-                    .map(|(i, l)| (&l.module, Origin::Line(i)))
+                    .map(move |(i, _)| (&f.accepted.modules[i], Line(i)))
             }))
             .chain(self.files.iter().map(|(n, m)| (m, Origin::File(n.clone()))))
             .chain(
