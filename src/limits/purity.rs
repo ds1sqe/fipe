@@ -1,5 +1,7 @@
 use super::phase::{first_argument, operator_member, type_head};
-use super::{ExprId, ExprKind, Module, Origin, Pass, Span, Target, Type};
+use super::{
+    ExprId, ExprKind, Frame, Module, Origin, Pass, Span, Target, Type,
+};
 use crate::ast::{ArgumentKind, Entry, ImplMember, ItemKind};
 use crate::limits::meanings::{meaning, walked_members};
 use alloc::format;
@@ -90,10 +92,10 @@ impl Pass<'_> {
         if let Some(line) = self.frame.and_then(|frame| {
             let index = frame
                 .accepted
-                .modules
+                .modules()
                 .iter()
                 .position(|m| core::ptr::eq(m, module))?;
-            frame.lines.get(index)
+            frame.lines().get(index)
         }) {
             return self.field_chain_pure_in(&line.typed, module, id, visited);
         }
@@ -212,7 +214,7 @@ impl Pass<'_> {
         let earlier = self
             .frame
             .into_iter()
-            .flat_map(|frame| &frame.lines)
+            .flat_map(Frame::lines)
             .flat_map(|line| &line.typed.constructors);
         typed
             .constructors
@@ -476,10 +478,10 @@ impl Pass<'_> {
         if let Some((index, line)) = self.frame.and_then(|f| {
             let index = f
                 .accepted
-                .modules
+                .modules()
                 .iter()
                 .position(|m| core::ptr::eq(m, module))?;
-            Some((index, f.lines.get(index)?))
+            Some((index, f.lines().get(index)?))
         }) {
             return get(&line.typed).map(|ty| ty.rehome(&Origin::Line(index)));
         }
@@ -508,7 +510,7 @@ impl Pass<'_> {
                 self.frame
                     .and_then(|f| {
                         f.accepted
-                            .modules
+                            .modules()
                             .iter()
                             .position(|m| core::ptr::eq(m, module))
                     })

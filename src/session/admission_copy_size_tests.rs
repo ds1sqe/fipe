@@ -160,17 +160,6 @@ fn each_part_of_the_session_counts_once() {
         f.s.lines.clear();
         (LINES.iter().map(|text| text.len()).sum(), 0)
     });
-    // A line's module adds its nodes and no bytes, and its typing the
-    // nodes of its expressions' and bindings' types.
-    removed("frame lines", |f| {
-        f.s.frame.accepted.modules.clear();
-        let types: usize = core::mem::take(&mut f.s.frame.lines)
-            .iter()
-            .map(|line| typing_nodes(&line.typed))
-            .sum();
-        assert!(types > 0);
-        (0, f.line_nodes + types)
-    });
     removed("files", |f| {
         assert_eq!(f.s.files.len(), 2);
         f.s.files = Files::Owned(Vec::new());
@@ -225,6 +214,25 @@ fn each_entry_count_counts_once() {
     for (name, take) in frame {
         removed(name, |f| (0, take(&mut f.s.frame)));
     }
+    // Isolate the parsed and typed lines from the frame's other charges.
+    let mut f = fixture();
+    for (_, take) in frame {
+        take(&mut f.s.frame);
+    }
+    f.s.frame.weak = crate::types::Subst::default();
+    let before = f.s.admission_copy_size();
+    let accepted = core::mem::take(&mut f.s.frame);
+    let types: usize = accepted
+        .lines()
+        .iter()
+        .map(|l| typing_nodes(&l.typed))
+        .sum();
+    assert!(types > 0);
+    let after = f.s.admission_copy_size();
+    assert_eq!(
+        (before.0 - after.0, before.1 - after.1),
+        (0, f.line_nodes + types)
+    );
     removed("declared expressions", |f| {
         (0, f.s.declared.expressions.take().len())
     });

@@ -2158,7 +2158,7 @@ impl<'a> Resolver<'a> {
             // Its impls are in this module or in accepted lines.
             let frame = self.frame_in?;
             let lines = frame.impls.get(&(*line, name.clone()));
-            let module = |index: &usize| frame.modules.get(*index);
+            let module = |index: &usize| frame.modules().get(*index);
             let found = core::iter::once(self.module)
                 .chain(module(line))
                 .chain(lines.into_iter().flatten().filter_map(module))
@@ -2457,7 +2457,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn claim_site(&self, site: Span) -> bool {
-        core::iter::once(self.module).chain(self.frame_in.into_iter().flat_map(|f| &f.modules)).any(|module| module.entries.iter().any(|e| matches!(e,Entry::Item(item) if matches!(item.kind,ItemKind::Impl { claim: Some(_), .. }) && item.span.start <= site.start && site.end <= item.span.end)))
+        core::iter::once(self.module).chain(self.frame_in.into_iter().flat_map(accepted::Accepted::modules)).any(|module| module.entries.iter().any(|e| matches!(e,Entry::Item(item) if matches!(item.kind,ItemKind::Impl { claim: Some(_), .. }) && item.span.start <= site.start && site.end <= item.span.end)))
     }
 
     /// A used module holds items and bindings only.

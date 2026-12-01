@@ -246,11 +246,11 @@ fn declaration_index(
         )
         .chain(files.iter().map(|(n, m)| (m, Origin::File(n.clone()))))
         .chain(frame.into_iter().flat_map(|f| {
-            f.lines
+            f.lines()
                 .iter()
                 .enumerate()
                 .filter(|(_, l)| l.bindings.types)
-                .map(move |(i, _)| (&f.accepted.modules[i], Origin::Line(i)))
+                .map(move |(i, _)| (&f.accepted.modules()[i], Origin::Line(i)))
         }));
     let mut index = BTreeMap::new();
     for (module, origin) in modules {

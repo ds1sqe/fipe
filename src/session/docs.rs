@@ -103,7 +103,7 @@ impl Session {
                 local_owner(current, *site).or_else(|| {
                     self.frame
                         .accepted
-                        .modules
+                        .modules()
                         .iter()
                         .find_map(|module| local_owner(module, *site))
                 })
@@ -171,7 +171,7 @@ impl Session {
                     if let Some(lines) = self.frame.accepted.impls.get(&owner) {
                         return lines.iter().rev().find_map(|index| {
                             member_owner(
-                                &self.frame.accepted.modules[*index],
+                                &self.frame.accepted.modules()[*index],
                                 name,
                                 member,
                             )

@@ -517,10 +517,10 @@ impl Pass<'_> {
             .and_then(|frame| {
                 let index = frame
                     .accepted
-                    .modules
+                    .modules()
                     .iter()
                     .position(|m| core::ptr::eq(m, module))?;
-                frame.lines.get(index)
+                frame.lines().get(index)
             })
             .map_or_else(
                 || Rc::new(Bindings::of(module)),

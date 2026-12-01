@@ -249,7 +249,7 @@ impl Pass<'_> {
             return Known::default();
         };
         let written = core::iter::once((self.module, Origin::This))
-            .chain(self.frame.into_iter().flat_map(|f| f.accepted.modules.iter().enumerate().map(|(i,m)| (m, Origin::Line(i)))))
+            .chain(self.frame.into_iter().flat_map(|f| f.accepted.modules().iter().enumerate().map(|(i,m)| (m, Origin::Line(i)))))
             .chain(self.files.iter().map(|(n,m)| (m, Origin::File(n.clone()))))
             .any(|(m, o)| m.entries.iter().any(|entry| matches!(entry, Entry::Item(item) if matches!(&item.kind, ItemKind::Impl { target, members, .. } if self.type_name(m, &o, *target).as_ref() == Some(&TypeName { origin: origin.clone(), name: ty.clone() }) && members.iter().any(|member| matches!(member, crate::ast::ImplMember::Constructor { .. }))))));
         // A written constructor is a call, known by its declared result

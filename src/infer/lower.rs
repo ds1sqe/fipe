@@ -149,9 +149,9 @@ impl<'a> Infer<'a> {
             return Some(Scope::This);
         }
         if let Origin::Line(index) = origin {
-            let line = self.frame?.lines.get(*index)?;
+            let line = self.frame?.lines().get(*index)?;
             return Some(Scope::Line {
-                module: &self.frame?.accepted.modules[*index],
+                module: &self.frame?.accepted.modules()[*index],
                 resolved: &line.resolved,
                 index: *index,
             });

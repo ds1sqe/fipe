@@ -62,11 +62,11 @@ impl Pass<'_> {
                     .map(|value| (self.module, self.resolved, value))
                     .or_else(|| {
                         let frame = self.frame?;
-                        let modules = &frame.accepted.modules;
+                        let modules = frame.accepted.modules();
                         let after = modules
                             .partition_point(|m| m.span.start <= site.start);
                         let index = after.checked_sub(1)?;
-                        let line = frame.lines.get(index)?;
+                        let line = frame.lines().get(index)?;
                         line.bindings.site(*site).map(|value| {
                             (&modules[index], &line.resolved, value)
                         })
@@ -96,7 +96,7 @@ impl Pass<'_> {
                     return self.frame.is_some_and(|f| {
                         self.pure_tree(
                             module,
-                            &f.lines[*index].resolved,
+                            &f.lines()[*index].resolved,
                             value,
                             visited,
                         )
@@ -144,7 +144,7 @@ impl Pass<'_> {
             core::iter::once((self.module, Origin::This))
                 .chain(self.frame.into_iter().flat_map(|f| {
                     f.accepted
-                        .modules
+                        .modules()
                         .iter()
                         .enumerate()
                         .map(|(i, module)| (module, Origin::Line(i)))
@@ -192,7 +192,7 @@ impl Pass<'_> {
                 Origin::This => pure(self.resolved),
                 Origin::Line(index) => self
                     .frame
-                    .is_some_and(|frame| pure(&frame.lines[*index].resolved)),
+                    .is_some_and(|frame| pure(&frame.lines()[*index].resolved)),
                 Origin::File(stem) => self
                     .cache
                     .files
@@ -297,11 +297,11 @@ impl Pass<'_> {
         let mut written = false;
         let modules = core::iter::once((self.module, Origin::This))
             .chain(self.frame.into_iter().flat_map(|f| {
-                f.lines
+                f.lines()
                     .iter()
                     .enumerate()
                     .filter(|(_, l)| l.bindings.impls)
-                    .map(move |(i, _)| (&f.accepted.modules[i], Line(i)))
+                    .map(move |(i, _)| (&f.accepted.modules()[i], Line(i)))
             }))
             .chain(self.files.iter().map(|(n, m)| (m, Origin::File(n.clone()))))
             .chain(
@@ -372,7 +372,7 @@ impl Pass<'_> {
                         let resolved = match &origin {
                             Origin::This => Some(self.resolved),
                             Origin::Line(i) => {
-                                self.frame.map(|f| &f.lines[*i].resolved)
+                                self.frame.map(|f| &f.lines()[*i].resolved)
                             }
                             _ => None,
                         };

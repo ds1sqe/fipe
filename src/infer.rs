@@ -1088,7 +1088,7 @@ impl Infer<'_> {
                     callee.home = self
                         .frame
                         .and_then(|frame| {
-                            frame.lines.iter().position(|line| {
+                            frame.lines().iter().position(|line| {
                                 line.typed
                                     .frozen
                                     .iter()
@@ -1347,7 +1347,7 @@ impl Infer<'_> {
             return false;
         }
         core::iter::once(self.module)
-            .chain(self.frame.into_iter().flat_map(|f| &f.accepted.modules))
+            .chain(self.frame.into_iter().flat_map(|f| f.accepted.modules()))
             .any(|module| {
                 module.expressions.iter().any(|e| {
                     let ExprKind::Bind { pattern, value, .. } = e.kind else {

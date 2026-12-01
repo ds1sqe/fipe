@@ -2023,7 +2023,7 @@ impl<'a> Infer<'a> {
             Origin::This => Some(Rc::new(self.resolved.clone())),
             Origin::Line(line) => self
                 .frame
-                .and_then(|frame| frame.lines.get(*line))
+                .and_then(|frame| frame.lines().get(*line))
                 .map(|line| Rc::new(line.resolved.clone())),
             Origin::File(stem) => {
                 self.checked_file(stem).map(|file| file.resolved)
@@ -3371,7 +3371,7 @@ impl Infer<'_> {
                 .cloned(),
             Origin::Line(index) => self
                 .frame
-                .and_then(|frame| frame.lines.get(*index))
+                .and_then(|frame| frame.lines().get(*index))
                 .and_then(|line| {
                     line.typed
                         .member_contract_reads

@@ -356,7 +356,7 @@ impl Pass<'_> {
         let target = match origin {
             Origin::Line(i) => self
                 .frame
-                .and_then(|f| f.lines[*i].resolved.expr(id))
+                .and_then(|f| f.lines()[*i].resolved.expr(id))
                 .cloned(),
             Origin::File(stem) => self
                 .cache

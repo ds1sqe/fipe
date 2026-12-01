@@ -21,7 +21,6 @@ use crate::{
     resolve::{self, Resolved},
     token::Span,
     typed::{files::FileCache, Typed},
-    types::Subst,
 };
 use alloc::{string::String, vec::Vec};
 
@@ -286,20 +285,7 @@ impl Session {
             declarations,
             source: String::new(),
             lines: Vec::new(),
-            frame: Frame {
-                lines: Vec::new(),
-                accepted: resolve::accepted::Accepted {
-                    modules: Vec::new(),
-                    values: alloc::collections::BTreeMap::new(),
-                    types: alloc::collections::BTreeMap::new(),
-                    impls: alloc::collections::BTreeMap::new(),
-                    members: alloc::collections::BTreeMap::new(),
-                    constructors: alloc::collections::BTreeMap::new(),
-                },
-                locals: alloc::collections::BTreeMap::new(),
-                facts: alloc::collections::BTreeMap::new(),
-                weak: Subst::from_bindings(Vec::new()),
-            },
+            frame: Frame::EMPTY,
             files: Files::Owned(Vec::new()),
             absent: Vec::new(),
             pending: None,
@@ -339,7 +325,7 @@ impl Session {
     /// Open checks of accepted lines, or of the latest binding named `name`.
     #[must_use]
     pub fn checks(&self, name: Option<&str>) -> Vec<crate::typed::Check> {
-        self.select(name, |line| &self.frame.lines[line].typed.checks, |c| c)
+        self.select(name, |line| &self.frame.lines()[line].typed.checks, |c| c)
             .into_iter()
             .cloned()
             .collect()
@@ -398,7 +384,7 @@ impl Session {
         let mut seen = alloc::collections::BTreeSet::new();
         self.frame
             .accepted
-            .modules
+            .modules()
             .iter()
             .enumerate()
             .flat_map(|(index, module)| {
@@ -695,11 +681,11 @@ impl Session {
         }
         let scheme = |s: &crate::types::Scheme| type_nodes(&s.ty);
         let frame = &self.frame;
-        for (index, line) in frame.lines.iter().enumerate() {
+        for (index, line) in frame.lines().iter().enumerate() {
             let expressions = line.typed.expressions.iter().flatten();
             let bindings = line.typed.bindings.iter().flatten().map(scheme);
             entries = expressions.map(type_nodes).chain(bindings).fold(
-                entries.saturating_add(nodes(&frame.accepted.modules[index])),
+                entries.saturating_add(nodes(&frame.accepted.modules()[index])),
                 usize::saturating_add,
             );
         }
@@ -955,7 +941,7 @@ impl Session {
     ) -> Result<Option<Lowered>, Vec<Diagnostic>> {
         // An accepted line is emitted into the session's index, journaled
         // so a refusal by the compile phase undoes it; a query owns a copy.
-        let lines = self.frame.lines.len();
+        let lines = self.frame.lines().len();
         let empty = crate::check::lower::Index::default();
         let reader = self.index.as_ref().unwrap_or(&empty);
         if let Some(context) = context {
@@ -1091,9 +1077,9 @@ impl Session {
             |origin, span| match origin {
                 resolve::Origin::This => timed_compile(module, resolved, span),
                 resolve::Origin::Line(index) => {
-                    frame.lines.get(*index).is_some_and(|line| {
+                    frame.lines().get(*index).is_some_and(|line| {
                         timed_compile(
-                            &frame.accepted.modules[*index],
+                            &frame.accepted.modules()[*index],
                             &line.resolved,
                             span,
                         )

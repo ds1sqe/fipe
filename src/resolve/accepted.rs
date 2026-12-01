@@ -11,7 +11,7 @@ pub type Owner = (usize, String);
 /// The definitions and modules available to subsequent lines during resolution.
 #[derive(Clone, Debug, Default)]
 pub struct Accepted {
-    pub modules: Vec<Module>,
+    modules: Vec<Module>,
     pub values: BTreeMap<String, Target>,
     pub types: BTreeMap<String, Target>,
     /// The lines holding impls of a type, in order.
@@ -23,6 +23,27 @@ pub struct Accepted {
 }
 
 impl Accepted {
+    pub(crate) const EMPTY: Self = Self {
+        modules: Vec::new(),
+        values: BTreeMap::new(),
+        types: BTreeMap::new(),
+        impls: BTreeMap::new(),
+        members: BTreeMap::new(),
+        constructors: BTreeMap::new(),
+    };
+
+    pub(crate) fn modules(&self) -> &[Module] {
+        &self.modules
+    }
+
+    pub(crate) fn push_module(&mut self, module: Module) {
+        self.modules.push(module);
+    }
+
+    pub(crate) fn pop_module(&mut self) {
+        self.modules.pop();
+    }
+
     /// The module of an accepted line's declaration.
     pub fn module(&self, origin: &Origin) -> Option<&Module> {
         match origin {

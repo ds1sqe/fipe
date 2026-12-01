@@ -138,7 +138,7 @@ impl Pass<'_> {
                 if *actual == site =>
             {
                 let Some(line) =
-                    self.frame.and_then(|frame| frame.lines.get(*index))
+                    self.frame.and_then(|frame| frame.lines().get(*index))
                 else {
                     return Some(Err(()));
                 };

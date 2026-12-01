@@ -1,5 +1,5 @@
 //! Resolve each tag-dispatched member to indexed-lowering inputs.
-use super::Infer;
+use super::{Frame, Infer};
 use crate::limits::meanings::{meaning, walked_members};
 use crate::typed::lowering::Derived;
 use crate::{typed::Shape, types::Type};
@@ -488,7 +488,7 @@ impl Infer<'_> {
         for dispatch in self
             .frame
             .into_iter()
-            .flat_map(|frame| &frame.lines)
+            .flat_map(Frame::lines)
             .flat_map(|line| &line.typed.dispatch)
             .chain(
                 self.state
@@ -740,7 +740,7 @@ impl Infer<'_> {
         for (index, line) in self
             .frame
             .into_iter()
-            .flat_map(|frame| frame.lines.iter().enumerate())
+            .flat_map(|frame| frame.lines().iter().enumerate())
         {
             append(&line.typed, &crate::resolve::Origin::Line(index));
         }

@@ -294,7 +294,7 @@ impl Pass<'_> {
                 name,
             }) = self
                 .frame
-                .and_then(|f| f.lines.get(*index))
+                .and_then(|f| f.lines().get(*index))
                 .and_then(|l| l.resolved.ty(id))
             {
                 return Some(TypeName {

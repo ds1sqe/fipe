@@ -20,7 +20,7 @@ use alloc::{collections::BTreeMap, string::String, vec::Vec};
 /// The definitions of every accepted line, the latest winning.
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
-    pub lines: Vec<Line>,
+    lines: Vec<Line>,
     pub accepted: Accepted,
     pub locals: BTreeMap<Site, Local>,
     pub facts: BTreeMap<Site, crate::typed::known::Known>,
@@ -52,6 +52,18 @@ struct Delta {
 }
 
 impl Frame {
+    pub(crate) const EMPTY: Self = Self {
+        lines: Vec::new(),
+        accepted: Accepted::EMPTY,
+        locals: BTreeMap::new(),
+        facts: BTreeMap::new(),
+        weak: Subst::from_bindings(Vec::new()),
+    };
+
+    pub(crate) fn lines(&self) -> &[Line] {
+        &self.lines
+    }
+
     /// Freeze a checked line as the next accepted one. What it replaced
     /// is returned: given back to `withdraw` while it is the last line,
     /// it takes the line back.
@@ -77,7 +89,7 @@ impl Frame {
         typed.weak = Subst::default();
         let bindings =
             alloc::rc::Rc::new(crate::typed::bindings::Bindings::of(&module));
-        self.accepted.modules.push(module);
+        self.accepted.push_module(module);
         self.lines.push(Line {
             resolved,
             typed,
@@ -90,7 +102,7 @@ impl Frame {
     /// returned.
     pub fn withdraw(&mut self, undo: Undo) {
         self.lines.pop();
-        self.accepted.modules.pop();
+        self.accepted.pop_module();
         restore(&mut self.accepted.values, undo.values);
         restore(&mut self.accepted.types, undo.types);
         restore(&mut self.locals, undo.locals);
@@ -377,3 +389,6 @@ fn rebase_target(target: &Target, index: usize) -> Target {
         other => other.clone(),
     }
 }
+
+#[cfg(test)]
+mod tests;

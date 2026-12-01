@@ -466,7 +466,7 @@ impl Infer<'_> {
         if let Some(frame) = self.frame {
             pending.extend(
                 frame
-                    .lines
+                    .lines()
                     .iter()
                     .enumerate()
                     .map(|(index, line)| (&line.typed, Origin::Line(index))),
@@ -975,7 +975,7 @@ impl Infer<'_> {
             Origin::This => local.get(&key).cloned().unwrap_or_default(),
             Origin::Line(index) => self
                 .frame
-                .and_then(|frame| frame.lines.get(*index))
+                .and_then(|frame| frame.lines().get(*index))
                 .and_then(|line| line.typed.hidden.get(&key))
                 .cloned()
                 .unwrap_or_default(),
