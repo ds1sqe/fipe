@@ -13,9 +13,5 @@ fipe.workspace = true
 fipe-host-runtime.workspace = true
 yaml-rust2 = { version = "0.10.4", default-features = false }
 
-[dev-dependencies]
-# Scenario 5 reads its rows from shared records.
-fipe-host-runtime = { workspace = true, features = ["data"] }
-
 [lints]
 workspace = true
