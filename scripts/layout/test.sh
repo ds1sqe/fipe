@@ -12,7 +12,13 @@ inline_mod() { printf '%s\nmod tests {\n}\n' "${2:-#[cfg(test)]}" > "$1"; }
 # Keep a compliant tree with one listed long file and one listed inline module.
 mkdir -p "$work/base"
 cd "$work/base"
-mkdir -p src/m src/x/tests scripts/layout tests
+mkdir -p src/m src/x/tests src/new scripts/layout tests
+printf 'mod %s;\n' m x new > src/lib.rs
+echo '#[cfg(test)] mod foo_tests;' >> src/lib.rs
+echo '#[cfg(test)] mod tests;' > src/m.rs
+echo '#[cfg(test)] mod tests;' > src/x.rs
+echo 'mod a;' > src/x/tests/mod.rs
+touch src/new/new_tests.rs
 lines 1200 > src/big.rs
 inline_mod src/old.rs
 printf '#[cfg(test)]\nmod new_tests;\n' > src/new.rs
@@ -108,6 +114,49 @@ base; mkdir src/unittests; inline_mod src/unittests/a.rs; expect fail "unittests
 base; inline_mod library.fipe; expect pass "Rust rules skip .fipe"
 base; echo 'fn main() {}' > src/old.rs; expect fail "stale inline list entry"
 
+# Test sources omitted from the build id must be reachable only with test on.
+base
+expect pass "direct and inherited test gates, including x/tests/a.rs"
+sed -i 's/#\[cfg(test)\] mod foo_tests;/mod foo_tests;/' src/lib.rs
+expect fail "ungated mod foo_tests"
+grep -Fq 'FAIL: src/foo_tests.rs is reachable without a test gate' "$work/out"
+base
+echo 'mod tests;' > src/x.rs
+expect fail "ungated ancestor"
+grep -Fq 'FAIL: src/x/tests/a.rs is reachable without a test gate' "$work/out"
+base
+echo '#[path = "foo_tests.rs"] mod other;' >> src/lib.rs
+expect fail "ungated path alias"
+base
+sed -i 's/cfg(test)/cfg(not(test))/' src/lib.rs
+expect fail "negated test gate"
+base
+echo '#[cfg(any(test, unix))] #[path = "foo_tests.rs"] mod other;' >> src/lib.rs
+expect fail "gate also enabled in production"
+base
+echo '#[cfg(all(unix, not(not(test))))] #[path = "foo_tests.rs"] mod other;' >> src/lib.rs
+expect pass "compound test gate"
+base
+mkdir -p src/outer/inner
+echo 'mod outer;' >> src/lib.rs
+echo 'mod inner { #[cfg(test)] mod leaf_tests; }' > src/outer.rs
+touch src/outer/inner/leaf_tests.rs
+expect pass "nested inline module in a non-mod.rs file"
+base
+touch src/orphan_tests.rs
+echo 'macro_rules! unused { () => { #[cfg(test)] mod orphan_tests; } }' >> src/lib.rs
+expect fail "undeclared test file"
+grep -Fq 'FAIL: src/orphan_tests.rs has no mod declaration' "$work/out"
+for macro in include include_str include_bytes; do
+    base
+    printf '%s!("foo_tests.rs");\n' "$macro" > src/glue.rs
+    if [[ $macro == include ]]; then
+        echo 'src/glue.rs source assembly' > scripts/layout/pagination.txt
+    fi
+    expect fail "$macro of a test-named file"
+    grep -Fq 'FAIL: src/glue.rs includes test-named file src/foo_tests.rs' "$work/out"
+done
+
 # Pagination: source names and directories, include!.
 base; touch src/part3.rs; expect fail "numbered part"
 base; touch src/foo_parts.rs; expect fail "*_parts name"
@@ -129,7 +178,7 @@ expect fail "stale pagination entry"
 # Module edges. Each spelling supplies the only evidence for its listed edge.
 base
 mkdir -p src/a/tests src/a/x
-printf 'mod %s;\n' a b c y limits > src/lib.rs
+printf 'mod %s;\n' a b c y limits >> src/lib.rs
 touch src/{a,b,c,y}.rs
 edges=scripts/layout/module-edges.txt
 echo 'use crate::b;' > src/a.rs
@@ -149,6 +198,11 @@ RS
 for f in src/a/x_tests.rs src/a/tests.rs src/a/tests/x.rs; do
     echo 'use crate::b;' > "$f"
 done
+cat >> src/lib.rs <<'RS'
+#[cfg(test)] #[path = "a/x_tests.rs"] mod x_tests;
+#[cfg(test)] #[path = "a/tests.rs"] mod a_tests;
+#[cfg(test)] #[path = "a/tests/x.rs"] mod nested_tests;
+RS
 echo 'use super::y;' > src/a/x.rs
 echo 'use crate::alloc;' >> src/a.rs
 expect pass "comments, literals, test files, local super and extern crate"
