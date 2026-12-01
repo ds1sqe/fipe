@@ -173,7 +173,7 @@ See the [embedding API](Documentation/api/09-embed.md) for sessions and stepping
 | [`fipe-repl-core`](tools/repl-core/README.md) / [`fipe-repl`](tools/repl/README.md) | Embed a REPL without I/O / use its terminal driver |
 | [`fipe-native`](tools/native/README.md) / [`fipe-native-rt`](tools/native/runtime/README.md) | Generate x86-64 Linux executables / supply their runtime |
 | [`fipe-llvm`](tools/llvm/README.md) | Generate LLVM IR and compile it with Clang |
-| [`fipe-ffi`](tools/ffi/README.md) | Experimental scalar-provider adapter; current checkout VM proof only |
+| [`fipe-ffi`](adaptor/host/ffi/README.md) | Experimental scalar-provider adapter; current checkout VM proof only |
 | [`fipe-native-core`](tools/native-core/README.md) | Shared native formats and operand layout |
 | [`fipe-lsp`](tools/lsp/README.md) / [`fipe-dap`](tools/dap/README.md) | Editor language features / debugging |
 | [`tree-sitter-fipe`](tools/tree-sitter/README.md) | Syntax trees and highlighting |

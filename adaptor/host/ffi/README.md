@@ -89,7 +89,7 @@ state shared by multiple wrappers.
 Native providers have process privileges. Fipe budgets cannot bound their time or
 memory, and invalid native pointers or aborts cannot be recovered by validation.
 The header is [include/fipe.h](include/fipe.h). Explicit selected `.fipi` inputs
-and atomic offline reload are available in the [LSP](../lsp/README.md#offline-interface-inputs);
+and atomic offline reload are available in the [LSP](../../../tools/lsp/README.md#offline-interface-inputs);
 they read declarations without loading providers. Runtime artifact discovery and
 CPU/GPU build capability selection remain separate planned work. This crate does
 not load libraries or define a resource model or scheduler.
@@ -104,7 +104,7 @@ targets; a missing compiler fails explicitly. From the repository root:
 ```sh
 proof_target="$PWD/tmp/ffi-provider-proof/target"
 proof_build="$PWD/tmp/ffi-provider-proof/build"
-RUSTC_WRAPPER= cargo +1.98.1 test --manifest-path tools/ffi/tests/providers/Cargo.toml --test c_rust --locked --offline --target-dir "$proof_target" --config "build.build-dir=\"$proof_build\""
+RUSTC_WRAPPER= cargo +1.98.1 test --manifest-path adaptor/host/ffi/tests/providers/Cargo.toml --test c_rust --locked --offline --target-dir "$proof_target" --config "build.build-dir=\"$proof_build\""
 ```
 
 The one serial test compares every ABI layout field/tag and exercises actual C
@@ -116,7 +116,7 @@ Normal adapter builds do not compile this C fixture; root workspace tests do not
 run the nested proof. These repository fixtures are excluded from the published
 adapter package and do not prove a self-contained installed author example.
 
-See the [support policy](../../Documentation/development.md#compatibility-and-support)
+See the [support policy](../../../Documentation/development.md#compatibility-and-support)
 for the Rust 1.98.1 floor and platform qualification status.
 The three-OS VM/tooling selection does not expand this experimental target-specific
 scalar proof to other targets, resources or native/LLVM execution.

@@ -155,7 +155,7 @@ workspace packaging and cross-platform release claims remain separately gated.
 ### Standalone version-maintenance inventory
 
 A workspace prerelease bump must also review the standalone provider proof lock,
-linked-provider example lock and both `.in` manifests under `tools/ffi`, plus the
+linked-provider example lock and both `.in` manifests under `adaptor/host/ffi`, plus the
 custom-host fixture's exact Fipe pin and lock under `tests/fixtures/custom-host`.
 Update only matching local package versions and exact pins, preserve external
 checksums, and validate each copied/standalone graph with `--locked`. Root workspace

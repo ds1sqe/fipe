@@ -9,7 +9,7 @@ members = ["rust-provider"]
 resolver = "2"
 
 [dependencies]
-fipe = { path = "../../../.." }
+fipe = { path = "../../../../.." }
 fipe-ffi = { path = "../.." }
 fipe-proof-rust-provider = { path = "rust-provider" }
 

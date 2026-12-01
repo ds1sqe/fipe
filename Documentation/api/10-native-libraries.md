@@ -36,10 +36,10 @@ declared modules without putting a C ABI into Core or requiring a custom host
 to link Standard. The adapter converts supported values; it must not introduce
 a second resource model or scheduler.
 
-[`tools/ffi`](../../tools/ffi/) is an experimental scalar adapter. Its
-[Rust adapter](../../tools/ffi/src/lib.rs),
-[ABI layouts](../../tools/ffi/src/abi.rs) and
-[C header](../../tools/ffi/include/fipe.h) describe a synchronous descriptor and
+[`adaptor/host/ffi`](../../adaptor/host/ffi/) is an experimental scalar adapter. Its
+[Rust adapter](../../adaptor/host/ffi/src/lib.rs),
+[ABI layouts](../../adaptor/host/ffi/src/abi.rs) and
+[C header](../../adaptor/host/ffi/include/fipe.h) describe a synchronous descriptor and
 call mechanism. Experimental ABI version 2 carries only Unit, signed i64,
 finite F64 and UTF-8 text; the earlier structured layout is rejected. The
 adapter checks argument and result declarations against those prelude scalar
@@ -50,9 +50,9 @@ replies across the boundary. It requires the driver to
 authorize calls and pass results through the embedding validator. Its provider
 wrapper is neither `Send` nor `Sync`.
 
-Rust callback fixtures in [tests/scalars.rs](../../tools/ffi/tests/scalars.rs)
+Rust callback fixtures in [tests/scalars.rs](../../adaptor/host/ffi/tests/scalars.rs)
 exercise scalar type rejection, malformed replies and driver denial. The
-[repository C/Rust proof](../../tools/ffi/README.md#repository-crust-proof)
+[repository C/Rust proof](../../adaptor/host/ffi/README.md#repository-crust-proof)
 verified independently compiled providers, C/Rust layout agreement and actual
 VM request/reply parity on x86_64-unknown-linux-gnu with Rust 1.98.1 and GCC 16.2.1.
 Native/LLVM provider execution, resources, GPU support, other platforms, dynamic
@@ -114,7 +114,7 @@ Invalid updates retain last-good declarations with diagnostics and source-safe
 navigation. These paths never load or invoke a provider. An editor's latest text
 is not automatically associated with a runtime artifact.
 
-The [linked author example](../../tools/ffi/examples/linked-provider/README.md)
+The [linked author example](../../adaptor/host/ffi/examples/linked-provider/README.md)
 uses a C object or separate Rust provider crate explicitly linked into one custom
 VM host. The host reads one saved `.fipi` snapshot and compares its expected module
 and exact bytes with the descriptor using existing getters before fresh registration

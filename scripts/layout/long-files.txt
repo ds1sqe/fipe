@@ -1,3 +1,6 @@
+1591 adaptor/host/host-runtime/src/data.rs
+1005 adaptor/host/host-runtime/src/work/native_io.rs
+1097 adaptor/host/host-runtime/tests/engine_clock.rs
 1047 library/std/codec/csv.fipe
 1232 library/std/codec/json.fipe
 2297 library/std/codec/yaml.fipe
@@ -50,9 +53,6 @@
 1451 tools/dap/tests/sessions.rs
 1356 tools/fipe/src/doc.rs
 1939 tools/fipe/tests/cli.rs
-1591 tools/host-runtime/src/data.rs
-1005 tools/host-runtime/src/work/native_io.rs
-1097 tools/host-runtime/tests/engine_clock.rs
 1031 tools/host/src/lib.rs
 1563 tools/lsp/src/analysis.rs
 1575 tools/lsp/src/lib.rs

@@ -45,7 +45,7 @@ fipe-ffi = { path = "/absolute/artifacts/fipe-ffi-0.2.2-dev" }
 ```
 
 For a maintainer's source-only check these paths may instead select the approved
-immutable source snapshot and its `tools/ffi`; that does not prove an installed
+immutable source snapshot and its `adaptor/host/ffi`; that does not prove an installed
 artifact works. Never silently fall back to a live checkout during archive rehearsal.
 The final release workflow updates both pins and regenerates the example lock.
 
@@ -55,7 +55,7 @@ This example requires Rust 1.98.1, a C11 `cc` accepting GCC-style flags, and the
 same `x86_64-unknown-linux-gnu` host/target. No cross or other-platform support is
 claimed. Set `FIPE_FFI_INCLUDE` to the absolute directory containing `fipe.h` from
 the matching adapter package: `/absolute/artifacts/fipe-ffi-0.2.2-dev/include`.
-A source-only maintainer check may use the approved snapshot's `tools/ffi/include`.
+A source-only maintainer check may use the approved snapshot's `adaptor/host/ffi/include`.
 The build never searches a registry directory or downloads a header.
 
 `build.rs` embeds `api.fipi` as C bytes in its output directory; the Rust provider

@@ -230,7 +230,7 @@ registry state, not future unconstrained dependency resolution.
 Floor verification includes `cargo +1.98.1 check --workspace --all-targets
 --locked`, the std tool builds and separate exclusive `linux` REPL build above.
 The two-package C/Rust provider proof is a separate workspace; use its
-[documented command](../tools/ffi/README.md). Verify a clean standalone `no_std`
+[documented command](../adaptor/host/ffi/README.md). Verify a clean standalone `no_std`
 library depending only on `fipe` and `fipe-repl-core` on an installed matching
 bare-metal target; inspecting `cargo tree --edges normal` must show no host/tool
 edge. Checking the root workspace alone does not establish that consumer boundary.
