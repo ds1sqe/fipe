@@ -2,9 +2,9 @@
 use crate::{
     ast::Module,
     check,
-    compile::resources::{Assessment, Ingress},
     decl::Declarations,
     embed::{Outcome, Reply},
+    ir::{Assessment, Ingress},
     mir::Program,
     token::Span,
     value::Value,

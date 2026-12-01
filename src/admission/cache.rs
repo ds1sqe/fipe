@@ -22,7 +22,7 @@ use super::{
     },
     Charges, Interface, Limits,
 };
-use crate::compile::resources::Assessment;
+use crate::ir::Assessment;
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use sha256::Sha256;
 

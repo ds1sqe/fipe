@@ -304,8 +304,8 @@ fn numbers_texts_and_nesting_are_canonical_and_bounded() {
             style: crate::ast::CallStyle::Parenthesized,
         }],
         written: Some(vec![7]),
-        ingress: Some(crate::compile::resources::Assessment {
-            ingress: crate::compile::resources::Ingress::Data,
+        ingress: Some(crate::ir::Assessment {
+            ingress: crate::ir::Ingress::Data,
             namespace: 9,
             span: crate::token::Span { start: 10, end: 11 },
         }),
@@ -825,7 +825,7 @@ fn hit_equals_cold_and_misfit_falls_back() {
             // Without its ingress evidence the hit would cost more fuel.
             assert_eq!(
                 plain.2.map(|proof| proof.ingress),
-                Some(crate::compile::resources::Ingress::Ordinary)
+                Some(crate::ir::Ingress::Ordinary)
             );
             let bare =
                 Executable(Rc::clone(&hit.0), hit.1.clone(), None, hit.3);

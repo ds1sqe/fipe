@@ -2010,7 +2010,7 @@ pub struct Executable(
     /// Source-only lowering input; transfer snapshots can hold only Code.
     pub(crate) Option<Rc<Vec<usize>>>,
     /// Fresh script evidence. Retained and reconstructed code has none.
-    pub(super) Option<crate::compile::resources::Assessment>,
+    pub(super) Option<ir::Assessment>,
     /// Whether the program declares resources, read from its tables
     /// before any engine could reach them. Admission reads this, never
     /// the catalog's shared tables, which an external engine can write.
@@ -2048,7 +2048,7 @@ impl Executable {
         members: &'static [&'static str],
         emit: impl FnOnce(&crate::mir::Program) -> T,
     ) -> Result<T, (usize, crate::token::Span)> {
-        use crate::compile::resources::{data_members, Ingress};
+        use crate::{compile::resources::data_members, ir::Ingress};
         let main = || {
             let program = &self.0.program;
             let tables = program.tables.borrow();

@@ -549,13 +549,13 @@ codec_enum!(crate::ir::Reason {
     CompileBudget,
 });
 codec_enum!(crate::mir::ReceiverComparison { Other, Eq, Cmp });
-codec_enum!(crate::compile::resources::Ingress {
+codec_enum!(crate::ir::Ingress {
     Ordinary,
     Data,
     Carried,
     Unknown
 });
-codec_struct!(crate::compile::resources::Assessment {
+codec_struct!(crate::ir::Assessment {
     ingress,
     namespace,
     span

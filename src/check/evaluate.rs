@@ -832,7 +832,7 @@ fn evaluate_context(
     };
     let mut machine = Machine::new(Some(budget));
     machine.ordinary_resources = unit.assessment.is_some_and(|proof| {
-        use crate::compile::resources::Ingress;
+        use crate::ir::Ingress;
         matches!(proof.ingress, Ingress::Ordinary | Ingress::Data)
     });
     let outcome = if let Some(checked) = checked {

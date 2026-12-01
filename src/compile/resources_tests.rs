@@ -1,5 +1,4 @@
-use super::*;
-use crate::{check, decl::Declarations, lex::lex, parse::parse};
+use crate::{check, decl::Declarations, ir::Ingress, lex::lex, parse::parse};
 
 fn classify(source: &str, extra: &str) -> Ingress {
     let mut declarations = Declarations::new();

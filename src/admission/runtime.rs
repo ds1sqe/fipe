@@ -108,7 +108,7 @@ use super::{
     profile::{CallId, Dispatched, Invocation, Profile},
     RunMeter,
 };
-use crate::compile::resources::Ingress;
+use crate::ir::Ingress;
 use crate::{
     embed::{Outcome, Reply, Request},
     value::Value,

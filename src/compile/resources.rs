@@ -2,18 +2,12 @@
 //! still governs a session, whose saved values can come from earlier lines.
 use crate::{
     admission::{RunBound, RunLimits, RunMeter, SourceContract},
-    ir,
+    ir::{self, Assessment, Ingress},
     resolve::Origin,
     token::Span,
     types::Type,
 };
 use alloc::{collections::BTreeMap, vec};
-
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "IR types can only be re-exported within the crate"
-)]
-pub(crate) use ir::{Assessment, Ingress};
 
 fn width(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)

@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     embed::Outcome::{Done, Request},
+    ir::Ingress,
     value::{
         resource::{ResourceDomain, ResourceStep},
         Prelude, Reason,
