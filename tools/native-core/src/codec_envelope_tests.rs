@@ -1,0 +1,94 @@
+use super::*;
+
+fn word(value: u64) -> [u8; 8] {
+    value.to_le_bytes()
+}
+
+#[test]
+fn legacy_unit_bytes_are_unchanged_and_a_magic_fingerprint_is_refused() {
+    let unit = Unit {
+        sources: vec![("main".into(), "42\n".into())],
+        files: vec![("f".into(), "pub x = 1".into())],
+        fingerprint: 0x0807_0605_0403_0201,
+    };
+    let golden = [
+        &word(0x0807_0605_0403_0201)[..],
+        &word(1),
+        &word(4),
+        b"main",
+        &word(3),
+        b"42\n",
+        &word(1),
+        &word(1),
+        b"f",
+        &word(9),
+        b"pub x = 1",
+    ]
+    .concat();
+    assert_eq!(unit.encode(), golden);
+    assert_eq!(Unit::decode(&golden).as_ref(), Ok(&unit));
+    let disguised = Unit {
+        fingerprint: u64::from_le_bytes(ENVELOPE_MAGIC),
+        ..unit
+    };
+    assert_eq!(
+        rebuild(&disguised.encode()).err(),
+        Some(Error::Malformed.to_string())
+    );
+}
+
+#[test]
+fn envelope_round_trips_and_decode_refuses_malformed_bytes() {
+    let envelope = Envelope {
+        profile: SourceProfile::Standard,
+        declarations: vec![("a".into(), "x".into())],
+        prepared: vec![("std".into(), "t".into(), vec!["std.path".into()])],
+        roots: vec!["std".into()],
+        bindings: vec![("std".into(), "p".into(), "std.path".into())],
+        main: "1".into(),
+        files: vec![("f".into(), "y".into())],
+        fingerprint: 7,
+    };
+    let bytes = envelope.encode();
+    assert!(bytes.starts_with(&ENVELOPE_MAGIC));
+    assert_eq!(Envelope::decode(&bytes).as_ref(), Ok(&envelope));
+    let with = |at: usize, value: u64| {
+        let mut changed = bytes.clone();
+        changed[at..at + 8].copy_from_slice(&word(value));
+        changed
+    };
+    // magic 0..8, version 8..16, profile 16..24, the declarations'
+    // count 24..32, then the first name's length 32..40.
+    for bad in [
+        with(0, 0),
+        with(8, 2),
+        with(16, 0),
+        with(16, 3),
+        with(24, u64::MAX),
+        with(24, 2),
+        with(32, 1 << 40),
+        [&bytes[..], &[0]].concat(),
+        bytes[..bytes.len() - 1].to_vec(),
+    ] {
+        assert!(Envelope::decode(&bad).is_err());
+    }
+    for duplicated in [
+        Envelope {
+            declarations: vec![envelope.declarations[0].clone(); 2],
+            ..envelope.clone()
+        },
+        Envelope {
+            prepared: vec![envelope.prepared[0].clone(); 2],
+            ..envelope.clone()
+        },
+        Envelope {
+            files: vec![envelope.files[0].clone(); 2],
+            ..envelope.clone()
+        },
+    ] {
+        assert_eq!(
+            Envelope::decode(&duplicated.encode()),
+            Err(Error::Malformed)
+        );
+    }
+}

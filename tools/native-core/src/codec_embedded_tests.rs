@@ -1,0 +1,180 @@
+use super::*;
+use std::cell::Cell;
+
+/// A store over `inner` that counts what a check finds, misses and
+/// puts.
+struct Counting<'a> {
+    inner: &'a dyn Store,
+    found: Cell<usize>,
+    missed: Cell<usize>,
+    put: Cell<usize>,
+}
+impl<'a> Counting<'a> {
+    fn new(inner: &'a dyn Store) -> Self {
+        Self {
+            inner,
+            found: Cell::new(0),
+            missed: Cell::new(0),
+            put: Cell::new(0),
+        }
+    }
+    fn counts(&self) -> (usize, usize, usize) {
+        (self.found.get(), self.missed.get(), self.put.get())
+    }
+}
+impl Store for Counting<'_> {
+    fn get(&self, name: &str) -> Option<Vec<u8>> {
+        let got = self.inner.get(name);
+        let count = if got.is_some() {
+            &self.found
+        } else {
+            &self.missed
+        };
+        count.set(count.get() + 1);
+        got
+    }
+    fn put(&self, name: &str, bytes: &[u8]) {
+        self.put.set(self.put.get() + 1);
+        self.inner.put(name, bytes);
+    }
+}
+
+/// `bytes` with one byte flipped inside the payload of the entry
+/// whose name holds `kind`, past its header.
+fn flipped(bytes: &[u8], kind: &str) -> Vec<u8> {
+    let label = format!("/{kind}-");
+    let at = bytes
+        .windows(label.len())
+        .position(|window| window == label.as_bytes())
+        .unwrap();
+    // The name is 16 hex digits, the label and 64 hex digits; then the
+    // entry's length and a header of at most 130 bytes.
+    let payload = at + label.len() + 64 + 8 + 130;
+    let mut flipped = bytes.to_vec();
+    flipped[payload] ^= 0x40;
+    flipped
+}
+
+fn std_sources() -> Vec<(String, String)> {
+    fipe_host::sources()
+        .iter()
+        .map(|(name, text)| (String::from(*name), String::from(*text)))
+        .collect()
+}
+
+/// The rebuilt program's fingerprint, profile and sources.
+fn shown(rebuilt: &Rebuilt<'_>) -> (u64, SourceProfile, usize) {
+    let sources = rebuilt.sources.len();
+    (fingerprint(&rebuilt.program), rebuilt.profile, sources)
+}
+
+#[test]
+fn a_unit_reuses_its_entries_and_a_flipped_entry_checks_cold() {
+    let recorded = Recorded::default();
+    let main = "f: Integer -> Integer = n => n + 1\nf 2";
+    let (unit, _) =
+        Unit::new_cached(main, std_sources(), vec![], &recorded).unwrap();
+    let bytes = embedded(&unit.encode(), SourceProfile::Legacy, recorded);
+    let (inner, Some(entries)) = entries(&bytes).unwrap() else {
+        panic!("embedded entries");
+    };
+    assert_eq!(inner, unit.encode());
+    let kinds = ["producer", "context", "script", "interface"];
+    assert_eq!(entries.0.len(), 4);
+    for kind in kinds {
+        let label = format!("/{kind}-");
+        assert!(entries.0.keys().any(|name| name.contains(&label)));
+    }
+    // A hit: every entry is found and nothing is put.
+    let counting = Counting::new(&entries);
+    let (_, program) = unit.checked(Some(&counting)).unwrap();
+    assert_eq!(program, unit.fingerprint);
+    drop(SourceProfile::Legacy.interface(Some(&counting)));
+    assert_eq!(counting.counts(), (4, 0, 0));
+    let cold = rebuild(inner).unwrap();
+    assert!(cold.entries.is_none());
+    let warm = rebuild(&bytes).unwrap();
+    assert!(warm.entries.is_some());
+    assert_eq!(shown(&warm), shown(&cold));
+    assert_eq!(carried_bytes(&bytes), carried_bytes(inner));
+    // A flipped payload byte misses: the check is cold, puts each
+    // entry again, which the executable's store drops, and gives the
+    // same program.
+    let flipped = flipped(&bytes, "script");
+    let (_, Some(entries)) = super::entries(&flipped).unwrap() else {
+        panic!("embedded entries");
+    };
+    let counting = Counting::new(&entries);
+    let (_, program) = unit.checked(Some(&counting)).unwrap();
+    assert_eq!(program, unit.fingerprint);
+    assert_eq!(counting.counts(), (3, 0, 3));
+    assert_eq!(shown(&rebuild(&flipped).unwrap()), shown(&cold));
+}
+
+#[test]
+fn a_standard_envelope_reuses_its_entries_without_preparing() {
+    let recorded = Recorded::default();
+    let main = "use std.env\nenv.args ()";
+    let (envelope, _) =
+        Envelope::new_cached(SourceProfile::Standard, main, vec![], &recorded)
+            .unwrap();
+    let bytes = embedded(&envelope.encode(), SourceProfile::Standard, recorded);
+    let (inner, Some(entries)) = entries(&bytes).unwrap() else {
+        panic!("embedded entries");
+    };
+    assert_eq!(entries.0.len(), 4);
+    // The hit returns before the library is prepared.
+    let counting = Counting::new(&entries);
+    let (_, program) = envelope.checked(Some(&counting)).unwrap();
+    assert_eq!(envelope.seal(program), envelope.fingerprint);
+    drop(SourceProfile::Standard.interface(Some(&counting)));
+    assert_eq!(counting.counts(), (4, 0, 0));
+    assert_eq!(
+        shown(&rebuild(&bytes).unwrap()),
+        shown(&rebuild(inner).unwrap())
+    );
+}
+
+#[test]
+fn malformed_entry_framing_is_refused() {
+    let unit = Unit {
+        sources: vec![("main".into(), "1".into())],
+        files: vec![],
+        fingerprint: 0,
+    };
+    let framed = |entries: &[(&[u8], &[u8])], tail: &[u8]| {
+        let mut out = ENTRIES_MAGIC.to_vec();
+        bytes(&mut out, &unit.encode());
+        number(&mut out, entries.len() as u64);
+        for (name, entry) in entries {
+            bytes(&mut out, name);
+            bytes(&mut out, entry);
+        }
+        out.extend(tail);
+        out
+    };
+    let good = framed(&[(&b"a"[..], &b"x"[..]), (&b"b"[..], &b"y"[..])], b"");
+    let (inner, Some(entries)) = entries(&good).unwrap() else {
+        panic!("embedded entries");
+    };
+    assert_eq!(inner, unit.encode());
+    assert_eq!(entries.get("b"), Some(b"y".to_vec()));
+    entries.put("c", b"z");
+    assert_eq!(entries.get("c"), None);
+    for bad in [
+        framed(&[(&b"a"[..], &b"x"[..]), (&b"a"[..], &b"y"[..])], b""),
+        framed(&[(&b"a"[..], &b"x"[..])], b"\0"),
+        framed(&[(&b"\xff"[..], &b"x"[..])], b""),
+        good[..good.len() - 1].to_vec(),
+        ENTRIES_MAGIC.to_vec(),
+    ] {
+        assert!(super::entries(&bad).is_err());
+        assert!(rebuild(&bad).is_err());
+    }
+    // A unit whose fingerprint equals the magic is refused, not misread.
+    let disguised = Unit {
+        fingerprint: u64::from_le_bytes(ENTRIES_MAGIC),
+        ..unit
+    };
+    assert!(rebuild(&disguised.encode()).is_err());
+}
