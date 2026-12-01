@@ -21,13 +21,13 @@ use std::rc::Rc;
 fn std_declarations() -> Declarations {
     let mut declarations = Declarations::new();
     declarations
-        .commands(include_str!("../tools/host/decl/commands.fipe"))
+        .commands(include_str!("../adaptor/host/host/decl/commands.fipe"))
         .unwrap();
     for (name, text) in [
-        ("fs", include_str!("../tools/host/decl/fs.fipe")),
-        ("sys", include_str!("../tools/host/decl/sys.fipe")),
-        ("cli", include_str!("../tools/host/decl/cli.fipe")),
-        ("text", include_str!("../tools/host/decl/text.fipe")),
+        ("fs", include_str!("../adaptor/host/host/decl/fs.fipe")),
+        ("sys", include_str!("../adaptor/host/host/decl/sys.fipe")),
+        ("cli", include_str!("../adaptor/host/host/decl/cli.fipe")),
+        ("text", include_str!("../adaptor/host/host/decl/text.fipe")),
     ] {
         declarations.module(name, text).unwrap();
     }

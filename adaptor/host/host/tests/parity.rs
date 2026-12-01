@@ -45,7 +45,7 @@ const SCRIPTS: &[(&str, &str, &[&str], Option<&str>)] = &[
 /// A fresh copy of a documentation directory for one run.
 fn fresh(group: &str, name: &str, route: &str) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../Documentation")
+        .join("../../../Documentation")
         .join(group);
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("parity")
@@ -229,7 +229,7 @@ fn native_transport_of_standard_scripts_with_unused_time() {
     let mut refused = Vec::new();
     for (group, name, _, _) in SCRIPTS {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../Documentation")
+            .join("../../../Documentation")
             .join(group)
             .join(format!("{name}.fipe"));
         let graph = fipe_host::Graph::read(&path).unwrap();

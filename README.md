@@ -159,7 +159,7 @@ path: `check` + `compile` + `Machine::run`/`reply`. That path does not prove
 host membership or bind calls to handlers before effects.
 
 For scripts that need the standard host, use
-[`fipe-host`](tools/host/README.md): `load_checked`, `Policy` and `Host::run`
+[`fipe-host`](adaptor/host/host/README.md): `load_checked`, `Policy` and `Host::run`
 provide loading, write roots and execution proved before its first effect.
 See the [embedding API](Documentation/api/09-embed.md) for sessions and stepping.
 
@@ -168,7 +168,7 @@ See the [embedding API](Documentation/api/09-embed.md) for sessions and stepping
 | Package | Use it for |
 | --- | --- |
 | `fipe` | Parse, check, compile and evaluate; embed your own host |
-| [`fipe-host`](tools/host/README.md) | Run scripts with filesystem, arguments, environment and output |
+| [`fipe-host`](adaptor/host/host/README.md) | Run scripts with filesystem, arguments, environment and output |
 | [`fipe-cli`](client/fipe/README.md) | Install the `fipe` command |
 | [`fipe-repl-core`](client/repl-core/README.md) / [`fipe-repl`](client/repl/README.md) | Embed a REPL without I/O / use its terminal driver |
 | [`fipe-native`](adaptor/codegen/native/README.md) / [`fipe-native-rt`](adaptor/codegen/native/runtime/README.md) | Generate x86-64 Linux executables / supply their runtime |

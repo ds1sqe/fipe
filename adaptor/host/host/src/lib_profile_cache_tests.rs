@@ -4,7 +4,7 @@ use std::path::Path;
 #[test]
 fn a_refusal_without_a_span_gives_only_run_context() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../Documentation/examples/hello.fipe");
+        .join("../../../Documentation/examples/hello.fipe");
     let script = load_checked(&path).unwrap();
     assert_eq!(
             not_admitted(&script, &RunError::InvalidCall),
@@ -18,7 +18,7 @@ fn a_refusal_without_a_span_gives_only_run_context() {
 #[test]
 fn an_internal_value_refusal_keeps_its_program_proof_wording() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../Documentation/examples");
+        .join("../../../Documentation/examples");
     let script = load_checked(&dir.join("hello.fipe")).unwrap();
     let mut host = Host::new(Policy::new(&dir, &[]).unwrap());
     let error = RunError::ValueProof {
@@ -41,7 +41,7 @@ fn an_internal_value_refusal_keeps_its_program_proof_wording() {
 #[test]
 fn checked_runs_on_one_host_share_one_profile() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../Documentation/examples");
+        .join("../../../Documentation/examples");
     let script = load_checked(&dir.join("hello.fipe")).unwrap();
     let mut host = Host::new(Policy::new(&dir, &[]).unwrap());
     let cell = &host.profiles[SourceProfile::Legacy as usize];

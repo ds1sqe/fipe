@@ -59,7 +59,7 @@ Exit code: 0 when the run ends with a value, 1 when it Faults, 2 when
 it cannot start or its host pipe fails.
 
 Without a host pipe (fd 3 not open) the std host (`fipe-host`,
-[`tools/host/README.md`](../../../tools/host/README.md)) answers in the process
+[`adaptor/host/host/README.md`](../../../adaptor/host/host/README.md)) answers in the process
 under its contract: the working directory and the directories of
 `FIPE_ALLOW_WRITE` (separated by `:`) are the write roots, the
 arguments after the program's name are `cli.args`, stdin is host input

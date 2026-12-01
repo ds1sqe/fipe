@@ -1,5 +1,5 @@
 //! `fipe`: Fipe scripts on this machine, through the std host
-//! (`tools/host/README.md`).
+//! (`adaptor/host/host/README.md`).
 //!
 //! - `fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]`
 //!   proves a script's run against the std host's handler table, then
@@ -535,7 +535,7 @@ fn repl(args: &[OsString]) -> Ran {
                 .unwrap_or(defaults.compile_budget),
         },
         Some(fipe_repl::Host {
-            name: "tools/host/decl",
+            name: "adaptor/host/host/decl",
             sources: fipe_host::sources(),
             prepared: profile
                 .prepared()

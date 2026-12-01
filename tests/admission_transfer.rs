@@ -674,13 +674,13 @@ fn measured_standard_word_count_roundtrips_at_default_limits() {
     // original declarations even though this callable uses only Prelude code.
     let mut declarations = Declarations::new();
     declarations
-        .commands(include_str!("../tools/host/decl/commands.fipe"))
+        .commands(include_str!("../adaptor/host/host/decl/commands.fipe"))
         .unwrap();
     for (name, text) in [
-        ("fs", include_str!("../tools/host/decl/fs.fipe")),
-        ("sys", include_str!("../tools/host/decl/sys.fipe")),
-        ("cli", include_str!("../tools/host/decl/cli.fipe")),
-        ("text", include_str!("../tools/host/decl/text.fipe")),
+        ("fs", include_str!("../adaptor/host/host/decl/fs.fipe")),
+        ("sys", include_str!("../adaptor/host/host/decl/sys.fipe")),
+        ("cli", include_str!("../adaptor/host/host/decl/cli.fipe")),
+        ("text", include_str!("../adaptor/host/host/decl/text.fipe")),
     ] {
         declarations.module(name, text).unwrap();
     }

@@ -2,7 +2,7 @@
 
 The std host declares the commands a script may call; `ls`, `cat`,
 `find`, `rm`, `put` and `append` are the ones a shell user expects
-([`tools/host/README.md`](../../tools/host/README.md) lists them all,
+([`adaptor/host/host/README.md`](../../adaptor/host/host/README.md) lists them all,
 with their shapes). Paths resolve against the working directory.
 
 ```fipe

@@ -1145,8 +1145,8 @@ fn editor_inspects_values_without_calling_the_host() {
     let source = fs::read_to_string(&path).unwrap();
     let partial = "use probe\nheld = probe.sample\nheld.";
     let refused = "use probe\nCompile ((probe.provider ()) + 2)";
-    let declarations =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/host/decl");
+    let declarations = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../adaptor/host/host/decl");
     // Match the evaluator's working directory as well as its source and declarations.
     let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_fipe-lsp"))
         .current_dir(&dir)

@@ -26,7 +26,7 @@ the marked `Value::Resource` carrier used by the application example below.
 
 Use matching published Core and Standard versions; do not mix Core 0.2.2-dev with
 Standard 0.2.0-dev.2 or assume a Standard 0.2.2-dev package is available. See
-[layer ownership](architecture.md), the [Standard contract](../tools/host/README.md)
+[layer ownership](architecture.md), the [Standard contract](../adaptor/host/host/README.md)
 and the [support policy](development.md#compatibility-and-support).
 Native/LLVM executables currently reject marked resource programs; the resource
 example below uses the VM.
@@ -198,7 +198,7 @@ missing target components are prerequisites, not passing checks.
 ## When you need Standard or a REPL
 
 For an application that wants the existing filesystem/environment/arguments host,
-use the [Standard runner and policy](../tools/host/README.md), with matching package
+use the [Standard runner and policy](../adaptor/host/host/README.md), with matching package
 versions. It supplies `load_checked`, `Policy` and `Host::run`, which proves a run
 before its first effect (`load` and `Host::run_trusted` stay as the legacy trusted
 path); a custom Kernel does not need

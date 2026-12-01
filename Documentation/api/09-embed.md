@@ -43,9 +43,9 @@ or bind calls to handlers before effects. Run them with
 `cargo run -p fipe --example custom_host`.
 
 For the standard filesystem/environment host, use a path dependency on this
-checkout's `tools/host` directory. Its matching version is `0.2.2-dev`, which
+checkout's `adaptor/host/host` directory. Its matching version is `0.2.2-dev`, which
 is unpublished; the registry dependency `fipe-host = "=0.2.2-dev"` requires
-publication first. Its [contract](../../tools/host/README.md) and
+publication first. Its [contract](../../adaptor/host/host/README.md) and
 `load_checked`, `Policy`, `Host::run` API cover real scripts: `Host::run` proves
 a run against `Host::profile`, the std handler table, before its first effect or
 input read, as `fipe run` does (see its README §Guarded runtime). `load` +

@@ -1,6 +1,6 @@
 # fipe-host: the std host
 
-`fipe-host` implements Standard in the [layer ownership model](../../Documentation/architecture.md).
+`fipe-host` implements Standard in the [layer ownership model](../../../Documentation/architecture.md).
 It is optional for application embedding: a custom Host can use `fipe` alone
 and supply its own declarations and request replies.
 
@@ -9,7 +9,7 @@ its arguments and its environment. `fipe run`, `fipe repl`, a live DAP
 launch and a native executable answer through it, so one script gives
 the same bytes and exit code under each (under `fipe run`, once
 admission admits it; see [Guarded runtime](#guarded-runtime)). This README is the host's
-documented contract ([host](../../Documentation/spec/09-host.md)
+documented contract ([host](../../../Documentation/spec/09-host.md)
 §Input, output and observation): its declarations, sink policy, input,
 exit codes and write roots. The conformance host
 (`tests/fixtures/host`, `tests/host/replies.rs`) stays the crate's test
@@ -76,9 +76,9 @@ span, with exit 2.
 
 ## Runners
 
-`fipe run`, `fipe repl` and `fipe build` ([`client/fipe`](../../client/fipe/README.md))
+`fipe run`, `fipe repl` and `fipe build` ([`client/fipe`](../../../client/fipe/README.md))
 run through `load_checked` + `Host::run`, `Host::answer` and a built executable's
-in-process host ([`adaptor/codegen/native`](../../adaptor/codegen/native/README.md) §Running); a
+in-process host ([`adaptor/codegen/native`](../../../adaptor/codegen/native/README.md) §Running); a
 runner streams the output as the run makes it (`Host::streaming`),
 after each host call and at the end. `fipe repl` shows each line's value
 as the REPL does and performs its calls here; the sink policy below is
@@ -164,7 +164,7 @@ fatal adapter path are separately tracked; this is not a whole-REPL output claim
 ## Guarded runtime
 
 `Host::run` serves the guarded runtime
-([runtime admission](../../Documentation/runtime-admission.md)); `fipe run`
+([runtime admission](../../../Documentation/runtime-admission.md)); `fipe run`
 runs every script through it.
 
 - `Host::profile(interface())` is the handler table: one entry for each

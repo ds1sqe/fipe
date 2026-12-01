@@ -5,6 +5,7 @@
 1591 adaptor/host/host-runtime/src/data.rs
 1005 adaptor/host/host-runtime/src/work/native_io.rs
 1097 adaptor/host/host-runtime/tests/engine_clock.rs
+1031 adaptor/host/host/src/lib.rs
 1356 client/fipe/src/doc.rs
 1939 client/fipe/tests/cli.rs
 2414 client/repl-core/src/lib.rs
@@ -63,4 +64,3 @@
 4696 tests/vm/dispatch.rs
 9347 tests/vm/entries.rs
 5000 tests/vm/resources.rs
-1031 tools/host/src/lib.rs

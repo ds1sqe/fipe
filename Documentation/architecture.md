@@ -31,7 +31,7 @@ so an application may supply its own `text.open` and `fs.fs`. See the
 run against Standard's handler table ([runtime admission](runtime-admission.md))
 and run the VM. Core checks and evaluates; Embed returns call requests and line values;
 Standard answers with OS operations and applies its sink policy. Standard owns
-its [write roots and output rules](../tools/host/README.md), rather than Core
+its [write roots and output rules](../adaptor/host/host/README.md), rather than Core
 or Embed granting OS access. `fipe repl` also selects Standard.
 
 ## Application Host path

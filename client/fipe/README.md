@@ -1,7 +1,7 @@
 # fipe
 
 The `fipe` command: Fipe scripts on this machine, through the std host
-([`tools/host/README.md`](../../tools/host/README.md) is the contract: the
+([`adaptor/host/host/README.md`](../../adaptor/host/host/README.md) is the contract: the
 declarations, the sink policy, input, exit codes and write roots).
 
 ```sh
@@ -50,7 +50,7 @@ read or the usage is wrong.
 `repl` is `fipe-repl` ([`client/repl/README.md`](../repl/README.md))
 over the std host: each host call is answered on this machine, `put
 out` writes to stdout in order with the lines, and a Fault in a
-declaration is located under `tools/host/decl`. Every clock is granted
+declaration is located under `adaptor/host/host/decl`. Every clock is granted
 as `run` grants it; a `sleep` parks its line on the host's timer, and
 Ctrl-C is read only once the sleep is due. `:host DIR` still
 switches to a directory's declarations, whose calls then Fault. With

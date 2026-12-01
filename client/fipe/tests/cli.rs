@@ -191,8 +191,8 @@ fn the_repl_shows_values_and_performs_effects_through_the_std_host() {
     assert_eq!(stderr, "");
     assert_eq!(
         stdout,
-        "host: tools/host/decl\nfipe> ....> \"hello\"\nfipe> ....> fipe> \
-         ....> 2\nfipe> ....> fipe> ....> \"x\"\nfipe> "
+        "host: adaptor/host/host/decl\nfipe> ....> \"hello\"\n\
+         fipe> ....> fipe> ....> 2\nfipe> ....> fipe> ....> \"x\"\nfipe> "
     );
     assert_eq!(
         fs::read_to_string(dir.join("out.txt")).unwrap(),
@@ -237,8 +237,8 @@ fn the_repl_grants_time_by_profile_and_sleeps_a_line() {
     let expected = ("fipe> ....> Ok ()\nfipe> ".into(), String::new(), 0);
     assert_eq!(ran, expected);
     let ran = shown(&fipe(&dir, &["repl"], input));
-    assert_eq!(ran.0, "host: tools/host/decl\nfipe> ....> Ok ()\nfipe> ");
-    assert_eq!((ran.1.as_str(), ran.2), ("", 0));
+    let host = format!("host: adaptor/host/host/decl\n{}", expected.0);
+    assert_eq!((ran.0, ran.1.as_str(), ran.2), (host, "", 0));
 }
 
 #[test]

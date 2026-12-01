@@ -46,4 +46,4 @@ including the conformance host. They are checked by the core test suite;
 their filesystem paths and host assumptions are fixtures, so they are not
 standalone tutorials for the standard host. `geometry.fipe` is the file module
 used by `05-modules.fipe`. Consult the [specification](../spec/README.md) for
-rules and the [standard-host contract](../../tools/host/README.md) for real I/O.
+rules and the [standard-host contract](../../adaptor/host/host/README.md) for real I/O.

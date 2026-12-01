@@ -3,28 +3,28 @@
 use fipe::{check, lex::lex, parse::parse};
 
 const GEOMETRY: &str =
-    include_str!("../../../Documentation/examples/geometry.fipe");
+    include_str!("../../../../Documentation/examples/geometry.fipe");
 
 const EXAMPLES: &[(&str, &str)] = &[
     (
         "01-files",
-        include_str!("../../../Documentation/examples/01-files.fipe"),
+        include_str!("../../../../Documentation/examples/01-files.fipe"),
     ),
     (
         "02-outcomes",
-        include_str!("../../../Documentation/examples/02-outcomes.fipe"),
+        include_str!("../../../../Documentation/examples/02-outcomes.fipe"),
     ),
     (
         "03-types",
-        include_str!("../../../Documentation/examples/03-types.fipe"),
+        include_str!("../../../../Documentation/examples/03-types.fipe"),
     ),
     (
         "04-text",
-        include_str!("../../../Documentation/examples/04-text.fipe"),
+        include_str!("../../../../Documentation/examples/04-text.fipe"),
     ),
     (
         "05-modules",
-        include_str!("../../../Documentation/examples/05-modules.fipe"),
+        include_str!("../../../../Documentation/examples/05-modules.fipe"),
     ),
     ("geometry", GEOMETRY),
 ];

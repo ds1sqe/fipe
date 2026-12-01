@@ -55,7 +55,7 @@ fn fresh(group: &str, name: &str, route: &str) -> PathBuf {
     let dir = scratch(&format!("{name}-{route}"));
     copy(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../Documentation")
+            .join("../../../Documentation")
             .join(group),
         &dir,
     );

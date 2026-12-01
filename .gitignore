@@ -1,7 +1,6 @@
 /target
 /tmp
 /CLAUDE.local.md
-/tools/*/target
 /language-support/*/target
 /client/*/target
 /adaptor/host/*/target

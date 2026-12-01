@@ -69,14 +69,14 @@ fragment for a refusal that may come from a used module or the prelude.
   launch.
 - `host`: Legacy only. A directory of host declaration files; `commands.fipe` is the
   command namespace, every other `*.fipe` a host module by its stem.
-  Without one, the std host's own declarations (`tools/host/decl`).
+  Without one, the std host's own declarations (`adaptor/host/host/decl`).
 - `trace`: a trace fixture of the crate's conformance host
   (`tests/fixtures/traces/*.txt`, its format in
   `tests/fixtures/traces/README.md`). The replay host answers the Nth host
   call with the Nth recorded reply; a call the trace does not record
   there is answered with a failure, which Faults the run at that call.
   Without a trace the run is live on the std host
-  ([`tools/host/README.md`](../../tools/host/README.md)): `cwd` (the working
+  ([`adaptor/host/host/README.md`](../../adaptor/host/host/README.md)): `cwd` (the working
   directory, the adapter's own by default) and each `allowWrite`
   directory are the write roots, `args` is `cli.args`, and `input` is
   the host input the last line takes (a launch whose `input` the

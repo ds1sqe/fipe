@@ -1,5 +1,5 @@
 //! The std host: Fipe scripts against the real machine, under the
-//! contract `tools/host/README.md` documents.
+//! contract `adaptor/host/host/README.md` documents.
 //!
 //! [`load_checked`] reads and checks a script; [`Host::run`] proves the
 //! whole run against [`Host::profile`], the std host's handler table,

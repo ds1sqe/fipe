@@ -334,7 +334,6 @@ fn time<T>(runs: usize, mut run: impl FnMut() -> T) -> f64 {
             .collect(),
     )
 }
-
 // The design's U1 gates, measured in release only:
 // `cargo test --release --lib -- --ignored --nocapture admission::cache`.
 #[test]
@@ -349,7 +348,8 @@ fn measure_entries_against_the_gates() {
     let text = |path: &Path| fs::read_to_string(path).unwrap();
     let mut declarations = Declarations::new();
     for name in ["commands", "fs", "sys", "cli", "text"] {
-        let source = text(&root.join(format!("tools/host/decl/{name}.fipe")));
+        let path = format!("adaptor/host/host/decl/{name}.fipe");
+        let source = text(&root.join(path));
         if name == "commands" {
             declarations.commands(&source).unwrap();
         } else {

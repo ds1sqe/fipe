@@ -135,8 +135,10 @@ fn drift_prices_survive_an_unused_time_header() {
                 .join(format!("tests/fixtures/drift/{name}.fipe")),
         )
         .unwrap();
-        for dir in ["../../../tools/host/decl", "../../../tests/fixtures/host"]
-        {
+        for dir in [
+            "../../../adaptor/host/host/decl",
+            "../../../tests/fixtures/host",
+        ] {
             let (plain, _) =
                 Unit::new_checked(&main, header(dir, false), vec![]).unwrap();
             let (unit, code) =
@@ -233,8 +235,10 @@ fn carried_drift_fixtures_pay_the_full_price_natively() {
         )
         .unwrap();
         let main = format!("{UNUSED}{plain}");
-        for dir in ["../../../tools/host/decl", "../../../tests/fixtures/host"]
-        {
+        for dir in [
+            "../../../adaptor/host/host/decl",
+            "../../../tests/fixtures/host",
+        ] {
             let (unit, _) =
                 Unit::new_checked(&main, header(dir, true), vec![]).unwrap();
             let code = unit.standalone().unwrap();
@@ -250,7 +254,7 @@ fn carried_drift_fixtures_pay_the_full_price_natively() {
         }
         // The std host reads input for a last line that is a function.
         let tail = if name == "functions" { "0\n" } else { "" };
-        let header = header("../../../tools/host/decl", true);
+        let header = header("../../../adaptor/host/host/decl", true);
         let (unit, code) =
             Unit::new_checked(&format!("{main}{tail}"), header.clone(), vec![])
                 .unwrap();
@@ -322,7 +326,7 @@ fn answered(
 #[test]
 fn carried_replies_and_input_pay_the_full_price_natively() {
     use fipe::value::Value;
-    let header = header("../../../tools/host/decl", true);
+    let header = header("../../../adaptor/host/host/decl", true);
     let replies = "use cli\nf: time_types.Instant -> Integer = _ => 1\n\
         (cli.args, cli.env \"FIPE_UNSET_PROBE\")\n";
     let input = "f: time_types.Instant -> Integer = _ => 1\n\
@@ -379,7 +383,7 @@ fn issued_resources_run_natively_at_the_vm_price() {
         resource::{ResourceDomain, ResourceType},
         Value,
     };
-    let header = header("../../../tools/host/decl", true);
+    let header = header("../../../adaptor/host/host/decl", true);
     let global = "use time_effects\nstart = time_effects.monotonic_now ()\n\
         start | { Ok i => time_effects.elapsed i i, Err e => Err e }\n";
     let aliases = "use time_effects\npair = time_effects.monotonic_now () \
