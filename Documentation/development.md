@@ -85,13 +85,13 @@ The editor packages document their own editor-dependent smoke checks.
 
 ## Worktrees with a warm cache
 
-`scripts/dev.sh` makes a worktree per change whose first build compiles
-nothing. It keeps one root, a detached worktree of the integration branch
-(`FIPE_DEV_BRANCH`, default `host`) with a built `target/`, under
-`FIPE_DEV_HOME` (default `fipe-dev` beside the main checkout). A change's
-worktree is a copy-on-write copy of the root's files and `target/`; this
-needs a file system with reflinks (btrfs, XFS), and without one the script
-says so and makes a plain worktree.
+The detached root worktree caches a build of the integration branch
+(`FIPE_DEV_BRANCH`, default `host`) under `FIPE_DEV_HOME` (default
+`fipe-dev` beside the main checkout). When the root was built with
+`bwrap`, a new child can reflink the root's files and `target/` at their
+original modification times. Its first build at the same commit compiles
+nothing. If the namespace or reflinks are unavailable, or the root was
+built in place, the child starts without a target and builds in place.
 
 ```sh
 scripts/dev.sh root                    # build, or refresh after the tip moves
@@ -100,11 +100,22 @@ scripts/dev.sh run my-change -- cargo test --workspace --locked --offline
 scripts/dev.sh drop my-change          # once merged; --force otherwise
 ```
 
+Build through `dev.sh run` and use `dev.sh run` to execute binaries built
+in the namespace. Those binaries embed `$FIPE_DEV_HOME/mnt`, where
+`bwrap` mounts the selected worktree. Outside the namespace this mount
+point stays empty and read-only. A copied target requires the namespace.
+Set `FIPE_DEV_NO_NAMESPACE=1` before `new` to create an in-place child.
+
 `run` pins the toolchain from `rust-version`, uses a quarter of the cores
-for jobs and test threads (`FIPE_DEV_JOBS`, `FIPE_DEV_TEST_THREADS`) and
-keeps `TMPDIR` under `target/tmp`. With `bwrap` it builds every worktree at
-the same path, `$FIPE_DEV_HOME/mnt`, so rustc's incremental state carries
-over; `scripts/dev.sh` with no arguments explains what that does to paths.
+for jobs and test threads (`FIPE_DEV_JOBS`, `FIPE_DEV_TEST_THREADS`), and
+keeps test scratch under each worktree's `target/tmp`. Pass Cargo's
+`--locked --offline` flags explicitly. Refreshing the root clears its
+scratch and cleans its target when manifests, the lockfile, toolchain or
+build path change. For a root left by an older script without a marker,
+move the old root aside with `git worktree move` before refreshing.
+Dropping a child removes its scratch and branch.
+Without `--force`, both its HEAD and its branch must be merged and its
+worktree must be clean.
 
 ## Continuous integration
 
