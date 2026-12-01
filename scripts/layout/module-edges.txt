@@ -63,6 +63,7 @@ decl ast
 decl documentation
 decl infer
 decl lex
+decl meter
 decl parse
 decl token
 documentation ast
@@ -88,6 +89,7 @@ infer frame
 infer ir
 infer library
 infer limits
+infer meter
 infer parse
 infer resolve
 infer token
@@ -131,6 +133,7 @@ resolve decl
 resolve documentation
 resolve frame
 resolve library
+resolve meter
 resolve parse
 resolve token
 session admission

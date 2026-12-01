@@ -12,7 +12,7 @@ pub use crate::meter::{
     Bound, Charges, Error, Limits, Locator, PrepareError, ProducerLimits,
     ProfileLimits, RunBound, RunError, RunLimits,
 };
-pub(crate) use crate::meter::{Meter, RunMeter};
+pub(crate) use crate::meter::{InterfaceMeter as Meter, RunMeter};
 pub use cache::Store;
 pub use input::{AcquireError, InputDescriptor};
 pub use interface::{Interface, ProviderMember};

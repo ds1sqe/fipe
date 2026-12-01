@@ -102,9 +102,9 @@ impl Resolved {
     )]
     pub(crate) fn transfer_copy(
         &self,
-        meter: &mut crate::admission::transfer::Meter,
-    ) -> Result<Self, crate::admission::TransferError> {
-        use crate::admission::TransferBound;
+        meter: &mut crate::meter::Meter,
+    ) -> Result<Self, crate::meter::TransferError> {
+        use crate::meter::TransferBound;
         meter.node()?;
         meter.add(TransferBound::Bytes, 1)?;
         let mut staged = TransferResolution(Some(Self {
@@ -155,7 +155,7 @@ impl Resolved {
                     .as_ref()
                     .map(|alias| {
                         meter.add(TransferBound::Bytes, 16)?;
-                        Ok::<_, crate::admission::TransferError>(Alias {
+                        Ok::<_, crate::meter::TransferError>(Alias {
                             origin: meter.origin(&alias.origin)?,
                             site: alias.site,
                         })
@@ -268,9 +268,9 @@ impl Drop for TransferTarget {
 
 fn transfer_target(
     source: &Target,
-    meter: &mut crate::admission::transfer::Meter,
-) -> Result<Target, crate::admission::TransferError> {
-    use crate::admission::{TransferBound, TransferError};
+    meter: &mut crate::meter::Meter,
+) -> Result<Target, crate::meter::TransferError> {
+    use crate::meter::{TransferBound, TransferError};
     let mut source = source;
     let mut chain = Vec::new();
     loop {
@@ -278,7 +278,7 @@ fn transfer_target(
         meter.depth(chain.len().checked_add(1).ok_or_else(|| {
             TransferError::LimitExceeded {
                 bound: TransferBound::Depth,
-                at: crate::admission::Locator::default(),
+                at: crate::meter::Locator::default(),
             }
         })?)?;
         meter.add(TransferBound::Bytes, 1)?;

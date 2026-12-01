@@ -1,9 +1,14 @@
 //! Inclusive logical accounting shared by independent preparation/event meters.
 mod error;
 mod interface;
+mod transfer;
 
 pub use error::{Locator, PrepareError, RunError};
-pub use interface::{Bound, Error, Limits, Meter};
+pub use interface::{Bound, Error, Limits, Meter as InterfaceMeter};
+pub use transfer::{
+    bounded, invalid, Meter, TransferBound, TransferCharges, TransferError,
+    TransferLimits,
+};
 
 use alloc::rc::Rc;
 use core::cell::Cell;

@@ -237,9 +237,9 @@ impl ResourceCache {
     pub(crate) fn transfer_snapshot(
         &self,
         meanings: usize,
-        meter: &mut crate::admission::transfer::Meter,
-    ) -> Result<Vec<(usize, Rc<()>)>, crate::admission::TransferError> {
-        use crate::admission::{Locator, TransferBound, TransferError};
+        meter: &mut crate::meter::Meter,
+    ) -> Result<Vec<(usize, Rc<()>)>, crate::meter::TransferError> {
+        use crate::meter::{Locator, TransferBound, TransferError};
         meter.node()?;
         meter.add(TransferBound::Bytes, 8)?;
         let store = self.0.borrow().clone();
@@ -272,9 +272,9 @@ impl ResourceCache {
         entries: &[(usize, usize)],
         stamps: &crate::admission::transfer::source::FreshStamps<'_>,
         meanings: usize,
-        meter: &mut crate::admission::transfer::Meter,
-    ) -> Result<Self, crate::admission::TransferError> {
-        use crate::admission::{Locator, TransferBound, TransferError};
+        meter: &mut crate::meter::Meter,
+    ) -> Result<Self, crate::meter::TransferError> {
+        use crate::meter::{Locator, TransferBound, TransferError};
         let invalid = || TransferError::InvalidPacket {
             at: Locator::default(),
         };
