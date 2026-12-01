@@ -1,5 +1,5 @@
 //! Queries use original declarations and disposable inference/cache state.
-use super::Infer;
+use super::{files::FileCache, Infer};
 use crate::{
     admission::Interface,
     ast::{
@@ -7,9 +7,9 @@ use crate::{
         TypeId, TypeKind,
     },
     decl::{Declarations, Kind},
-    library::SourceContext,
     meter::interface::{Bound, Error, InterfaceMeter, Limits},
     meter::transfer::{TransferBound, TransferError, TransferMeter},
+    resolve::sources::SourceContext,
     resolve::{self, Origin, Resolved, Target},
     token::Span,
     typed::contract::{SourceContract, SourceExpression},
@@ -597,7 +597,7 @@ fn check_with(
             return Err(invalid(index, error.span));
         }
     }
-    let cache = context.fresh_cache();
+    let cache = FileCache::fresh(context);
     let mut sources = Vec::new();
     let mut checked = Vec::new();
     for (module_index, (home, namespace)) in
@@ -1946,7 +1946,7 @@ impl<'a> Projector<'a> {
             .probes
             .resolved(&empty, self.declarations, self.context)
             .map_err(|()| invalid(0, Span::default()))?;
-        let cache = self.context.fresh_cache();
+        let cache = FileCache::fresh(self.context);
         let mut query = Infer::new(
             &empty,
             &resolved,
@@ -2103,7 +2103,7 @@ impl<'a> Projector<'a> {
                 .probes
                 .resolved(&empty, self.declarations, self.context)
                 .map_err(|()| invalid(0, source.module.span))?;
-            let cache = self.context.fresh_cache();
+            let cache = FileCache::fresh(self.context);
             let mut query = Infer::new(
                 &empty,
                 &resolved,
@@ -2439,7 +2439,7 @@ impl<'a> Projector<'a> {
             }
         }
         let checked_before = self.checked.len();
-        let cache = self.context.fresh_cache();
+        let cache = FileCache::fresh(self.context);
         let mut query = Infer::new(
             &empty,
             &resolved,
@@ -2765,7 +2765,7 @@ impl<'a> Projector<'a> {
             .probes
             .resolved(&empty, self.declarations, self.context)
             .map_err(|()| invalid(0, source.member.declaration))?;
-        let cache = self.context.fresh_cache();
+        let cache = FileCache::fresh(self.context);
         let mut query = Infer::new(
             &empty,
             &resolved,
@@ -2857,7 +2857,7 @@ impl<'a> Projector<'a> {
             .probes
             .resolved(&empty, self.declarations, self.context)
             .map_err(|()| invalid(0, Span::default()))?;
-        let cache = self.context.fresh_cache();
+        let cache = FileCache::fresh(self.context);
         let mut query = Infer::new(
             &empty,
             &resolved,
@@ -3048,7 +3048,7 @@ impl<'a> Projector<'a> {
             .probes
             .resolved(&empty, self.declarations, self.context)
             .map_err(|()| invalid(0, site))?;
-        let cache = self.context.fresh_cache();
+        let cache = FileCache::fresh(self.context);
         let mut query = Infer::new(
             &empty,
             &resolved,

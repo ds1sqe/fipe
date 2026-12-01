@@ -23,7 +23,7 @@
 1729 src/infer/lower.rs
 1034 src/infer/record.rs
 3778 src/infer/spots.rs
-4042 src/resolve.rs
+4039 src/resolve.rs
 1294 src/session.rs
 1068 src/typed.rs
 2167 src/types.rs

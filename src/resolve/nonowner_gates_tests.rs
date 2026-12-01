@@ -57,7 +57,8 @@ fn owner_rows_keep_raw_reach_and_initializer_edges() {
         )
     })
     .collect();
-    let sources = library::SourceContext::new(&files, Some(&prepared));
+    let sources =
+        crate::resolve::sources::SourceContext::new(&files, Some(&prepared));
     let mut resolver = Resolver::new(&files[0].1, &declarations, &files);
     resolver.sources = sources;
     assert_eq!(resolver.used(&files[0].1, "client"), ["map"]);
@@ -122,7 +123,7 @@ fn unrelated_rows_keep_raw_reexport_replay() {
     let bound = resolve_in_sources(
         &entry,
         &declarations,
-        library::SourceContext::new(&files, Some(&prepared)),
+        crate::resolve::sources::SourceContext::new(&files, Some(&prepared)),
         None,
         None,
     );
@@ -173,7 +174,8 @@ fn unrelated_rows_keep_raw_reach_and_initializer_edges() {
         )
     })
     .collect();
-    let sources = library::SourceContext::new(&files, Some(&prepared));
+    let sources =
+        crate::resolve::sources::SourceContext::new(&files, Some(&prepared));
     let mut resolver = Resolver::new(&files[0].1, &declarations, &files);
     resolver.sources = sources;
     // The importing resolver owns a row, but the visited module does not.

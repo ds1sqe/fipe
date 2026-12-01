@@ -1,8 +1,9 @@
 //! Bounded, in-memory source module preparation without initialization or I/O.
 
 mod context;
-pub(crate) use context::SourceContext;
-pub use context::{Binding, BindingError, Prepared};
+use crate::resolve::sources;
+pub use crate::resolve::sources::{Binding, Prepared};
+pub use context::BindingError;
 
 pub mod codec;
 pub mod csv;
@@ -252,13 +253,13 @@ pub fn prepare_bound(
                 .iter()
                 .any(|&index| sources[index].name == row.owner)
         })
-        .map(|row| context::OwnedBinding {
+        .map(|row| sources::OwnedBinding {
             owner: row.owner.into(),
             local: row.local.into(),
             target: row.target.into(),
         })
         .collect();
-    let mut prepared = Prepared(alloc::rc::Rc::new(context::Data {
+    let mut prepared = Prepared(alloc::rc::Rc::new(sources::Data {
         modules: Vec::with_capacity(selected.len()),
         sources: Vec::with_capacity(selected.len()),
         bindings: retained,
@@ -274,7 +275,7 @@ pub fn prepare_bound(
         let data =
             alloc::rc::Rc::get_mut(&mut prepared.0).expect("not yet shared");
         data.modules.push((source.name.into(), module));
-        data.sources.push(context::OwnedSource {
+        data.sources.push(sources::OwnedSource {
             name: source.name.into(),
             text: source.text.into(),
             dependencies: source

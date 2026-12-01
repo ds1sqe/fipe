@@ -77,7 +77,7 @@ pub fn check_context(
 /// Only if an internal checker invariant is broken.
 pub fn check_context_prepared(
     context: Context<'_>,
-    prepared: &crate::library::Prepared,
+    prepared: &crate::resolve::sources::Prepared,
     files: &[(String, Module)],
     options: Options,
 ) -> Result<ContextUnit, ContextError> {

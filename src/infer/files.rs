@@ -15,7 +15,7 @@ type ConstructorScope =
 
 #[derive(Default)]
 pub struct FileCache {
-    prepared: Option<crate::library::Prepared>,
+    prepared: Option<crate::resolve::sources::Prepared>,
     pub expressions: RefCell<
         BTreeMap<
             (crate::resolve::Origin, usize),
@@ -60,6 +60,15 @@ impl core::fmt::Debug for FileCache {
 }
 
 impl FileCache {
+    pub(crate) fn fresh(
+        context: crate::resolve::sources::SourceContext<'_>,
+    ) -> Self {
+        context
+            .prepared
+            .cloned()
+            .map_or_else(Self::new, Self::with_prepared)
+    }
+
     /// A disposable query owns all mutable caches and dependency trackers.
     pub(super) fn documentation_fork(&self) -> Self {
         Self {
@@ -93,7 +102,7 @@ impl FileCache {
         }
     }
 
-    pub fn with_prepared(prepared: crate::library::Prepared) -> Self {
+    pub fn with_prepared(prepared: crate::resolve::sources::Prepared) -> Self {
         let mut cache = Self::new();
         cache.prepared = Some(prepared);
         cache
@@ -102,8 +111,11 @@ impl FileCache {
     pub const fn sources<'a>(
         &'a self,
         files: &'a [(String, Module)],
-    ) -> crate::library::SourceContext<'a> {
-        crate::library::SourceContext::new(files, self.prepared.as_ref())
+    ) -> crate::resolve::sources::SourceContext<'a> {
+        crate::resolve::sources::SourceContext::new(
+            files,
+            self.prepared.as_ref(),
+        )
     }
 
     /// A declared expression recorded before, in this unit or an

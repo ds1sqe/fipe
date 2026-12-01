@@ -24,6 +24,7 @@ mod documentation;
 mod imports;
 pub(crate) mod phase;
 mod references;
+pub(crate) mod sources;
 pub(crate) use crate::decl::bytes;
 pub use crate::decl::{Origin, Unchecked};
 pub(crate) use imports::imported_modules_in;
@@ -689,17 +690,13 @@ pub fn resolve(
     declarations: &Declarations,
     files: &[(String, Module)],
 ) -> Result<Resolved, Vec<Error>> {
-    resolve_sources(
-        module,
-        declarations,
-        crate::library::SourceContext::raw(files),
-    )
+    resolve_sources(module, declarations, sources::SourceContext::raw(files))
 }
 
 pub(crate) fn resolve_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
-    sources: crate::library::SourceContext<'a>,
+    sources: sources::SourceContext<'a>,
 ) -> Result<Resolved, Vec<Error>> {
     let mut unit = Resolver::new(module, declarations, sources.files);
     unit.sources = sources;
@@ -746,7 +743,7 @@ pub(crate) fn resolve_in_at<'a>(
     resolve_in_sources(
         module,
         declarations,
-        crate::library::SourceContext::raw(files),
+        sources::SourceContext::raw(files),
         frame,
         home,
     )
@@ -755,7 +752,7 @@ pub(crate) fn resolve_in_at<'a>(
 pub(crate) fn resolve_in_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
-    sources: crate::library::SourceContext<'a>,
+    sources: sources::SourceContext<'a>,
     frame: Option<&'a Frame>,
     home: Option<&'a str>,
 ) -> (Resolved, Vec<Error>) {
@@ -769,7 +766,7 @@ pub(crate) fn resolve_in_sources<'a>(
 pub(crate) fn resolve_context_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
-    sources: crate::library::SourceContext<'a>,
+    sources: sources::SourceContext<'a>,
     stem: &'a str,
     owner: &'a Resolved,
 ) -> (Resolved, Vec<Error>) {
@@ -795,7 +792,7 @@ pub fn resolve_partial_at(
 pub(crate) fn resolve_used_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
-    sources: crate::library::SourceContext<'a>,
+    sources: sources::SourceContext<'a>,
     stem: &'a str,
 ) -> (Resolved, Vec<Error>) {
     let mut resolver = Resolver::new(module, declarations, sources.files);
@@ -808,7 +805,7 @@ pub(crate) fn resolve_used_sources<'a>(
 /// An arbitrary main body cannot acquire owner bindings through a home string.
 #[must_use]
 pub fn resolve_prepared_file(
-    prepared: &crate::library::Prepared,
+    prepared: &sources::Prepared,
     stem: &str,
 ) -> Option<(Resolved, Vec<Error>)> {
     let (name, module) =
@@ -828,7 +825,7 @@ pub fn resolve_prepared_file(
 pub(crate) fn imported_modules_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
-    sources: crate::library::SourceContext<'a>,
+    sources: sources::SourceContext<'a>,
     home: Option<&'a str>,
     frame: Option<&'a Frame>,
 ) -> Vec<(String, Span)> {
@@ -902,7 +899,7 @@ pub(crate) fn imported_modules_sources<'a>(
 pub(crate) fn imported_type_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
-    sources: crate::library::SourceContext<'a>,
+    sources: sources::SourceContext<'a>,
     home: &'a Origin,
     name: &Name,
 ) -> Option<Target> {
@@ -1028,7 +1025,7 @@ fn declared_resolver<'a>(
     declarations: &'a Declarations,
     home: &'a Origin,
     owner: Option<&str>,
-    sources: crate::library::SourceContext<'a>,
+    sources: sources::SourceContext<'a>,
 ) -> Resolver<'a> {
     let mut resolver = Resolver::new(module, declarations, sources.files);
     resolver.sources = sources;
@@ -1146,7 +1143,7 @@ pub(crate) fn resolve_declared_source_in(
         module,
         declarations,
         home,
-        crate::library::SourceContext::raw(files),
+        sources::SourceContext::raw(files),
     )
 }
 
@@ -1154,7 +1151,7 @@ pub(crate) fn resolve_declared_source_in_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
     home: &Origin,
-    sources: crate::library::SourceContext<'a>,
+    sources: sources::SourceContext<'a>,
 ) -> (Resolved, Vec<(Span, Vec<Error>)>) {
     resolve_declared_source_mode(module, declarations, home, sources, false)
 }
@@ -1163,7 +1160,7 @@ pub(crate) fn resolve_original_context_source(
     module: &Module,
     declarations: &Declarations,
     home: &Origin,
-    sources: crate::library::SourceContext<'_>,
+    sources: sources::SourceContext<'_>,
 ) -> (Resolved, Vec<(Span, Vec<Error>)>) {
     resolve_declared_source_mode(
         module,
@@ -1178,7 +1175,7 @@ fn resolve_declared_source_mode<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
     home: &Origin,
-    sources: crate::library::SourceContext<'a>,
+    sources: sources::SourceContext<'a>,
     structural: bool,
 ) -> (Resolved, Vec<(Span, Vec<Error>)>) {
     let mut resolver =
@@ -1241,7 +1238,7 @@ pub(crate) fn resolve_declared_catalog(
     module: &Module,
     declarations: &Declarations,
     home: &Origin,
-    sources: crate::library::SourceContext<'_>,
+    sources: sources::SourceContext<'_>,
 ) -> Vec<Error> {
     resolve_declared_catalog_mode(module, declarations, home, sources, false)
 }
@@ -1250,7 +1247,7 @@ pub(crate) fn resolve_original_context_catalog(
     module: &Module,
     declarations: &Declarations,
     home: &Origin,
-    sources: crate::library::SourceContext<'_>,
+    sources: sources::SourceContext<'_>,
 ) -> Vec<Error> {
     resolve_declared_catalog_mode(
         module,
@@ -1265,7 +1262,7 @@ fn resolve_declared_catalog_mode(
     module: &Module,
     declarations: &Declarations,
     home: &Origin,
-    sources: crate::library::SourceContext<'_>,
+    sources: sources::SourceContext<'_>,
     structural: bool,
 ) -> Vec<Error> {
     let mut resolver =
@@ -1405,7 +1402,7 @@ fn resolve_declared_expression(
         value,
         spots,
         owner,
-        crate::library::SourceContext::raw(&[]),
+        sources::SourceContext::raw(&[]),
     )
 }
 
@@ -1416,7 +1413,7 @@ pub(crate) fn resolve_declared_expression_in_sources<'a>(
     value: ExprId,
     spots: &[(String, Span)],
     owner: Option<&str>,
-    sources: crate::library::SourceContext<'a>,
+    sources: sources::SourceContext<'a>,
 ) -> (Resolved, Vec<Error>) {
     let mut resolver =
         declared_resolver(module, declarations, home, owner, sources);
@@ -1489,7 +1486,7 @@ struct Resolver<'a> {
     module: &'a Module,
     declarations: &'a Declarations,
     files: &'a [(String, Module)],
-    sources: crate::library::SourceContext<'a>,
+    sources: sources::SourceContext<'a>,
     resolved: Resolved,
     /// The module frame: items and imports.
     frame: Vec<Defined>,
@@ -1547,7 +1544,7 @@ impl<'a> Resolver<'a> {
             module,
             declarations,
             files,
-            sources: crate::library::SourceContext::raw(files),
+            sources: sources::SourceContext::raw(files),
             resolved: Resolved {
                 context_owner: None,
                 documentation_links: Vec::new(),

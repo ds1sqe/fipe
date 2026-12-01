@@ -1511,12 +1511,12 @@ fn source_owner(
 pub fn file_order(
     resolved: &crate::resolve::Resolved,
     declarations: &crate::decl::Declarations,
-    sources: crate::library::SourceContext<'_>,
+    sources: crate::resolve::sources::SourceContext<'_>,
 ) -> Vec<String> {
     fn visit(
         stem: String,
         declarations: &crate::decl::Declarations,
-        sources: crate::library::SourceContext<'_>,
+        sources: crate::resolve::sources::SourceContext<'_>,
         seen: &mut Vec<String>,
         ordered: &mut Vec<String>,
     ) {

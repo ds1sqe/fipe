@@ -536,7 +536,7 @@ pub fn check_at(
 /// Only if an internal checker invariant is broken.
 pub fn check_prepared_at(
     module: &Module,
-    prepared: &crate::library::Prepared,
+    prepared: &crate::resolve::sources::Prepared,
     options: Options,
     home: Option<&str>,
 ) -> Result<crate::ir::Unit, Vec<Error>> {
@@ -562,7 +562,7 @@ pub fn check_prepared_at(
 /// Only if an internal checker invariant is broken.
 pub fn check_prepared_files_at(
     module: &Module,
-    prepared: &crate::library::Prepared,
+    prepared: &crate::resolve::sources::Prepared,
     files: &[(String, Module)],
     options: Options,
     home: Option<&str>,
@@ -580,7 +580,7 @@ pub fn check_prepared_files_at(
 /// The prepared modules followed by `files`, or the refusal of the first
 /// file whose stem names a prepared source.
 fn prepared_files(
-    prepared: &crate::library::Prepared,
+    prepared: &crate::resolve::sources::Prepared,
     files: &[(String, Module)],
 ) -> Result<Vec<(String, Module)>, Vec<Error>> {
     if let Some((stem, _)) = files
@@ -638,7 +638,7 @@ fn check_with_cache(
 pub(crate) fn check_at_checked(
     module: &Module,
     declarations: &Declarations,
-    sources: crate::library::SourceContext<'_>,
+    sources: crate::resolve::sources::SourceContext<'_>,
     options: Options,
     home: Option<&str>,
     context: &crate::admission::producer::CompileContext,
@@ -646,7 +646,7 @@ pub(crate) fn check_at_checked(
     Result<crate::ir::Unit, Vec<Error>>,
     Vec<crate::typed::Warning>,
 ) {
-    let cache = sources.fresh_cache();
+    let cache = infer::files::FileCache::fresh(sources);
     let checked = stages(
         module,
         declarations,

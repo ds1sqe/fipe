@@ -65,7 +65,7 @@ impl Standalone {
     /// of a file that would shadow a prepared source.
     pub fn check_prepared(
         module: &Module,
-        prepared: &crate::library::Prepared,
+        prepared: &crate::resolve::sources::Prepared,
         files: &[(String, Module)],
         options: check::Options,
         home: Option<&str>,

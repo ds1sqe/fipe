@@ -39,7 +39,6 @@ check embed
 check frame
 check infer
 check ir
-check library
 check limits
 check meter
 check mir
@@ -89,7 +88,6 @@ infer decl
 infer documentation
 infer frame
 infer ir
-infer library
 infer limits
 infer meter
 infer parse
@@ -105,7 +103,6 @@ lex token
 library ast
 library check
 library decl
-library infer
 library lex
 library parse
 library resolve
@@ -133,7 +130,6 @@ resolve codec
 resolve decl
 resolve documentation
 resolve frame
-resolve library
 resolve meter
 resolve parse
 resolve token

@@ -448,7 +448,7 @@ impl Session {
 
     pub(crate) fn admission_sources(
         &self,
-    ) -> crate::library::SourceContext<'_> {
+    ) -> crate::resolve::sources::SourceContext<'_> {
         self.declared.sources(&self.files)
     }
 

@@ -76,7 +76,7 @@ pub fn run(
 pub struct Checked<'a> {
     pub context: &'a crate::admission::producer::CompileContext,
     pub declarations: &'a crate::decl::Declarations,
-    pub sources: crate::library::SourceContext<'a>,
+    pub sources: crate::resolve::sources::SourceContext<'a>,
 }
 
 pub fn run_checked(

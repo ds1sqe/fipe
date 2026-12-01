@@ -164,7 +164,7 @@ pub(super) fn select(
     lexical: Option<Target>,
     home: Option<&str>,
     owner: Option<&str>,
-    sources: crate::library::SourceContext<'_>,
+    sources: crate::resolve::sources::SourceContext<'_>,
 ) -> Selection {
     let raw = |origin| Selection {
         origin,

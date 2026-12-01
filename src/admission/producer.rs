@@ -5,7 +5,7 @@ use crate::{
     check,
     embed::{Outcome, Reply, Request},
     ir,
-    library::SourceContext,
+    resolve::sources::SourceContext,
     session::{self, Session},
     value::resource::{Forest, Predicates},
 };
