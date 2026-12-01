@@ -1,0 +1,266 @@
+use super::{
+    CallableView, Demand, GuardSource, OperandUse, RunBound, RunError,
+    RunMeter, ValueSource,
+};
+use alloc::{rc::Rc, vec::Vec};
+
+pub(super) enum SourceWork<'a> {
+    Read {
+        value: OperandUse,
+        goal: usize,
+    },
+    Emit {
+        source: ValueSource<'a>,
+        fields: Vec<usize>,
+        goal: usize,
+    },
+    Done {
+        goal: usize,
+    },
+    Readiness {
+        goal: usize,
+        prior: usize,
+    },
+    SwitchSources {
+        sources: usize,
+        goal: usize,
+        context: usize,
+        block: usize,
+        target: usize,
+        fields: Vec<usize>,
+    },
+    OutcomeSources {
+        sources: usize,
+        goal: usize,
+        context: usize,
+        block: usize,
+        statement: usize,
+    },
+    Preflight {
+        source: ValueSource<'a>,
+        goal: usize,
+    },
+    PreflightSources {
+        sources: usize,
+        goal: usize,
+        allow_empty: bool,
+    },
+    Receiver {
+        view: CallableView<'a>,
+        count: usize,
+        goal: usize,
+    },
+    ReceiverReads {
+        view: CallableView<'a>,
+        count: usize,
+        goal: usize,
+        arguments: Vec<usize>,
+    },
+    FinishReceiver {
+        view: CallableView<'a>,
+        count: usize,
+        goal: usize,
+        ready: usize,
+    },
+    FinishAdmitReceiver {
+        value: AdmissionUse<'a>,
+        jobs: Vec<GuardSource<'a>>,
+        entry: usize,
+        position: usize,
+        receiver: usize,
+    },
+    FinishAdmission {
+        goal: usize,
+        callee: usize,
+        value: OperandUse,
+        part: usize,
+        spot: usize,
+    },
+    FinishAdmitJobs {
+        context: usize,
+        goal: usize,
+        argument: usize,
+        source: ValueSource<'a>,
+        jobs: Vec<GuardSource<'a>>,
+        part: usize,
+        fields: Vec<usize>,
+    },
+    Admit(AdmissionUse<'a>),
+    FinishAdmitCapture {
+        value: AdmissionUse<'a>,
+        sources: usize,
+    },
+    FinishEntry {
+        goal: usize,
+        sources: usize,
+        context: usize,
+        entry: usize,
+        fields: Vec<usize>,
+    },
+}
+
+pub(super) struct AdmissionUse<'a> {
+    pub(super) goal: usize,
+    pub(super) original: ValueSource<'a>,
+    pub(super) source: ValueSource<'a>,
+    pub(super) spot: usize,
+    pub(super) path: Vec<(usize, usize, usize)>,
+    pub(super) value: OperandUse,
+    pub(super) part: usize,
+}
+impl AdmissionUse<'_> {
+    pub(super) fn copied(
+        &self,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Self, RunError> {
+        SourceWork::reserve(self.value.fields.len(), meter)?;
+        meter.nodes(1)?;
+        meter.edges(self.path.len())?;
+        Ok(Self {
+            goal: self.goal,
+            original: self.original,
+            source: self.source,
+            spot: self.spot,
+            path: self.path.clone(),
+            value: self.value.clone(),
+            part: self.part,
+        })
+    }
+}
+
+pub(super) struct SourceResult<'a> {
+    pub(super) values: Vec<ValueSource<'a>>,
+    pub(super) complete: bool,
+    pub(super) done: bool,
+}
+impl SourceResult<'_> {
+    /// Share a whole-operand sub-query within this worklist, preserving readiness.
+    pub(super) fn query(
+        query: &OperandUse,
+        inputs: &mut Vec<(OperandUse, usize)>,
+        results: &mut Vec<Self>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(usize, bool), RunError> {
+        meter.work(
+            u64::try_from(inputs.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        if let Some((_, result)) =
+            inputs.iter().find(|(input, _)| input == query)
+        {
+            return Ok((*result, false));
+        }
+        meter.nodes(2)?;
+        meter.edges(2)?;
+        meter.edges(query.fields.len())?;
+        meter.work(
+            u64::try_from(query.fields.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        let result = results.len();
+        results.push(Self {
+            values: Vec::new(),
+            complete: true,
+            done: false,
+        });
+        inputs.push((query.clone(), result));
+        Ok((result, true))
+    }
+}
+
+impl<'a> SourceWork<'a> {
+    pub(super) fn outcome(
+        pending: &mut Vec<Self>,
+        inputs: &mut Vec<(OperandUse, usize)>,
+        results: &mut Vec<SourceResult<'a>>,
+        value: &OperandUse,
+        copy: (usize, crate::mir::Operand),
+        goal: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        let query = OperandUse {
+            default: None,
+            context: value.context,
+            block: value.block,
+            before: copy.0,
+            operand: copy.1,
+            fields: Vec::new(),
+        };
+        let (sources, fresh) =
+            SourceResult::query(&query, inputs, results, meter)?;
+        Self::reserve(0, meter)?;
+        pending.push(Self::OutcomeSources {
+            sources,
+            goal,
+            context: value.context,
+            block: value.block,
+            statement: copy.0,
+        });
+        if fresh {
+            Self::reserve(0, meter)?;
+            pending.push(Self::Done { goal: sources });
+            Self::reserve(0, meter)?;
+            pending.push(Self::Read {
+                value: query,
+                goal: sources,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn reserve(
+        fields: usize,
+        meter: &RunMeter,
+    ) -> Result<(), RunError> {
+        meter.nodes(1)?;
+        meter.edges(
+            fields
+                .checked_add(1)
+                .ok_or_else(|| meter.refuse(super::RunBound::Edges))?,
+        )?;
+        meter.work(
+            u64::try_from(fields)
+                .map_err(|_| meter.refuse(super::RunBound::Work))?,
+        )?;
+        Ok(())
+    }
+    /// Queue a read of `operand` in `context` at `site` (block, before).
+    pub(super) fn read(
+        pending: &mut Vec<Self>,
+        context: usize,
+        site: (usize, usize),
+        operand: crate::mir::Operand,
+        demand: Demand<'_>,
+        default: Option<usize>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        Self::reserve(demand.fields.len(), meter)?;
+        pending.push(Self::Read {
+            value: OperandUse {
+                default,
+                context,
+                block: site.0,
+                before: site.1,
+                operand,
+                fields: demand.fields.to_vec(),
+            },
+            goal: demand.goal,
+        });
+        Ok(())
+    }
+    pub(super) fn emit(
+        pending: &mut Vec<Self>,
+        source: ValueSource<'a>,
+        fields: &[usize],
+        goal: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        Self::reserve(fields.len(), meter)?;
+        pending.push(Self::Emit {
+            source,
+            fields: fields.to_vec(),
+            goal,
+        });
+        Ok(())
+    }
+}

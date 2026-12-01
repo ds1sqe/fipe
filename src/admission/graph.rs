@@ -1,6 +1,8 @@
 //! Typed roots for the pure admission graph. Collecting roots is not admission.
 //! Memo lookup and insertion are charged, so a previously exact quota may now
 //! refuse; outcomes otherwise stay unchanged.
+mod source_run;
+
 use super::{Locator, RunBound, RunError, RunMeter};
 use crate::{
     ir,
@@ -8,6 +10,7 @@ use crate::{
 };
 use alloc::{rc::Rc, vec::Vec};
 use core::cell::OnceCell;
+use source_run::{AdmissionUse, SourceResult, SourceWork};
 
 /// An instantiated call site; requirements are compared only after graph closure.
 pub(super) struct Call {
@@ -1229,100 +1232,6 @@ impl ArgumentSource<'_> {
     }
 }
 
-enum SourceWork<'a> {
-    Read {
-        value: OperandUse,
-        goal: usize,
-    },
-    Emit {
-        source: ValueSource<'a>,
-        fields: Vec<usize>,
-        goal: usize,
-    },
-    Done {
-        goal: usize,
-    },
-    Readiness {
-        goal: usize,
-        prior: usize,
-    },
-    SwitchSources {
-        sources: usize,
-        goal: usize,
-        context: usize,
-        block: usize,
-        target: usize,
-        fields: Vec<usize>,
-    },
-    OutcomeSources {
-        sources: usize,
-        goal: usize,
-        context: usize,
-        block: usize,
-        statement: usize,
-    },
-    Preflight {
-        source: ValueSource<'a>,
-        goal: usize,
-    },
-    PreflightSources {
-        sources: usize,
-        goal: usize,
-        allow_empty: bool,
-    },
-    Receiver {
-        view: CallableView<'a>,
-        count: usize,
-        goal: usize,
-    },
-    ReceiverReads {
-        view: CallableView<'a>,
-        count: usize,
-        goal: usize,
-        arguments: Vec<usize>,
-    },
-    FinishReceiver {
-        view: CallableView<'a>,
-        count: usize,
-        goal: usize,
-        ready: usize,
-    },
-    FinishAdmitReceiver {
-        value: AdmissionUse<'a>,
-        jobs: Vec<GuardSource<'a>>,
-        entry: usize,
-        position: usize,
-        receiver: usize,
-    },
-    FinishAdmission {
-        goal: usize,
-        callee: usize,
-        value: OperandUse,
-        part: usize,
-        spot: usize,
-    },
-    FinishAdmitJobs {
-        context: usize,
-        goal: usize,
-        argument: usize,
-        source: ValueSource<'a>,
-        jobs: Vec<GuardSource<'a>>,
-        part: usize,
-        fields: Vec<usize>,
-    },
-    Admit(AdmissionUse<'a>),
-    FinishAdmitCapture {
-        value: AdmissionUse<'a>,
-        sources: usize,
-    },
-    FinishEntry {
-        goal: usize,
-        sources: usize,
-        context: usize,
-        entry: usize,
-        fields: Vec<usize>,
-    },
-}
 // Keep the transfer proof's logical scratch slot large enough for its owned
 // work items; child arrays receive their own edge/work reservations.
 const _: () = {
@@ -1335,169 +1244,11 @@ const _: () = {
     assert!(size_of::<ValueSource<'static>>() <= slot);
     assert!(size_of::<DefaultPart<'static>>() <= slot);
 };
-struct AdmissionUse<'a> {
-    goal: usize,
-    original: ValueSource<'a>,
-    source: ValueSource<'a>,
-    spot: usize,
-    path: Vec<(usize, usize, usize)>,
-    value: OperandUse,
-    part: usize,
-}
-impl AdmissionUse<'_> {
-    fn copied(&self, meter: &Rc<RunMeter>) -> Result<Self, RunError> {
-        SourceWork::reserve(self.value.fields.len(), meter)?;
-        meter.nodes(1)?;
-        meter.edges(self.path.len())?;
-        Ok(Self {
-            goal: self.goal,
-            original: self.original,
-            source: self.source,
-            spot: self.spot,
-            path: self.path.clone(),
-            value: self.value.clone(),
-            part: self.part,
-        })
-    }
-}
 /// The projection a queued source work reads and the result it feeds.
 #[derive(Clone, Copy)]
 struct Demand<'f> {
     fields: &'f [usize],
     goal: usize,
-}
-struct SourceResult<'a> {
-    values: Vec<ValueSource<'a>>,
-    complete: bool,
-    done: bool,
-}
-impl SourceResult<'_> {
-    /// Share a whole-operand sub-query within this worklist, preserving readiness.
-    fn query(
-        query: &OperandUse,
-        inputs: &mut Vec<(OperandUse, usize)>,
-        results: &mut Vec<Self>,
-        meter: &Rc<RunMeter>,
-    ) -> Result<(usize, bool), RunError> {
-        meter.work(
-            u64::try_from(inputs.len())
-                .map_err(|_| meter.refuse(RunBound::Work))?,
-        )?;
-        if let Some((_, result)) =
-            inputs.iter().find(|(input, _)| input == query)
-        {
-            return Ok((*result, false));
-        }
-        meter.nodes(2)?;
-        meter.edges(2)?;
-        meter.edges(query.fields.len())?;
-        meter.work(
-            u64::try_from(query.fields.len())
-                .map_err(|_| meter.refuse(RunBound::Work))?,
-        )?;
-        let result = results.len();
-        results.push(Self {
-            values: Vec::new(),
-            complete: true,
-            done: false,
-        });
-        inputs.push((query.clone(), result));
-        Ok((result, true))
-    }
-}
-
-impl<'a> SourceWork<'a> {
-    fn outcome(
-        pending: &mut Vec<Self>,
-        inputs: &mut Vec<(OperandUse, usize)>,
-        results: &mut Vec<SourceResult<'a>>,
-        value: &OperandUse,
-        copy: (usize, crate::mir::Operand),
-        goal: usize,
-        meter: &Rc<RunMeter>,
-    ) -> Result<(), RunError> {
-        let query = OperandUse {
-            default: None,
-            context: value.context,
-            block: value.block,
-            before: copy.0,
-            operand: copy.1,
-            fields: Vec::new(),
-        };
-        let (sources, fresh) =
-            SourceResult::query(&query, inputs, results, meter)?;
-        Self::reserve(0, meter)?;
-        pending.push(Self::OutcomeSources {
-            sources,
-            goal,
-            context: value.context,
-            block: value.block,
-            statement: copy.0,
-        });
-        if fresh {
-            Self::reserve(0, meter)?;
-            pending.push(Self::Done { goal: sources });
-            Self::reserve(0, meter)?;
-            pending.push(Self::Read {
-                value: query,
-                goal: sources,
-            });
-        }
-        Ok(())
-    }
-
-    fn reserve(fields: usize, meter: &RunMeter) -> Result<(), RunError> {
-        meter.nodes(1)?;
-        meter.edges(
-            fields
-                .checked_add(1)
-                .ok_or_else(|| meter.refuse(super::RunBound::Edges))?,
-        )?;
-        meter.work(
-            u64::try_from(fields)
-                .map_err(|_| meter.refuse(super::RunBound::Work))?,
-        )?;
-        Ok(())
-    }
-    /// Queue a read of `operand` in `context` at `site` (block, before).
-    fn read(
-        pending: &mut Vec<Self>,
-        context: usize,
-        site: (usize, usize),
-        operand: crate::mir::Operand,
-        demand: Demand<'_>,
-        default: Option<usize>,
-        meter: &Rc<RunMeter>,
-    ) -> Result<(), RunError> {
-        Self::reserve(demand.fields.len(), meter)?;
-        pending.push(Self::Read {
-            value: OperandUse {
-                default,
-                context,
-                block: site.0,
-                before: site.1,
-                operand,
-                fields: demand.fields.to_vec(),
-            },
-            goal: demand.goal,
-        });
-        Ok(())
-    }
-    fn emit(
-        pending: &mut Vec<Self>,
-        source: ValueSource<'a>,
-        fields: &[usize],
-        goal: usize,
-        meter: &Rc<RunMeter>,
-    ) -> Result<(), RunError> {
-        Self::reserve(fields.len(), meter)?;
-        pending.push(Self::Emit {
-            source,
-            fields: fields.to_vec(),
-            goal,
-        });
-        Ok(())
-    }
 }
 
 /// Only authentic primitive scalar and Unit places omit value provenance.
