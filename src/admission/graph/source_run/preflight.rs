@@ -10,17 +10,12 @@ use crate::mir::{Operand, Rvalue, Statement};
 use alloc::vec::Vec;
 
 impl<'a> SourceRun<'a, '_> {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the source interpreter: check source variants and schedule dependent reads"
-    )]
     pub(in super::super) fn preflight(
         &mut self,
         source: ValueSource<'a>,
         goal: usize,
     ) -> Result<(), RunError> {
         let trace = &mut *self.trace;
-        let program = self.program;
         let meter = self.meter;
         if let ValueSource::NativeOutput(index) = source {
             let output = trace.outputs.get(index).ok_or_else(invalid)?;
@@ -56,6 +51,39 @@ impl<'a> SourceRun<'a, '_> {
         });
         SourceWork::reserve(0, meter)?;
         self.pending.push(SourceWork::Done { goal: owner });
+        if self.preflight_native_selection(source, owner)? {
+            return Ok(());
+        }
+        if self.preflight_default_part(source, owner)? {
+            return Ok(());
+        }
+        if let ValueSource::DefaultLeaf(source) = source {
+            self.results[owner].complete &=
+                self.trace.default_leaf_schema(source, meter)?.1;
+            return Ok(());
+        }
+        if let ValueSource::MappedOutput(index) = source {
+            return self.preflight_mapped_output(index, owner);
+        }
+        if let ValueSource::Value(value) = source {
+            self.trace.preflight_stored(value, meter)?;
+            return Ok(());
+        }
+        // Data-only values hold no code to preflight; the reply
+        // gate checks a reply's value against its result type.
+        if source == ValueSource::Data {
+            return Ok(());
+        }
+        self.preflight_source_queries(source, owner)
+    }
+
+    fn preflight_native_selection(
+        &mut self,
+        source: ValueSource<'a>,
+        owner: usize,
+    ) -> Result<bool, RunError> {
+        let trace = &mut *self.trace;
+        let meter = self.meter;
         if let ValueSource::NativeOutput(index) = source {
             let output = trace.outputs.get(index).ok_or_else(invalid)?;
             if output.kind.selection().is_some() {
@@ -66,9 +94,19 @@ impl<'a> SourceRun<'a, '_> {
                     source: output.source,
                     goal: owner,
                 });
-                return Ok(());
+                return Ok(true);
             }
         }
+        Ok(false)
+    }
+
+    fn preflight_default_part(
+        &mut self,
+        source: ValueSource<'a>,
+        owner: usize,
+    ) -> Result<bool, RunError> {
+        let trace = &mut *self.trace;
+        let meter = self.meter;
         if let ValueSource::DefaultPart(index) = source {
             let part = trace.defaults.get(index).ok_or_else(invalid)?;
             self.results[owner].complete &= part.complete
@@ -94,80 +132,89 @@ impl<'a> SourceRun<'a, '_> {
                 });
             }
             if part.function.is_none() {
-                return Ok(());
+                return Ok(true);
             }
         }
-        if let ValueSource::DefaultLeaf(source) = source {
-            self.results[owner].complete &=
-                trace.default_leaf_schema(source, meter)?.1;
-            return Ok(());
+        Ok(false)
+    }
+
+    fn preflight_mapped_output(
+        &mut self,
+        index: usize,
+        owner: usize,
+    ) -> Result<(), RunError> {
+        let trace = &mut *self.trace;
+        let program = self.program;
+        let meter = self.meter;
+        let output = trace.mapped_outputs.get(index).ok_or_else(invalid)?;
+        let call = trace.calls.get(output.call).ok_or_else(invalid)?;
+        self.results[owner].complete &= call.complete;
+        let invocation = crate::vm::admission::native_callback_shape(
+            program,
+            &call.shape,
+            crate::vm::admission::NativeCallback::Map,
+            meter,
+        )?;
+        let primitive = primitive_type(invocation.result(), &trace.prelude);
+        SourceWork::reserve(0, meter)?;
+        self.pending.push(SourceWork::Preflight {
+            source: output.source,
+            goal: owner,
+        });
+        if !matches!(
+            output.layout,
+            MapLayout::Sequence(0) | MapLayout::SequenceSelection(0)
+        ) && output.elements.is_empty()
+        {
+            self.results[owner].complete = false;
         }
-        if let ValueSource::MappedOutput(index) = source {
-            let output = trace.mapped_outputs.get(index).ok_or_else(invalid)?;
-            let call = trace.calls.get(output.call).ok_or_else(invalid)?;
-            self.results[owner].complete &= call.complete;
-            let invocation = crate::vm::admission::native_callback_shape(
-                program,
-                &call.shape,
-                crate::vm::admission::NativeCallback::Map,
-                meter,
-            )?;
-            let primitive = primitive_type(invocation.result(), &trace.prelude);
-            SourceWork::reserve(0, meter)?;
-            self.pending.push(SourceWork::Preflight {
-                source: output.source,
-                goal: owner,
+        for element in &output.elements {
+            meter.work(1)?;
+            meter.nodes(2)?;
+            meter.edges(1)?;
+            let child = self.results.len();
+            self.results.push(SourceResult {
+                values: Vec::new(),
+                complete: !element.results.is_empty(),
+                done: false,
             });
-            if !matches!(
-                output.layout,
-                MapLayout::Sequence(0) | MapLayout::SequenceSelection(0)
-            ) && output.elements.is_empty()
-            {
-                self.results[owner].complete = false;
+            SourceWork::reserve(0, meter)?;
+            self.pending.push(SourceWork::PreflightSources {
+                sources: child,
+                goal: owner,
+                allow_empty: primitive,
+            });
+            SourceWork::reserve(0, meter)?;
+            self.pending.push(SourceWork::Done { goal: child });
+            for result in &element.results {
+                self.results[child].complete &= trace.emit_completed(
+                    *result,
+                    Demand {
+                        fields: &[],
+                        goal: child,
+                    },
+                    &mut self.pending,
+                    program,
+                    self.references,
+                    meter,
+                )?;
             }
-            for element in &output.elements {
-                meter.work(1)?;
-                meter.nodes(2)?;
-                meter.edges(1)?;
-                let child = self.results.len();
-                self.results.push(SourceResult {
-                    values: Vec::new(),
-                    complete: !element.results.is_empty(),
-                    done: false,
-                });
-                SourceWork::reserve(0, meter)?;
-                self.pending.push(SourceWork::PreflightSources {
-                    sources: child,
-                    goal: owner,
-                    allow_empty: primitive,
-                });
-                SourceWork::reserve(0, meter)?;
-                self.pending.push(SourceWork::Done { goal: child });
-                for result in &element.results {
-                    self.results[child].complete &= trace.emit_completed(
-                        *result,
-                        Demand {
-                            fields: &[],
-                            goal: child,
-                        },
-                        &mut self.pending,
-                        program,
-                        self.references,
-                        meter,
-                    )?;
-                }
-            }
-            return Ok(());
         }
-        if let ValueSource::Value(value) = source {
-            trace.preflight_stored(value, meter)?;
-            return Ok(());
-        }
-        // Data-only values hold no code to preflight; the reply
-        // gate checks a reply's value against its result type.
-        if source == ValueSource::Data {
-            return Ok(());
-        }
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the source interpreter: collect and schedule a source's operand queries"
+    )]
+    fn preflight_source_queries(
+        &mut self,
+        source: ValueSource<'a>,
+        owner: usize,
+    ) -> Result<(), RunError> {
+        let trace = &mut *self.trace;
+        let program = self.program;
+        let meter = self.meter;
         meter.nodes(1)?;
         let mut queries = Vec::new();
         if let ValueSource::Aggregate {
