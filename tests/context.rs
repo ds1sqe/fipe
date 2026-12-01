@@ -1,20 +1,17 @@
 //! Contextual fragments preserve canonical modules instead of copying them as main.
+mod common;
+
+use common::pipeline::module;
 use fipe::{
     ast::Module,
     check::{self, Context, ContextError, ContextUnit, Options},
     compile,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
-    lex::lex,
-    parse::parse,
     resolve::Origin,
     value::{Prelude, Value},
     vm::Machine,
 };
-
-fn module(source: &str) -> Module {
-    parse(lex(source)).unwrap_or_else(|errors| panic!("{source}: {errors:?}"))
-}
 
 fn files(sources: &[(&str, &str)]) -> Vec<(String, Module)> {
     sources
