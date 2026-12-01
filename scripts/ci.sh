@@ -210,7 +210,7 @@ PY
 import json, sys
 m = json.load(open(sys.argv[1]))
 packages = [p for p in m['packages'] if p['id'] in m['workspace_members']]
-assert len(packages) == 13
+assert len(packages) == 15
 assert all(p['rust_version'] == '1.98.1' for p in packages)
 PY
         rm -f "$metadata"
