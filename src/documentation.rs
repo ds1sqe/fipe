@@ -8,10 +8,12 @@ mod owners;
 pub(crate) use logical::{definition_parts, labels};
 pub use logical::{Issue, IssueReason, LogicalBlock, Parameter};
 mod header;
+pub use crate::ast::documentation::{
+    Line, ParameterDocumentation, ParameterStyle, ParameterTarget, Text,
+};
 pub(crate) use header::header;
-pub use header::{ParameterDocumentation, ParameterStyle, ParameterTarget};
 mod source;
-pub use source::{Block, Line, Text};
+pub use source::Block;
 
 /// Documentation structure, borrowing the parser's normalized documentation text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

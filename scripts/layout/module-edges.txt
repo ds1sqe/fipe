@@ -30,7 +30,6 @@ analysis token
 analysis typed
 analysis value
 artifact admission
-ast documentation
 ast parse
 ast token
 check admission

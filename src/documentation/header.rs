@@ -1,31 +1,9 @@
-use super::{closes, head, opens, Kind, Text};
+use super::{
+    closes, head, opens, Kind, ParameterDocumentation, ParameterStyle,
+    ParameterTarget, Text,
+};
 use crate::token::Span;
 use alloc::{string::String, vec::Vec};
-
-/// The spelling used to attach a header body, before checking actual parameters.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ParameterTarget {
-    Named(String),
-    Slot(usize),
-}
-
-/// The original parameter documentation presentation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ParameterStyle {
-    Entries,
-    Staircase,
-    StaircaseNamed,
-    Beside,
-}
-
-/// A header body with original source mappings; invalid attachments retain text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ParameterDocumentation {
-    pub target: ParameterTarget,
-    pub style: ParameterStyle,
-    pub text: Text,
-    pub span: Span,
-}
 
 /// Decode only an already validated block in an actual lambda header.
 pub fn header(raw: &Text) -> Vec<ParameterDocumentation> {

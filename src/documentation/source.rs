@@ -1,20 +1,6 @@
+use super::{Line, Text};
 use crate::token::Span;
 use alloc::{string::String, vec::Vec};
-use core::ops::Deref;
-
-/// One normalized documentation line and its original content, excluding markers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Line {
-    pub text: Span,
-    pub source: Span,
-}
-
-/// Owned documentation text with byte mappings to its originating source.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Text {
-    pub text: String,
-    pub lines: Vec<Line>,
-}
 
 /// Documentation attached to one syntax owner; the module has no owner span.
 #[derive(Clone, Copy, Debug)]
@@ -133,27 +119,4 @@ fn map_offset(from: Span, to: Span, offset: usize) -> Option<usize> {
         return None;
     }
     to.start.checked_add(delta)
-}
-
-impl Deref for Text {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        &self.text
-    }
-}
-
-impl PartialEq<str> for Text {
-    fn eq(&self, other: &str) -> bool {
-        self.text == other
-    }
-}
-
-impl From<String> for Text {
-    fn from(text: String) -> Self {
-        Self {
-            text,
-            lines: Vec::new(),
-        }
-    }
 }

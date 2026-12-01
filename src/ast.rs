@@ -1,5 +1,7 @@
 //! Owned syntax with flat, module-local arenas for recursive node references.
 
+pub(crate) mod documentation;
+
 use crate::token::{Affixed, Magnitude, Span};
 use alloc::{boxed::Box, string::String, vec::Vec};
 
@@ -19,7 +21,7 @@ pub struct TypeId(pub(crate) usize);
 /// been resolved.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Module {
-    pub doc: Option<crate::documentation::Text>,
+    pub doc: Option<documentation::Text>,
     /// Ordinary comment trivia retained for source tools.
     pub comments: Vec<Span>,
     pub span: Span,
@@ -196,7 +198,7 @@ pub enum ExprKind {
     },
     /// `pattern = line`, optionally annotated; `pub` only at file level.
     Bind {
-        doc: Option<crate::documentation::Text>,
+        doc: Option<documentation::Text>,
         public: bool,
         pattern: PatternId,
         annotation: Option<TypeId>,
@@ -308,7 +310,7 @@ pub enum PipeOp {
 pub struct Arm {
     pub patterns: Vec<PatternId>,
     /// Parameter documentation written inside this actual lambda header.
-    pub documentation: Vec<crate::documentation::ParameterDocumentation>,
+    pub documentation: Vec<documentation::ParameterDocumentation>,
     pub guard: Option<ExprId>,
     pub body: ExprId,
     pub span: Span,
@@ -424,7 +426,7 @@ pub enum ConstraintKind {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
-    pub doc: Option<crate::documentation::Text>,
+    pub doc: Option<documentation::Text>,
     pub kind: ItemKind,
     pub public: bool,
     pub span: Span,
@@ -495,7 +497,7 @@ pub enum ItemKind {
 pub enum Member {
     Field(Field),
     Constructor {
-        doc: Option<crate::documentation::Text>,
+        doc: Option<documentation::Text>,
         name: Name,
         fields: Vec<Field>,
         span: Span,
@@ -504,7 +506,7 @@ pub enum Member {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
-    pub doc: Option<crate::documentation::Text>,
+    pub doc: Option<documentation::Text>,
     pub public: bool,
     pub name: Name,
     pub ty: TypeId,
@@ -527,7 +529,7 @@ pub enum Limit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImplMember {
     Named {
-        doc: Option<crate::documentation::Text>,
+        doc: Option<documentation::Text>,
         public: bool,
         name: Name,
         annotation: Option<TypeId>,
@@ -536,7 +538,7 @@ pub enum ImplMember {
         span: Span,
     },
     Constructor {
-        doc: Option<crate::documentation::Text>,
+        doc: Option<documentation::Text>,
         arm: Arm,
     },
 }
