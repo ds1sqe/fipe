@@ -1,5 +1,5 @@
-//! The compilation cache's build id: a digest of everything that decides
-//! what this crate compiles to. Cache entries carry it, so an entry from
+//! The compilation cache's build id: a digest of production sources and
+//! build configuration. Cache entries carry it, so an entry from
 //! another source tree, compiler, target, profile, flag set or feature set
 //! misses.
 #[path = "src/admission/cache/sha256.rs"]
@@ -32,7 +32,9 @@ fn main() {
     let mut paths = Vec::new();
     for directory in ["src", "prelude", "library"] {
         files(&root.join(directory), &mut paths);
-        println!("cargo:rerun-if-changed={directory}");
+        if directory != "src" {
+            println!("cargo:rerun-if-changed={directory}");
+        }
     }
     paths.push(root.join("Cargo.toml"));
     println!("cargo:rerun-if-changed=Cargo.toml");
@@ -41,6 +43,18 @@ fn main() {
     let mut digest = sha256::Sha256::new();
     for path in &paths {
         let name = path.strip_prefix(root).unwrap_or(path);
+        if name.starts_with("src") {
+            let file = name.file_name().unwrap().as_encoded_bytes();
+            // Test-named files are gated by #[cfg(test)], already part of the cache key.
+            if file == b"tests.rs"
+                || file.ends_with(b"_tests.rs")
+                || (file.ends_with(b".rs")
+                    && name.iter().any(|part| part == "tests"))
+            {
+                continue;
+            }
+            println!("cargo:rerun-if-changed={}", name.display());
+        }
         text(&mut digest, name.to_string_lossy().as_bytes());
         text(&mut digest, &fs::read(path).unwrap_or_default());
     }
