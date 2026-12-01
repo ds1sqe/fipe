@@ -1,7 +1,7 @@
 # fipe
 
 The `fipe` command: Fipe scripts on this machine, through the std host
-([`tools/host/README.md`](../host/README.md) is the contract: the
+([`tools/host/README.md`](../../tools/host/README.md) is the contract: the
 declarations, the sink policy, input, exit codes and write roots).
 
 ```sh
@@ -47,7 +47,7 @@ prevent the first `##` block from documenting the module.
 checks: exit 0 when all do, 1 when one does not, 2 when one cannot be
 read or the usage is wrong.
 
-`repl` is `fipe-repl` ([`tools/repl/README.md`](../repl/README.md))
+`repl` is `fipe-repl` ([`client/repl/README.md`](../repl/README.md))
 over the std host: each host call is answered on this machine, `put
 out` writes to stdout in order with the lines, and a Fault in a
 declaration is located under `tools/host/decl`. Every clock is granted

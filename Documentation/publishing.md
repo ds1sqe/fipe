@@ -267,4 +267,4 @@ The additive `fipe doc FILE -o DIR` command now generates checked public Markdow
 API pages, retaining rich logical documentation and canonical symbol destinations.
 Choose a fresh output directory; existing paths are refused rather than replaced.
 It does not execute programs/examples, publish a site, copy linked assets, or
-select parameter layout defaults. See the [CLI artifact contract](../tools/fipe/README.md#generate-markdown-api-documentation).
+select parameter layout defaults. See the [CLI artifact contract](../client/fipe/README.md#generate-markdown-api-documentation).

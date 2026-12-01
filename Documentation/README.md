@@ -10,7 +10,7 @@ for the selected Rust 1.98.1 floor and platform qualification gaps.
 
 | Your task | Start here |
 | --- | --- |
-| Write scripts with the standard host | [Tour](tour/README.md), then [CLI reference](../tools/fipe/README.md) |
+| Write scripts with the standard host | [Tour](tour/README.md), then [CLI reference](../client/fipe/README.md) |
 | Find a runnable script or Rust example | [Examples index](examples/README.md), including the practical dogfood scripts |
 | Embed with an application-owned Host | [Practical embedding walkthrough](embedding.md), then [embedding API](api/09-embed.md) |
 | Prove a run against your handlers before any effect | [Runtime admission](runtime-admission.md) |
@@ -25,13 +25,13 @@ guarantees.
 
 ## Editors and tools
 
-- [Generated Markdown API docs](../tools/fipe/README.md#generate-markdown-api-documentation):
+- [Generated Markdown API docs](../client/fipe/README.md#generate-markdown-api-documentation):
   `fipe doc FILE -o DIR` writes checked public API pages to a fresh directory.
 
 - [Language server](../tools/lsp/README.md): checking, navigation and editor features;
   use the declarations matching your Host.
 - [Debug adapter](../tools/dap/README.md): current launch and Standard/trace behavior.
-- [REPL](../tools/repl/README.md) and [REPL core](../tools/repl-core/README.md): terminal
+- [REPL](../client/repl/README.md) and [REPL core](../client/repl-core/README.md): terminal
   use or an application-driven loop without I/O.
 - [Tree-sitter](../tools/tree-sitter/README.md): syntax trees and highlighting.
 - [Neovim](../tools/editor/nvim/README.md) and [Helix](../tools/editor/helix/README.md):

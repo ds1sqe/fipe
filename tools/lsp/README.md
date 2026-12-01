@@ -156,7 +156,7 @@ Set `initializationOptions.formatting` to select the same options as `fipe fmt`:
 ```
 
 The object is optional. Supported values are listed in the
-[CLI formatting options](../fipe/README.md). Unknown keys/styles, invalid types and
+[CLI formatting options](../../client/fipe/README.md). Unknown keys/styles, invalid types and
 widths outside1..4096 are rejected during initialization. Without explicit options,
 the selected shared-column/staircase-named/value-end/expanded/indented defaults
 apply at width100. For file URIs, the nearest ancestor `fipefmt.yaml` supplies the

@@ -42,7 +42,7 @@ Its adapter resolves source requests and routes calls through its Kernel, which
 owns permission checks and handles. Standard is not required. Line values remain
 data for the application's output presentation; session acceptance and VM
 execution are separate operations. Optionally, the application can use
-[`fipe-repl-core`](../tools/repl-core/README.md) as its line loop, servicing its
+[`fipe-repl-core`](../client/repl-core/README.md) as its line loop, servicing its
 output, source and call events through its own driver.
 
 This describes the embedding boundary, not a verified Reovim integration.

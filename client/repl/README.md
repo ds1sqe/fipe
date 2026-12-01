@@ -5,7 +5,7 @@ platform (default) or for x86_64 Linux with no `std`
 (`--no-default-features --features linux`). The package is a library,
 `fipe_repl::run` with its `Options` and an optional `Host` whose
 profile answers the session's calls, and the `fipe-repl` binary over it; `fipe repl`
-([`tools/fipe`](../fipe/README.md)) is the same pump over the std host.
+([`client/fipe`](../fipe/README.md)) is the same pump over the std host.
 
 ```sh
 fipe-repl [--cwd <dir>] [--host <dir>] [--strict] [--budget <n>] \
@@ -28,7 +28,7 @@ as it comes, with no editing, colour or banner.
 A lone Esc typed just before `O` or `[` takes the next key with it as an
 escape sequence: the editor reads with no timeout.
 
-`python3 tools/repl/tests/pty.py BIN...`, from the repository root,
+`python3 client/repl/tests/pty.py BIN...`, from the repository root,
 drives a binary through a terminal.
 
 The driver drains trailing input at EOF, explicitly closes the REPL through its

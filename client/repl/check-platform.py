@@ -1,4 +1,4 @@
-"""Check platform reads: python3 tools/repl/check-platform.py SCRATCH BIN..."""
+"""Check platform reads: python3 client/repl/check-platform.py SCRATCH BIN..."""
 import os
 from pathlib import Path
 import subprocess

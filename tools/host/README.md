@@ -76,7 +76,7 @@ span, with exit 2.
 
 ## Runners
 
-`fipe run`, `fipe repl` and `fipe build` ([`tools/fipe`](../fipe/README.md))
+`fipe run`, `fipe repl` and `fipe build` ([`client/fipe`](../../client/fipe/README.md))
 run through `load_checked` + `Host::run`, `Host::answer` and a built executable's
 in-process host ([`adaptor/codegen/native`](../../adaptor/codegen/native/README.md) §Running); a
 runner streams the output as the run makes it (`Host::streaming`),

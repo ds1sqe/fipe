@@ -6,8 +6,8 @@ start with [embedding in Rust](../../README.md#embed-in-rust); the
 
 Five pages, each built on the scripts under
 [`dogfood/`](../dogfood/), which run on the std host with the `fipe`
-command ([`tools/fipe`](../../tools/fipe/README.md)). Every fenced
-`fipe` snippet is a whole script that checks; `tools/fipe/tests/tour.rs`
+command ([`client/fipe`](../../client/fipe/README.md)). Every fenced
+`fipe` snippet is a whole script that checks; `client/fipe/tests/tour.rs`
 checks each one.
 
 1. [A first script](01-first-script.md): lines, values, the output and

@@ -205,7 +205,7 @@ path); a custom Kernel does not need
 to adopt its modules or write policy. This walkthrough intentionally declares its
 own `text.open` and `client.open`. Only `prelude` and `commands` are reserved.
 
-For a REPL, [repl-core](../tools/repl-core/README.md) is an optional no-I/O facility.
+For a REPL, [repl-core](../client/repl-core/README.md) is an optional no-I/O facility.
 Its `RequestId` and boundary `ResumeId` have different jobs: acknowledge actual
 Start/End/Reset gates after your owner actions, and reject stale File/Call replies.
 The pure

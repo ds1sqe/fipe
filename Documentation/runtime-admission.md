@@ -919,6 +919,6 @@ Sources: [`RunError`](../src/admission/runtime.rs),
   `Host::run_trusted` keeps the legacy one. FFI providers can bind entries
   through `Provider::bind` for checked dispatch; the C/Rust provider proof
   exercises this path. The REPL and the debug adapter also use this path
-  ([tools/repl-core/README.md](../tools/repl-core/README.md),
+  ([client/repl-core/README.md](../client/repl-core/README.md),
   [tools/dap/README.md](../tools/dap/README.md)). The native and LLVM backends
   do not use this path yet.

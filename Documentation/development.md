@@ -20,7 +20,7 @@ cargo run -p fipe-cli -- run Documentation/examples/hello.fipe
 ```
 
 The binaries are `target/release/fipe`, `fipe-lsp` and `fipe-dap`.
-`cargo install --path tools/fipe --locked` installs the command from this
+`cargo install --path client/fipe --locked` installs the command from this
 checkout. The [examples index](examples/README.md) distinguishes runnable
 standard-host scripts from the language/conformance examples.
 

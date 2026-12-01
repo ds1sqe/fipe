@@ -59,7 +59,7 @@ In the REPL, submit an entry with a blank line; `:help` lists commands and
 `:help map` shows a function's documentation and type.
 
 The [tour](Documentation/tour/README.md) covers scripts, pipes, outcomes,
-files and tools. The [CLI reference](tools/fipe/README.md) describes arguments,
+files and tools. The [CLI reference](client/fipe/README.md) describes arguments,
 stdin, exit codes and native builds. The standard host supplies filesystem
 and environment operations; applications add other capabilities through
 [host declarations](Documentation/api/09-embed.md).
@@ -169,8 +169,8 @@ See the [embedding API](Documentation/api/09-embed.md) for sessions and stepping
 | --- | --- |
 | `fipe` | Parse, check, compile and evaluate; embed your own host |
 | [`fipe-host`](tools/host/README.md) | Run scripts with filesystem, arguments, environment and output |
-| [`fipe-cli`](tools/fipe/README.md) | Install the `fipe` command |
-| [`fipe-repl-core`](tools/repl-core/README.md) / [`fipe-repl`](tools/repl/README.md) | Embed a REPL without I/O / use its terminal driver |
+| [`fipe-cli`](client/fipe/README.md) | Install the `fipe` command |
+| [`fipe-repl-core`](client/repl-core/README.md) / [`fipe-repl`](client/repl/README.md) | Embed a REPL without I/O / use its terminal driver |
 | [`fipe-native`](adaptor/codegen/native/README.md) / [`fipe-native-rt`](adaptor/codegen/native/runtime/README.md) | Generate x86-64 Linux executables / supply their runtime |
 | [`fipe-llvm`](adaptor/codegen/llvm/README.md) | Generate LLVM IR and compile it with Clang |
 | [`fipe-ffi`](adaptor/host/ffi/README.md) | Experimental scalar-provider adapter; current checkout VM proof only |
@@ -211,5 +211,5 @@ Licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE),
 at your option.
 
 Run explicit documentation tests with `fipe test FILE`; only exact `fipe test`
-fences execute. See [CLI documentation](tools/fipe/README.md#explicit-documentation-tests)
+fences execute. See [CLI documentation](client/fipe/README.md#explicit-documentation-tests)
 for isolation, budgets and opt-in Standard Host policy.

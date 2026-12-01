@@ -278,5 +278,5 @@ and explicit unique anchors. Unknown, private, ambiguous and unavailable targets
 remain readable without fabricated URIs. Ordinary authored Markdown links stay
 literal; arbitrary linked assets are neither copied nor validated. Deterministic
 ASCII page names, anchors, fresh-directory output and errors belong to the
-[CLI contract](../../tools/fipe/README.md#generate-markdown-api-documentation).
+[CLI contract](../../client/fipe/README.md#generate-markdown-api-documentation).
 This operation does not choose a source formatting default.

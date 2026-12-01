@@ -291,7 +291,7 @@ member destinations, never a displayed type-name search. Nonrendered and
 ambiguous providers stay unlinked. The command verifies its generated
 navigation, alias and symbol destinations against actual output files and unique
 explicit anchors. It preserves ordinary authored Markdown links without copying
-or validating their targets. See the [CLI contract](../../tools/fipe/README.md#generate-markdown-api-documentation)
+or validating their targets. See the [CLI contract](../../client/fipe/README.md#generate-markdown-api-documentation)
 for deterministic filenames/anchors, output refusal and exit statuses.
 
 Migration: this command is additive. Existing source documentation and raw/logical
