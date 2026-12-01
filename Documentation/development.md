@@ -87,11 +87,14 @@ The editor packages document their own editor-dependent smoke checks.
 
 The detached root worktree caches a build of the integration branch
 (`FIPE_DEV_BRANCH`, default `host`) under `FIPE_DEV_HOME` (default
-`fipe-dev` beside the main checkout). When the root was built with
-`bwrap`, a new child can reflink the root's files and `target/` at their
-original modification times. Its first build at the same commit compiles
-nothing. If the namespace or reflinks are unavailable, or the root was
-built in place, the child starts without a target and builds in place.
+`fipe-dev` beside the main checkout). Keep the dev home outside every
+checkout and choose a directory other than `/` or `$HOME`.
+
+When the root was built with `bwrap`, a new child can reflink the root's
+files and `target/` at their original modification times. Its first build
+at the same commit compiles nothing. If the namespace or reflinks are
+unavailable, or the root was built in place, the child starts without a
+target and builds in place.
 
 ```sh
 scripts/dev.sh root                    # build, or refresh after the tip moves
@@ -104,18 +107,29 @@ Build through `dev.sh run` and use `dev.sh run` to execute binaries built
 in the namespace. Those binaries embed `$FIPE_DEV_HOME/mnt`, where
 `bwrap` mounts the selected worktree. Outside the namespace this mount
 point stays empty and read-only. A copied target requires the namespace.
+The mount point must be readable and searchable.
 Set `FIPE_DEV_NO_NAMESPACE=1` before `new` to create an in-place child.
+`new` prints only the worktree path on stdout, so callers can use
+`wt=$(scripts/dev.sh new my-change)`.
 
 `run` pins the toolchain from `rust-version`, uses a quarter of the cores
 for jobs and test threads (`FIPE_DEV_JOBS`, `FIPE_DEV_TEST_THREADS`), and
-keeps test scratch under each worktree's `target/tmp`. Pass Cargo's
-`--locked --offline` flags explicitly. Refreshing the root clears its
-scratch and cleans its target when manifests, the lockfile, toolchain or
-build path change. For a root left by an older script without a marker,
+sets `CARGO_TARGET_DIR` to the selected worktree's `target/` at its build
+path. This overrides the target directory in Cargo's environment and
+configuration for both root and child builds. Test scratch lives under
+`target/tmp`. Pass Cargo's `--locked --offline` flags explicitly.
+Refreshing the root clears its scratch and cleans its target when
+manifests, the lockfile, toolchain or build path change. For a root left
+by an older script without a marker,
 move the old root aside with `git worktree move` before refreshing.
-Dropping a child removes its scratch and branch.
-Without `--force`, both its HEAD and its branch must be merged and its
-worktree must be clean.
+
+`drop` removes the worktree, its target and the child's branch. Both HEAD
+and the branch must be merged into the integration branch, and the worktree
+must be clean. It lists ignored files outside `target/` and commits in the
+child's HEAD or branch reflog that no surviving branch reaches.
+`drop --force` discards the listed files and commits along with any
+other unmerged or dirty work. It can also remove a registered worktree
+left by an interrupted `new`. If its marker is missing, all branches survive.
 
 ## Continuous integration
 
