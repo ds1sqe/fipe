@@ -1,3 +1,5 @@
+mod receivers;
+
 use super::{
     CallableView, Demand, GuardSource, OperandUse, RunBound, RunError,
     RunMeter, Trace, ValueSource,
