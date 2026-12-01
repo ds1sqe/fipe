@@ -15,11 +15,8 @@ pub fn runtime() -> &'static Path {
             .expect("CARGO_TARGET_TMPDIR has a parent");
         let release = !cfg!(debug_assertions);
         let status = Command::new(env!("CARGO"))
-            .args(["build", "--locked", "--offline", "--manifest-path"])
-            .arg(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../native/runtime/Cargo.toml"),
-            )
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["build", "--locked", "--offline", "-p", "fipe-native-rt"])
             .arg("--target-dir")
             .arg(target)
             .args(release.then_some("--release"))

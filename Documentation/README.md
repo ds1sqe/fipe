@@ -36,8 +36,8 @@ guarantees.
 - [Tree-sitter](../tools/tree-sitter/README.md): syntax trees and highlighting.
 - [Neovim](../tools/editor/nvim/README.md) and [Helix](../tools/editor/helix/README.md):
   repository editor setup.
-- [Native backend](../tools/native/README.md), [LLVM backend](../tools/llvm/README.md)
-  and [runtime](../tools/native/runtime/README.md): x86-64 Linux executable tooling.
+- [Native backend](../adaptor/codegen/native/README.md), [LLVM backend](../adaptor/codegen/llvm/README.md)
+  and [runtime](../adaptor/codegen/native/runtime/README.md): x86-64 Linux executable tooling.
 - [Experimental scalar providers](../adaptor/host/ffi/README.md) and
   [native library boundary](api/10-native-libraries.md): current checkout VM scalar
   proof and its limits, not resource or native/LLVM provider support.

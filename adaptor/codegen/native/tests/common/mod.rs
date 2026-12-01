@@ -32,7 +32,7 @@ pub fn scratch(name: &str) -> PathBuf {
 }
 
 /// The executable of a unit, linked against the runtime: its object
-/// from this backend, or from the LLVM backend (`tools/llvm`) when
+/// from this backend, or from the LLVM backend (`adaptor/codegen/llvm`) when
 /// `FIPE_BACKEND=llvm`, which runs every equivalence test on it.
 pub fn executable(
     name: &str,

@@ -3,3 +3,4 @@
 /CLAUDE.local.md
 /tools/*/target
 /adaptor/host/*/target
+/adaptor/codegen/*/target

@@ -67,7 +67,7 @@ cargo install fipe-lsp fipe-dap --version 0.2.0-dev.2 --locked
 
 Create a separate Rust project with `fipe = "=0.2.0-dev.2"` and run the README's
 embedding example without path overrides. Native applications also need the
-matching [runtime archive](../tools/native/runtime/README.md).
+matching [runtime archive](../adaptor/codegen/native/runtime/README.md).
 
 This process publishes Cargo packages. Editor configuration files and the
 language specification live in the repository; tree-sitter's npm metadata is

@@ -26,7 +26,7 @@ The workspace already sets this policy. Native formats must match the compiler
 version. Rust APIs are experimental during the prerelease; final `0.2.x` patch
 compatibility follows the support policy below.
 
-See the [support policy](../../../Documentation/development.md#compatibility-and-support)
+See the [support policy](../../../../Documentation/development.md#compatibility-and-support)
 for the Rust 1.98.1 floor and platform qualification status.
 Executable support is x86_64-unknown-linux-gnu only. Match compiler, generated
 artifacts and runtime to the exact Fipe version; this policy does not imply a

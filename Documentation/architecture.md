@@ -57,6 +57,6 @@ Dropping a language alias does not automatically dispose of its payload.
 
 The live DAP and native runtime currently depend on Standard; they are not
 generic application-Host adapters. The LSP does not depend on `fipe-host`.
-The [native runtime](../tools/native/runtime/README.md) currently targets x86-64
+The [native runtime](../adaptor/codegen/native/runtime/README.md) currently targets x86-64
 Linux. Linux, Windows and macOS form the release target matrix under preparation,
 not a claim of current verified support across all three systems or backends.

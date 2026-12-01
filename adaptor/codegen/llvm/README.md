@@ -2,8 +2,8 @@
 
 Fipe's LLVM backend: a checked program's MIR as textual LLVM IR,
 compiled to an object by `clang` and linked against the native
-backend's runtime ([`tools/native`](../native/README.md)). It is the
-optional second backend the [documentation](../../Documentation/README.md)
+backend's runtime ([`adaptor/codegen/native`](../native/README.md)). It is the
+optional second backend the [documentation](../../../Documentation/README.md)
 names: a separate package, depending on `fipe` and `fipe-native-core`, with
 no unsafe code.
 
@@ -59,7 +59,7 @@ its trace fixture, every drift fixture, gates and a recursion without
 end, each equal to the VM in value or Fault, host calls, output and
 units charged.
 
-See the [support policy](../../Documentation/development.md#compatibility-and-support)
+See the [support policy](../../../Documentation/development.md#compatibility-and-support)
 for the Rust 1.98.1 floor and platform qualification status.
 Executable support is x86_64-unknown-linux-gnu only. Match compiler, generated
 artifacts and runtime to the exact Fipe version; this policy does not imply a

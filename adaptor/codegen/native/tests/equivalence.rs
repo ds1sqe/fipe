@@ -71,47 +71,47 @@ fn pipe_payload(output: &mut impl Write, encoded: &[u8]) -> Result<(), String> {
 }
 
 mod common;
-#[path = "../../../tests/host/replies.rs"]
+#[path = "../../../../tests/host/replies.rs"]
 mod replies;
-#[path = "../../../tests/host/trace.rs"]
+#[path = "../../../../tests/host/trace.rs"]
 mod trace;
 
 /// What the conformance host's `trace` reads besides the fixture.
 mod examples {
     pub const GEOMETRY: &str =
-        include_str!("../../../Documentation/examples/geometry.fipe");
+        include_str!("../../../../Documentation/examples/geometry.fipe");
 }
 
 const FIRST: &str = include_str!("fixtures/first.fipe");
 const FILES: &str =
-    include_str!("../../../Documentation/examples/01-files.fipe");
+    include_str!("../../../../Documentation/examples/01-files.fipe");
 
 /// The other examples, each with its trace fixture.
 const EXAMPLES: &[(&str, &str, &str)] = &[
     (
         "02-outcomes",
-        include_str!("../../../Documentation/examples/02-outcomes.fipe"),
-        include_str!("../../../tests/fixtures/traces/02-outcomes.txt"),
+        include_str!("../../../../Documentation/examples/02-outcomes.fipe"),
+        include_str!("../../../../tests/fixtures/traces/02-outcomes.txt"),
     ),
     (
         "03-types",
-        include_str!("../../../Documentation/examples/03-types.fipe"),
-        include_str!("../../../tests/fixtures/traces/03-types.txt"),
+        include_str!("../../../../Documentation/examples/03-types.fipe"),
+        include_str!("../../../../tests/fixtures/traces/03-types.txt"),
     ),
     (
         "04-text",
-        include_str!("../../../Documentation/examples/04-text.fipe"),
-        include_str!("../../../tests/fixtures/traces/04-text.txt"),
+        include_str!("../../../../Documentation/examples/04-text.fipe"),
+        include_str!("../../../../tests/fixtures/traces/04-text.txt"),
     ),
     (
         "05-modules",
-        include_str!("../../../Documentation/examples/05-modules.fipe"),
-        include_str!("../../../tests/fixtures/traces/05-modules.txt"),
+        include_str!("../../../../Documentation/examples/05-modules.fipe"),
+        include_str!("../../../../tests/fixtures/traces/05-modules.txt"),
     ),
     (
         "geometry",
         examples::GEOMETRY,
-        include_str!("../../../tests/fixtures/traces/geometry.txt"),
+        include_str!("../../../../tests/fixtures/traces/geometry.txt"),
     ),
 ];
 
@@ -149,8 +149,8 @@ const DRIFT: &[(&str, &str)] = &[
 /// A fixture's unit under the conformance host, with the file module
 /// `geometry` it may `use` (`tests/host.rs`), and its program.
 fn unit(source: &str) -> (Unit, Program) {
-    let host =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/host");
+    let host = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/fixtures/host");
     let files = vec![("geometry".into(), examples::GEOMETRY.into())];
     Unit::new(source, host_declarations(&host).unwrap(), files).unwrap()
 }
@@ -426,10 +426,9 @@ fn equal_prepared(
 fn files_observes_as_on_the_vm_and_replays_its_trace() {
     let (observed, units, code) = equal("files", FILES);
     let (_, program) = unit(FILES);
-    let fixture = include_str!("../../../tests/fixtures/traces/01-files.txt");
     assert_eq!(
         traced(&program, &observed, &trace::Sources::of(FILES)),
-        fixture
+        include_str!("../../../../tests/fixtures/traces/01-files.txt")
     );
     assert!(units > 0);
     assert_eq!(code, 0);

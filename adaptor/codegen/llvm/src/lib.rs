@@ -1,9 +1,9 @@
 //! Fipe's LLVM backend: a MIR program as textual LLVM IR, compiled to
 //! an object by `clang` and linked against the native backend's
-//! runtime (`tools/native/runtime`), which it shares with the x86-64
+//! runtime (`adaptor/codegen/native/runtime`), which it shares with the x86-64
 //! backend.
 //!
-//! The IR has the x86-64 backend's shape (`tools/native/src/lower.rs`):
+//! The IR has the x86-64 backend's shape (`adaptor/codegen/native/src/lower.rs`):
 //! one function per body, `i32 body_N(ptr args, ptr caps, ptr hidden,
 //! ptr out)`, whose frame is an array of opaque 16-byte slots, every
 //! operation on a slot a runtime call; `fipe_main` runs each module's
