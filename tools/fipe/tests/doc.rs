@@ -1,13 +1,15 @@
 //! Real generated files, final public identities and failure behavior.
+mod common;
+
+use common::Fixture;
 use std::{
     collections::BTreeMap,
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Output},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -18,11 +20,6 @@ impl Fixture {
         ));
         fs::create_dir(&path).unwrap();
         Self(path)
-    }
-    fn file(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
     }
     fn run(&self, args: &[&str], expected: i32) -> Output {
         let output = Command::new(env!("CARGO_BIN_EXE_fipe"))
@@ -49,11 +46,6 @@ impl Fixture {
                 (name, fs::read_to_string(path).unwrap())
             })
             .collect()
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
     }
 }
 

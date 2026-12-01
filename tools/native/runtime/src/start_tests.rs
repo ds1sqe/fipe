@@ -2,13 +2,21 @@ use super::*;
 use crate::codec::{NativeInput, Unit};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-static CALLS: AtomicUsize = AtomicUsize::new(0);
+// Each module needs its own counter when startup tests run in parallel.
+macro_rules! counted_generated {
+    () => {
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
 
-fn generated(out: &mut Value) -> u32 {
-    CALLS.fetch_add(1, Ordering::SeqCst);
-    *out = Value::Int(1);
-    0
+        fn generated(out: &mut Value) -> u32 {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+            *out = Value::Int(1);
+            0
+        }
+    };
 }
+pub(super) use counted_generated;
+
+counted_generated!();
 
 fn raw_unit(source: &str, header: &str) -> Unit {
     let mut declarations = fipe::decl::Declarations::new();

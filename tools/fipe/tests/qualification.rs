@@ -2,8 +2,11 @@
 //! backend and with `--llvm`, prints what `fipe run` prints under the same
 //! profile, exits as it exits and needs the same budget.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod common;
+
 #[path = "../../native/tests/common/runtime.rs"]
 mod runtime;
+use common::scratch;
 use runtime::runtime;
 use std::{
     fs,
@@ -15,14 +18,6 @@ use std::{
 
 /// (stdout, stderr, exit code).
 type Shown = (String, String, i32);
-
-/// A fresh directory `name` under the tests' target directory.
-fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// `exe ARGS...` in `dir` with `input` on stdin and `FIPE_BUDGET` set to
 /// `budget`, or unset.

@@ -1,6 +1,9 @@
 //! Real scripts run by the std host in fresh temporary directories:
 //! the listing, reading and writing it performs, the write roots it
 //! keeps, its input and its exit codes.
+mod common;
+
+use common::{Shared, Temp};
 use fipe_host::{load, Host, LoadError, Policy};
 use std::{
     fs,
@@ -8,11 +11,9 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-/// A fresh directory under the system's temporary directory, removed
-/// when dropped.
-struct Temp(PathBuf);
-
 impl Temp {
+    /// A fresh directory under the system's temporary directory, removed
+    /// when dropped.
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
@@ -24,21 +25,11 @@ impl Temp {
         Self(fs::canonicalize(dir).unwrap())
     }
 
-    fn path(&self, relative: &str) -> PathBuf {
-        self.0.join(relative)
-    }
-
     fn file(&self, relative: &str, text: &str) -> PathBuf {
         let path = self.path(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, text).unwrap();
         path
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -360,21 +351,6 @@ fn a_failed_pattern_binding_writes_its_err_and_exits_1() {
     let ran = run(&temp.0, "\"x\" | read<U64>\n");
     assert_eq!(ran.exit, 1);
     assert_eq!(ran.error.matches("ParseError").count(), 1);
-}
-
-/// A writer every clone shares, to read back what a stream received.
-#[derive(Clone, Default)]
-struct Shared(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
-
-impl std::io::Write for Shared {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.borrow_mut().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 #[test]

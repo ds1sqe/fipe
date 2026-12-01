@@ -2,6 +2,9 @@
 //! `Host::run` admits a run before any effect or input read, and an
 //! admitted run writes and exits as the trusted `load` +
 //! `Host::run_trusted` does.
+mod common;
+
+use common::{Shared, Temp};
 use fipe::{
     admission::{
         CheckedMachine, Executable, Interface, Limits, ProducerLimits,
@@ -15,7 +18,7 @@ use fipe_host::{
     cache::Cache, load, load_checked, Host, Policy, Refusal, Refused,
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::Cell,
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -23,10 +26,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-/// A fresh directory under the test target's scratch directory.
-struct Temp(PathBuf);
-
 impl Temp {
+    /// A fresh directory under the test target's scratch directory.
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
@@ -39,10 +40,6 @@ impl Temp {
         Self(fs::canonicalize(dir).unwrap())
     }
 
-    fn path(&self, relative: &str) -> PathBuf {
-        self.0.join(relative)
-    }
-
     fn file(&self, relative: &str, text: &str) -> PathBuf {
         let path = self.path(relative);
         fs::write(&path, text).unwrap();
@@ -51,12 +48,6 @@ impl Temp {
 
     fn host(&self) -> Host {
         Host::new(Policy::new(&self.0, &[]).unwrap())
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -435,21 +426,6 @@ fn a_member_the_std_host_lacks_is_refused_before_any_effect() {
     // Nothing was dispatched to the real host.
     assert!(machine.dispatch(&mut host, RunLimits::default()).is_err());
     assert!(!temp.path("touched").exists());
-}
-
-/// A writer every clone shares, to read back what a stream received.
-#[derive(Clone, Default)]
-struct Shared(Rc<RefCell<Vec<u8>>>);
-
-impl Write for Shared {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.borrow_mut().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 /// A writer that fails every write or every flush.

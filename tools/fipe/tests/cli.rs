@@ -2,8 +2,11 @@
 //! `run` and as a built executable, the REPL shows its values and
 //! performs its effects, `check` exits by the worst file, and the write
 //! roots hold in each runner.
+mod common;
+
 #[path = "../../native/tests/common/runtime.rs"]
 mod runtime;
+use common::scratch;
 use runtime::runtime;
 use std::{
     ffi::OsStr,
@@ -12,14 +15,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
-
-/// A fresh directory `name` under the tests' target directory.
-fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// `fipe ARGS...` in `dir`, with `input` on stdin.
 fn fipe(dir: &Path, args: &[&str], input: &[u8]) -> Output {

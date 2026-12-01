@@ -5,6 +5,9 @@
 //! has an error or missing node overlapping the crate's first
 //! diagnostic.
 
+mod common;
+
+use common::{files, root};
 use fipe::ast::{
     ArgumentKind, Arm, Entry, ExprId, ExprKind, ImplMember, ItemKind, Limit,
     Literal, Member, Module, Name, PatternId, PatternKind, TypeId, TypeKind,
@@ -13,19 +16,10 @@ use fipe::lex::lex;
 use fipe::parse::parse;
 use fipe::token::Written;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// A compared node: its oracle kind and byte span.
 type Node = (&'static str, usize, usize);
-
-/// The language repository holding the corpus: `FIPE_ROOT`, else the
-/// checkout this package sits in.
-fn root() -> PathBuf {
-    std::env::var_os("FIPE_ROOT").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
-        PathBuf::from,
-    )
-}
 
 // The crate's side: every node of the compared kinds, from the module's
 // entries down.
@@ -761,21 +755,6 @@ fn compare(label: &str, text: &str) -> Result<Verdict, String> {
                     span.0, span.1
                 ))
             }
-        }
-    }
-}
-
-fn files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let mut entries: Vec<_> = std::fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-        .map(|e| e.unwrap().path())
-        .collect();
-    entries.sort();
-    for path in entries {
-        if path.is_dir() {
-            files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "fipe") {
-            out.push(path);
         }
     }
 }

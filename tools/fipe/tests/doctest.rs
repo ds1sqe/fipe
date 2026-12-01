@@ -1,11 +1,13 @@
 //! Real command coverage for documentation execution, ownership and diagnostics.
+mod common;
+
+use common::Fixture;
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Output},
     sync::atomic::{AtomicUsize, Ordering},
 };
-struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -17,22 +19,12 @@ impl Fixture {
         fs::create_dir(&path).unwrap();
         Self(path)
     }
-    fn file(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
     fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_fipe"))
             .args(args)
             .current_dir(&self.0)
             .output()
             .unwrap()
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
     }
 }
 fn out(output: &Output) -> String {

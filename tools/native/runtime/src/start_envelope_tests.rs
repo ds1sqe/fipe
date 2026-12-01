@@ -3,13 +3,7 @@ use crate::codec::Envelope;
 use fipe_host::SourceProfile;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-static CALLS: AtomicUsize = AtomicUsize::new(0);
-
-fn generated(out: &mut Value) -> u32 {
-    CALLS.fetch_add(1, Ordering::SeqCst);
-    *out = Value::Int(1);
-    0
-}
+super::tests::counted_generated!();
 
 #[test]
 fn every_envelope_tamper_is_refused_before_generated_code() {

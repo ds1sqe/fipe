@@ -2,6 +2,9 @@
 //! `load_checked_cached` and run by a `Host::with_cache` writes, leaves
 //! and exits exactly as a cold run, needs exactly its fuel, and a warm
 //! run stores nothing new.
+mod common;
+
+use common::{copy, date_stale, files, host};
 use fipe::admission::Store;
 use fipe_host::{
     cache::Cache, load_checked, load_checked_cached, CheckedScript, Host,
@@ -12,7 +15,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
     thread,
-    time::{Duration, SystemTime},
 };
 
 /// The 17 parity rows: directory under `Documentation`, name,
@@ -47,19 +49,6 @@ fn scratch(name: &str) -> PathBuf {
     fs::canonicalize(dir).unwrap()
 }
 
-fn copy(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), &target).unwrap();
-        }
-    }
-}
-
 /// A fresh copy of a documentation directory, its stale files dated as
 /// the parity test dates them.
 fn fresh(group: &str, name: &str, route: &str) -> PathBuf {
@@ -71,43 +60,9 @@ fn fresh(group: &str, name: &str, route: &str) -> PathBuf {
         &dir,
     );
     if group == "dogfood" {
-        let year = Duration::from_hours(365 * 24);
-        let old = SystemTime::UNIX_EPOCH + 31 * year;
-        let new = SystemTime::now() + 20 * year;
-        for (file, time) in [
-            ("old.log", old),
-            ("cache/older.tmp", old),
-            ("keep.txt", new),
-            ("cache/newer.tmp", new),
-        ] {
-            fs::OpenOptions::new()
-                .write(true)
-                .open(dir.join("input/stale").join(file))
-                .unwrap()
-                .set_modified(time)
-                .unwrap();
-        }
+        date_stale(&dir);
     }
     dir
-}
-
-/// Every file under `dir` by relative path, with its bytes.
-fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-    fn walk(root: &Path, dir: &Path, kept: &mut Vec<(PathBuf, Vec<u8>)>) {
-        for entry in fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                walk(root, &path, kept);
-            } else {
-                let bytes = fs::read(&path).unwrap();
-                kept.push((path.strip_prefix(root).unwrap().into(), bytes));
-            }
-        }
-    }
-    let mut kept = Vec::new();
-    walk(dir, dir, &mut kept);
-    kept.sort();
-    kept
 }
 
 /// What a run wrote: stdout, stderr (a refusal's included), exit code
@@ -128,14 +83,12 @@ fn row(
             |cache| load_checked_cached(&path, SourceProfile::Legacy, cache),
         )
         .unwrap();
-    let host = Host::new(Policy::new(&dir, &[]).unwrap())
-        .with_args(args.iter().map(|arg| String::from(*arg)).collect());
+    let host = host(&dir, args);
     let mut host = match cache {
         Some(cache) => host.with_cache(cache.clone()),
         None => host,
     };
-    let input =
-        input.map_or_else(Vec::new, |file| fs::read(dir.join(file)).unwrap());
+    let input = common::input(&dir, input);
     let (ran, exit) = host.run(&script, &mut &input[..], None);
     let (success, error) = match ran {
         Ok(observation) => (observation.success, observation.error),

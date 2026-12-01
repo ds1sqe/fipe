@@ -9,13 +9,15 @@
 //! Admission of these scripts takes seconds each even optimized, so the
 //! smoke is ignored by default: `cargo test --release -p fipe-host
 //! --test parity -- --ignored`.
+mod common;
+
+use common::{copy, date_stale, files, host, input};
 use fipe::admission::RunError;
-use fipe_host::{load, load_checked, Host, LoadError, Policy, Refusal};
+use fipe_host::{load, load_checked, Host, LoadError, Refusal};
 use std::{
     fmt::Write as _,
     fs,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
 };
 
 /// Each script: its directory under `Documentation`, name, arguments,
@@ -40,38 +42,6 @@ const SCRIPTS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("examples", "hello", &[], None),
 ];
 
-fn copy(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), &target).unwrap();
-        }
-    }
-}
-
-/// `rm-old` reads each entry's age, as the dogfood test dates it.
-fn date_stale(dir: &Path) {
-    let year = Duration::from_hours(365 * 24);
-    let old = SystemTime::UNIX_EPOCH + 31 * year;
-    let new = SystemTime::now() + 20 * year;
-    for (file, time) in [
-        ("old.log", old),
-        ("cache/older.tmp", old),
-        ("keep.txt", new),
-        ("cache/newer.tmp", new),
-    ] {
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .open(dir.join("input/stale").join(file))
-            .unwrap();
-        file.set_modified(time).unwrap();
-    }
-}
-
 /// A fresh copy of a documentation directory for one run.
 fn fresh(group: &str, name: &str, route: &str) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -88,38 +58,8 @@ fn fresh(group: &str, name: &str, route: &str) -> PathBuf {
     fs::canonicalize(dir).unwrap()
 }
 
-/// Files left behind, keyed by relative path and sorted for comparison.
-fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-    fn walk(root: &Path, dir: &Path, kept: &mut Vec<(PathBuf, Vec<u8>)>) {
-        for entry in fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                walk(root, &path, kept);
-            } else {
-                kept.push((
-                    path.strip_prefix(root).unwrap().to_owned(),
-                    fs::read(&path).unwrap(),
-                ));
-            }
-        }
-    }
-    let mut kept = Vec::new();
-    walk(dir, dir, &mut kept);
-    kept.sort();
-    kept
-}
-
 /// What one route wrote: stdout, stderr, exit code and remaining files.
 type Ran = (Vec<u8>, Vec<u8>, u8, Vec<(PathBuf, Vec<u8>)>);
-
-fn host(dir: &Path, args: &[&str]) -> Host {
-    Host::new(Policy::new(dir, &[]).unwrap())
-        .with_args(args.iter().map(|arg| String::from(*arg)).collect())
-}
-
-fn input(dir: &Path, file: Option<&str>) -> Vec<u8> {
-    file.map_or_else(Vec::new, |file| fs::read(dir.join(file)).unwrap())
-}
 
 fn legacy(
     group: &str,
