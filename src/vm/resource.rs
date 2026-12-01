@@ -14,7 +14,7 @@ use core::cell::Cell;
 pub(super) struct Work {
     left: Cell<Option<u64>>,
     spent: Cell<u64>,
-    admission: Option<Rc<crate::admission::RunMeter>>,
+    admission: Option<Rc<crate::meter::RunMeter>>,
     ordinary_resources: bool,
 }
 impl Work {
@@ -26,11 +26,11 @@ impl Work {
             ordinary_resources: false,
         }
     }
-    pub(super) const fn bounded(meter: Rc<crate::admission::RunMeter>) -> Self {
+    pub(super) const fn bounded(meter: Rc<crate::meter::RunMeter>) -> Self {
         Self::bounded_with_left(meter, None)
     }
     pub(super) const fn bounded_with_left(
-        meter: Rc<crate::admission::RunMeter>,
+        meter: Rc<crate::meter::RunMeter>,
         left: Option<u64>,
     ) -> Self {
         Self {
@@ -82,7 +82,7 @@ impl Work {
     }
     pub(super) fn overflow(&self) -> Reason {
         if let Some(meter) = &self.admission {
-            meter.refuse(crate::admission::RunBound::Work);
+            meter.refuse(crate::meter::RunBound::Work);
         }
         Reason::Budget
     }
@@ -111,7 +111,7 @@ impl Work {
             let work = u64::try_from(self.sum(self.sum(nodes, edges)?, work)?)
                 .map_err(|_| self.overflow())?;
             meter
-                .reserve(crate::admission::Charges {
+                .reserve(crate::meter::Charges {
                     nodes,
                     edges,
                     work,
@@ -188,10 +188,10 @@ impl Work {
                 || self.nodes(count),
                 |meter| {
                     meter
-                        .transfer_charge(crate::admission::Charges {
+                        .transfer_charge(crate::meter::Charges {
                             nodes: count,
                             work: u64::try_from(count).unwrap_or(u64::MAX),
-                            ..crate::admission::Charges::default()
+                            ..crate::meter::Charges::default()
                         })
                         .map_err(|_| Reason::Budget)
                 },
@@ -205,10 +205,10 @@ impl Work {
                 || self.edges(count),
                 |meter| {
                     meter
-                        .transfer_charge(crate::admission::Charges {
+                        .transfer_charge(crate::meter::Charges {
                             edges: count,
                             work: u64::try_from(count).unwrap_or(u64::MAX),
-                            ..crate::admission::Charges::default()
+                            ..crate::meter::Charges::default()
                         })
                         .map_err(|_| Reason::Budget)
                 },
@@ -221,9 +221,9 @@ impl Work {
             return self.pay(units);
         };
         meter
-            .transfer_charge(crate::admission::Charges {
+            .transfer_charge(crate::meter::Charges {
                 work: units,
-                ..crate::admission::Charges::default()
+                ..crate::meter::Charges::default()
             })
             .map_err(|_| Reason::Budget)?;
         if let Some(left) = self.left.get() {

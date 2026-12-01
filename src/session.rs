@@ -488,16 +488,16 @@ impl Session {
         &self,
         line: Accepted,
         checkpoint: Option<&Last>,
-        limits: crate::admission::Limits,
-        meter: &alloc::rc::Rc<crate::admission::RunMeter>,
+        limits: crate::meter::Limits,
+        meter: &alloc::rc::Rc<crate::meter::RunMeter>,
     ) -> Result<
         Option<crate::admission::producer::WithdrawalPreview>,
-        crate::admission::PrepareError,
+        crate::meter::PrepareError,
     > {
-        use crate::admission::{
-            producer::{prepare_error, Copier, TableCopy, WithdrawalPreview},
-            PrepareError,
+        use crate::admission::producer::{
+            prepare_error, Copier, TableCopy, WithdrawalPreview,
         };
+        use crate::meter::PrepareError;
         let Some(last) = checkpoint
             .or(self.last.as_ref())
             .filter(|last| last.serial == line.serial)
@@ -964,10 +964,10 @@ impl Session {
                     context.meter().work(1)?;
                     context.meter().edges(shape.parameter_kinds.len())?;
                 }
-                Ok::<_, crate::admission::RunBound>(())
+                Ok::<_, crate::meter::RunBound>(())
             })();
             if let Err(bound) = charged {
-                context.failed(crate::admission::PrepareError::LimitExceeded {
+                context.failed(crate::meter::PrepareError::LimitExceeded {
                     bound,
                 });
                 return Err(Vec::new());
@@ -990,7 +990,7 @@ impl Session {
                     context.meter(),
                 )
             {
-                context.failed(crate::admission::PrepareError::LimitExceeded {
+                context.failed(crate::meter::PrepareError::LimitExceeded {
                     bound,
                 });
                 return Err(Vec::new());

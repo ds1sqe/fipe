@@ -183,7 +183,7 @@ pub struct Machine {
     budget: Option<u64>,
     charged: u64,
     pub(crate) ordinary_resources: bool,
-    admission_meter: Option<Rc<crate::admission::RunMeter>>,
+    admission_meter: Option<Rc<crate::meter::RunMeter>>,
     admission_shapes: Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
     frames: frames::Frames,
     /// The natives, chosen once per tables; rebuilt when the tables grew.

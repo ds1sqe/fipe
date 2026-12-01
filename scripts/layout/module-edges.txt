@@ -44,6 +44,7 @@ check infer
 check ir
 check library
 check limits
+check meter
 check mir
 check parse
 check resolve
@@ -55,9 +56,11 @@ check vm
 codec meter
 compile admission
 compile ir
+compile meter
 compile mir
 compile resolve
 compile token
+compile typed
 compile types
 compile value
 compile vm
@@ -149,6 +152,7 @@ session infer
 session ir
 session lex
 session library
+session meter
 session parse
 session resolve
 session token
@@ -173,6 +177,7 @@ vm admission
 vm compile
 vm embed
 vm ir
+vm meter
 vm mir
 vm resolve
 vm token

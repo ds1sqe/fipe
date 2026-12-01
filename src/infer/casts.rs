@@ -187,7 +187,7 @@ impl Infer<'_> {
             );
             let operation = if let Some(callee) = callee {
                 self.record_host_use(
-                    crate::admission::UseSite::Cast(span),
+                    crate::typed::contract::UseSite::Cast(span),
                     &callee,
                 );
                 self.unify(&callee.whole(), &expected, span, span);

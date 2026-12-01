@@ -300,9 +300,7 @@ fn prepared_constant(
             checked
                 .expect("only bounded conversion fails")
                 .context
-                .failed(crate::admission::PrepareError::LimitExceeded {
-                    bound,
-                });
+                .failed(crate::meter::PrepareError::LimitExceeded { bound });
             None
         }
     }
@@ -465,8 +463,8 @@ fn failure(
 fn rendered(
     value: &Value,
     tables: &ir::Tables,
-    meter: Option<&crate::admission::RunMeter>,
-) -> Result<String, crate::admission::PrepareError> {
+    meter: Option<&crate::meter::RunMeter>,
+) -> Result<String, crate::meter::PrepareError> {
     let Some(meter) = meter else {
         return Ok(value::structural::show(value, tables));
     };
@@ -475,10 +473,10 @@ fn rendered(
     })
     .map_err(|_| {
         meter.exhausted().map_or_else(
-            || crate::admission::PrepareError::InvalidSource {
+            || crate::meter::PrepareError::InvalidSource {
                 site: Span::default(),
             },
-            |bound| crate::admission::PrepareError::LimitExceeded { bound },
+            |bound| crate::meter::PrepareError::LimitExceeded { bound },
         )
     })
 }
@@ -508,8 +506,8 @@ fn shown(
 fn known(
     value: &Value,
     tables: &ir::Tables,
-    meter: Option<&crate::admission::RunMeter>,
-) -> Result<Known, crate::admission::PrepareError> {
+    meter: Option<&crate::meter::RunMeter>,
+) -> Result<Known, crate::meter::PrepareError> {
     use crate::limits::known::{Integer, Range};
     if let Some(meter) = meter {
         let limbs = match value {
@@ -522,18 +520,18 @@ fn known(
             let edges = limbs
                 .checked_mul(2)
                 .and_then(|n| n.checked_add(4))
-                .ok_or(crate::admission::PrepareError::LimitExceeded {
-                    bound: crate::admission::RunBound::Edges,
+                .ok_or(crate::meter::PrepareError::LimitExceeded {
+                    bound: crate::meter::RunBound::Edges,
                 })?;
             meter
-                .reserve(crate::admission::Charges {
+                .reserve(crate::meter::Charges {
                     nodes: 8,
                     edges,
                     members: 0,
                     work: u64::try_from(edges).unwrap_or(u64::MAX),
                 })
-                .map_err(|bound| {
-                    crate::admission::PrepareError::LimitExceeded { bound }
+                .map_err(|bound| crate::meter::PrepareError::LimitExceeded {
+                    bound,
                 })?;
         }
     }
@@ -809,7 +807,7 @@ fn evaluate_context(
             }
             Err(compile::admission::EvaluationError::Limit(bound)) => {
                 checked.context.failed(
-                    crate::admission::PrepareError::LimitExceeded { bound },
+                    crate::meter::PrepareError::LimitExceeded { bound },
                 );
                 let tables = unit.tables();
                 return Evaluation::Fault(Fault {
@@ -930,9 +928,9 @@ fn constant(value: &Value) -> Option<ir::Constant> {
 )]
 fn constant_with_meter(
     value: &Value,
-    meter: Option<&crate::admission::RunMeter>,
-) -> Result<Option<ir::Constant>, crate::admission::RunBound> {
-    use crate::admission::{producer::Constants, RunBound};
+    meter: Option<&crate::meter::RunMeter>,
+) -> Result<Option<ir::Constant>, crate::meter::RunBound> {
+    use crate::{admission::producer::Constants, meter::RunBound};
     enum Job<'a> {
         Read(&'a Value),
         Finish(&'a Value, usize),

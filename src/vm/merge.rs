@@ -7,7 +7,7 @@
 //! brought, a definition's, a test's or a global's, is not brought
 //! again. A body's index there never changes while the tables are the
 //! same.
-use crate::admission::{Locator, RunBound, RunError, RunMeter};
+use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::mir::{
     Body, Callee, Operand, Program, Rvalue, Statement, Terminator,
 };
@@ -28,14 +28,14 @@ impl crate::admission::producer::Copier {
     fn mir_scalars<T: Copy>(
         &self,
         values: &[T],
-    ) -> Result<Vec<T>, crate::admission::RunBound> {
+    ) -> Result<Vec<T>, crate::meter::RunBound> {
         self.meter.edges(values.len())?;
         Ok(values.to_vec())
     }
     fn mir_body(
         &self,
         body: &Body,
-    ) -> Result<BodyCopy, crate::admission::RunBound> {
+    ) -> Result<BodyCopy, crate::meter::RunBound> {
         self.meter.nodes(1)?;
         let mut owned = BodyCopy(Some(Body {
             node: body.node,
@@ -107,7 +107,7 @@ impl crate::admission::producer::Copier {
     fn mir_rvalue(
         &self,
         value: &Rvalue,
-    ) -> Result<Rvalue, crate::admission::RunBound> {
+    ) -> Result<Rvalue, crate::meter::RunBound> {
         self.meter.nodes(1)?;
         Ok(match value {
             Rvalue::Use(value) => Rvalue::Use(*value),
@@ -202,7 +202,7 @@ impl crate::admission::producer::Copier {
     fn mir_terminator(
         &self,
         terminator: &Terminator,
-    ) -> Result<Terminator, crate::admission::RunBound> {
+    ) -> Result<Terminator, crate::meter::RunBound> {
         self.meter.nodes(1)?;
         Ok(match terminator {
             Terminator::Goto(block) => Terminator::Goto(*block),
@@ -336,11 +336,11 @@ pub(super) fn prepare(
     kept: Option<&Program>,
     incoming: &Program,
     fresh: bool,
-    meter: &Rc<crate::admission::RunMeter>,
-) -> Result<Prepared, crate::admission::RunError> {
+    meter: &Rc<crate::meter::RunMeter>,
+) -> Result<Prepared, crate::meter::RunError> {
     if !fresh && kept.is_none() {
-        return Err(crate::admission::RunError::InvalidReference {
-            at: crate::admission::Locator::default(),
+        return Err(crate::meter::RunError::InvalidReference {
+            at: crate::meter::Locator::default(),
         });
     }
     meter.nodes(2)?;
@@ -419,7 +419,7 @@ pub(super) fn prepare(
 fn copy_receiver_context(
     context: Option<&crate::mir::ReceiverContext>,
     copier: &crate::admission::producer::Copier,
-) -> Result<Option<crate::mir::ReceiverContext>, crate::admission::RunBound> {
+) -> Result<Option<crate::mir::ReceiverContext>, crate::meter::RunBound> {
     let Some(context) = context else {
         return Ok(None);
     };

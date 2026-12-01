@@ -272,7 +272,7 @@ impl<'a> Infer<'a> {
             .map_or(0, Vec::len);
         if let Some(callee) = callee {
             self.record_host_use(
-                crate::admission::UseSite::Access(span, step),
+                crate::typed::contract::UseSite::Access(span, step),
                 callee,
             );
         }

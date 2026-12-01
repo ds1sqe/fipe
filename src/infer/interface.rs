@@ -1,17 +1,17 @@
 //! Queries use original declarations and disposable inference/cache state.
 use super::Infer;
 use crate::{
-    admission::{
-        Error, Interface, Limits, Meter, SourceContract, SourceExpression,
-    },
+    admission::Interface,
     ast::{
         self, Entry, ExprId, ExprKind, ItemKind, PatternId, PatternKind,
         TypeId, TypeKind,
     },
     decl::{Declarations, Kind},
     library::SourceContext,
+    meter::{Error, InterfaceMeter as Meter, Limits},
     resolve::{self, Origin, Resolved, Target},
     token::Span,
+    typed::contract::{SourceContract, SourceExpression},
     typed::{self, Selected},
     types::{Obligation, Type, TypeName, Var},
 };
@@ -115,7 +115,7 @@ impl Atoms {
     /// as no atoms rather than a panic.
     fn get(&self) -> &[Atom] {
         self.ready.get_or_init(|| {
-            use crate::admission::cache::{Codec, Reader};
+            use crate::codec::{Codec, Reader};
             let mut input = Reader::new(&self.stored);
             <Vec<Atom> as Codec>::get(&mut input)
                 .ok()
@@ -132,10 +132,10 @@ impl Atoms {
             return Some(self.stored.clone());
         }
         let atoms = self.get();
-        let mut inner = crate::admission::cache::Writer::new();
+        let mut inner = crate::codec::Writer::new();
         inner.uint(atoms.len() as u64);
         for atom in atoms {
-            crate::admission::cache::Codec::put(atom, &mut inner);
+            crate::codec::Codec::put(atom, &mut inner);
         }
         inner.finish()
     }
@@ -147,8 +147,8 @@ impl core::fmt::Debug for Atoms {
 }
 // Encoded apart, with their own text table, so a decode can keep the bytes
 // and leave them for `Atoms::get`.
-impl crate::admission::cache::Codec for Atoms {
-    fn put(&self, out: &mut crate::admission::cache::Writer) {
+impl crate::codec::Codec for Atoms {
+    fn put(&self, out: &mut crate::codec::Writer) {
         if !self.stored.is_empty() {
             out.blob(&self.stored);
             return;
@@ -158,23 +158,21 @@ impl crate::admission::cache::Codec for Atoms {
             None => out.fail(),
         }
     }
-    fn get(
-        input: &mut crate::admission::cache::Reader<'_>,
-    ) -> crate::admission::cache::codec::Result<Self> {
+    fn get(input: &mut crate::codec::Reader<'_>) -> crate::codec::Result<Self> {
         Ok(Self {
             ready: core::cell::OnceCell::new(),
             stored: input.blob()?.to_vec(),
         })
     }
 }
-crate::admission::cache::codec::codec_struct!(Projection {
+crate::codec::codec_struct!(Projection {
     identity,
     available,
     atoms,
     modules,
     members
 });
-crate::admission::cache::codec::codec_struct!(Identity {
+crate::codec::codec_struct!(Identity {
     origin,
     owner,
     name,
@@ -183,7 +181,7 @@ crate::admission::cache::codec::codec_struct!(Identity {
     owner_shape,
     binders
 });
-crate::admission::cache::codec::codec_enum!(Atom {
+crate::codec::codec_enum!(Atom {
     Tag(a),
     Count(a),
     Bool(a),
@@ -214,8 +212,8 @@ impl Projection {
     /// dropped again before they are written.
     pub(crate) fn cache_copy(
         &self,
-        meter: &mut crate::admission::transfer::Meter,
-    ) -> Result<Self, crate::admission::TransferError> {
+        meter: &mut crate::meter::Meter,
+    ) -> Result<Self, crate::meter::TransferError> {
         let Some(stored) = self.atoms.encoded() else {
             // Too deep to store; the entry is refused when it is written.
             return self.transfer_copy(meter);
@@ -243,9 +241,9 @@ impl Projection {
     )]
     pub(crate) fn transfer_copy(
         &self,
-        meter: &mut crate::admission::transfer::Meter,
-    ) -> Result<Self, crate::admission::TransferError> {
-        use crate::admission::TransferBound;
+        meter: &mut crate::meter::Meter,
+    ) -> Result<Self, crate::meter::TransferError> {
+        use crate::meter::TransferBound;
         meter.node()?;
         meter.add(TransferBound::Bytes, 25)?;
         let mut copied = Self {
@@ -383,23 +381,16 @@ impl Projection {
                         crate::types::Lit::Float { whole } => {
                             meter.add(TransferBound::Bytes, 1)?;
                             crate::types::Lit::Float {
-                                whole:
-                                    whole
-                                        .as_ref()
-                                        .map(|(negative, magnitude)| {
-                                            meter
-                                                .add(TransferBound::Bytes, 1)?;
-                                            Ok::<
-                                                _,
-                                                crate::admission::TransferError,
-                                            >(
-                                                (
-                                                *negative,
-                                                meter.magnitude(magnitude)?,
-                                            )
-                                            )
-                                        })
-                                        .transpose()?,
+                                whole: whole
+                                    .as_ref()
+                                    .map(|(negative, magnitude)| {
+                                        meter.add(TransferBound::Bytes, 1)?;
+                                        Ok::<_, crate::meter::TransferError>((
+                                            *negative,
+                                            meter.magnitude(magnitude)?,
+                                        ))
+                                    })
+                                    .transpose()?,
                             }
                         }
                         crate::types::Lit::Text => crate::types::Lit::Text,
@@ -434,9 +425,9 @@ impl Projection {
 impl Identity {
     fn transfer_copy(
         &self,
-        meter: &mut crate::admission::transfer::Meter,
-    ) -> Result<Self, crate::admission::TransferError> {
-        use crate::admission::TransferBound;
+        meter: &mut crate::meter::Meter,
+    ) -> Result<Self, crate::meter::TransferError> {
+        use crate::meter::TransferBound;
         meter.node()?;
         meter.add(TransferBound::Bytes, 11)?;
         let mut copied = Self {
@@ -549,7 +540,7 @@ pub fn check_context_bounded(
     declarations: &Declarations,
     context: SourceContext<'_>,
     limits: Limits,
-    run: Rc<crate::admission::RunMeter>,
+    run: Rc<crate::meter::RunMeter>,
 ) -> Result<Interface, Error> {
     check_mode(declarations, context, limits, true, Some(run))
 }
@@ -566,7 +557,7 @@ fn check_mode(
     context: SourceContext<'_>,
     limits: Limits,
     capture_intrinsics: bool,
-    run: Option<Rc<crate::admission::RunMeter>>,
+    run: Option<Rc<crate::meter::RunMeter>>,
 ) -> Result<Interface, Error> {
     #[cfg(test)]
     let mut probes = Probes {
@@ -598,7 +589,7 @@ fn check_with(
     context: SourceContext<'_>,
     limits: Limits,
     capture_intrinsics: bool,
-    run: Option<Rc<crate::admission::RunMeter>>,
+    run: Option<Rc<crate::meter::RunMeter>>,
     probes: &mut Probes,
 ) -> Result<Interface, Error> {
     let files = context.files;
@@ -700,7 +691,7 @@ fn check_with(
                 let (slots, result, self_spot) =
                     query.signature(&scope, annotation, &mut vars);
                 query.original_signature(
-                    crate::admission::Member {
+                    crate::typed::contract::Member {
                         origin: home.clone(),
                         owner: None,
                         name: declaration.name.clone(),
@@ -853,7 +844,7 @@ fn check_with(
         probes.usage = Some(meter.usage());
     }
     Ok(Interface {
-        members: Rc::new(crate::admission::Contracts(sources)),
+        members: Rc::new(crate::typed::contract::Contracts(sources)),
         projections: Rc::new(projections),
         checked: Rc::new(checked),
     })
@@ -864,7 +855,7 @@ fn check_with(
 pub fn preflight_declarations(
     declarations: &Declarations,
     limits: Limits,
-    run: Rc<crate::admission::RunMeter>,
+    run: Rc<crate::meter::RunMeter>,
 ) -> Result<(), Error> {
     preflight_context(declarations, &[], &mut Meter::with_run(limits, run))
         .map(|_| ())
@@ -876,7 +867,7 @@ pub fn copy_files_without(
     files: &[(String, ast::Module)],
     without: &[String],
     limits: Limits,
-    run: Rc<crate::admission::RunMeter>,
+    run: Rc<crate::meter::RunMeter>,
 ) -> Result<Vec<(String, ast::Module)>, Error> {
     let mut meter = Meter::with_run(limits, run);
     let mut copied = Vec::new();
@@ -886,7 +877,7 @@ pub fn copy_files_without(
             meter.work(
                 (name.len() as u64).checked_add(stem.len() as u64).ok_or(
                     Error::LimitExceeded {
-                        bound: crate::admission::Bound::Work,
+                        bound: crate::meter::Bound::Work,
                     },
                 )?,
             )?;
@@ -942,7 +933,7 @@ fn preflight_context(
             (namespace.module.entries.len() as u64)
                 .checked_mul(2)
                 .ok_or(Error::LimitExceeded {
-                    bound: crate::admission::Bound::Work,
+                    bound: crate::meter::Bound::Work,
                 })?,
         )?;
         if let Some(error) = crate::decl::resource_errors(namespace).first() {
@@ -970,7 +961,7 @@ fn preflight_context(
         meter.work(namespace.name.len() as u64)?;
         meter.work((namespace.name.len() as u64).checked_mul(4).ok_or(
             Error::LimitExceeded {
-                bound: crate::admission::Bound::Work,
+                bound: crate::meter::Bound::Work,
             },
         )?)?;
         if !crate::decl::valid_module_name(&namespace.name)
@@ -1151,7 +1142,7 @@ pub fn corresponding(
     required: &Interface,
     index: usize,
     limits: Limits,
-    run: Rc<crate::admission::RunMeter>,
+    run: Rc<crate::meter::RunMeter>,
 ) -> Result<usize, Error> {
     let mut meter = Meter::with_run(limits, run);
     meter.work(1)?;
@@ -1598,7 +1589,7 @@ struct Projector<'a> {
     checked: Vec<typed::DeclaredExpression>,
     code_active: BTreeSet<(Origin, usize)>,
     contexts: Vec<SourceContract>,
-    named_contexts: Vec<crate::admission::Named>,
+    named_contexts: Vec<crate::typed::contract::Named>,
     named_seen: BTreeSet<TypeName>,
     arenas: BTreeMap<Origin, Rc<ast::Module>>,
     source_cache: BTreeMap<(Origin, Span), Rc<SourceContract>>,
@@ -1833,7 +1824,7 @@ impl<'a> Projector<'a> {
     }
     fn named_schema(
         &mut self,
-        named: &crate::admission::Named,
+        named: &crate::typed::contract::Named,
     ) -> Result<(), Error> {
         if let Some(name) = nominal(&named.shape.ty) {
             self.modules.insert(name.origin.clone());
@@ -2593,7 +2584,7 @@ impl<'a> Projector<'a> {
                 Type::Var(var) => replacements.push((*var, argument.clone())),
                 Type::Rigid(name) => {
                     next = next.checked_add(1).ok_or(Error::LimitExceeded {
-                        bound: crate::admission::Bound::Nodes,
+                        bound: crate::meter::Bound::Nodes,
                     })?;
                     let var = Var(next);
                     rigid.push((name.clone(), var));
@@ -3230,7 +3221,7 @@ impl<'a> Projector<'a> {
         let source_module = self.arena(origin)?;
         let places = slots
             .iter()
-            .map(|slot| crate::admission::Place {
+            .map(|slot| crate::typed::contract::Place {
                 place: slot.place_kind.clone(),
                 ty: slot.ty.clone(),
                 default: slot.value.map(|value| SourceExpression {
@@ -3241,7 +3232,7 @@ impl<'a> Projector<'a> {
             })
             .collect();
         Ok(query.finish_source_contract(
-            crate::admission::Member {
+            crate::typed::contract::Member {
                 origin: origin.clone(),
                 owner,
                 name: super::last(name),
@@ -3748,12 +3739,18 @@ impl<'a> Projector<'a> {
         self.count(uses.len())?;
         for (site, usage) in uses {
             let (kind, index) = match site {
-                crate::admission::UseSite::Callee(_) => (0, 0),
-                crate::admission::UseSite::Access(_, index) => (1, *index),
-                crate::admission::UseSite::Pattern(_) => (2, 0),
-                crate::admission::UseSite::Cast(_) => (3, 0),
-                crate::admission::UseSite::Member(_, index) => (4, *index),
-                crate::admission::UseSite::Default(_, index) => (5, *index),
+                crate::typed::contract::UseSite::Callee(_) => (0, 0),
+                crate::typed::contract::UseSite::Access(_, index) => {
+                    (1, *index)
+                }
+                crate::typed::contract::UseSite::Pattern(_) => (2, 0),
+                crate::typed::contract::UseSite::Cast(_) => (3, 0),
+                crate::typed::contract::UseSite::Member(_, index) => {
+                    (4, *index)
+                }
+                crate::typed::contract::UseSite::Default(_, index) => {
+                    (5, *index)
+                }
             };
             self.tag(kind)?;
             self.count(index)?;
@@ -4521,7 +4518,7 @@ fn charge_metadata(
         .and_then(|n| n.checked_add(1));
     let cost = width.and_then(|n| entries.checked_mul(n)).ok_or(
         Error::LimitExceeded {
-            bound: crate::admission::Bound::Work,
+            bound: crate::meter::Bound::Work,
         },
     )?;
     meter.work(cost)?;
@@ -4529,7 +4526,7 @@ fn charge_metadata(
         let count = table.len() as u64;
         meter.work(count.checked_mul(count).ok_or(
             Error::LimitExceeded {
-                bound: crate::admission::Bound::Work,
+                bound: crate::meter::Bound::Work,
             },
         )?)?;
         for declaration in table {

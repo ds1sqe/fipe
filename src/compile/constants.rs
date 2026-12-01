@@ -72,13 +72,13 @@ impl Builder<'_, '_> {
         let mut work = 8_u64;
         let mut magnitude = |n: &Magnitude| -> super::Lowered<()> {
             let limbs = u64::try_from(n.bit_length().div_ceil(64))
-                .map_err(|_| crate::admission::RunBound::Work)?;
+                .map_err(|_| crate::meter::RunBound::Work)?;
             let chunks = u64::try_from(n.bit_length().div_ceil(63))
-                .map_err(|_| crate::admission::RunBound::Work)?;
+                .map_err(|_| crate::meter::RunBound::Work)?;
             if !constructing {
                 work = work
                     .checked_add(limbs)
-                    .ok_or(crate::admission::RunBound::Work)?;
+                    .ok_or(crate::meter::RunBound::Work)?;
                 return Ok(());
             }
             // Covers cloned limbs, decimal division scratch/chunks and spelling.
@@ -89,20 +89,20 @@ impl Builder<'_, '_> {
                 })
                 .and_then(|n| n.checked_add(limbs))
                 .and_then(|n| n.checked_add(chunks.checked_mul(64)?))
-                .ok_or(crate::admission::RunBound::Work)?;
+                .ok_or(crate::meter::RunBound::Work)?;
             work = work
                 .checked_add(conversion)
-                .ok_or(crate::admission::RunBound::Work)?;
+                .ok_or(crate::meter::RunBound::Work)?;
             edges = edges
                 .checked_add(
                     usize::try_from(
                         limbs
                             .checked_add(chunks)
-                            .ok_or(crate::admission::RunBound::Edges)?,
+                            .ok_or(crate::meter::RunBound::Edges)?,
                     )
-                    .map_err(|_| crate::admission::RunBound::Edges)?,
+                    .map_err(|_| crate::meter::RunBound::Edges)?,
                 )
-                .ok_or(crate::admission::RunBound::Edges)?;
+                .ok_or(crate::meter::RunBound::Edges)?;
             Ok(())
         };
         match form {
@@ -117,25 +117,25 @@ impl Builder<'_, '_> {
                 work = work
                     .checked_add(
                         u64::try_from(text.len())
-                            .map_err(|_| crate::admission::RunBound::Work)?,
+                            .map_err(|_| crate::meter::RunBound::Work)?,
                     )
-                    .ok_or(crate::admission::RunBound::Work)?;
+                    .ok_or(crate::meter::RunBound::Work)?;
             }
             ir::Form::Bytes(bytes) => {
                 if constructing {
                     nodes = nodes
                         .checked_add(bytes.len())
-                        .ok_or(crate::admission::RunBound::Nodes)?;
+                        .ok_or(crate::meter::RunBound::Nodes)?;
                     edges = edges
                         .checked_add(bytes.len())
-                        .ok_or(crate::admission::RunBound::Edges)?;
+                        .ok_or(crate::meter::RunBound::Edges)?;
                 }
                 work = work
                     .checked_add(
                         u64::try_from(bytes.len())
-                            .map_err(|_| crate::admission::RunBound::Work)?,
+                            .map_err(|_| crate::meter::RunBound::Work)?,
                     )
-                    .ok_or(crate::admission::RunBound::Work)?;
+                    .ok_or(crate::meter::RunBound::Work)?;
             }
             ir::Form::Unit => {}
         }

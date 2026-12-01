@@ -275,7 +275,7 @@ impl<'a> Builder<'_, 'a> {
             0,
             keys.len()
                 .checked_mul(2)
-                .ok_or(crate::admission::RunBound::Edges)?,
+                .ok_or(crate::meter::RunBound::Edges)?,
             u64::try_from(keys.len()).unwrap_or(u64::MAX),
         )?;
         let blocks = keys

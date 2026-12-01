@@ -271,7 +271,10 @@ impl Store {
         }
     }
 
-    pub fn capture_host_target(&self, target: crate::admission::IndexedTarget) {
+    pub fn capture_host_target(
+        &self,
+        target: crate::typed::contract::IndexedTarget,
+    ) {
         if target.origin == Origin::Prelude
             || self.tables().host_targets.contains(&target)
         {
@@ -316,16 +319,16 @@ impl Store {
         node: usize,
         dispatch: usize,
         row: usize,
-        meter: Option<&crate::admission::RunMeter>,
+        meter: Option<&crate::meter::RunMeter>,
     ) {
         let mut tables = self.tables.borrow_mut();
         if let Some(meter) = meter {
             let result = (|| {
                 meter.work(
                     u64::try_from(tables.instantiations.len())
-                        .map_err(|_| crate::admission::RunBound::Work)?
+                        .map_err(|_| crate::meter::RunBound::Work)?
                         .checked_add(1)
-                        .ok_or(crate::admission::RunBound::Work)?,
+                        .ok_or(crate::meter::RunBound::Work)?,
                 )?;
                 meter.edges(2)
             })();
@@ -364,9 +367,9 @@ impl Store {
 
     append! {
         push_instantiation: instantiations, ir::Instantiation;
-        push_host_target: host_targets, crate::admission::IndexedTarget;
-        push_host_use: host_uses, crate::admission::IndexedUse;
-        push_host_row: host_rows, crate::admission::IndexedRow;
+        push_host_target: host_targets, crate::typed::contract::IndexedTarget;
+        push_host_use: host_uses, crate::typed::contract::IndexedUse;
+        push_host_row: host_rows, crate::typed::contract::IndexedRow;
         push_host_checked: host_checked, crate::typed::DeclaredExpression;
         push_key: keys, alloc::string::String;
         push_meaning: meanings, ir::Meaning;
@@ -401,7 +404,8 @@ impl Store {
             .as_ref()
             .map_or(0, |journal| journal.mark.host_uses);
         for usage in &mut self.tables.borrow_mut().host_uses[first..] {
-            let cast = matches!(usage.site, crate::admission::UseSite::Cast(_));
+            let cast =
+                matches!(usage.site, crate::typed::contract::UseSite::Cast(_));
             if usage.node == from && !(keep_cast && cast) {
                 usage.node = to;
             }
@@ -600,7 +604,7 @@ impl Index {
         &self,
         journal: &Journal,
         copier: &crate::admission::producer::Copier,
-    ) -> Result<crate::admission::producer::TableCopy, crate::admission::RunBound>
+    ) -> Result<crate::admission::producer::TableCopy, crate::meter::RunBound>
     {
         use crate::admission::producer::TableCopy;
         let mut preview = TableCopy(copier.tables(&self.tables())?);

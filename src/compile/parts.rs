@@ -182,7 +182,7 @@ impl<'a> Builder<'_, 'a> {
                         1,
                         count
                             .checked_add(1)
-                            .ok_or(crate::admission::RunBound::Edges)?,
+                            .ok_or(crate::meter::RunBound::Edges)?,
                         u64::try_from(count).unwrap_or(u64::MAX),
                     )?;
                     let (shape, parts): (Shape, Vec<_>) = match &pattern.kind {

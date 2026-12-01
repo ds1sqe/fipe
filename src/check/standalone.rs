@@ -265,7 +265,7 @@ impl Execution<'_> {
                             | Value::Meaning(_)
                             | Value::Packed(_)
                     ) {
-                        Err(crate::admission::RunError::InvalidReply)
+                        Err(crate::meter::RunError::InvalidReply)
                     } else {
                         Ok(())
                     }

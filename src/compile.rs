@@ -27,7 +27,7 @@ pub(crate) use constants::{host_reader, prelude_operation, runs_reader};
 use core::cell::{Cell, Ref};
 use patterns::build_function;
 
-type Lowered<T> = Result<T, crate::admission::RunBound>;
+type Lowered<T> = Result<T, crate::meter::RunBound>;
 
 /// Lower a checked unit to the program every backend consumes.
 ///
@@ -104,7 +104,7 @@ fn lower_evaluation(
     unit: &ir::Unit,
     node: usize,
     contexts: &[usize],
-    meter: Option<Rc<crate::admission::RunMeter>>,
+    meter: Option<Rc<crate::meter::RunMeter>>,
 ) -> Result<admission::Compiled, admission::EvaluationError> {
     let tables = unit.tables();
     let mut lowering = Lowering::new(
@@ -154,10 +154,10 @@ fn lower_evaluation(
 )]
 pub(crate) fn constant_value(
     root: &ir::Constant,
-    meter: Option<&Rc<crate::admission::RunMeter>>,
+    meter: Option<&Rc<crate::meter::RunMeter>>,
 ) -> Lowered<Value> {
     use crate::{
-        admission::RunBound,
+        meter::RunBound,
         value::{
             resource::{DataCharge, Values},
             Packed, Record,
@@ -169,7 +169,7 @@ pub(crate) fn constant_value(
     }
     let pay = |nodes, edges, work| -> Lowered<()> {
         if let Some(meter) = meter {
-            meter.reserve(crate::admission::Charges {
+            meter.reserve(crate::meter::Charges {
                 nodes,
                 edges,
                 work,
@@ -322,7 +322,7 @@ pub(crate) fn constant_value(
 fn stored(
     tables: &ir::Tables,
     destructured: bool,
-    meter: Option<&crate::admission::RunMeter>,
+    meter: Option<&crate::meter::RunMeter>,
 ) -> Lowered<Vec<bool>> {
     if let Some(meter) = meter {
         meter.edges(tables.definitions.len())?;
@@ -332,7 +332,7 @@ fn stored(
                 .and_then(|n| {
                     n.checked_add(u64::try_from(tables.definitions.len()).ok()?)
                 })
-                .ok_or(crate::admission::RunBound::Work)?,
+                .ok_or(crate::meter::RunBound::Work)?,
         )?;
     }
     let mut stored = alloc::vec![false; tables.definitions.len()];
@@ -353,7 +353,7 @@ fn mark_stored(
     tables: &ir::Tables,
     pattern: &ir::Pattern,
     stored: &mut [bool],
-    meter: Option<&crate::admission::RunMeter>,
+    meter: Option<&crate::meter::RunMeter>,
 ) -> Lowered<()> {
     use ir::PatternKind as P;
     if let Some(meter) = meter {
@@ -418,7 +418,7 @@ struct Lowering<'a> {
     bodies: Vec<mir::Body>,
     host_bodies: Vec<Vec<crate::admission::BodyRecord>>,
     admission_shapes: Option<Vec<Option<admission::BodyShape>>>,
-    admission_meter: Option<Rc<crate::admission::RunMeter>>,
+    admission_meter: Option<Rc<crate::meter::RunMeter>>,
     constants: Vec<Value>,
     receiver_adapters: Vec<mir::ReceiverAdapter>,
     receiver_contexts: Vec<Option<mir::ReceiverContext>>,
@@ -458,7 +458,7 @@ impl<'a> Lowering<'a> {
     fn new(
         tables: &'a Ref<'a, ir::Tables>,
         stored: Vec<bool>,
-        meter: Option<Rc<crate::admission::RunMeter>>,
+        meter: Option<Rc<crate::meter::RunMeter>>,
     ) -> Lowered<Self> {
         if let Some(meter) = &meter {
             let edges = tables
@@ -466,8 +466,8 @@ impl<'a> Lowering<'a> {
                 .len()
                 .checked_mul(2)
                 .and_then(|n| n.checked_add(tables.tests.len()))
-                .ok_or(crate::admission::RunBound::Edges)?;
-            meter.reserve(crate::admission::Charges {
+                .ok_or(crate::meter::RunBound::Edges)?;
+            meter.reserve(crate::meter::Charges {
                 nodes: 1,
                 edges,
                 work: u64::try_from(edges).unwrap_or(u64::MAX),
@@ -900,7 +900,7 @@ impl Lowering<'_> {
 fn same(
     a: &Value,
     b: &Value,
-    meter: Option<&crate::admission::RunMeter>,
+    meter: Option<&crate::meter::RunMeter>,
 ) -> Lowered<bool> {
     let pay = |edges, work| -> Lowered<()> {
         if let Some(meter) = meter {
@@ -949,7 +949,7 @@ fn same(
                             .max(b.magnitude.bit_length())
                             .div_ceil(64),
                     )
-                    .map_err(|_| crate::admission::RunBound::Work)?,
+                    .map_err(|_| crate::meter::RunBound::Work)?,
                 )?;
                 if a != b {
                     return Ok(false);
@@ -960,7 +960,7 @@ fn same(
                 pay(
                     0,
                     u64::try_from(a.len().min(b.len()))
-                        .map_err(|_| crate::admission::RunBound::Work)?,
+                        .map_err(|_| crate::meter::RunBound::Work)?,
                 )?;
                 if a != b {
                     return Ok(false);
@@ -984,7 +984,7 @@ fn same(
         pay(
             parts.0.len(),
             u64::try_from(parts.0.len())
-                .map_err(|_| crate::admission::RunBound::Work)?,
+                .map_err(|_| crate::meter::RunBound::Work)?,
         )?;
         pending.extend(parts.0.iter().zip(parts.1).rev());
     }

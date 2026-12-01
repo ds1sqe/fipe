@@ -359,7 +359,7 @@ impl Infer<'_> {
             if !matches!(head, Type::Var(_) | Type::Rigid(_)) {
                 if let Some(callee) = self.self_function("eq", &head, span) {
                     self.record_host_use(
-                        crate::admission::UseSite::Pattern(span),
+                        crate::typed::contract::UseSite::Pattern(span),
                         &callee,
                     );
                     if let Some(spots) = &callee.spots {

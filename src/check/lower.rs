@@ -46,7 +46,7 @@ pub fn declaration_names(
 
 #[derive(Clone, Debug, Default)]
 pub struct Index {
-    instantiation_meter: Option<Rc<crate::admission::RunMeter>>,
+    instantiation_meter: Option<Rc<crate::meter::RunMeter>>,
     pub(super) fragment_start: Option<usize>,
     store: session::Store,
     namespaces: BTreeMap<Origin, usize>,
@@ -174,10 +174,10 @@ impl Index {
     fn type_input_with(
         &mut self,
         input: TypeInput<'_>,
-        meter: Option<&crate::admission::RunMeter>,
-    ) -> Result<ir::Type, crate::admission::RunBound> {
+        meter: Option<&crate::meter::RunMeter>,
+    ) -> Result<ir::Type, crate::meter::RunBound> {
         use crate::{
-            admission::{Charges, RunBound},
+            meter::{Charges, RunBound},
             value::resource::Forest,
         };
         enum Shape {
@@ -424,7 +424,7 @@ impl Index {
 
     pub(crate) fn capture_instantiations(
         &mut self,
-        meter: Option<Rc<crate::admission::RunMeter>>,
+        meter: Option<Rc<crate::meter::RunMeter>>,
     ) {
         self.instantiation_meter = meter;
     }
@@ -455,11 +455,11 @@ impl Index {
                     parameters
                         .len()
                         .checked_add(arguments.len())
-                        .ok_or(crate::admission::RunBound::Edges)?,
+                        .ok_or(crate::meter::RunBound::Edges)?,
                 )?;
                 meter.work(
                     u64::try_from(parameters.len())
-                        .map_err(|_| crate::admission::RunBound::Work)?,
+                        .map_err(|_| crate::meter::RunBound::Work)?,
                 )?;
                 parameters.clone()
             };
@@ -478,10 +478,7 @@ impl Index {
                     Some(&meter),
                 )?);
             }
-            Ok::<_, crate::admission::RunBound>(Some((
-                target,
-                Rc::new(bindings),
-            )))
+            Ok::<_, crate::meter::RunBound>(Some((target, Rc::new(bindings))))
         })();
         // A failed proof capture leaves the shared preparation meter exhausted;
         // checked compilation refuses that same bound before running or publishing.
@@ -502,7 +499,7 @@ impl Index {
         if let Some((target, bindings)) = evidence {
             if let Some(meter) = &self.instantiation_meter {
                 if meter
-                    .reserve(crate::admission::Charges {
+                    .reserve(crate::meter::Charges {
                         nodes: 1,
                         edges: 3,
                         work: 3,
@@ -537,8 +534,8 @@ impl Index {
 
     pub(crate) fn precharge_shape_roles(
         prepared: &Prepared<'_>,
-        meter: &crate::admission::RunMeter,
-    ) -> Result<(), crate::admission::RunBound> {
+        meter: &crate::meter::RunMeter,
+    ) -> Result<(), crate::meter::RunBound> {
         for source in &prepared.sources {
             meter.work(1)?;
             for shape in &source.typed.shapes {
@@ -546,7 +543,7 @@ impl Index {
                 // Shape retention and physical Meaning completion each copy roles.
                 let copies =
                     shape.parameter_kinds.len().checked_mul(2).ok_or_else(
-                        || meter.refuse(crate::admission::RunBound::Edges),
+                        || meter.refuse(crate::meter::RunBound::Edges),
                     )?;
                 meter.edges(copies)?;
             }
@@ -944,8 +941,8 @@ impl Index {
     fn record_contract_use(
         &mut self,
         source: &Source<'_>,
-        site: crate::admission::UseSite,
-        usage: &crate::admission::ContractUse,
+        site: crate::typed::contract::UseSite,
+        usage: &crate::typed::contract::ContractUse,
         node: usize,
     ) {
         let mut usage = usage.clone();
@@ -965,14 +962,15 @@ impl Index {
             .iter()
             .map(|ty| self.source_ty(source, ty))
             .collect();
-        self.store.push_host_use(crate::admission::IndexedUse {
-            node,
-            origin: source.home.clone(),
-            site,
-            usage,
-            callable,
-            meanings,
-        });
+        self.store
+            .push_host_use(crate::typed::contract::IndexedUse {
+                node,
+                origin: source.home.clone(),
+                site,
+                usage,
+                callable,
+                meanings,
+            });
     }
 }
 

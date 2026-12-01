@@ -4,13 +4,13 @@ use super::{
     Callee, Infer, LexicalFacts, Slot,
 };
 use crate::{
-    admission::{
-        ContractUse, Member, Named, Place, SourceContract, SourceExpression,
-        UseSite,
-    },
     ast::{self, Entry, ItemKind},
     resolve::Origin,
     token::Span,
+    typed::contract::{
+        ContractUse, Member, Named, Place, SourceContract, SourceExpression,
+        UseSite,
+    },
     types::{Obligation, Scheme, Type, Var},
 };
 use alloc::{collections::BTreeSet, rc::Rc, vec::Vec};

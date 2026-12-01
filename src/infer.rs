@@ -42,7 +42,10 @@ use crate::{
     frame::Frame,
     resolve::{Origin, Resolved, Target},
     token::Span,
-    typed::Typed,
+    typed::{
+        contract::{ContractUse, SourceContract, UseSite},
+        Typed,
+    },
     types::{replace, Lit, Mismatch, Obligation, Scheme, Subst, Type, Var},
 };
 use alloc::{collections::BTreeMap, rc::Rc, string::String, vec, vec::Vec};
@@ -362,8 +365,7 @@ struct LexicalFacts {
     tests: Vec<crate::typed::Test>,
     default_instances:
         BTreeMap<(usize, usize, usize), crate::typed::DeclaredExpression>,
-    host_uses:
-        BTreeMap<crate::admission::UseSite, crate::admission::ContractUse>,
+    host_uses: BTreeMap<UseSite, ContractUse>,
     member_contracts:
         BTreeMap<crate::typed::MemberContractUse, crate::typed::MemberContract>,
     member_contract_reads:
@@ -515,8 +517,7 @@ struct State {
     pending_defaults: Vec<PendingDefault>,
     default_instances:
         BTreeMap<(usize, usize, usize), crate::typed::DeclaredExpression>,
-    host_uses:
-        BTreeMap<crate::admission::UseSite, crate::admission::ContractUse>,
+    host_uses: BTreeMap<UseSite, ContractUse>,
     member_contracts:
         BTreeMap<crate::typed::MemberContractUse, crate::typed::MemberContract>,
     member_contract_reads:
@@ -988,8 +989,8 @@ impl Head {
     pub(crate) fn transfer_copy(
         &self,
         meter: &mut crate::meter::Meter,
-    ) -> Result<Self, crate::admission::TransferError> {
-        use crate::admission::TransferBound;
+    ) -> Result<Self, crate::meter::TransferError> {
+        use crate::meter::TransferBound;
         meter.node()?;
         meter.add(
             TransferBound::Bytes,
@@ -1095,7 +1096,7 @@ struct ContractBindingUse {
 /// A value about to be applied.
 #[derive(Clone, Debug)]
 struct Callee {
-    source_contract: Option<Rc<crate::admission::SourceContract>>,
+    source_contract: Option<Rc<SourceContract>>,
     contract_binding: Option<ContractBindingUse>,
     owner: Option<Type>,
     selected: Option<crate::typed::Selected>,
@@ -1181,8 +1182,7 @@ struct Infer<'a> {
     capture_contracts: bool,
     /// Only the private original-context projector captures Prelude contracts.
     capture_intrinsics: bool,
-    source_contracts:
-        BTreeMap<(Origin, Span), Rc<crate::admission::SourceContract>>,
+    source_contracts: BTreeMap<(Origin, Span), Rc<SourceContract>>,
     contract_modules: BTreeMap<Origin, Rc<Module>>,
     module: &'a Module,
     resolved: &'a Resolved,

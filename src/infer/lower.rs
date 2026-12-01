@@ -758,7 +758,7 @@ impl<'a> Infer<'a> {
                     }
                 }
                 let source_contract = self.original_signature(
-                    crate::admission::Member {
+                    crate::typed::contract::Member {
                         origin: origin.clone(),
                         owner: None,
                         name: name.into(),
@@ -980,7 +980,7 @@ impl<'a> Infer<'a> {
         self_slot: Option<usize>,
         vars: Vars,
         span: Span,
-        source: Option<alloc::rc::Rc<crate::admission::SourceContract>>,
+        source: Option<alloc::rc::Rc<crate::typed::contract::SourceContract>>,
     ) -> Callee {
         let meanings = source.as_ref().map_or_else(Vec::new, |source| {
             self.declared_source_arguments(source, &vars)

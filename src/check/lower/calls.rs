@@ -288,7 +288,7 @@ impl Index {
                 let origin = home_origin(&source.home, origin);
                 let index = self.definitions[&(origin.clone(), *site)];
                 self.store.capture_host_target(
-                    crate::admission::IndexedTarget {
+                    crate::typed::contract::IndexedTarget {
                         origin,
                         site: *site,
                         target: ir::Implementation::Definition {
@@ -344,7 +344,7 @@ impl Index {
                     index
                 };
                 self.store.capture_host_target(
-                    crate::admission::IndexedTarget {
+                    crate::typed::contract::IndexedTarget {
                         origin,
                         site: *site,
                         target: ir::Implementation::Declared(index),
@@ -503,13 +503,15 @@ impl Index {
                         .iter()
                         .map(|ty| self.source_ty(source, ty))
                         .collect();
-                    self.store.push_host_row(crate::admission::IndexedRow {
-                        dispatch: index,
-                        row: row_index,
-                        usage,
-                        callable,
-                        meanings,
-                    });
+                    self.store.push_host_row(
+                        crate::typed::contract::IndexedRow {
+                            dispatch: index,
+                            row: row_index,
+                            usage,
+                            callable,
+                            meanings,
+                        },
+                    );
                 }
                 self.store.push_row(index, row);
             }

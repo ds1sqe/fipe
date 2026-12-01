@@ -1,10 +1,11 @@
 //! Standalone resource pricing uses checked source contracts. The header fact
 //! still governs a session, whose saved values can come from earlier lines.
 use crate::{
-    admission::{RunBound, RunLimits, RunMeter, SourceContract},
     ir::{self, Assessment, Ingress},
+    meter::{RunBound, RunLimits, RunMeter},
     resolve::Origin,
     token::Span,
+    typed::contract::SourceContract,
     types::Type,
 };
 use alloc::{collections::BTreeMap, vec};

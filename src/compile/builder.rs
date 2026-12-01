@@ -112,8 +112,8 @@ impl<'l, 'a> Builder<'l, 'a> {
 
     pub(super) fn creation_instantiations(
         &self,
-        meter: &crate::admission::RunMeter,
-    ) -> Result<Vec<CreationSite>, crate::admission::RunBound> {
+        meter: &crate::meter::RunMeter,
+    ) -> Result<Vec<CreationSite>, crate::meter::RunBound> {
         let mut found = Vec::new();
         for (block_index, block) in self.blocks.iter().enumerate() {
             meter.work(1)?;
@@ -142,7 +142,7 @@ impl<'l, 'a> Builder<'l, 'a> {
                     let statement = index
                         .checked_add(usize::from(!block.charged.is_empty()))
                         .and_then(|n| n.checked_add(1))
-                        .ok_or(crate::admission::RunBound::Edges)?;
+                        .ok_or(crate::meter::RunBound::Edges)?;
                     found.push(((block_index, statement), record.clone()));
                 }
             }
@@ -296,9 +296,9 @@ impl<'l, 'a> Builder<'l, 'a> {
                         0,
                         0,
                         u64::try_from(size(&selected.origin).max(size(origin)))
-                            .map_err(|_| crate::admission::RunBound::Work)?
+                            .map_err(|_| crate::meter::RunBound::Work)?
                             .checked_add(1)
-                            .ok_or(crate::admission::RunBound::Work)?,
+                            .ok_or(crate::meter::RunBound::Work)?,
                     )?;
                     if &selected.origin != origin
                         || selected.site != member.declaration
@@ -442,14 +442,14 @@ impl<'l, 'a> Builder<'l, 'a> {
                 .len()
                 .checked_add(1)
                 .and_then(|n| n.checked_mul(labels.len()))
-                .ok_or(crate::admission::RunBound::Work)?;
+                .ok_or(crate::meter::RunBound::Work)?;
             self.lowering.charge(
                 0,
                 0,
                 u64::try_from(comparisons)
-                    .map_err(|_| crate::admission::RunBound::Work)?
+                    .map_err(|_| crate::meter::RunBound::Work)?
                     .checked_add(1)
-                    .ok_or(crate::admission::RunBound::Work)?,
+                    .ok_or(crate::meter::RunBound::Work)?,
             )?;
             if labels.contains(&label) {
                 self.record_contract(
@@ -613,7 +613,7 @@ impl<'l, 'a> Builder<'l, 'a> {
                 self.blocks
                     .len()
                     .checked_add(3)
-                    .ok_or(crate::admission::RunBound::Edges)?,
+                    .ok_or(crate::meter::RunBound::Edges)?,
                 u64::try_from(self.blocks.len()).unwrap_or(u64::MAX),
             )?;
             for open in &self.blocks {
@@ -622,7 +622,7 @@ impl<'l, 'a> Builder<'l, 'a> {
                     .len()
                     .checked_add(open.nodes.len())
                     .and_then(|n| n.checked_add(3))
-                    .ok_or(crate::admission::RunBound::Edges)?;
+                    .ok_or(crate::meter::RunBound::Edges)?;
                 self.lowering.charge(
                     1,
                     edges,

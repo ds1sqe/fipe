@@ -1,6 +1,6 @@
 //! Private creation-site metadata, produced alongside the original compiler MIR.
 use super::{builder::Builder, Lowering};
-use crate::admission::{RunBound, RunMeter};
+use crate::meter::{RunBound, RunMeter};
 use crate::{ir, mir, value::resource::Forest};
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 
@@ -11,7 +11,7 @@ pub(super) fn charge(
     work: u64,
 ) -> Result<(), RunBound> {
     if let Some(meter) = meter {
-        meter.reserve(crate::admission::Charges {
+        meter.reserve(crate::meter::Charges {
             nodes,
             edges,
             work,

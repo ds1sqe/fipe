@@ -792,9 +792,9 @@ fn standalone_pricing(
             Ok(proof) => unit.assessment = Some(proof),
             Err(bound) => {
                 if let Some(context) = context {
-                    context.failed(
-                        crate::admission::PrepareError::LimitExceeded { bound },
-                    );
+                    context.failed(crate::meter::PrepareError::LimitExceeded {
+                        bound,
+                    });
                     return Err(Vec::new());
                 }
                 // Trusted checking can still execute with the full resource policy.
@@ -820,7 +820,7 @@ fn checked_emit(
     context: &crate::admission::producer::CompileContext,
 ) -> Result<crate::ir::Unit, Vec<Error>> {
     let refuse = |bound| {
-        context.failed(crate::admission::PrepareError::LimitExceeded { bound });
+        context.failed(crate::meter::PrepareError::LimitExceeded { bound });
         Vec::new()
     };
     for shape in &typed.shapes {

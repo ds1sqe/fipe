@@ -394,7 +394,7 @@ impl super::Lowering<'_> {
                     0,
                     raw.arity,
                     u64::try_from(raw.arity)
-                        .map_err(|_| crate::admission::RunBound::Work)?,
+                        .map_err(|_| crate::meter::RunBound::Work)?,
                 )?;
                 let mut parameters = Forest::default();
                 for local in &raw.locals[1..=raw.arity] {
@@ -405,13 +405,13 @@ impl super::Lowering<'_> {
                     0,
                     raw.hidden.len(),
                     u64::try_from(raw.hidden.len())
-                        .map_err(|_| crate::admission::RunBound::Work)?,
+                        .map_err(|_| crate::meter::RunBound::Work)?,
                 )?;
                 self.charge(
                     0,
                     raw.hidden.len(),
                     u64::try_from(raw.hidden.len())
-                        .map_err(|_| crate::admission::RunBound::Work)?,
+                        .map_err(|_| crate::meter::RunBound::Work)?,
                 )?;
                 Ok((
                     parameters,
@@ -488,9 +488,9 @@ impl super::Lowering<'_> {
             0,
             0,
             u64::try_from(self.tables.dispatch.len())
-                .map_err(|_| crate::admission::RunBound::Work)?
+                .map_err(|_| crate::meter::RunBound::Work)?
                 .checked_mul(7)
-                .ok_or(crate::admission::RunBound::Work)?,
+                .ok_or(crate::meter::RunBound::Work)?,
         )?;
         Ok({
             if self
@@ -524,7 +524,7 @@ impl super::Lowering<'_> {
             0,
             self.receiver_adapters.len(),
             u64::try_from(self.receiver_adapters.len())
-                .map_err(|_| crate::admission::RunBound::Work)?,
+                .map_err(|_| crate::meter::RunBound::Work)?,
         )?;
         let adapters: Vec<_> = self
             .receiver_adapters
@@ -565,7 +565,7 @@ impl super::Lowering<'_> {
                     0,
                     0,
                     u64::try_from(hidden.len())
-                        .map_err(|_| crate::admission::RunBound::Work)?,
+                        .map_err(|_| crate::meter::RunBound::Work)?,
                 )?;
                 if !hidden.contains(parameter) {
                     self.charge(0, 1, 1)?;
@@ -578,14 +578,14 @@ impl super::Lowering<'_> {
                 0,
                 hidden.len(),
                 u64::try_from(hidden.len())
-                    .map_err(|_| crate::admission::RunBound::Work)?,
+                    .map_err(|_| crate::meter::RunBound::Work)?,
             )?;
             used.extend(hidden.iter().copied());
             self.charge(
                 0,
                 0,
                 u64::try_from(parameters.0.len())
-                    .map_err(|_| crate::admission::RunBound::Work)?,
+                    .map_err(|_| crate::meter::RunBound::Work)?,
             )?;
             for parameter in &parameters.0 {
                 let mut found =
@@ -594,7 +594,7 @@ impl super::Lowering<'_> {
                     0,
                     found.len(),
                     u64::try_from(found.len())
-                        .map_err(|_| crate::admission::RunBound::Work)?,
+                        .map_err(|_| crate::meter::RunBound::Work)?,
                 )?;
                 used.append(&mut found);
             }
@@ -604,7 +604,7 @@ impl super::Lowering<'_> {
                 0,
                 found.len(),
                 u64::try_from(found.len())
-                    .map_err(|_| crate::admission::RunBound::Work)?,
+                    .map_err(|_| crate::meter::RunBound::Work)?,
             )?;
             used.append(&mut found);
             let mut fresh = 0;
@@ -613,7 +613,7 @@ impl super::Lowering<'_> {
                     0,
                     0,
                     u64::try_from(used.len())
-                        .map_err(|_| crate::admission::RunBound::Work)?,
+                        .map_err(|_| crate::meter::RunBound::Work)?,
                 )?;
                 if !used.contains(&fresh) {
                     break;
@@ -626,11 +626,11 @@ impl super::Lowering<'_> {
                 hidden
                     .len()
                     .checked_add(1)
-                    .ok_or(crate::admission::RunBound::Edges)?,
+                    .ok_or(crate::meter::RunBound::Edges)?,
                 u64::try_from(hidden.len())
-                    .map_err(|_| crate::admission::RunBound::Work)?
+                    .map_err(|_| crate::meter::RunBound::Work)?
                     .checked_add(1)
-                    .ok_or(crate::admission::RunBound::Work)?,
+                    .ok_or(crate::meter::RunBound::Work)?,
             )?;
             let mut witnesses = alloc::vec![fresh];
             witnesses.extend(hidden);
@@ -643,7 +643,7 @@ impl super::Lowering<'_> {
                         0,
                         0,
                         u64::try_from(used.len())
-                            .map_err(|_| crate::admission::RunBound::Work)?,
+                            .map_err(|_| crate::meter::RunBound::Work)?,
                     )?;
                     if !used.contains(&result_id) {
                         break;
@@ -688,9 +688,9 @@ impl super::Lowering<'_> {
                 0,
                 parameters.0.len(),
                 u64::try_from(parameters.0.len())
-                    .map_err(|_| crate::admission::RunBound::Work)?
+                    .map_err(|_| crate::meter::RunBound::Work)?
                     .checked_mul(2)
-                    .ok_or(crate::admission::RunBound::Work)?,
+                    .ok_or(crate::meter::RunBound::Work)?,
             )?;
             let mut args: Vec<_> =
                 (2..=parameters.0.len()).map(Operand::Local).collect();
@@ -715,7 +715,7 @@ impl super::Lowering<'_> {
                 0,
                 growth,
                 u64::try_from(growth)
-                    .map_err(|_| crate::admission::RunBound::Work)?,
+                    .map_err(|_| crate::meter::RunBound::Work)?,
             )?;
             self.receiver_contexts.resize(self.bodies.len(), None);
             self.receiver_contexts[adapter.body] =
@@ -735,10 +735,10 @@ impl super::Lowering<'_> {
 /// Deterministic parameter order, without expanding generic templates.
 pub(super) fn type_parameters(
     ty: &ir::Type,
-    meter: Option<&alloc::rc::Rc<crate::admission::RunMeter>>,
+    meter: Option<&alloc::rc::Rc<crate::meter::RunMeter>>,
 ) -> super::Lowered<Vec<usize>> {
     use super::admission::charge;
-    use crate::admission::RunBound;
+    use crate::meter::RunBound;
     charge(meter, 0, 1, 1)?;
     let mut found = Vec::new();
     let mut pending = alloc::vec![ty];
@@ -799,10 +799,10 @@ pub(super) fn type_parameters(
 /// Exactly the original meaning variables an input Function entry executes.
 pub(super) fn input_parameters(
     predicate: &ir::Predicate,
-    meter: Option<&alloc::rc::Rc<crate::admission::RunMeter>>,
+    meter: Option<&alloc::rc::Rc<crate::meter::RunMeter>>,
 ) -> super::Lowered<Vec<usize>> {
     use super::admission::charge;
-    use crate::admission::RunBound;
+    use crate::meter::RunBound;
     charge(meter, 0, 1, 1)?;
     let mut found = Vec::new();
     let mut pending = alloc::vec![(predicate, true)];

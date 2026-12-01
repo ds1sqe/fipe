@@ -77,7 +77,7 @@ impl<'a> Builder<'_, 'a> {
             0,
             rows.len()
                 .checked_mul(2)
-                .ok_or(crate::admission::RunBound::Edges)?,
+                .ok_or(crate::meter::RunBound::Edges)?,
             u64::try_from(rows.len()).unwrap_or(u64::MAX),
         )?;
         let mut passing = Vec::new();
@@ -145,7 +145,7 @@ impl<'a> Builder<'_, 'a> {
             0,
             rows.len()
                 .checked_mul(2)
-                .ok_or(crate::admission::RunBound::Edges)?,
+                .ok_or(crate::meter::RunBound::Edges)?,
             u64::try_from(rows.len()).unwrap_or(u64::MAX),
         )?;
         let mut passing = Vec::new();

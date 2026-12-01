@@ -114,10 +114,10 @@ pub(super) fn replace<'a>(
         .checked_mul(
             with.len()
                 .checked_add(1)
-                .ok_or(crate::admission::RunBound::Work)?,
+                .ok_or(crate::meter::RunBound::Work)?,
         )
         .and_then(|n| n.checked_add(tests.len()))
-        .ok_or(crate::admission::RunBound::Work)?;
+        .ok_or(crate::meter::RunBound::Work)?;
     lowering.charge(
         0,
         with.len(),
@@ -150,7 +150,7 @@ pub(super) fn build_function<'a>(
             .checked_add(1)
             .and_then(|n| n.checked_mul(arms.len()))
             .and_then(|n| n.checked_add(arity))
-            .ok_or(crate::admission::RunBound::Edges)?;
+            .ok_or(crate::meter::RunBound::Edges)?;
         lowering.charge(
             arms.len(),
             row_edges,

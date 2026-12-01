@@ -52,7 +52,7 @@ impl Index {
                 if let Some(usage) = contract {
                     self.record_contract_use(
                         source,
-                        crate::admission::UseSite::Default(span, spot),
+                        crate::typed::contract::UseSite::Default(span, spot),
                         usage,
                         node,
                     );

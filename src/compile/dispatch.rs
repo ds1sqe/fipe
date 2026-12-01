@@ -3,7 +3,7 @@
 //! function, so the two never disagree.
 use super::admission::charge as pay;
 use super::{builder::Builder, calls::Arguments};
-use crate::admission::{RunBound, RunMeter};
+use crate::meter::{RunBound, RunMeter};
 use crate::{
     ir::{self, Type},
     mir::{self, Callee, Operand, Rvalue},

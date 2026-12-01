@@ -19,8 +19,8 @@ pub(super) enum Undo {
     Flags(usize, bool, bool),
     Selected((usize, usize), Option<crate::typed::Selected>),
     HostUse(
-        crate::admission::UseSite,
-        Option<crate::admission::ContractUse>,
+        crate::typed::contract::UseSite,
+        Option<crate::typed::contract::ContractUse>,
     ),
     MemberContract(
         crate::typed::MemberContractUse,

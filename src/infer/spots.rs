@@ -13,9 +13,9 @@ use crate::{
     ast::{Argument, ArgumentKind, ExprId, ExprKind},
     resolve::{Origin, Target},
     token::Span,
+    typed::contract::UseSite,
     types::{Scheme, Type},
 };
-
 use alloc::{rc::Rc, string::String, vec, vec::Vec};
 
 /// What fills a spot.
@@ -373,7 +373,7 @@ impl Infer<'_> {
     }
 
     pub(super) fn record_callee(&mut self, callee: &Callee, stage: Span) {
-        self.record_host_use(crate::admission::UseSite::Callee(stage), callee);
+        self.record_host_use(UseSite::Callee(stage), callee);
         let key = (stage.start, stage.end);
         self.set_contract_stage(key, callee.contract_binding.clone());
         self.insert(
