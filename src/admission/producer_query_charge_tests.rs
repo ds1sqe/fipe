@@ -4,7 +4,7 @@ use alloc::format;
 
 const HELPER: &str = "pub double = n => n * 2\n";
 
-fn session() -> CheckedSession {
+pub(super) fn session() -> CheckedSession {
     CheckedSession::new(
         crate::decl::Declarations::new(),
         check::Options::default(),

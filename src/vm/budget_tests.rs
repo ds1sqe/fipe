@@ -1,7 +1,7 @@
 use super::*;
 use alloc::rc::Rc;
 
-fn shared(depth: usize) -> Value {
+pub(super) fn shared(depth: usize) -> Value {
     let mut value = Value::Unit;
     for _ in 0..depth {
         value = Value::Tuple(Rc::new(alloc::vec![value.clone(), value]));

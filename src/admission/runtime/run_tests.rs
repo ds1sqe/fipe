@@ -1,14 +1,18 @@
 //! Checked `run`/`run_with_input` (C7): `begin` plus stepping to the first
 //! Outcome, with `begin`'s refusals and no admission path of its own.
 use super::{
-    test_host::{declarations, profile, Host, IO, NET},
-    CallId, CheckedMachine, RunError,
+    test_host::{
+        checked_run::{dispatch, finish, state},
+        checked_with_source as checked, declarations, profile, session, Host,
+        IO, NET,
+    },
+    CheckedMachine, RunError,
 };
 use crate::{
     admission::{
-        producer::{CheckedSession, Executable},
+        producer::CheckedSession,
         profile::{Entry, Profile, Transport},
-        Interface, Limits, ProducerLimits, ProfileLimits, RunLimits,
+        Interface, Limits, ProfileLimits, RunLimits,
     },
     embed::{Outcome, Reply, Request},
     value::Value,
@@ -24,52 +28,8 @@ const TAKE: &str = "use io\ntake: io.File -> Integer = h => 7\ntake";
 type Owner = CheckedMachine<'static, Host, Reply>;
 type Run = Outcome<Result<Value, Fault>>;
 
-fn session(modules: &[(&str, &str)]) -> CheckedSession {
-    CheckedSession::new(
-        declarations(modules),
-        crate::check::Options::default(),
-        Limits::default(),
-        ProducerLimits::default(),
-    )
-    .unwrap()
-}
-fn checked(source: &mut CheckedSession, text: &str) -> Executable {
-    let Outcome::Done(report) = source.line(text) else {
-        panic!("original source publication");
-    };
-    let report = report.unwrap();
-    assert!(
-        report.diagnostics().is_empty(),
-        "{text}: {:?}",
-        report.diagnostics()
-    );
-    report.executable().unwrap().clone()
-}
 fn owner(registered: &[&str], fuel: Option<u64>) -> Owner {
     CheckedMachine::new(profile(ALL, registered, None), fuel)
-}
-fn dispatch(owner: &mut Owner, host: &mut Host) -> (CallId, Reply) {
-    owner
-        .dispatch(host, RunLimits::default())
-        .unwrap()
-        .into_parts()
-}
-/// Serve every request of a checked run that stopped at `outcome`.
-fn finish(owner: &mut Owner, host: &mut Host, mut outcome: Run) -> Run {
-    while let Outcome::Request(_) = outcome {
-        let (call, reply) = dispatch(owner, host);
-        outcome = owner.reply(&call, reply, RunLimits::default()).unwrap();
-    }
-    outcome
-}
-/// The whole legacy Machine, the owed call and the installed run.
-fn state(owner: &Owner) -> (String, Option<Request>, bool, Option<u64>) {
-    (
-        format!("{:?}", owner.machine),
-        owner.owed.as_ref().map(|owed| owed.request.clone()),
-        owner.owed.as_ref().is_some_and(|owed| owed.dispatched),
-        owner.installed.as_ref().map(|installed| installed.run),
-    )
 }
 
 /// Step a begun checked run to its first Outcome.

@@ -14,6 +14,9 @@ use crate::{
 };
 use alloc::{rc::Rc, vec};
 
+const DATA: &[(&str, &str)] =
+    &[("data", "pub rows: () -> Vec<String * I64 * I64>")];
+
 const FUEL: u64 = 10_000_000;
 
 const PREPARATION: &str = "\
@@ -45,16 +48,13 @@ struct Counter {
 
 type Machine = CheckedMachine<'static, Counter, Reply>;
 
-fn declarations() -> crate::decl::Declarations {
-    test_host::declarations(&[(
-        "data",
-        "pub rows: () -> Vec<String * I64 * I64>",
-    )])
-}
-
 fn profile() -> Rc<Profile<'static, Counter, Reply>> {
-    let interface =
-        Interface::check(&declarations(), &[], Limits::default()).unwrap();
+    let interface = Interface::check(
+        &test_host::declarations(DATA),
+        &[],
+        Limits::default(),
+    )
+    .unwrap();
     let entries = (0..interface.members().len())
         .filter_map(|selector| interface.provider(selector))
         .map(|provider| {
@@ -82,16 +82,6 @@ fn profile() -> Rc<Profile<'static, Counter, Reply>> {
         })
         .collect();
     Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
-}
-
-fn new_session() -> CheckedSession {
-    CheckedSession::new(
-        declarations(),
-        crate::check::Options::default(),
-        Limits::default(),
-        ProducerLimits::default(),
-    )
-    .unwrap()
 }
 
 fn check(
@@ -148,7 +138,7 @@ struct Prepared {
 }
 
 fn prepared() -> Prepared {
-    let mut session = new_session();
+    let mut session = test_host::session(DATA);
     let (code, _) = check(&mut session, PREPARATION);
     let mut machine = Machine::new(profile(), Some(FUEL));
     let mut counter = Counter::default();
@@ -311,7 +301,7 @@ fn a_restored_machine_can_be_captured_again() {
 
 #[test]
 fn a_paused_machine_refuses_capture() {
-    let mut session = new_session();
+    let mut session = test_host::session(DATA);
     let (code, _) = check(&mut session, PREPARATION);
     let mut machine = Machine::new(profile(), Some(FUEL));
     let limits = RunLimits::default();
@@ -460,7 +450,7 @@ fn another_producers_code_refuses_restore() {
     let mut capture = machine.capture(TransferLimits::default()).unwrap();
     drop(machine);
     // The same declarations and lines, checked by another session.
-    let mut other = new_session();
+    let mut other = test_host::session(DATA);
     let (foreign, _) = check(&mut other, PREPARATION);
     let mut fresh = Counter::default();
     let refused = Machine::restore(

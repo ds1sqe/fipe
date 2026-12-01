@@ -2,7 +2,7 @@
 //! `vm::Machine` runs `external_program()` and routes each Host request
 //! into `dispatch_external`. Results, refusals and the handler's view of
 //! each call equal `run_with_input_from` on the same profile.
-use super::{CheckedMachine, ExternalCall, RunError};
+use super::{test_host::declarations, CheckedMachine, ExternalCall, RunError};
 use crate::{
     admission::{
         profile::{Entry, Invocation, Profile, Transport},
@@ -29,14 +29,6 @@ struct Clock {
 }
 
 type Owner = CheckedMachine<'static, Clock, Reply>;
-
-fn declarations() -> crate::decl::Declarations {
-    let mut declarations = crate::decl::Declarations::new();
-    for (name, text) in crate::library::time::DECLARATIONS {
-        declarations.module(name, text).unwrap();
-    }
-    declarations
-}
 
 fn denied(tables: &Tables) -> Value {
     let meaning = tables
@@ -84,8 +76,12 @@ fn sleep(clock: &mut Clock, call: Invocation<'_>) -> Reply {
 }
 
 fn profile(registered: &[&str]) -> Rc<Profile<'static, Clock, Reply>> {
-    let interface =
-        Interface::check(&declarations(), &[], Limits::default()).unwrap();
+    let interface = Interface::check(
+        &declarations(crate::library::time::DECLARATIONS),
+        &[],
+        Limits::default(),
+    )
+    .unwrap();
     let entries = registered
         .iter()
         .map(|name| {
@@ -122,7 +118,7 @@ fn code(source: &str) -> Executable {
         source,
         "",
         Vec::new(),
-        &declarations(),
+        &declarations(crate::library::time::DECLARATIONS),
         crate::check::Options::default(),
         Limits::default(),
         ProducerLimits::default(),
@@ -456,7 +452,7 @@ fn the_admitted_program_is_the_one_for_native_emits() {
         time_effects.wall_now ()";
     let standalone = crate::check::Standalone::check(
         &crate::parse::parse(crate::lex::lex(carried)).unwrap(),
-        &declarations(),
+        &declarations(crate::library::time::DECLARATIONS),
         &[],
         crate::check::Options::default(),
         None,

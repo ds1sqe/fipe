@@ -2,7 +2,10 @@
 //! run of an older handle selects the newest compatible catalog, a paused
 //! run keeps its own, and only an owner-bound joined line is withdrawn.
 use super::{
-    test_host::{declarations, profile, Host, CB, IO, NET},
+    test_host::{
+        checked_run::{dispatch, finish},
+        declarations, line, profile, session, Host, CB, IO, NET,
+    },
     CallId, CheckedMachine, RunError,
 };
 use crate::{
@@ -28,33 +31,6 @@ const MAKE: &str = "use net\nmake: Integer -> (Integer -> Integer) = k => (x => 
 type Owner = CheckedMachine<'static, Host, Reply>;
 type Run = Outcome<Result<Value, Fault>>;
 
-fn session() -> CheckedSession {
-    CheckedSession::new(
-        declarations(ALL),
-        crate::check::Options::default(),
-        Limits::default(),
-        ProducerLimits::default(),
-    )
-    .unwrap()
-}
-fn line(
-    source: &mut CheckedSession,
-    text: &str,
-) -> (Executable, CheckedAccepted) {
-    let Outcome::Done(report) = source.line(text) else {
-        panic!("original source publication");
-    };
-    let report = report.unwrap();
-    assert!(
-        report.diagnostics().is_empty(),
-        "{text}: {:?}",
-        report.diagnostics()
-    );
-    (
-        report.executable().unwrap().clone(),
-        report.accepted().unwrap().clone(),
-    )
-}
 fn withdraw(
     source: &mut CheckedSession,
     accepted: &CheckedAccepted,
@@ -63,20 +39,6 @@ fn withdraw(
 }
 fn machine(registered: &[&str]) -> Owner {
     CheckedMachine::new(profile(ALL, registered, None), Some(1_000_000))
-}
-/// Serve every request of a run that stopped at `outcome`.
-fn finish(owner: &mut Owner, host: &mut Host, mut outcome: Run) -> Run {
-    while let Outcome::Request(_) = outcome {
-        let (call, reply) = dispatch(owner, host);
-        outcome = owner.reply(&call, reply, RunLimits::default()).unwrap();
-    }
-    outcome
-}
-fn dispatch(owner: &mut Owner, host: &mut Host) -> (CallId, Reply) {
-    owner
-        .dispatch(host, RunLimits::default())
-        .unwrap()
-        .into_parts()
 }
 fn run(owner: &mut Owner, host: &mut Host, code: &Executable) -> Run {
     let outcome = owner.run(code, RunLimits::default()).unwrap();
@@ -143,7 +105,7 @@ fn empty_seq(outcome: &Run) -> bool {
 
 #[test]
 fn older_getter_after_newer_setter_runs_latest_compatible() {
-    let mut source = session();
+    let mut source = session(ALL);
     let (getter, _) =
         line(&mut source, "use io\n[empty] = [[]]\n(io.read (), empty)");
     let slot = weak_slot(&getter);
@@ -192,7 +154,7 @@ fn older_getter_after_newer_setter_runs_latest_compatible() {
 
 #[test]
 fn weak_fix_withdraw_then_different_fix() {
-    let mut source = session();
+    let mut source = session(ALL);
     let (getter, _) = line(&mut source, "[empty] = [[]]\nempty");
     let slot = weak_slot(&getter);
     let mut owner = machine(&[]);
@@ -238,7 +200,7 @@ fn weak_fix_withdraw_then_different_fix() {
 
 #[test]
 fn shape_completion_undo_refill_index_reuse_keeps_live_prefix() {
-    let mut source = session();
+    let mut source = session(ALL);
     let (prefix, _) =
         line(&mut source, "f: Integer -> Integer = x => x + 1\nf 1");
     assert_eq!(meaning(&prefix.0.catalog, "Empty"), None);
@@ -296,7 +258,7 @@ fn shape_completion_undo_refill_index_reuse_keeps_live_prefix() {
 fn foreign_or_duplicate_withdrawal_is_invalid() {
     let base = "f: Integer -> Integer = x => x + 1\nf 1";
     let next = "g: Integer -> Integer = x => f (x * 2)\ng 3";
-    let mut source = session();
+    let mut source = session(ALL);
     let (prefix, _) = line(&mut source, base);
     let mut owner = machine(&[]);
     let mut host = Host::default();
@@ -320,7 +282,7 @@ fn foreign_or_duplicate_withdrawal_is_invalid() {
         Outcome::Done(Ok(Value::Int(7)))
     );
     // A foreign producer's ticket for an equal line.
-    let mut other = session();
+    let mut other = session(ALL);
     line(&mut other, base);
     let (_, foreign) = line(&mut other, next);
     let foreign = withdraw(&mut other, &foreign);
@@ -353,7 +315,7 @@ fn foreign_or_duplicate_withdrawal_is_invalid() {
 
 #[test]
 fn withdraw_while_owed_is_refused_and_keeps_the_owed_call() {
-    let mut source = session();
+    let mut source = session(ALL);
     let (make, _) = line(&mut source, MAKE);
     let mut owner = machine(&["give", "tcp"]);
     let Outcome::Done(Ok(callback)) =
@@ -444,7 +406,7 @@ fn session_line_withdraw_rerun_matches_the_ordinary_session() {
         "use io\n(io.read ()) + 1",
     ];
     let fuel = Some(1_000_000);
-    let mut source = session();
+    let mut source = session(ALL);
     let mut owner = machine(&["read"]);
     let mut host = Host::default();
     // The ordinary Machine runs the same checked programs, and the

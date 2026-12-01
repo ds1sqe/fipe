@@ -1,15 +1,17 @@
 //! Run-entry bounds (C9 D1, D2): every entry taking `RunLimits` pays each
 //! counter on its own fresh meter, inclusively and before any effect.
 use super::{
-    test_host::{declarations, profile, Host, CB, GEN, IO, NET},
+    test_host::{
+        checked_with_source as checked, declarations, profile, session, Host,
+        CB, GEN, IO, NET,
+    },
     CallId, CheckedMachine, RunError,
 };
 use crate::{
     admission::{
-        producer::{CheckedSession, Executable},
+        producer::Executable,
         profile::{Entry, Profile, Transport},
-        Charges, Interface, Limits, ProducerLimits, ProfileLimits, RunBound,
-        RunLimits,
+        Charges, Interface, Limits, ProfileLimits, RunBound, RunLimits,
     },
     embed::{Outcome, Reply},
     value::Value,
@@ -38,27 +40,6 @@ const GENEROUS: RunLimits = RunLimits {
 type Owner = CheckedMachine<'static, Host, Reply>;
 type Run = Outcome<Result<Value, Fault>>;
 
-fn session(modules: &[(&str, &str)]) -> CheckedSession {
-    CheckedSession::new(
-        declarations(modules),
-        crate::check::Options::default(),
-        Limits::default(),
-        ProducerLimits::default(),
-    )
-    .unwrap()
-}
-fn checked(source: &mut CheckedSession, text: &str) -> Executable {
-    let Outcome::Done(report) = source.line(text) else {
-        panic!("original source publication");
-    };
-    let report = report.unwrap();
-    assert!(
-        report.diagnostics().is_empty(),
-        "{text}: {:?}",
-        report.diagnostics()
-    );
-    report.executable().unwrap().clone()
-}
 fn dispatch(owner: &mut Owner, host: &mut Host) -> (CallId, Reply) {
     owner.dispatch(host, GENEROUS).unwrap().into_parts()
 }

@@ -1,18 +1,9 @@
-use super::*;
+use super::{query_charge_tests::session, *};
 use crate::{
     admission::{Limits, ProducerLimits},
     embed::Outcome,
 };
 
-fn session() -> CheckedSession {
-    CheckedSession::new(
-        crate::decl::Declarations::new(),
-        check::Options::default(),
-        Limits::default(),
-        ProducerLimits::default(),
-    )
-    .unwrap()
-}
 fn report(
     outcome: Outcome<Result<CheckedReport, super::super::PrepareError>>,
 ) -> CheckedReport {

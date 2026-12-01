@@ -1,19 +1,21 @@
 //! Caller-phase entries: delayed input (C8 `run_with_input_from`), the
 //! pure input descriptor, `abandon`, and read-only run observation.
 use super::{
-    test_host::{declarations, profile, Host, IO, NET},
+    test_host::{
+        checked_run::{dispatch, finish, state},
+        line, profile, session, Host, IO, NET,
+    },
     CallId, CheckedMachine, RunError,
 };
 use crate::{
     admission::{
-        producer::{CheckedAccepted, CheckedSession, Executable},
-        AcquireError, InputDescriptor, Limits, ProducerLimits, RunLimits,
+        producer::CheckedSession, AcquireError, InputDescriptor, RunLimits,
     },
-    embed::{Outcome, Reply, Request},
+    embed::{Outcome, Reply},
     value::Value,
-    vm::{Fault, Stop},
+    vm::Stop,
 };
-use alloc::{format, string::String, vec::Vec};
+use alloc::vec::Vec;
 use core::cell::Cell;
 
 const ALL: &[(&str, &str)] = &[("io", IO), ("net", NET)];
@@ -23,59 +25,9 @@ const TEXT: &str = "use io\nf: String -> Integer = s => (io.read ()) + 1\nf";
 const TCP: &str = "use net\nf: String -> Integer = s => net.tcp 1\nf";
 
 type Owner = CheckedMachine<'static, Host, Reply>;
-type Run = Outcome<Result<Value, Fault>>;
 
-fn session() -> CheckedSession {
-    CheckedSession::new(
-        declarations(ALL),
-        crate::check::Options::default(),
-        Limits::default(),
-        ProducerLimits::default(),
-    )
-    .unwrap()
-}
-fn line(
-    source: &mut CheckedSession,
-    text: &str,
-) -> (Executable, CheckedAccepted) {
-    let Outcome::Done(report) = source.line(text) else {
-        panic!("original source publication");
-    };
-    let report = report.unwrap();
-    assert!(
-        report.diagnostics().is_empty(),
-        "{text}: {:?}",
-        report.diagnostics()
-    );
-    (
-        report.executable().unwrap().clone(),
-        report.accepted().unwrap().clone(),
-    )
-}
 fn owner(registered: &[&str]) -> Owner {
     CheckedMachine::new(profile(ALL, registered, None), Some(1_000_000))
-}
-/// The whole legacy Machine, the owed call and the installed run.
-fn state(owner: &Owner) -> (String, Option<Request>, bool, Option<u64>) {
-    (
-        format!("{:?}", owner.machine),
-        owner.owed.as_ref().map(|owed| owed.request.clone()),
-        owner.owed.as_ref().is_some_and(|owed| owed.dispatched),
-        owner.installed.as_ref().map(|installed| installed.run),
-    )
-}
-fn dispatch(owner: &mut Owner, host: &mut Host) -> (CallId, Reply) {
-    owner
-        .dispatch(host, RunLimits::default())
-        .unwrap()
-        .into_parts()
-}
-fn finish(owner: &mut Owner, host: &mut Host, mut outcome: Run) -> Run {
-    while let Outcome::Request(_) = outcome {
-        let (call, reply) = dispatch(owner, host);
-        outcome = owner.reply(&call, reply, RunLimits::default()).unwrap();
-    }
-    outcome
 }
 /// A paused run of `use io\nio.read ()` whose call is dispatched.
 fn paused(source: &mut CheckedSession, host: &mut Host) -> (Owner, CallId) {
@@ -89,7 +41,7 @@ fn paused(source: &mut CheckedSession, host: &mut Host) -> (Owner, CallId) {
 
 #[test]
 fn arity_zero_runs_normally_and_never_reads() {
-    let mut source = session();
+    let mut source = session(ALL);
     let (code, _) = line(&mut source, "use io\n(io.read ()) + 1");
     let calls = Cell::new(0);
     let read = |_| -> Result<Value, ()> {
@@ -117,7 +69,7 @@ fn arity_zero_runs_normally_and_never_reads() {
 
 #[test]
 fn reader_runs_once_after_the_gate_and_its_value_is_applied() {
-    let mut source = session();
+    let mut source = session(ALL);
     let (code, _) = line(&mut source, TEXT);
     let mut seen = Vec::new();
     let mut owner = owner(&["read"]);
@@ -177,7 +129,7 @@ fn reader_runs_once_after_the_gate_and_its_value_is_applied() {
 
 #[test]
 fn gate_refusals_precede_the_read_and_preserve_an_owed_call() {
-    let mut source = session();
+    let mut source = session(ALL);
     let mut host = Host::default();
     let (mut owner, call) = paused(&mut source, &mut host);
     let (tcp, _) = line(&mut source, TCP);
@@ -218,7 +170,7 @@ fn gate_refusals_precede_the_read_and_preserve_an_owed_call() {
 
 #[test]
 fn reader_error_leaves_machine_init_and_host_intact() {
-    let mut source = session();
+    let mut source = session(ALL);
     let mut host = Host::default();
     let (mut owner, call) = paused(&mut source, &mut host);
     let (code, _) = line(&mut source, TEXT);
@@ -254,7 +206,7 @@ fn reader_error_leaves_machine_init_and_host_intact() {
 
 #[test]
 fn a_source_change_during_the_read_is_rechecked_before_commit() {
-    let mut source = session();
+    let mut source = session(ALL);
     let (code, accepted) = line(&mut source, TEXT);
     let mut owner = owner(&["read"]);
     let before = state(&owner);
@@ -276,7 +228,7 @@ fn a_source_change_during_the_read_is_rechecked_before_commit() {
 
 #[test]
 fn abandon_drops_the_owed_call_and_unpauses_for_withdraw() {
-    let mut source = session();
+    let mut source = session(ALL);
     let mut host = Host::default();
     let (reads, accepted) = line(&mut source, "use io\nio.read ()");
     let mut owner = owner(&["read"]);
@@ -323,7 +275,7 @@ fn abandon_drops_the_owed_call_and_unpauses_for_withdraw() {
 
 #[test]
 fn observation_reads_the_run_without_aliasing_its_tables() {
-    let mut source = session();
+    let mut source = session(ALL);
     let mut host = Host::default();
     let (code, _) = line(&mut source, "use io\nkept = 5\n(io.read ()) + kept");
     let mut owner = owner(&["read"]);

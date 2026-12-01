@@ -1,13 +1,6 @@
-use super::*;
+use super::{tests::shared, *};
 use crate::admission::{RunBound, RunLimits, RunMeter};
 use alloc::rc::Rc;
-fn shared(depth: usize) -> Value {
-    let mut value = Value::Unit;
-    for _ in 0..depth {
-        value = Value::Tuple(Rc::new(alloc::vec![value.clone(), value]));
-    }
-    value
-}
 #[test]
 fn bounded_occurrence_prices_keep_original_fuel_and_stop_shared_dags() {
     let value = shared(4);

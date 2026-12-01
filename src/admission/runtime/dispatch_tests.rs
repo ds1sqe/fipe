@@ -2,54 +2,23 @@
 //! Request and original binding, and its handler runs at most once.
 use super::{
     test_host::{
-        answered, declarations, drive, drive_checked, profile, Host, GEN, IO,
-        NET, RES,
+        answered, checked, declarations, drive, drive_checked, profile,
+        request, session, Host, GEN, IO, NET, RES,
     },
     CallId, CheckedMachine, RunError,
 };
 use crate::{
     admission::{
-        producer::{CheckedSession, Executable},
+        producer::CheckedSession,
         profile::{Entry, Invocation, Profile, Transport},
-        Interface, Limits, ProducerLimits, ProfileLimits, RunLimits,
+        Interface, Limits, ProfileLimits, RunLimits,
     },
-    embed::{Outcome, Reply, Request},
+    embed::{Reply, Request},
     value::{Reason, Value},
     vm::{Machine, Stop},
 };
 use alloc::{format, rc::Rc, string::String, vec, vec::Vec};
 
-fn session(modules: &[(&str, &str)]) -> CheckedSession {
-    CheckedSession::new(
-        declarations(modules),
-        crate::check::Options::default(),
-        Limits::default(),
-        ProducerLimits::default(),
-    )
-    .unwrap()
-}
-fn checked(source: &mut CheckedSession, text: &str) -> Executable {
-    let Outcome::Done(report) = source.line(text) else {
-        panic!("original source publication");
-    };
-    let report = report.unwrap();
-    assert!(
-        report.diagnostics().is_empty(),
-        "{:?}",
-        report.diagnostics()
-    );
-    report.executable().unwrap().clone()
-}
-/// Step to the next owed Host call.
-fn request<H, R>(owner: &mut CheckedMachine<'_, H, R>) -> Request {
-    loop {
-        match owner.next_stop(RunLimits::default()).unwrap() {
-            Stop::Request(request) => return request,
-            Stop::Done(result) => panic!("the run asks the Host: {result:?}"),
-            _ => (),
-        }
-    }
-}
 fn selector<H, R>(profile: &Profile<'_, H, R>, name: &str) -> usize {
     profile
         .interface()

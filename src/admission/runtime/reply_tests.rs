@@ -1,13 +1,15 @@
 //! Checked `reply`/`answer` (C7) with the C8 reply preflight: a refusal
 //! consumes nothing; an accepted reply retires the owed call.
 use super::{
-    test_host::{declarations, drive_checked, profile, Host, CB, IO, NET},
+    test_host::{
+        checked, drive_checked, profile, request, session, Host, CB, IO, NET,
+    },
     CallId, CheckedMachine, RunError,
 };
 use crate::{
     admission::{
         producer::{CheckedSession, Executable},
-        Limits, ProducerLimits, RunLimits,
+        RunLimits,
     },
     embed::{Outcome, Reply, Request},
     value::{Reason, Value},
@@ -17,40 +19,9 @@ use alloc::{format, rc::Rc, string::String, vec};
 
 const ALL: &[(&str, &str)] = &[("io", IO), ("net", NET), ("cb", CB)];
 
-fn session() -> CheckedSession {
-    CheckedSession::new(
-        declarations(ALL),
-        crate::check::Options::default(),
-        Limits::default(),
-        ProducerLimits::default(),
-    )
-    .unwrap()
-}
-fn checked(source: &mut CheckedSession, text: &str) -> Executable {
-    let Outcome::Done(report) = source.line(text) else {
-        panic!("original source publication");
-    };
-    let report = report.unwrap();
-    assert!(
-        report.diagnostics().is_empty(),
-        "{:?}",
-        report.diagnostics()
-    );
-    report.executable().unwrap().clone()
-}
 type Owner = CheckedMachine<'static, Host, Reply>;
 fn owner(registered: &[&str]) -> Owner {
     CheckedMachine::new(profile(ALL, registered, None), None)
-}
-/// Step to the next owed Host call.
-fn request(owner: &mut Owner) -> Request {
-    loop {
-        match owner.next_stop(RunLimits::default()).unwrap() {
-            Stop::Request(request) => return request,
-            Stop::Done(result) => panic!("the run asks the Host: {result:?}"),
-            _ => (),
-        }
-    }
 }
 /// Step to the next owed call and dispatch it.
 fn dispatched(owner: &mut Owner, host: &mut Host) -> (CallId, Reply) {
@@ -119,7 +90,7 @@ const READS: &str = "use io\n(io.read ()) + (io.read ())";
 
 #[test]
 fn stale_or_foreign_reply_refuses_without_consuming_waiting() {
-    let mut source = session();
+    let mut source = session(ALL);
     let code = checked(&mut source, WRITES);
     let (mut mine, mut theirs) = (owner(&["write"]), owner(&["write"]));
     mine.begin(&code, RunLimits::default()).unwrap();
@@ -192,7 +163,7 @@ fn stale_or_foreign_reply_refuses_without_consuming_waiting() {
 
 #[test]
 fn duplicate_reply_is_invalid_call() {
-    let mut source = session();
+    let mut source = session(ALL);
     let code = checked(&mut source, WRITES);
     let mut owner = owner(&["write"]);
     owner.begin(&code, RunLimits::default()).unwrap();
@@ -228,7 +199,7 @@ fn duplicate_reply_is_invalid_call() {
 
 #[test]
 fn reply_shape_mismatch_refuses_before_consuming() {
-    let mut source = session();
+    let mut source = session(ALL);
     let code = checked(&mut source, READS);
     let mut owner = owner(&["read"]);
     owner.begin(&code, RunLimits::default()).unwrap();
@@ -279,7 +250,7 @@ fn reply_shape_mismatch_refuses_before_consuming() {
 
 #[test]
 fn reply_continues_to_done_with_ordinary_fuel_parity() {
-    let mut source = session();
+    let mut source = session(ALL);
     let code = checked(&mut source, READS);
     let mut owner =
         CheckedMachine::new(profile(ALL, &["read"], None), Some(1_000_000));
@@ -319,7 +290,7 @@ fn reply_continues_to_done_with_ordinary_fuel_parity() {
 
 #[test]
 fn answer_then_next_stop_reports_the_next_request() {
-    let mut source = session();
+    let mut source = session(ALL);
     let code = checked(&mut source, WRITES);
     let mut owner = owner(&["write"]);
     owner.begin(&code, RunLimits::default()).unwrap();
@@ -361,7 +332,7 @@ fn answer_then_next_stop_reports_the_next_request() {
 
 #[test]
 fn failed_new_input_preserves_owed_call() {
-    let mut source = session();
+    let mut source = session(ALL);
     let mut owner = owner(&["read", "tcp"]);
     let function = tcp_callback(&mut source, &mut owner);
     let apply = checked(
@@ -397,7 +368,7 @@ fn failed_new_input_preserves_owed_call() {
 
 #[test]
 fn reply_with_new_callback_missing_member_preserves_waiting() {
-    let mut source = session();
+    let mut source = session(ALL);
     let mut owner = owner(&["read", "tcp"]);
     let function = tcp_callback(&mut source, &mut owner);
     let plain = run_callback(
@@ -433,7 +404,7 @@ fn reply_with_new_callback_missing_member_preserves_waiting() {
 
 #[test]
 fn reply_callback_calling_host_member_is_gated_at_reply_time() {
-    let mut source = session();
+    let mut source = session(ALL);
     let make = checked(&mut source, MAKE);
     let code = checked(&mut source, GIVE);
     let fuel = Some(1_000_000);
@@ -470,7 +441,7 @@ fn reply_callback_calling_host_member_is_gated_at_reply_time() {
 
 #[test]
 fn begin_next_stop_dispatch_reply_matches_the_ordinary_machine() {
-    let mut source = session();
+    let mut source = session(ALL);
     let code = checked(
         &mut source,
         "use io\nuse net\nf: Integer -> Integer = x => net.tcp (x + (io.read ()))\nf",

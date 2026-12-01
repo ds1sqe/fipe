@@ -5,16 +5,17 @@
 use crate::{
     admission::{
         profile::{Dispatched, Entry, Invocation, Profile, Transport},
-        Interface, Limits, ProfileLimits, RunLimits, RunMeter,
+        CheckedAccepted, CheckedSession, Executable, Interface, Limits,
+        ProducerLimits, ProfileLimits, RunLimits, RunMeter,
     },
-    embed::{Reply, Request},
+    embed::{Outcome, Reply, Request},
     token::Span,
     value::{resource::ResourceDomain, Value},
     vm::{Fault, Machine, Stop},
 };
-use alloc::{rc::Rc, string::String, vec::Vec};
+use alloc::{format, rc::Rc, string::String, vec::Vec};
 
-use super::CheckedMachine;
+use super::{CallId, CheckedMachine};
 
 /// Source header shared by the producer and every test profile.
 pub(super) const IO: &str = "pub type resource File\npub read: () -> Integer\npub write: Integer -> ()\npub open: () -> File";
@@ -49,6 +50,75 @@ pub(super) fn declarations(
         declarations.module(name, text).unwrap();
     }
     declarations
+}
+
+pub(super) fn session(modules: &[(&str, &str)]) -> CheckedSession {
+    CheckedSession::new(
+        declarations(modules),
+        crate::check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap()
+}
+
+pub(super) fn checked_with_source(
+    source: &mut CheckedSession,
+    text: &str,
+) -> Executable {
+    let Outcome::Done(report) = source.line(text) else {
+        panic!("original source publication");
+    };
+    let report = report.unwrap();
+    assert!(
+        report.diagnostics().is_empty(),
+        "{text}: {:?}",
+        report.diagnostics()
+    );
+    report.executable().unwrap().clone()
+}
+
+pub(super) fn checked(source: &mut CheckedSession, text: &str) -> Executable {
+    let Outcome::Done(report) = source.line(text) else {
+        panic!("original source publication");
+    };
+    let report = report.unwrap();
+    assert!(
+        report.diagnostics().is_empty(),
+        "{:?}",
+        report.diagnostics()
+    );
+    report.executable().unwrap().clone()
+}
+
+pub(super) fn line(
+    source: &mut CheckedSession,
+    text: &str,
+) -> (Executable, CheckedAccepted) {
+    let Outcome::Done(report) = source.line(text) else {
+        panic!("original source publication");
+    };
+    let report = report.unwrap();
+    assert!(
+        report.diagnostics().is_empty(),
+        "{text}: {:?}",
+        report.diagnostics()
+    );
+    (
+        report.executable().unwrap().clone(),
+        report.accepted().unwrap().clone(),
+    )
+}
+
+/// Step to the next owed Host call.
+pub(super) fn request<H, R>(owner: &mut CheckedMachine<'_, H, R>) -> Request {
+    loop {
+        match owner.next_stop(RunLimits::default()).unwrap() {
+            Stop::Request(request) => return request,
+            Stop::Done(result) => panic!("the run asks the Host: {result:?}"),
+            _ => (),
+        }
+    }
 }
 
 fn read(host: &mut Host, _: Invocation<'_>) -> Reply {
@@ -291,5 +361,47 @@ pub(super) fn drive_checked(
             Stop::Done(result) => return (result, owner.machine.charged()),
             Stop::Before(_) | Stop::After(..) => (),
         }
+    }
+}
+
+pub(super) mod checked_run {
+    use super::*;
+
+    type Owner = CheckedMachine<'static, Host, Reply>;
+    type Run = Outcome<Result<Value, Fault>>;
+
+    pub(in super::super) fn dispatch(
+        owner: &mut Owner,
+        host: &mut Host,
+    ) -> (CallId, Reply) {
+        owner
+            .dispatch(host, RunLimits::default())
+            .unwrap()
+            .into_parts()
+    }
+
+    /// Serve every request of a checked run that stopped at `outcome`.
+    pub(in super::super) fn finish(
+        owner: &mut Owner,
+        host: &mut Host,
+        mut outcome: Run,
+    ) -> Run {
+        while let Outcome::Request(_) = outcome {
+            let (call, reply) = dispatch(owner, host);
+            outcome = owner.reply(&call, reply, RunLimits::default()).unwrap();
+        }
+        outcome
+    }
+
+    /// The whole legacy Machine, the owed call and the installed run.
+    pub(in super::super) fn state(
+        owner: &Owner,
+    ) -> (String, Option<Request>, bool, Option<u64>) {
+        (
+            format!("{:?}", owner.machine),
+            owner.owed.as_ref().map(|owed| owed.request.clone()),
+            owner.owed.as_ref().is_some_and(|owed| owed.dispatched),
+            owner.installed.as_ref().map(|installed| installed.run),
+        )
     }
 }

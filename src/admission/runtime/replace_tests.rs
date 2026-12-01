@@ -1,18 +1,18 @@
 //! Checked `replace_profile` (C7, C8): a paused run is re-proved against
 //! the new profile before it is taken; an owed call keeps its binding.
 use super::{
-    test_host::{declarations, profile, Host, CB, IO, NET},
+    test_host::{
+        checked_run::{dispatch, finish},
+        checked_with_source as checked, profile, request, session, Host, CB,
+        IO, NET,
+    },
     CallId, CheckedMachine, RunError,
 };
 use crate::{
-    admission::{
-        producer::{CheckedSession, Executable},
-        profile::Invocation,
-        Limits, ProducerLimits, RunLimits,
-    },
+    admission::{producer::Executable, profile::Invocation, RunLimits},
     embed::{Outcome, Reply, Request},
     value::Value,
-    vm::{Fault, Machine, Stop},
+    vm::Machine,
 };
 use alloc::{format, rc::Rc, string::String, vec};
 
@@ -23,57 +23,11 @@ const READS: &str = "use io\n(io.read ()) + (io.read ())";
 const GIVE: &str = "use cb\nrun: ((Integer -> Integer) * Integer) -> Integer = (f, n) => f n\nrun (cb.give ())";
 
 type Owner = CheckedMachine<'static, Host, Reply>;
-type Run = Outcome<Result<Value, Fault>>;
 
-fn session() -> CheckedSession {
-    CheckedSession::new(
-        declarations(ALL),
-        crate::check::Options::default(),
-        Limits::default(),
-        ProducerLimits::default(),
-    )
-    .unwrap()
-}
-fn checked(source: &mut CheckedSession, text: &str) -> Executable {
-    let Outcome::Done(report) = source.line(text) else {
-        panic!("original source publication");
-    };
-    let report = report.unwrap();
-    assert!(
-        report.diagnostics().is_empty(),
-        "{text}: {:?}",
-        report.diagnostics()
-    );
-    report.executable().unwrap().clone()
-}
 /// The swapped `read` handler: observably different answers.
 fn hundred(host: &mut Host, _: Invocation<'_>) -> Reply {
     host.reads += 1;
     Reply::Value(Ok(Value::Int(100)))
-}
-fn dispatch(owner: &mut Owner, host: &mut Host) -> (CallId, Reply) {
-    owner
-        .dispatch(host, RunLimits::default())
-        .unwrap()
-        .into_parts()
-}
-/// Step a begun run to its next owed call.
-fn request(owner: &mut Owner) -> Request {
-    loop {
-        match owner.next_stop(RunLimits::default()).unwrap() {
-            Stop::Request(request) => return request,
-            Stop::Done(result) => panic!("the run asks the Host: {result:?}"),
-            _ => (),
-        }
-    }
-}
-/// Serve every request of a run that stopped at `outcome`.
-fn finish(owner: &mut Owner, host: &mut Host, mut outcome: Run) -> Run {
-    while let Outcome::Request(_) = outcome {
-        let (call, reply) = dispatch(owner, host);
-        outcome = owner.reply(&call, reply, RunLimits::default()).unwrap();
-    }
-    outcome
 }
 /// Everything a refused replacement must leave intact: the whole legacy
 /// Machine (PCs, frames, waiting, stops, fuel), the owed call, the profile,
@@ -107,7 +61,7 @@ fn selector(code: &Executable, name: &str) -> usize {
 
 #[test]
 fn compatible_profile_change_then_reply_succeeds() {
-    let mut source = session();
+    let mut source = session(ALL);
     let make = checked(
         &mut source,
         "use net\nmake: Integer -> (Integer -> Integer) = k => (x => net.tcp (x + k))\nmake 7",
@@ -167,7 +121,7 @@ fn compatible_profile_change_then_reply_succeeds() {
 
 #[test]
 fn incompatible_paused_replacement_keeps_pc_frames_and_profile() {
-    let mut source = session();
+    let mut source = session(ALL);
     let code = checked(&mut source, READS);
     let original = profile(ALL, &["read"], None);
     let mut owner = CheckedMachine::new(Rc::clone(&original), Some(1_000_000));
@@ -226,7 +180,7 @@ fn incompatible_paused_replacement_keeps_pc_frames_and_profile() {
 
 #[test]
 fn owed_call_keeps_original_binding_after_replacement() {
-    let mut source = session();
+    let mut source = session(ALL);
     let code = checked(&mut source, READS);
     let original = profile(ALL, &["read"], None);
     let mut owner = CheckedMachine::new(Rc::clone(&original), None);
@@ -260,7 +214,7 @@ fn owed_call_keeps_original_binding_after_replacement() {
 
 #[test]
 fn replacement_drops_member_still_needed_later_is_refused() {
-    let mut source = session();
+    let mut source = session(ALL);
     let code = checked(&mut source, "use io\nuse net\n(io.write 7, net.tcp 1)");
     let mut owner =
         CheckedMachine::new(profile(ALL, &["write", "tcp"], None), None);
@@ -308,7 +262,7 @@ fn replacement_drops_member_still_needed_later_is_refused() {
 
 #[test]
 fn idle_replacement_then_run_uses_new_profile() {
-    let mut source = session();
+    let mut source = session(ALL);
     let code = checked(&mut source, READS);
     let mut owner = CheckedMachine::new(profile(ALL, &[], None), None);
     // No run: nothing remains to prove, even for a profile without read.
@@ -340,7 +294,7 @@ fn idle_replacement_then_run_uses_new_profile() {
 
 #[test]
 fn run_replace_dispatch_reply_matches_the_ordinary_machine() {
-    let mut source = session();
+    let mut source = session(ALL);
     let code = checked(&mut source, READS);
     let fuel = Some(1_000_000);
     let original = profile(ALL, &["read"], None);
