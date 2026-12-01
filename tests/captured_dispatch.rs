@@ -1,18 +1,12 @@
+mod common;
+
 use fipe::{
     check, compile, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
     value::Prelude, vm::Machine,
 };
 
 fn succeeds(source: &str) {
-    let module = parse(lex(source)).expect("parse");
-    let unit = check::check(
-        &module,
-        &Declarations::new(),
-        &[],
-        check::Options::default(),
-    )
-    .unwrap_or_else(|error| panic!("{source}\n{error:?}"));
-    let program = compile::compile(&unit);
+    let (_unit, program) = common::pipeline::program(source);
     let result = Machine::new(Some(1_000_000)).run(&program);
     let expected = Prelude::new(&program.tables.borrow()).bool(true);
     assert!(

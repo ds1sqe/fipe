@@ -1,3 +1,5 @@
+mod common;
+
 use fipe::{
     ast::{Entry, ExprKind, Module},
     decl::Declarations,

@@ -1,5 +1,7 @@
 //! The machine over the graph: evaluation rows through `check`,
 //! `compile` and `vm::Machine`.
+mod common;
+
 use fipe::{
     check,
     decl::Declarations,

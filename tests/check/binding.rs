@@ -1,4 +1,5 @@
 use super::{check, ty};
+use crate::common::host::host as fixture_host;
 use fipe::{decl::Declarations, infer::Reason, typed::Supply};
 
 #[test]
@@ -240,22 +241,6 @@ fn outcome_rules_prefer_the_same_family() {
             .iter()
             .any(|e| e.reason == reason));
     }
-}
-
-fn fixture_host() -> Declarations {
-    let mut declarations = Declarations::new();
-    declarations
-        .commands(include_str!("../fixtures/host/commands.fipe"))
-        .unwrap();
-    for (name, source) in [
-        ("fs", include_str!("../fixtures/host/fs.fipe")),
-        ("sys", include_str!("../fixtures/host/sys.fipe")),
-        ("cli", include_str!("../fixtures/host/cli.fipe")),
-        ("text", include_str!("../fixtures/host/text.fipe")),
-    ] {
-        declarations.module(name, source).unwrap();
-    }
-    declarations
 }
 
 #[test]

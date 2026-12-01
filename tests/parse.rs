@@ -1,5 +1,8 @@
+mod common;
+
 #[path = "parse/docs.rs"]
 mod docs;
+use common::pipeline::module;
 use fipe::{
     ast::{Entry, ExprId, ExprKind, Literal, Module},
     lex::lex,
@@ -17,22 +20,6 @@ mod items;
 mod lines;
 #[path = "parse/recovery.rs"]
 mod recovery;
-
-fn module(input: &str) -> Module {
-    parse(lex(input)).unwrap_or_else(|errors| {
-        let located: Vec<_> = errors
-            .iter()
-            .map(|error| {
-                (
-                    &error.reason,
-                    Source::new(input).line_col(error.span.start),
-                    Source::new(input).slice(error.span),
-                )
-            })
-            .collect();
-        panic!("{input:?}: {located:?}")
-    })
-}
 
 fn only(input: &str) -> (Module, ExprId) {
     let module = module(input);

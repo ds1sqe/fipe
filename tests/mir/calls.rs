@@ -1,3 +1,4 @@
+use crate::common::pipeline::main_body;
 use fipe::{
     compile,
     decl::Declarations,
@@ -6,10 +7,6 @@ use fipe::{
     session::Session,
     value::Value,
 };
-
-fn main_body(program: &Program) -> &fipe::mir::Body {
-    &program.bodies[program.main]
-}
 
 /// The statements of every block of a body, in block order.
 fn statements(body: &fipe::mir::Body) -> Vec<&Statement> {

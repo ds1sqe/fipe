@@ -1,30 +1,14 @@
 //! The recording host: it answers each host call from a script keyed
 //! by the declaration's `namespace.label`, in order per key, records
 //! every request with its reply, and assembles the observation.
-use super::{check, lex, parse, Declarations, Fault, Machine, Outcome, Value};
+use super::{check, lex, parse, Fault, Machine, Outcome, Value};
+pub use crate::common::host::host as declarations;
 use fipe::{
     compile,
     embed::{Reply, Request},
     mir::Program,
     vm::{InputError, Observation},
 };
-
-/// The conformance host's declarations.
-pub fn declarations() -> Declarations {
-    let mut declarations = Declarations::new();
-    declarations
-        .commands(include_str!("../fixtures/host/commands.fipe"))
-        .unwrap();
-    for (name, source) in [
-        ("fs", include_str!("../fixtures/host/fs.fipe")),
-        ("sys", include_str!("../fixtures/host/sys.fipe")),
-        ("cli", include_str!("../fixtures/host/cli.fipe")),
-        ("text", include_str!("../fixtures/host/text.fipe")),
-    ] {
-        declarations.module(name, source).unwrap();
-    }
-    declarations
-}
 
 /// A source checked against the conformance host, lowered.
 pub fn program(source: &str) -> Program {

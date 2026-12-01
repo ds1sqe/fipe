@@ -1,8 +1,7 @@
 //! Helpers: run one source as a unit, or lines through a session, on a
 //! machine; render a value in the language's spelling.
-use super::{
-    check, lex, parse, structural, Declarations, Fault, Machine, Outcome, Value,
-};
+use super::{structural, Declarations, Fault, Machine, Outcome, Value};
+use crate::common::pipeline;
 use fipe::{compile, session::Session};
 
 /// The test budget: enough for every row, too small to wait on a loop.
@@ -10,15 +9,7 @@ pub const BUDGET: u64 = 1 << 20;
 
 /// A unit's program run on a fresh machine: its value, or its Fault.
 pub fn run(source: &str) -> Result<Value, Fault> {
-    let module = parse(lex(source)).unwrap();
-    let unit = check::check(
-        &module,
-        &Declarations::new(),
-        &[],
-        check::Options::default(),
-    )
-    .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
-    let program = compile::compile(&unit);
+    let (_unit, program) = pipeline::program(source);
     let mut machine = Machine::new(Some(BUDGET));
     match machine.run(&program) {
         Outcome::Done(result) => result,
@@ -29,15 +20,7 @@ pub fn run(source: &str) -> Result<Value, Fault> {
 /// A unit run, rendered: the value in the language's spelling, or the
 /// Fault's reason in words.
 pub fn shown(source: &str) -> String {
-    let module = parse(lex(source)).unwrap();
-    let unit = check::check(
-        &module,
-        &Declarations::new(),
-        &[],
-        check::Options::default(),
-    )
-    .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
-    let program = compile::compile(&unit);
+    let (_unit, program) = pipeline::program(source);
     let mut machine = Machine::new(Some(BUDGET));
     match machine.run(&program) {
         Outcome::Done(Ok(value)) => {
@@ -83,15 +66,7 @@ pub fn session(lines: &[&str]) -> Vec<String> {
 
 /// A unit's checked program, for runs under several budgets.
 pub fn program(source: &str) -> fipe::mir::Program {
-    let module = parse(lex(source)).unwrap();
-    let unit = check::check(
-        &module,
-        &Declarations::new(),
-        &[],
-        check::Options::default(),
-    )
-    .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
-    compile::compile(&unit)
+    pipeline::program(source).1
 }
 
 /// A program run under a budget: its result and the units it charged.

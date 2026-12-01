@@ -1,3 +1,6 @@
+mod common;
+
+use common::host::header as host;
 use fipe::{
     admission::{Bound, Error, Interface, Limits},
     decl::Declarations,
@@ -5,11 +8,6 @@ use fipe::{
     parse::parse,
     types::{Type, Var},
 };
-fn host(text: &str) -> Declarations {
-    let mut d = Declarations::new();
-    d.module("host", text).unwrap();
-    d
-}
 fn minimum_work(declarations: &Declarations) -> u64 {
     let mut low = 0;
     let mut high = Limits::default().work;

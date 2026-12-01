@@ -1,6 +1,8 @@
 //! The conformance host: the documentation examples run under scripted
 //! replies, each run's observation written as a trace and compared
 //! byte for byte with its fixture.
+mod common;
+
 use fipe::{
     check,
     decl::Declarations,
@@ -25,19 +27,10 @@ mod trace;
 
 /// The conformance host's declarations.
 fn declarations() -> Declarations {
-    let mut declarations = Declarations::new();
+    let mut declarations = common::host::host();
     declarations
-        .commands(include_str!("fixtures/host/commands.fipe"))
+        .module("config", include_str!("fixtures/host/config.fipe"))
         .unwrap();
-    for (name, source) in [
-        ("fs", include_str!("fixtures/host/fs.fipe")),
-        ("sys", include_str!("fixtures/host/sys.fipe")),
-        ("cli", include_str!("fixtures/host/cli.fipe")),
-        ("text", include_str!("fixtures/host/text.fipe")),
-        ("config", include_str!("fixtures/host/config.fipe")),
-    ] {
-        declarations.module(name, source).unwrap();
-    }
     declarations
 }
 

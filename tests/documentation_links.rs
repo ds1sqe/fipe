@@ -1,17 +1,14 @@
+mod common;
+
+use common::pipeline::module;
 use fipe::{
     ast::Module,
     decl::Declarations,
-    lex::lex,
-    parse::parse,
     resolve::{
         resolve, resolve_partial, DocumentationLink, Origin, Reason, Resolved,
         Target,
     },
 };
-
-fn module(source: &str) -> Module {
-    parse(lex(source)).unwrap()
-}
 
 fn link<'a>(
     source: &str,

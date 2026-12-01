@@ -1,18 +1,11 @@
 //! A host reads each main expression line's value, in line order, from
 //! a plain run or a stepped one; a binding line gives none.
-use super::{check, lex, parse, run::BUDGET, Declarations, Machine, Outcome};
-use fipe::{compile, mir::Program, value::Value, vm::Stop};
+use super::{run::BUDGET, Machine, Outcome};
+use crate::common::pipeline;
+use fipe::{mir::Program, value::Value, vm::Stop};
 
 fn compiled(source: &str) -> (Program, String) {
-    let module = parse(lex(source)).unwrap();
-    let unit = check::check(
-        &module,
-        &Declarations::new(),
-        &[],
-        check::Options::default(),
-    )
-    .unwrap();
-    (compile::compile(&unit), String::from(source))
+    (pipeline::program(source).1, String::from(source))
 }
 
 /// Each kept line as its source text and value.

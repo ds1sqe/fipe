@@ -1,10 +1,8 @@
+mod common;
+
 use alloc::rc::Rc;
 use fipe::{
-    check,
-    decl::Declarations,
     ir,
-    lex::lex,
-    parse::parse,
     value::{Prelude, Record, Value},
 };
 
@@ -70,14 +68,7 @@ fn form(
 }
 
 fn unit() -> ir::Unit {
-    let module = parse(lex(NAMING)).unwrap();
-    check::check(
-        &module,
-        &Declarations::new(),
-        &[],
-        check::Options::default(),
-    )
-    .unwrap_or_else(|errors| panic!("{errors:?}"))
+    common::pipeline::checked(NAMING)
 }
 
 #[test]
