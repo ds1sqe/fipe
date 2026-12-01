@@ -17,6 +17,7 @@ mod claims;
 mod containers;
 mod contracts;
 mod conversions;
+mod declare;
 mod dispatch;
 pub(crate) use dispatch::walked_members;
 mod documentation;
@@ -2469,69 +2470,6 @@ fn expression_ids(module: &Module) -> BTreeMap<Span, usize> {
         ids.entry(expression.span).or_insert(i);
     }
     ids
-}
-
-pub(crate) fn check_declarations(
-    declarations: &Declarations,
-    origin: Origin,
-) -> Vec<Error> {
-    let namespace = match &origin {
-        Origin::Prelude => &declarations.prelude,
-        Origin::Commands => declarations.commands.as_ref().unwrap(),
-        Origin::Host(name) => declarations.get_module(name).unwrap(),
-        _ => unreachable!(),
-    };
-    let module = &namespace.module;
-    let (resolved, _) =
-        crate::resolve::resolve_partial(&Module::default(), declarations, &[]);
-    let cache = files::FileCache::default();
-    let mut infer =
-        Infer::new(module, &resolved, declarations, &[], None, &[], &cache);
-    let scope = lower::Scope::Declared { module, origin };
-    for entry in &module.entries {
-        if let Entry::Item(crate::ast::Item {
-            kind:
-                ItemKind::Impl {
-                    target,
-                    claim: Some(claim),
-                    ..
-                },
-            span,
-            ..
-        }) = entry
-        {
-            let mut vars = lower::Vars::new(lower::SelfKind::None);
-            let mut head = infer.lower(&scope, *target, &mut vars);
-            // Explicit impl parameters are universal. An omitted target's
-            // arguments still come from its member signature (e.g. Vec Literal).
-            if matches!(&module.types[target.0].kind, crate::ast::TypeKind::Named { arguments, .. } if !arguments.is_empty())
-            {
-                let mut variables = Vec::new();
-                head.variables(&mut variables);
-                let rigid: Vec<_> = variables
-                    .into_iter()
-                    .map(|v| (v, Type::Rigid(alloc::format!("claim{}", v.0))))
-                    .collect();
-                head = crate::types::replace(&head, &rigid);
-                for (_, ty) in &mut vars.names {
-                    *ty = crate::types::replace(ty, &rigid);
-                }
-            }
-            if let Type::Named { name, arguments } = &mut head {
-                if let Some((parameters, _)) =
-                    infer.type_item(module, &name.name)
-                {
-                    while arguments.len() < parameters.len() {
-                        arguments.push(infer.fresh());
-                    }
-                }
-            }
-            vars.self_kind = lower::SelfKind::Type(head.clone());
-            let class = infer.lower(&scope, *claim, &mut vars);
-            infer.check_supplied_claim(&head, &class, *span);
-        }
-    }
-    infer.state.errors
 }
 
 fn test_enters_self(

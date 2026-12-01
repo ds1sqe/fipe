@@ -14,9 +14,9 @@
 1270 src/compile.rs
 1167 src/decl/claims.rs
 1085 src/format/documentation.rs
-2765 src/infer.rs
+2703 src/infer.rs
 1052 src/infer/bind.rs
-2057 src/infer/claims.rs
+1968 src/infer/claims.rs
 1863 src/infer/dot.rs
 1019 src/infer/hidden.rs
 4851 src/infer/interface.rs

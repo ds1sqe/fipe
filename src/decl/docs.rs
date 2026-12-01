@@ -5,7 +5,7 @@ use crate::{
 };
 use alloc::{string::String, vec::Vec};
 
-pub(super) fn check(module: &Module, errors: &mut Vec<Error>) {
+pub fn check(module: &Module, errors: &mut Vec<Error>) {
     for entry in &module.entries {
         if let Entry::Line(id) = entry {
             if let Some(expression) = module.expr(*id) {

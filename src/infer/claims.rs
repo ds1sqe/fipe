@@ -45,7 +45,12 @@ impl Infer<'_> {
         });
     }
 
-    fn claim_type(&mut self, class: &Type, head: &Type, trim: bool) -> Type {
+    pub(super) fn claim_type(
+        &mut self,
+        class: &Type,
+        head: &Type,
+        trim: bool,
+    ) -> Type {
         let Type::Named { name, arguments } = class else {
             return class.clone();
         };
@@ -88,7 +93,7 @@ impl Infer<'_> {
     }
 
     /// A combination also claims each of its named parts.
-    fn claim_parts(
+    pub(super) fn claim_parts(
         &mut self,
         class: &Type,
         head: &Type,
@@ -1300,106 +1305,12 @@ impl Infer<'_> {
     }
 }
 
-impl Infer<'_> {
-    pub(super) fn check_supplied_claim(
-        &mut self,
-        head: &Type,
-        class: &Type,
-        span: Span,
-    ) {
-        let Type::Named { name: owner, .. } = head else {
-            return;
-        };
-        if !matches!(
-            owner.origin,
-            crate::resolve::Origin::Prelude
-                | crate::resolve::Origin::Commands
-                | crate::resolve::Origin::Host(_)
-        ) {
-            return;
-        }
-        let required = self.member_limits(class, head, span, &mut Vec::new());
-        for (module, scope) in self.impl_scopes(&owner.origin, &owner.name) {
-            for entry in self.type_entries(module, &owner.name) {
-                let Entry::Item(item) = entry else { continue };
-                let ItemKind::Impl {
-                    target,
-                    claim: Some(id),
-                    members,
-                } = &item.kind
-                else {
-                    continue;
-                };
-                if super::lower::named(module, *target).as_deref()
-                    != Some(&owner.name)
-                {
-                    continue;
-                }
-                let mut vars = Vars::new(SelfKind::Type(head.clone()));
-                let claim = self.lower(&scope, *id, &mut vars);
-                let mut parts = Vec::new();
-                self.claim_parts(&claim, head, &mut parts);
-                let mut required_parts = Vec::new();
-                self.claim_parts(class, head, &mut required_parts);
-                let claim = self.claim_type(&claim, head, false);
-                if !parts.contains(class) && !required_parts.contains(&claim) {
-                    continue;
-                }
-                for member in members {
-                    let crate::ast::ImplMember::Named {
-                        name,
-                        annotation: Some(ty),
-                        value: None,
-                        ..
-                    } = member
-                    else {
-                        continue;
-                    };
-                    let text = super::last(name);
-                    let Some(expected) =
-                        required.iter().find_map(|r| match r {
-                            Obligation::Member { name, ty, .. }
-                                if *name == text =>
-                            {
-                                Some(ty)
-                            }
-                            _ => None,
-                        })
-                    else {
-                        continue;
-                    };
-                    let receiver = self.claim_receiver(class, head, &text);
-                    let actual = self.supplied_claim_type(
-                        module, &scope, head, *ty, name.span, receiver,
-                    );
-                    let expected = self
-                        .universal_member(class, head, expected, &actual.ty);
-                    self.check_claim_qualifiers(
-                        head,
-                        class,
-                        &text,
-                        (&expected, &expected),
-                        &actual,
-                        name.span,
-                    );
-                    self.check_member_type(
-                        &expected,
-                        &actual.ty,
-                        (span, span),
-                        None,
-                    );
-                }
-            }
-        }
-    }
-}
-
 impl<'a> Infer<'a> {
     #[expect(
         clippy::excessive_nesting,
         reason = "nesting ratchet: restructure when this function is next changed"
     )]
-    fn supplied_claim_type(
+    pub(super) fn supplied_claim_type(
         &mut self,
         module: &crate::ast::Module,
         scope: &Scope<'a>,
@@ -1482,7 +1393,7 @@ impl Infer<'_> {
         clippy::excessive_nesting,
         reason = "nesting ratchet: restructure when this function is next changed"
     )]
-    fn universal_member(
+    pub(super) fn universal_member(
         &self,
         class: &Type,
         head: &Type,
@@ -1886,7 +1797,7 @@ impl Infer<'_> {
     /// Check a member's prerequisites independently of callers and body checks.
     /// The inner journal is restored before putting the original queues back:
     /// obligation flag indices in each journal then always name their own queue.
-    fn check_claim_qualifiers(
+    pub(super) fn check_claim_qualifiers(
         &mut self,
         head: &Type,
         class: &Type,

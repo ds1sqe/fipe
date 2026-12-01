@@ -8,23 +8,21 @@ use crate::{
         PatternKind, TypeId, TypeKind,
     },
     lex::lex,
-    parse::parse,
     token::Span,
 };
 use alloc::{string::String, vec::Vec};
 
 pub(crate) mod claims;
-mod docs;
+pub(crate) mod docs;
 mod origin;
 pub(crate) mod spots;
-mod unchecked;
+pub(crate) mod unchecked;
 pub use origin::Origin;
 pub use spots::Problem as SpotProblem;
 pub(crate) use unchecked::bytes;
-use unchecked::scan;
 pub use unchecked::Unchecked;
 
-const PRELUDE: &str = include_str!("../prelude/prelude.fipe");
+pub(crate) const PRELUDE: &str = include_str!("../prelude/prelude.fipe");
 
 /// The prelude's source, which the spans of its declarations index.
 #[must_use]
@@ -41,92 +39,6 @@ pub struct Declarations {
 }
 
 impl Declarations {
-    /// The prelude alone.
-    ///
-    /// # Panics
-    /// If the bundled prelude does not parse, which is a crate defect.
-    #[must_use]
-    pub fn new() -> Self {
-        let prelude = Namespace::parse("prelude", PRELUDE)
-            .unwrap_or_else(|errors| panic!("prelude: {errors:?}"));
-        Self {
-            prelude,
-            commands: None,
-            modules: Vec::new(),
-        }
-    }
-
-    /// The host's command namespace, replacing any earlier one.
-    ///
-    /// # Errors
-    /// Syntax errors, lines that declare nothing, duplicate names, and
-    /// forms the checker does not check yet.
-    pub fn commands(&mut self, text: &str) -> Result<(), Vec<Error>> {
-        let others: Vec<_> =
-            core::iter::once(("prelude", &self.prelude.module))
-                .chain(
-                    self.modules.iter().map(|m| (m.name.as_str(), &m.module)),
-                )
-                .collect();
-        self.commands = Some(Namespace::parse_in("commands", text, &others)?);
-        Ok(())
-    }
-
-    /// A host module, replacing an earlier one of the same dotted name.
-    /// Missing parents are created as empty namespaces. Every segment must
-    /// be a lowercase name; a submodule cannot share a value name in its parent.
-    ///
-    /// # Errors
-    /// Invalid module paths, submodule/value collisions, syntax errors,
-    /// lines that declare nothing, duplicate names, and
-    /// forms the checker does not check yet.
-    pub fn module(&mut self, name: &str, text: &str) -> Result<(), Vec<Error>> {
-        let valid = valid_module_name(name);
-        if !valid {
-            return Err(alloc::vec![Error {
-                span: Span::default(),
-                reason: Reason::ModuleName {
-                    name: String::from(name)
-                },
-            }]);
-        }
-        let others: Vec<_> =
-            core::iter::once(("prelude", &self.prelude.module))
-                .chain(
-                    self.modules
-                        .iter()
-                        .filter(|m| m.name != name)
-                        .map(|m| (m.name.as_str(), &m.module)),
-                )
-                .collect();
-        let namespace = Namespace::parse_in(name, text, &others)?;
-        let conflict = self
-            .module_conflict_with_work(name, &namespace, &mut |_| {
-                Ok::<_, core::convert::Infallible>(())
-            })
-            .unwrap_or_else(|never| match never {});
-        if let Some(name) = conflict {
-            return Err(alloc::vec![Error {
-                span: Span::default(),
-                reason: Reason::ModuleConflict { name },
-            }]);
-        }
-        for (at, _) in name.match_indices('.') {
-            let parent = &name[..at];
-            if self.get_module(parent).is_none() {
-                self.modules.push(Namespace {
-                    name: String::from(parent),
-                    module: Module::default(),
-                    types: Vec::new(),
-                    values: Vec::new(),
-                });
-            }
-        }
-        self.modules.retain(|module| module.name != name);
-        self.modules.push(namespace);
-        Ok(())
-    }
-
     pub(crate) fn module_conflict_with_work<E>(
         &self,
         name: &str,
@@ -211,12 +123,6 @@ impl Declarations {
     }
 }
 
-impl Default for Declarations {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// One declaration file.
 ///
 /// The parsed source's arenas hold every type and default; `types` and
@@ -242,97 +148,6 @@ impl Namespace {
             } => signature(&self.module, ty),
             _ => value.kind.clone(),
         })
-    }
-
-    /// # Errors
-    /// Syntax errors, lines that declare nothing, duplicate names, and
-    /// forms the checker does not check yet.
-    ///
-    /// # Panics
-    /// If the bundled prelude does not parse, a crate defect.
-    pub fn parse(name: &str, text: &str) -> Result<Self, Vec<Error>> {
-        let prelude = (name != "prelude")
-            .then(|| parse(lex(PRELUDE)).expect("bundled prelude parses"));
-        let others: Vec<_> = prelude.iter().map(|m| ("prelude", m)).collect();
-        Self::parse_in(name, text, &others)
-    }
-
-    fn parse_in(
-        name: &str,
-        text: &str,
-        others: &[(&str, &Module)],
-    ) -> Result<Self, Vec<Error>> {
-        let module = parse(lex(text)).map_err(|errors| {
-            errors
-                .into_iter()
-                .map(|error| Error {
-                    span: error.span,
-                    reason: Reason::Syntax(error.reason),
-                })
-                .collect::<Vec<_>>()
-        })?;
-        let mut namespace = Self {
-            name: String::from(name),
-            module,
-            types: Vec::new(),
-            values: Vec::new(),
-        };
-        let mut errors: Vec<Error> = (if name == "prelude" {
-            Vec::new()
-        } else {
-            scan(&namespace.module)
-        })
-        .into_iter()
-        .map(|(span, form)| Error {
-            span,
-            reason: Reason::NotYetChecked { form },
-        })
-        .collect();
-        errors.extend(resource_errors(&namespace));
-        errors.extend(spots::check(&namespace.module));
-        docs::check(&namespace.module, &mut errors);
-        claims::check(&namespace.module, others, &mut errors);
-        for index in 0..namespace.module.entries.len() {
-            if let Err(error) = namespace.collect(index) {
-                errors.push(error);
-            }
-        }
-        errors.extend(constructor_collisions(&namespace.module));
-        if errors.is_empty() {
-            let (declarations, origin) = namespace
-                .declared_context_with_work(others, &mut |_, _| {
-                    Ok::<_, core::convert::Infallible>(())
-                })
-                .unwrap_or_else(|never| match never {});
-            errors.extend(
-                crate::infer::check_declarations(&declarations, origin)
-                    .into_iter()
-                    .map(|e| Error {
-                        span: e.span,
-                        reason: Reason::ClaimBlock {
-                            problem: match e.reason {
-                                crate::infer::Reason::Mismatch {
-                                    expected,
-                                    actual,
-                                    ..
-                                } => alloc::format!(
-                                    "expected {}, found {}",
-                                    expected.beside(&actual),
-                                    actual.beside(&expected)
-                                ),
-                                _ => String::from(
-                                    "supplied member type does not meet claim",
-                                ),
-                            },
-                        },
-                    }),
-            );
-        }
-        if errors.is_empty() {
-            Ok(namespace)
-        } else {
-            Err(errors)
-        }
     }
 
     // Rebuild from ASTs so interface preparation never trusts public table IDs.
@@ -395,7 +210,7 @@ impl Namespace {
         self.values.iter().find(|declared| declared.name == name)
     }
 
-    fn collect(&mut self, index: usize) -> Result<(), Error> {
+    pub(crate) fn collect(&mut self, index: usize) -> Result<(), Error> {
         Self::collect_into(
             &self.module,
             index,
@@ -582,7 +397,7 @@ pub(crate) fn resource_errors(namespace: &Namespace) -> Vec<Error> {
 
 /// Constructors share a local value namespace, even when their owners are private.
 /// Keep this separate from explicit values and from declarations in other sources.
-fn constructor_collisions(module: &Module) -> Vec<Error> {
+pub(crate) fn constructor_collisions(module: &Module) -> Vec<Error> {
     let mut errors = Vec::new();
     let mut owners = Vec::new();
     let mut seen: Vec<(&Name, &Name)> = Vec::new();

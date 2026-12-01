@@ -10,7 +10,7 @@ use crate::{
 use alloc::{string::String, vec::Vec};
 use core::convert::Infallible;
 
-pub(super) fn check(
+pub fn check(
     module: &Module,
     others: &[(&str, &Module)],
     errors: &mut Vec<Error>,

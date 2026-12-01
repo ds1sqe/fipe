@@ -1,4 +1,5 @@
 //! Queries use original declarations and disposable inference/cache state.
+use super::declare::check_declarations;
 use super::{catalog::Interface, files::FileCache, Infer};
 use crate::typed::lowering::{ConversionMode, Derived, Mode, Rebuild};
 use crate::{
@@ -592,8 +593,7 @@ fn check_with(
     );
     let declared_contexts = preflight_context(declarations, files, &mut meter)?;
     for (index, (context, origin)) in declared_contexts {
-        if let Some(error) = super::check_declarations(&context, origin).first()
-        {
+        if let Some(error) = check_declarations(&context, origin).first() {
             return Err(invalid(index, error.span));
         }
     }
