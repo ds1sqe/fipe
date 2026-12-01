@@ -2029,7 +2029,7 @@ impl Executable {
     /// runs a carried program at the full resource price, and only
     /// against an admitted run that issues its resources
     /// ([`super::CheckedMachine::begin_external`]);
-    /// [`crate::vm::Standalone::for_native`] refuses it.
+    /// [`crate::check::Standalone::for_native`] refuses it.
     ///
     /// The program is the join a [`super::CheckedMachine`] installs for
     /// this code when no earlier run of its producer is installed, as

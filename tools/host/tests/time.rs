@@ -8,11 +8,11 @@ use fipe::{
     admission::{
         CallId, CheckedMachine, Executable, Limits, ProducerLimits, RunLimits,
     },
-    check,
+    check::{self, Standalone},
     embed::{Outcome, Reply, Request},
     ir::Tables,
     value::Value,
-    vm::{Fault, Standalone},
+    vm::Fault,
 };
 use fipe_host::{load_checked, Graph, Host, Policy, TimeGroups};
 use std::{

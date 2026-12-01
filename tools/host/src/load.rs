@@ -4,11 +4,10 @@ use crate::SourceProfile;
 use fipe::{
     admission::{Executable, Limits, PrepareError, ProducerLimits, Store},
     ast::{Entry, Module},
-    check,
+    check::{self, Standalone},
     lex::lex,
     parse::parse,
     token::{Source, Span},
-    vm::Standalone,
 };
 use std::{
     fmt, fs, io,

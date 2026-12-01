@@ -28,8 +28,6 @@ mod order;
 mod pending;
 mod predicates;
 mod resource;
-mod standalone;
-pub use standalone::{Execution, NativeRoute, Standalone};
 mod step;
 mod stepping;
 mod walk;

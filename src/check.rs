@@ -2,9 +2,11 @@
 mod context;
 pub(crate) mod evaluate;
 pub(crate) mod lower;
+mod standalone;
 pub use context::{
     check_context, check_context_prepared, Context, ContextError, ContextUnit,
 };
+pub use standalone::{Execution, NativeRoute, Standalone};
 
 use crate::{
     ast::{Entry, Module},

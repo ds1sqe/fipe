@@ -171,13 +171,9 @@ value admission
 value ir
 value token
 vm admission
-vm ast
-vm check
 vm compile
-vm decl
 vm embed
 vm ir
-vm library
 vm mir
 vm resolve
 vm session

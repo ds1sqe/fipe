@@ -27,8 +27,8 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls.rs` | `src/vm/step.rs` | `e603e1f358e31444` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `src/vm/pending.rs` | `d539ea7ba86fa8a6` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `fcb0ad583a11b440` | what an invocation runs |
-| `src/ops/calls.rs` | `src/vm.rs` | `8f22738f3f310367` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
-| `src/ops/mod.rs` | `src/vm.rs` | `8f22738f3f310367` | a Fault at a node; a frame's witnesses substituted in a type |
+| `src/ops/calls.rs` | `src/vm.rs` | `9a23573696707a54` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
+| `src/ops/mod.rs` | `src/vm.rs` | `9a23573696707a54` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `src/vm/step.rs` | `e603e1f358e31444` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `384b8a3a7a550954` | a row by a witness or a value's tag; a packed receiver unpacked |
 | `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `74c1d899197169b1` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |

@@ -1,5 +1,4 @@
 //! A fresh compiler-owned program and its independent trusted execution.
-use super::{Fault, InputError, Machine};
 use crate::{
     ast::Module,
     check,
@@ -9,6 +8,7 @@ use crate::{
     mir::Program,
     token::Span,
     value::Value,
+    vm::{admission::visit_values, Fault, InputError, Machine},
 };
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::{
@@ -257,7 +257,7 @@ impl Execution<'_> {
         if self.data {
             if let Reply::Value(Ok(value)) = &reply {
                 let meter = Rc::new(crate::compile::resources::local_meter());
-                if super::admission::visit_values(value, &meter, |part| {
+                if visit_values(value, &meter, |part| {
                     if matches!(
                         part,
                         Value::Resource(_)

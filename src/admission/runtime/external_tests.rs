@@ -454,7 +454,7 @@ fn the_admitted_program_is_the_one_for_native_emits() {
     let carried =
         "use time_effects\nf: time_types.Instant -> Integer = _ => 1\n\
         time_effects.wall_now ()";
-    let standalone = crate::vm::Standalone::check(
+    let standalone = crate::check::Standalone::check(
         &crate::parse::parse(crate::lex::lex(carried)).unwrap(),
         &declarations(),
         &[],

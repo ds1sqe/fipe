@@ -469,7 +469,7 @@ fn carried_written_rows_pay_one_price_on_every_machine() {
         let code = unit.standalone().unwrap();
         assert_eq!(
             code.native_route(&[]),
-            Ok(fipe::vm::NativeRoute::Carried),
+            Ok(fipe::check::NativeRoute::Carried),
             "{name}"
         );
         let standalone = code.with_data_machine(None, |_, machine| {

@@ -294,7 +294,7 @@ fn native_transport_of_standard_scripts_with_unused_time() {
             .join(format!("{name}.fipe"));
         let graph = fipe_host::Graph::read(&path).unwrap();
         let (file, main) = graph.entry();
-        let code = fipe::vm::Standalone::check(
+        let code = fipe::check::Standalone::check(
             main,
             &header,
             graph.modules(),
@@ -319,9 +319,9 @@ fn script_fuel(
 ) -> u64 {
     use fipe::{
         admission::{CheckedMachine, Executable, InputDescriptor, RunLimits},
+        check::Standalone,
         embed::Outcome,
         value::Value,
-        vm::Standalone,
     };
     let dir = fresh(
         group,

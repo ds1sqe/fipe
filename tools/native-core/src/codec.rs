@@ -12,7 +12,7 @@
 //! one implementation.
 use fipe::{
     admission::{Executable, Limits, PrepareError, ProducerLimits, Store},
-    check,
+    check::{self, NativeRoute, Standalone},
     decl::Declarations,
     embed::Request,
     ir,
@@ -22,7 +22,7 @@ use fipe::{
     parse::parse,
     token::{Magnitude, Span},
     value::{float::Float, BigInt, Closure, Packed, Reason, Record, Value},
-    vm::{Fault, NativeRoute, Standalone},
+    vm::Fault,
 };
 pub use fipe_host::SourceProfile;
 use std::{collections::BTreeMap, fmt, rc::Rc};
@@ -76,7 +76,7 @@ pub fn ensure_resource_free(program: &Program) -> Result<(), String> {
 mod sealed {
     pub trait Input {}
     impl Input for fipe::mir::Program {}
-    impl Input for fipe::vm::Standalone {}
+    impl Input for fipe::check::Standalone {}
     impl Input for fipe::admission::Executable {}
 }
 

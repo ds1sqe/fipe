@@ -25,7 +25,7 @@ fn header(directory: &str, time: bool) -> Vec<(String, String)> {
 }
 
 fn vm(
-    program: &fipe::vm::Standalone,
+    program: &fipe::check::Standalone,
     budget: Option<u64>,
 ) -> (String, u64, usize) {
     program.with_data_machine(budget, |_, machine| {
@@ -170,7 +170,7 @@ fn standalone_emitters_check_transport() {
     let (_, text) = &host[0];
     let mut declarations = fipe::decl::Declarations::new();
     declarations.module("api", text).unwrap();
-    let code = fipe::vm::Standalone::check(
+    let code = fipe::check::Standalone::check(
         &fipe::parse::parse(fipe::lex::lex(source)).unwrap(),
         &declarations,
         &[],
@@ -238,7 +238,7 @@ fn carried_drift_fixtures_pay_the_full_price_natively() {
             let code = unit.standalone().unwrap();
             assert_eq!(
                 code.native_route(&[]),
-                Ok(fipe::vm::NativeRoute::Carried),
+                Ok(fipe::check::NativeRoute::Carried),
                 "{name}"
             );
             assert_eq!(vm(&code, None).1, expected, "{name}");
@@ -297,7 +297,7 @@ fn carried_drift_fixtures_pay_the_full_price_natively() {
 /// The VM's full charge for `program` under the std host's answers:
 /// `input` applied to the last line, each host call answered in turn.
 fn answered(
-    program: &fipe::vm::Standalone,
+    program: &fipe::check::Standalone,
     input: Option<fipe::value::Value>,
     mut replies: Vec<fipe::value::Value>,
 ) -> u64 {
@@ -331,7 +331,7 @@ fn carried_replies_and_input_pay_the_full_price_natively() {
         let checked = unit.standalone().unwrap();
         assert_eq!(
             checked.native_route(&[]),
-            Ok(fipe::vm::NativeRoute::Carried)
+            Ok(fipe::check::NativeRoute::Carried)
         );
         let price = checked.inspect(|program| {
             let tables = program.tables.borrow();
@@ -398,7 +398,7 @@ fn issued_resources_run_natively_at_the_vm_price() {
         let checked = unit.standalone().unwrap();
         assert_eq!(
             checked.native_route(&[]),
-            Ok(fipe::vm::NativeRoute::Carried)
+            Ok(fipe::check::NativeRoute::Carried)
         );
         let packs = checked.inspect(|program| {
             program.bodies.iter().any(|body| {

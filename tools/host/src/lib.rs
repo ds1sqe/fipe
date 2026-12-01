@@ -51,7 +51,7 @@ use fipe::{
     library::{Prepared, Source},
     mir::Program,
     value::{Prelude, Reason, Value},
-    vm::{self, Execution, Fault, Observation},
+    vm::{self, Fault, Observation},
 };
 use std::{
     cell::OnceCell,
@@ -505,7 +505,7 @@ impl Host {
     /// Answer each request until the run ends: its result and trace.
     fn drive(
         &mut self,
-        machine: &mut Execution<'_>,
+        machine: &mut fipe::check::Execution<'_>,
         program: &Program,
         mut outcome: Outcome<Result<Value, Fault>>,
     ) -> (
