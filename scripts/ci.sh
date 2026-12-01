@@ -75,7 +75,7 @@ case "$mode" in
             trap 'rm -rf -- "$work"' EXIT
             mkdir -p "$work/drivers" "$work/Documentation/examples" \
                 "$work/tests/fixtures/host" "$work/tests/fixtures/traces"
-            cp client/repl/tests/pty.py tools/dap/tests/installed.py "$work/drivers/"
+            cp client/repl/tests/pty.py language-support/dap/tests/installed.py "$work/drivers/"
             cp Documentation/examples/02-outcomes.fipe "$work/Documentation/examples/"
             cp tests/fixtures/traces/02-outcomes.txt "$work/tests/fixtures/traces/"
             for module in commands cli config fs sys text; do

@@ -42,15 +42,15 @@ archive is built from `adaptor/codegen/native/runtime`.
 
 ## The editor
 
-`tools/editor/nvim` is a Neovim module; `tools/editor/helix` the Helix
-settings. Both run the language server (`tools/lsp`): diagnostics on
+`language-support/editor/nvim` is a Neovim module; `language-support/editor/helix` the Helix
+settings. Both run the language server (`language-support/lsp`): diagnostics on
 each change, go to definition, references, hover with docs and
 inferred types, completion of names, members and flags, signature help
 after a command, document and workspace symbols, inlay hints with each
 binding's scheme, code actions (a missing `use`, an annotation, the
 checker's own quick fixes), rename and formatting.
 
-The debug adapter (`tools/dap`) runs a script live on the std host
+The debug adapter (`language-support/dap`) runs a script live on the std host
 under nvim-dap: a breakpoint on a line, `next` across the stages of a
 pipe, the scopes of the stop (locals, the pipe's `in` and `out`, the
 host calls so far) and the output as it is written.

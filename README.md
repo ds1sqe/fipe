@@ -175,8 +175,8 @@ See the [embedding API](Documentation/api/09-embed.md) for sessions and stepping
 | [`fipe-llvm`](adaptor/codegen/llvm/README.md) | Generate LLVM IR and compile it with Clang |
 | [`fipe-ffi`](adaptor/host/ffi/README.md) | Experimental scalar-provider adapter; current checkout VM proof only |
 | [`fipe-native-core`](adaptor/codegen/native-core/README.md) | Shared native formats and operand layout |
-| [`fipe-lsp`](tools/lsp/README.md) / [`fipe-dap`](tools/dap/README.md) | Editor language features / debugging |
-| [`tree-sitter-fipe`](tools/tree-sitter/README.md) | Syntax trees and highlighting |
+| [`fipe-lsp`](language-support/lsp/README.md) / [`fipe-dap`](language-support/dap/README.md) | Editor language features / debugging |
+| [`tree-sitter-fipe`](language-support/tree-sitter/README.md) | Syntax trees and highlighting |
 
 The current checkout's scalar-provider proof covers separately compiled C and Rust
 providers on x86-64 Linux; it does not establish resource transport, native/LLVM
@@ -184,8 +184,8 @@ provider execution or other-platform support. See the [native library boundary](
 for the exact contract and remaining work.
 
 Install editor servers with `cargo install fipe-lsp fipe-dap --version
-0.2.0-dev.2 --locked`. [Neovim](tools/editor/nvim/README.md) and
-[Helix](tools/editor/helix/README.md) setup is included. The language server
+0.2.0-dev.2 --locked`. [Neovim](language-support/editor/nvim/README.md) and
+[Helix](language-support/editor/helix/README.md) setup is included. The language server
 needs the declarations of your host for host-specific completion and checks.
 
 ## Work on Fipe

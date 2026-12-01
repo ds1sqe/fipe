@@ -109,7 +109,7 @@ The current value-copy scaffold does not implement those guarantees.
 ## Offline interfaces and explicit linked delivery
 
 Editors can select absolute `.fipi` declaration paths and reload their text
-atomically through the [LSP interface contract](../../tools/lsp/README.md#offline-interface-inputs).
+atomically through the [LSP interface contract](../../language-support/lsp/README.md#offline-interface-inputs).
 Invalid updates retain last-good declarations with diagnostics and source-safe
 navigation. These paths never load or invoke a provider. An editor's latest text
 is not automatically associated with a runtime artifact.

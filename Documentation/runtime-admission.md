@@ -920,5 +920,5 @@ Sources: [`RunError`](../src/admission/runtime.rs),
   through `Provider::bind` for checked dispatch; the C/Rust provider proof
   exercises this path. The REPL and the debug adapter also use this path
   ([client/repl-core/README.md](../client/repl-core/README.md),
-  [tools/dap/README.md](../tools/dap/README.md)). The native and LLVM backends
+  [language-support/dap/README.md](../language-support/dap/README.md)). The native and LLVM backends
   do not use this path yet.

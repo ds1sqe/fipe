@@ -59,7 +59,7 @@ base; lines 1001 > library.fipi; expect fail "long .fipi file"
 base; lines 1201 > src/big.rs; expect fail "listed file grew"
 base; lines 1100 > src/big.rs; expect pass "listed file shrank"
 base; lines 10 > src/big.rs; expect fail "stale long list entry"
-base; mkdir -p tools/tree-sitter/src; lines 1500 > tools/tree-sitter/src/parser.c
+base; mkdir -p language-support/tree-sitter/src; lines 1500 > language-support/tree-sitter/src/parser.c
 expect pass "generated parser.c"
 base; mkdir -p src/admission/transfer; lines 1500 > src/admission/transfer/schema.rs
 expect pass "generated schema.rs"

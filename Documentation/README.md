@@ -28,13 +28,13 @@ guarantees.
 - [Generated Markdown API docs](../client/fipe/README.md#generate-markdown-api-documentation):
   `fipe doc FILE -o DIR` writes checked public API pages to a fresh directory.
 
-- [Language server](../tools/lsp/README.md): checking, navigation and editor features;
+- [Language server](../language-support/lsp/README.md): checking, navigation and editor features;
   use the declarations matching your Host.
-- [Debug adapter](../tools/dap/README.md): current launch and Standard/trace behavior.
+- [Debug adapter](../language-support/dap/README.md): current launch and Standard/trace behavior.
 - [REPL](../client/repl/README.md) and [REPL core](../client/repl-core/README.md): terminal
   use or an application-driven loop without I/O.
-- [Tree-sitter](../tools/tree-sitter/README.md): syntax trees and highlighting.
-- [Neovim](../tools/editor/nvim/README.md) and [Helix](../tools/editor/helix/README.md):
+- [Tree-sitter](../language-support/tree-sitter/README.md): syntax trees and highlighting.
+- [Neovim](../language-support/editor/nvim/README.md) and [Helix](../language-support/editor/helix/README.md):
   repository editor setup.
 - [Native backend](../adaptor/codegen/native/README.md), [LLVM backend](../adaptor/codegen/llvm/README.md)
   and [runtime](../adaptor/codegen/native/runtime/README.md): x86-64 Linux executable tooling.

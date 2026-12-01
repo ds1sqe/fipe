@@ -5,7 +5,7 @@ One file per example: the observation of a run of
 (`tests/host/replies.rs`, its output policy in the header of
 `tests/fixtures/host/commands.fipe`). `tests/host.rs` runs each example
 twice and compares it with its file byte for byte; `FIPE_BLESS=1`
-rewrites them. The debug adapter (`tools/dap`) replays the replies of
+rewrites them. The debug adapter (`language-support/dap`) replays the replies of
 these files and writes the same lines.
 
 A file is UTF-8, one item per line, LF-terminated, in this order:

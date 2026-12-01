@@ -22,10 +22,10 @@ rustdoc-args = ["--document-private-items"]
 
 [workspace]
 members = [
-    "tools/dap", "client/fipe", "adaptor/host/ffi", "tools/host", "adaptor/codegen/llvm", "tools/lsp",
+    "language-support/dap", "client/fipe", "adaptor/host/ffi", "tools/host", "adaptor/codegen/llvm", "language-support/lsp",
     "adaptor/codegen/native", "adaptor/codegen/native-core", "adaptor/codegen/native/runtime",
     "adaptor/host/io", "adaptor/host/host-runtime",
-    "client/repl", "client/repl-core", "tools/tree-sitter",
+    "client/repl", "client/repl-core", "language-support/tree-sitter",
 ]
 default-members = ["."]
 resolver = "2"
