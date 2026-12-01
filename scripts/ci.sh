@@ -63,6 +63,8 @@ case "$mode" in
     quality)
         python3 scripts/generate-source-schemas.py --check
         fetch
+        bash scripts/check-layout.sh --check
+        bash scripts/layout/test.sh
         cargo_ci fmt --all --check
         cargo_ci clippy --workspace --locked --all-targets --offline -- \
             -D warnings -D clippy::all -D clippy::pedantic -D clippy::nursery
@@ -88,7 +90,7 @@ case "$mode" in
             unset PYTHONOPTIMIZE
             timeout --kill-after=5s 600s cargo +1.98.1 build \
                 -p fipe-cli -p fipe-repl -p fipe-dap \
-                --locked --offline --jobs 8 ${profile_arg:+"$profile_arg"}
+                --locked --offline ${profile_arg:+"$profile_arg"}
             process_bin=$(python3 -c \
                 'import os,sys; print(os.path.abspath(sys.argv[1]) + "/" + sys.argv[2])' \
                 "${CARGO_TARGET_DIR:-$PWD/target}" "$profile")
