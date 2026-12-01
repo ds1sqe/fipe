@@ -1110,7 +1110,7 @@ pub(super) type IndexMap<'m> =
     &'m mut dyn FnMut(usize) -> Result<usize, Faulted>;
 
 /// The Core materializer's schedule over `tables`, `map` translating each
-/// nominal index when its node is read (`resource::materialize_bound`).
+/// nominal index when its node is read (`typework::materialize_bound`).
 pub(super) fn type_mode<'a>(
     context: (&'a ir::Tables, IndexMap<'_>),
     ty: &'a ir::Type,

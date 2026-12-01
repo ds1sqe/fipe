@@ -1,5 +1,5 @@
 //! The VM operations the generated code calls, copied one family per
-//! file from `src/vm` (`COPIED.md` keeps each source and its hash), over
+//! file (`COPIED.md` lists the crate sources and their hashes), over
 //! the run's state: what `vm::Machine` keeps besides its frames, which
 //! are the machine stack's here.
 //!
