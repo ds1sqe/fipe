@@ -6,7 +6,8 @@ fn deeply_nested_cached_file_drops_with_constant_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
-            let (typed, innermost) = crate::typed::deep_typed_chain(20_000);
+            let (typed, innermost) =
+                crate::typed::tests::deep_typed_chain(20_000);
             let module = crate::parse::parse(crate::lex::lex("1")).unwrap();
             let resolved = Rc::new(
                 resolve::resolve(&module, &Declarations::new(), &[]).unwrap(),
@@ -34,7 +35,8 @@ fn bare_checked_file_drops_a_long_declared_chain_with_constant_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
-            let (typed, innermost) = crate::typed::deep_typed_chain(20_000);
+            let (typed, innermost) =
+                crate::typed::tests::deep_typed_chain(20_000);
             let module = crate::parse::parse(crate::lex::lex("1")).unwrap();
             let file = CheckedFile {
                 resolved: Rc::new(

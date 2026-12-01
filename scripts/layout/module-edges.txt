@@ -150,12 +150,9 @@ session types
 token admission
 typed admission
 typed ast
-typed decl
 typed infer
 typed ir
-typed lex
 typed limits
-typed parse
 typed resolve
 typed token
 typed types
