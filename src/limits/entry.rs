@@ -2,6 +2,7 @@ use super::{
     Error, Limit, Module, Origin, Pass, Span, Type, TypeId, TypeName,
     TypeReason,
 };
+use crate::limits::meanings::meaning;
 use crate::typed::known::{Known, Range};
 use crate::typed::lowering::Projection;
 use crate::typed::plan::{Check, Frequency, Phase, Place, Reason};
@@ -24,7 +25,7 @@ impl Pass<'_> {
         // far as its structure shows them; a record's field has the
         // place's field type when the value is of the place's type.
         let value_ty = self.value_ty.as_ref().and_then(|value| {
-            match (&projection, crate::infer::meaning(value)) {
+            match (&projection, meaning(value)) {
                 (P::Part(i), Type::Tuple(parts)) => parts.get(*i).cloned(),
                 (P::Element, Type::Array { element, .. }) => {
                     Some((**element).clone())
@@ -184,13 +185,12 @@ impl Pass<'_> {
             return self.settled(place, value, span);
         };
         let at = takes.first().cloned().flatten();
-        let (own_parameter, own_result) =
-            match value_ty.map(crate::infer::meaning) {
-                Some(Type::Function { parameter, result }) => {
-                    (Some(&**parameter), Some(&**result))
-                }
-                _ => (None, None),
-            };
+        let (own_parameter, own_result) = match value_ty.map(meaning) {
+            Some(Type::Function { parameter, result }) => {
+                (Some(&**parameter), Some(&**result))
+            }
+            _ => (None, None),
+        };
         // A value known as a function is tested by its known parameter
         // limits: its own type may have lost them at a type variable.
         let known_parameter = value
@@ -404,7 +404,7 @@ impl Pass<'_> {
             return;
         }
         let value_is_place = self.value_ty.as_ref().is_some_and(|value| {
-            matches!(crate::infer::meaning(value),
+            matches!(meaning(value),
                 Type::Named { name: n, arguments: a }
                     if n == name && a.as_slice() == arguments)
         });

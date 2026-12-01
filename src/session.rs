@@ -16,12 +16,11 @@ use crate::{
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     frame::Frame,
-    infer,
     lex::{lex, Lexed},
     parse::{self, parse},
     resolve::{self, Resolved},
     token::Span,
-    typed::Typed,
+    typed::{files::FileCache, Typed},
     types::Subst,
 };
 use alloc::{string::String, vec::Vec};
@@ -103,7 +102,7 @@ pub struct Session {
     /// The declared expressions and values typed so far, shared by
     /// every later line: a declaration module, an accepted line or a
     /// loaded file never changes within a session.
-    declared: infer::files::FileCache,
+    declared: FileCache,
     /// How many lines the session has accepted, withdrawn ones included:
     /// the serial of the next [`Accepted`].
     accepted: u64,
@@ -308,7 +307,7 @@ impl Session {
             compile_budget: crate::check::COMPILE_BUDGET,
             index: None,
             settled: Vec::new(),
-            declared: infer::files::FileCache::new(),
+            declared: FileCache::new(),
             accepted: 0,
             last: None,
             withdrawn: alloc::collections::BTreeSet::new(),
@@ -321,7 +320,7 @@ impl Session {
     pub fn with_prepared(prepared: crate::library::Prepared) -> Self {
         let mut session = Self::new(prepared.declarations().clone());
         session.files = Files::Prepared(prepared.clone());
-        session.declared = infer::files::FileCache::with_prepared(prepared);
+        session.declared = FileCache::with_prepared(prepared);
         session
     }
 

@@ -3,10 +3,11 @@ use super::{
     Module, Narrowed, Narrows, Origin, Pass, PatternKind, PipeOp, Site, String,
     Target, Type, Vec,
 };
+use crate::limits::meanings::meaning;
 use crate::typed::known::{self, End, Integer, Known, Range};
 /// A `Vec<U8>` place, the bytes of a text.
 pub(super) fn bytes_place(ty: &Type) -> bool {
-    let Type::Named { name, arguments } = crate::infer::meaning(ty) else {
+    let Type::Named { name, arguments } = meaning(ty) else {
         return false;
     };
     let [element] = &arguments[..] else {

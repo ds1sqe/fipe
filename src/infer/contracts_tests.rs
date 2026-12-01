@@ -1,4 +1,5 @@
 use super::*;
+use crate::typed::files::FileCache;
 
 #[test]
 fn contract_query_shares_only_immutable_lookups() {
@@ -6,7 +7,7 @@ fn contract_query_shares_only_immutable_lookups() {
     let declarations = crate::decl::Declarations::new();
     let resolved =
         crate::resolve::resolve(&module, &declarations, &[]).unwrap();
-    let cache = super::super::files::FileCache::new();
+    let cache = FileCache::new();
     let query =
         Infer::new(&module, &resolved, &declarations, &[], None, &[], &cache);
     let detached_cache = cache.documentation_fork();

@@ -3,6 +3,7 @@ use super::{
     Entry, Error, ExprId, ExprKind, ItemKind, Literal, Origin, Pass, PipeOp,
     Span, String, Target, ToString, Type, TypeReason, Vec,
 };
+use crate::limits::meanings::meaning;
 use crate::typed::binding::SpotSupply;
 use crate::typed::known::{self, Integer, Known, Range};
 use crate::typed::plan::{Frequency, Phase, Reason};
@@ -34,8 +35,7 @@ impl Pass<'_> {
                 continue;
             };
             if !bound.supplies.iter().any(|(_,s)| matches!(s,crate::typed::Supply::Pipe(site) if *site == self.module.expressions[id.0].span)) { continue; }
-            let Type::Named { name, arguments } =
-                crate::infer::meaning(self.typed.expr(id)?)
+            let Type::Named { name, arguments } = meaning(self.typed.expr(id)?)
             else {
                 continue;
             };
@@ -68,24 +68,21 @@ impl Pass<'_> {
             matches!(label, "Just" | "Ok" | "Right") == good
         });
         let mut fact = if selected && whole.failure.is_none() {
-            let field =
-                self.typed
-                    .expr(id)
-                    .and_then(|ty| match crate::infer::meaning(ty) {
-                        Type::Named { name, .. } => {
-                            self.owner(&name.origin).and_then(|module| {
-                                construction_fields(
-                                    module,
-                                    &name.name,
-                                    whole.constructor.as_deref()?,
-                                )
-                                .first()
-                                .and_then(|field| field.name.segments.last())
-                                .cloned()
-                            })
-                        }
-                        _ => None,
-                    });
+            let field = self.typed.expr(id).and_then(|ty| match meaning(ty) {
+                Type::Named { name, .. } => {
+                    self.owner(&name.origin).and_then(|module| {
+                        construction_fields(
+                            module,
+                            &name.name,
+                            whole.constructor.as_deref()?,
+                        )
+                        .first()
+                        .and_then(|field| field.name.segments.last())
+                        .cloned()
+                    })
+                }
+                _ => None,
+            });
             whole
                 .parts
                 .iter()
@@ -111,7 +108,7 @@ impl Pass<'_> {
                 demanded: fact.demanded,
                 ..Known::default()
             };
-            if let Type::Named { name, .. } = crate::infer::meaning(&cast.to) {
+            if let Type::Named { name, .. } = meaning(&cast.to) {
                 fact.meaning = Some(name.clone());
             }
             if matches!(
@@ -174,7 +171,7 @@ impl Pass<'_> {
         }) == Some(Phase::Compile);
         if let Some(ty) = self.typed.expr(id) {
             let ty = cast.as_ref().map_or(ty, |cast| &cast.to);
-            if let Type::Named { name, .. } = crate::infer::meaning(ty) {
+            if let Type::Named { name, .. } = meaning(ty) {
                 known.meaning = Some(name.clone());
             }
             if cast.is_none()

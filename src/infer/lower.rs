@@ -8,6 +8,7 @@
 //! at each lowering, so lowering a reference is instantiation (VAR).
 
 use super::{Callee, Infer, Slot};
+use crate::limits::{meanings, modifier};
 use crate::{
     ast::{
         Constraint, ConstraintKind, Entry, ImplMember, ItemKind, Member,
@@ -256,7 +257,7 @@ impl<'a> Infer<'a> {
                 }
                 Type::Limited {
                     meaning: alloc::boxed::Box::new(
-                        super::meaning(&inner).clone(),
+                        meanings::meaning(&inner).clone(),
                     ),
                     name: alloc::boxed::Box::new(Type::Not(
                         alloc::boxed::Box::new(inner),
@@ -266,15 +267,13 @@ impl<'a> Infer<'a> {
             TypeKind::Both(parts) | TypeKind::Either(parts) => {
                 let parts: Vec<_> =
                     parts.iter().map(|p| self.lower(scope, *p, vars)).collect();
-                let Some(first) =
-                    parts.iter().find(|p| !crate::limits::modifier(p))
-                else {
+                let Some(first) = parts.iter().find(|p| !modifier(p)) else {
                     return self.fresh();
                 };
-                let meaning = super::meaning(first).clone();
-                let same = parts.iter().all(|p| {
-                    crate::limits::modifier(p) || super::meaning(p) == &meaning
-                });
+                let meaning = meanings::meaning(first).clone();
+                let same = parts
+                    .iter()
+                    .all(|p| modifier(p) || meanings::meaning(p) == &meaning);
                 if same {
                     let name = if matches!(node.kind, TypeKind::Both(_)) {
                         Type::Both(parts)
@@ -366,7 +365,7 @@ impl<'a> Infer<'a> {
         };
         for part in parts {
             let base = self.lower(&scope, part, &mut vars);
-            if crate::limits::modifier(&base) {
+            if modifier(&base) {
                 continue;
             }
             // A base of member limits names a combination the type
@@ -845,7 +844,7 @@ impl<'a> Infer<'a> {
         annotation: Option<TypeId>,
         span: Span,
     ) -> Callee {
-        use super::files::DeclaredValue;
+        use crate::typed::files::DeclaredValue;
         if let Some(callee) = self.local_declared_binding(home, name, span) {
             return callee;
         }

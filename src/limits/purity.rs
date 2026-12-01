@@ -1,6 +1,7 @@
 use super::phase::{first_argument, operator_member, type_head};
 use super::{ExprId, ExprKind, Module, Origin, Pass, Span, Target, Type};
 use crate::ast::{ArgumentKind, Entry, ImplMember, ItemKind};
+use crate::limits::meanings::{meaning, walked_members};
 use alloc::format;
 use alloc::vec::Vec;
 
@@ -309,21 +310,16 @@ impl Pass<'_> {
                 first_argument(result).and_then(first_argument)
             }
             ("len", Some(Type::Function { parameter, .. })) => {
-                if matches!(
-                    crate::infer::meaning(parameter),
-                    Type::Array { .. }
-                ) {
+                if matches!(meaning(parameter), Type::Array { .. }) {
                     return true;
                 }
                 Some(&**parameter)
             }
             _ => None,
         };
-        crate::infer::walked_members(name)
-            .iter()
-            .all(|(member, _)| {
-                self.pure_member_of(member, owner.and_then(type_head), visited)
-            })
+        walked_members(name).iter().all(|(member, _)| {
+            self.pure_member_of(member, owner.and_then(type_head), visited)
+        })
     }
 
     fn form_purity(
@@ -341,7 +337,7 @@ impl Pass<'_> {
             // A word performing members is judged where its name is, so a
             // call, a pipe and the bare value handed to a higher-order
             // function (`map show`) all meet the rows it enters.
-            if !crate::infer::walked_members(name).is_empty() {
+            if !walked_members(name).is_empty() {
                 return self.walked_word_pure(module, id, name, visited);
             }
         }

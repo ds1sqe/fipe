@@ -38,6 +38,7 @@ check embed
 check frame
 check infer
 check ir
+check limits
 check meter
 check mir
 check resolve
@@ -105,7 +106,6 @@ library token
 limits ast
 limits decl
 limits frame
-limits infer
 limits parse
 limits resolve
 limits token

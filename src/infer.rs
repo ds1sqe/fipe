@@ -19,7 +19,6 @@ mod contracts;
 mod conversions;
 mod declare;
 mod dispatch;
-pub(crate) use dispatch::walked_members;
 mod documentation;
 mod dot;
 mod expr;
@@ -42,8 +41,10 @@ use crate::{
     ast::{Arm, Entry, ExprId, ExprKind, ImplMember, ItemKind, Module, Name},
     decl::Declarations,
     frame::Frame,
+    limits::meanings::meaning,
     resolve::{Origin, Resolved, Target},
     token::Span,
+    typed::files::FileCache,
     typed::{
         binding::{Head, Local, SpotSupply},
         contract::{ContractUse, SourceContract, UseSite},
@@ -87,7 +88,7 @@ pub fn infer_partial(
         declarations,
         files,
         None,
-        (&[], &files::FileCache::default()),
+        (&[], &FileCache::default()),
         usize::MAX,
     )
 }
@@ -101,7 +102,7 @@ pub(crate) fn run(
     declarations: &Declarations,
     files: &[(String, Module)],
     frame: Option<&Frame>,
-    (visiting, cache): (&[String], &files::FileCache),
+    (visiting, cache): (&[String], &FileCache),
     query: usize,
 ) -> (Typed, Vec<Error>) {
     let mut infer = Infer::new(
@@ -964,7 +965,7 @@ struct Infer<'a> {
     /// A session's accepted lines.
     frame: Option<&'a Frame>,
     visiting: Vec<String>,
-    file_cache: &'a files::FileCache,
+    file_cache: &'a FileCache,
     indexes: Rc<Vec<(&'a Module, index::Index)>>,
     expression_ids: Rc<BTreeMap<Span, usize>>,
     /// Each operator's operands, by the operator's span.
@@ -1733,14 +1734,6 @@ impl Infer<'_> {
 /// Every binding and item of a module by its site, frozen.
 type Frozen = Vec<((usize, usize), Local)>;
 
-/// Give a declaration's own stored facts the same canonical binders as its scheme.
-pub(crate) fn canonical_body_type(
-    ty: &Type,
-    binders: &[(String, Var)],
-) -> Type {
-    bind::unrigid(ty, binders)
-}
-
 /// The first variable a frozen scheme quantifies: its variables are
 /// numbered apart from the weak ones, which later lines extend.
 const QUANTIFIED: u32 = 1 << 31;
@@ -2338,13 +2331,6 @@ pub(crate) fn gather(
     }
 }
 
-pub(crate) fn meaning(ty: &Type) -> &Type {
-    match ty {
-        Type::Limited { meaning, .. } => meaning,
-        _ => ty,
-    }
-}
-
 fn prelude(name: &str) -> Type {
     Type::named(Origin::Prelude, name, Vec::new())
 }
@@ -2374,7 +2360,7 @@ impl<'a> Infer<'a> {
         files: &'a [(String, Module)],
         frame: Option<&'a Frame>,
         visiting: &[String],
-        cache: &'a files::FileCache,
+        cache: &'a FileCache,
     ) -> Self {
         let indexes = core::iter::once(module)
             .chain(core::iter::once(&declarations.prelude.module))
@@ -2408,7 +2394,7 @@ impl<'a> Infer<'a> {
         files: &'a [(String, Module)],
         frame: Option<&'a Frame>,
         visiting: &[String],
-        cache: &'a files::FileCache,
+        cache: &'a FileCache,
         indexes: Rc<Vec<(&'a Module, index::Index)>>,
         expression_ids: Rc<BTreeMap<Span, usize>>,
         operators: Rc<BTreeMap<Span, (ExprId, Option<ExprId>)>>,
@@ -2664,7 +2650,7 @@ impl State {
     }
 }
 
-fn import_checks(cache: &files::FileCache, typed: &mut Typed) {
+fn import_checks(cache: &FileCache, typed: &mut Typed) {
     for (stem, checked) in cache.files.borrow().iter() {
         for check in &checked.typed.checks {
             if check.place_origin != Origin::This {

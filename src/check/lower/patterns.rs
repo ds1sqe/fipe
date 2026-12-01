@@ -1,4 +1,5 @@
 use super::{form, home_origin, ir, Index, Scope, Source, Type, TypeName, Vec};
+use crate::limits::meanings::meaning;
 
 impl Index {
     pub(super) fn pattern(
@@ -109,7 +110,7 @@ impl Index {
             _ => unreachable!("named pattern target"),
         };
         let input = source.typed.pattern(id).expect("checked pattern input");
-        if matches!(crate::infer::meaning(input), Type::Either(_)) {
+        if matches!(meaning(input), Type::Either(_)) {
             let meaning = self.meaning(
                 &source.home,
                 &TypeName {

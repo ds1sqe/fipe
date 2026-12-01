@@ -1,14 +1,13 @@
 //! A dot reads a field, then a member of the head's meaning. Unknown
 //! heads carry the same lookup as a member obligation; selectors do too.
 
-use super::{
-    arms::heads_in, lower::Scope, lower::SelfKind, lower::Vars, Callee,
-    Expected, Infer, Key, Owed, Reason,
-};
+use super::lower::{Scope, SelfKind, Vars};
+use super::{arms::heads_in, Callee, Expected, Infer, Key, Owed, Reason};
 use crate::{
     ast::{
         self, Entry, ExprKind, ImplMember, ItemKind, Module, Name, PatternKind,
     },
+    limits::meanings::meaning,
     resolve::{Origin, Target},
     token::Span,
     typed::{binding::Local, lowering::Derived, Typed},
@@ -26,7 +25,7 @@ impl<'a> Infer<'a> {
     ) -> Callee {
         let mut current = head;
         for (index, member) in members.iter().enumerate() {
-            let applied = super::meaning(&self.apply(&current)).clone();
+            let applied = meaning(&self.apply(&current)).clone();
             if matches!(applied, Type::Var(_) | Type::Rigid(_)) {
                 current = self.fresh();
                 self.owe_member(&applied, member, &current, span, index);
@@ -404,7 +403,7 @@ impl<'a> Infer<'a> {
         let contract_errors = self.state.errors.len();
         let original = self.apply(head);
         let (head, dot) = (
-            super::meaning(&original).clone(),
+            meaning(&original).clone(),
             if *dot == Span::default() {
                 owed.span
             } else {
@@ -1365,7 +1364,7 @@ impl<'a> Infer<'a> {
         } else {
             if matches!(
                 self.file_cache.constructor(&(origin.clone(), name.span)),
-                Some(super::files::Constructor::Checking(_))
+                Some(crate::typed::files::Constructor::Checking(_))
             ) {
                 self.error(
                     span,

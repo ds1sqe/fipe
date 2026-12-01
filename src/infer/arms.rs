@@ -5,6 +5,7 @@
 use super::{prelude, prelude_of, Expected, Infer, Reason};
 use crate::{
     ast::{Arm, Module, PatternId, PatternKind},
+    limits::meanings::meaning,
     resolve::Target,
     token::Span,
     typed::binding::Head,
@@ -343,7 +344,7 @@ impl Infer<'_> {
             .collect();
         for (id, ty) in patterns {
             let span = self.module.patterns[id].span;
-            let head = super::meaning(&ty).clone();
+            let head = meaning(&ty).clone();
             let mut comparison = crate::typed::Comparison {
                 selected: crate::typed::Selected::Member {
                     head: head.clone(),

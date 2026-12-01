@@ -1,3 +1,4 @@
+use crate::typed::files::FileCache;
 extern crate std;
 use super::*;
 
@@ -30,7 +31,7 @@ fn closed_row_test_discovery_preserves_existing_caller_obligations() {
         Some(&frame.accepted),
     );
     assert!(errors.is_empty());
-    let cache = crate::infer::files::FileCache::default();
+    let cache = FileCache::default();
     let mut infer = Infer::new(
         &current,
         &resolved,

@@ -1,5 +1,6 @@
 extern crate std;
 use super::*;
+use crate::decl::Declarations;
 
 #[test]
 fn deeply_nested_cached_file_drops_with_constant_stack() {

@@ -1,6 +1,6 @@
 //! Queries use original declarations and disposable inference/cache state.
 use super::declare::check_declarations;
-use super::{catalog::Interface, files::FileCache, Infer};
+use super::{catalog::Interface, Infer};
 use crate::typed::lowering::{ConversionMode, Derived, Mode, Rebuild};
 use crate::{
     ast::{
@@ -8,13 +8,14 @@ use crate::{
         TypeId, TypeKind,
     },
     decl::{Declarations, Kind},
+    limits::meanings::{canonical_body_type, meaning, walked_members},
     meter::interface::{Bound, Error, InterfaceMeter, Limits},
     meter::transfer::{TransferBound, TransferError, TransferMeter},
     resolve::sources::SourceContext,
     resolve::{self, Origin, Resolved, Target},
     token::Span,
     typed::contract::{SourceContract, SourceExpression},
-    typed::{self, Selected},
+    typed::{self, files::FileCache, Selected},
     types::{Obligation, Type, TypeName, Var},
 };
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -2458,7 +2459,7 @@ impl<'a> Projector<'a> {
             earlier.push(super::Slot {
                 place_kind: typed::Place::Parameter(Some(String::from("self"))),
                 name: Some(String::from("self")),
-                ty: super::meaning(&limited).clone(),
+                ty: meaning(&limited).clone(),
                 default: false,
                 value: None,
                 site: spots
@@ -2589,7 +2590,7 @@ impl<'a> Projector<'a> {
             }
         }
         Ok(crate::types::replace(
-            &super::canonical_body_type(&ty, &rigid),
+            &canonical_body_type(&ty, &rigid),
             &replacements,
         ))
     }
@@ -2733,8 +2734,7 @@ impl<'a> Projector<'a> {
         } = selected
         {
             let source = self.source(&Origin::Prelude, *site)?;
-            if !super::dispatch::walked_members(&source.member.name).is_empty()
-            {
+            if !walked_members(&source.member.name).is_empty() {
                 if let Some(prototype) = prototype {
                     let callable = self.applied(prototype, home)?;
                     let key = (*site, callable.clone());
@@ -2791,9 +2791,7 @@ impl<'a> Projector<'a> {
         self.global(source)?;
         self.checked_type(callable, home)?;
         let mut operations = Vec::new();
-        for (member, receiverless) in
-            super::dispatch::walked_members(&source.member.name)
-        {
+        for (member, receiverless) in walked_members(&source.member.name) {
             for obligation in &obligations {
                 let Obligation::Claim { head, class, .. } = obligation else {
                     continue;
@@ -2812,7 +2810,7 @@ impl<'a> Projector<'a> {
                     };
                     if name != *member
                         || matches!(
-                            super::meaning(&head),
+                            meaning(&head),
                             Type::Var(_) | Type::Rigid(_)
                         )
                     {
@@ -2878,8 +2876,7 @@ impl<'a> Projector<'a> {
                 query.fresh();
             }
         }
-        let rows =
-            query.dispatch_rows(super::meaning(head), name, receiverless);
+        let rows = query.dispatch_rows(meaning(head), name, receiverless);
         let mut matches = Vec::new();
         for row in rows {
             let mark = query.state.subst.mark();
@@ -2957,7 +2954,7 @@ impl<'a> Projector<'a> {
     ) -> Result<(), Error> {
         self.bindings.clear();
         let mut fields = Vec::new();
-        match super::meaning(ty) {
+        match meaning(ty) {
             Type::Tuple(parts) => fields.extend(parts.iter().cloned()),
             Type::Array { element, .. } => fields.push((**element).clone()),
             Type::Named { name, arguments } => {
@@ -3010,8 +3007,7 @@ impl<'a> Projector<'a> {
         self.count(fields.len())?;
         for field in fields {
             self.checked_type(&field, home)?;
-            if !matches!(super::meaning(&field), Type::Var(_) | Type::Rigid(_))
-            {
+            if !matches!(meaning(&field), Type::Var(_) | Type::Rigid(_)) {
                 let argument = matches!(kind, Derived::Eq | Derived::Cmp)
                     .then_some(&field);
                 self.actual_member(home, &field, name, argument, receiverless)?;
@@ -3395,11 +3391,9 @@ impl<'a> Projector<'a> {
             .iter()
             .map(|(v, index)| (*v, Type::Var(*index)))
             .collect();
-        let ty = crate::types::replace(
-            &super::canonical_body_type(ty, &rigid),
-            &variables,
-        )
-        .rehome(home);
+        let ty =
+            crate::types::replace(&canonical_body_type(ty, &rigid), &variables)
+                .rehome(home);
         self.atom(Atom::Type(ty.clone()))?;
         self.code_types(&ty, home)
     }
@@ -3459,7 +3453,7 @@ impl<'a> Projector<'a> {
                 let actual = self.applied(head, home)?;
                 if actual != head.rehome(home)
                     && !matches!(
-                        super::meaning(&actual),
+                        meaning(&actual),
                         Type::Var(_) | Type::Rigid(_)
                     )
                 {
@@ -3486,7 +3480,7 @@ impl<'a> Projector<'a> {
                 let actual = self.applied(head, home)?;
                 if actual != head.rehome(home)
                     && !matches!(
-                        super::meaning(&actual),
+                        meaning(&actual),
                         Type::Var(_) | Type::Rigid(_)
                     )
                 {

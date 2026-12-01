@@ -10,12 +10,14 @@ use super::{
 };
 use crate::{
     ast::{Argument, ArgumentKind, ExprId, ExprKind},
+    limits::meanings::meaning,
     resolve::{Origin, Target},
     token::Span,
     typed::{
         binding::{Head, Local, SpotSupply},
         bindings::Bindings,
         contract::UseSite,
+        files::Constructor,
     },
     types::{Scheme, Type},
 };
@@ -166,7 +168,7 @@ impl Infer<'_> {
                 let arguments = (0..arity).map(|_| self.fresh()).collect();
                 let limited =
                     self.limited(Type::named(origin.clone(), name, arguments));
-                let from = super::meaning(&limited).clone();
+                let from = meaning(&limited).clone();
                 self.insert(
                     |s| &mut s.conversions,
                     (span.start, span.end),
@@ -1323,7 +1325,7 @@ impl Infer<'_> {
         if let Some(index) = supplied.filter(|_| !receiver) {
             if matches!(self.module.expressions[index].kind, ExprKind::List(_))
                 && !matches!(
-                    super::meaning(&target),
+                    meaning(&target),
                     Type::Array { .. } | Type::Var(_) | Type::Rigid(_)
                 )
             {
@@ -1627,7 +1629,7 @@ impl Infer<'_> {
     }
 
     pub(super) fn is_bool(&self, ty: &Type) -> bool {
-        is_prelude(super::meaning(&self.apply(ty)), "Bool")
+        is_prelude(meaning(&self.apply(ty)), "Bool")
     }
 
     /// Step 4 for a callee declared elsewhere: its spot default, typed
@@ -1726,7 +1728,7 @@ impl Infer<'_> {
         };
         if matches!(kind, "to" | "try")
             && matches!(applied, Type::Limited { .. })
-            && super::conversions::numeric(super::meaning(&applied))
+            && super::conversions::numeric(meaning(&applied))
             && matches!(
                 literal,
                 Some(
@@ -1735,7 +1737,7 @@ impl Infer<'_> {
                 )
             )
         {
-            let meaning = super::meaning(&applied).clone();
+            let meaning = meaning(&applied).clone();
             self.hint(slot, &meaning);
         }
     }
@@ -2134,7 +2136,6 @@ impl<'a> Infer<'a> {
         module: &crate::ast::Module,
         site: Span,
     ) -> Option<Local> {
-        use super::files::Constructor;
         let key = (home.clone(), site);
         if let Some(cached) = self.file_cache.constructor(&key) {
             return match cached {
@@ -2208,8 +2209,7 @@ impl<'a> Infer<'a> {
         name: &str,
         module: &crate::ast::Module,
         site: Span,
-    ) -> super::files::Constructor {
-        use super::files::Constructor;
+    ) -> Constructor {
         let key = (home.clone(), site);
         let (resolved, resolver_groups) =
             crate::resolve::resolve_declared_source_in_sources(
@@ -3012,7 +3012,7 @@ impl Infer<'_> {
         ty: &Type,
         span: Span,
     ) {
-        let Type::Named { name, .. } = super::meaning(ty) else {
+        let Type::Named { name, .. } = meaning(ty) else {
             return;
         };
         let label = match self.resolved.expr(id) {

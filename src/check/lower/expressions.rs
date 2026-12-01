@@ -9,7 +9,7 @@ fn literal_form(
     literal: &crate::ast::Literal,
 ) -> ir::Form {
     let integer = source.typed.expr(id).is_some_and(|ty| {
-        matches!(crate::infer::meaning(ty), Type::Named { name, .. }
+        matches!(crate::limits::meanings::meaning(ty), Type::Named { name, .. }
             if name.origin == Origin::Prelude && name.name == "Integer")
     });
     let whole = match literal {

@@ -1,11 +1,13 @@
 //! Documentation queries discard both solver state and cache effects.
 
-use super::{files::FileCache, Infer, LexicalFacts};
+use super::{Infer, LexicalFacts};
 use crate::{
     ast::Member,
     decl::Declarations,
+    limits::meanings::meaning,
     resolve::{Origin, Target},
     token::Span,
+    typed::files::FileCache,
     typed::{
         DocumentationIssue, DocumentationLink, DocumentationMember, Selected,
     },
@@ -97,7 +99,7 @@ impl Infer<'_> {
     ) -> Option<(Origin, Span)> {
         match selected {
             Selected::Field { head, index } => {
-                let Type::Named { name, .. } = super::meaning(head) else {
+                let Type::Named { name, .. } = meaning(head) else {
                     return None;
                 };
                 let (_, members) =

@@ -1,5 +1,6 @@
 //! Resolve each tag-dispatched member to indexed-lowering inputs.
 use super::Infer;
+use crate::limits::meanings::{meaning, walked_members};
 use crate::typed::lowering::Derived;
 use crate::{typed::Shape, types::Type};
 use alloc::vec::Vec;
@@ -392,7 +393,7 @@ impl Infer<'_> {
             .iter()
             .flatten()
             .filter(|cast| cast.row == crate::typed::CastRow::Pack)
-            .map(|cast| super::meaning(&self.apply(&cast.to)).clone())
+            .map(|cast| meaning(&self.apply(&cast.to)).clone())
             .fold(Vec::new(), |mut targets, target| {
                 // A meaning packed at many places asks for its limits once.
                 if !targets.contains(&target) {
@@ -882,19 +883,4 @@ pub(super) fn derived_member(kind: Derived) -> (alloc::string::String, bool) {
         Derived::Default => ("default", true),
     };
     (alloc::string::String::from(name), receiverless)
-}
-
-/// The members a prelude word performs on the values it walks, by the
-/// claims of its declaration in `prelude/prelude.fipe`.
-pub fn walked_members(word: &str) -> &'static [(&'static str, bool)] {
-    match word {
-        "show" => &[("show", false)],
-        "len" => &[("len", false)],
-        "read" => &[("read", true)],
-        "concat" => &[("concat", false)],
-        "sum" => &[("add", false), ("zero", true)],
-        "count" => &[("eq", false)],
-        "sort" => &[("cmp", false)],
-        _ => &[],
-    }
 }

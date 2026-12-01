@@ -1,4 +1,5 @@
 use super::*;
+use crate::typed::files::FileCache;
 use crate::typed::lowering::Derived;
 use crate::{ast::ExprId, decl::Declarations, resolve::Origin, token::Span};
 use alloc::rc::Rc;
@@ -16,7 +17,7 @@ fn lexical_capsule_selection_keep_preserves_other_facts_for_outer_restore() {
     let declarations = Declarations::new();
     let resolved =
         crate::resolve::resolve(&module, &declarations, &[]).expect("resolved");
-    let cache = super::super::files::FileCache::new();
+    let cache = FileCache::new();
     let mut infer =
         Infer::new(&module, &resolved, &declarations, &[], None, &[], &cache);
     let outer = infer.snapshot();
@@ -43,7 +44,7 @@ fn lexical_capsule_default_listing_keeps_new_token_and_embedded_instance() {
     let declarations = Declarations::new();
     let resolved =
         crate::resolve::resolve(&module, &declarations, &[]).expect("resolved");
-    let cache = super::super::files::FileCache::new();
+    let cache = FileCache::new();
     let mut infer =
         Infer::new(&module, &resolved, &declarations, &[], None, &[], &cache);
     let outer = infer.snapshot();

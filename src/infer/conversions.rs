@@ -1,4 +1,5 @@
 use super::{Callee, Infer, Key, Reason, Slot};
+use crate::limits::meanings::meaning;
 use crate::typed::lowering::ConversionMode;
 use crate::{resolve::Origin, token::Span, types::Type};
 use alloc::{string::String, vec, vec::Vec};
@@ -24,7 +25,7 @@ impl Infer<'_> {
             else {
                 continue;
             };
-            let pair = (owner.clone(), super::meaning(&parameter).clone());
+            let pair = (owner.clone(), meaning(&parameter).clone());
             let target = self.groups[self.items[index].group].self_type.clone();
             let mut prior = false;
             if let Some(target @ Type::Named { .. }) = target {
@@ -43,7 +44,7 @@ impl Infer<'_> {
                             if let Type::Function { parameter, .. } =
                                 callee.whole()
                             {
-                                prior |= super::meaning(&parameter) == &pair.1;
+                                prior |= meaning(&parameter) == &pair.1;
                             }
                         }
                     }
@@ -92,7 +93,7 @@ impl Infer<'_> {
     ) -> Type {
         let source = self.conversion_source(source);
         let target = self.apply(target);
-        let Type::Named { name, .. } = super::meaning(&target) else {
+        let Type::Named { name, .. } = meaning(&target) else {
             self.error(
                 span,
                 Reason::Conversion {
@@ -272,7 +273,7 @@ impl Infer<'_> {
         self.state
             .subst
             .clone()
-            .unify(super::meaning(a), super::meaning(b))
+            .unify(meaning(a), meaning(b))
             .is_ok()
     }
 
@@ -450,8 +451,8 @@ fn limited_conversion(
     kind: &str,
 ) -> Option<Type> {
     if matches!(kind, "to" | "try") && matches!(target, Type::Limited { .. }) {
-        let target_meaning = super::meaning(target);
-        let source_meaning = super::meaning(source);
+        let target_meaning = meaning(target);
+        let source_meaning = meaning(source);
         if target_meaning == source_meaning
             || (numeric(target_meaning) && numeric(source_meaning))
         {

@@ -5,6 +5,7 @@ use super::{
     Literal, Module, Origin, Pass, PipeOp, String, Target, ToString, Type,
     TypeId, TypeKind, TypeName, TypeReason, Vec,
 };
+use crate::limits::meanings::meaning;
 use crate::typed::binding::SpotSupply;
 use crate::typed::known::{self, Integer, Known, Range};
 use crate::typed::plan::{Check, Place, Reason};
@@ -47,7 +48,7 @@ impl Pass<'_> {
                 } => Integer::new(*negative, magnitude.clone()).to_string(),
                 _ => String::new(),
             };
-            if !self.typed.expr(id).is_some_and(|ty| matches!(crate::infer::meaning(ty), Type::Named { name, .. } if name.origin == Origin::Prelude && matches!(name.name.as_str(), "F32" | "F64"))) { return Known::default(); }
+            if !self.typed.expr(id).is_some_and(|ty| matches!(meaning(ty), Type::Named { name, .. } if name.origin == Origin::Prelude && matches!(name.name.as_str(), "F32" | "F64"))) { return Known::default(); }
             known.range = None;
             known.exact = text.parse::<f64>().ok().map(|value| {
                 if self
@@ -192,9 +193,7 @@ impl Pass<'_> {
                 .and_then(|input| self.typed.expr(input));
             // Across meanings the conversion is a cast: what it gives is
             // known by the target's limits alone (§What is known 10).
-            if source.is_none_or(|source| {
-                crate::infer::meaning(source) != crate::infer::meaning(target)
-            }) {
+            if source.is_none_or(|source| meaning(source) != meaning(target)) {
                 known = Known::default();
             }
             let start = self.typed.checks.len();

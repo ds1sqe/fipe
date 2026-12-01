@@ -3,6 +3,7 @@ use super::{
     Origin, Pass, PatternKind, Span, String, Target, ToString, Type, TypeName,
     TypeReason, Vec,
 };
+use crate::limits::meanings::canonical_body_type;
 use crate::typed::known::{self, Known};
 use crate::typed::plan::{Frequency, Phase};
 impl Pass<'_> {
@@ -106,9 +107,7 @@ impl Pass<'_> {
             }
         }
         if !rigids.is_empty() {
-            fact.map_types(&mut |ty| {
-                crate::infer::canonical_body_type(ty, &rigids)
-            });
+            fact.map_types(&mut |ty| canonical_body_type(ty, &rigids));
         }
         fact
     }

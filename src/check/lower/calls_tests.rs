@@ -1,3 +1,4 @@
+use crate::typed::files::FileCache;
 extern crate std;
 use super::*;
 
@@ -16,7 +17,7 @@ fn observe(header: &str, required: bool) {
         .module("host", "pub after: () -> Integer\npub arg: () -> Integer\n")
         .unwrap();
     let module = crate::parse::parse(crate::lex::lex(MAIN)).unwrap();
-    let cache = crate::infer::files::FileCache::default();
+    let cache = FileCache::default();
     let checked = crate::check::stages(
         &module,
         &declarations,

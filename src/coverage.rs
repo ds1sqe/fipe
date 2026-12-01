@@ -6,6 +6,7 @@ use super::{
     TypeReason, Vec,
 };
 use crate::ast::{Arm, Member, PatternId};
+use crate::limits::meanings::meaning;
 
 #[derive(Clone)]
 enum Pattern {
@@ -96,7 +97,7 @@ impl Pass<'_> {
         if let PatternKind::Group(inner) = self.module.patterns[id.0].kind {
             return self.good_binding(inner, ty);
         }
-        let Type::Named { name, .. } = crate::infer::meaning(ty) else {
+        let Type::Named { name, .. } = meaning(ty) else {
             return false;
         };
         if name.origin != Origin::Prelude
@@ -213,7 +214,7 @@ impl Pass<'_> {
                 )
             }
             PatternKind::Outcome { good, payload } => {
-                let name = match crate::infer::meaning(ty) {
+                let name = match meaning(ty) {
                     Type::Named { name, .. } if name.name == "Maybe" => {
                         if *good {
                             "Just"
@@ -267,7 +268,7 @@ impl Pass<'_> {
             PatternKind::Constructor { payload, .. } => Some(payload),
             _ => None,
         };
-        if matches!(crate::infer::meaning(ty), Type::Either(_)) {
+        if matches!(meaning(ty), Type::Either(_)) {
             let key = format!("{origin:?}:{owner}");
             let Some(case) = cases.iter().find(|c| c.name == key) else {
                 return Pattern::Partial;
@@ -323,7 +324,7 @@ impl Pass<'_> {
         if depth > crate::parse::MAX_NESTING {
             return Vec::new();
         }
-        match crate::infer::meaning(ty) {
+        match meaning(ty) {
             Type::Unit => vec![Case {
                 name: String::from("()"),
                 fields: Vec::new(),
@@ -362,8 +363,7 @@ impl Pass<'_> {
             Type::Either(parts) => parts
                 .iter()
                 .filter_map(|t| {
-                    let Type::Named { name, .. } = crate::infer::meaning(t)
-                    else {
+                    let Type::Named { name, .. } = meaning(t) else {
                         return None;
                     };
                     Some(Case {

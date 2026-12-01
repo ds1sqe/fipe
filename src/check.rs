@@ -13,6 +13,7 @@ use crate::{
     decl::Declarations,
     infer, resolve,
     token::Span,
+    typed::files::FileCache,
 };
 use alloc::{string::String, vec::Vec};
 
@@ -146,7 +147,7 @@ pub(crate) fn file_errors(
     stem: &str,
     declarations: &Declarations,
     files: &[(String, Module)],
-    cache: &infer::files::FileCache,
+    cache: &FileCache,
 ) -> Vec<Error> {
     let Some((_, module)) = files.iter().find(|(f, _)| f == stem) else {
         return Vec::new();
@@ -402,7 +403,7 @@ pub(crate) fn stages(
     declarations: &Declarations,
     files: &[(String, Module)],
     frame: Option<&crate::frame::Frame>,
-    cache: &infer::files::FileCache,
+    cache: &FileCache,
     options: Options,
     (query, offset, home): (usize, usize, Option<&str>),
 ) -> Checked {
@@ -429,7 +430,7 @@ fn resolved_stages(
     declarations: &Declarations,
     files: &[(String, Module)],
     frame: Option<&crate::frame::Frame>,
-    cache: &infer::files::FileCache,
+    cache: &FileCache,
     (options, query, offset): (Options, usize, usize),
     (resolved, errors): (resolve::Resolved, Vec<resolve::Error>),
 ) -> Checked {
@@ -522,7 +523,7 @@ pub fn check_at(
         files,
         options,
         home,
-        &infer::files::FileCache::default(),
+        &FileCache::default(),
     )
 }
 
@@ -546,7 +547,7 @@ pub fn check_prepared_at(
         prepared.modules(),
         options,
         home,
-        &infer::files::FileCache::with_prepared(prepared.clone()),
+        &FileCache::with_prepared(prepared.clone()),
     )
 }
 
@@ -573,7 +574,7 @@ pub fn check_prepared_files_at(
         &prepared_files(prepared, files)?,
         options,
         home,
-        &infer::files::FileCache::with_prepared(prepared.clone()),
+        &FileCache::with_prepared(prepared.clone()),
     )
 }
 
@@ -608,7 +609,7 @@ fn check_with_cache(
     files: &[(String, Module)],
     options: Options,
     home: Option<&str>,
-    cache: &infer::files::FileCache,
+    cache: &FileCache,
 ) -> Result<crate::ir::Unit, Vec<Error>> {
     let checked = stages(
         module,
@@ -646,7 +647,7 @@ pub(crate) fn check_at_checked(
     Result<crate::ir::Unit, Vec<Error>>,
     Vec<crate::typed::Warning>,
 ) {
-    let cache = infer::files::FileCache::fresh(sources);
+    let cache = FileCache::fresh(sources);
     let checked = stages(
         module,
         declarations,
@@ -683,7 +684,7 @@ fn finish(
     declarations: &Declarations,
     files: &[(String, Module)],
     options: Options,
-    cache: &infer::files::FileCache,
+    cache: &FileCache,
     mut checked: Checked,
     fragment_start: Option<usize>,
     context: Option<&crate::admission::producer::CompileContext>,
@@ -816,7 +817,7 @@ fn checked_emit(
     ),
     declarations: &Declarations,
     files: &[(String, Module)],
-    cache: &infer::files::FileCache,
+    cache: &FileCache,
     context: &crate::admission::producer::CompileContext,
 ) -> Result<crate::ir::Unit, Vec<Error>> {
     let refuse = |bound| {

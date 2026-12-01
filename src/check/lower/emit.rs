@@ -234,7 +234,7 @@ impl Index {
         typed: crate::typed::Typed,
         declarations: &crate::decl::Declarations,
         files: &[(String, crate::ast::Module)],
-        cache: &crate::infer::files::FileCache,
+        cache: &crate::typed::files::FileCache,
     ) -> ir::Unit {
         let prepared = self
             .prepare(
@@ -485,7 +485,7 @@ impl Index {
         typed: crate::typed::Typed,
         declarations: &'a crate::decl::Declarations,
         files: &'a [(String, crate::ast::Module)],
-        cache: &crate::infer::files::FileCache,
+        cache: &crate::typed::files::FileCache,
     ) -> Option<Prepared<'a>> {
         let mut sources = sources(
             module,
@@ -1359,7 +1359,7 @@ fn sources<'a>(
     typed: crate::typed::Typed,
     declarations: &'a crate::decl::Declarations,
     files: &'a [(String, crate::ast::Module)],
-    cache: &crate::infer::files::FileCache,
+    cache: &crate::typed::files::FileCache,
     modules: &alloc::collections::BTreeMap<Origin, Rc<crate::ast::Module>>,
 ) -> Option<Vec<Source<'a>>> {
     let mut sources = alloc::vec![Source {

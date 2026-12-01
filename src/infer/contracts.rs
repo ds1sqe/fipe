@@ -5,12 +5,14 @@ use super::{
 };
 use crate::{
     ast::{self, Entry, ItemKind},
+    limits::meanings::canonical_body_type,
     resolve::Origin,
     token::Span,
     typed::contract::{
         ContractUse, Member, Named, Place, SourceContract, SourceExpression,
         UseSite,
     },
+    typed::files::FileCache,
     types::{Obligation, Scheme, Type, Var},
 };
 use alloc::{collections::BTreeSet, rc::Rc, vec::Vec};
@@ -67,10 +69,7 @@ impl<'a> Infer<'a> {
     }
 
     /// Query-only schema construction has no shared source/cache side effects.
-    fn contract_query<'b>(
-        &'b self,
-        cache: &'b super::files::FileCache,
-    ) -> Infer<'b> {
+    fn contract_query<'b>(&'b self, cache: &'b FileCache) -> Infer<'b> {
         let mut query = Infer::new_indexed(
             self.module,
             self.resolved,
@@ -851,11 +850,8 @@ fn normalizer<'a>(
         })
         .collect();
     move |ty| {
-        crate::types::replace(
-            &super::canonical_body_type(ty, &rigid),
-            &variables,
-        )
-        .rehome(origin)
+        crate::types::replace(&canonical_body_type(ty, &rigid), &variables)
+            .rehome(origin)
     }
 }
 fn normalized_obligation(

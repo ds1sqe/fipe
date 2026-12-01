@@ -1,4 +1,5 @@
 use super::*;
+use crate::typed::files::FileCache;
 use crate::typed::lowering::Derived;
 use crate::{decl::Declarations, resolve::Origin, token::Span};
 use alloc::rc::Rc;
@@ -10,7 +11,7 @@ fn with_pending_default(
     let declarations = Declarations::new();
     let resolved =
         crate::resolve::resolve(&module, &declarations, &[]).expect("resolved");
-    let cache = super::super::files::FileCache::new();
+    let cache = FileCache::new();
     let mut infer =
         Infer::new(&module, &resolved, &declarations, &[], None, &[], &cache);
     let key = (Origin::This, Span { start: 0, end: 1 });
@@ -84,7 +85,7 @@ fn member_contract_trial_restore_and_selection_keep_preserve_source_ownership()
     let declarations = Declarations::new();
     let resolved =
         crate::resolve::resolve(&module, &declarations, &[]).unwrap();
-    let cache = super::super::files::FileCache::new();
+    let cache = FileCache::new();
     let mut infer =
         Infer::new(&module, &resolved, &declarations, &[], None, &[], &cache);
     let site = Span { start: 0, end: 1 };

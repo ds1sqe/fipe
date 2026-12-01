@@ -1,5 +1,4 @@
 //! Hidden meanings follow actual runtime type reads and references.
-use super::Infer;
 use crate::typed::lowering::ConversionMode as Mode;
 use crate::{
     ast::{ExprKind, PatternKind},
@@ -8,6 +7,7 @@ use crate::{
     typed::{DeclaredExpression, DefaultValue, Selected, Typed},
     types::{Scheme, Type},
 };
+use crate::{infer::Infer, limits::meanings::meaning};
 use alloc::{collections::BTreeMap, vec::Vec};
 
 type Site = (usize, usize);
@@ -571,7 +571,7 @@ impl Infer<'_> {
                 }
                 let mode = if check.path.is_empty()
                     || matches!(
-                        super::meaning(actual),
+                        meaning(actual),
                         Type::Function { .. } | Type::Var(_)
                     ) {
                     PredicateMode::Entry
@@ -600,7 +600,7 @@ impl Infer<'_> {
             let Some(input) = typed.pattern(id) else {
                 continue;
             };
-            if matches!(super::meaning(input), Type::Either(_)) {
+            if matches!(meaning(input), Type::Either(_)) {
                 continue;
             }
             let Some(crate::resolve::Target::Type { origin, name }) =
@@ -991,7 +991,7 @@ impl Infer<'_> {
                 .file_cache
                 .constructor(&(origin.clone(), site))
                 .and_then(|entry| match entry {
-                    super::files::Constructor::Checked(_, source) => {
+                    crate::typed::files::Constructor::Checked(_, source) => {
                         source.typed.hidden.get(&key).cloned()
                     }
                     _ => None,

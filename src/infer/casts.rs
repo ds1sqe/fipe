@@ -1,7 +1,8 @@
 //! The closed cast table, consulted only at known places.
-use super::{meaning, prelude, Expected, Infer, Reason};
+use super::{prelude, Expected, Infer, Reason};
 use crate::{
     ast::ExprId,
+    limits::meanings::meaning,
     resolve::Origin,
     token::Span,
     typed::{Cast, CastRow},

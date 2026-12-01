@@ -1,4 +1,5 @@
 use super::*;
+use crate::typed::files::FileCache;
 use crate::{decl::Declarations, embed::Outcome, lex::lex, parse::parse};
 
 fn declarations() -> Declarations {
@@ -157,7 +158,7 @@ fn prepared_role_copy_reservations_have_exact_independent_boundaries() {
     let typed =
         crate::infer::infer(&module, &resolved, &declarations, &[]).unwrap();
     let index = Index::default();
-    let cache = crate::infer::files::FileCache::default();
+    let cache = FileCache::default();
     let prepared = index
         .prepare(
             (&module, Origin::This),

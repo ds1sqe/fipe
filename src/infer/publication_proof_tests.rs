@@ -1,5 +1,6 @@
 use super::*;
 use crate::ast::{ImplMember, TypeKind};
+use crate::typed::files::FileCache;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -152,7 +153,7 @@ fn closed_getter(callee: &Callee, owner: &Type) -> bool {
 pub fn check(
     declarations: &Declarations,
     namespace: &str,
-    cache: &files::FileCache,
+    cache: &FileCache,
 ) -> Result<Checked, Failure> {
     let namespace = declarations.get_module(namespace).unwrap();
     let module = &namespace.module;

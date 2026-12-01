@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     ast::{BinaryOp, ExprId, ExprKind, FieldValue, Literal, PipeOp},
+    limits::meanings::meaning,
     resolve::Target,
     token::Span,
     types::{Obligation, Type},
@@ -137,7 +138,7 @@ impl Infer<'_> {
     /// A packed place: an `A | B`, or a meaning of member limits, and a
     /// limited type that narrows either.
     pub(super) fn packed(&mut self, ty: &Type) -> bool {
-        let ty = super::meaning(ty);
+        let ty = meaning(ty);
         matches!(ty, Type::Either(_))
             || !self
                 .member_limits(ty, ty, Span::default(), &mut Vec::new())
@@ -156,12 +157,9 @@ impl Infer<'_> {
         }
         // A limited packed type packs as its meaning; its tests are
         // entered afterwards, as any limit is.
-        let target = super::meaning(target);
+        let target = meaning(target);
         if let Type::Either(parts) = target {
-            if !parts
-                .iter()
-                .any(|p| super::meaning(p) == super::meaning(actual))
-            {
+            if !parts.iter().any(|p| meaning(p) == meaning(actual)) {
                 self.unify(target, actual, span, other);
             }
             return;
@@ -440,7 +438,7 @@ impl Infer<'_> {
                     return expected.clone();
                 }
                 let mut operand = expected.clone();
-                operand.ty = super::meaning(&self.apply(&expected.ty)).clone();
+                operand.ty = meaning(&self.apply(&expected.ty)).clone();
                 operand
             });
         let inner = operand.as_ref();
@@ -524,10 +522,7 @@ impl Infer<'_> {
                 self.module.expressions[right.0].kind,
                 ExprKind::List(_)
             )
-            && !matches!(
-                super::meaning(&left_type),
-                Type::Var(_) | Type::Rigid(_)
-            )
+            && !matches!(meaning(&left_type), Type::Var(_) | Type::Rigid(_))
         {
             return self.concat_list(left_type, operator, right);
         }
@@ -540,8 +535,8 @@ impl Infer<'_> {
         .then(|| Expected::new(left_type, self.span(right)));
         let right_ty = self.expr(right, expected.as_ref());
         if (!arithmetic && op != BinaryOp::Concat) || literal_tie {
-            let left_meaning = super::meaning(&self.apply(&left_ty)).clone();
-            let right_meaning = super::meaning(&self.apply(&right_ty)).clone();
+            let left_meaning = meaning(&self.apply(&left_ty)).clone();
+            let right_meaning = meaning(&self.apply(&right_ty)).clone();
             self.unify(
                 &left_meaning,
                 &right_meaning,
@@ -549,7 +544,7 @@ impl Infer<'_> {
                 self.span(left),
             );
         }
-        let head = super::meaning(&self.apply(&left_ty)).clone();
+        let head = meaning(&self.apply(&left_ty)).clone();
         let known = !matches!(head, Type::Var(_) | Type::Rigid(_));
         if known && literal_tie {
             let errors = self.state.errors.len();
@@ -602,7 +597,7 @@ impl Infer<'_> {
             };
             let args = if arithmetic {
                 alloc::vec![
-                    super::meaning(&self.apply(&right_ty)).clone(),
+                    meaning(&self.apply(&right_ty)).clone(),
                     result.clone()
                 ]
             } else {
@@ -644,7 +639,7 @@ impl Infer<'_> {
     ) -> Type {
         let target = expected.map(|e| self.apply(&e.ty));
         let mut length = Type::Number((items.len() as u64).into());
-        let element = match target.as_ref().map(super::meaning) {
+        let element = match target.as_ref().map(meaning) {
             Some(Type::Array { element, length: n }) => {
                 self.unify(n, &length, span, expected.unwrap().span);
                 length = (**n).clone();
@@ -686,7 +681,7 @@ impl Infer<'_> {
         // meets its limits (07-checks); only an open one takes the first
         // element's type for the rest.
         let open = !matches!(
-            target.as_ref().map(super::meaning),
+            target.as_ref().map(meaning),
             Some(head) if !matches!(head, Type::Var(_) | Type::Rigid(_))
         );
         let mut sibling = Expected::new(element.clone(), span)
@@ -704,7 +699,7 @@ impl Infer<'_> {
         }
         if let Some(target) = target {
             if !matches!(
-                super::meaning(&target),
+                meaning(&target),
                 Type::Var(_) | Type::Rigid(_) | Type::Array { .. }
             ) {
                 return target;

@@ -18,6 +18,7 @@
 
 use super::{bind::Part, Body, Callee, Expected, Infer, Status, Use};
 use crate::{
+    limits::meanings::unrigid,
     token::Span,
     types::{Scheme, Subst, Type},
 };
@@ -176,7 +177,7 @@ impl Infer<'_> {
                     .into_iter()
                     .map(|name| (name, self.state.subst.fresh()))
                     .collect();
-                scheme.ty = super::bind::unrigid(&scheme.ty, &fresh);
+                scheme.ty = unrigid(&scheme.ty, &fresh);
             }
         }
         let Type::Tuple(mut parts) =

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     ast::{Entry, ItemKind, Limit},
+    limits::meanings::meaning,
     resolve::Origin,
     typed,
     types::Type,
@@ -18,7 +19,7 @@ impl Infer<'_> {
         site: crate::token::Span,
     ) {
         let limited = self.limited(owner.clone());
-        self.self_type = Some(super::meaning(&limited).clone());
+        self.self_type = Some(meaning(&limited).clone());
         let mut vars = Vars::new(SelfKind::Type(owner.clone()));
         self.parameter_claims(owner, &mut vars, site);
         for obligation in vars.obligations {
@@ -220,7 +221,7 @@ impl Infer<'_> {
         let earlier = Slot {
             place_kind: typed::Place::Parameter(Some(String::from("self"))),
             name: Some(String::from("self")),
-            ty: super::meaning(&limited).clone(),
+            ty: meaning(&limited).clone(),
             default: false,
             value: None,
             site: name.span,

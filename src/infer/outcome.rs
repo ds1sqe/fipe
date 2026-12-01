@@ -5,6 +5,7 @@
 //! `&&` work on `Bool`, `Maybe` and `Result` only.
 
 use super::{prelude_of, Expected, Infer, Reason};
+use crate::limits::meanings::meaning;
 use crate::typed::lowering::{Mode, Rebuild};
 use crate::{ast::ExprId, resolve::Origin, token::Span, types::Type};
 
@@ -17,7 +18,7 @@ pub(super) enum Family {
 
 /// The outcome family of a type, with its arguments.
 pub(super) fn family(ty: &Type) -> Option<(Family, &[Type])> {
-    let Type::Named { name, arguments } = super::meaning(ty) else {
+    let Type::Named { name, arguments } = meaning(ty) else {
         return None;
     };
     if name.origin != Origin::Prelude {

@@ -3,6 +3,7 @@ use super::{
     ExprId, ExprKind, Origin, Pass, PipeOp, Span, String, Target, ToString,
     Type, TypeName, Vec,
 };
+use crate::limits::meanings::meaning;
 use crate::typed::known::{self, Integer, Known, Range};
 use crate::typed::plan::Place;
 impl Pass<'_> {
@@ -27,7 +28,7 @@ impl Pass<'_> {
                 // A list made into another sequence type is cast, known
                 // by that type's meaning alone (07-checks §What is known
                 // 10).
-                if self.typed.expr(id).is_some_and(|ty| !matches!(crate::infer::meaning(ty), Type::Array { .. }) && !matches!(crate::infer::meaning(ty), Type::Named { name, .. } if name.origin == Origin::Prelude && matches!(name.name.as_str(), "Vec" | "Deque"))) {
+                if self.typed.expr(id).is_some_and(|ty| !matches!(meaning(ty), Type::Array { .. }) && !matches!(meaning(ty), Type::Named { name, .. } if name.origin == Origin::Prelude && matches!(name.name.as_str(), "Vec" | "Deque"))) {
                     return Known::default();
                 }
                 let mut parts = vec![(
@@ -428,8 +429,7 @@ impl Pass<'_> {
     /// dead when it has none. `None` when it is no sequence or its
     /// elements are not known.
     fn contents(&self, argument: ExprId) -> Option<Known> {
-        let element = match self.typed.expr(argument).map(crate::infer::meaning)
-        {
+        let element = match self.typed.expr(argument).map(meaning) {
             Some(Type::Array { element, .. }) => &**element,
             Some(Type::Named { name, arguments })
                 if name.origin == Origin::Prelude

@@ -5,19 +5,19 @@ pub(crate) mod binding;
 pub(crate) mod bindings;
 pub(crate) mod contract;
 pub(crate) mod diagnostic;
+pub(crate) mod files;
 pub mod known;
 pub(crate) mod lowering;
 pub(crate) mod plan;
+#[doc(no_inline)]
+pub use self::{
+    lowering::{Mode, Rebuild},
+    plan::{Check, Frequency, Holding, Phase, Place, Reason as CheckReason},
+};
 use crate::types::{Obligation, Scheme, SourceTypes, Subst, Type};
 use crate::{ast::ExprId, typed::binding::SpotSupply};
 use alloc::{string::String, vec::Vec};
 use contract::{ContractUse, SourceContract, UseSite};
-#[doc(no_inline)]
-pub use lowering::{Mode, Rebuild};
-#[doc(no_inline)]
-pub use plan::{
-    Check, Frequency, Holding, Phase, Place, Reason as CheckReason,
-};
 
 /// What inference learned about one module. Types are fully applied:
 /// a variable left in them is unsolved.

@@ -8,6 +8,7 @@ mod entry;
 mod entry_inputs;
 mod feeds;
 mod holding;
+pub(crate) mod meanings;
 mod members;
 mod narrow;
 mod operations;
@@ -33,7 +34,10 @@ pub(crate) use feeds::{frequency, has_limits, modifier};
 
 use crate::typed::{
     bindings::Bindings,
+    diagnostic::{Error, Reason as TypeReason},
+    files::FileCache,
     known::{Known, Range},
+    Typed,
 };
 use crate::{
     ast::{
@@ -42,10 +46,8 @@ use crate::{
     },
     decl::Declarations,
     frame::Frame,
-    infer::{Error, Reason as TypeReason},
     resolve::{Origin, Resolved, Target},
     token::Span,
-    typed::Typed,
     types::{Type, TypeName},
 };
 use alloc::{
@@ -97,7 +99,7 @@ pub(crate) struct Inputs<'a> {
     pub resolved: &'a Resolved,
     pub declarations: &'a Declarations,
     pub files: &'a [(String, Module)],
-    pub cache: &'a crate::infer::files::FileCache,
+    pub cache: &'a FileCache,
     pub frame: Option<&'a Frame>,
 }
 
@@ -349,7 +351,7 @@ struct Pass<'a> {
     resolved: &'a Resolved,
     declarations: &'a Declarations,
     files: &'a [(String, Module)],
-    cache: &'a crate::infer::files::FileCache,
+    cache: &'a FileCache,
     frame: Option<&'a Frame>,
     typed: &'a mut Typed,
     locals: BTreeMap<Site, Known>,

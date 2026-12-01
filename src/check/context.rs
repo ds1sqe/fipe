@@ -4,6 +4,7 @@ use crate::{
     ast::{Entry, Module},
     decl::Declarations,
     infer, ir, resolve,
+    typed::files::FileCache,
 };
 use alloc::{string::String, vec::Vec};
 
@@ -61,7 +62,7 @@ pub fn check_context(
         declarations,
         files,
         options,
-        &infer::files::FileCache::default(),
+        &FileCache::default(),
     )
 }
 
@@ -87,7 +88,7 @@ pub fn check_context_prepared(
         &super::prepared_files(prepared, files)
             .map_err(ContextError::Diagnostics)?,
         options,
-        &infer::files::FileCache::with_prepared(prepared.clone()),
+        &FileCache::with_prepared(prepared.clone()),
     )
 }
 
@@ -96,7 +97,7 @@ fn check_context_inner(
     declarations: &Declarations,
     files: &[(String, Module)],
     options: Options,
-    cache: &infer::files::FileCache,
+    cache: &FileCache,
 ) -> Result<ContextUnit, ContextError> {
     let (module, fragment_start, checked) = match context {
         Context::Entry {

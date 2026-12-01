@@ -2,6 +2,7 @@ use super::*;
 use crate::ast::ItemKind;
 use crate::{
     infer::publication_proof::{self, Checked, Failure, Refusal},
+    typed::files::{DeclaredValue, FileCache},
     value::{
         resource::{ResourceDomain, ResourceType},
         Value,
@@ -34,14 +35,14 @@ enum StageError {
 
 struct Candidate {
     declarations: Declarations,
-    cache: infer::files::FileCache,
+    cache: FileCache,
     checked: Checked,
 }
 
 struct Receipt {
     journal: crate::check::lower::Journal,
     declarations: Declarations,
-    cache: infer::files::FileCache,
+    cache: FileCache,
 }
 
 struct Fixture {
@@ -94,9 +95,9 @@ fn cache_values(
         .filter(|((origin, _), _)| origins.contains(origin))
         .map(|((origin, name), value)| {
             let value = match value {
-                infer::files::DeclaredValue::Checking => CacheValue::Checking,
-                infer::files::DeclaredValue::Failed => CacheValue::Failed,
-                infer::files::DeclaredValue::Typed(scheme) => {
+                DeclaredValue::Checking => CacheValue::Checking,
+                DeclaredValue::Failed => CacheValue::Failed,
+                DeclaredValue::Typed(scheme) => {
                     CacheValue::Typed(scheme.clone())
                 }
             };
@@ -182,7 +183,7 @@ fn fixture() -> Fixture {
             .values
             .borrow()
             .get(&(old, "identity".into())),
-        Some(infer::files::DeclaredValue::Typed(_)),
+        Some(DeclaredValue::Typed(_)),
     ));
     Fixture {
         session,

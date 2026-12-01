@@ -2,6 +2,7 @@ use super::{
     declaration_index, BTreeMap, BTreeSet, Entry, ExprId, ExprKind, ItemKind,
     Module, Origin, Pass, PipeOp, Rc, Span, String, Type, TypeName, Vec,
 };
+use crate::limits::meanings::meaning;
 use crate::typed::bindings::Bindings;
 use crate::typed::known::{self, Known, Range};
 use crate::typed::plan::Frequency;
@@ -64,10 +65,10 @@ pub(super) fn own_limits(
         return limits;
     }
     let mut limits = Vec::new();
-    let mut ty = ty.map(crate::infer::meaning);
+    let mut ty = ty.map(meaning);
     while let Some(Type::Function { parameter, result }) = ty {
         limits.push(has_limits(parameter).then(|| (**parameter).clone()));
-        ty = Some(crate::infer::meaning(result));
+        ty = Some(meaning(result));
     }
     limits
 }
@@ -246,7 +247,7 @@ fn declared_feeds(
             }
             continue;
         }
-        let element = match crate::infer::meaning(ty) {
+        let element = match meaning(ty) {
             Type::Array { element, .. } => Some(&**element),
             Type::Named { name, arguments }
                 if name.origin == Origin::Prelude

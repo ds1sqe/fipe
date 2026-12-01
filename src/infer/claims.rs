@@ -1,10 +1,9 @@
 //! Named limits are satisfied by claims on the subject's meaning.
-use super::{
-    lower::{Scope, SelfKind, Vars},
-    Infer,
-};
+use super::lower::{Scope, SelfKind, Vars};
+use super::Infer;
 use crate::{
     ast::{Entry, ItemKind, TypeKind},
+    limits::meanings::meaning,
     token::Span,
     types::{Obligation, Scheme, Type},
 };
@@ -154,7 +153,7 @@ impl Infer<'_> {
         head: &Type,
         ready_only: bool,
     ) -> Vec<Type> {
-        let head = super::meaning(head);
+        let head = meaning(head);
         if matches!(head, Type::Array { .. }) {
             return self.array_members(head, None, Span::default()).0;
         }
@@ -395,7 +394,7 @@ impl Infer<'_> {
             return;
         };
         let original = self.apply(head);
-        let head = super::meaning(&original).clone();
+        let head = meaning(&original).clone();
         let class = self.claim_type(&self.apply(class), &head, false);
         let dot = if *dot == Span::default() {
             owed.span
@@ -1528,7 +1527,7 @@ impl<'a> Infer<'a> {
     ) -> bool {
         let mut vars = Vars::new(SelfKind::Type(head.clone()));
         let target = self.lower(scope, target, &mut vars);
-        matches!((super::meaning(&target),super::meaning(head)),(Type::Named { name: a, .. },Type::Named { name: b, .. }) if a == b)
+        matches!((meaning(&target),meaning(head)),(Type::Named { name: a, .. },Type::Named { name: b, .. }) if a == b)
     }
 }
 

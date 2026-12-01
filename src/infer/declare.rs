@@ -1,5 +1,4 @@
 use super::{
-    files,
     lower::{self, SelfKind, Vars},
     Infer,
 };
@@ -14,6 +13,7 @@ use crate::{
     parse::parse,
     token::Span,
     typed::diagnostic::{Error as InferenceError, Reason as InferenceReason},
+    typed::files::FileCache,
     types::{Obligation, Type},
 };
 use alloc::{string::String, vec::Vec};
@@ -218,7 +218,7 @@ pub(super) fn check_declarations(
     let module = &namespace.module;
     let (resolved, _) =
         crate::resolve::resolve_partial(&Module::default(), declarations, &[]);
-    let cache = files::FileCache::default();
+    let cache = FileCache::default();
     let mut infer =
         Infer::new(module, &resolved, declarations, &[], None, &[], &cache);
     let scope = lower::Scope::Declared { module, origin };

@@ -3,6 +3,7 @@ use super::{
     Module, Origin, Pass, PatternKind, Site, Span, String, Target, ToString,
     Type, TypeId, TypeKind, TypeName, Vec,
 };
+use crate::limits::meanings::meaning;
 use crate::typed::known::{self, Integer, Known};
 impl Pass<'_> {
     /// A local read at `read` meets each range it is narrowed to there.
@@ -143,7 +144,7 @@ impl Pass<'_> {
         }
     }
     pub(super) fn place_facts(&self, ty: &Type, known: &mut Known) {
-        if let Type::Named { name, .. } = crate::infer::meaning(ty) {
+        if let Type::Named { name, .. } = meaning(ty) {
             known.meaning = Some(name.clone());
         }
         if let Type::Tuple(parts) = ty {

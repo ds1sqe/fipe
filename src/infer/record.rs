@@ -1,11 +1,10 @@
 //! Preserve checked type layouts before source references become IR indices.
-use super::{
-    lower::{SelfKind, Vars},
-    Infer,
-};
+use super::lower::{SelfKind, Vars};
+use super::Infer;
 use crate::typed::lowering::Derived;
 use crate::{
     ast::{Entry, ItemKind, Member},
+    limits::meanings::meaning,
     typed::{ConstructorShape, DefaultValue, FieldShape, Shape},
     types::Type,
 };
@@ -400,7 +399,7 @@ impl Infer<'_> {
             })
             .collect();
         for (site, head, name, argument) in uses {
-            let head = super::meaning(&head);
+            let head = meaning(&head);
             if matches!(head, Type::Var(_) | Type::Rigid(_)) {
                 continue;
             }
@@ -548,7 +547,7 @@ impl Infer<'_> {
             })
             .collect();
         for (site, head, member) in readers {
-            let Type::Named { name, .. } = super::meaning(&head) else {
+            let Type::Named { name, .. } = meaning(&head) else {
                 continue;
             };
             let span = crate::token::Span {
