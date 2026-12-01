@@ -102,7 +102,9 @@ scripts/dev.sh drop my-change          # once merged; --force otherwise
 
 `run` pins the toolchain from `rust-version`, uses a quarter of the cores
 for jobs and test threads (`FIPE_DEV_JOBS`, `FIPE_DEV_TEST_THREADS`) and
-keeps `TMPDIR` under `target/tmp`.
+keeps `TMPDIR` under `target/tmp`. With `bwrap` it builds every worktree at
+the same path, `$FIPE_DEV_HOME/mnt`, so rustc's incremental state carries
+over; `scripts/dev.sh` with no arguments explains what that does to paths.
 
 ## Continuous integration
 

@@ -19,7 +19,12 @@ run also takes "root" as <name>.
 
 run sets RUSTUP_TOOLCHAIN from Cargo.toml's rust-version, the job and
 test-thread counts, and TMPDIR under target/tmp; pass --locked and
---offline yourself.
+--offline yourself. It runs <cmd> in a bwrap namespace that shows the
+worktree at \$FIPE_DEV_HOME/mnt, the same path for every worktree, so
+the first edit of a crate keeps rustc's incremental state. Diagnostics
+and panics name files relative to the worktree; absolute paths under
+mnt/ (Compiling lines, CARGO_MANIFEST_DIR) mean that worktree. mnt/
+stays empty outside run: never edit there.
 
 Environment:
   FIPE_DEV_HOME          root and worktrees (default: fipe-dev beside
@@ -27,6 +32,7 @@ Environment:
   FIPE_DEV_BRANCH        integration branch (default: host)
   FIPE_DEV_JOBS          CARGO_BUILD_JOBS (default: a quarter of nproc)
   FIPE_DEV_TEST_THREADS  RUST_TEST_THREADS (default: FIPE_DEV_JOBS)
+  FIPE_DEV_NO_NAMESPACE  set to run in place, without bwrap
 EOF
   exit 2
 }
@@ -56,9 +62,19 @@ run() {
   local toolchain
   toolchain=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' "$wt/Cargo.toml")
   mkdir -p "$wt/target/tmp/os"
+  local at=$wt
+  if [ -z "${FIPE_DEV_NO_NAMESPACE:-}" ] && command -v bwrap >/dev/null; then
+    # Every worktree builds at the same path, so rustc's incremental
+    # state, which records that path, carries over from the root.
+    at=$home/mnt
+    mkdir -p "$at"
+    set -- bwrap --dev-bind / / --bind "$wt" "$at" --chdir "$at" "$@"
+  else
+    echo "dev.sh: running in place at $wt; a crate's first edit rebuilds it without incremental state" >&2
+  fi
   (cd "$wt" && RUSTUP_TOOLCHAIN=$toolchain CARGO_BUILD_JOBS=$jobs \
     RUST_TEST_THREADS=${FIPE_DEV_TEST_THREADS:-$jobs} \
-    TMPDIR=$wt/target/tmp/os "$@")
+    TMPDIR=$at/target/tmp/os "$@")
 }
 
 cmd=${1:-}; [ $# -gt 0 ] && shift
