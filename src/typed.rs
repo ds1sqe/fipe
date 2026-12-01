@@ -1,6 +1,5 @@
 //! The typed tree: a type per expression and a scheme per binding, over
 //! a module and its [`Resolved`](crate::resolve::Resolved) names.
-
 pub(crate) mod binding;
 pub(crate) mod bindings;
 pub(crate) mod contract;
@@ -9,6 +8,7 @@ pub(crate) mod files;
 pub mod known;
 pub(crate) mod lowering;
 pub(crate) mod plan;
+pub(crate) mod transfer;
 #[doc(no_inline)]
 pub use self::{
     lowering::{Mode, Rebuild},

@@ -5,7 +5,7 @@ use crate::infer::catalog::Interface;
 use crate::ir::{owned::Forest, Type};
 use crate::meter::transfer::TransferBound;
 use crate::meter::transfer::{invalid, TransferError, TransferMeter};
-use crate::value::Value;
+use crate::{ast::Literal, types::Subst, value::Value};
 use alloc::collections::BTreeMap;
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::{marker::PhantomData, mem::take};
@@ -262,15 +262,15 @@ macro_rules! copied_product {
     };
 }
 copied_product!(crate::token::Magnitude, TransferMeter::magnitude, take);
-copied_product!(crate::ast::Literal, TransferMeter::literal, |value| {
-    core::mem::replace(value, crate::ast::Literal::Unit)
+copied_product!(Literal, crate::typed::transfer::literal, |value| {
+    core::mem::replace(value, Literal::Unit)
 });
 copied_product!(
     crate::resolve::Origin,
     crate::decl::origin::origin,
     |value| { core::mem::replace(value, crate::resolve::Origin::This) }
 );
-copied_product!(crate::types::Subst, TransferMeter::substitution, take);
+copied_product!(Subst, crate::typed::transfer::substitution, take);
 
 macro_rules! owner_copy {
     ($ty:ty) => {
@@ -354,11 +354,11 @@ impl Product for crate::resolve::Resolved {
 }
 
 macro_rules! tree_product {
-    ($ty:ty, $owner:ty, $copy:ident, $release:expr) => {
+    ($ty:ty, $owner:ty, $copy:path, $release:expr) => {
         impl Product for $ty {
             type Owned = $owner;
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
-                out.meter.$copy(self)
+                $copy(out.meter, self)
             }
             fn thaw(
                 value: &mut Self::Owned,
@@ -372,7 +372,7 @@ macro_rules! tree_product {
                 if input.moving {
                     return value.0.pop().ok_or_else(invalid);
                 }
-                input.meter.$copy(root)?.0.pop().ok_or_else(invalid)
+                $copy(input.meter, root)?.0.pop().ok_or_else(invalid)
             }
             fn refs(
                 _: &Self::Owned,
@@ -393,22 +393,22 @@ macro_rules! tree_product {
 tree_product!(
     crate::types::Type,
     crate::types::SourceTypes,
-    source_type,
+    crate::typed::transfer::source_type,
     |root| drop(crate::types::SourceTypes(alloc::vec![root]))
 );
-tree_product!(Type, Forest, ir_type, |root| drop(Forest(alloc::vec![
-    root
-])));
+tree_product!(Type, Forest, super::copy::ir_type, |root| drop(Forest(
+    alloc::vec![root]
+)));
 tree_product!(
     crate::ir::Predicate,
     crate::ir::owned::Predicates,
-    predicate,
+    super::copy::predicate,
     |root| drop(crate::ir::owned::Predicates(alloc::vec![root]))
 );
 tree_product!(
     crate::ir::Pattern,
     crate::capture::copier::Patterns,
-    pattern,
+    super::copy::pattern,
     |root| drop(crate::capture::copier::Patterns(alloc::vec![root]))
 );
 
@@ -1255,14 +1255,14 @@ impl Snapshot {
                 )
                 .ok_or_else(invalid)?,
         )?;
-        meter.value_depth(&run.root)?;
+        super::copy::value_depth(meter, &run.root)?;
         for global in &run.globals {
             if let Global::Completed(value) = global {
-                meter.value_depth(value)?;
+                super::copy::value_depth(meter, value)?;
             }
         }
         for value in &run.program.constants {
-            meter.value_depth(value)?;
+            super::copy::value_depth(meter, value)?;
         }
         freeze_graph(run, meter)
     }
@@ -1498,14 +1498,14 @@ impl Snapshot {
         let mut input = self.import(meter)?;
         let mut run = Owner::new(Run::thaw(&mut self.root, &mut input)?);
         let value = run.0.as_ref().expect("staged run");
-        input.meter.value_depth(&value.root)?;
+        super::copy::value_depth(input.meter, &value.root)?;
         for global in &value.globals {
             if let Global::Completed(value) = global {
-                input.meter.value_depth(value)?;
+                super::copy::value_depth(input.meter, value)?;
             }
         }
         for value in &value.program.constants {
-            input.meter.value_depth(value)?;
+            super::copy::value_depth(input.meter, value)?;
         }
         let program = &value.program;
         let tables = program.tables.borrow();
@@ -2206,7 +2206,7 @@ impl Product for Rc<Witnesses> {
 impl Product for crate::ir::owned::Meaning {
     type Owned = crate::ir::owned::Forest;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
-        out.meter.ir_type(self.as_type())
+        super::copy::ir_type(out.meter, self.as_type())
     }
     fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         Ok(Self::new(<crate::ir::Type as Product>::thaw(value, input)?))

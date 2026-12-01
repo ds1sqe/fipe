@@ -352,6 +352,25 @@ impl TransferMeter {
         Ok(values.to_vec())
     }
 
+    pub(crate) fn magnitude(
+        &mut self,
+        value: &crate::token::Magnitude,
+    ) -> Result<crate::token::Magnitude, TransferError> {
+        let bytes = value
+            .bit_length()
+            .div_ceil(64)
+            .checked_mul(8)
+            .ok_or_else(invalid)?;
+        self.work(bytes)?;
+        self.add(
+            TransferBound::Bytes,
+            bytes.checked_add(8).ok_or_else(invalid)?,
+        )?;
+        self.add(TransferBound::Payload, bytes)?;
+        self.allocation::<u8>(bytes)?;
+        Ok(value.clone())
+    }
+
     pub(crate) fn text(
         &mut self,
         value: &str,

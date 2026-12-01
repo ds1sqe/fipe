@@ -173,16 +173,16 @@ pub fn prepare_bound(
             || !valid_name(row.local)
             || row.local.contains('.')
         {
-            return Err(row.error(BindingError::InvalidName));
+            return Err(context::error(row, BindingError::InvalidName));
         }
         if !rows.insert((row.owner, row.local)) {
-            return Err(row.error(BindingError::Duplicate));
+            return Err(context::error(row, BindingError::Duplicate));
         }
         if !names.contains_key(row.owner) {
-            return Err(row.error(BindingError::MissingOwner));
+            return Err(context::error(row, BindingError::MissingOwner));
         }
         if !names.contains_key(row.target) {
-            return Err(row.error(BindingError::MissingTarget));
+            return Err(context::error(row, BindingError::MissingTarget));
         }
     }
 
@@ -221,10 +221,12 @@ pub fn prepare_bound(
                     || (names.contains_key(row.local)
                         && row.local != row.target)
                 {
-                    return Err(row.error(BindingError::Collision));
+                    return Err(context::error(row, BindingError::Collision));
                 }
                 row_bytes = row_bytes
-                    .checked_add(row.bytes().ok_or(Error::SourceByteLimit)?)
+                    .checked_add(
+                        context::bytes(row).ok_or(Error::SourceByteLimit)?,
+                    )
                     .ok_or(Error::SourceByteLimit)?;
             }
             count = count

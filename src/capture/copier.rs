@@ -86,9 +86,7 @@ impl Copier {
             .expect("one copied predicate"))
     }
     fn text(&self, text: &str) -> Result<String, RunBound> {
-        self.meter
-            .work(u64::try_from(text.len()).map_err(|_| RunBound::Work)?)?;
-        Ok(String::from(text))
+        crate::typed::transfer::copy_text(&self.meter, text)
     }
     pub(crate) fn scalars<T: Clone>(
         &self,

@@ -13,7 +13,7 @@ use crate::{
     resolve::{self, sources::SourceContext, Origin, Resolved, Target},
     token::Span,
     typed::contract::{SourceContract, SourceExpression},
-    typed::{self, files::FileCache, Selected},
+    typed::{self, files::FileCache, transfer::source_type, Selected},
     types::{Obligation, Type, TypeName, Var},
 };
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -273,10 +273,10 @@ impl Projection {
                 }
                 Atom::Text(text) => Atom::Text(meter.text(text)?),
                 Atom::Literal(literal) => {
-                    Atom::Literal(meter.literal(literal)?)
+                    Atom::Literal(typed::transfer::literal(meter, literal)?)
                 }
                 Atom::Type(ty) => Atom::Type(
-                    meter.source_type(ty)?.0.pop().expect("one type"),
+                    source_type(meter, ty)?.0.pop().expect("one type"),
                 ),
                 Atom::Bounds(types) => {
                     meter.payload::<Type>(types.len())?;
@@ -284,7 +284,7 @@ impl Projection {
                     meter.grow(&mut copied.0, types.len())?;
                     for ty in types {
                         copied.0.push(
-                            meter.source_type(ty)?.0.pop().expect("one bound"),
+                            source_type(meter, ty)?.0.pop().expect("one bound"),
                         );
                     }
                     Atom::Bounds(core::mem::take(&mut copied.0))
@@ -302,8 +302,8 @@ impl Projection {
                             }
                             Obligation::Member { head, ty, .. } => (head, ty),
                         };
-                        let mut left = meter.source_type(left)?;
-                        let mut right = meter.source_type(right)?;
+                        let mut left = source_type(meter, left)?;
+                        let mut right = source_type(meter, right)?;
                         copied.0.push(match obligation {
                             Obligation::Claim { dot, .. } => {
                                 meter.add(TransferBound::Bytes, 16)?;
@@ -441,11 +441,11 @@ impl Identity {
             });
         }
         if let Some(claim) = &self.claim {
-            copied.claim = meter.source_type(claim)?.0.pop();
+            copied.claim = source_type(meter, claim)?.0.pop();
         }
-        copied.shape = meter.source_type(&self.shape)?.0.pop().expect("shape");
+        copied.shape = source_type(meter, &self.shape)?.0.pop().expect("shape");
         if let Some(owner) = &self.owner_shape {
-            copied.owner_shape = meter.source_type(owner)?.0.pop();
+            copied.owner_shape = source_type(meter, owner)?.0.pop();
         }
         Ok(copied)
     }

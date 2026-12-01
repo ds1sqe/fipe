@@ -10,19 +10,18 @@ pub enum BindingError {
     Collision,
 }
 
-impl Binding<'_> {
-    pub(super) fn error(self, reason: BindingError) -> Error {
-        Error::Binding {
-            owner: self.owner.into(),
-            local: self.local.into(),
-            target: self.target.into(),
-            reason,
-        }
+pub(super) fn error(row: Binding<'_>, reason: BindingError) -> Error {
+    Error::Binding {
+        owner: row.owner.into(),
+        local: row.local.into(),
+        target: row.target.into(),
+        reason,
     }
-    pub(super) fn bytes(self) -> Option<usize> {
-        self.owner
-            .len()
-            .checked_add(self.local.len())?
-            .checked_add(self.target.len())
-    }
+}
+
+pub(super) fn bytes(row: Binding<'_>) -> Option<usize> {
+    row.owner
+        .len()
+        .checked_add(row.local.len())?
+        .checked_add(row.target.len())
 }

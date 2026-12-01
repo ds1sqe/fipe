@@ -3,6 +3,8 @@ use super::*;
 use crate::admission::transfer;
 use crate::{
     admission::TransferLimits,
+    typed::transfer::{source_type, substitution},
+    types::{SourceTypes, Type},
     value::{resource::Values, Value},
 };
 
@@ -11,7 +13,7 @@ fn a_cache_meter_clones_types_its_codec_can_write() {
     let mut meter = crate::admission::cache::meter().unwrap();
     let mut ty = Type::Unit;
     for depth in 1..=crate::codec::DEPTH + 1 {
-        let copied = meter.source_type(&ty);
+        let copied = source_type(&mut meter, &ty);
         if depth <= crate::codec::DEPTH {
             assert_eq!(
                 copied.unwrap().0.as_slice(),
@@ -39,7 +41,7 @@ fn distinct_container_depth_work_scales_below_quadratic() {
         );
         let mut meter =
             transfer::new(super::super::TransferLimits::default()).unwrap();
-        meter.value_depth(&value).unwrap();
+        value_depth(&mut meter, &value).unwrap();
         meter.finish().run.work
     };
     let small = work(1000);
@@ -69,7 +71,7 @@ fn saved_numeric_equations_pay_content_depth_and_exact_copy_limits() {
     assert!(subst.bindings().iter().all(Option::is_none));
     assert_eq!(subst.saved_lengths().len(), 1);
     let mut measured = transfer::new(TransferLimits::default()).unwrap();
-    let copied = measured.substitution(&subst).unwrap();
+    let copied = substitution(&mut measured, &subst).unwrap();
     assert_eq!(copied, subst);
     let used = measured.finish();
     assert_eq!(used.depth, 66);
@@ -98,7 +100,7 @@ fn saved_numeric_equations_pay_content_depth_and_exact_copy_limits() {
                 }
             }
             let result = transfer::new(limits)
-                .and_then(|mut meter| meter.substitution(&subst));
+                .and_then(|mut meter| substitution(&mut meter, &subst));
             if less {
                 assert!(
                     matches!(result, Err(TransferError::LimitExceeded { bound: actual, .. }) if actual == bound)
@@ -122,7 +124,7 @@ fn shared_value_height_counts_the_longest_alias_path() {
         ..TransferLimits::default()
     })
     .unwrap();
-    exact.value_depth(&root).unwrap();
+    value_depth(&mut exact, &root).unwrap();
     assert_eq!(exact.finish().depth, 4);
     let mut short = transfer::new(TransferLimits {
         depth: 3,
@@ -130,7 +132,7 @@ fn shared_value_height_counts_the_longest_alias_path() {
     })
     .unwrap();
     assert!(matches!(
-        short.value_depth(&root),
+        value_depth(&mut short, &root),
         Err(TransferError::LimitExceeded {
             bound: TransferBound::Depth,
             ..
@@ -163,7 +165,7 @@ fn deep_indexed_patterns_use_the_original_iterative_owner() {
                 ..TransferLimits::default()
             })
             .unwrap();
-            let copied = exact.pattern(&owner.0[0]).unwrap();
+            let copied = super::pattern(&mut exact, &owner.0[0]).unwrap();
             assert_eq!(exact.finish().depth, 10_001);
             let mut short = transfer::new(TransferLimits {
                 depth: 10_000,
@@ -171,7 +173,7 @@ fn deep_indexed_patterns_use_the_original_iterative_owner() {
             })
             .unwrap();
             assert!(matches!(
-                short.pattern(&owner.0[0]),
+                super::pattern(&mut short, &owner.0[0]),
                 Err(TransferError::LimitExceeded {
                     bound: TransferBound::Depth,
                     ..
