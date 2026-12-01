@@ -23,28 +23,11 @@ mod bindings;
 mod documentation;
 mod imports;
 mod references;
-mod unchecked;
 pub(crate) use imports::imported_modules_in;
 pub use imports::{imported_modules, imported_modules_after, module_key};
 
-pub use unchecked::Unchecked;
-pub(crate) use unchecked::{bytes, scan};
-
-/// Where a declaration lives.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Origin {
-    /// The module being resolved.
-    This,
-    Prelude,
-    /// The host's command namespace.
-    Commands,
-    /// A host module, by name.
-    Host(String),
-    /// A file module supplied to `resolve`, by stem.
-    File(String),
-    /// A declaration of a session's accepted line, by its index.
-    Line(usize),
-}
+pub(crate) use crate::decl::bytes;
+pub use crate::decl::{Origin, Unchecked};
 
 /// What a name means.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

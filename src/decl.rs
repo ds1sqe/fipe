@@ -9,15 +9,20 @@ use crate::{
     },
     lex::lex,
     parse::{self, parse},
-    resolve::{scan, Unchecked},
     token::Span,
 };
 use alloc::{string::String, vec::Vec};
 
 pub(crate) mod claims;
 mod docs;
+mod origin;
 pub(crate) mod spots;
+mod unchecked;
+pub use origin::Origin;
 pub use spots::Problem as SpotProblem;
+pub(crate) use unchecked::bytes;
+use unchecked::scan;
+pub use unchecked::Unchecked;
 
 const PRELUDE: &str = include_str!("../prelude/prelude.fipe");
 
@@ -335,7 +340,7 @@ impl Namespace {
         &self,
         others: &[(&str, &Module)],
         prepare: &mut impl FnMut(&str, &Module) -> Result<(), E>,
-    ) -> Result<(Declarations, crate::resolve::Origin), E> {
+    ) -> Result<(Declarations, Origin), E> {
         let mut supplied = Vec::new();
         for (name, module) in others
             .iter()
@@ -373,9 +378,9 @@ impl Namespace {
             prepare(&namespace.name, &namespace.module)?;
         }
         let origin = match self.name.as_str() {
-            "prelude" => crate::resolve::Origin::Prelude,
-            "commands" => crate::resolve::Origin::Commands,
-            _ => crate::resolve::Origin::Host(self.name.clone()),
+            "prelude" => Origin::Prelude,
+            "commands" => Origin::Commands,
+            _ => Origin::Host(self.name.clone()),
         };
         Ok((declarations, origin))
     }

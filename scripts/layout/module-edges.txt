@@ -63,7 +63,6 @@ decl documentation
 decl infer
 decl lex
 decl parse
-decl resolve
 decl token
 documentation ast
 documentation token
