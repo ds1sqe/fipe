@@ -9,23 +9,11 @@ use crate::{
 };
 use alloc::{collections::BTreeMap, vec};
 
-/// A closed transport can supply data at an opaque nominal position. An
-/// arbitrary Value provider can also return a packed value there. Carried
-/// marks a resource meaning at closed positions only; it is priced in full.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Ingress {
-    Ordinary,
-    Data,
-    Carried,
-    Unknown,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Assessment {
-    pub(crate) ingress: Ingress,
-    pub(crate) namespace: usize,
-    pub(crate) span: Span,
-}
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "IR types can only be re-exported within the crate"
+)]
+pub(crate) use ir::{Assessment, Ingress};
 
 fn width(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)

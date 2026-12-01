@@ -95,7 +95,6 @@ infer token
 infer typed
 infer types
 ir admission
-ir compile
 ir token
 ir typed
 ir value

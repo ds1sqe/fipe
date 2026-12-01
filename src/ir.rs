@@ -6,12 +6,30 @@ use alloc::{
 };
 use core::cell::{Ref, RefCell};
 
+/// A closed transport can supply data at an opaque nominal position. An
+/// arbitrary Value provider can also return a packed value there. Carried
+/// marks a resource meaning at closed positions only; it is priced in full.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Ingress {
+    Ordinary,
+    Data,
+    Carried,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Assessment {
+    pub(crate) ingress: Ingress,
+    pub(crate) namespace: usize,
+    pub(crate) span: Span,
+}
+
 /// One compilation unit. Session units share append-only indexed tables.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unit {
     pub(crate) tables: Rc<RefCell<Tables>>,
     /// Computed only by whole-file checking, before the unit escapes.
-    pub(crate) assessment: Option<crate::compile::resources::Assessment>,
+    pub(crate) assessment: Option<Assessment>,
     /// Member definitions added by this session line, delivered even when
     /// only a callable stored by an earlier line can select them. Shared with
     /// source executables for re-targeting; never included in transfer packets.
