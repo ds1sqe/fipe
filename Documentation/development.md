@@ -83,6 +83,27 @@ Native equivalence tests also run against LLVM with
 `FIPE_BACKEND=llvm cargo test -p fipe-native --test equivalence --locked`.
 The editor packages document their own editor-dependent smoke checks.
 
+## Worktrees with a warm cache
+
+`scripts/dev.sh` makes a worktree per change whose first build compiles
+nothing. It keeps one root, a detached worktree of the integration branch
+(`FIPE_DEV_BRANCH`, default `host`) with a built `target/`, under
+`FIPE_DEV_HOME` (default `fipe-dev` beside the main checkout). A change's
+worktree is a copy-on-write copy of the root's files and `target/`; this
+needs a file system with reflinks (btrfs, XFS), and without one the script
+says so and makes a plain worktree.
+
+```sh
+scripts/dev.sh root                    # build, or refresh after the tip moves
+scripts/dev.sh new my-change           # worktree and branch my-change
+scripts/dev.sh run my-change -- cargo test --workspace --locked --offline
+scripts/dev.sh drop my-change          # once merged; --force otherwise
+```
+
+`run` pins the toolchain from `rust-version`, uses a quarter of the cores
+for jobs and test threads (`FIPE_DEV_JOBS`, `FIPE_DEV_TEST_THREADS`) and
+keeps `TMPDIR` under `target/tmp`.
+
 ## Continuous integration
 
 [CI](../.github/workflows/ci.yml) calls `bash scripts/ci.sh MODE [debug|release]`.
