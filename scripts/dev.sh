@@ -15,15 +15,16 @@ The root is a detached worktree of <ref> (default: the integration
 branch) with a built target/. With bwrap and reflinks, a child copies
 a namespaced root (modification times kept, target/tmp skipped). Otherwise
 it starts cold and builds in place. new prints the child path on stdout.
-drop lists ignored files outside target/ and commits that would be lost
-from the child's reflogs. Removing them requires --force. Use --force to
-remove a registered child left by an interrupted new.
+Concurrent new calls wait on a lock.
+drop lists unmerged commits (HEAD or branch outside the integration branch)
+and ignored files outside target/. Removing them requires --force.
+Use --force to remove a registered child left by an interrupted new.
 run also takes "root" as <name>. Build through dev.sh run and use dev.sh run
 to execute binaries built in the namespace.
 
 run sets RUSTUP_TOOLCHAIN from Cargo.toml's rust-version, the job and
-test-thread counts, CARGO_TARGET_DIR to the worktree's target/, and
-TMPDIR under target/tmp; pass --locked and
+test-thread counts, and TMPDIR under target/tmp. It pins CARGO_TARGET_DIR
+and CARGO_BUILD_BUILD_DIR to the worktree's target/. Pass --locked and
 --offline yourself. A namespaced build uses bwrap to show the
 worktree at \$FIPE_DEV_HOME/mnt, the same path for every worktree, so
 the first edit of a crate keeps rustc's incremental state. Diagnostics
@@ -124,7 +125,8 @@ run() {
   elif [[ $at != "$wt" ]]; then
     die "unknown build path for $wt"
   fi
-  (cd "$wt" && CARGO_TARGET_DIR=$at/target RUSTUP_TOOLCHAIN=$toolchain CARGO_BUILD_JOBS=$jobs \
+  (cd "$wt" && CARGO_TARGET_DIR=$at/target CARGO_BUILD_BUILD_DIR=$at/target \
+    RUSTUP_TOOLCHAIN=$toolchain CARGO_BUILD_JOBS=$jobs \
     RUST_TEST_THREADS=${FIPE_DEV_TEST_THREADS:-$jobs} TMPDIR=$at/target/tmp/os "$@")
 }
 
@@ -300,17 +302,11 @@ drop)
   if [[ -n $abandoned ]]; then
     printf 'dev.sh: commits outside %s (HEAD %s, branch %s):\n%s\n' "$branch" "$head" "${tip:-none}" "$abandoned" >&2
   fi
-  # The live tips were checked above. Other branches survive the removal.
-  reflog=$(git -C "$wt" log -g --format=%H "${refs[@]}" |
-    repo rev-list --stdin --not "$head" --branches)
-  if [[ -n $reflog ]]; then
-    printf 'dev.sh: commits held only by child reflogs:\n%s\n' "$reflog" >&2
-  fi
   ignored=$(git -C "$wt" ls-files --others --ignored --exclude-standard -- . ':(top,exclude,glob)target/**' 2>&1)
   if [[ -n $ignored ]]; then
     printf 'dev.sh: ignored files outside target/:\n%s\n' "$ignored" >&2
   fi
-  [[ -n $force || -z $abandoned$reflog$ignored ]] || die "refusing to drop without --force"
+  [[ -n $force || -z $abandoned$ignored ]] || die "refusing to drop without --force"
   if [[ -z $force ]]; then
     status=$(git -C "$wt" -c status.showUntrackedFiles=normal status --porcelain --untracked-files=normal)
     [[ -z $status ]] || die "$wt is dirty (--force drops it)"

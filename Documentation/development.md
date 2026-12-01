@@ -111,12 +111,15 @@ The mount point must be readable and searchable.
 Set `FIPE_DEV_NO_NAMESPACE=1` before `new` to create an in-place child.
 `new` prints only the worktree path on stdout, so callers can use
 `wt=$(scripts/dev.sh new my-change)`.
+`dev.sh` holds a lock while it creates, refreshes or drops worktrees, so
+concurrent `new` calls wait, including during a `root` refresh.
 
 `run` pins the toolchain from `rust-version`, uses a quarter of the cores
 for jobs and test threads (`FIPE_DEV_JOBS`, `FIPE_DEV_TEST_THREADS`), and
-sets `CARGO_TARGET_DIR` to the selected worktree's `target/` at its build
-path. This overrides the target directory in Cargo's environment and
-configuration for both root and child builds. Test scratch lives under
+sets both `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR` to the selected
+worktree's `target/` at its build path. This overrides `target-dir` and
+`build.build-dir` from the environment and Cargo configuration for both
+root and child builds. Test scratch lives under
 `target/tmp`. Pass Cargo's `--locked --offline` flags explicitly.
 Refreshing the root clears its scratch and cleans its target when
 manifests, the lockfile, toolchain or build path change. For a root left
@@ -125,8 +128,9 @@ move the old root aside with `git worktree move` before refreshing.
 
 `drop` removes the worktree, its target and the child's branch. Both HEAD
 and the branch must be merged into the integration branch, and the worktree
-must be clean. It lists ignored files outside `target/` and commits in the
-child's HEAD or branch reflog that no surviving branch reaches.
+must be clean. It lists unmerged commits and ignored files outside
+`target/`.
+Child reflog-only commits, like pre-rebase and pre-amend tips, can be lost.
 `drop --force` discards the listed files and commits along with any
 other unmerged or dirty work. It can also remove a registered worktree
 left by an interrupted `new`. If its marker is missing, all branches survive.
