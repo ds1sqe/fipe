@@ -9,6 +9,7 @@
 //! The checked path can still refuse some retained
 //! collection, repeated-call and generic written-member shapes.
 
+pub use crate::ir::Withdrawn;
 use crate::{
     ast::{Entry, Module},
     check::{local, within},
@@ -119,15 +120,6 @@ pub struct Session {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Accepted {
     serial: u64,
-}
-
-/// What a withdrawn line had added to the tables: the values and module
-/// inits a machine forgets with [`crate::vm::Machine::withdraw`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Withdrawn {
-    pub(crate) definitions: usize,
-    pub(crate) modules: usize,
-    pub(crate) tests: usize,
 }
 
 /// The last accepted line's undo.

@@ -176,7 +176,6 @@ vm embed
 vm ir
 vm mir
 vm resolve
-vm session
 vm token
 vm types
 vm value

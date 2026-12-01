@@ -34,8 +34,8 @@ mod walk;
 
 use crate::{
     embed::{Outcome, Reply, Request},
-    ir, mir,
-    session::Withdrawn,
+    ir::{self, Withdrawn},
+    mir,
     token::Span,
     value::{Prelude, Reason, Value},
 };

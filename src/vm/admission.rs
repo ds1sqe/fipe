@@ -959,7 +959,7 @@ pub fn install_native_table(
 pub fn withdraw_installed(
     machine: &mut super::Machine,
     tables: Rc<core::cell::RefCell<ir::Tables>>,
-    withdrawn: &crate::session::Withdrawn,
+    withdrawn: &ir::Withdrawn,
 ) {
     if let Some(program) = machine.program.as_mut() {
         Rc::make_mut(program).tables = tables;
