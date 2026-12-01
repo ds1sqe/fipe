@@ -9,6 +9,7 @@ admission ir
 admission lex
 admission library
 admission limits
+admission meter
 admission mir
 admission parse
 admission resolve
@@ -163,6 +164,7 @@ types resolve
 types token
 value admission
 value ir
+value meter
 value token
 vm admission
 vm compile

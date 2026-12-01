@@ -4,17 +4,17 @@ pub(crate) mod cache;
 mod graph;
 mod input;
 mod interface;
-mod limits;
 pub(crate) mod producer;
 mod profile;
 mod runtime;
 pub(crate) mod transfer;
+pub(crate) use crate::meter::RunMeter;
+pub use crate::meter::{Charges, ProducerLimits, ProfileLimits};
+pub use crate::meter::{RunBound, RunLimits};
 pub use cache::Store;
 pub use input::{AcquireError, InputDescriptor};
 pub(crate) use interface::Meter;
 pub use interface::{Bound, Error, Interface, Limits, ProviderMember};
-pub(crate) use limits::RunMeter;
-pub use limits::{Charges, ProducerLimits, ProfileLimits, RunBound, RunLimits};
 pub use producer::{
     CheckedAccepted, CheckedReport, CheckedSession, CheckedWithdrawal,
     Executable,

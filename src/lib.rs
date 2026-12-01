@@ -20,6 +20,7 @@ pub mod ir;
 pub mod lex;
 pub mod library;
 pub mod limits;
+mod meter;
 pub mod mir;
 pub mod parse;
 pub mod resolve;

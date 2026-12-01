@@ -1236,7 +1236,7 @@ impl ArgumentSource<'_> {
 // work items; child arrays receive their own edge/work reservations.
 const _: () = {
     use core::mem::size_of;
-    let slot = super::limits::TRANSFER_SCRATCH_SLOT;
+    let slot = crate::meter::TRANSFER_SCRATCH_SLOT;
     assert!(size_of::<SourceWork<'static>>() <= slot);
     assert!(size_of::<Context<'static>>() <= slot);
     assert!(size_of::<Call>() <= slot);

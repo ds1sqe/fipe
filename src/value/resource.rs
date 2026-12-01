@@ -337,9 +337,9 @@ impl ResourceCache {
     pub(crate) fn preserving_copy(
         &self,
         meanings: usize,
-        meter: &crate::admission::RunMeter,
-    ) -> Result<Self, crate::admission::RunBound> {
-        use crate::admission::{Charges, RunBound};
+        meter: &crate::meter::RunMeter,
+    ) -> Result<Self, crate::meter::RunBound> {
+        use crate::meter::{Charges, RunBound};
         let work = meanings
             .checked_mul(4)
             .and_then(|n| n.checked_add(self.len()))

@@ -3,17 +3,17 @@ use alloc::rc::Rc;
 use core::cell::Cell;
 
 /// Transfer proof scratch uses bounded logical slots, not allocator telemetry.
-pub(super) const TRANSFER_SCRATCH_SLOT: usize = 512;
+pub const TRANSFER_SCRATCH_SLOT: usize = 512;
 
 #[derive(Debug)]
-pub(super) struct TransferAllocations {
+pub struct TransferAllocations {
     limit: usize,
-    pub(super) used: Cell<usize>,
-    pub(super) observing: Cell<bool>,
-    pub(super) exhausted: Cell<bool>,
+    pub(crate) used: Cell<usize>,
+    pub(crate) observing: Cell<bool>,
+    pub(crate) exhausted: Cell<bool>,
 }
 impl TransferAllocations {
-    pub(super) const fn new(limit: usize) -> Self {
+    pub(crate) const fn new(limit: usize) -> Self {
         Self {
             limit,
             used: Cell::new(0),
@@ -21,7 +21,7 @@ impl TransferAllocations {
             exhausted: Cell::new(false),
         }
     }
-    pub(super) fn reserve(&self, bytes: usize) -> Result<(), ()> {
+    pub(crate) fn reserve(&self, bytes: usize) -> Result<(), ()> {
         self.used
             .get()
             .checked_add(bytes)
@@ -132,7 +132,7 @@ impl RunMeter {
             layout_calls: Cell::new(0),
         }
     }
-    pub(super) fn for_transfer(
+    pub(crate) fn for_transfer(
         limits: RunLimits,
         allocations: Rc<TransferAllocations>,
     ) -> Self {
@@ -326,9 +326,7 @@ impl RunMeter {
 }
 
 #[cfg(test)]
-#[path = "limits_tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "limits_cache_tests.rs"]
 mod cache_tests;

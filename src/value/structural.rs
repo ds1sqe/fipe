@@ -152,7 +152,7 @@ pub fn show<'a>(value: &'a Value, tables: &'a ir::Tables) -> String {
 pub(crate) fn show_with<'a>(
     value: &'a Value,
     tables: &'a ir::Tables,
-    charge: &mut impl FnMut(crate::admission::Charges) -> Result<(), Reason>,
+    charge: &mut impl FnMut(crate::meter::Charges) -> Result<(), Reason>,
 ) -> Result<String, Reason> {
     show_impl(value, tables, true, charge)
 }
@@ -164,9 +164,9 @@ fn show_impl<'a>(
     value: &'a Value,
     tables: &'a ir::Tables,
     checked: bool,
-    charge: &mut impl FnMut(crate::admission::Charges) -> Result<(), Reason>,
+    charge: &mut impl FnMut(crate::meter::Charges) -> Result<(), Reason>,
 ) -> Result<String, Reason> {
-    use crate::admission::Charges;
+    use crate::meter::Charges;
     let amount = |nodes, edges, work| Charges {
         nodes,
         edges,

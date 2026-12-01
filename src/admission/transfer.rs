@@ -317,19 +317,18 @@ pub struct Meter {
     // A cache meter charges nothing: the store is trusted like the binary.
     // It still bounds depth, so whatever freezes also thaws.
     trusted: bool,
-    allocations: Rc<super::limits::TransferAllocations>,
+    allocations: Rc<crate::meter::TransferAllocations>,
 }
 impl Meter {
     pub(crate) fn new(limits: TransferLimits) -> Result<Self, TransferError> {
         let allocation = core::mem::size_of::<RunMeter>()
-            + core::mem::size_of::<super::limits::TransferAllocations>()
+            + core::mem::size_of::<crate::meter::TransferAllocations>()
             + 4 * core::mem::size_of::<usize>();
         if allocation > limits.allocations {
             return Err(bounded(TransferBound::Allocations));
         }
-        let allocations = Rc::new(super::limits::TransferAllocations::new(
-            limits.allocations,
-        ));
+        let allocations =
+            Rc::new(crate::meter::TransferAllocations::new(limits.allocations));
         let mut meter = Self {
             run: Rc::new(RunMeter::for_transfer(
                 limits.run,
@@ -431,7 +430,7 @@ impl Meter {
         &mut self,
         operation: impl FnOnce(&mut Self) -> Result<T, TransferError>,
     ) -> Result<T, TransferError> {
-        struct Restore(Rc<super::limits::TransferAllocations>, bool);
+        struct Restore(Rc<crate::meter::TransferAllocations>, bool);
         impl Drop for Restore {
             fn drop(&mut self) {
                 self.0.observing.set(self.1);
