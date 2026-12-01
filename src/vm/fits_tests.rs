@@ -14,7 +14,15 @@ fn ordinary_fit_does_not_enter_transfer_prepayment() {
         Value::Tuple(alloc::rc::Rc::new(vec![Value::Unit, Value::Unit]));
     let ty = ir::Type::Tuple(vec![ir::Type::Unit, ir::Type::Unit]);
     assert!(fits(&value, &ty, &tables, &prelude, &work).unwrap());
-    assert_eq!(meter.transfer_layout_calls(), 0);
+    assert_eq!(
+        meter.charges(),
+        crate::meter::Charges {
+            nodes: 12,
+            edges: 20,
+            members: 0,
+            work: 50,
+        }
+    );
 }
 
 /// A script's record, bare, inside a tuple or packed to a claim other

@@ -23,7 +23,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/slots.rs` | `src/vm/step.rs` | `a06f5b188cb19f53` | a field read, a switch's key, an unset global's body run first, or its Fault at the reading site when it has none |
 | `src/ops/slots.rs` | `src/vm/globals.rs` | `4fde5b5ea92b5e32` | the globals a step reads, before it runs |
 | `src/ops/calls.rs` | `src/vm/calls.rs` | `a8c2779702b40443` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
-| `src/ops/calls.rs` | `src/value/typework.rs` | `40bed44f4a4e4cf2` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
+| `src/ops/calls.rs` | `src/value/typework.rs` | `0ed059a8d9272a21` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls.rs` | `src/vm/step.rs` | `a06f5b188cb19f53` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `src/vm/pending.rs` | `b8ec24588c321755` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `b514fb5715bda3e9` | what an invocation runs |
@@ -31,7 +31,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls.rs` | `src/vm/resource.rs` | `0b8d69cdf0d222b8` | guarded closure copies and the choice of how to copy each closure meaning |
 | `src/ops/mod.rs` | `src/vm.rs` | `eac6ec4438b87e27` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `src/vm/step.rs` | `a06f5b188cb19f53` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
-| `src/ops/mod.rs` | `src/value/typework.rs` | `40bed44f4a4e4cf2` | the test for charging the full resource price |
+| `src/ops/mod.rs` | `src/value/typework.rs` | `0ed059a8d9272a21` | the test for charging the full resource price |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `9ad9d0df3632a50a` | a row by a witness or a value's tag; a packed receiver unpacked |
 | `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `e069a59d7767ba41` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/dispatch.rs` | `src/ir/owned.rs` | `8518aa089b8c552b` | iterative destruction and structural equality of owned types |
@@ -41,7 +41,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/higher.rs` | `src/vm/pending.rs` | `b8ec24588c321755` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `src/vm/order.rs` | `4307c3ea2c5ee7e7` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `c475390651ed0016` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
-| `src/ops/predicates.rs` | `src/value/typework.rs` | `40bed44f4a4e4cf2` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
+| `src/ops/predicates.rs` | `src/value/typework.rs` | `0ed059a8d9272a21` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
 | `src/ops/predicates.rs` | `src/ir/owned.rs` | `8518aa089b8c552b` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/predicates.rs` | `src/vm/resource.rs` | `0b8d69cdf0d222b8` | predicate witness snapshots and copies of guards and guard lists |
 | `src/ops/predicates.rs` | `src/vm/step.rs` | `a06f5b188cb19f53` | witness capture and root snapshot before running a Test terminator |
@@ -56,7 +56,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/abi.rs` | `src/vm/frames.rs` | `3b9659af4a895e21` | a frame's locals as it opens |
 | `src/start.rs` | `src/vm.rs` | `eac6ec4438b87e27` | input fit before main and replacement of its last line with the applied result |
 | `src/ops/priced.rs` | `src/vm/resource.rs` | `0b8d69cdf0d222b8` | the full resource price: type copies, selection, packed metadata, the frozen reply and input expectation |
-| `src/ops/priced.rs` | `src/value/typework.rs` | `40bed44f4a4e4cf2` | charged type materialization, equality and substitution used by resource pricing |
+| `src/ops/priced.rs` | `src/value/typework.rs` | `0ed059a8d9272a21` | charged type materialization, equality and substitution used by resource pricing |
 | `src/ops/priced.rs` | `src/vm/fits.rs` | `13b70a8a00dc5277` | a source or retained receiver fitted at the full price |
 | `src/ops/priced.rs` | `src/vm/dispatch.rs` | `9ad9d0df3632a50a` | charged selection and unpacking, the resource pair |
 | `src/ops/priced.rs` | `src/value/resource.rs` | `f5526d3f3f81df17` | data-only traversal of shared values and its visit and edge charges |

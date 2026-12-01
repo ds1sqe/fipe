@@ -140,8 +140,6 @@ impl Work {
         if let Some(meter) =
             self.admission.as_ref().filter(|meter| meter.is_transfer())
         {
-            #[cfg(test)]
-            meter.record_transfer_layout();
             meter
                 .transfer_allocation::<T>(count)
                 .map_err(|_| Reason::Budget)?;
