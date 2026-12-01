@@ -1,5 +1,6 @@
 mod convert;
 mod retained;
+mod validate;
 
 use super::{Rc, RunBound, RunMeter};
 use crate::vm::resource;
