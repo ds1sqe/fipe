@@ -10,7 +10,7 @@ type CallUse<'a> = (usize, &'a [(usize, Type)], Option<(usize, usize)>);
 /// Preserve the original operation priority for both witness projection and
 /// source-contract selection at the same physical invocation site.
 fn selected_call_use<'a>(
-    requirements: &'a crate::admission::Requirements,
+    requirements: &'a crate::capture::Requirements,
     site: (usize, usize),
     work: &typework::Work,
 ) -> Result<Option<CallUse<'a>>, crate::value::Reason> {
@@ -19,19 +19,19 @@ fn selected_call_use<'a>(
         for operation in operations {
             work.pay(1)?;
             let bindings = match &operation.operation {
-                crate::admission::Operation::Call { block }
+                crate::capture::Operation::Call { block }
                     if priority == 0 && *block == site.1 =>
                 {
                     Some(&[][..])
                 }
-                crate::admission::Operation::SelectedRow {
+                crate::capture::Operation::SelectedRow {
                     block,
                     bindings,
                     ..
                 } if priority == 1 && *block == site.1 => {
                     Some(bindings.as_slice())
                 }
-                crate::admission::Operation::ReceiverAdapter { .. }
+                crate::capture::Operation::ReceiverAdapter { .. }
                     if priority == 2 =>
                 {
                     Some(&[][..])
@@ -40,7 +40,7 @@ fn selected_call_use<'a>(
             };
             if let Some(bindings) = bindings {
                 let adapter = match operation.operation {
-                    crate::admission::Operation::ReceiverAdapter {
+                    crate::capture::Operation::ReceiverAdapter {
                         dispatch,
                         row,
                     } => Some((dispatch, row)),
@@ -59,7 +59,7 @@ pub fn call_contract<'a>(
     meter: &Rc<RunMeter>,
 ) -> Result<
     Option<(
-        &'a crate::admission::Use,
+        &'a crate::capture::Use,
         &'a crate::admission::SourceContract,
     )>,
     crate::admission::RunError,

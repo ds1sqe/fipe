@@ -3,7 +3,7 @@
 2297 library/std/codec/yaml.fipe
 1314 src/admission/cache/tests.rs
 9413 src/admission/graph.rs
-3933 src/admission/producer.rs
+2559 src/admission/producer.rs
 3019 src/admission/runtime.rs
 2596 src/admission/transfer/source.rs
 1072 src/check/evaluate.rs

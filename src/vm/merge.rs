@@ -25,7 +25,7 @@ impl Drop for BodyCopy {
     }
 }
 
-impl crate::admission::producer::Copier {
+impl crate::capture::copier::Copier {
     fn mir_scalars<T: Copy>(
         &self,
         values: &[T],
@@ -310,7 +310,7 @@ impl Prepared {
 }
 const fn skeleton(
     tables: Rc<core::cell::RefCell<crate::ir::Tables>>,
-    host_contracts: Option<Rc<crate::admission::Requirements>>,
+    host_contracts: Option<Rc<crate::capture::Requirements>>,
 ) -> Program {
     Program {
         tables,
@@ -342,7 +342,7 @@ pub(super) fn prepare(
     meter.nodes(2)?;
     meter.edges(2)?;
     let contracts = if fresh {
-        Some(crate::admission::Requirements::empty())
+        Some(crate::capture::Requirements::empty())
     } else {
         kept.and_then(|program| program.host_contracts.as_ref().map(Rc::clone))
     };
@@ -351,7 +351,7 @@ pub(super) fn prepare(
         mapping: Vec::new(),
         fresh,
     };
-    let copier = crate::admission::producer::Copier {
+    let copier = crate::capture::copier::Copier {
         meter: Rc::clone(meter),
     };
     if !fresh {
@@ -414,7 +414,7 @@ pub(super) fn prepare(
 }
 fn copy_receiver_context(
     context: Option<&crate::mir::ReceiverContext>,
-    copier: &crate::admission::producer::Copier,
+    copier: &crate::capture::copier::Copier,
 ) -> Result<Option<crate::mir::ReceiverContext>, crate::meter::RunBound> {
     let Some(context) = context else {
         return Ok(None);
@@ -440,7 +440,7 @@ pub(super) fn merge_with_map(
         super::release_program(merged);
         *merged = Some(Rc::new(skeleton(
             Rc::clone(&program.tables),
-            Some(crate::admission::Requirements::empty()),
+            Some(crate::capture::Requirements::empty()),
         )));
     }
     let kept = Rc::make_mut(merged.as_mut().expect("a program"));
@@ -712,7 +712,7 @@ impl<'a> Joining<'a> {
                             }
                             copy_receiver_context(
                                 Some(context),
-                                &crate::admission::producer::Copier {
+                                &crate::capture::copier::Copier {
                                     meter: Rc::clone(meter),
                                 },
                             )?
@@ -751,7 +751,7 @@ impl<'a> Joining<'a> {
             }
         }
         self.kept.host_contracts = match &self.meter {
-            Some(meter) => crate::admission::Requirements::joined_bounded(
+            Some(meter) => crate::capture::Requirements::joined_bounded(
                 self.kept.host_contracts.as_deref(),
                 program.host_contracts.as_deref(),
                 &self.bodies,
@@ -759,7 +759,7 @@ impl<'a> Joining<'a> {
                 &self.kept.tables.borrow(),
                 Rc::clone(meter),
             )?,
-            None => crate::admission::Requirements::joined(
+            None => crate::capture::Requirements::joined(
                 self.kept.host_contracts.as_deref(),
                 program.host_contracts.as_deref(),
                 &self.bodies,
@@ -787,7 +787,7 @@ impl<'a> Joining<'a> {
     /// A body of `program` with its body and constant indices in `kept`.
     fn renumbered(&mut self, body: &Body) -> Result<Body, RunError> {
         let mut owned = match &self.meter {
-            Some(meter) => crate::admission::producer::Copier {
+            Some(meter) => crate::capture::copier::Copier {
                 meter: Rc::clone(meter),
             }
             .mir_body(body)?,

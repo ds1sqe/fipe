@@ -421,7 +421,7 @@ struct Lowering<'a> {
     /// The prelude's namespace, whose declarations are native.
     prelude: Option<usize>,
     bodies: Vec<mir::Body>,
-    host_bodies: Vec<Vec<crate::admission::BodyRecord>>,
+    host_bodies: Vec<Vec<crate::capture::BodyRecord>>,
     admission_shapes: Option<Vec<Option<admission::BodyShape>>>,
     admission_meter: Option<Rc<crate::meter::RunMeter>>,
     constants: Vec<Value>,
@@ -532,7 +532,7 @@ impl<'a> Lowering<'a> {
             }
             mir::Program {
                 host_contracts: Some(Rc::new(
-                    crate::admission::Requirements::capture(
+                    crate::capture::Requirements::capture(
                         self.tables,
                         &self.host_bodies,
                         self.admission_meter.as_ref(),

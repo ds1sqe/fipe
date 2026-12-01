@@ -157,8 +157,7 @@ fn deep_indexed_patterns_use_the_original_iterative_owner() {
                     },
                 };
             }
-            let owner =
-                crate::admission::producer::Patterns(alloc::vec![pattern]);
+            let owner = crate::capture::copier::Patterns(alloc::vec![pattern]);
             let mut exact = TransferMeter::new(TransferLimits {
                 depth: 10_001,
                 ..TransferLimits::default()

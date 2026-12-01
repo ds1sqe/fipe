@@ -1,6 +1,7 @@
 extern crate std;
 use super::*;
 use crate::admission::{Limits, ProducerLimits};
+use crate::capture::copier::Copier;
 
 #[test]
 fn genuine_checked_defaults_release_both_last_owner_orders() {

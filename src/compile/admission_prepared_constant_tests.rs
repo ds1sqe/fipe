@@ -62,7 +62,7 @@ fn genuine_prepared_nested_and_packed_constants_keep_quota_boundaries() {
 #[test]
 fn wide_constant_enqueue_refuses_work_before_extending_children() {
     let constant =
-        crate::admission::producer::Constants(vec![ir::Constant::Tuple(
+        crate::capture::copier::tables::Constants(vec![ir::Constant::Tuple(
             vec![ir::Constant::Unit; 20_000],
         )]);
     let meter = Rc::new(RunMeter::new(RunLimits {

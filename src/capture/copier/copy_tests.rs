@@ -1,5 +1,6 @@
 use super::*;
 use crate::admission::ProducerLimits;
+use crate::types::SourceTypes;
 
 #[test]
 fn original_ir_pattern_and_source_type_copy_limits() {

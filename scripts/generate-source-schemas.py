@@ -28,7 +28,7 @@ GROUPS = {
     "typed/lowering": "Projection",
     "typed/plan": "Place Check Holding",
     "typed/contract": """Member SourceExpression Place Named SourceContract ContractUse""",
-    "admission": "Operation BodyOperation BodyRecord Use Row Requirements",
+    "capture": "Operation BodyOperation BodyRecord Use Row Requirements",
     "types": "TypeName Obligation Scheme",
     "typed/binding": "Local",
     "compile/admission": "CallShape BodyShape",
@@ -36,7 +36,7 @@ GROUPS = {
 }
 SCALARS = set("""ir::Frequency ir::Reason mir::ReceiverComparison mir::Operand mir::Length
     typed::known::Failure typed::known::Feed""".split())
-RELEASE = {"mir::Program": "program", "admission::Requirements": "drop"}
+RELEASE = {"mir::Program": "program", "capture::Requirements": "drop"}
 REEXPORT = {file: file.split("/")[0] for file in
             ("documentation/header", "documentation/source", "typed/plan")}
 

@@ -640,7 +640,7 @@ product_struct!(FrozenIrIndexedRow, crate::ir::IndexedRow, {
 });
 
 product_struct!(FrozenMirProgram, crate::mir::Program, {
-    host_contracts: Option<Rc<crate::admission::Requirements>>,
+    host_contracts: Option<Rc<crate::capture::Requirements>>,
     tables: Rc<core::cell::RefCell<crate::ir::Tables>>,
     bodies: Vec<crate::mir::Body>,
     receiver_adapters: Vec<crate::mir::ReceiverAdapter>,
@@ -913,7 +913,7 @@ product_struct!(FrozenTypedContractContractUse, crate::typed::contract::Contract
     receiver: Option<crate::types::Type>,
 });
 
-product_enum!(FrozenAdmissionOperation, crate::admission::Operation,
+product_enum!(FrozenCaptureOperation, crate::capture::Operation,
     {
         Source { node: usize },
         Call { block: usize },
@@ -926,17 +926,17 @@ product_enum!(FrozenAdmissionOperation, crate::admission::Operation,
     },
     {  });
 
-product_struct!(FrozenAdmissionBodyOperation, crate::admission::BodyOperation, {
+product_struct!(FrozenCaptureBodyOperation, crate::capture::BodyOperation, {
     usage: usize,
-    operation: crate::admission::Operation,
+    operation: crate::capture::Operation,
 });
 
-product_struct!(FrozenAdmissionBodyRecord, crate::admission::BodyRecord, {
-    reference: crate::admission::BodyUse,
-    operation: crate::admission::Operation,
+product_struct!(FrozenCaptureBodyRecord, crate::capture::BodyRecord, {
+    reference: crate::capture::BodyUse,
+    operation: crate::capture::Operation,
 });
 
-product_struct!(FrozenAdmissionUse, crate::admission::Use, {
+product_struct!(FrozenCaptureUse, crate::capture::Use, {
     source: usize,
     origin: crate::resolve::Origin,
     site: crate::typed::contract::UseSite,
@@ -947,18 +947,18 @@ product_struct!(FrozenAdmissionUse, crate::admission::Use, {
     lowered_meanings: Vec<crate::ir::Type>,
 });
 
-product_struct!(FrozenAdmissionRow, crate::admission::Row, {
+product_struct!(FrozenCaptureRow, crate::capture::Row, {
     dispatch: usize,
     row: usize,
     usage: usize,
 });
 
-product_struct!(FrozenAdmissionRequirements, crate::admission::Requirements, {
+product_struct!(FrozenCaptureRequirements, crate::capture::Requirements, {
     sources: crate::typed::contract::Contracts,
-    uses: Vec<crate::admission::Use>,
+    uses: Vec<crate::capture::Use>,
     bodies: Vec<Vec<usize>>,
-    operations: Vec<Vec<crate::admission::BodyOperation>>,
-    rows: Vec<crate::admission::Row>,
+    operations: Vec<Vec<crate::capture::BodyOperation>>,
+    rows: Vec<crate::capture::Row>,
     row_identities: BTreeMap<(usize, usize), crate::ir::DispatchRow>,
     checked: Vec<crate::typed::DeclaredExpression>,
 }, drop);

@@ -491,11 +491,11 @@ impl Session {
         limits: crate::meter::interface::Limits,
         meter: &alloc::rc::Rc<crate::meter::RunMeter>,
     ) -> Result<
-        Option<crate::admission::producer::WithdrawalPreview>,
+        Option<crate::capture::copier::WithdrawalPreview>,
         crate::meter::PrepareError,
     > {
-        use crate::admission::producer::{
-            prepare_error, Copier, TableCopy, WithdrawalPreview,
+        use crate::capture::copier::{
+            prepare_error, tables::TableCopy, Copier, WithdrawalPreview,
         };
         use crate::meter::PrepareError;
         let Some(last) = checkpoint

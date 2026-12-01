@@ -8,6 +8,7 @@ pub mod admission;
 pub mod analysis;
 pub mod artifact;
 pub mod ast;
+mod capture;
 pub mod check;
 mod codec;
 pub mod compile;

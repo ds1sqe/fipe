@@ -600,10 +600,10 @@ impl Index {
     pub(crate) fn admission_preview(
         &self,
         journal: &Journal,
-        copier: &crate::admission::producer::Copier,
-    ) -> Result<crate::admission::producer::TableCopy, crate::meter::RunBound>
+        copier: &crate::capture::copier::Copier,
+    ) -> Result<crate::capture::copier::tables::TableCopy, crate::meter::RunBound>
     {
-        use crate::admission::producer::TableCopy;
+        use crate::capture::copier::tables::TableCopy;
         let mut preview = TableCopy(copier.tables(&self.tables())?);
         for undo in journal.undos.iter().rev() {
             copier.meter.work(1)?;

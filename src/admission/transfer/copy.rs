@@ -25,7 +25,7 @@ impl TransferMeter {
     pub(crate) fn pattern(
         &mut self,
         root: &crate::ir::Pattern,
-    ) -> Result<crate::admission::producer::Patterns, TransferError> {
+    ) -> Result<crate::capture::copier::Patterns, TransferError> {
         use crate::ir::PatternKind as P;
         let mut pending = Vec::new();
         self.grow(&mut pending, 1)?;
@@ -113,11 +113,11 @@ impl TransferMeter {
                 }
             }
         }
-        let pattern = crate::admission::producer::Copier {
+        let pattern = crate::capture::copier::Copier {
             meter: Rc::clone(&self.run),
         }
         .pattern(root)?;
-        Ok(crate::admission::producer::Patterns(alloc::vec![pattern]))
+        Ok(crate::capture::copier::Patterns(alloc::vec![pattern]))
     }
 
     /// Iterative value-DAG heights include paths through already seen aliases.
@@ -566,7 +566,7 @@ impl TransferMeter {
         }
         self.reserve_source_type(source)?;
         // The original copier independently reserves graph and work charges.
-        crate::admission::producer::Copier {
+        crate::capture::copier::Copier {
             meter: Rc::clone(&self.run),
         }
         .source_type(source)

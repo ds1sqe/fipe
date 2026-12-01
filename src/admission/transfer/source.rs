@@ -171,7 +171,7 @@ copied_scalar!(
         }
     }
 );
-copied_scalar!(crate::admission::BodyUse, _ => 9);
+copied_scalar!(crate::capture::BodyUse, _ => 9);
 copied_scalar!(
     crate::ir::InstantiationTarget,
     _ => 9
@@ -404,9 +404,9 @@ tree_product!(
 );
 tree_product!(
     crate::ir::Pattern,
-    crate::admission::producer::Patterns,
+    crate::capture::copier::Patterns,
     pattern,
-    |root| drop(crate::admission::producer::Patterns(alloc::vec![root]))
+    |root| drop(crate::capture::copier::Patterns(alloc::vec![root]))
 );
 
 impl<T: Product> Product for core::cell::RefCell<T> {
@@ -1061,7 +1061,7 @@ registry!(
     Instantiation: crate::ir::InstantiationBindings,
     Meaning: crate::ir::owned::Meaning,
     Shape: crate::compile::admission::BodyShape,
-    Requirements: crate::admission::Requirements,
+    Requirements: crate::capture::Requirements,
     Interface: crate::infer::catalog::Interface,
     Contracts: crate::typed::contract::Contracts,
     Projections: Vec<crate::infer::interface::Projection>,

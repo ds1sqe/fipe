@@ -1,4 +1,6 @@
 use super::*;
+use crate::admission::CheckedSession;
+use crate::meter::{interface::Limits, ProducerLimits, RunLimits};
 use alloc::vec;
 
 #[test]
@@ -6,7 +8,7 @@ use alloc::vec;
 fn bounded_requirements_copy_preserves_original_generic_uses() {
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("host", "pub echo: a -> a").unwrap();
-    let mut session = producer::CheckedSession::new(
+    let mut session = CheckedSession::new(
         declarations,
         crate::check::Options::default(),
         Limits::default(),
@@ -41,7 +43,7 @@ fn bounded_requirements_copy_preserves_original_generic_uses() {
     drop(tables);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
     let copied = original
-        .copied(&producer::Copier {
+        .copied(&Copier {
             meter: Rc::clone(&meter),
         })
         .unwrap();
@@ -170,7 +172,7 @@ fn bounded_requirements_copy_preserves_original_generic_uses() {
         work: used.work,
     };
     original
-        .copied(&producer::Copier {
+        .copied(&Copier {
             meter: Rc::new(RunMeter::new(exact)),
         })
         .unwrap();
@@ -192,7 +194,7 @@ fn bounded_requirements_copy_preserves_original_generic_uses() {
                 RunBound::Work => limits.work = remaining,
                 RunBound::Members => unreachable!(),
             }
-            assert!(matches!(original.copied(&producer::Copier {
+            assert!(matches!(original.copied(&Copier {
                 meter: Rc::new(RunMeter::new(limits))}),
                 Err(RunError::LimitExceeded {bound: actual, ..}) if actual == bound));
         }
@@ -286,7 +288,7 @@ fn changed_row_target_invalidates_every_row_context() {
         6,
         "live target retains contexts"
     );
-    let copier = producer::Copier {
+    let copier = Copier {
         meter: Rc::new(RunMeter::new(RunLimits::default())),
     };
     let original = captured.copied(&copier).unwrap();

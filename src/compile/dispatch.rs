@@ -714,7 +714,7 @@ impl Builder<'_, '_> {
             self.record_contract_row(
                 member,
                 selected.row,
-                crate::admission::Operation::SelectedRow {
+                crate::capture::Operation::SelectedRow {
                     block: self.current,
                     dispatch: member,
                     row: selected.row,

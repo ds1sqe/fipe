@@ -1,0 +1,640 @@
+use super::{Copier, Patterns};
+use crate::capture::{Operation, Use};
+use crate::ir::{
+    self,
+    owned::{Forest, Predicates},
+    IndexedRow, IndexedTarget, IndexedUse,
+};
+use crate::meter::RunBound;
+use crate::typed::contract::{ContractUse, SourceContract};
+use crate::types::SourceTypes;
+use crate::value::typework;
+use alloc::{boxed::Box, rc::Rc, vec::Vec};
+
+impl Copier {
+    pub(crate) fn meaning(
+        &self,
+        meaning: &ir::Meaning,
+    ) -> Result<ir::Meaning, RunBound> {
+        self.meter.nodes(1)?;
+        let mut owner = TableCopy(ir::Tables::default());
+        owner.0.meanings.push(ir::Meaning {
+            resource: meaning.resource,
+            parameter_kinds: self.scalars(&meaning.parameter_kinds)?,
+            label: self.text(&meaning.label)?,
+            namespace: meaning.namespace,
+            parameters: self.scalars(&meaning.parameters)?,
+            constructors: Vec::new(),
+        });
+        let copied = owner.0.meanings.last_mut().expect("one meaning");
+        self.meter.edges(meaning.constructors.len())?;
+        for constructor in &meaning.constructors {
+            self.meter.nodes(1)?;
+            copied.constructors.push(ir::Constructor {
+                label: self.text(&constructor.label)?,
+                fields: Vec::new(),
+            });
+            let fields = &mut copied
+                .constructors
+                .last_mut()
+                .expect("constructor")
+                .fields;
+            self.meter.edges(constructor.fields.len())?;
+            for field in &constructor.fields {
+                self.meter.nodes(1)?;
+                let label = self.text(&field.label)?;
+                fields.push(ir::Field {
+                    label,
+                    ty: self.ty(&field.ty)?,
+                });
+            }
+        }
+        Ok(owner.0.meanings.pop().expect("one meaning"))
+    }
+    pub(crate) fn slot(&self, slot: &ir::Slot) -> Result<ir::Slot, RunBound> {
+        self.meter.nodes(1)?;
+        let parameters = self.scalars(&slot.parameters)?;
+        let hidden = self.scalars(&slot.hidden)?;
+        Ok(ir::Slot {
+            ty: self.ty(&slot.ty)?,
+            parameters,
+            hidden,
+            definition: slot.definition,
+            name: slot.name,
+        })
+    }
+    pub(crate) fn node(&self, node: &ir::Node) -> Result<ir::Node, RunBound> {
+        self.meter.nodes(1)?;
+        let mut ty = typework::copy_type(&node.ty, &self.meter)?;
+        let kind = self.kind(&node.kind)?;
+        Ok(ir::Node {
+            namespace: node.namespace,
+            span: node.span,
+            ty: ty.0.pop().expect("node type"),
+            kind,
+        })
+    }
+    pub(crate) fn contract_use(
+        &self,
+        usage: &ContractUse,
+    ) -> Result<ContractUse, RunBound> {
+        self.source_use(
+            usage.source.rc(),
+            &usage.callable,
+            &usage.meanings,
+            usage.receiver.as_ref(),
+        )
+    }
+    fn source_use(
+        &self,
+        source: &Rc<SourceContract>,
+        callable: &crate::types::Type,
+        meanings: &[crate::types::Type],
+        receiver: Option<&crate::types::Type>,
+    ) -> Result<ContractUse, RunBound> {
+        self.meter.nodes(1)?;
+        self.meter.edges(1)?;
+        let mut roots = self.source_type(callable)?;
+        self.meter.edges(meanings.len())?;
+        for ty in meanings {
+            roots.0.append(&mut self.source_type(ty)?.0);
+        }
+        if let Some(receiver) = receiver {
+            roots.0.append(&mut self.source_type(receiver)?.0);
+        }
+        let receiver = receiver.map(|_| roots.0.pop().expect("receiver type"));
+        let mut meanings = roots.0.split_off(1);
+        let callable = roots.0.pop().expect("callable type");
+        Ok(ContractUse {
+            source: Rc::clone(source).into(),
+            callable,
+            meanings: core::mem::take(&mut meanings),
+            receiver,
+        })
+    }
+
+    pub(crate) fn usage(
+        &self,
+        usage: &Use,
+        source: &Rc<SourceContract>,
+    ) -> Result<Use, RunBound> {
+        self.meter.nodes(1)?;
+        let origin = self.origin(&usage.origin)?;
+        let mut lowered =
+            typework::copy_type(&usage.lowered_callable, &self.meter)?;
+        let mut meanings = Forest(self.types(&usage.lowered_meanings)?);
+        let copied = self.source_use(
+            source,
+            &usage.callable,
+            &usage.meanings,
+            usage.receiver.as_ref(),
+        )?;
+        Ok(Use {
+            source: usage.source,
+            origin,
+            site: usage.site,
+            callable: copied.callable,
+            meanings: copied.meanings,
+            receiver: copied.receiver,
+            lowered_callable: lowered.0.pop().expect("one copied callable"),
+            lowered_meanings: core::mem::take(&mut meanings.0),
+        })
+    }
+
+    /// Every actual indexed table is copied; no public Tables clone or borrowed
+    /// mutable producer context can become executable snapshot authority.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "copies every table field in declaration order under one meter"
+    )]
+    pub(crate) fn tables(
+        &self,
+        original: &ir::Tables,
+    ) -> Result<ir::Tables, RunBound> {
+        self.meter.nodes(1)?;
+        let mut snapshot = TableCopy(ir::Tables::default());
+        snapshot.0.has_resources = original.has_resources;
+        snapshot.0.prelude_namespace = original.prelude_namespace;
+        self.meter.edges(original.instantiations.len())?;
+        for original in &original.instantiations {
+            self.meter.nodes(2)?;
+            let parameters = self.scalars(&original.bindings.parameters)?;
+            self.meter.edges(original.bindings.arguments.0.len())?;
+            let mut bindings = ir::InstantiationBindings {
+                parameters,
+                arguments: Forest::default(),
+            };
+            for ty in &original.bindings.arguments.0 {
+                self.meter.work(1)?;
+                bindings.arguments.0.push(self.ty(ty)?);
+            }
+            snapshot.0.instantiations.push(ir::Instantiation {
+                node: original.node,
+                target: original.target,
+                row: original.row,
+                bindings: Rc::new(bindings),
+            });
+        }
+        for namespace in &original.namespaces {
+            self.meter.nodes(1)?;
+            snapshot.0.namespaces.push(self.text(namespace)?);
+        }
+        for key in &original.keys {
+            self.meter.nodes(1)?;
+            snapshot.0.keys.push(self.text(key)?);
+        }
+        for meaning in &original.meanings {
+            snapshot.0.meanings.push(self.meaning(meaning)?);
+        }
+        for dispatch in &original.dispatch {
+            self.meter.nodes(1)?;
+            snapshot.0.dispatch.push(ir::Dispatch {
+                label: self.text(&dispatch.label)?,
+                rows: Vec::new(),
+            });
+            self.meter.edges(dispatch.rows.len())?;
+            let rows = &mut snapshot
+                .0
+                .dispatch
+                .last_mut()
+                .expect("copied dispatch")
+                .rows;
+            for row in &dispatch.rows {
+                rows.push(self.row(row)?);
+            }
+        }
+        for definition in &original.definitions {
+            self.meter.nodes(1)?;
+            let label = self.text(&definition.label)?;
+            let parameters = self.scalars(&definition.parameters)?;
+            let hidden = self.scalars(&definition.hidden)?;
+            snapshot.0.definitions.push(ir::Definition {
+                derived_default: definition.derived_default,
+                namespace: definition.namespace,
+                label,
+                span: definition.span,
+                parameters,
+                hidden,
+                ty: self.ty(&definition.ty)?,
+                body: definition.body,
+                slot: definition.slot,
+            });
+        }
+        for declaration in &original.declarations {
+            self.meter.nodes(1)?;
+            let label = self.text(&declaration.label)?;
+            snapshot.0.declarations.push(ir::Declaration {
+                namespace: declaration.namespace,
+                index: declaration.index,
+                label,
+                ty: self.ty(&declaration.ty)?,
+                reply: declaration.reply,
+            });
+        }
+        for module in &original.modules {
+            self.meter.nodes(1)?;
+            snapshot.0.modules.push(ir::Module {
+                label: self.text(&module.label)?,
+                lines: self.scalars(&module.lines)?,
+            });
+        }
+        for test in &original.tests {
+            self.meter.nodes(1)?;
+            snapshot.0.tests.push(ir::Test {
+                parameters: self.scalars(&test.parameters)?,
+                namespace: test.namespace,
+                span: test.span,
+                body: test.body,
+                self_slot: test.self_slot,
+            });
+        }
+        for entry in &original.entries {
+            self.meter.nodes(1)?;
+            let path = self.scalars(&entry.path)?;
+            let label = self.text(&entry.label)?;
+            snapshot.0.entries.push(ir::Entry {
+                path,
+                span: entry.span,
+                namespace: entry.namespace,
+                label,
+                predicate: self.predicate(&entry.predicate)?,
+                phase: entry.phase,
+                frequency: entry.frequency,
+                reason: entry.reason,
+            });
+        }
+        for node in &original.nodes {
+            snapshot.0.nodes.push(self.node(node)?);
+        }
+        for slot in &original.slots {
+            snapshot.0.slots.push(self.slot(slot)?);
+        }
+        for ty in &original.session_meanings {
+            self.meter.nodes(1)?;
+            snapshot
+                .0
+                .session_meanings
+                .push(ty.as_ref().map(|ty| self.ty(ty)).transpose()?);
+        }
+        for target in &original.host_targets {
+            self.meter.nodes(1)?;
+            let origin = self.origin(&target.origin)?;
+            snapshot.0.host_targets.push(IndexedTarget {
+                origin,
+                site: target.site,
+                target: self.implementation(&target.target)?,
+            });
+        }
+        for usage in &original.host_uses {
+            self.meter.nodes(1)?;
+            let origin = self.origin(&usage.origin)?;
+            let mut lowered =
+                typework::copy_type(&usage.callable, &self.meter)?;
+            lowered.0.extend(self.types(&usage.meanings)?);
+            let source = self.contract_use(&usage.usage)?;
+            let meanings = lowered.0.split_off(1);
+            snapshot.0.host_uses.push(IndexedUse {
+                node: usage.node,
+                origin,
+                site: usage.site,
+                usage: source,
+                callable: lowered.0.pop().expect("use callable"),
+                meanings,
+            });
+        }
+        for row in &original.host_rows {
+            self.meter.nodes(1)?;
+            let mut lowered = typework::copy_type(&row.callable, &self.meter)?;
+            lowered.0.extend(self.types(&row.meanings)?);
+            let usage = self.contract_use(&row.usage)?;
+            let meanings = lowered.0.split_off(1);
+            snapshot.0.host_rows.push(IndexedRow {
+                dispatch: row.dispatch,
+                row: row.row,
+                usage,
+                callable: lowered.0.pop().expect("row callable"),
+                meanings,
+            });
+        }
+        self.meter.nodes(original.host_checked.len())?;
+        self.meter.edges(original.host_checked.len())?;
+        for checked in &original.host_checked {
+            snapshot
+                .0
+                .host_checked
+                .push(crate::typed::DeclaredExpression {
+                    origin: self.origin(&checked.origin)?,
+                    value: checked.value,
+                    resolved: Rc::clone(&checked.resolved),
+                    typed: Rc::clone(&checked.typed).into(),
+                });
+        }
+        for (node, constant) in &original.prepared {
+            self.meter.nodes(1)?;
+            snapshot.0.prepared.insert(*node, self.constant(constant)?);
+        }
+        // No subsequent logical failure may publish a partial original cache.
+        snapshot.0.resource_cache = original
+            .resource_cache
+            .preserving_copy(original.meanings.len(), &self.meter)?;
+        Ok(core::mem::take(&mut snapshot.0))
+    }
+}
+
+#[derive(Default)]
+pub struct Constants(pub(crate) Vec<ir::Constant>);
+impl Drop for Constants {
+    fn drop(&mut self) {
+        while let Some(constant) = self.0.pop() {
+            match constant {
+                ir::Constant::Sequence(parts)
+                | ir::Constant::Tuple(parts)
+                | ir::Constant::Record { fields: parts, .. } => {
+                    self.0.extend(parts);
+                }
+                ir::Constant::Packed { value, .. } => self.0.push(*value),
+                ir::Constant::Unit
+                | ir::Constant::Integer { .. }
+                | ir::Constant::F32(_)
+                | ir::Constant::F64(_)
+                | ir::Constant::Text(_) => {}
+            }
+        }
+    }
+}
+impl Copier {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one worklist copy with an arm per constant variant"
+    )]
+    fn constant(&self, root: &ir::Constant) -> Result<ir::Constant, RunBound> {
+        enum Job<'a> {
+            Read(&'a ir::Constant),
+            Finish(&'a ir::Constant, usize),
+        }
+        self.meter.edges(1)?;
+        let mut pending = alloc::vec![Job::Read(root)];
+        let mut done = Constants::default();
+        while let Some(job) = pending.pop() {
+            self.meter.work(1)?;
+            match job {
+                Job::Read(constant) => {
+                    self.meter.nodes(1)?;
+                    match constant {
+                        ir::Constant::Unit => done.0.push(ir::Constant::Unit),
+                        ir::Constant::Integer {
+                            negative,
+                            magnitude,
+                        } => {
+                            self.meter.work(
+                                u64::try_from(
+                                    magnitude.bit_length().div_ceil(64),
+                                )
+                                .map_err(|_| RunBound::Work)?,
+                            )?;
+                            done.0.push(ir::Constant::Integer {
+                                negative: *negative,
+                                magnitude: magnitude.clone(),
+                            });
+                        }
+                        ir::Constant::F32(bits) => {
+                            done.0.push(ir::Constant::F32(*bits));
+                        }
+                        ir::Constant::F64(bits) => {
+                            done.0.push(ir::Constant::F64(*bits));
+                        }
+                        ir::Constant::Text(text) => {
+                            done.0.push(ir::Constant::Text(self.text(text)?));
+                        }
+                        ir::Constant::Sequence(parts)
+                        | ir::Constant::Tuple(parts)
+                        | ir::Constant::Record { fields: parts, .. } => {
+                            self.meter.edges(
+                                parts
+                                    .len()
+                                    .checked_add(1)
+                                    .ok_or(RunBound::Edges)?,
+                            )?;
+                            pending.push(Job::Finish(constant, parts.len()));
+                            pending.extend(parts.iter().rev().map(Job::Read));
+                        }
+                        ir::Constant::Packed { value, .. } => {
+                            self.meter.edges(2)?;
+                            pending.push(Job::Finish(constant, 1));
+                            pending.push(Job::Read(value));
+                        }
+                    }
+                }
+                Job::Finish(constant, count) => {
+                    let mut parts =
+                        Constants(done.0.split_off(done.0.len() - count));
+                    let constant = match constant {
+                        ir::Constant::Sequence(_) => ir::Constant::Sequence(
+                            core::mem::take(&mut parts.0),
+                        ),
+                        ir::Constant::Tuple(_) => {
+                            ir::Constant::Tuple(core::mem::take(&mut parts.0))
+                        }
+                        ir::Constant::Record {
+                            meaning,
+                            constructor,
+                            ..
+                        } => ir::Constant::Record {
+                            meaning: *meaning,
+                            constructor: *constructor,
+                            fields: core::mem::take(&mut parts.0),
+                        },
+                        ir::Constant::Packed { source, target, .. } => {
+                            ir::Constant::Packed {
+                                source: Rc::clone(source),
+                                target: Rc::clone(target),
+                                value: Box::new(
+                                    parts
+                                        .0
+                                        .pop()
+                                        .expect("packed constant payload"),
+                                ),
+                            }
+                        }
+                        ir::Constant::Unit
+                        | ir::Constant::Integer { .. }
+                        | ir::Constant::F32(_)
+                        | ir::Constant::F64(_)
+                        | ir::Constant::Text(_) => {
+                            unreachable!("leaf constant has no finish job")
+                        }
+                    };
+                    done.0.push(constant);
+                }
+            }
+        }
+        Ok(done.0.pop().expect("one copied constant"))
+    }
+}
+
+/// Own partially built tables until every fallible reservation succeeds.
+/// Any failed deep copy destroys its accumulated recursive syntax iteratively.
+pub struct TableCopy(pub(crate) ir::Tables);
+impl Drop for TableCopy {
+    fn drop(&mut self) {
+        let tables = &mut self.0;
+        for field in tables
+            .meanings
+            .iter_mut()
+            .flat_map(|meaning| &mut meaning.constructors)
+            .flat_map(|constructor| &mut constructor.fields)
+        {
+            Forest::drain(&mut field.ty);
+        }
+        for row in tables
+            .dispatch
+            .iter_mut()
+            .flat_map(|dispatch| &mut dispatch.rows)
+        {
+            drain_row(row);
+        }
+        for ty in tables
+            .definitions
+            .iter_mut()
+            .map(|definition| &mut definition.ty)
+            .chain(
+                tables
+                    .declarations
+                    .iter_mut()
+                    .map(|declaration| &mut declaration.ty),
+            )
+            .chain(tables.slots.iter_mut().map(|slot| &mut slot.ty))
+        {
+            Forest::drain(ty);
+        }
+        for entry in &mut tables.entries {
+            Predicates::drain(&mut entry.predicate);
+        }
+        for node in &mut tables.nodes {
+            Forest::drain(&mut node.ty);
+            drain_kind(core::mem::replace(
+                &mut node.kind,
+                ir::Kind::Declared(0),
+            ));
+        }
+        for slot in &mut tables.session_meanings {
+            if let Some(ty) = slot.take() {
+                drop(Forest(alloc::vec![ty]));
+            }
+        }
+        for target in &mut tables.host_targets {
+            drain_implementation(core::mem::replace(
+                &mut target.target,
+                ir::Implementation::Field(0),
+            ));
+        }
+        for usage in &mut tables.host_uses {
+            Forest::drain(&mut usage.callable);
+            drop(Forest(core::mem::take(&mut usage.meanings)));
+            drain_usage(&mut usage.usage);
+        }
+        for row in &mut tables.host_rows {
+            Forest::drain(&mut row.callable);
+            drop(Forest(core::mem::take(&mut row.meanings)));
+            drain_usage(&mut row.usage);
+        }
+        for constant in core::mem::take(&mut tables.prepared).into_values() {
+            drop(Constants(alloc::vec![constant]));
+        }
+    }
+}
+
+fn drain_usage(usage: &mut ContractUse) {
+    SourceTypes::drain(&mut usage.callable);
+    drop(SourceTypes(core::mem::take(&mut usage.meanings)));
+    if let Some(ty) = usage.receiver.take() {
+        drop(SourceTypes(alloc::vec![ty]));
+    }
+}
+fn drain_implementation(target: ir::Implementation) {
+    match target {
+        ir::Implementation::Definition { meanings, .. } => {
+            drop(Forest(meanings));
+        }
+        ir::Implementation::Derived { ty, .. } => drop(Forest(alloc::vec![ty])),
+        ir::Implementation::Field(_) | ir::Implementation::Declared(_) => (),
+    }
+}
+pub fn drain_operation(operation: &mut Operation) {
+    if let Operation::SelectedRow {
+        receiver, bindings, ..
+    } = operation
+    {
+        Forest::drain(receiver);
+        for (_, ty) in bindings.drain(..) {
+            drop(Forest(alloc::vec![ty]));
+        }
+    }
+}
+pub fn drain_row(row: &mut ir::DispatchRow) {
+    Forest::drain(&mut row.ty);
+    Forest::drain(&mut row.receiver);
+    if let Some(argument) = row.argument.take() {
+        drop(Forest(alloc::vec![argument]));
+    }
+    drain_implementation(core::mem::replace(
+        &mut row.target,
+        ir::Implementation::Field(0),
+    ));
+}
+fn drain_kind(kind: ir::Kind) {
+    use ir::Kind as K;
+    match kind {
+        K::Convert {
+            from,
+            to,
+            parameter,
+            target,
+            ..
+        } => {
+            drop(Forest(alloc::vec![from, to]));
+            drop(Predicates(alloc::vec![parameter, target]));
+        }
+        K::Local { meanings, .. }
+        | K::Capture { meanings, .. }
+        | K::Definition { meanings, .. } => drop(Forest(meanings)),
+        K::Derived { ty, .. }
+        | K::Repeat { length: ty, .. }
+        | K::Pack { tag: ty, .. }
+        | K::Dispatch {
+            receiver: ir::Receiver::Meaning(ty),
+            ..
+        } => drop(Forest(alloc::vec![ty])),
+        K::Function { arms, .. } => {
+            for arm in arms {
+                drop(Patterns(arm.patterns));
+            }
+        }
+        K::Bind { pattern, .. } | K::Lift { pattern, .. } => {
+            drop(Patterns(alloc::vec![pattern]));
+        }
+        K::Cast { from, to, .. } => drop(Forest(alloc::vec![from, to])),
+        K::Timing { .. }
+        | K::Literal { .. }
+        | K::Declared(_)
+        | K::Construct { .. }
+        | K::Constructor { .. }
+        | K::Ordering { .. }
+        | K::Field { .. }
+        | K::Tuple(_)
+        | K::Array(_)
+        | K::Dispatch {
+            receiver: ir::Receiver::Value(_),
+            ..
+        }
+        | K::Call { .. }
+        | K::If { .. }
+        | K::Block(_)
+        | K::With { .. }
+        | K::Pipe { .. }
+        | K::Marked { .. }
+        | K::Or { .. }
+        | K::And { .. }
+        | K::Enter { .. } => {}
+    }
+}

@@ -182,7 +182,7 @@ codec_enum!(crate::admission::UseSite {
     Member(a, b),
     Default(a, b),
 });
-codec_enum!(crate::admission::BodyUse {
+codec_enum!(crate::capture::BodyUse {
     Node(a),
     Row(a)
 });
@@ -304,4 +304,4 @@ codec_enum!(crate::ir::PatternKind {
 codec_struct!(crate::types::SourceTypes { 0 });
 codec_struct!(crate::ir::owned::Forest { 0 });
 codec_struct!(crate::ir::owned::Predicates { 0 });
-codec_struct!(crate::admission::producer::Patterns { 0 });
+codec_struct!(crate::capture::copier::Patterns { 0 });

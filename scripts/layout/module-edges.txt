@@ -1,4 +1,5 @@
 admission ast
+admission capture
 admission check
 admission codec
 admission compile
@@ -30,8 +31,17 @@ analysis typed
 analysis value
 artifact codec
 ast token
+capture ast
+capture ir
+capture meter
+capture resolve
+capture token
+capture typed
+capture types
+capture value
 check admission
 check ast
+check capture
 check compile
 check decl
 check embed
@@ -48,7 +58,7 @@ check types
 check value
 check vm
 codec meter
-compile admission
+compile capture
 compile ir
 compile meter
 compile mir
@@ -111,7 +121,7 @@ limits token
 limits typed
 limits types
 meter token
-mir admission
+mir capture
 mir ir
 mir typed
 mir value
@@ -128,6 +138,7 @@ resolve parse
 resolve token
 session admission
 session ast
+session capture
 session check
 session decl
 session documentation
@@ -159,6 +170,7 @@ value ir
 value meter
 value token
 vm admission
+vm capture
 vm compile
 vm embed
 vm ir

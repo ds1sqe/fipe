@@ -1,6 +1,7 @@
 use super::{query_charge_tests::session, *};
 use crate::{
     admission::{Limits, ProducerLimits},
+    capture::copier::Copier,
     embed::Outcome,
 };
 

@@ -119,8 +119,9 @@ fn genuine_unused_session_rows_cost_scan_work_without_becoming_requirements() {
     let rows = tables.host_rows.len();
     assert!(rows >= 32, "genuine source must retain unused rows");
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let empty = super::super::Requirements::capture(&tables, &[], Some(&meter))
-        .unwrap();
+    let empty =
+        crate::capture::Requirements::capture(&tables, &[], Some(&meter))
+            .unwrap();
     assert!(empty.sources().is_empty() && empty.rows().is_empty());
     let work = meter.charges().work;
     assert!(work >= rows as u64);
@@ -130,7 +131,7 @@ fn genuine_unused_session_rows_cost_scan_work_without_becoming_requirements() {
             ..RunLimits::default()
         }));
         assert!(matches!(
-            super::super::Requirements::capture(&tables, &[], Some(&meter)),
+            crate::capture::Requirements::capture(&tables, &[], Some(&meter)),
             Err(RunBound::Work)
         ));
         assert_eq!(tables.host_rows.len(), rows);
@@ -140,7 +141,7 @@ fn genuine_unused_session_rows_cost_scan_work_without_becoming_requirements() {
         ..RunLimits::default()
     }));
     let healthy =
-        super::super::Requirements::capture(&tables, &[], Some(&meter))
+        crate::capture::Requirements::capture(&tables, &[], Some(&meter))
             .unwrap();
     assert!(healthy.sources().is_empty() && healthy.rows().is_empty());
 }

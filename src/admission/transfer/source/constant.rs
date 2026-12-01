@@ -46,8 +46,8 @@ fn children(
     indices: &[usize],
     take: &mut dyn FnMut(usize, &mut Import<'_>) -> Result<Constant>,
     input: &mut Import<'_>,
-) -> Result<crate::admission::producer::Constants> {
-    let mut values = crate::admission::producer::Constants(Vec::new());
+) -> Result<crate::capture::copier::tables::Constants> {
+    let mut values = crate::capture::copier::tables::Constants(Vec::new());
     input.meter.payload::<Constant>(indices.len())?;
     input.meter.add(
         TransferBound::Bytes,
@@ -221,7 +221,7 @@ impl Product for Constant {
         Ok(())
     }
     fn release(self) {
-        drop(crate::admission::producer::Constants(alloc::vec![self]));
+        drop(crate::capture::copier::tables::Constants(alloc::vec![self]));
     }
 }
 
