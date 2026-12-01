@@ -11,7 +11,7 @@
 
 pub use crate::ir::Withdrawn;
 use crate::{
-    ast::{Entry, Module},
+    ast::{syntax, Entry, Module},
     check::{local, within},
     decl::Declarations,
     embed::{Outcome, Reply, Request},
@@ -237,11 +237,11 @@ pub struct Report {
 }
 
 impl Report {
-    fn syntax(errors: Vec<parse::Error>, offset: usize) -> Self {
+    fn syntax(errors: Vec<syntax::Error>, offset: usize) -> Self {
         let diagnostics = errors
             .into_iter()
             .map(|error| {
-                Diagnostic::Syntax(parse::Error {
+                Diagnostic::Syntax(syntax::Error {
                     span: local(error.span, offset),
                     ..error
                 })

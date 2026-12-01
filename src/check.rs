@@ -9,9 +9,9 @@ pub use context::{
 pub use standalone::{Execution, NativeRoute, Standalone};
 
 use crate::{
-    ast::{Entry, Module},
+    ast::{syntax, Entry, Module},
     decl::Declarations,
-    infer, parse, resolve,
+    infer, resolve,
     token::Span,
 };
 use alloc::{string::String, vec::Vec};
@@ -74,13 +74,13 @@ pub struct Settled {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     /// A lexical or syntax error.
-    Syntax(parse::Error),
+    Syntax(syntax::Error),
     Resolve(resolve::Error),
     Type(infer::Error),
     /// A replied file module that does not parse, at a span of its text.
     File {
         stem: String,
-        error: parse::Error,
+        error: syntax::Error,
     },
     /// A resolve error of a supplied file module.
     FileResolve {

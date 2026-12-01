@@ -1,8 +1,9 @@
 //! Linear UTF-8 scanning with byte spans and recoverable diagnostics.
 
+pub use crate::token::lexical::Reason;
 use crate::token::{Kind, Span, Symbol, Token};
 use alloc::{string::String, vec::Vec};
-use core::{fmt, iter::Peekable, str::CharIndices};
+use core::{iter::Peekable, str::CharIndices};
 
 mod quoted;
 mod word;
@@ -28,26 +29,6 @@ pub struct Lexed {
 pub struct LexError {
     pub span: Span,
     pub reason: Reason,
-}
-
-/// Stable diagnostic categories; hosts own presentation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reason {
-    UnterminatedQuote,
-    BadEscape,
-    InvalidUtf8,
-    Stray(char),
-}
-
-impl fmt::Display for Reason {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnterminatedQuote => f.write_str("unterminated quote"),
-            Self::BadEscape => f.write_str("invalid escape"),
-            Self::InvalidUtf8 => f.write_str("string is not valid UTF-8"),
-            Self::Stray(ch) => write!(f, "unexpected character {ch:?}"),
-        }
-    }
 }
 
 /// Tokenize one UTF-8 source without performing lookup, parsing or I/O.

@@ -1,8 +1,7 @@
-use super::{
-    expression::literal, Context, Error, Expected, Parser, Reason, MAX_NESTING,
-};
+use super::{expression::literal, Context, Parser, MAX_NESTING};
 use crate::{
     ast::{
+        syntax::{Error, Expected, Reason},
         Arm, ExprId, ExprKind, Literal, Pattern, PatternField, PatternId,
         PatternKind,
     },

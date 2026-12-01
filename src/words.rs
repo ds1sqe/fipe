@@ -4,8 +4,7 @@
 //! one stands.
 
 use crate::{
-    check::Evaluated, decl, infer, ir, parse::Expected, resolve, types::Type,
-    value, vm,
+    check::Evaluated, decl, infer, ir, resolve, types::Type, value, vm,
 };
 use alloc::{
     format,
@@ -13,21 +12,6 @@ use alloc::{
     vec::Vec,
 };
 use core::fmt;
-
-impl fmt::Display for Expected {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Expression => f.write_str("an expression"),
-            Self::Pattern => f.write_str("a pattern"),
-            Self::Type => f.write_str("a type"),
-            Self::Name => f.write_str("a name"),
-            Self::UnqualifiedName => f.write_str("a name without dots"),
-            Self::NonnegativeInteger => f.write_str("a non-negative integer"),
-            Self::LineEnd => f.write_str("the end of the line"),
-            Self::Symbol(symbol) => symbol.fmt(f),
-        }
-    }
-}
 
 impl fmt::Display for resolve::Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

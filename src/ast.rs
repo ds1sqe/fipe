@@ -1,6 +1,7 @@
 //! Owned syntax with flat, module-local arenas for recursive node references.
 
 pub(crate) mod documentation;
+pub(crate) mod syntax;
 
 use crate::token::{Affixed, Magnitude, Span};
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -31,7 +32,7 @@ pub struct Module {
     pub malformed: Vec<Span>,
     /// The diagnostics behind `malformed`; a module with any is not a
     /// compilation unit.
-    pub errors: Vec<crate::parse::Error>,
+    pub errors: Vec<syntax::Error>,
     pub(crate) expressions: Vec<Expr>,
     pub(crate) patterns: Vec<Pattern>,
     pub(crate) types: Vec<Type>,

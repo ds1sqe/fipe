@@ -4,13 +4,10 @@ use crate::types::Type;
 #[test]
 fn lexical_catalog_covers_current_variants() {
     let cases = [
-        (
-            crate::lex::Reason::UnterminatedQuote,
-            "lex.unterminated-quote",
-        ),
-        (crate::lex::Reason::BadEscape, "lex.bad-escape"),
-        (crate::lex::Reason::InvalidUtf8, "lex.invalid-utf8"),
-        (crate::lex::Reason::Stray('x'), "lex.stray"),
+        (lexical::Reason::UnterminatedQuote, "lex.unterminated-quote"),
+        (lexical::Reason::BadEscape, "lex.bad-escape"),
+        (lexical::Reason::InvalidUtf8, "lex.invalid-utf8"),
+        (lexical::Reason::Stray('x'), "lex.stray"),
     ];
     for (reason, expected) in cases {
         assert_eq!(lexical(reason), expected);
@@ -21,51 +18,51 @@ fn lexical_catalog_covers_current_variants() {
 fn syntax_catalog_covers_current_variants() {
     let cases = [
         (
-            parse::Reason::Lexical(crate::lex::Reason::BadEscape),
+            syntax::Reason::Lexical(lexical::Reason::BadEscape),
             "lex.bad-escape",
         ),
         (
-            parse::Reason::InvalidTokenStream,
+            syntax::Reason::InvalidTokenStream,
             "syntax.invalid-token-stream",
         ),
         (
-            parse::Reason::Expected(parse::Expected::Expression),
+            syntax::Reason::Expected(syntax::Expected::Expression),
             "syntax.expected",
         ),
         (
-            parse::Reason::OperatorInArguments,
+            syntax::Reason::OperatorInArguments,
             "syntax.operator-in-arguments",
         ),
         (
-            parse::Reason::ApplicationInOperator,
+            syntax::Reason::ApplicationInOperator,
             "syntax.application-in-operator",
         ),
         (
-            parse::Reason::ChainedComparison,
+            syntax::Reason::ChainedComparison,
             "syntax.chained-comparison",
         ),
         (
-            parse::Reason::FlagValueMustTouch,
+            syntax::Reason::FlagValueMustTouch,
             "syntax.flag-value-must-touch",
         ),
-        (parse::Reason::ArmsNeedGroup, "syntax.arms-need-group"),
+        (syntax::Reason::ArmsNeedGroup, "syntax.arms-need-group"),
         (
-            parse::Reason::MixedArmsAndLines,
+            syntax::Reason::MixedArmsAndLines,
             "syntax.mixed-arms-and-lines",
         ),
         (
-            parse::Reason::InvalidRestPattern,
+            syntax::Reason::InvalidRestPattern,
             "syntax.invalid-rest-pattern",
         ),
         (
-            parse::Reason::CommaBeforeLineBreak,
+            syntax::Reason::CommaBeforeLineBreak,
             "syntax.comma-before-line-break",
         ),
-        (parse::Reason::NestingLimit, "syntax.nesting-limit"),
-        (parse::Reason::DepthLimit, "syntax.depth-limit"),
-        (parse::Reason::BindingValue, "syntax.binding-value"),
-        (parse::Reason::EitherNot, "syntax.either-not"),
-        (parse::Reason::UnattachedDoc, "syntax.unattached-doc"),
+        (syntax::Reason::NestingLimit, "syntax.nesting-limit"),
+        (syntax::Reason::DepthLimit, "syntax.depth-limit"),
+        (syntax::Reason::BindingValue, "syntax.binding-value"),
+        (syntax::Reason::EitherNot, "syntax.either-not"),
+        (syntax::Reason::UnattachedDoc, "syntax.unattached-doc"),
     ];
     for (reason, expected) in cases {
         assert_eq!(syntax(reason), expected);
@@ -443,17 +440,17 @@ fn compile_catalog_covers_current_variants() {
 #[test]
 fn expected_and_spot_payloads_do_not_change_codes() {
     for expected in [
-        parse::Expected::Expression,
-        parse::Expected::Pattern,
-        parse::Expected::Type,
-        parse::Expected::Name,
-        parse::Expected::UnqualifiedName,
-        parse::Expected::NonnegativeInteger,
-        parse::Expected::LineEnd,
-        parse::Expected::Symbol(crate::token::Symbol::Plus),
+        syntax::Expected::Expression,
+        syntax::Expected::Pattern,
+        syntax::Expected::Type,
+        syntax::Expected::Name,
+        syntax::Expected::UnqualifiedName,
+        syntax::Expected::NonnegativeInteger,
+        syntax::Expected::LineEnd,
+        syntax::Expected::Symbol(crate::token::Symbol::Plus),
     ] {
         assert_eq!(
-            syntax(parse::Reason::Expected(expected)),
+            syntax(syntax::Reason::Expected(expected)),
             "syntax.expected"
         );
     }
@@ -474,9 +471,9 @@ fn wrappers_and_compile_contexts_preserve_source_and_code() {
         origins: &origins,
         current_file: None,
     };
-    let syntax = parse::Error {
+    let syntax = syntax::Error {
         span: Span::default(),
-        reason: parse::Reason::Expected(parse::Expected::Expression),
+        reason: syntax::Reason::Expected(syntax::Expected::Expression),
     };
     let resolved = resolve::Error {
         span: Span::default(),

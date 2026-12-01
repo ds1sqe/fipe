@@ -4,11 +4,11 @@
 
 use crate::{
     ast::{
-        Entry, ExprId, ExprKind, Item, ItemKind, Member, Module, Name,
+        syntax, Entry, ExprId, ExprKind, Item, ItemKind, Member, Module, Name,
         PatternKind, TypeId, TypeKind,
     },
     lex::lex,
-    parse::{self, parse},
+    parse::parse,
     token::Span,
 };
 use alloc::{string::String, vec::Vec};
@@ -526,7 +526,7 @@ pub enum Reason {
     UnknownDocSpot {
         name: String,
     },
-    Syntax(parse::Reason),
+    Syntax(syntax::Reason),
     /// A line that is neither an item nor a `name = value` binding.
     NotDeclaration,
     /// A marked resource must be an opaque Host/commands declaration.

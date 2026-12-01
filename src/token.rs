@@ -4,6 +4,7 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 
 mod display;
+pub(crate) mod lexical;
 mod magnitude;
 
 pub use magnitude::Magnitude;

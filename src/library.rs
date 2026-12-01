@@ -16,11 +16,11 @@ pub mod time;
 pub mod yaml;
 
 use crate::{
-    ast::Module,
+    ast::{syntax, Module},
     check,
     decl::Declarations,
     lex::lex,
-    parse::{self, parse},
+    parse::parse,
     resolve,
     token::{Kind, Span},
 };
@@ -92,7 +92,7 @@ pub enum Error {
     },
     Syntax {
         name: String,
-        errors: Vec<parse::Error>,
+        errors: Vec<syntax::Error>,
     },
     Check {
         name: String,

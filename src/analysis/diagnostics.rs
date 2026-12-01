@@ -1,41 +1,47 @@
 //! Stable semantic codes and exact source placement, independent of message text.
 use super::{Diagnostic, InputError, Related, Severity, Sources};
-use crate::{ast::Module, check, infer, parse, resolve, token::Span};
+use crate::{
+    ast::{syntax, Module},
+    check, infer, resolve,
+    token::{lexical, Span},
+};
 use alloc::{
     collections::BTreeSet,
     string::{String, ToString},
     vec::Vec,
 };
 
-const fn lexical(reason: crate::lex::Reason) -> &'static str {
+const fn lexical(reason: lexical::Reason) -> &'static str {
     match reason {
-        crate::lex::Reason::UnterminatedQuote => "lex.unterminated-quote",
-        crate::lex::Reason::BadEscape => "lex.bad-escape",
-        crate::lex::Reason::InvalidUtf8 => "lex.invalid-utf8",
-        crate::lex::Reason::Stray(_) => "lex.stray",
+        lexical::Reason::UnterminatedQuote => "lex.unterminated-quote",
+        lexical::Reason::BadEscape => "lex.bad-escape",
+        lexical::Reason::InvalidUtf8 => "lex.invalid-utf8",
+        lexical::Reason::Stray(_) => "lex.stray",
     }
 }
 
-const fn syntax(reason: parse::Reason) -> &'static str {
+const fn syntax(reason: syntax::Reason) -> &'static str {
     match reason {
-        parse::Reason::Lexical(inner) => lexical(inner),
-        parse::Reason::InvalidTokenStream => "syntax.invalid-token-stream",
-        parse::Reason::Expected(_) => "syntax.expected",
-        parse::Reason::OperatorInArguments => "syntax.operator-in-arguments",
-        parse::Reason::ApplicationInOperator => {
+        syntax::Reason::Lexical(inner) => lexical(inner),
+        syntax::Reason::InvalidTokenStream => "syntax.invalid-token-stream",
+        syntax::Reason::Expected(_) => "syntax.expected",
+        syntax::Reason::OperatorInArguments => "syntax.operator-in-arguments",
+        syntax::Reason::ApplicationInOperator => {
             "syntax.application-in-operator"
         }
-        parse::Reason::ChainedComparison => "syntax.chained-comparison",
-        parse::Reason::FlagValueMustTouch => "syntax.flag-value-must-touch",
-        parse::Reason::ArmsNeedGroup => "syntax.arms-need-group",
-        parse::Reason::MixedArmsAndLines => "syntax.mixed-arms-and-lines",
-        parse::Reason::InvalidRestPattern => "syntax.invalid-rest-pattern",
-        parse::Reason::CommaBeforeLineBreak => "syntax.comma-before-line-break",
-        parse::Reason::NestingLimit => "syntax.nesting-limit",
-        parse::Reason::DepthLimit => "syntax.depth-limit",
-        parse::Reason::BindingValue => "syntax.binding-value",
-        parse::Reason::EitherNot => "syntax.either-not",
-        parse::Reason::UnattachedDoc => "syntax.unattached-doc",
+        syntax::Reason::ChainedComparison => "syntax.chained-comparison",
+        syntax::Reason::FlagValueMustTouch => "syntax.flag-value-must-touch",
+        syntax::Reason::ArmsNeedGroup => "syntax.arms-need-group",
+        syntax::Reason::MixedArmsAndLines => "syntax.mixed-arms-and-lines",
+        syntax::Reason::InvalidRestPattern => "syntax.invalid-rest-pattern",
+        syntax::Reason::CommaBeforeLineBreak => {
+            "syntax.comma-before-line-break"
+        }
+        syntax::Reason::NestingLimit => "syntax.nesting-limit",
+        syntax::Reason::DepthLimit => "syntax.depth-limit",
+        syntax::Reason::BindingValue => "syntax.binding-value",
+        syntax::Reason::EitherNot => "syntax.either-not",
+        syntax::Reason::UnattachedDoc => "syntax.unattached-doc",
     }
 }
 

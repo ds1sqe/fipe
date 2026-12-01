@@ -1,5 +1,5 @@
-use super::{invisible, spacing, word, Reason, Scanner};
-use crate::token::{Affixed, Kind, Written};
+use super::{invisible, spacing, word, Scanner};
+use crate::token::{lexical::Reason, Affixed, Kind, Written};
 use alloc::{boxed::Box, string::String, vec::Vec};
 
 impl Scanner<'_> {

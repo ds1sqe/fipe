@@ -25,14 +25,11 @@ analysis check
 analysis decl
 analysis documentation
 analysis infer
-analysis lex
-analysis parse
 analysis resolve
 analysis token
 analysis typed
 analysis value
 artifact codec
-ast parse
 ast token
 check admission
 check ast
@@ -46,7 +43,6 @@ check library
 check limits
 check meter
 check mir
-check parse
 check resolve
 check token
 check typed
@@ -188,7 +184,6 @@ words check
 words decl
 words infer
 words ir
-words parse
 words resolve
 words types
 words value

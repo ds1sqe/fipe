@@ -1,6 +1,7 @@
-use super::{Context, Error, Expected, Parser};
+use super::{Context, Parser};
 use crate::{
     ast::{
+        syntax::{Error, Expected},
         ExprId, ExprKind, Field, ImplMember, ImportName, Item, ItemKind, Limit,
         Member, Name, TypeParameter,
     },
