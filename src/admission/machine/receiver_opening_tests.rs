@@ -39,12 +39,12 @@ fn comparison_false_discards_staged_receiver_openings_without_changing_operands(
         &Rc::new(RunMeter::new(crate::admission::RunLimits::default())),
     )
     .unwrap();
-    let mut row = super::super::calls::receiver_row(receiver.0.pop().unwrap());
+    let mut row = crate::vm::calls::receiver_row(receiver.0.pop().unwrap());
     let meter = Rc::new(RunMeter::new(crate::admission::RunLimits::default()));
     let work = typework::Work::bounded(Rc::clone(&meter));
     work.nodes(1).unwrap();
     let mut staged = alloc::vec::Vec::new();
-    let result = super::super::dispatch::unpack_borrowed(
+    let result = crate::vm::dispatch::unpack_borrowed(
         (2, &|index| &values[index]),
         0,
         (&row, &[]),
@@ -64,7 +64,7 @@ fn comparison_false_discards_staged_receiver_openings_without_changing_operands(
         "receiver opening is staged before paired C/D mismatch"
     );
     let mut operands = alloc::vec![values[0].clone(), values[1].clone()];
-    assert!(!super::super::dispatch::unpack(
+    assert!(!crate::vm::dispatch::unpack(
         &mut operands,
         0,
         &row,

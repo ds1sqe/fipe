@@ -47,7 +47,7 @@ fn prepared_main_global_code(lazy: bool) {
     let code = report.executable().unwrap();
     let mut machine = Machine::new(None);
     let setup = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         code,
         &[],
@@ -82,11 +82,11 @@ fn prepared_main_global_code(lazy: bool) {
                 crate::mir::Statement::Store {definition: stored, ..} if *stored == definition))),
             "actual main stores this global after computing its source");
     }
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &setup,
     )
@@ -120,7 +120,7 @@ fn prepared_main_global_code(lazy: bool) {
             | crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..}
                 if *declaration == echo)).expect("the actual computing body joins the graph");
     let (_, contract) =
-        crate::vm::admission::call_contract(program, call.site, &setup)
+        crate::admission::machine::call_contract(program, call.site, &setup)
             .unwrap()
             .expect("original selected source use");
     assert_eq!(contract.member.name, "echo");
@@ -182,7 +182,7 @@ fn prepared_main_global_code(lazy: bool) {
         declaration,
         arguments,
         ..
-    }) = crate::vm::admission::run_installed(&mut machine)
+    }) = crate::admission::machine::run_installed(&mut machine)
     else {
         panic!("original main executes only after installation");
     };
@@ -199,7 +199,7 @@ fn prepared_main_global_code(lazy: bool) {
             .unwrap()
             .1;
         let charged = machine.charged();
-        let repeated = crate::vm::admission::prepare_program(
+        let repeated = crate::admission::machine::prepare_program(
             &machine,
             &lease,
             &owners,
@@ -209,15 +209,18 @@ fn prepared_main_global_code(lazy: bool) {
         )
         .unwrap();
         let program = repeated.program();
-        let references = crate::vm::admission::program_generation_references(
-            program,
-            repeated.shapes(),
-            &[program.main],
-            crate::vm::admission::ReferenceOrigins::Bodies(repeated.owners()),
-            &lease.0.catalog,
-            &setup,
-        )
-        .unwrap();
+        let references =
+            crate::admission::machine::program_generation_references(
+                program,
+                repeated.shapes(),
+                &[program.main],
+                crate::admission::machine::ReferenceOrigins::Bodies(
+                    repeated.owners(),
+                ),
+                &lease.0.catalog,
+                &setup,
+            )
+            .unwrap();
         let mut trace = roots
             .calls_prepared(&repeated, &references, &machine, &setup)
             .unwrap();
@@ -266,10 +269,10 @@ fn prepared_main_global_code(lazy: bool) {
 
 #[test]
 fn prepared_graph_borrows_only_surviving_initialized_globals() {
-    use crate::admission::producer::{CheckedReport, CheckedSession};
-    use crate::vm::admission::{
+    use crate::admission::machine::{
         prepare_program, run_installed, ReferenceOrigins,
     };
+    use crate::admission::producer::{CheckedReport, CheckedSession};
     fn checked(source: &mut CheckedSession, text: &str) -> CheckedReport {
         let Outcome::Done(result) = source.line(text) else {
             panic!("original source publication");
@@ -366,7 +369,7 @@ fn prepared_graph_borrows_only_surviving_initialized_globals() {
     );
     assert!(
         matches!(
-            crate::vm::admission::known_global(
+            crate::admission::machine::known_global(
                 &machine, program, saved, &lookup
             ),
             Err(RunError::InvalidReference { .. })
@@ -418,7 +421,7 @@ fn prepared_graph_borrows_only_surviving_initialized_globals() {
     roots
         .closure_parts(program, prepared.shapes(), prepared.prelude(), &setup)
         .unwrap();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[wrapper.body],

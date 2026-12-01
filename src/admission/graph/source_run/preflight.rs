@@ -115,7 +115,7 @@ impl<'a> SourceRun<'a, '_> {
             for child in part.children.iter().filter(|_| {
                 !matches!(
                     part.kind,
-                    crate::vm::admission::DefaultPartKind::Array(0)
+                    crate::admission::machine::DefaultPartKind::Array(0)
                 )
             }) {
                 SourceWork::reserve(0, meter)?;
@@ -149,10 +149,10 @@ impl<'a> SourceRun<'a, '_> {
         let output = trace.mapped_outputs.get(index).ok_or_else(invalid)?;
         let call = trace.calls.get(output.call).ok_or_else(invalid)?;
         self.results[owner].complete &= call.complete;
-        let invocation = crate::vm::admission::native_callback_shape(
+        let invocation = crate::admission::machine::native_callback_shape(
             program,
             &call.shape,
-            crate::vm::admission::NativeCallback::Map,
+            crate::admission::machine::NativeCallback::Map,
             meter,
         )?;
         let primitive = primitive_type(invocation.result(), &trace.prelude);
@@ -236,11 +236,12 @@ impl<'a> SourceRun<'a, '_> {
             if AggregateKind::of(value) != Some(kind) {
                 return Err(invalid());
             }
-            let (fields, ready) = crate::vm::admission::aggregate_operands(
-                value,
-                &parent.meanings.0,
-                meter,
-            )?;
+            let (fields, ready) =
+                crate::admission::machine::aggregate_operands(
+                    value,
+                    &parent.meanings.0,
+                    meter,
+                )?;
             self.results[owner].complete &= ready;
             meter.nodes(fields.len())?;
             meter.edges(fields.len())?;
@@ -271,7 +272,7 @@ impl<'a> SourceRun<'a, '_> {
                     Some(ArgumentSource::Sources(sources)) => {
                         if sources.is_empty() {
                             self.results[owner].complete &=
-                                crate::vm::admission::primitive_local(
+                                crate::admission::machine::primitive_local(
                                     program,
                                     trace.shapes,
                                     body,
@@ -301,7 +302,7 @@ impl<'a> SourceRun<'a, '_> {
                     }
                     None => {
                         self.results[owner].complete &=
-                            crate::vm::admission::primitive_local(
+                            crate::admission::machine::primitive_local(
                                 program,
                                 trace.shapes,
                                 body,
@@ -412,7 +413,7 @@ impl<'a> SourceRun<'a, '_> {
                         .ok_or_else(invalid)?;
                     meter.nodes(1)?;
                     primitive_type(
-                        &crate::vm::admission::local_context(
+                        &crate::admission::machine::local_context(
                             program,
                             trace.shapes,
                             context.body,

@@ -102,7 +102,7 @@ fn packed_select(
     }
     Ok(None)
 }
-pub(super) fn select_for(
+pub fn select_for(
     tables: &ir::Tables,
     prelude: &Prelude,
     member: usize,
@@ -205,7 +205,7 @@ fn open_for<'a>(
     Ok(Some((value, false)))
 }
 /// Preflight both metadata roots of each actual layer before any priority return.
-pub(super) fn preflight(
+pub fn preflight(
     value: &Value,
     tables: &ir::Tables,
     work: &Work,
@@ -220,7 +220,7 @@ pub(super) fn preflight(
     Ok(())
 }
 /// Validate operands before changing any; bindings belong to the actual selected row.
-pub(super) fn unpack(
+pub fn unpack(
     args: &mut [Value],
     spot: usize,
     row: &ir::DispatchRow,
@@ -252,7 +252,7 @@ pub(super) fn unpack(
 
 /// Report original receiver openings without copying or changing the operands.
 /// The caller discards replacements when a paired comparison returns false.
-pub(super) fn unpack_borrowed<'a>(
+pub fn unpack_borrowed<'a>(
     args: (usize, &impl Fn(usize) -> &'a Value),
     spot: usize,
     selected: (&ir::DispatchRow, &[(usize, ir::Type)]),
@@ -428,7 +428,7 @@ fn paired_operand<'a>(
 /// makes for that operand. With no receiver value there is no `resource_pair`
 /// check and no `eq` package source-type check, so an operand those would
 /// reject is kept: the graph may over-enter the row, never under-enter it.
-pub(super) fn constructed_pair<'a>(
+pub fn constructed_pair<'a>(
     other: &'a Value,
     receiver: &ir::Type,
     tables: &ir::Tables,

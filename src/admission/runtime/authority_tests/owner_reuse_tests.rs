@@ -35,7 +35,7 @@ fn authentic_runtime_owner_checks_join_keys_before_body_reuse() {
     machine.installed =
         Some(Installed::bare(code, bodies, Rc::clone(&machine.profile)));
     assert!(matches!(
-        crate::vm::admission::run_installed(&mut machine.machine),
+        crate::admission::machine::run_installed(&mut machine.machine),
         Outcome::Done(Ok(Value::Tuple(_)))
     ));
     let second = checked(
@@ -63,7 +63,7 @@ fn authentic_runtime_owner_checks_join_keys_before_body_reuse() {
     machine.installed =
         Some(Installed::bare(code, bodies, Rc::clone(&machine.profile)));
     assert!(matches!(
-        crate::vm::admission::run_installed(&mut machine.machine),
+        crate::admission::machine::run_installed(&mut machine.machine),
         Outcome::Done(Ok(Value::Tuple(_)))
     ));
     let accepted = second.accepted().unwrap().clone();

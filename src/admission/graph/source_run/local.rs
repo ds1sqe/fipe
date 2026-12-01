@@ -48,7 +48,7 @@ impl<'a> Trace<'a> {
                         Rvalue::Use(operand) => {
                             let site = (context.body, item.block, index);
                             let copied =
-                                crate::vm::admission::outcome_passthrough(
+                                crate::admission::machine::outcome_passthrough(
                                     program, site, meter,
                                 )?
                                 .is_some();
@@ -147,7 +147,7 @@ impl<'a> Trace<'a> {
                         Rvalue::Repeat { value, length } => {
                             if let Some(field) = item.fields.pop() {
                                 let length =
-                                    crate::vm::admission::repeat_length(
+                                    crate::admission::machine::repeat_length(
                                         length,
                                         &context.meanings.0,
                                         meter,
@@ -281,7 +281,7 @@ impl<'a> Trace<'a> {
                         Rvalue::Cast { .. }
                         | Rvalue::Convert { .. }
                         | Rvalue::Length(_) => {
-                            let ty = crate::vm::admission::local_context(
+                            let ty = crate::admission::machine::local_context(
                                 program,
                                 self.shapes,
                                 context.body,
@@ -506,7 +506,7 @@ impl<'a> Trace<'a> {
                     meter,
                 )?;
                 if !primitive {
-                    let local_type = crate::vm::admission::local_context(
+                    let local_type = crate::admission::machine::local_context(
                         program,
                         self.shapes,
                         context.body,
@@ -539,14 +539,15 @@ impl<'a> Trace<'a> {
                         meter,
                     )?;
                     if !found {
-                        let local_type = crate::vm::admission::local_context(
-                            program,
-                            self.shapes,
-                            context.body,
-                            local,
-                            &context.meanings.0,
-                            meter,
-                        )?;
+                        let local_type =
+                            crate::admission::machine::local_context(
+                                program,
+                                self.shapes,
+                                context.body,
+                                local,
+                                &context.meanings.0,
+                                meter,
+                            )?;
                         found = self.projected_data_only(
                             program,
                             local_type.0.first().ok_or_else(invalid)?,
@@ -681,7 +682,7 @@ impl<'a> Trace<'a> {
                         meter,
                     )?;
                 } else if !item.fields.is_empty()
-                    || !crate::vm::admission::primitive_local(
+                    || !crate::admission::machine::primitive_local(
                         program,
                         self.shapes,
                         context.body,

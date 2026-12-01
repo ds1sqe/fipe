@@ -253,11 +253,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         meter: &mut TransferMeter,
     ) -> Result<super::transfer::source::Run, super::TransferError> {
         let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
-        let state = crate::vm::admission::transfer_state(
-            &self.machine,
-            &coverage,
-            meter,
-        )?;
+        let state =
+            super::machine::transfer_state(&self.machine, &coverage, meter)?;
         let mut owners = Vec::new();
         meter.grow(&mut owners, installed.bodies.len())?;
         for owner in &installed.bodies {
@@ -310,7 +307,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             bodies.push(body);
             Ok(true)
         }
-        use crate::vm::admission as vm;
+        use crate::admission::machine as vm;
         let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
         if !Rc::ptr_eq(&origin.0.owner, &installed.code.0.owner) {
             return Err(RunError::StaleContext {
@@ -478,7 +475,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
         use super::transfer::source::Coverage;
-        use crate::vm::admission as vm;
+        use crate::admission::machine as vm;
         let coverage = Coverage {
             bodies: meter.scalars(&run.coverage.bodies)?,
             constants: meter.scalars(&run.coverage.constants)?,
@@ -552,7 +549,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         meter: &mut TransferMeter,
     ) -> Result<super::transfer::source::Run, super::TransferError> {
         use super::transfer::source::Coverage;
-        if !crate::vm::admission::transfer_idle(&self.machine) {
+        if !super::machine::transfer_idle(&self.machine) {
             return Err(RunError::RunPaused.into());
         }
         let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
@@ -571,7 +568,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         for (definition, value) in self.machine.globals() {
             current_global(
                 program,
-                crate::vm::admission::transfer_shapes(&self.machine),
+                super::machine::transfer_shapes(&self.machine),
                 (definition, value),
                 &installed.catalog,
                 &latest,
@@ -605,7 +602,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
         use super::transfer::source::Global;
-        use crate::vm::admission as vm;
+        use crate::admission::machine as vm;
         let run_meter = Rc::clone(&meter.run);
         let latest = code
             .0
@@ -735,7 +732,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         &self,
         code: &Executable,
         meter: &Rc<RunMeter>,
-    ) -> Result<crate::vm::admission::PreparedProgram, RunError> {
+    ) -> Result<super::machine::PreparedProgram, RunError> {
         let code = code.in_latest(meter)?;
         self.prepare_in_catalog(&code, meter)
     }
@@ -746,7 +743,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         &self,
         installed: &Installed<'binding, H, R>,
         meter: &Rc<RunMeter>,
-    ) -> Result<crate::vm::admission::PreparedProgram, RunError> {
+    ) -> Result<super::machine::PreparedProgram, RunError> {
         if installed.root.is_some() {
             let modules = installed
                 .coverage
@@ -758,7 +755,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 meter.edges(count)?;
                 all_modules.resize(count, true);
             }
-            return crate::vm::admission::prepare_root(
+            return super::machine::prepare_root(
                 &self.machine,
                 &installed.code,
                 &installed.bodies,
@@ -777,7 +774,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         &self,
         code: &Executable,
         meter: &Rc<RunMeter>,
-    ) -> Result<crate::vm::admission::PreparedProgram, RunError> {
+    ) -> Result<super::machine::PreparedProgram, RunError> {
         meter.work(1)?;
         let kept = self.installed.as_ref().filter(|installed| {
             Rc::ptr_eq(&installed.code.0.owner, &code.0.owner)
@@ -796,7 +793,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 meter,
             )?;
         }
-        crate::vm::admission::prepare_program(
+        super::machine::prepare_program(
             &self.machine,
             code,
             kept.map_or(&[], |installed| installed.bodies.as_slice()),
@@ -818,7 +815,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         input: Option<Value>,
         limits: super::RunLimits,
     ) -> Result<(), RunError> {
-        use crate::vm::admission as vm;
+        use crate::admission::machine as vm;
         let mut input = input.map(RetainedEntry);
         let meter = Rc::new(RunMeter::new(limits));
         meter.work(1)?;
@@ -1035,10 +1032,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let prepared = self.prepare_code(code, &meter)?;
         let program = prepared.program();
         let roots = match &input {
-            Some(value) => crate::vm::admission::input_spot(
-                program,
-                &meter,
-                |spot, tables| {
+            Some(value) => {
+                super::machine::input_spot(program, &meter, |spot, tables| {
                     super::graph::InputRoots::collect(
                         value,
                         spot,
@@ -1046,8 +1041,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                         prepared.prelude(),
                         &meter,
                     )
-                },
-            )?,
+                })?
+            }
             None => super::graph::InputRoots {
                 callables: Vec::new(),
             },
@@ -1125,7 +1120,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             root: None,
         });
         if !external_run {
-            crate::vm::admission::begin_installed_with_input(
+            super::machine::begin_installed_with_input(
                 &mut self.machine,
                 input,
             );
@@ -1136,7 +1131,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// Same-producer joins cannot widen a frozen imported environment.
     fn check_join_coverage(
         &self,
-        prepared: &crate::vm::admission::PreparedProgram,
+        prepared: &super::machine::PreparedProgram,
         trace: &super::graph::Trace<'_>,
         meter: &Rc<RunMeter>,
     ) -> Result<(), RunError> {
@@ -1152,15 +1147,15 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let mut bodies = Vec::new();
         meter.edges(trace.contexts.len())?;
         bodies.extend(trace.contexts.iter().map(|context| context.body));
-        let references = crate::vm::admission::program_generation_references(
+        let references = super::machine::program_generation_references(
             program,
             prepared.shapes(),
             &bodies,
-            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            super::machine::ReferenceOrigins::Bodies(prepared.owners()),
             prepared.target_catalog(),
             meter,
         )?;
-        crate::vm::admission::transfer_check_coverage(
+        super::machine::transfer_check_coverage(
             program,
             &references,
             coverage,
@@ -1173,7 +1168,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     fn prove<'a>(
         &'a self,
         profile: &Profile<'binding, H, R>,
-        prepared: &'a crate::vm::admission::PreparedProgram,
+        prepared: &'a super::machine::PreparedProgram,
         mut roots: super::graph::InputRoots<'a>,
         input: Option<&'a Value>,
         facts: Option<&Rc<super::graph::EntryFacts>>,
@@ -1213,17 +1208,14 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             meter,
         )?;
         (|| {
-            let references =
-                crate::vm::admission::program_generation_references(
-                    program,
-                    prepared.shapes(),
-                    &[program.main],
-                    crate::vm::admission::ReferenceOrigins::Bodies(
-                        prepared.owners(),
-                    ),
-                    prepared.target_catalog(),
-                    meter,
-                )?;
+            let references = super::machine::program_generation_references(
+                program,
+                prepared.shapes(),
+                &[program.main],
+                super::machine::ReferenceOrigins::Bodies(prepared.owners()),
+                prepared.target_catalog(),
+                meter,
+            )?;
             let trace = roots.calls_applied(
                 prepared,
                 &references,
@@ -1262,13 +1254,13 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     fn prove_retained<'a>(
         &'a self,
         profile: &Profile<'binding, H, R>,
-        prepared: &'a crate::vm::admission::PreparedProgram,
+        prepared: &'a super::machine::PreparedProgram,
         mut roots: super::graph::InputRoots<'a>,
         entry: Option<(&'a Value, Option<&'a Value>)>,
         proof: RetainedProof<'_>,
         meter: &Rc<RunMeter>,
     ) -> Result<Proved, RunError> {
-        use crate::vm::admission as vm;
+        use crate::admission::machine as vm;
         let program = prepared.program();
         roots.closure_parts(
             program,
@@ -1352,9 +1344,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     ) -> Result<Stop, RunError> {
         let meter = RunMeter::new(limits);
         if self.data_entry {
-            let stop =
-                crate::vm::admission::take_retained_data(&mut self.machine)
-                    .ok_or(RunError::InvalidCall)?;
+            let stop = super::machine::take_retained_data(&mut self.machine)
+                .ok_or(RunError::InvalidCall)?;
             let Stop::Done(result) = &stop else {
                 return Err(RunError::InvalidCall);
             };
@@ -1367,13 +1358,13 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             return Ok(stop);
         }
         if let Some(owed) = &self.owed {
-            if crate::vm::admission::waiting(&self.machine) {
+            if super::machine::waiting(&self.machine) {
                 return Ok(Stop::Request(owed.request.clone()));
             }
             self.owed = None;
         }
         let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
-        if !crate::vm::admission::stop_ready(&self.machine) {
+        if !super::machine::stop_ready(&self.machine) {
             return Err(RunError::InvalidCall);
         }
         lookup(&meter, installed.hosts.len(), installed.deferred.len())?;
@@ -1393,7 +1384,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             return Ok(stop);
         };
         let at = Locator {
-            span: crate::vm::admission::pending_site(&self.machine)
+            span: super::machine::pending_site(&self.machine)
                 .unwrap_or_default(),
             ..Locator::default()
         };
@@ -1438,7 +1429,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         &self,
         call: &CallId,
     ) -> Result<&OwedCall<'binding, H, R>, RunError> {
-        let waiting = crate::vm::admission::waiting(&self.machine);
+        let waiting = super::machine::waiting(&self.machine);
         self.owed
             .as_ref()
             .filter(|owed| waiting && owed.call == *call)
@@ -1458,7 +1449,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         limits: super::RunLimits,
     ) -> Result<Dispatched<R>, RunError> {
         let meter = Rc::new(RunMeter::new(limits));
-        let waiting = crate::vm::admission::waiting(&self.machine);
+        let waiting = super::machine::waiting(&self.machine);
         let owed = self
             .owed
             .as_mut()
@@ -1467,7 +1458,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         if owed.dispatched {
             return Err(RunError::AlreadyDispatched);
         }
-        let site = crate::vm::admission::pending_site(&self.machine)
+        let site = super::machine::pending_site(&self.machine)
             .ok_or(RunError::InvalidCall)?;
         let at = Locator {
             span: site,
@@ -1487,7 +1478,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 TransportPlace::Parameter(position) => Some(position),
                 TransportPlace::Result => None,
             };
-            if !crate::vm::admission::pending_scalar(
+            if !super::machine::pending_scalar(
                 &self.machine,
                 arguments,
                 parameter,
@@ -1499,7 +1490,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             }
         }
         let (parameters, result, meanings) =
-            crate::vm::admission::pending_shape(&self.machine)
+            super::machine::pending_shape(&self.machine)
                 .ok_or(RunError::InvalidContract { at })?;
         let profile = Rc::clone(&owed.profile);
         let entry = profile
@@ -1534,7 +1525,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             if path.is_empty() {
                 machine.pending_resource_type()
             } else {
-                crate::vm::admission::pending_projection(
+                super::machine::pending_projection(
                     machine,
                     path,
                     Rc::clone(&meter),
@@ -1586,11 +1577,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             Reply::Value(Err(_)) => return Ok(None),
             Reply::Value(Ok(value)) => value,
         };
-        if !crate::vm::admission::pending_result_fits(
-            &self.machine,
-            value,
-            meter,
-        )? {
+        if !super::machine::pending_result_fits(&self.machine, value, meter)? {
             return Err(RunError::InvalidReply);
         }
         let mut callable = false;
@@ -1616,11 +1603,11 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         }
         let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
         let at = Locator {
-            span: crate::vm::admission::pending_site(&self.machine)
+            span: super::machine::pending_site(&self.machine)
                 .unwrap_or_default(),
             ..Locator::default()
         };
-        let (_, result, _) = crate::vm::admission::pending_shape(&self.machine)
+        let (_, result, _) = super::machine::pending_shape(&self.machine)
             .ok_or(RunError::InvalidContract { at })?;
         // New reply code is gated now, over the current run's own join.
         let prepared = self.prepare_installed(installed, meter)?;
@@ -1707,7 +1694,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             }
         }
         if selected.len() > installed.natives.len() {
-            let table = crate::vm::admission::checked_native_table(
+            let table = super::machine::checked_native_table(
                 &prepared.program().tables.borrow(),
                 &selected,
                 meter,
@@ -1726,15 +1713,12 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             installed.replies.push(plan.root);
             if let Some((selected, table)) = plan.natives {
                 installed.natives = selected;
-                crate::vm::admission::install_native_table(
-                    &mut self.machine,
-                    table,
-                );
+                super::machine::install_native_table(&mut self.machine, table);
             }
         }
         self.owed = None;
         self.machine.answer(reply);
-        if crate::vm::admission::idle(&self.machine) {
+        if super::machine::idle(&self.machine) {
             if let Some(installed) = &mut self.installed {
                 installed.facts = None;
             }
@@ -1966,7 +1950,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let selector = site.selector;
         // The engine cannot choose the result type a handler issues or a
         // projection prices: it must be the site's own.
-        let result = crate::vm::admission::external_site_result(
+        let result = super::machine::external_site_result(
             program,
             (site.body, site.dest),
             call.meanings,
@@ -2002,7 +1986,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 TransportPlace::Parameter(position) => Some(position),
                 TransportPlace::Result => None,
             };
-            if !crate::vm::admission::scalar_transport(
+            if !super::machine::scalar_transport(
                 &self.machine,
                 call.arguments,
                 call.parameters,
@@ -2021,7 +2005,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             .ok_or(RunError::InvalidContract { at })?;
         let machine = &self.machine;
         let mut project = |path: &[crate::value::resource::ResourceStep]| {
-            crate::vm::admission::external_projection(
+            super::machine::external_projection(
                 machine,
                 call.result,
                 path,
@@ -2063,7 +2047,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     ) -> Result<Option<InputDescriptor>, RunError> {
         let meter = Rc::new(RunMeter::new(limits));
         let prepared = self.prepare_code(code, &meter)?;
-        let descriptor = crate::vm::admission::input_spot(
+        let descriptor = super::machine::input_spot(
             prepared.program(),
             &meter,
             |spot, tables| {
@@ -2194,9 +2178,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         profile: Rc<Profile<'binding, H, R>>,
         limits: super::RunLimits,
     ) -> Result<(), RunError> {
-        let paused = !crate::vm::admission::idle(&self.machine)
-            && (crate::vm::admission::waiting(&self.machine)
-                || crate::vm::admission::stop_ready(&self.machine));
+        let paused = !super::machine::idle(&self.machine)
+            && (super::machine::waiting(&self.machine)
+                || super::machine::stop_ready(&self.machine));
         let Some(installed) = self.installed.as_ref().filter(|_| paused) else {
             self.profile = profile;
             return Ok(());
@@ -2208,7 +2192,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         };
         if let Some(input) = &installed.input {
             let found = if let Some(root) = &installed.root {
-                let shape = crate::vm::admission::root_application(
+                let shape = super::machine::root_application(
                     prepared.program(),
                     prepared.shapes(),
                     &root.0,
@@ -2224,7 +2208,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                     &meter,
                 )?
             } else {
-                crate::vm::admission::input_spot(
+                super::machine::input_spot(
                     prepared.program(),
                     &meter,
                     |spot, tables| {
@@ -2317,12 +2301,12 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let Some(installed) = installed else {
             return Err(RunError::InvalidWithdrawal);
         };
-        if crate::vm::admission::waiting(&self.machine)
-            || crate::vm::admission::stop_ready(&self.machine)
+        if super::machine::waiting(&self.machine)
+            || super::machine::stop_ready(&self.machine)
         {
             return Err(RunError::RunPaused);
         }
-        crate::vm::admission::withdraw_installed(
+        super::machine::withdraw_installed(
             &mut self.machine,
             Rc::clone(&withdrawal.catalog.tables),
             &withdrawal.original,
@@ -2465,7 +2449,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     )]
     fn prove_calls<'trace>(
         profile: &Profile<'binding, H, R>,
-        prepared: &crate::vm::admission::PreparedProgram,
+        prepared: &super::machine::PreparedProgram,
         trace: &'trace super::graph::Trace<'_>,
         meter: &Rc<RunMeter>,
     ) -> Result<Bindings<'trace>, RunError> {
@@ -2596,10 +2580,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 }
                 selector.ok_or_else(invalid)?
             } else {
-                let (_, source) = crate::vm::admission::call_contract(
-                    program, call.site, meter,
-                )?
-                .ok_or_else(invalid)?;
+                let (_, source) =
+                    super::machine::call_contract(program, call.site, meter)?
+                        .ok_or_else(invalid)?;
                 let mut authentic = false;
                 for target in &tables.host_targets {
                     meter.work(1)?;
@@ -2727,7 +2710,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// traced call walks by tag, that walk would route to it and fault, so
     /// the run is refused here, at that call, with its typed error.
     fn valid_natives(
-        prepared: &crate::vm::admission::PreparedProgram,
+        prepared: &super::machine::PreparedProgram,
         trace: &super::graph::Trace<'_>,
         tables: &crate::ir::Tables,
         natives: &mut Vec<usize>,
@@ -2763,11 +2746,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 skipped.push(declaration);
                 continue;
             }
-            let valid = crate::vm::admission::has_checked_native(
-                tables,
-                declaration,
-                meter,
-            )?;
+            let valid =
+                super::machine::has_checked_native(tables, declaration, meter)?;
             meter.edges(1)?;
             if valid {
                 natives.push(declaration);
@@ -2806,7 +2786,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         tables: &crate::ir::Tables,
         meter: &Rc<RunMeter>,
     ) -> Result<Vec<(usize, Locator)>, RunError> {
-        let members = crate::vm::admission::routed_members(tables, meter)?;
+        let members = super::machine::routed_members(tables, meter)?;
         let mut reached = [None; 8];
         for call in &trace.calls {
             meter.work(1)?;
@@ -2823,7 +2803,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             else {
                 return Err(RunError::InvalidContract { at });
             };
-            let labels = crate::vm::admission::walked_labels(
+            let labels = super::machine::walked_labels(
                 program,
                 callee,
                 &call.shape,
@@ -2929,7 +2909,7 @@ fn current_global(
             at: Locator::default(),
         });
     }
-    crate::vm::admission::transfer_value_generations(
+    super::machine::transfer_value_generations(
         program, shapes, value, origin, latest, meter,
     )
 }

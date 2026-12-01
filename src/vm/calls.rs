@@ -16,7 +16,7 @@ use crate::{
 };
 use alloc::{format, rc::Rc, vec::Vec};
 
-pub(super) const fn receiver_row(receiver: ir::Type) -> ir::DispatchRow {
+pub const fn receiver_row(receiver: ir::Type) -> ir::DispatchRow {
     ir::DispatchRow {
         input_contract: None,
         ty: ir::Type::Unit,
@@ -33,7 +33,7 @@ pub(super) const fn receiver_row(receiver: ir::Type) -> ir::DispatchRow {
 
 /// The selected adapter's receiver and operation witnesses; the caller retains
 /// ownership of the protocol callable and pays before moving that final root.
-pub(super) fn adapter_prefix(
+pub fn adapter_prefix(
     program: &mir::Program,
     adapter: &mir::ReceiverAdapter,
     row: &ir::DispatchRow,
@@ -96,7 +96,7 @@ pub(super) fn adapter_prefix(
 
 /// What a native or a dispatch asks the machine to run.
 #[derive(Debug)]
-pub(super) enum Invoke {
+pub enum Invoke {
     /// A function value applied to arguments, by eval/apply.
     Function(Value, Vec<Value>, Option<super::shape::InvocationShape>),
     /// A body entered with its spots and witnesses.
@@ -1215,7 +1215,7 @@ pub(super) fn definition_invoke(
 
 /// Move the stored caller callable to its protocol result without publishing it.
 /// The runtime pays before installing the returned root; graph callers use scratch.
-pub(super) fn peel_protocol_result(
+pub fn peel_protocol_result(
     meanings: &mut crate::ir::owned::Forest,
     result: &mir::ReceiverResult,
     work: &typework::Work,

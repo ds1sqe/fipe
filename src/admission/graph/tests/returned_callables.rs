@@ -192,7 +192,7 @@ fn completed_callable_result_before_host_reply(beyond: bool) {
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,
@@ -528,7 +528,7 @@ fn excess_application_result(filled: bool) {
             ..RunLimits::default()
         }));
         assert!(core::ptr::eq(
-            crate::vm::admission::known_global(
+            crate::admission::machine::known_global(
                 &machine, program, outer, &lookup
             )
             .unwrap()
@@ -537,7 +537,7 @@ fn excess_application_result(filled: bool) {
         ));
         assert_eq!(lookup.charges().work, 1);
         assert!(matches!(
-            crate::vm::admission::known_global(
+            crate::admission::machine::known_global(
                 &machine,
                 program,
                 outer,
@@ -556,9 +556,9 @@ fn excess_application_result(filled: bool) {
             .iter()
             .position(|definition| definition.label == "k")
             .unwrap();
-        assert!(crate::vm::admission::known_global(&machine,program,unset,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap().is_none(),"a callable definition has no initialized stored global; do not run it");
+        assert!(crate::admission::machine::known_global(&machine,program,unset,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap().is_none(),"a callable definition has no initialized stored global; do not run it");
         let other = program.clone();
-        assert!(matches!(crate::vm::admission::known_global(&machine,&other,outer,&Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidReference {..})),"shared tables alone do not establish unchanged physical program provenance");
+        assert!(matches!(crate::admission::machine::known_global(&machine,&other,outer,&Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InvalidReference {..})),"shared tables alone do not establish unchanged physical program provenance");
         let Value::Function(wrapper) = &values[0] else {
             unreachable!()
         };
@@ -659,7 +659,7 @@ fn excess_application_result(filled: bool) {
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,

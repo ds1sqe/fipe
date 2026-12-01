@@ -86,7 +86,7 @@ fn supplied_shapes(operation: &str) {
             let tables = code.program.tables.borrow();
             assert_eq!(tables.declarations[declaration].label, operation);
             let (parameters, result, witnesses) =
-                crate::vm::admission::pending_shape(&machine)
+                crate::admission::machine::pending_shape(&machine)
                     .expect("actual selected invocation");
             if operation == "read" {
                 assert_eq!(parameters.len(), 1);

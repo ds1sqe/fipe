@@ -41,13 +41,13 @@ fn written_sums_and_native_preservation_keep_exact_graph_quotas() {
         ).unwrap();
         let machine = Machine::new(None);
         let proof = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = crate::vm::admission::prepare_program(
+        let prepared = crate::admission::machine::prepare_program(
             &machine, &code, &[], None, true, &proof,
         ).unwrap();
         let program = prepared.program();
-        let references = crate::vm::admission::program_generation_references(
+        let references = crate::admission::machine::program_generation_references(
             program, prepared.shapes(), &[program.main],
-            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+            crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
             &code.0.catalog, &proof,
         ).unwrap();
         let roots = InputRoots { callables: Vec::new() };
@@ -59,8 +59,8 @@ fn written_sums_and_native_preservation_keep_exact_graph_quotas() {
             let sum = trace.calls.iter().position(|call| matches!(program.bodies[call.site.0].blocks[call.site.1].terminator, crate::mir::Terminator::Call { callee: crate::mir::Callee::Native(index), .. } if program.tables.borrow().declarations[index].label == "sum")).unwrap();
             let shape = &trace.calls[sum].shape;
             let proof = Rc::new(RunMeter::new(RunLimits::default()));
-            let crate::vm::admission::WalkedComparison::Definition(add, _, _) = crate::vm::admission::walked_row(program, prepared.shapes(), (crate::vm::admission::WalkedMember::Add, shape.result()), shape.result(), None, prepared.prelude(), &proof).unwrap() else { panic!("written add") };
-            let Some(crate::vm::admission::DefaultTarget::Definition { body: zero, .. } | crate::vm::admission::DefaultTarget::Global { context: Some((zero, _)), .. }) = crate::vm::admission::sum_zero_target(program, prepared.shapes(), trace.calls[sum].site, shape.result(), prepared.prelude(), &proof, Some(&prepared)).unwrap() else { panic!("written zero initializer") };
+            let crate::admission::machine::WalkedComparison::Definition(add, _, _) = crate::admission::machine::walked_row(program, prepared.shapes(), (crate::admission::machine::WalkedMember::Add, shape.result()), shape.result(), None, prepared.prelude(), &proof).unwrap() else { panic!("written add") };
+            let Some(crate::admission::machine::DefaultTarget::Definition { body: zero, .. } | crate::admission::machine::DefaultTarget::Global { context: Some((zero, _)), .. }) = crate::admission::machine::sum_zero_target(program, prepared.shapes(), trace.calls[sum].site, shape.result(), prepared.prelude(), &proof, Some(&prepared)).unwrap() else { panic!("written zero initializer") };
             for expected in [add, zero] {
                 assert!(trace.calls[sum].targets.iter().any(|target| trace.contexts[*target].body == expected && trace.contexts[*target].entered_by.is_some()), "sum must enter both selected row bodies");
             }

@@ -94,7 +94,7 @@ impl<'a> SourceRun<'a, '_> {
         let trace = &mut *self.trace;
         let meter = self.meter;
         if let ValueSource::DefaultPart(index) = source {
-            use crate::vm::admission::DefaultPartKind as Kind;
+            use crate::admission::machine::DefaultPartKind as Kind;
             let part = trace.defaults.get(index).ok_or_else(invalid)?;
             self.results[goal].complete &= part.complete
                 && part.source_complete

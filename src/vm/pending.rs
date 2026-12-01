@@ -27,7 +27,7 @@ impl GuardJob {
     }
 }
 #[derive(Default, Debug)]
-pub(super) struct GuardJobs {
+pub struct GuardJobs {
     owner: Option<Rc<crate::value::Closure>>,
     indices: alloc::vec::IntoIter<(usize, usize)>,
 }
@@ -71,7 +71,7 @@ impl GuardJobs {
 
 /// A native in progress, waiting on a call.
 #[derive(Debug)]
-pub(super) enum Pending {
+pub enum Pending {
     /// Eval/apply: the arguments left after the body returned a function,
     /// until they are applied; then the result passes through. The guards
     /// past the body's own parameters move to the function it returned.
@@ -100,7 +100,7 @@ pub(super) enum Pending {
 
 /// Ordered guards retain the current value of every spot between tests.
 #[derive(Debug)]
-pub(super) struct Arguments {
+pub struct Arguments {
     values: Vec<Value>,
     guards: GuardJobs,
     waiting: Option<(usize, bool)>,
@@ -254,7 +254,7 @@ impl Pending {
 
 /// `map` over a sequence, a `Maybe` or a `Result`.
 #[derive(Debug)]
-pub(super) struct Map {
+pub struct Map {
     function: Value,
     items: Rc<Vec<Value>>,
     index: usize,
@@ -264,7 +264,7 @@ pub(super) struct Map {
 }
 
 #[derive(Debug)]
-pub(super) struct Fold {
+pub struct Fold {
     function: Value,
     items: Rc<Vec<Value>>,
     index: usize,
@@ -272,7 +272,7 @@ pub(super) struct Fold {
 }
 
 #[derive(Debug)]
-pub(super) struct Filter {
+pub struct Filter {
     function: Value,
     items: Rc<Vec<Value>>,
     index: usize,
@@ -281,7 +281,7 @@ pub(super) struct Filter {
 }
 
 #[derive(Debug)]
-pub(super) struct Sum {
+pub struct Sum {
     items: Rc<Vec<Value>>,
     index: usize,
     acc: Option<Value>,
@@ -925,14 +925,14 @@ pub(super) fn written_presence(
 }
 
 /// Invoke a checked row using its caller's actual result, not cached Declaration.ty.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum SuppliedRoute {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SuppliedRoute {
     Definition,
     Declared,
     Structural,
 }
 
-pub(super) fn supplied_route(
+pub fn supplied_route(
     target: &ir::Implementation,
     mut native: impl FnMut(usize) -> Result<bool, Reason>,
 ) -> Result<SuppliedRoute, Reason> {

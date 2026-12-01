@@ -39,7 +39,7 @@ pub struct BodyFrame {
 /// frame: a body frame it clears or drops releases its locals, captures
 /// and witnesses without recursive drops.
 #[derive(Debug)]
-pub(super) struct Frames(Vec<Frame>);
+pub struct Frames(Vec<Frame>);
 
 impl core::ops::Deref for Frames {
     type Target = Vec<Frame>;
@@ -88,12 +88,12 @@ impl Drop for Frames {
 #[derive(Debug)]
 pub struct NativeFrame {
     pub node: usize,
-    pub(super) pending: Pending,
+    pub(crate) pending: Pending,
     pub(super) back: Return,
     /// The type of the call's destination, witnesses in place, which
     /// every move of the frame reads; `None` for a frame no call typed
     /// (a test, an application, a walk another native asked for).
-    pub(super) result: Option<super::shape::InvocationShape>,
+    pub(crate) result: Option<super::shape::InvocationShape>,
 }
 
 impl NativeFrame {

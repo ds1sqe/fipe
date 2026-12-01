@@ -53,12 +53,12 @@ impl Executable {
     ) -> Result<Option<InputDescriptor>, RunError> {
         let meter = Rc::new(RunMeter::new(limits));
         let code = self.in_latest(&meter)?;
-        let described = crate::vm::admission::input_spot(
+        let described = crate::admission::machine::input_spot(
             &code.0.program,
             &meter,
             |spot, tables| {
                 let prelude =
-                    crate::vm::admission::checked_prelude(tables, &meter)?;
+                    crate::admission::machine::checked_prelude(tables, &meter)?;
                 describe(spot, tables, &prelude, &meter)
             },
         );

@@ -63,7 +63,7 @@ fn retained_guard_predicates_reach_their_original_test_body() {
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,
@@ -73,11 +73,11 @@ fn retained_guard_predicates_reach_their_original_test_body() {
     for guard in &guarded.guards {
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let mut count = 0;
-        crate::vm::admission::guard_test_contexts(
+        crate::admission::machine::guard_test_contexts(
             program,
             &shapes,
             guard,
-            crate::vm::admission::TestReach::References,
+            crate::admission::machine::TestReach::References,
             &meter,
             |body, meanings, _direct| {
                 assert!(program
@@ -103,11 +103,11 @@ fn retained_guard_predicates_reach_their_original_test_body() {
             members: used.members,
             work: used.work,
         };
-        crate::vm::admission::guard_test_contexts(
+        crate::admission::machine::guard_test_contexts(
             program,
             &shapes,
             guard,
-            crate::vm::admission::TestReach::References,
+            crate::admission::machine::TestReach::References,
             &Rc::new(RunMeter::new(exact)),
             |_, _, _| Ok(()),
         )
@@ -121,7 +121,7 @@ fn retained_guard_predicates_reach_their_original_test_body() {
                 RunBound::Members => unreachable!(),
             }
             assert!(
-                matches!(crate::vm::admission::guard_test_contexts(program,&shapes,guard,crate::vm::admission::TestReach::References,&Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                matches!(crate::admission::machine::guard_test_contexts(program,&shapes,guard,crate::admission::machine::TestReach::References,&Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
             );
         }
     }
@@ -282,7 +282,7 @@ fn higher_order_guard_carrier(terminal_mapping: bool) {
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,
@@ -396,11 +396,11 @@ fn higher_order_guard_carrier(terminal_mapping: bool) {
                 let witnesses =
                     trace.guard_witnesses(guard.root, program, &proof).unwrap();
                 let mut terminal_tests = Vec::new();
-                crate::vm::admission::test_contexts(
+                crate::admission::machine::test_contexts(
                     program,
                     &shapes,
                     (entry, terminal, &witnesses),
-                    crate::vm::admission::TestReach::References,
+                    crate::admission::machine::TestReach::References,
                     &proof,
                     |body, _, _| {
                         terminal_tests.push(body);
@@ -417,11 +417,11 @@ fn higher_order_guard_carrier(terminal_mapping: bool) {
                         job.root, &job.path, &tables, &proof,
                     )
                     .unwrap();
-                    crate::vm::admission::test_contexts(
+                    crate::admission::machine::test_contexts(
                         program,
                         &shapes,
                         (entry, predicate, &witnesses),
-                        crate::vm::admission::TestReach::References,
+                        crate::admission::machine::TestReach::References,
                         &proof,
                         |body, _, _| {
                             parameters.push(body);
@@ -544,7 +544,7 @@ fn direct_guard_tests_keep_the_actual_filled_carrier_as_self() {
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,

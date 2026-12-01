@@ -110,7 +110,7 @@ fn native_selected_callback(then: bool, active: bool) {
     }
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         code,
         &[],
@@ -120,11 +120,11 @@ fn native_selected_callback(then: bool, active: bool) {
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -238,7 +238,7 @@ fn callback_native_trace(
     assert!(done(&value), "original result {value:?}");
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         code,
         &[],
@@ -248,11 +248,11 @@ fn callback_native_trace(
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -706,7 +706,7 @@ fn written_sort_preserves_a_global_through_its_entered_rows() {
     .unwrap();
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &[],
@@ -716,11 +716,11 @@ fn written_sort_preserves_a_global_through_its_entered_rows() {
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -744,11 +744,11 @@ fn written_sort_preserves_a_global_through_its_entered_rows() {
     // the retained proof does.
     let mut bodies = alloc::vec![program.main];
     bodies.extend(trace.contexts.iter().map(|context| context.body));
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &bodies,
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -898,7 +898,7 @@ fn walked_comparison_written_criterion_matches_installed_natives() {
             };
             let prelude = Some(tables.declarations[declaration].namespace)
                 == tables.prelude_namespace;
-            let native = crate::vm::admission::native_callback(
+            let native = crate::admission::machine::native_callback(
                 program,
                 declaration,
                 &Rc::new(RunMeter::new(RunLimits::default())),

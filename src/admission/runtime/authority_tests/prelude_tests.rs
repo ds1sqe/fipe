@@ -58,11 +58,11 @@ fn minimal_reordered_prelude_uses_captured_selected_native_identity() {
         .as_str(),
         "log"
     );
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &setup,
     )
@@ -110,11 +110,11 @@ fn every_valid_prelude_native_is_installed_within_the_run_meter() {
     let owner = CheckedMachine::new(profile, None);
     let prepared = owner.prepare_code(code, &meter()).unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter(),
     )
@@ -136,7 +136,7 @@ fn every_valid_prelude_native_is_installed_within_the_run_meter() {
             &meter,
         )?;
         drop(tables);
-        let table = crate::vm::admission::checked_native_table(
+        let table = crate::admission::machine::checked_native_table(
             &prepared.program().tables.borrow(),
             &natives,
             &meter,

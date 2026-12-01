@@ -16,7 +16,7 @@ mod transfer_state;
 mod walked_rows;
 mod witnesses;
 
-use super::{
+use crate::vm::{
     borrowed_input_spot, calls, defaults, dispatch, fits, globals, merge,
     natives, pending, release_program, resource, step, Input, Machine, Natives,
     Stop,
@@ -126,25 +126,25 @@ use prototype::{ProofStep, PrototypeNamespace};
     clippy::redundant_pub_crate,
     reason = "the re-exported item is pub(crate), so `pub use` is E0365"
 )]
-pub(crate) use super::natives::CheckedNativeError;
+pub(crate) use crate::vm::natives::CheckedNativeError;
 
 #[cfg(test)]
-#[path = "admission_tests.rs"]
+#[path = "machine/tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "admission_environment_tests.rs"]
+#[path = "machine/environment_tests.rs"]
 mod environment_tests;
 
 #[cfg(test)]
-#[path = "admission_dag_tests.rs"]
+#[path = "machine/dag_tests.rs"]
 mod dag_tests;
 
 #[expect(
     clippy::redundant_pub_crate,
     reason = "the re-exported item is pub(crate), so `pub use` is E0365"
 )]
-pub(crate) use super::natives::Callback as NativeCallback;
+pub(crate) use crate::vm::natives::Callback as NativeCallback;
 
 #[expect(
     clippy::redundant_pub_crate,
@@ -153,63 +153,63 @@ pub(crate) use super::natives::Callback as NativeCallback;
 pub(crate) use crate::value::structural::DefaultLeaf;
 
 #[cfg(test)]
-#[path = "admission_transfer_initializer_tests.rs"]
+#[path = "machine/transfer_initializer_tests.rs"]
 mod transfer_initializer_tests;
 
 #[cfg(test)]
-#[path = "admission_closure_context_tests.rs"]
+#[path = "machine/closure_context_tests.rs"]
 mod closure_context_tests;
 
 #[cfg(test)]
-#[path = "admission_code_reference_tests.rs"]
+#[path = "machine/code_reference_tests.rs"]
 mod code_reference_tests;
 
 #[cfg(test)]
-#[path = "admission_call_context_tests.rs"]
+#[path = "machine/call_context_tests.rs"]
 mod call_context_tests;
 
 #[cfg(test)]
-#[path = "admission_instantiation_scope_tests.rs"]
+#[path = "machine/instantiation_scope_tests.rs"]
 mod instantiation_scope_tests;
 
 #[cfg(test)]
-#[path = "admission_generic_guard_context_tests.rs"]
+#[path = "machine/generic_guard_context_tests.rs"]
 mod generic_guard_context_tests;
 
 #[cfg(test)]
-#[path = "admission_prototype_conversion_tests.rs"]
+#[path = "machine/prototype_conversion_tests.rs"]
 mod prototype_conversion_tests;
 
 #[cfg(test)]
-#[path = "admission_numeric_projection_tests.rs"]
+#[path = "machine/numeric_projection_tests.rs"]
 mod numeric_projection_tests;
 
 #[cfg(test)]
-#[path = "admission_packed_inspection_tests.rs"]
+#[path = "machine/packed_inspection_tests.rs"]
 mod packed_inspection_tests;
 
 #[cfg(test)]
-#[path = "admission_proof_replay_tests.rs"]
+#[path = "machine/proof_replay_tests.rs"]
 mod proof_replay_tests;
 
 #[cfg(test)]
-#[path = "admission_receiver_opening_tests.rs"]
+#[path = "machine/receiver_opening_tests.rs"]
 mod receiver_opening_tests;
 
 #[cfg(test)]
-#[path = "admission_pending_proof_tests.rs"]
+#[path = "machine/pending_proof_tests.rs"]
 mod pending_proof_tests;
 
 #[cfg(test)]
-#[path = "admission_prepared_program_tests.rs"]
+#[path = "machine/prepared_program_tests.rs"]
 mod prepared_program_tests;
 
 #[cfg(test)]
-#[path = "admission_generation_reference_tests.rs"]
+#[path = "machine/generation_reference_tests.rs"]
 mod generation_reference_tests;
 
 #[cfg(test)]
-#[path = "admission_default_leaf_authority_tests.rs"]
+#[path = "machine/default_leaf_authority_tests.rs"]
 mod default_leaf_authority_tests;
 
 /// A hidden length must be a `Number` meaning that fits `u64` and `usize`.
@@ -217,7 +217,7 @@ mod default_leaf_authority_tests;
 /// and a length-generic default fails to compile before admission (see the
 /// freeze report), so the boundary is exercised here directly.
 #[cfg(test)]
-#[path = "admission_hidden_length_tests.rs"]
+#[path = "machine/hidden_length_tests.rs"]
 mod hidden_length_tests;
 
 /// The receiver and protocol-result callable roles (C4) beside the length
@@ -225,9 +225,9 @@ mod hidden_length_tests;
 /// out-of-range index and a wrong witness kind. As with lengths, an
 /// `Executable` cannot be forged, so the private boundary is tested here.
 #[cfg(test)]
-#[path = "admission_hidden_role_tests.rs"]
+#[path = "machine/hidden_role_tests.rs"]
 mod hidden_role_tests;
 
 #[cfg(test)]
-#[path = "admission_outcome_field_tests.rs"]
+#[path = "machine/outcome_field_tests.rs"]
 mod outcome_field_tests;

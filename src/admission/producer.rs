@@ -690,7 +690,7 @@ impl Executable {
         let prepared = self
             .in_latest(&meter)
             .and_then(|code| {
-                crate::vm::admission::prepare_program(
+                super::machine::prepare_program(
                     &crate::vm::Machine::new(None),
                     &code,
                     &[],
@@ -774,11 +774,11 @@ impl Executable {
             }
             roots.push(*body);
         }
-        crate::vm::admission::program_generation_references(
+        super::machine::program_generation_references(
             &self.0.program,
             &shapes,
             &roots,
-            crate::vm::admission::ReferenceOrigins::Uniform(&self.0.catalog),
+            super::machine::ReferenceOrigins::Uniform(&self.0.catalog),
             &latest,
             meter,
         )?;
@@ -2238,11 +2238,8 @@ impl CompileContext {
         if let Some(prelude) = self.prelude.get() {
             return Ok(Rc::clone(prelude));
         }
-        let prelude =
-            crate::vm::admission::checked_prelude(tables, &self.meter)
-                .map_err(|bound| super::PrepareError::LimitExceeded {
-                    bound,
-                })?;
+        let prelude = super::machine::checked_prelude(tables, &self.meter)
+            .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
         let _ = self.prelude.set(Rc::clone(&prelude));
         Ok(prelude)
     }
@@ -2319,7 +2316,7 @@ impl Preparation for CompileContext {
         let interface = self.original(declarations, sources)?;
         let tables = unit.tables();
         let prelude = self.prelude(&tables)?;
-        for index in crate::vm::admission::prelude_indices(&prelude)
+        for index in super::machine::prelude_indices(&prelude)
             .into_iter()
             .flatten()
         {
@@ -2413,21 +2410,19 @@ impl Preparation for CompileContext {
                     selected.push(index);
                 }
             }
-            let natives = crate::vm::admission::checked_natives(
+            let natives = super::machine::checked_natives(
                 &tables,
                 &selected,
                 Rc::clone(&self.meter),
             )
             .map_err(|error| match error {
-                crate::vm::admission::CheckedNativeError::Work(()) => {
+                super::machine::CheckedNativeError::Work(()) => {
                     super::PrepareError::LimitExceeded {
                         bound: self.meter.exhausted().unwrap_or(RunBound::Work),
                     }
                 }
-                crate::vm::admission::CheckedNativeError::InvalidReference(
-                    _,
-                )
-                | crate::vm::admission::CheckedNativeError::Unknown(_) => {
+                super::machine::CheckedNativeError::InvalidReference(_)
+                | super::machine::CheckedNativeError::Unknown(_) => {
                     super::PrepareError::InvalidSource {
                         site: crate::token::Span::default(),
                     }
@@ -2438,8 +2433,8 @@ impl Preparation for CompileContext {
         };
         let prelude = self.prelude(&program.tables.borrow())?;
         crate::vm::retained::install_meter(machine, Rc::clone(&self.meter));
-        crate::vm::admission::install_natives(machine, program, natives);
-        crate::vm::admission::install_prelude(machine, program, prelude);
+        super::machine::install_natives(machine, program, natives);
+        super::machine::install_prelude(machine, program, prelude);
         Ok(())
     }
     fn meter(&self) -> &RunMeter {

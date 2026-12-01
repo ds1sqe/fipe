@@ -89,7 +89,7 @@ fn packed_receiver_choices_keep_each_selected_row_and_payload_correlated() {
     let Value::Function(wrapper) = &values[0] else {
         unreachable!()
     };
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &[wrapper.body],
@@ -323,7 +323,7 @@ fn dynamic_adapter_full_call(packed: bool, stored: bool) {
     let Value::Function(wrapper) = &values[0] else {
         unreachable!()
     };
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &[wrapper.body],

@@ -19,7 +19,7 @@ fn retained_numeric_callback_preserves_original_sum_specialization() {
     };
     let program = machine.program().unwrap();
     let required = &shapes[parent.body].as_ref().unwrap().captures.0[0];
-    let actual = crate::vm::admission::closure_callable(
+    let actual = crate::admission::machine::closure_callable(
         program,
         &shapes,
         child,
@@ -77,12 +77,12 @@ fn nested_numeric_callbacks_resolve_delayed_sibling_lengths() {
     assert_eq!(child.filled.len(), 1);
     let program = machine.program().unwrap();
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let meanings = crate::vm::admission::closure_context(
+    let meanings = crate::admission::machine::closure_context(
         program, &shapes, parent, None, &meter,
     )
     .unwrap();
     let mut delayed = false;
-    crate::vm::admission::visit_closure_parts(
+    crate::admission::machine::visit_closure_parts(
         program,
         &shapes,
         parent,
@@ -262,12 +262,12 @@ fn original_creator_arguments_preserve_a_valid_retained_numeric_sum() {
     );
     let program = machine.program().unwrap();
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let meanings = crate::vm::admission::closure_context(
+    let meanings = crate::admission::machine::closure_context(
         program, &shapes, parent, None, &meter,
     )
     .unwrap();
     std::println!("creator numeric body={} hidden={:?} suffix={:?} creator={} retained={:?} context={:?}",parent.body,program.bodies[parent.body].hidden,shapes[parent.body].as_ref().unwrap().parameters,shapes[parent.body].as_ref().unwrap().creator,parent.meanings,meanings.0);
-    crate::vm::admission::visit_closure_parts(
+    crate::admission::machine::visit_closure_parts(
         program,
         &shapes,
         parent,
@@ -353,12 +353,12 @@ fn checked_creator_arguments_keep_the_original_numeric_witnesses() {
     }
     drop(tables);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let meanings = crate::vm::admission::closure_context(
+    let meanings = crate::admission::machine::closure_context(
         program, &shapes, parent, None, &meter,
     )
     .unwrap();
     let mut exact = false;
-    crate::vm::admission::visit_closure_parts(program,&shapes,parent,&meanings.0,&meter,|_,ty|{exact=matches!(&ty.0[0],ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(5))));Ok(())}).unwrap();
+    crate::admission::machine::visit_closure_parts(program,&shapes,parent,&meanings.0,&meter,|_,ty|{exact=matches!(&ty.0[0],ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(5))));Ok(())}).unwrap();
     assert!(exact);
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
@@ -443,12 +443,12 @@ fn checked_retained_array_validation_uses_its_normalized_numeric_length() {
     );
     let program = machine.program().unwrap();
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let meanings = crate::vm::admission::closure_context(
+    let meanings = crate::admission::machine::closure_context(
         program, &shapes, parent, None, &meter,
     )
     .unwrap();
     let mut normalized = false;
-    crate::vm::admission::visit_closure_parts(program,&shapes,parent,&meanings.0,&meter,|_,ty|{normalized=matches!(&ty.0[0],ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(5)));Ok(())}).unwrap();
+    crate::admission::machine::visit_closure_parts(program,&shapes,parent,&meanings.0,&meter,|_,ty|{normalized=matches!(&ty.0[0],ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(5)));Ok(())}).unwrap();
     assert!(normalized);
     let mut wrong = parent.as_ref().clone();
     wrong.captures[0] = values[2].clone();

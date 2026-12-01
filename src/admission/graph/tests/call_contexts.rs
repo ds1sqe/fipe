@@ -82,7 +82,7 @@ fn genuine_generic_callable_contexts_keep_integer_and_string_calls_separate() {
             &Rc::new(RunMeter::new(RunLimits::default())),
         )
         .unwrap();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &[function.body],
@@ -256,7 +256,7 @@ fn two_hop_body_calls_keep_distinct_inner_contexts_and_recursive_contexts_termin
                 &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
-        let references = crate::vm::admission::program_references(
+        let references = crate::admission::machine::program_references(
             program,
             &shapes,
             &[function.body],
@@ -384,7 +384,7 @@ fn original_generic_value_thunks_and_written_receiver_adapters_enter_static_cont
         let expected=ir::Type::Function {parameter:Box::new(parameter),result:Box::new(ir::Type::Meaning {index:result_type,arguments:Vec::new()})};
         let mut roots=InputRoots::collect(&result[0],&expected,&tables,&prelude,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
         roots.closure_parts(program,&shapes,&prelude,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-        let references=crate::vm::admission::program_references(program,&shapes,&[function.body],&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let references=crate::admission::machine::program_references(program,&shapes,&[function.body],&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let fuel=machine.charged();
         let trace=roots.calls(program,&shapes,&references,&machine,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let static_calls=trace.calls.iter().filter(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(_),..})).collect::<Vec<_>>();
@@ -489,7 +489,7 @@ fn original_open_wrapper_capture_enters_the_actual_callback_context() {
             bodies.iter().any(|body| *body != wrapper.body),
             "actual captured callback is structurally validated"
         );
-        let references = crate::vm::admission::program_references(
+        let references = crate::admission::machine::program_references(
             program,
             &shapes,
             &bodies,
@@ -602,7 +602,7 @@ fn borrowed_local_sources_follow_reachable_branch_and_constructor_definitions()
     assert!(!callbacks.is_empty());
     let program=machine.program().unwrap();let body=&program.bodies[wrapper.body];
     let mut bodies=vec![wrapper.body];bodies.extend(callbacks.iter().map(|closure|closure.body));
-    let references=crate::vm::admission::program_references(program,&shapes,&bodies,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+    let references=crate::admission::machine::program_references(program,&shapes,&bodies,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
     assert!(body.blocks.iter().any(|block|block.statements.iter().any(|statement|matches!(statement,crate::mir::Statement::Assign(_,crate::mir::Rvalue::Field(..))))));
     let projection=body.blocks.iter().enumerate().find_map(|(block,current)|current.statements.iter().enumerate().find_map(|(statement,operation)| {
         let crate::mir::Statement::Assign(_,crate::mir::Rvalue::Admit {values,..})=operation else {return None};
@@ -749,7 +749,7 @@ fn created_admitted_returned_callables_reach_their_actual_host_context() {
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,

@@ -20,7 +20,7 @@ fn retained_expanded_record_default_keeps_its_literal_child_source() {
     };
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
     let owners = alloc::vec![Rc::clone(&code.0.catalog); machine.program().unwrap().bodies.len()];
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &owners,
@@ -51,11 +51,11 @@ fn retained_expanded_record_default_keeps_its_literal_child_source() {
     roots
         .closure_parts(program, prepared.shapes(), &prelude, &meter)
         .unwrap();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[function.body],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -96,15 +96,15 @@ fn retained_expanded_record_default_keeps_its_literal_child_source() {
         })
         .expect("the record default has a source part");
     assert!(matches!(trace.defaults[root].kind,
-        crate::vm::admission::DefaultPartKind::Record { meaning, constructor: 0 } if meaning == holder));
+        crate::admission::machine::DefaultPartKind::Record { meaning, constructor: 0 } if meaning == holder));
     let child = *trace.defaults[root]
         .children
         .iter()
         .find(|child| {
             matches!(
                 trace.defaults[**child].kind,
-                crate::vm::admission::DefaultPartKind::Leaf(
-                    crate::vm::admission::DefaultLeaf::Sequence
+                crate::admission::machine::DefaultPartKind::Leaf(
+                    crate::admission::machine::DefaultLeaf::Sequence
                 )
             )
         })
@@ -187,7 +187,7 @@ fn actual_composite_default_written_siblings_share_the_stored_initializer_value(
     let fuel = control.charged();
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &[],
@@ -197,11 +197,11 @@ fn actual_composite_default_written_siblings_share_the_stored_initializer_value(
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -371,7 +371,7 @@ fn written_default_global_read_on_one_switch_arm_stays_conservative() {
         declarations, Vec::new(), crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &[],
@@ -381,11 +381,11 @@ fn written_default_global_read_on_one_switch_arm_stays_conservative() {
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -489,7 +489,7 @@ fn actual_composite_default_children_keep_native_consumers_and_proof_bounds() {
     let original_fuel = control.charged();
     let machine = Machine::new(None);
     let setup = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &[],
@@ -499,11 +499,11 @@ fn actual_composite_default_children_keep_native_consumers_and_proof_bounds() {
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &setup,
     )
@@ -665,7 +665,7 @@ fn native_empty_default_retains_ready_whole_mapped_output_and_producer() {
         Limits::default(), ProducerLimits::default()).unwrap();
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &[],
@@ -675,11 +675,11 @@ fn native_empty_default_retains_ready_whole_mapped_output_and_producer() {
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -701,15 +701,19 @@ fn native_empty_default_retains_ready_whole_mapped_output_and_producer() {
             else {
                 return None;
             };
-            crate::vm::admission::native_default(program, declaration, &meter)
-                .unwrap()
-                .then_some(index)
+            crate::admission::machine::native_default(
+                program,
+                declaration,
+                &meter,
+            )
+            .unwrap()
+            .then_some(index)
         })
         .unwrap();
     assert!(trace.calls[producer].complete);
     assert!(trace.calls[producer].results.iter().any(|result| matches!(result,
         CallResult::DefaultLeaf(source) if source.call == producer
-            && source.evidence.leaf == crate::vm::admission::DefaultLeaf::Sequence)));
+            && source.evidence.leaf == crate::admission::machine::DefaultLeaf::Sequence)));
     let main = trace
         .contexts
         .iter()
@@ -803,7 +807,7 @@ fn inactive_default_leaf(chain: bool) {
     );
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &[],
@@ -813,11 +817,11 @@ fn inactive_default_leaf(chain: bool) {
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -833,7 +837,7 @@ fn inactive_default_leaf(chain: bool) {
             if program.tables.borrow().declarations[index].label == if chain {"then"} else {"map"})).unwrap();
     assert!(trace.calls.iter().any(|call| call.results.iter().any(|result|
         matches!(result, CallResult::DefaultLeaf(source) if matches!(source.evidence.leaf,
-            crate::vm::admission::DefaultLeaf::Record {constructor: 1, ..})))),
+            crate::admission::machine::DefaultLeaf::Record {constructor: 1, ..})))),
         "the actual input originates at an authenticated no-child Default call");
     let mapper = program.definitions[mapper].unwrap();
     assert!(trace.contexts.iter().any(|context| context.body == mapper));

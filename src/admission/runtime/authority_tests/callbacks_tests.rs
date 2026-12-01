@@ -74,11 +74,11 @@ fn native_only_callback_arguments_retain_their_actual_host_binding() {
     let proof = meter();
     let prepared = owner.prepare_code(code, &proof).unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &proof,
     )
@@ -135,10 +135,10 @@ fn native_only_callback_arguments_retain_their_actual_host_binding() {
     owner.installed =
         Some(Installed::bare(code, bodies, Rc::clone(&owner.profile)));
     assert!(
-        matches!(crate::vm::admission::run_installed(&mut owner.machine),
+        matches!(crate::admission::machine::run_installed(&mut owner.machine),
         Outcome::Request(crate::embed::Request::Call {arguments, ..}) if arguments == [Value::Int(7)])
     );
-    let (parameters, result, _) = crate::vm::admission::pending_shape(
+    let (parameters, result, _) = crate::admission::machine::pending_shape(
         &owner.machine,
     )
     .expect("accepted native callback preserves its actual invocation shape");
@@ -251,11 +251,11 @@ fn native_map_unavailable_input(future: bool) {
     let setup = meter();
     let prepared = owner.prepare_code(code, &setup).unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &setup,
     )

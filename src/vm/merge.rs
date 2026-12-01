@@ -278,10 +278,10 @@ impl crate::capture::copier::Copier {
 
 /// Unpublished original join destination. The caller proves lineage/generations
 /// and chooses fresh versus reuse before this bounded preparation.
-pub(super) struct Prepared {
+pub struct Prepared {
     program: Option<Program>,
-    pub(super) mapping: Vec<Option<usize>>,
-    pub(super) fresh: bool,
+    pub(crate) mapping: Vec<Option<usize>>,
+    pub(crate) fresh: bool,
 }
 impl Drop for Prepared {
     fn drop(&mut self) {
@@ -291,10 +291,10 @@ impl Drop for Prepared {
     }
 }
 impl Prepared {
-    pub(super) const fn program(&self) -> &Program {
+    pub(crate) const fn program(&self) -> &Program {
         self.program.as_ref().expect("unpublished prepared program")
     }
-    pub(super) fn into_parts(
+    pub(crate) fn into_parts(
         mut self,
     ) -> (Rc<Program>, Vec<Option<usize>>, bool) {
         (
@@ -328,7 +328,7 @@ const fn skeleton(
     }
 }
 
-pub(super) fn prepare(
+pub fn prepare(
     kept: Option<&Program>,
     incoming: &Program,
     fresh: bool,

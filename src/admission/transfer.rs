@@ -335,7 +335,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         if !Rc::ptr_eq(&self.identity, &root.owner) {
             return Err(RunError::InvalidCall.into());
         }
-        if !crate::vm::admission::transfer_idle(&self.machine) {
+        if !crate::admission::machine::transfer_idle(&self.machine) {
             return Err(RunError::RunPaused.into());
         }
         let mut meter = TransferMeter::new(limits)?;

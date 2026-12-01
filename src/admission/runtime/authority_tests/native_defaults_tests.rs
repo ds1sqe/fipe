@@ -62,11 +62,11 @@ fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
     let proof = meter();
     let prepared = owner.prepare_code(code, &proof).unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &proof,
     )
@@ -87,7 +87,7 @@ fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
             else {
                 return None;
             };
-            crate::vm::admission::native_default(program, index, &proof)
+            crate::admission::machine::native_default(program, index, &proof)
                 .unwrap()
                 .then_some((call, index))
         })
@@ -182,11 +182,11 @@ fn expanded_record_default_binds_its_actual_literal_native_child() {
     let proof = meter();
     let prepared = owner.prepare_code(code, &proof).unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &proof,
     )
@@ -209,7 +209,7 @@ fn expanded_record_default_binds_its_actual_literal_native_child() {
     let (call_index, call, declaration) = trace.calls.iter().enumerate().find_map(|(index, call)| {
         let crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(declaration), ..} =
             program.bodies[call.site.0].blocks[call.site.1].terminator else {return None;};
-        crate::vm::admission::native_default(program, declaration, &proof).unwrap()
+        crate::admission::machine::native_default(program, declaration, &proof).unwrap()
             .then_some((index, call, declaration))
     }).expect("the expanded record default emits its literal Native Default child");
     assert_eq!(trace.default_intrinsic(call_index, &proof).unwrap(), None,
@@ -217,10 +217,12 @@ fn expanded_record_default_binds_its_actual_literal_native_child() {
     assert!(call.complete);
     assert!(trace.contexts.iter().all(|context| !matches!(context.entered_by,
         Some(super::super::super::graph::EnteredBy::Call(index)) if index == call_index)));
-    assert!(
-        crate::vm::admission::native_default(program, declaration, &proof)
-            .unwrap()
-    );
+    assert!(crate::admission::machine::native_default(
+        program,
+        declaration,
+        &proof
+    )
+    .unwrap());
     let Bindings {
         natives,
         deferred,
@@ -241,7 +243,7 @@ fn expanded_record_default_binds_its_actual_literal_native_child() {
     owner.installed =
         Some(Installed::bare(code, bodies, Rc::clone(&owner.profile)));
     assert!(
-        matches!(crate::vm::admission::run_installed(&mut owner.machine),
+        matches!(crate::admission::machine::run_installed(&mut owner.machine),
         Outcome::Done(Ok(Value::Record(value)))
             if matches!(value.fields.as_slice(), [Value::Seq(values)] if values.is_empty()))
     );
@@ -277,13 +279,13 @@ fn native_empty_default_rejects_a_custom_incompatible_result_schema() {
     let declaration = program.bodies.iter().flat_map(|body| &body.blocks).find_map(|block| {
         let crate::mir::Terminator::Call {callee: crate::mir::Callee::Native(index), ..} = block.terminator
             else {return None;};
-        crate::vm::admission::native_default(program, index, &proof).unwrap().then_some(index)
+        crate::admission::machine::native_default(program, index, &proof).unwrap().then_some(index)
     }).expect("custom declaration still selects the original empty-sequence opcode");
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &proof,
     )

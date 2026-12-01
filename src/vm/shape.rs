@@ -8,12 +8,12 @@ use alloc::rc::Rc;
 /// Parameters precede the result; remaining roots are the selected witnesses.
 #[derive(Debug)]
 pub struct InvocationShape {
-    pub(super) types: Forest,
-    pub(super) arity: usize,
-    pub(super) instantiation: Option<ir::Instantiation>,
+    pub(crate) types: Forest,
+    pub(crate) arity: usize,
+    pub(crate) instantiation: Option<ir::Instantiation>,
 }
 impl InvocationShape {
-    pub(super) fn result_only(result: Type) -> Self {
+    pub(crate) fn result_only(result: Type) -> Self {
         Self {
             types: Forest(alloc::vec![result]),
             arity: 0,
@@ -29,7 +29,7 @@ impl InvocationShape {
     pub(crate) fn witnesses(&self) -> &[Type] {
         &self.types.0[self.arity + 1..]
     }
-    pub(super) fn selected(
+    pub(crate) fn selected(
         row: &ir::DispatchRow,
         bindings: &[(usize, Type)],
         arity: usize,
@@ -113,7 +113,7 @@ impl super::Machine {
 }
 
 impl InvocationShape {
-    pub(super) fn callable(
+    pub(crate) fn callable(
         &self,
         work: &typework::Work,
         tables: &ir::Tables,
@@ -149,7 +149,7 @@ impl InvocationShape {
 }
 
 impl InvocationShape {
-    pub(super) fn from_callable(
+    pub(crate) fn from_callable(
         callable: &Type,
         arity: usize,
         tables: &ir::Tables,
@@ -185,7 +185,7 @@ impl InvocationShape {
         })
     }
 
-    pub(super) fn remainder(
+    pub(crate) fn remainder(
         &self,
         applied: usize,
         tables: &ir::Tables,
@@ -216,7 +216,7 @@ impl InvocationShape {
 }
 
 impl InvocationShape {
-    pub(super) fn row(
+    pub(crate) fn row(
         location: (usize, usize),
         selected: (&ir::DispatchRow, &[(usize, Type)]),
         arity: usize,
@@ -423,7 +423,7 @@ type CallUse<'a> = (usize, &'a [(usize, Type)], Option<(usize, usize)>);
 
 /// Preserve the original operation priority for both witness projection and
 /// source-contract selection at the same physical invocation site.
-pub(super) fn selected_call_use<'a>(
+pub fn selected_call_use<'a>(
     requirements: &'a crate::capture::Requirements,
     site: (usize, usize),
     work: &typework::Work,
@@ -467,7 +467,7 @@ pub(super) fn selected_call_use<'a>(
     Ok(None)
 }
 
-pub(super) fn invocation_context(
+pub fn invocation_context(
     program: &crate::mir::Program,
     site: (usize, usize),
     metadata: &crate::compile::admission::BodyShape,
@@ -606,7 +606,7 @@ fn lowered_witnesses(
 
 /// Canonicalize only positions whose original type establishes number kind.
 /// Standalone witnesses and contextual alternatives keep their original role.
-pub(super) fn normalize_projected(
+pub fn normalize_projected(
     types: &mut Forest,
     tables: &ir::Tables,
     work: &typework::Work,
@@ -784,7 +784,7 @@ fn normalize_number(
     Ok(())
 }
 
-pub(super) fn project_context(
+pub fn project_context(
     ty: &Type,
     body: &crate::mir::Body,
     shape: &crate::compile::admission::BodyShape,
@@ -890,7 +890,7 @@ fn instantiation_parameters<'a>(
     Ok(parameters)
 }
 
-pub(super) fn project_record(
+pub fn project_record(
     record: &ir::Instantiation,
     tables: &ir::Tables,
     work: &typework::Work,

@@ -299,7 +299,7 @@ fn answer_then_next_stop_reports_the_next_request() {
     assert_eq!(owner.answer(&first, reply, RunLimits::default()), Ok(()));
     assert!(owner.owed.is_none());
     assert!(
-        !crate::vm::admission::waiting(&owner.machine),
+        !crate::admission::machine::waiting(&owner.machine),
         "answer stops"
     );
     let Request::Call { arguments, .. } = request(&mut owner) else {

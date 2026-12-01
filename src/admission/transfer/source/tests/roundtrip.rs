@@ -171,16 +171,16 @@ fn pending_initializer_runs_once_before_root_and_never_source_main() {
     let Value::Function(function) = &original.root else {
         panic!("root")
     };
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         &original.program,
         &original.shapes,
         &[function.body, init],
-        crate::vm::admission::ReferenceOrigins::Bodies(&original.owners),
+        crate::admission::machine::ReferenceOrigins::Bodies(&original.owners),
         &original.catalog,
         &Rc::clone(&meter.run),
     )
     .unwrap();
-    let coverage = crate::vm::admission::transfer_dependencies(
+    let coverage = crate::admission::machine::transfer_dependencies(
         &original.program,
         &references,
         &mut meter,
@@ -204,7 +204,7 @@ fn pending_initializer_runs_once_before_root_and_never_source_main() {
         } else if stores.contains(&index) {
             Global::Unset
         } else {
-            crate::vm::admission::transfer_global(&machine.machine, index)
+            crate::admission::machine::transfer_global(&machine.machine, index)
                 .map_or(Global::Unset, |value| Global::Completed(value.clone()))
         };
         core::mem::replace(global, state).release();

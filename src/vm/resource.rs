@@ -13,9 +13,9 @@ use crate::{
 use alloc::{rc::Rc, vec, vec::Vec};
 
 /// The creator's exact parameter associations, retained without owning predicate trees.
-pub(super) type Witnesses = Rc<[(usize, Rc<crate::ir::owned::Meaning>)]>;
+pub type Witnesses = Rc<[(usize, Rc<crate::ir::owned::Meaning>)]>;
 
-pub(super) fn capture_predicate(
+pub fn capture_predicate(
     predicate: &ir::Predicate,
     entry: bool,
     hidden: &[usize],
@@ -143,7 +143,7 @@ fn capture_parameter(
     Ok(())
 }
 
-pub(super) fn predicate_meanings(
+pub fn predicate_meanings(
     arguments: &[Type],
     witnesses: &Witnesses,
     tables: &ir::Tables,
@@ -240,7 +240,7 @@ struct Template {
     stamp: Option<Rc<()>>,
     summary: Summary,
 }
-pub(super) struct Frozen {
+pub struct Frozen {
     root: Forest,
     templates: BTreeMap<usize, Template>,
     prelude: Rc<Prelude>,
@@ -256,14 +256,14 @@ impl core::fmt::Debug for Frozen {
         f.write_str("FrozenExpectation")
     }
 }
-pub(super) fn children<'a>(
+pub fn children<'a>(
     ty: &'a Type,
     nodes: &mut Vec<&'a Type>,
     work: &Work,
 ) -> Result<(), Reason> {
     children_with(ty, nodes, work, |ty| ty)
 }
-pub(super) fn children_with<'a, T>(
+pub fn children_with<'a, T>(
     ty: &'a Type,
     nodes: &mut Vec<T>,
     work: &Work,
@@ -354,7 +354,7 @@ fn capture_templates(
 }
 
 impl Frozen {
-    pub(super) fn capture(
+    pub(crate) fn capture(
         ty: &Type,
         tables: &ir::Tables,
         prelude: Rc<Prelude>,
@@ -620,7 +620,7 @@ impl Frozen {
         Ok(result)
     }
 
-    pub(super) fn direct(
+    pub(crate) fn direct(
         &self,
     ) -> Result<ResourceType, crate::value::resource::ResourceError> {
         self.direct
@@ -746,7 +746,7 @@ const fn projection_error(reason: &Reason) -> ResourceError {
 }
 
 impl Frozen {
-    pub(super) fn project(
+    pub(crate) fn project(
         &self,
         path: &[ResourceStep],
         work: &Work,
@@ -860,10 +860,7 @@ fn nominals(
 pub(super) fn data_only(value: &Value, work: &Work) -> Result<bool, Reason> {
     scan_data_only(value, work, false)
 }
-pub(super) fn logical_data_only(
-    value: &Value,
-    work: &Work,
-) -> Result<bool, Reason> {
+pub fn logical_data_only(value: &Value, work: &Work) -> Result<bool, Reason> {
     scan_data_only(value, work, true)
 }
 fn scan_data_only(
@@ -887,7 +884,7 @@ fn scan_data_only(
     }
 }
 
-pub(super) fn data_charge(
+pub fn data_charge(
     kind: crate::value::resource::DataCharge,
     amount: u64,
     work: &Work,
@@ -929,7 +926,7 @@ impl Frozen {
     pub(super) fn mismatch(&self) -> Reason {
         self.misfit("reply")
     }
-    pub(super) fn input_mismatch(&self) -> Reason {
+    pub(crate) fn input_mismatch(&self) -> Reason {
         self.misfit("input")
     }
     fn misfit(&self, subject: &str) -> Reason {
@@ -1057,7 +1054,7 @@ impl Frozen {
         Ok(true)
     }
 
-    pub(super) fn fits(
+    pub(crate) fn fits(
         &self,
         value: &Value,
         tables: &ir::Tables,
@@ -1199,7 +1196,7 @@ impl Frozen {
     }
 }
 
-pub(super) fn concrete(ty: &Type, work: &Work) -> Result<bool, Reason> {
+pub fn concrete(ty: &Type, work: &Work) -> Result<bool, Reason> {
     let mut nodes = vec![ty];
     while let Some(node) = nodes.pop() {
         work.pay(1)?;
@@ -1213,7 +1210,7 @@ pub(super) fn concrete(ty: &Type, work: &Work) -> Result<bool, Reason> {
 
 pub(super) use crate::compile::dispatch::Selected as Selection;
 
-pub(super) fn matches<'a>(
+pub fn matches<'a>(
     pattern: &Type,
     actual: &'a Type,
     bindings: &mut Vec<(usize, &'a Type)>,
@@ -1369,7 +1366,7 @@ pub(super) fn select(
     }
     Ok(found)
 }
-pub(super) fn current(
+pub fn current(
     ty: &ResourceType,
     tables: &ir::Tables,
     work: &Work,
@@ -1475,7 +1472,7 @@ fn copy_closure_mode(
 }
 
 /// Capture raw-context syntax bindings without expanding layouts or demanding free slots.
-pub(super) fn capture_bindings(
+pub fn capture_bindings(
     roots: &[&Type],
     tables: &ir::Tables,
     work: &Work,
@@ -1528,7 +1525,7 @@ fn equal_bindings(
     }
     Ok(same)
 }
-pub(super) fn packed_type(
+pub fn packed_type(
     packed: &crate::value::Packed,
     target: bool,
     tables: &ir::Tables,
@@ -1574,7 +1571,7 @@ pub(super) fn packed_type(
         Ok(current)
     })
 }
-pub(super) fn packed_link(
+pub fn packed_link(
     outer: &crate::value::Packed,
     inner: &crate::value::Packed,
     work: &Work,
@@ -1834,7 +1831,7 @@ impl Frozen {
     }
 }
 
-pub(super) fn source_link(
+pub fn source_link(
     source: &Type,
     bindings: &[(usize, Rc<()>)],
     inner: &crate::value::Packed,
@@ -1850,7 +1847,7 @@ pub(super) fn source_link(
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub mod tests;
 
 pub(super) fn copy_guard(
     guard: &crate::value::Guard,

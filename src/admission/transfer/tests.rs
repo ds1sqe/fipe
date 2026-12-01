@@ -238,7 +238,7 @@ fn retained_entry_drivers_handle_immediate_failure() {
         .begin_root(&root, None, RunLimits::default())
         .unwrap();
     assert!(matches!(
-        crate::vm::admission::run_installed(&mut machine.machine),
+        crate::admission::machine::run_installed(&mut machine.machine),
         crate::embed::Outcome::Done(Err(crate::vm::Fault {
             reason: crate::value::Reason::Host(_),
             ..

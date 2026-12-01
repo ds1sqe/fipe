@@ -167,14 +167,12 @@ types token
 value ir
 value meter
 value token
-vm admission
 vm capture
 vm compile
 vm embed
 vm ir
 vm meter
 vm mir
-vm resolve
 vm token
 vm typed
 vm types

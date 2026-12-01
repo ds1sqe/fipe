@@ -59,7 +59,7 @@ fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses() {
         if matches!(ty, Type::Session(index) if *index == slot) {
             observed = true;
         }
-        super::super::resource::children(ty, &mut pending, &setup).unwrap();
+        crate::vm::resource::children(ty, &mut pending, &setup).unwrap();
     }
     assert!(
         observed,
@@ -226,8 +226,8 @@ fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses() {
         let work = typework::Work::bounded(proof);
         let tables = program.tables.borrow();
         let member =
-            super::super::natives::default_member(&tables, &work).unwrap();
-        let (member, selected) = super::super::defaults::selection(
+            crate::vm::natives::default_member(&tables, &work).unwrap();
+        let (member, selected) = crate::vm::defaults::selection(
             &tables,
             prepared.prelude(),
             member,

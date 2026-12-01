@@ -111,7 +111,7 @@ fn prepared_result_callback(layout: usize) {
     }
     let machine = Machine::new(None);
     let setup = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         code,
         &[],
@@ -180,11 +180,11 @@ fn prepared_result_callback(layout: usize) {
                     if Some(*meaning) == prepared.prelude().maybe)))),
             "original outcome rebuild emits the one-field Wrap route");
     }
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &setup,
     )
@@ -304,7 +304,7 @@ fn emitted_nested_packs_preserve_links_and_reject_wrong_known_layers() {
     assert_eq!(payloads.len(), 2);
     let machine = Machine::new(None);
     let setup = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &[],
@@ -314,11 +314,11 @@ fn emitted_nested_packs_preserve_links_and_reject_wrong_known_layers() {
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &setup,
     )
@@ -430,7 +430,7 @@ fn emitted_pack_switch_keys_keep_unresolved_creator_tags_pending() {
         );
         let machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = crate::vm::admission::prepare_program(
+        let prepared = crate::admission::machine::prepare_program(
             &machine,
             &code,
             &[],
@@ -440,15 +440,18 @@ fn emitted_pack_switch_keys_keep_unresolved_creator_tags_pending() {
         )
         .unwrap();
         let program = prepared.program();
-        let references = crate::vm::admission::program_generation_references(
-            program,
-            prepared.shapes(),
-            &[program.main],
-            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-            &code.0.catalog,
-            &setup,
-        )
-        .unwrap();
+        let references =
+            crate::admission::machine::program_generation_references(
+                program,
+                prepared.shapes(),
+                &[program.main],
+                crate::admission::machine::ReferenceOrigins::Bodies(
+                    prepared.owners(),
+                ),
+                &code.0.catalog,
+                &setup,
+            )
+            .unwrap();
         let roots = InputRoots {
             callables: Vec::new(),
         };
@@ -474,7 +477,7 @@ fn emitted_pack_switch_keys_keep_unresolved_creator_tags_pending() {
                     ) {
                         continue;
                     }
-                    let key = crate::vm::admission::switch_aggregate_key(
+                    let key = crate::admission::machine::switch_aggregate_key(
                         program,
                         prepared.shapes(),
                         (context.body, block, statement),
@@ -528,7 +531,7 @@ fn prepared_zero_repeat_keeps_function_schema_free_of_phantom_code() {
     );
     let machine = Machine::new(None);
     let setup = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &[],
@@ -557,11 +560,11 @@ fn prepared_zero_repeat_keeps_function_schema_free_of_phantom_code() {
                 )))),
         "actual compiler-emitted zero-repeat route"
     );
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &setup,
     )
@@ -611,7 +614,7 @@ fn prepared_return_roots_preserve_partial_and_excess_completion() {
         }
         let machine = Machine::new(None);
         let setup = Rc::new(RunMeter::new(RunLimits::default()));
-        let prepared = crate::vm::admission::prepare_program(
+        let prepared = crate::admission::machine::prepare_program(
             &machine,
             &code,
             &[],
@@ -633,15 +636,18 @@ fn prepared_return_roots_preserve_partial_and_excess_completion() {
         };
         let apply = definition(if partial { "apply" } else { "apply2" });
         let first = definition(if partial { "hold" } else { "k" });
-        let references = crate::vm::admission::program_generation_references(
-            program,
-            prepared.shapes(),
-            &[program.main],
-            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-            &code.0.catalog,
-            &setup,
-        )
-        .unwrap();
+        let references =
+            crate::admission::machine::program_generation_references(
+                program,
+                prepared.shapes(),
+                &[program.main],
+                crate::admission::machine::ReferenceOrigins::Bodies(
+                    prepared.owners(),
+                ),
+                &code.0.catalog,
+                &setup,
+            )
+            .unwrap();
         let roots = InputRoots {
             callables: Vec::new(),
         };

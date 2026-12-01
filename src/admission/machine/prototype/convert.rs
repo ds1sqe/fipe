@@ -1,4 +1,4 @@
-use crate::vm::admission::{
+use crate::admission::machine::{
     ir, ProofStep, Prototype, PrototypeNamespace, Rc, Type,
 };
 
@@ -11,7 +11,7 @@ impl<'a> Prototype<'a> {
         clippy::excessive_nesting,
         reason = "nesting ratchet: restructure when this function is next changed"
     )]
-    pub(in crate::vm::admission) fn convert(
+    pub(in crate::admission::machine) fn convert(
         &mut self,
         root: &Type,
         namespace: PrototypeNamespace,
@@ -233,7 +233,7 @@ impl<'a> Prototype<'a> {
         }
         Ok(built)
     }
-    pub(in crate::vm::admission) fn source_schema(
+    pub(in crate::admission::machine) fn source_schema(
         &mut self,
         root: &Type,
         scope: usize,
@@ -249,7 +249,7 @@ impl<'a> Prototype<'a> {
         clippy::excessive_nesting,
         reason = "nesting ratchet: restructure when this function is next changed"
     )]
-    pub(in crate::vm::admission) fn freeze_sources(
+    pub(in crate::admission::machine) fn freeze_sources(
         &mut self,
         schemas: &[(
             &'a crate::value::Value,

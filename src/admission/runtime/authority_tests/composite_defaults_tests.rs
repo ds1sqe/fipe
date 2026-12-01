@@ -90,11 +90,11 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
         program.bodies[root.0].node,
         stepped.program().unwrap().bodies[root.0].node
     );
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &proof,
     )
@@ -113,7 +113,7 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
     assert!(
         matches!(call.shape.result(), crate::ir::Type::Meaning {index, ..} if *index == holder)
     );
-    let plan = crate::vm::admission::default_part_plan(
+    let plan = crate::admission::machine::default_part_plan(
         program,
         prepared.shapes(),
         root,
@@ -125,10 +125,10 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
     .unwrap()
     .unwrap();
     assert!(
-        matches!(plan.kind, crate::vm::admission::DefaultPartKind::Record {meaning, constructor: 0} if meaning == holder)
+        matches!(plan.kind, crate::admission::machine::DefaultPartKind::Record {meaning, constructor: 0} if meaning == holder)
     );
     assert_eq!(plan.parts.0.len(), 2);
-    let child = crate::vm::admission::default_part_plan(
+    let child = crate::admission::machine::default_part_plan(
         program,
         prepared.shapes(),
         root,
@@ -141,8 +141,8 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
     .unwrap();
     assert!(matches!(
         child.kind,
-        crate::vm::admission::DefaultPartKind::Leaf(
-            crate::vm::admission::DefaultLeaf::Sequence
+        crate::admission::machine::DefaultPartKind::Leaf(
+            crate::admission::machine::DefaultLeaf::Sequence
         )
     ));
     assert!(child.parts.0.is_empty());
@@ -165,7 +165,7 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
             &mut program.tables.borrow_mut().dispatch[member].rows[row.row].ty,
             wrong
         )]);
-    let refused = crate::vm::admission::default_part_plan(
+    let refused = crate::admission::machine::default_part_plan(
         program,
         prepared.shapes(),
         root,
@@ -222,7 +222,7 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
     let mut installed = crate::vm::Machine::new(None);
     let (_program, _bodies, _code) = ready.install(&mut installed);
     assert!(
-        matches!(crate::vm::admission::run_installed(&mut installed), Outcome::Done(Ok(value)) if expected(&value))
+        matches!(crate::admission::machine::run_installed(&mut installed), Outcome::Done(Ok(value)) if expected(&value))
     );
     assert_eq!(installed.charged(), control.charged());
 }
@@ -388,11 +388,11 @@ fn actual_composite_default_specializes_each_generic_written_value_initializer()
         code.0.program.bodies[initializer].node
     );
     assert_eq!(program.bodies[mapped_initializer].hidden.len(), 1);
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &proof,
     )
@@ -450,13 +450,13 @@ fn actual_composite_default_specializes_each_generic_written_value_initializer()
     let ready = prepared.finish(&natives, &meter()).unwrap();
     let mut installed = crate::vm::Machine::new(None);
     let (installed_program, _bodies, _code) = ready.install(&mut installed);
-    let mut outcome = crate::vm::admission::run_installed(&mut installed);
+    let mut outcome = crate::admission::machine::run_installed(&mut installed);
     for position in 0..4 {
         assert!(
             matches!(outcome, Outcome::Request(Request::Call {ref arguments, ..}) if arguments == &[Value::Unit])
         );
         let (_, result, witnesses) =
-            crate::vm::admission::pending_shape(&installed).unwrap();
+            crate::admission::machine::pending_shape(&installed).unwrap();
         let actual = if position % 2 == 0 { integer } else { string };
         assert!(
             matches!(result, crate::ir::Type::Meaning {index, arguments} if *index == token
@@ -552,8 +552,10 @@ fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
                         root_requests += usize::from(root.is_some());
                         if checked {
                             let (parameters, result, witnesses) =
-                                crate::vm::admission::pending_shape(machine)
-                                    .unwrap();
+                                crate::admission::machine::pending_shape(
+                                    machine,
+                                )
+                                .unwrap();
                             let integer = crate::value::Prelude::new(
                                 &program.tables.borrow(),
                             )
@@ -631,15 +633,18 @@ fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
         let proof = meter();
         let prepared = owner.prepare_code(code, &proof).unwrap();
         let program = prepared.program();
-        let references = crate::vm::admission::program_generation_references(
-            program,
-            prepared.shapes(),
-            &[program.main],
-            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-            &code.0.catalog,
-            &proof,
-        )
-        .unwrap();
+        let references =
+            crate::admission::machine::program_generation_references(
+                program,
+                prepared.shapes(),
+                &[program.main],
+                crate::admission::machine::ReferenceOrigins::Bodies(
+                    prepared.owners(),
+                ),
+                &code.0.catalog,
+                &proof,
+            )
+            .unwrap();
         let trace = super::super::super::graph::InputRoots {
             callables: Vec::new(),
         }
@@ -692,7 +697,7 @@ fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
         let ready = prepared.finish(&natives, &meter()).unwrap();
         let mut installed = crate::vm::Machine::new(None);
         let (_program, _bodies, _code) = ready.install(&mut installed);
-        crate::vm::admission::begin_installed(&mut installed);
+        crate::admission::machine::begin_installed(&mut installed);
         let (_, actual_fuel) = drive(&mut installed, true);
         assert_eq!(actual_fuel, fuel);
     }

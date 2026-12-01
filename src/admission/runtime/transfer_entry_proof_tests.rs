@@ -11,7 +11,7 @@ fn prove(
     input: &Value,
     coverage: Option<&super::super::transfer::source::Coverage>,
 ) -> Result<(), RunError> {
-    use crate::vm::admission as vm;
+    use crate::admission::machine as vm;
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
     let installed = machine.installed.as_ref().unwrap();
     let modules =

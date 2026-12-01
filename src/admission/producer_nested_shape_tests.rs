@@ -75,7 +75,7 @@ fn nested_show_eq_cmp_sort_and_count_keep_original_generic_types() {
                 .position(|candidate| *candidate == name)
                 .expect("actual supplied structural operation");
             let (parameters, result, witnesses) =
-                crate::vm::admission::pending_shape(&machine)
+                crate::admission::machine::pending_shape(&machine)
                     .expect("actual nested invocation shape");
             assert_eq!(parameters.len(), arguments.len());
             assert_eq!(witnesses.len(), 1, "one original Token source binder");

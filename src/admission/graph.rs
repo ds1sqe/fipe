@@ -4,6 +4,7 @@
 use crate::typed::lowering::Derived;
 mod source_run;
 
+use super::machine;
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::{
     ir::{self, owned::Forest},
@@ -42,7 +43,7 @@ enum CallResult {
 struct DefaultSource {
     call: usize,
     part: Option<usize>,
-    evidence: crate::vm::admission::DefaultLeafEvidence,
+    evidence: machine::DefaultLeafEvidence,
 }
 
 pub(super) struct CallableRoot<'a> {
@@ -57,7 +58,7 @@ pub(super) struct InputRoots<'a> {
     pub(super) callables: Vec<CallableRoot<'a>>,
 }
 type PreparedEntry<'a> = (
-    &'a crate::vm::admission::PreparedProgram,
+    &'a machine::PreparedProgram,
     Option<&'a Value>,
     Option<Rc<EntryFacts>>,
 );
@@ -72,7 +73,7 @@ impl<'a> InputRoots<'a> {
             callables: Vec::new(),
         };
         crate::vm::retained::visit_values(value, meter, |value| {
-            crate::vm::admission::value_references(value, tables, meter)?;
+            machine::value_references(value, tables, meter)?;
             if matches!(value, Value::Function(_)) {
                 meter.nodes(1)?;
                 meter.edges(1)?;
@@ -95,7 +96,7 @@ impl<'a> InputRoots<'a> {
     ) -> Result<Self, RunError> {
         let mut roots = Self::typed(value, expected, tables, prelude, meter)?;
         crate::vm::retained::visit_values(value, meter, |value| {
-            crate::vm::admission::value_references(value, tables, meter)?;
+            machine::value_references(value, tables, meter)?;
             let Value::Function(function) = value else {
                 return Ok(());
             };
@@ -127,7 +128,7 @@ impl<'a> InputRoots<'a> {
         let mut roots = Self {
             callables: Vec::new(),
         };
-        let matches = crate::vm::admission::visit_typed(
+        let matches = machine::visit_typed(
             value,
             expected,
             tables,
@@ -183,12 +184,11 @@ impl<'a> InputRoots<'a> {
                 .as_ref()
                 .map(|forest| &forest.0[0]);
             let instantiated = expected.is_some();
-            let meanings = crate::vm::admission::closure_context(
+            let meanings = machine::closure_context(
                 program, shapes, closure, expected, meter,
             )?;
             meter.nodes(2)?;
-            let mut prototype =
-                crate::vm::admission::Prototype::new(Rc::clone(meter))?;
+            let mut prototype = machine::Prototype::new(Rc::clone(meter))?;
             let shape = shapes
                 .get(closure.body)
                 .and_then(Option::as_ref)
@@ -199,7 +199,7 @@ impl<'a> InputRoots<'a> {
                     },
                 })?;
             prototype.retain_root(program, shape, closure, &meanings.0)?;
-            crate::vm::admission::visit_closure_parts(
+            machine::visit_closure_parts(
                 program,
                 shapes,
                 closure,
@@ -213,7 +213,7 @@ impl<'a> InputRoots<'a> {
                         &ty.0[0],
                         &program.tables.borrow(),
                     )?;
-                    let valid = crate::vm::admission::inspect_typed(
+                    let valid = machine::inspect_typed(
                         value,
                         &ty.0[0],
                         &program.tables.borrow(),
@@ -227,7 +227,7 @@ impl<'a> InputRoots<'a> {
                                 return Ok(());
                             }
                             if !instantiated
-                                && !crate::vm::admission::concrete_type(
+                                && !machine::concrete_type(
                                     &expected.0[0],
                                     meter,
                                 )?
@@ -319,7 +319,7 @@ impl<'a> InputRoots<'a> {
     #[cfg(test)]
     pub(super) fn calls_prepared(
         &self,
-        prepared: &'a crate::vm::admission::PreparedProgram,
+        prepared: &'a machine::PreparedProgram,
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
         meter: &Rc<RunMeter>,
@@ -338,7 +338,7 @@ impl<'a> InputRoots<'a> {
     /// the VM does once main returns.
     pub(super) fn calls_applied(
         &self,
-        prepared: &'a crate::vm::admission::PreparedProgram,
+        prepared: &'a machine::PreparedProgram,
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
         input: Option<&'a Value>,
@@ -360,7 +360,7 @@ impl<'a> InputRoots<'a> {
     /// prepared owner supplies pending initializers, never source main.
     pub(super) fn calls_root(
         &self,
-        prepared: &'a crate::vm::admission::PreparedProgram,
+        prepared: &'a machine::PreparedProgram,
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
         entry: Option<(&'a Value, Option<&'a Value>)>,
@@ -426,10 +426,9 @@ impl<'a> InputRoots<'a> {
             facts,
             prelude: match prepared {
                 Some(prepared) => prepared.retained_prelude(meter)?,
-                None => crate::vm::admission::checked_prelude(
-                    &program.tables.borrow(),
-                    meter,
-                )?,
+                None => {
+                    machine::checked_prelude(&program.tables.borrow(), meter)?
+                }
             },
             input,
             input_complete: true,
@@ -481,11 +480,11 @@ impl<'a> InputRoots<'a> {
                         meter.work(1)?;
                         meter.nodes(1)?;
                         let mut entries = Vec::new();
-                        crate::vm::admission::guard_test_contexts(
+                        machine::guard_test_contexts(
                             program,
                             shapes,
                             guard,
-                            crate::vm::admission::TestReach::References,
+                            machine::TestReach::References,
                             meter,
                             |body, meanings, direct| {
                                 let mut arguments = Vec::new();
@@ -523,7 +522,7 @@ impl<'a> InputRoots<'a> {
                         .map_err(|_| meter.refuse(super::RunBound::Work))?,
                 )?;
                 if !references.contains(&(body, 0)) {
-                    let discovered = crate::vm::admission::program_references(
+                    let discovered = machine::program_references(
                         program,
                         shapes,
                         &[body],
@@ -619,7 +618,7 @@ impl<'a> InputRoots<'a> {
                     } else {
                         meter.nodes(2)?;
                         meter.edges(1)?;
-                        let shape = crate::vm::admission::call_context(
+                        let shape = machine::call_context(
                             program,
                             shapes,
                             (body, block),
@@ -641,16 +640,15 @@ impl<'a> InputRoots<'a> {
                     let mut completed = Vec::new();
                     let mut complete = true;
                     if matches!(callee, crate::mir::Callee::Body(_)) {
-                        let (target, meanings) =
-                            crate::vm::admission::emitted_body_context(
-                                program,
-                                shapes,
-                                (body, block),
-                                None,
-                                &meanings.0,
-                                Some(&shape),
-                                meter,
-                            )?;
+                        let (target, meanings) = machine::emitted_body_context(
+                            program,
+                            shapes,
+                            (body, block),
+                            None,
+                            &meanings.0,
+                            Some(&shape),
+                            meter,
+                        )?;
                         let arguments = call_sources(
                             &mut trace,
                             program,
@@ -793,8 +791,8 @@ impl<'a> InputRoots<'a> {
                         )?;
                         complete &= ready;
                         meter.edges(1)?;
-                        completed.push(if let crate::vm::admission::DefaultPartKind::Leaf(leaf) = trace.defaults[root].kind {
-                            CallResult::DefaultLeaf(DefaultSource {call, part: None, evidence: crate::vm::admission::DefaultLeafEvidence {
+                        completed.push(if let crate::admission::machine::DefaultPartKind::Leaf(leaf) = trace.defaults[root].kind {
+                            CallResult::DefaultLeaf(DefaultSource {call, part: None, evidence: crate::admission::machine::DefaultLeafEvidence {
                                 leaf, selected: trace.defaults[root].selected.as_ref().map(|selected| (selected.0, selected.1.row)),
                                 intrinsic: trace.defaults[root].intrinsic,
                             }})
@@ -835,7 +833,7 @@ impl<'a> InputRoots<'a> {
                             .native_walk_rows(program, live, call, meter)?;
                         complete &= w;
                         if let Some(evidence) =
-                            crate::vm::admission::native_default_output(
+                            crate::admission::machine::native_default_output(
                                 program,
                                 (body, block),
                                 &shape,
@@ -852,13 +850,11 @@ impl<'a> InputRoots<'a> {
                                 },
                             ));
                         }
-                        if let Some(callback) =
-                            crate::vm::admission::native_callback(
-                                program,
-                                *declaration,
-                                meter,
-                            )?
-                        {
+                        if let Some(callback) = machine::native_callback(
+                            program,
+                            *declaration,
+                            meter,
+                        )? {
                             let (entered, results, ready) = trace
                                 .native_callback_application(
                                     program,
@@ -1252,10 +1248,8 @@ struct Demand<'f> {
 /// Other types, including containers and opaque parameters, retain their source.
 /// The argument holding a callback native's original collection, as the VM
 /// natives read it (`fold init f items`, `sort by desc items`).
-const fn collection_parameter(
-    callback: crate::vm::admission::NativeCallback,
-) -> usize {
-    use crate::vm::admission::NativeCallback;
+const fn collection_parameter(callback: machine::NativeCallback) -> usize {
+    use machine::NativeCallback;
     match callback {
         NativeCallback::Fold | NativeCallback::Sort => 2,
         _ => 1,
@@ -1522,12 +1516,10 @@ impl NativeOutputKind {
         }
     }
     /// The callback whose invocation owns a selection's element schema.
-    const fn selector(self) -> crate::vm::admission::NativeCallback {
+    const fn selector(self) -> machine::NativeCallback {
         match self {
-            Self::SortSequence { .. } => {
-                crate::vm::admission::NativeCallback::Sort
-            }
-            _ => crate::vm::admission::NativeCallback::Filter,
+            Self::SortSequence { .. } => machine::NativeCallback::Sort,
+            _ => machine::NativeCallback::Filter,
         }
     }
 }
@@ -1564,7 +1556,7 @@ struct DefaultPart<'a> {
     call: usize,
     parent: Option<usize>,
     schema: Rc<Forest>,
-    kind: crate::vm::admission::DefaultPartKind,
+    kind: machine::DefaultPartKind,
     selected: Option<Rc<(usize, crate::compile::dispatch::Selected)>>,
     intrinsic: Option<usize>,
     children: Vec<usize>,
@@ -1585,26 +1577,24 @@ struct DefaultPart<'a> {
 pub(super) struct EntryFacts(Vec<(usize, usize)>);
 impl EntryFacts {
     pub(super) fn collect(
-        prepared: &crate::vm::admission::PreparedProgram,
+        prepared: &machine::PreparedProgram,
         machine: &crate::vm::Machine,
         meter: &Rc<RunMeter>,
     ) -> Result<Self, RunError> {
         let program = prepared.program();
         let mut facts = Self::default();
-        if !crate::vm::admission::idle(machine)
+        if !machine::idle(machine)
             || prepared.has_initializers(machine, meter)?
         {
             return Ok(facts);
         }
-        for global in crate::vm::admission::constructor_globals(
-            program,
-            program.main,
-            meter,
-        )? {
+        for global in
+            machine::constructor_globals(program, program.main, meter)?
+        {
             meter.work(1)?;
             if let Some(key) = prepared
                 .known_global(machine, program, global, meter)?
-                .and_then(crate::vm::admission::switch_value_key)
+                .and_then(machine::switch_value_key)
             {
                 if facts.0.is_empty() {
                     meter.nodes(1)?;
@@ -1697,9 +1687,7 @@ impl Feasible {
             }
         }
         if !globals.is_empty() || retained.is_some() {
-            for global in crate::vm::admission::constructor_globals(
-                program, index, meter,
-            )? {
+            for global in machine::constructor_globals(program, index, meter)? {
                 meter.work(
                     u64::try_from(globals.len())
                         .map_err(|_| meter.refuse(RunBound::Work))?,
@@ -1743,11 +1731,9 @@ impl Feasible {
                         .position(|index| *index == global)
                         .and_then(|slot| state[body.locals.len() + slot])
                 }
-                Operand::Const(constant) => {
-                    crate::vm::admission::switch_value_key(
-                        program.constants.get(constant).ok_or_else(invalid)?,
-                    )
-                }
+                Operand::Const(constant) => machine::switch_value_key(
+                    program.constants.get(constant).ok_or_else(invalid)?,
+                ),
                 Operand::Capture(_) | Operand::Hidden(_) => None,
             })
         };
@@ -1794,7 +1780,7 @@ impl Feasible {
             for statement in &block.statements {
                 meter.work(1)?;
                 if !globals.is_empty()
-                    && crate::vm::admission::may_initialize(
+                    && machine::may_initialize(
                         program,
                         Some(statement),
                         &block.terminator,
@@ -1841,7 +1827,7 @@ impl Feasible {
                 }
             }
             if !globals.is_empty()
-                && crate::vm::admission::may_initialize(
+                && machine::may_initialize(
                     program,
                     None,
                     &block.terminator,
@@ -1868,41 +1854,40 @@ impl Feasible {
                             .map_err(|_| meter.refuse(RunBound::Work))?,
                     )?;
                     // A call cannot invalidate a global fact when none is known.
-                    let preserves = state[body.locals.len()..]
-                        .iter()
-                        .all(Option::is_none)
-                        || match callee {
-                            crate::mir::Callee::Host(_) => true,
-                            crate::mir::Callee::Native(declaration)
-                                if shapes
-                                    .get(index)
-                                    .is_some_and(Option::is_some) =>
-                            {
-                                let shape = crate::vm::admission::call_context(
-                                    program,
-                                    shapes,
-                                    (index, from),
-                                    meanings,
-                                    meter,
-                                )?;
-                                crate::vm::admission::native_callback(
-                                    program,
-                                    *declaration,
-                                    meter,
-                                )?
-                                .is_none()
-                                    && matches!(
-                                    crate::vm::admission::native_members(
+                    let preserves =
+                        state[body.locals.len()..].iter().all(Option::is_none)
+                            || match callee {
+                                crate::mir::Callee::Host(_) => true,
+                                crate::mir::Callee::Native(declaration)
+                                    if shapes
+                                        .get(index)
+                                        .is_some_and(Option::is_some) =>
+                                {
+                                    let shape = machine::call_context(
+                                        program,
+                                        shapes,
+                                        (index, from),
+                                        meanings,
+                                        meter,
+                                    )?;
+                                    machine::native_callback(
                                         program,
                                         *declaration,
-                                        &shape,
-                                        meter
-                                    )?,
-                                    crate::vm::admission::NativeMembers::None
-                                )
-                            }
-                            _ => false,
-                        };
+                                        meter,
+                                    )?
+                                    .is_none()
+                                        && matches!(
+                                            machine::native_members(
+                                                program,
+                                                *declaration,
+                                                &shape,
+                                                meter
+                                            )?,
+                                            machine::NativeMembers::None
+                                        )
+                                }
+                                _ => false,
+                            };
                     if !preserves {
                         forget_globals(&mut state)?;
                     }
@@ -2180,7 +2165,7 @@ pub(super) struct Trace<'a> {
     defaults: Vec<DefaultPart<'a>>,
     shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
     machine: Option<&'a crate::vm::Machine>,
-    prepared: Option<&'a crate::vm::admission::PreparedProgram>,
+    prepared: Option<&'a machine::PreparedProgram>,
     facts: Option<Rc<EntryFacts>>,
     prelude: Rc<Prelude>,
     /// The input main's last line is applied to, and whether that
@@ -2253,13 +2238,13 @@ impl<'a> Trace<'a> {
         slot: Option<usize>,
         meter: &Rc<RunMeter>,
     ) -> Result<usize, RunError> {
-        use crate::vm::admission::{DefaultPartKind as Kind, DefaultTarget};
+        use machine::{DefaultPartKind as Kind, DefaultTarget};
         let invalid = || RunError::InvalidReference {
             at: Locator::default(),
         };
         let site = self.calls.get(call).ok_or_else(invalid)?.site;
         let ty = schema.0.first().ok_or_else(invalid)?;
-        let plan = crate::vm::admission::default_part_plan(
+        let plan = machine::default_part_plan(
             program,
             self.shapes,
             site,
@@ -2322,7 +2307,7 @@ impl<'a> Trace<'a> {
             let selected = Rc::clone(
                 self.defaults[index].selected.as_ref().ok_or_else(invalid)?,
             );
-            if let Some(target) = crate::vm::admission::default_target(
+            if let Some(target) = machine::default_target(
                 program,
                 self.shapes,
                 &selected,
@@ -2433,7 +2418,7 @@ impl<'a> Trace<'a> {
         meter: &Rc<RunMeter>,
     ) -> Result<usize, RunError> {
         let owner = &self.calls[call];
-        let schema = crate::vm::admission::default_output_type(
+        let schema = machine::default_output_type(
             program,
             self.shapes,
             owner.site,
@@ -2470,7 +2455,7 @@ impl<'a> Trace<'a> {
         call: usize,
         meter: &Rc<RunMeter>,
     ) -> Result<(usize, bool, Vec<usize>), RunError> {
-        use crate::vm::admission::DefaultPartKind as Kind;
+        use machine::DefaultPartKind as Kind;
         let mut root = None;
         for (index, part) in self.defaults.iter().enumerate() {
             meter.work(1)?;
@@ -2798,7 +2783,7 @@ impl<'a> Trace<'a> {
     ) -> Result<Option<MainStores>, RunError> {
         if !self
             .prepared
-            .is_some_and(crate::vm::admission::PreparedProgram::retained)
+            .is_some_and(machine::PreparedProgram::retained)
         {
             return Ok(None);
         }
@@ -2937,7 +2922,7 @@ impl<'a> Trace<'a> {
             }
             if self
                 .prepared
-                .is_some_and(crate::vm::admission::PreparedProgram::retained)
+                .is_some_and(machine::PreparedProgram::retained)
             {
                 meter.work(
                     u64::try_from(self.applied.len())
@@ -3019,7 +3004,7 @@ impl<'a> Trace<'a> {
             )?;
         }
         let owner = &self.contexts[context];
-        let ty = crate::vm::admission::local_context(
+        let ty = machine::local_context(
             program,
             self.shapes,
             owner.body,
@@ -3027,7 +3012,7 @@ impl<'a> Trace<'a> {
             &owner.meanings.0,
             meter,
         )?;
-        let shape = Rc::new(crate::vm::admission::input_application(
+        let shape = Rc::new(machine::input_application(
             ty.0.first().ok_or_else(|| RunError::InvalidReference {
                 at: Locator::default(),
             })?,
@@ -3131,7 +3116,7 @@ impl<'a> Trace<'a> {
             .get(call.context)
             .ok_or_else(invalid)?
             .meanings;
-        let selected = crate::vm::admission::dispatched_adapter_context(
+        let selected = machine::dispatched_adapter_context(
             program,
             self.shapes,
             (call.site, &meanings.0),
@@ -3140,8 +3125,7 @@ impl<'a> Trace<'a> {
             &self.prelude,
             meter,
         )?;
-        let Some(crate::vm::admission::DispatchedRow::Declared(declaration)) =
-            selected
+        let Some(machine::DispatchedRow::Declared(declaration)) = selected
         else {
             return Ok(None);
         };
@@ -3318,7 +3302,7 @@ impl<'a> Trace<'a> {
         (body, block): (usize, usize),
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
-        use crate::vm::admission::SiteCode;
+        use machine::SiteCode;
         let invalid = || RunError::InvalidReference {
             at: Locator {
                 body: Some(body),
@@ -3335,8 +3319,8 @@ impl<'a> Trace<'a> {
         for index in 0..=current.statements.len() {
             meter.work(1)?;
             let code = current.statements.get(index).map_or_else(
-                || crate::vm::admission::terminator_code(&current.terminator),
-                crate::vm::admission::statement_code,
+                || machine::terminator_code(&current.terminator),
+                machine::statement_code,
             );
             match code {
                 SiteCode::Nothing | SiteCode::Call => {}
@@ -3422,7 +3406,7 @@ impl<'a> Trace<'a> {
                 at: Locator::default(),
             }
         })?;
-        let witnesses = crate::vm::admission::site_witnesses(
+        let witnesses = machine::site_witnesses(
             program,
             owner.body,
             &owner.meanings.0,
@@ -3430,11 +3414,11 @@ impl<'a> Trace<'a> {
             meter,
         )?;
         let mut tests = Vec::new();
-        crate::vm::admission::predicate_test_contexts(
+        machine::predicate_test_contexts(
             program,
             self.shapes,
             (entry, predicate, &witnesses),
-            crate::vm::admission::TestReach::Value,
+            machine::TestReach::Value,
             meter,
             |body, meanings, _| {
                 meter.nodes(1)?;
@@ -3674,7 +3658,7 @@ impl<'a> Trace<'a> {
                 ..
             } => {
                 let creator = self.contexts.get(context).ok_or_else(invalid)?;
-                let (_, _, ready, _) = crate::vm::admission::aggregate_schema(
+                let (_, _, ready, _) = machine::aggregate_schema(
                     program,
                     self.shapes,
                     (creator.body, block, statement),
@@ -3690,8 +3674,7 @@ impl<'a> Trace<'a> {
             ValueSource::DefaultLeaf(source) => {
                 let (producer_type, producer_ready) =
                     self.default_leaf_schema(source, meter)?;
-                if source.evidence.leaf
-                    != crate::vm::admission::DefaultLeaf::Sequence
+                if source.evidence.leaf != machine::DefaultLeaf::Sequence
                     || layout != MapLayout::Sequence(0)
                     || !typework::types_equal(producer_type, input, meter)?
                 {
@@ -3775,7 +3758,7 @@ impl<'a> Trace<'a> {
                 constructor,
             } => (Some((meaning, constructor)), 1),
         };
-        let fields = crate::vm::admission::mapped_output_fields(
+        let fields = machine::mapped_output_fields(
             (input, owner.shape.result()),
             invocation,
             record,
@@ -3932,9 +3915,9 @@ impl<'a> Trace<'a> {
                 }
             })?;
             let leaf = match part.kind {
-                crate::vm::admission::DefaultPartKind::Leaf(leaf) => Some(leaf),
-                crate::vm::admission::DefaultPartKind::Array(0) => {
-                    Some(crate::vm::admission::DefaultLeaf::Sequence)
+                machine::DefaultPartKind::Leaf(leaf) => Some(leaf),
+                machine::DefaultPartKind::Array(0) => {
+                    Some(machine::DefaultLeaf::Sequence)
                 }
                 _ => None,
             };
@@ -3942,7 +3925,7 @@ impl<'a> Trace<'a> {
                 return Ok(ValueSource::DefaultLeaf(DefaultSource {
                     call: part.call,
                     part: Some(index),
-                    evidence: crate::vm::admission::DefaultLeafEvidence {
+                    evidence: machine::DefaultLeafEvidence {
                         leaf,
                         selected: part
                             .selected
@@ -3999,7 +3982,7 @@ impl<'a> Trace<'a> {
                 kind: AggregateKind::Array | AggregateKind::Repeat,
             } => {
                 let creator = self.contexts.get(context).ok_or_else(invalid)?;
-                let (_, _, ready, _) = crate::vm::admission::aggregate_schema(
+                let (_, _, ready, _) = machine::aggregate_schema(
                     program,
                     self.shapes,
                     (creator.body, block, statement),
@@ -4045,8 +4028,7 @@ impl<'a> Trace<'a> {
             ValueSource::DefaultLeaf(source) => {
                 let (producer_type, _) =
                     self.default_leaf_schema(source, meter)?;
-                if source.evidence.leaf
-                    != crate::vm::admission::DefaultLeaf::Sequence
+                if source.evidence.leaf != machine::DefaultLeaf::Sequence
                     || input_extent != 0
                     || !typework::types_equal(producer_type, input, meter)?
                 {
@@ -4090,7 +4072,7 @@ impl<'a> Trace<'a> {
         )? {
             return Ok(None);
         }
-        if crate::vm::admission::filtered_output_element(
+        if machine::filtered_output_element(
             (input, owner.shape.result()),
             predicate,
             kind.selector(),
@@ -4155,7 +4137,7 @@ impl<'a> Trace<'a> {
                         meter,
                     )?;
                 }
-                crate::vm::admission::native_record_output_value(
+                machine::native_record_output_value(
                     value,
                     input,
                     result,
@@ -4170,16 +4152,15 @@ impl<'a> Trace<'a> {
                 statement,
             } => {
                 let creator = self.contexts.get(context).ok_or_else(invalid)?;
-                let _fields =
-                    crate::vm::admission::native_record_output_fields(
-                        program,
-                        self.shapes,
-                        (creator.body, block, statement),
-                        &creator.meanings.0,
-                        input,
-                        result,
-                        meter,
-                    )?;
+                let _fields = machine::native_record_output_fields(
+                    program,
+                    self.shapes,
+                    (creator.body, block, statement),
+                    &creator.meanings.0,
+                    input,
+                    result,
+                    meter,
+                )?;
             }
             ValueSource::DefaultLeaf(source) => {
                 let (producer_type, _) =
@@ -4187,7 +4168,7 @@ impl<'a> Trace<'a> {
                 if !typework::types_equal(producer_type, input, meter)? {
                     return Err(invalid());
                 }
-                crate::vm::admission::native_record_output_leaf(
+                machine::native_record_output_leaf(
                     source.evidence.leaf,
                     input,
                     result,
@@ -4543,11 +4524,11 @@ impl<'a> Trace<'a> {
         let tables = program.tables.borrow();
         let predicate = Self::guard_predicate(root, &[], &tables, meter)?;
         let witnesses = self.guard_witnesses(root, program, meter)?;
-        crate::vm::admission::test_contexts(
+        machine::test_contexts(
             program,
             self.shapes,
             (Self::guard_entry(root), predicate, &witnesses),
-            crate::vm::admission::TestReach::References,
+            machine::TestReach::References,
             meter,
             |_, _, _| Ok(()),
         )
@@ -4628,7 +4609,7 @@ impl<'a> Trace<'a> {
                 ))
             }
             ValueSource::Value(Value::Function(closure)) => {
-                let meanings = crate::vm::admission::closure_context(
+                let meanings = machine::closure_context(
                     program, shapes, closure, None, meter,
                 )?;
                 meter.nodes(1)?;
@@ -4699,7 +4680,7 @@ impl<'a> Trace<'a> {
                         at: Locator::default(),
                     }
                 })?;
-                let (_, meanings) = crate::vm::admission::emitted_body_context(
+                let (_, meanings) = machine::emitted_body_context(
                     program,
                     shapes,
                     (creator.body, block),
@@ -4771,9 +4752,8 @@ impl<'a> Trace<'a> {
             .get(body)
             .and_then(Option::as_ref)
             .and_then(|context| context.input_contract);
-        let projected = crate::vm::admission::protocol_body_context(
-            program, body, &raw.0, meter,
-        )?;
+        let projected =
+            machine::protocol_body_context(program, body, &raw.0, meter)?;
         let owner = self.insert_view(
             CallableView {
                 source,
@@ -4828,8 +4808,8 @@ impl<'a> Trace<'a> {
     ) -> Result<(Vec<ValueSource<'a>>, Vec<ValueSource<'a>>, bool), RunError>
     {
         use crate::{
+            admission::machine::DispatchedRow,
             mir::{Operand, Rvalue, Statement},
-            vm::admission::DispatchedRow,
         };
         let invalid = || RunError::InvalidReference {
             at: Locator::default(),
@@ -4855,7 +4835,7 @@ impl<'a> Trace<'a> {
             // declared row runs as that native call, which retains each
             // argument's callable parts; any other row stays unmodeled.
             let Some(DispatchedRow::Declared(declaration)) =
-                crate::vm::admission::dispatched_adapter_context(
+                machine::dispatched_adapter_context(
                     program,
                     self.shapes,
                     ((body, block), &meanings.0),
@@ -4883,12 +4863,9 @@ impl<'a> Trace<'a> {
                     return Ok((Vec::new(), Vec::new(), false));
                 }
             }
-            let mut complete = crate::vm::admission::native_callback(
-                program,
-                declaration,
-                meter,
-            )?
-            .is_none();
+            let mut complete =
+                machine::native_callback(program, declaration, meter)?
+                    .is_none();
             let before = current.statements.len();
             for (operand, expected) in args.iter().zip(shape.parameters()) {
                 meter.work(1)?;
@@ -4990,7 +4967,7 @@ impl<'a> Trace<'a> {
                     let ty = match packed {
                         Operand::Local(local) => {
                             meter.nodes(1)?;
-                            Some(Rc::new(crate::vm::admission::local_context(
+                            Some(Rc::new(machine::local_context(
                                 program,
                                 self.shapes,
                                 parent_body,
@@ -5035,7 +5012,7 @@ impl<'a> Trace<'a> {
                     continue;
                 }
             };
-            let selected = crate::vm::admission::dispatched_adapter_context(
+            let selected = machine::dispatched_adapter_context(
                 program,
                 self.shapes,
                 ((body, block), &meanings.0),
@@ -5089,7 +5066,7 @@ impl<'a> Trace<'a> {
                 }) => {
                     let parent =
                         self.contexts.get(context).ok_or_else(invalid)?;
-                    if !crate::vm::admission::constructed_receiver(
+                    if !machine::constructed_receiver(
                         program,
                         self.shapes,
                         (parent.body, block, statement),
@@ -5143,7 +5120,7 @@ impl<'a> Trace<'a> {
         if missing {
             complete = false;
             if let Some(DispatchedRow::Adapter(member, row, target, types)) =
-                crate::vm::admission::dispatched_adapter_context(
+                machine::dispatched_adapter_context(
                     program,
                     self.shapes,
                     ((body, block), &meanings.0),
@@ -5188,7 +5165,7 @@ impl<'a> Trace<'a> {
             ValueSource::Value(value @ Value::Function(closure))
                 if view.supplied == closure.filled.len() =>
             {
-                let expected = crate::vm::admission::invocation_callable(
+                let expected = machine::invocation_callable(
                     shape,
                     &program.tables.borrow(),
                     meter,
@@ -5259,7 +5236,7 @@ impl<'a> Trace<'a> {
                         at: Locator::default(),
                     }
                 })?;
-                let (_, meanings) = crate::vm::admission::emitted_body_context(
+                let (_, meanings) = machine::emitted_body_context(
                     program,
                     self.shapes,
                     (creator.body, block),
@@ -5309,7 +5286,7 @@ impl<'a> Trace<'a> {
                         at: Locator::default(),
                     })?
                     .predicate;
-                crate::vm::admission::entry_witnesses(
+                machine::entry_witnesses(
                     program,
                     body,
                     &view.meanings.0,
@@ -5331,7 +5308,7 @@ impl<'a> Trace<'a> {
                         at: Locator::default(),
                     })?
                     .predicate;
-                crate::vm::admission::entry_witnesses(
+                machine::entry_witnesses(
                     program,
                     context.body,
                     &context.meanings.0,
@@ -5350,16 +5327,15 @@ impl<'a> Trace<'a> {
                         at: Locator::default(),
                     }
                 })?;
-                let (body, meanings) =
-                    crate::vm::admission::emitted_body_context(
-                        program,
-                        self.shapes,
-                        (creator.body, block),
-                        Some(statement),
-                        &creator.meanings.0,
-                        None,
-                        meter,
-                    )?;
+                let (body, meanings) = machine::emitted_body_context(
+                    program,
+                    self.shapes,
+                    (creator.body, block),
+                    Some(statement),
+                    &creator.meanings.0,
+                    None,
+                    meter,
+                )?;
                 let tables = program.tables.borrow();
                 let predicate = &tables
                     .entries
@@ -5368,7 +5344,7 @@ impl<'a> Trace<'a> {
                         at: Locator::default(),
                     })?
                     .predicate;
-                crate::vm::admission::entry_witnesses(
+                machine::entry_witnesses(
                     program,
                     body,
                     &meanings.0,
@@ -5470,11 +5446,11 @@ impl<'a> Trace<'a> {
             let witnesses = self.guard_witnesses(job.root, program, meter)?;
             let mut tests = Vec::new();
             meter.nodes(1)?;
-            crate::vm::admission::test_contexts(
+            machine::test_contexts(
                 program,
                 self.shapes,
                 (entry, predicate, &witnesses),
-                crate::vm::admission::TestReach::Value,
+                machine::TestReach::Value,
                 meter,
                 |body, meanings, _| {
                     meter.nodes(1)?;
@@ -5580,7 +5556,7 @@ impl<'a> Trace<'a> {
                 return Ok(());
             }
         }
-        crate::vm::admission::preflight_value(self.program, value, meter)?;
+        machine::preflight_value(self.program, value, meter)?;
         meter.nodes(1)?;
         meter.edges(1)?;
         meter.work(1)?;
@@ -5682,7 +5658,7 @@ impl<'a> Trace<'a> {
         }
         // A primitive scalar receiver is never a package, and its paired
         // operand shares that type: there is nothing to open.
-        if crate::vm::admission::primitive_local(
+        if machine::primitive_local(
             program,
             self.shapes,
             body,
@@ -5736,7 +5712,7 @@ impl<'a> Trace<'a> {
             let Some(receiver) = receiver else {
                 return Ok(Some(true));
             };
-            let Some(opened) = crate::vm::admission::receiver_openings(
+            let Some(opened) = machine::receiver_openings(
                 program,
                 body,
                 &view.meanings.0,
@@ -5785,15 +5761,13 @@ impl<'a> Trace<'a> {
                     }
                 }
                 (Some(value), ValueSource::Value(other)) => {
-                    if let Some(opened) =
-                        crate::vm::admission::receiver_openings(
-                            program,
-                            body,
-                            &view.meanings.0,
-                            &[value, other],
-                            meter,
-                        )?
-                    {
+                    if let Some(opened) = machine::receiver_openings(
+                        program,
+                        body,
+                        &view.meanings.0,
+                        &[value, other],
+                        meter,
+                    )? {
                         let mut pair = (value, other);
                         for (index, opened) in opened {
                             meter.work(1)?;
@@ -5808,15 +5782,13 @@ impl<'a> Trace<'a> {
                     }
                 }
                 (None, ValueSource::Value(other)) => {
-                    if let Some(opened) =
-                        crate::vm::admission::constructed_pair(
-                            program,
-                            body,
-                            &view.meanings.0,
-                            other,
-                            meter,
-                        )?
-                    {
+                    if let Some(opened) = machine::constructed_pair(
+                        program,
+                        body,
+                        &view.meanings.0,
+                        other,
+                        meter,
+                    )? {
                         kept.push(ValueSource::Value(opened));
                     }
                 }
@@ -5866,7 +5838,7 @@ impl<'a> Trace<'a> {
                 at: Locator::default(),
             }
         })?;
-        crate::vm::admission::constructed_receiver(
+        machine::constructed_receiver(
             program,
             self.shapes,
             (parent.body, block, statement),
@@ -6049,13 +6021,9 @@ impl<'a> Trace<'a> {
             at: Locator::default(),
         };
         Ok(match source {
-            ValueSource::Value(value) => {
-                crate::vm::admission::switch_value_key(value)
-            }
+            ValueSource::Value(value) => machine::switch_value_key(value),
             ValueSource::DefaultPart(index) => {
-                use crate::vm::admission::{
-                    DefaultLeaf, DefaultPartKind as Kind,
-                };
+                use machine::{DefaultLeaf, DefaultPartKind as Kind};
                 match self.defaults.get(index).ok_or_else(invalid)?.kind {
                     Kind::Record { constructor, .. }
                     | Kind::Leaf(DefaultLeaf::Record { constructor, .. }) => {
@@ -6066,11 +6034,10 @@ impl<'a> Trace<'a> {
                 }
             }
             ValueSource::DefaultLeaf(source) => match source.evidence.leaf {
-                crate::vm::admission::DefaultLeaf::Record {
-                    constructor,
-                    ..
-                } => Some(constructor),
-                crate::vm::admission::DefaultLeaf::Integer => Some(0),
+                machine::DefaultLeaf::Record { constructor, .. } => {
+                    Some(constructor)
+                }
+                machine::DefaultLeaf::Integer => Some(0),
                 _ => None,
             },
             ValueSource::MappedOutput(index) => {
@@ -6089,7 +6056,7 @@ impl<'a> Trace<'a> {
                 ..
             } => {
                 let parent = self.contexts.get(context).ok_or_else(invalid)?;
-                crate::vm::admission::switch_aggregate_key(
+                machine::switch_aggregate_key(
                     program,
                     self.shapes,
                     (parent.body, block, statement),
@@ -6123,7 +6090,7 @@ impl<'a> Trace<'a> {
         {
             return Ok(Rc::clone(schema));
         }
-        let schema = crate::vm::admission::outcome_copy_schema(
+        let schema = machine::outcome_copy_schema(
             program,
             self.shapes,
             (parent.body, block, statement),
@@ -6151,7 +6118,7 @@ impl<'a> Trace<'a> {
         let Application { shape, supplied } = applied;
         if shape.parameters().len() > 1 {
             meter.nodes(1)?;
-            let rest = Rc::new(crate::vm::admission::remaining_invocation(
+            let rest = Rc::new(machine::remaining_invocation(
                 shape,
                 1,
                 &program.tables.borrow(),
@@ -6224,7 +6191,7 @@ impl<'a> Trace<'a> {
                 Rc::clone(shape)
             } else {
                 meter.nodes(1)?;
-                Rc::new(crate::vm::admission::remaining_invocation(
+                Rc::new(machine::remaining_invocation(
                     shape,
                     applied,
                     &program.tables.borrow(),
@@ -6262,7 +6229,7 @@ impl<'a> Trace<'a> {
                 .checked_add(count)
                 .ok_or_else(|| meter.refuse(RunBound::Edges))?;
             meter.nodes(1)?;
-            let meanings = Rc::new(crate::vm::admission::supplied_context(
+            let meanings = Rc::new(machine::supplied_context(
                 program,
                 self.shapes,
                 target,
@@ -6472,12 +6439,12 @@ impl<'a> Trace<'a> {
         references: &[(usize, usize)],
         call: usize,
         at: CallSite<'_>,
-        callback: crate::vm::admission::NativeCallback,
+        callback: machine::NativeCallback,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, Vec<CallResult>, bool), RunError> {
         use crate::{
+            admission::machine::NativeCallback,
             mir::{Rvalue, Statement},
-            vm::admission::NativeCallback,
         };
         let CallSite {
             context,
@@ -6524,7 +6491,7 @@ impl<'a> Trace<'a> {
         let (collections, mut ready) =
             self.sources(program, references, query(collection), meter)?;
         meter.nodes(2)?;
-        let invocation = Rc::new(crate::vm::admission::native_callback_shape(
+        let invocation = Rc::new(machine::native_callback_shape(
             program, shape, callback, meter,
         )?);
         // Each element is the callback's last argument (after Fold's accumulator).
@@ -6664,12 +6631,11 @@ impl<'a> Trace<'a> {
                     if AggregateKind::of(value) != Some(kind) {
                         return Err(invalid());
                     }
-                    let (mut operands, known) =
-                        crate::vm::admission::aggregate_operands(
-                            value,
-                            &owner.meanings.0,
-                            meter,
-                        )?;
+                    let (mut operands, known) = machine::aggregate_operands(
+                        value,
+                        &owner.meanings.0,
+                        meter,
+                    )?;
                     match value {
                         Rvalue::Array(_) | Rvalue::Repeat { .. }
                             if sequence => {}
@@ -6700,7 +6666,7 @@ impl<'a> Trace<'a> {
                                 .map_err(|_| meter.refuse(RunBound::Edges))?,
                         )),
                         Rvalue::Repeat { length, .. } => {
-                            crate::vm::admission::repeat_length(
+                            machine::repeat_length(
                                 length,
                                 &owner.meanings.0,
                                 meter,
@@ -6943,13 +6909,13 @@ impl<'a> Trace<'a> {
                         return Err(invalid());
                     }
                     if matches!(source.evidence.leaf,
-                        crate::vm::admission::DefaultLeaf::Record {constructor, ..} if constructor != 0)
+                        machine::DefaultLeaf::Record {constructor, ..} if constructor != 0)
                         && payload
                     {
                         meter.edges(1)?;
                         passthrough.push(original);
                     } else if source.evidence.leaf
-                        == crate::vm::admission::DefaultLeaf::Sequence
+                        == machine::DefaultLeaf::Sequence
                         && callback == NativeCallback::Map
                     {
                         if let Some(output) = self.create_mapped_output(
@@ -6966,12 +6932,12 @@ impl<'a> Trace<'a> {
                             ready = false;
                         }
                     } else if source.evidence.leaf
-                        == crate::vm::admission::DefaultLeaf::Sequence
+                        == machine::DefaultLeaf::Sequence
                         && callback == NativeCallback::Fold
                     {
                         // An empty default runs no callback.
                     } else if source.evidence.leaf
-                        == crate::vm::admission::DefaultLeaf::Sequence
+                        == machine::DefaultLeaf::Sequence
                         && selects
                     {
                         if let Some(output) = self.insert_filtered_output(
@@ -7306,7 +7272,7 @@ impl<'a> Trace<'a> {
         keys: Vec<CallResult>,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, bool), RunError> {
-        use crate::vm::admission::WalkedComparison;
+        use machine::WalkedComparison;
         let (sources, mut complete) =
             self.key_sources(program, references, keys, meter)?;
         let mut targets = Vec::new();
@@ -7317,7 +7283,7 @@ impl<'a> Trace<'a> {
                 ValueSource::Value(value) => Some(value),
                 _ => None,
             };
-            match crate::vm::admission::walked_comparison(
+            match machine::walked_comparison(
                 program,
                 self.shapes,
                 invocation.result(),
@@ -7346,7 +7312,7 @@ impl<'a> Trace<'a> {
         if !structural {
             return Ok((targets, complete));
         }
-        let Some(nested) = crate::vm::admission::nested_comparisons(
+        let Some(nested) = machine::nested_comparisons(
             program,
             self.shapes,
             invocation.result(),
@@ -7445,7 +7411,7 @@ impl<'a> Trace<'a> {
                 at: Locator::default(),
             }
         })?;
-        let ty = crate::vm::admission::local_context(
+        let ty = machine::local_context(
             program,
             self.shapes,
             owner.body,
@@ -7660,7 +7626,7 @@ impl<'a> Trace<'a> {
                             complete &= part.complete
                                 && part.source_complete
                                 && self.calls[part.call].complete;
-                            for child in part.children.iter().filter(|_| !matches!(part.kind, crate::vm::admission::DefaultPartKind::Array(0))) {
+                            for child in part.children.iter().filter(|_| !matches!(part.kind, crate::admission::machine::DefaultPartKind::Array(0))) {
                                 meter.nodes(1)?;
                                 pending.push((typework::copy_type(&self.defaults[*child].schema.0[0], meter)?,
                                     Vec::new(), Some(ValueSource::DefaultPart(*child))));
@@ -7716,10 +7682,10 @@ impl<'a> Trace<'a> {
                             }
                             complete &= owner.complete;
                             let invocation =
-                                crate::vm::admission::native_callback_shape(
+                                crate::admission::machine::native_callback_shape(
                                     program,
                                     &owner.shape,
-                                    crate::vm::admission::NativeCallback::Map,
+                                    crate::admission::machine::NativeCallback::Map,
                                     meter,
                                 )?;
                             let (record, length) = match output.layout {
@@ -7733,7 +7699,7 @@ impl<'a> Trace<'a> {
                                 } => (Some((meaning, constructor)), 1),
                             };
                             let fields =
-                                crate::vm::admission::mapped_output_fields(
+                                crate::admission::machine::mapped_output_fields(
                                     (
                                         owner
                                             .shape
@@ -7815,9 +7781,9 @@ impl<'a> Trace<'a> {
                                             at: Locator::default(),
                                         },
                                     )?;
-                                let invocation = crate::vm::admission::native_callback_shape(program, &owner.shape,
+                                let invocation = crate::admission::machine::native_callback_shape(program, &owner.shape,
                                     selector, meter)?;
-                                let fields = crate::vm::admission::filtered_output_element(
+                                let fields = crate::admission::machine::filtered_output_element(
                                     (owner.shape.parameters().get(collection_parameter(selector)).ok_or_else(|| RunError::InvalidReference {at: Locator::default()})?,
                                     expected), &invocation, selector, input_extent, &self.prelude, &program.tables.borrow(), meter)?;
                                 let Some(fields) = fields else {
@@ -7867,7 +7833,7 @@ impl<'a> Trace<'a> {
                                 });
                             }
                             complete &= producer_ready;
-                            crate::vm::admission::native_record_output_leaf(
+                            crate::admission::machine::native_record_output_leaf(
                                 source.evidence.leaf,
                                 input,
                                 expected,
@@ -7878,7 +7844,7 @@ impl<'a> Trace<'a> {
                         }
                         if matches!(expected, ir::Type::Function { .. }) {
                             let shape =
-                                crate::vm::admission::callable_expectation(
+                                crate::admission::machine::callable_expectation(
                                     expected, meter,
                                 )?;
                             let view = self
@@ -7945,12 +7911,12 @@ impl<'a> Trace<'a> {
                                                 at: Locator::default(),
                                             }
                                         })?;
-                                    let (fields, operands) = crate::vm::admission::native_record_output_fields(
+                                    let (fields, operands) = crate::admission::machine::native_record_output_fields(
                                     program, self.shapes, (parent.body, block, statement),
                                     &parent.meanings.0, input, expected, meter)?;
                                     (fields, operands, true, false)
                                 } else {
-                                    crate::vm::admission::aggregate_schema(
+                                    crate::admission::machine::aggregate_schema(
                                         program,
                                         self.shapes,
                                         (parent.body, block, statement),
@@ -8050,7 +8016,7 @@ impl<'a> Trace<'a> {
                 else {
                     return Err(invalid());
                 };
-                let target = crate::vm::admission::local_context(
+                let target = machine::local_context(
                     program,
                     self.shapes,
                     parent.body,
@@ -8062,9 +8028,7 @@ impl<'a> Trace<'a> {
                     .map_err(Into::into)
             }
             ValueSource::Value(Value::Packed(inner)) => {
-                crate::vm::admission::packed_source_link(
-                    program, source, inner, meter,
-                )
+                machine::packed_source_link(program, source, inner, meter)
             }
             _ => Ok(!identity_layer),
         }
@@ -8284,11 +8248,8 @@ impl<'a> Trace<'a> {
                     continue;
                 }
                 if let Callee::Native(declaration) = callee {
-                    let callback = crate::vm::admission::native_callback(
-                        program,
-                        *declaration,
-                        meter,
-                    )?;
+                    let callback =
+                        machine::native_callback(program, *declaration, meter)?;
                     // A complete call has entered every row it can run:
                     // callbacks and `sort`'s `cmp` rows in
                     // `native_callback_application`, walked, member and
@@ -8296,13 +8257,13 @@ impl<'a> Trace<'a> {
                     // its targets; the worklist below visits each.
                     let closed = callback.is_some()
                         || !matches!(
-                            crate::vm::admission::native_members(
+                            machine::native_members(
                                 program,
                                 *declaration,
                                 &call.shape,
                                 meter,
                             )?,
-                            crate::vm::admission::NativeMembers::Unmodeled
+                            machine::NativeMembers::Unmodeled
                         );
                     if call.complete && closed {
                         // These operations write no globals themselves. Their
@@ -8450,7 +8411,7 @@ impl<'a> Trace<'a> {
         call: usize,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, bool), RunError> {
-        use crate::vm::admission::{NativeMembers, WalkedMember};
+        use machine::{NativeMembers, WalkedMember};
         let owner = &self.calls[call];
         let site = owner.site;
         let shape = Rc::clone(&owner.shape);
@@ -8464,7 +8425,7 @@ impl<'a> Trace<'a> {
             });
         };
         let parameters = shape.parameters();
-        match crate::vm::admission::native_members(
+        match machine::native_members(
             program,
             declaration,
             &shape,
@@ -8495,7 +8456,7 @@ impl<'a> Trace<'a> {
             // `written_read` selects the target's row by its type and
             // calls it with the text, a primitive needing no source.
             NativeMembers::Read(target) => {
-                use crate::vm::admission::{WalkedComparison, WalkedMember};
+                use machine::{WalkedComparison, WalkedMember};
                 let ir::Type::Meaning { index, .. } = target else {
                     return Ok((Vec::new(), false));
                 };
@@ -8507,10 +8468,10 @@ impl<'a> Trace<'a> {
                 if !written.contains(&index) {
                     return Ok((Vec::new(), true));
                 }
-                if !crate::vm::admission::concrete_type(shape.result(), meter)? {
+                if !machine::concrete_type(shape.result(), meter)? {
                     return Ok((Vec::new(), false));
                 }
-                match crate::vm::admission::walked_row(
+                match machine::walked_row(
                     program,
                     self.shapes,
                     (WalkedMember::Read, shape.result()),
@@ -8544,11 +8505,11 @@ impl<'a> Trace<'a> {
         &mut self,
         program: &crate::mir::Program,
         live: bool,
-        member: crate::vm::admission::WalkedMember,
+        member: machine::WalkedMember,
         shape: &crate::vm::shape::InvocationShape,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, bool), RunError> {
-        use crate::vm::admission::WalkedComparison;
+        use machine::WalkedComparison;
         let labels = member.labels();
         let parameters = shape.parameters();
         let Some(written) = Self::written_receivers(program, labels, meter)?
@@ -8565,7 +8526,7 @@ impl<'a> Trace<'a> {
                 self.walk_modeled(program, labels, parameters, meter)?,
             ));
         };
-        if !crate::vm::admission::concrete_type(shape.result(), meter)? {
+        if !machine::concrete_type(shape.result(), meter)? {
             return Ok((Vec::new(), false));
         }
         // The row is entered with no argument sources.
@@ -8574,7 +8535,7 @@ impl<'a> Trace<'a> {
                 return Ok((Vec::new(), false));
             }
         }
-        match crate::vm::admission::walked_row(
+        match machine::walked_row(
             program,
             self.shapes,
             (member, shape.result()),
@@ -8606,9 +8567,7 @@ impl<'a> Trace<'a> {
         shape: &crate::vm::shape::InvocationShape,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, bool), RunError> {
-        use crate::vm::admission::{
-            DefaultTarget, WalkedComparison, WalkedMember,
-        };
+        use machine::{DefaultTarget, WalkedComparison, WalkedMember};
         let result = shape.result();
         let Some(written) =
             Self::written_receivers(program, &["add", "zero"], meter)?
@@ -8629,13 +8588,13 @@ impl<'a> Trace<'a> {
         }
         if !matches!(result, ir::Type::Meaning { arguments, .. } if arguments.is_empty())
             || !self.data_only(program, result, meter)?
-            || crate::vm::admission::opaque_meaning(program, result)
+            || machine::opaque_meaning(program, result)
             || !Self::prelude_arguments(program, shape.parameters(), meter)?
         {
             return Ok((Vec::new(), false));
         }
         let WalkedComparison::Definition(body, meanings, _) =
-            crate::vm::admission::walked_row(
+            machine::walked_row(
                 program,
                 self.shapes,
                 (WalkedMember::Add, result),
@@ -8651,7 +8610,7 @@ impl<'a> Trace<'a> {
         else {
             return Ok((Vec::new(), false));
         };
-        let zero = crate::vm::admission::sum_zero_target(
+        let zero = machine::sum_zero_target(
             program,
             self.shapes,
             site,
@@ -8708,7 +8667,7 @@ impl<'a> Trace<'a> {
         if (!live
             && !self
                 .prepared
-                .is_some_and(crate::vm::admission::PreparedProgram::retained))
+                .is_some_and(machine::PreparedProgram::retained))
             || program
                 .receiver_contexts
                 .get(body)
@@ -8872,7 +8831,7 @@ impl<'a> Trace<'a> {
         parameters: &[ir::Type],
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, bool), RunError> {
-        use crate::vm::admission::{WalkedComparison, WalkedMember};
+        use machine::{WalkedComparison, WalkedMember};
         // ponytail: the same visit cap as `walk_modeled`.
         const VISITS: usize = 64;
         let member = match labels {
@@ -8926,7 +8885,7 @@ impl<'a> Trace<'a> {
                     if !arguments.is_empty() {
                         return Ok((targets, false));
                     }
-                    match crate::vm::admission::walked_row(
+                    match machine::walked_row(
                         program,
                         self.shapes,
                         (member, &result),
@@ -9073,7 +9032,7 @@ impl<'a> Trace<'a> {
         fields: &[usize],
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
-        let Some(ty) = crate::vm::admission::parameter_type(
+        let Some(ty) = machine::parameter_type(
             program,
             self.shapes,
             place.0,
@@ -9373,10 +9332,7 @@ fn borrowed_values<'a>(
         machine: None,
         prepared: None,
         facts: None,
-        prelude: crate::vm::admission::checked_prelude(
-            &program.tables.borrow(),
-            meter,
-        )?,
+        prelude: machine::checked_prelude(&program.tables.borrow(), meter)?,
         input: None,
         input_complete: true,
         roots: Vec::new(),

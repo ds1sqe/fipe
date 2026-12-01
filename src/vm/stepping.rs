@@ -110,7 +110,7 @@ impl Machine {
     }
 
     /// Hand out what a step ended with, after the stops it queued.
-    pub(super) fn queue(
+    pub(crate) fn queue(
         &mut self,
         settled: Option<Outcome<Result<Value, Fault>>>,
     ) {
@@ -191,7 +191,7 @@ impl Machine {
 
 impl Machine {
     /// Push the stage's next body as a fresh frame.
-    pub(super) fn enter_next(
+    pub(crate) fn enter_next(
         &mut self,
         program: &mir::Program,
     ) -> Result<(), Fault> {
@@ -322,7 +322,7 @@ impl super::Machine {
     }
 }
 
-pub(super) fn apply_instantiation(
+pub fn apply_instantiation(
     body: &crate::mir::Body,
     shape: &crate::compile::admission::BodyShape,
     meanings: &mut Forest,
@@ -379,7 +379,7 @@ pub(super) fn apply_instantiation(
     Ok(())
 }
 
-pub(super) enum SpecializationError {
+pub enum SpecializationError {
     ShapeMismatch,
     Reason(crate::value::Reason),
 }
@@ -401,7 +401,7 @@ impl From<SpecializationError> for crate::value::Reason {
     }
 }
 
-pub(super) fn specialize_meanings(
+pub fn specialize_meanings(
     (body, shape): (&crate::mir::Body, &crate::compile::admission::BodyShape),
     meanings: &mut Forest,
     actual: &Type,

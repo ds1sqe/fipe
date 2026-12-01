@@ -7,11 +7,11 @@ use alloc::rc::Rc;
 
 /// A checked entry consumed after its selected initializers, in place of main.
 #[derive(Debug)]
-pub(super) struct RetainedCall {
-    pub(super) root: crate::value::Value,
-    pub(super) input: Option<crate::value::Value>,
-    pub(super) shape: InvocationShape,
-    pub(super) modules: alloc::vec::Vec<bool>,
+pub struct RetainedCall {
+    pub(crate) root: crate::value::Value,
+    pub(crate) input: Option<crate::value::Value>,
+    pub(crate) shape: InvocationShape,
+    pub(crate) modules: alloc::vec::Vec<bool>,
 }
 impl RetainedCall {
     pub(super) fn allows_module(&self, module: usize) -> bool {

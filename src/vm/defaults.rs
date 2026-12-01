@@ -44,7 +44,7 @@ fn assemble(mut completed: Build, ctx: &Ctx<'_>) -> Result<Value, Reason> {
     })
 }
 
-pub(super) fn selection(
+pub fn selection(
     tables: &ir::Tables,
     prelude: &crate::value::Prelude,
     member: Option<usize>,
@@ -83,14 +83,14 @@ fn written(
     )
 }
 
-pub(super) fn array_length(length: &ir::Type) -> Option<usize> {
+pub fn array_length(length: &ir::Type) -> Option<usize> {
     let ir::Type::Number(length) = length else {
         return None;
     };
     Some(usize::try_from(length.to_u64().unwrap_or(0)).unwrap_or(0))
 }
 
-pub(super) fn parts<'a>(
+pub fn parts<'a>(
     parts: impl Iterator<Item = &'a ir::Type>,
     parameters: &[usize],
     arguments: &[ir::Type],

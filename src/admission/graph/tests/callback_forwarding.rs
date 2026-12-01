@@ -117,7 +117,7 @@ fn callback_result_growth(stored_collection: bool) {
             &Rc::new(RunMeter::new(RunLimits::default())),
         )
         .unwrap();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &[wrapper.body],
@@ -179,11 +179,11 @@ fn projected_primitive_parameters_do_not_certify_missing_opaque_or_callable_sour
     assert_eq!(program.bodies[probe.body].arity, 4);
     let fuel = machine.charged();
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let meanings = crate::vm::admission::closure_context(
+    let meanings = crate::admission::machine::closure_context(
         program, &shapes, probe, None, &meter,
     )
     .unwrap();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &[probe.body],
@@ -223,7 +223,7 @@ fn projected_primitive_parameters_do_not_certify_missing_opaque_or_callable_sour
         machine: Some(&machine),
         prepared: None,
         facts: None,
-        prelude: crate::vm::admission::checked_prelude(
+        prelude: crate::admission::machine::checked_prelude(
             &program.tables.borrow(),
             &meter,
         )
@@ -349,7 +349,7 @@ fn recursive_forwarding_canonicalizes_callback_sources_without_merging_distinct_
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,
@@ -474,7 +474,7 @@ fn mixed_borrowed_and_constructed_containers_keep_both_callback_routes() {
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,
@@ -573,7 +573,7 @@ fn all_neutral_branched_callees_forward_the_original_function_argument() {
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,

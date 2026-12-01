@@ -121,7 +121,7 @@ fn inactive_native_callback_output(then: bool, chain: bool) {
     );
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         code,
         &[],
@@ -131,11 +131,11 @@ fn inactive_native_callback_output(then: bool, chain: bool) {
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -331,7 +331,7 @@ fn inactive_native_callback_output(then: bool, chain: bool) {
         unreachable!()
     };
     *arguments.last_mut().unwrap() = ir::Type::Unit;
-    assert!(matches!(crate::vm::admission::native_record_output_value(borrowed,
+    assert!(matches!(crate::admission::machine::native_record_output_value(borrowed,
         input_type, &wrong.0[0], &program.tables.borrow(), &meter),
         Err(RunError::InvalidInputReference {..})),
         "a changed actually retained field cannot use phantom-argument relaxation");
@@ -420,7 +420,7 @@ fn two_outcome_copies_in_one_block_have_independent_schema_proofs() {
         program.bodies[program.main].blocks.iter().enumerate()
     {
         for statement in 0..current.statements.len() {
-            if crate::vm::admission::outcome_passthrough(
+            if crate::admission::machine::outcome_passthrough(
                 program,
                 (program.main, block, statement),
                 &meter,
@@ -500,7 +500,7 @@ fn two_outcome_copies_in_one_block_have_independent_schema_proofs() {
         "projecting a copied field still validates its schema"
     );
     drop(trace);
-    let (_, _, predecessor) = crate::vm::admission::outcome_passthrough(
+    let (_, _, predecessor) = crate::admission::machine::outcome_passthrough(
         program,
         (program.main, block, statement),
         &meter,
@@ -527,7 +527,7 @@ fn two_outcome_copies_in_one_block_have_independent_schema_proofs() {
         .push(Statement::Assign(target, Rvalue::Use(operand)));
     body.blocks[active].nodes.insert(index, node);
     assert!(
-        crate::vm::admission::outcome_passthrough(
+        crate::admission::machine::outcome_passthrough(
             program,
             (program.main, active, index),
             &meter,
@@ -570,7 +570,7 @@ fn an_outcome_copy_without_a_constructor_source_stays_incomplete() {
     {
         for statement in 0..current.statements.len() {
             if let Some((_, _, predecessor)) =
-                crate::vm::admission::outcome_passthrough(
+                crate::admission::machine::outcome_passthrough(
                     program,
                     (program.main, block, statement),
                     &meter,

@@ -27,7 +27,7 @@ fn original_prefix_only_closures_project_from_actual_callable_without_caller() {
         Rc::new(RunMeter::new(RunLimits::default())),
     )
     .unwrap();
-    let mut machine = super::super::Machine::new(None);
+    let mut machine = crate::vm::Machine::new(None);
     let mut mapping = Vec::new();
     // Run the original prefix-only representation, retaining the actual join
     // mapping so later checked metadata names those same physical bodies.

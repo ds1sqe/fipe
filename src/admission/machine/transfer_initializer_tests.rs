@@ -49,7 +49,7 @@ fn transfer_selects_only_pending_initializers_needed_by_unset_reads() {
         program.globals[a].is_none(),
         "module store is the initializer"
     );
-    let mut machine = super::super::Machine::new(None);
+    let mut machine = crate::vm::Machine::new(None);
     machine.globals.resize(tables.definitions.len(), None);
     machine.initialized.resize(tables.modules.len(), false);
     drop(tables);

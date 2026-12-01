@@ -476,7 +476,7 @@ mod conservative_flow {
                 publish(&mut source, "r: Result<Integer, String> = Err \"e\"");
             let meter = Rc::new(RunMeter::new(RunLimits::default()));
             let mut machine = crate::vm::Machine::new(None);
-            let prepared = crate::vm::admission::prepare_program(
+            let prepared = crate::admission::machine::prepare_program(
                 &machine,
                 &first,
                 &[],
@@ -488,7 +488,7 @@ mod conservative_flow {
             let (_, owners, first) =
                 prepared.finish(&[], &meter).unwrap().install(&mut machine);
             assert!(matches!(
-                crate::vm::admission::run_installed(&mut machine),
+                crate::admission::machine::run_installed(&mut machine),
                 crate::embed::Outcome::Done(Ok(_))
             ));
             let mut next = publish(&mut source, "Ok x = r\n\"s\"");
@@ -498,7 +498,7 @@ mod conservative_flow {
                 let program = &mut Rc::get_mut(&mut next.0).unwrap().program;
                 program.inits.push((0, program.main));
             }
-            let prepared = crate::vm::admission::prepare_program(
+            let prepared = crate::admission::machine::prepare_program(
                 &machine,
                 &next,
                 &owners,
@@ -516,7 +516,7 @@ mod conservative_flow {
             );
             let (_, owners, next) =
                 prepared.finish(&[], &meter).unwrap().install(&mut machine);
-            let paused = crate::vm::admission::prepare_program(
+            let paused = crate::admission::machine::prepare_program(
                 &machine,
                 &next,
                 &owners,

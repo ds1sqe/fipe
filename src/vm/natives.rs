@@ -136,7 +136,7 @@ impl Ctx<'_> {
 /// The meaning a shared label is declared for, where the value alone
 /// cannot tell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Of {
+pub enum Of {
     Integer,
     F32,
     F64,
@@ -150,7 +150,7 @@ pub(super) enum Of {
 
 /// One native, by what it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Native {
+pub enum Native {
     Add,
     Sub,
     Mul,
@@ -220,23 +220,23 @@ pub(super) enum Native {
 
 /// The dispatch members a walk by tag consults, by index.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Members {
-    pub(super) eq: Option<usize>,
-    pub(super) cmp: Option<usize>,
-    pub(super) show: Option<usize>,
-    pub(super) default: Option<usize>,
-    pub(super) add: Option<usize>,
-    pub(super) zero: Option<usize>,
-    pub(super) len: Option<usize>,
-    pub(super) read: Option<usize>,
-    pub(super) concat: Option<usize>,
+pub struct Members {
+    pub(crate) eq: Option<usize>,
+    pub(crate) cmp: Option<usize>,
+    pub(crate) show: Option<usize>,
+    pub(crate) default: Option<usize>,
+    pub(crate) add: Option<usize>,
+    pub(crate) zero: Option<usize>,
+    pub(crate) len: Option<usize>,
+    pub(crate) read: Option<usize>,
+    pub(crate) concat: Option<usize>,
 }
 
 /// The natives of one tables, by declaration index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Natives {
     table: Vec<Option<Native>>,
-    pub(super) members: Members,
+    pub(crate) members: Members,
     pub(super) dispatches: usize,
     checked: bool,
 }
@@ -253,7 +253,7 @@ impl Natives {
     /// Construct only the reached intrinsic subset after source correspondence.
     /// Unused declarations are deliberately left uninstalled; runtime uses this
     /// exact table rather than subsequently invoking the legacy eager constructor.
-    pub(super) fn checked(
+    pub(crate) fn checked(
         tables: &ir::Tables,
         used: &[usize],
         work: &typework::Work,
@@ -281,7 +281,7 @@ impl Natives {
         })
     }
 
-    pub(super) fn checked_one(
+    pub(crate) fn checked_one(
         tables: &ir::Tables,
         index: usize,
         work: &typework::Work,
@@ -396,7 +396,7 @@ impl Natives {
     }
 }
 
-pub(super) fn cmp_member(
+pub fn cmp_member(
     tables: &ir::Tables,
     work: &typework::Work,
 ) -> Result<Option<usize>, Reason> {
@@ -409,7 +409,7 @@ pub(super) fn cmp_member(
     Ok(members(tables).cmp)
 }
 
-pub(super) fn default_member(
+pub fn default_member(
     tables: &ir::Tables,
     work: &typework::Work,
 ) -> Result<Option<usize>, Reason> {
@@ -451,7 +451,7 @@ fn result_of(ty: &ir::Type, tables: &ir::Tables) -> Of {
     of_type(ty, tables)
 }
 
-pub(super) fn of_type(ty: &ir::Type, tables: &ir::Tables) -> Of {
+pub fn of_type(ty: &ir::Type, tables: &ir::Tables) -> Of {
     checked_of_type(ty, tables).expect("a checked native result type")
 }
 fn checked_of_type(ty: &ir::Type, tables: &ir::Tables) -> Option<Of> {
@@ -490,7 +490,7 @@ fn choose(declaration: &ir::Declaration, tables: &ir::Tables) -> Native {
 }
 
 impl Native {
-    pub(super) const fn callback(self) -> Option<Callback> {
+    pub(crate) const fn callback(self) -> Option<Callback> {
         match self {
             Self::Map => Some(Callback::Map),
             Self::Then => Some(Callback::Then),

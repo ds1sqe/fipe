@@ -31,7 +31,7 @@ fn genuine_nested_call_projects_parameters_result_and_witnesses_once() {
         Rc::new(RunMeter::new(RunLimits::default())),
     )
     .unwrap();
-    let mut machine = super::super::Machine::new(None);
+    let mut machine = crate::vm::Machine::new(None);
     let outcome = evaluate_prepared(
         &mut machine,
         &compiled.program,
@@ -63,7 +63,7 @@ fn genuine_nested_call_projects_parameters_result_and_witnesses_once() {
         .iter()
         .rev()
         .find_map(|frame| {
-            if let super::super::Frame::Body(frame) = frame {
+            if let crate::vm::Frame::Body(frame) = frame {
                 Some(frame)
             } else {
                 None
@@ -151,7 +151,7 @@ fn genuine_nested_call_projects_parameters_result_and_witnesses_once() {
     assert!(
         matches!(done.as_slice(),[Value::Int(7),Value::Text(text)] if text.as_str()=="s")
     );
-    let mut legacy = super::super::Machine::new(None);
+    let mut legacy = crate::vm::Machine::new(None);
     assert!(matches!(
         legacy.run(&compiled.program),
         Outcome::Request(Request::Call { .. })

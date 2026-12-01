@@ -28,7 +28,7 @@ impl Machine {
     }
 
     /// Pay `units`, or Fault `Budget` (at the caller's node).
-    pub(super) const fn pay(&mut self, units: u64) -> Result<(), Reason> {
+    pub(crate) const fn pay(&mut self, units: u64) -> Result<(), Reason> {
         let left = self.left();
         if units <= left {
             self.charged = self.charged.saturating_add(units);

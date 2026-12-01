@@ -235,14 +235,10 @@ fn accepted_excess_application_specializes_the_returned_callable_own_parameter()
             };
             for frame in &machine.frames {
                 match frame {
-                    super::super::Frame::Body(frame)
-                        if frame.body == factory =>
-                    {
+                    crate::vm::Frame::Body(frame) if frame.body == factory => {
                         factory_seen = true;
                     }
-                    super::super::Frame::Body(frame)
-                        if frame.body == generic =>
-                    {
+                    crate::vm::Frame::Body(frame) if frame.body == generic => {
                         returned_seen = true;
                         assert_eq!(frame.locals[1], Value::Int(7));
                         let Type::Parameter(parameter) =
@@ -269,8 +265,8 @@ fn accepted_excess_application_specializes_the_returned_callable_own_parameter()
                             );
                         }
                     }
-                    super::super::Frame::Native(frame) => {
-                        if matches!(&frame.pending, super::super::pending::Pending::Apply {rest: Some(rest), ..}
+                    crate::vm::Frame::Native(frame) => {
+                        if matches!(&frame.pending, crate::vm::pending::Pending::Apply {rest: Some(rest), ..}
                             if rest.as_slice() == [Value::Int(7)])
                         {
                             excess_seen = true;
@@ -288,11 +284,11 @@ fn accepted_excess_application_specializes_the_returned_callable_own_parameter()
                             }
                         }
                     }
-                    super::super::Frame::Body(_) => (),
+                    crate::vm::Frame::Body(_) => (),
                 }
             }
             match stop {
-                super::super::Stop::Request(Request::Call {
+                crate::vm::Stop::Request(Request::Call {
                     declaration,
                     arguments,
                     ..
@@ -314,15 +310,14 @@ fn accepted_excess_application_specializes_the_returned_callable_own_parameter()
                     }
                     machine.answer(Reply::Value(Ok(Value::Int(9))));
                 }
-                super::super::Stop::Done(result) => {
+                crate::vm::Stop::Done(result) => {
                     assert!(factory_seen && returned_seen && excess_seen);
                     assert_eq!(requests, 1);
                     assert!(matches!(result, Ok(Value::Int(9))));
                     return (result, machine.charged());
                 }
-                super::super::Stop::Before(_)
-                | super::super::Stop::After(_, _) => (),
-                super::super::Stop::Request(_) => {
+                crate::vm::Stop::Before(_) | crate::vm::Stop::After(_, _) => (),
+                crate::vm::Stop::Request(_) => {
                     panic!("only original kind is requested")
                 }
             }

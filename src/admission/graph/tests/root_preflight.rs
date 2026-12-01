@@ -42,7 +42,8 @@ fn stored_preflight_memo_pays_first_traversal_and_each_lookup() {
     let program = &code.0.program;
     let mut trace = preflight_trace(program, &machine);
     let direct = Rc::new(RunMeter::new(RunLimits::default()));
-    crate::vm::admission::preflight_value(program, &value, &direct).unwrap();
+    crate::admission::machine::preflight_value(program, &value, &direct)
+        .unwrap();
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
     trace.preflight_stored(&value, &meter).unwrap();
     let first = meter.charges();
@@ -265,7 +266,7 @@ fn root_entry_does_not_grant_main_store_or_input_privileges() {
     let code = report.executable().unwrap();
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         code,
         &[],
@@ -275,11 +276,11 @@ fn root_entry_does_not_grant_main_store_or_input_privileges() {
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -325,7 +326,7 @@ fn root_entry_does_not_grant_main_store_or_input_privileges() {
 
 #[test]
 fn ordinary_retained_root_enters_and_proves_its_written_walk() {
-    use crate::vm::admission::{
+    use crate::admission::machine::{
         prepare_program, run_installed, ReferenceOrigins,
     };
     let mut source = crate::admission::CheckedSession::new(
@@ -379,7 +380,7 @@ fn ordinary_retained_root_enters_and_proves_its_written_walk() {
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
@@ -509,7 +510,7 @@ fn actual_call_edges_activate_existing_contexts_without_reentering_retained_code
     let code = report.executable().unwrap();
     let machine = Machine::new(None);
     let setup = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         code,
         &[],
@@ -519,11 +520,11 @@ fn actual_call_edges_activate_existing_contexts_without_reentering_retained_code
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &setup,
     )

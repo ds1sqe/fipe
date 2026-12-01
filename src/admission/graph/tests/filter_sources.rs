@@ -88,7 +88,7 @@ fn active_filter_output(compact: bool) {
     }
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &[],
@@ -98,11 +98,11 @@ fn active_filter_output(compact: bool) {
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -298,7 +298,7 @@ fn receiver_preflight_follows_an_actual_capture_of_the_whole_filtered_sequence()
     let fuel = control.charged();
     let machine = Machine::new(None);
     let setup = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &[],
@@ -309,11 +309,11 @@ fn receiver_preflight_follows_an_actual_capture_of_the_whole_filtered_sequence()
     .unwrap();
     let program = prepared.program();
     assert_eq!(program.bodies[saved.body].node, saved_node);
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &setup,
     )
@@ -627,7 +627,7 @@ fn selection_chain(map: bool, case: SelectionCase) {
     }
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &[],
@@ -637,11 +637,11 @@ fn selection_chain(map: bool, case: SelectionCase) {
     )
     .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )

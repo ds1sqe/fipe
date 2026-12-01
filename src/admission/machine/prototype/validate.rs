@@ -1,8 +1,8 @@
-use crate::value::typework::{copy_type, types_equal};
-use crate::vm::admission::{
+use crate::admission::machine::{
     closure_context, inspect_typed, ir, Forest, ProofStep, Prototype,
     PrototypeNamespace, Rc, Type,
 };
+use crate::value::typework::{copy_type, types_equal};
 
 impl<'a> Prototype<'a> {
     fn solved_source(
@@ -109,7 +109,7 @@ impl<'a> Prototype<'a> {
         }
         Ok(true)
     }
-    pub(in crate::vm::admission) fn consistent_values_step(
+    pub(in crate::admission::machine) fn consistent_values_step(
         &mut self,
         callbacks: alloc::vec::Vec<(&'a crate::value::Value, Forest)>,
         tables: &ir::Tables,

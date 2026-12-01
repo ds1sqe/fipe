@@ -16,7 +16,7 @@ use alloc::{string::String, vec::Vec};
 use core::cmp::Ordering;
 
 #[derive(Debug)]
-pub(super) enum Walk {
+pub enum Walk {
     Eq {
         work: Vec<(Value, Value, Option<Forest>)>,
     },
@@ -35,20 +35,20 @@ pub(super) enum Walk {
 }
 
 #[derive(Debug)]
-pub(super) enum Order {
+pub enum Order {
     Pair(Value, Value, Option<Forest>),
     Decided(Ordering),
 }
 
 #[derive(Debug)]
-pub(super) enum Piece {
+pub enum Piece {
     Value(Value, bool, Option<Forest>),
     Text(String),
 }
 
 /// A value under construction from its parts' defaults.
 #[derive(Debug)]
-pub(super) struct Build {
+pub struct Build {
     pub(super) shape: Shape,
     pub(super) parts: Vec<ir::Type>,
     pub(super) built: Vec<Value>,

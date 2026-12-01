@@ -100,7 +100,7 @@ fn returned_partial_adapters_project_body_results_without_changing_stored_callab
                         unreachable!()
                     };
                     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-                    crate::vm::admission::closure_context(
+                    crate::admission::machine::closure_context(
                         program, &shapes, closure, None, &meter,
                     )
                     .unwrap();
@@ -111,7 +111,7 @@ fn returned_partial_adapters_project_body_results_without_changing_stored_callab
                         members: used.members,
                         work: used.work,
                     };
-                    crate::vm::admission::closure_context(
+                    crate::admission::machine::closure_context(
                         program,
                         &shapes,
                         closure,
@@ -122,7 +122,7 @@ fn returned_partial_adapters_project_body_results_without_changing_stored_callab
                     // With no callable specialization, the peel is the last
                     // allocating step: one less edge refuses its final layer.
                     assert!(matches!(
-                        crate::vm::admission::closure_context(
+                        crate::admission::machine::closure_context(
                             program,
                             &shapes,
                             closure,
@@ -139,7 +139,7 @@ fn returned_partial_adapters_project_body_results_without_changing_stored_callab
                     ));
                 }
                 let (parameters, _, _) =
-                    crate::vm::admission::pending_shape(&machine).unwrap();
+                    crate::admission::machine::pending_shape(&machine).unwrap();
                 assert_eq!(parameters.len(), 1);
                 let prelude = Prelude::new(&program.tables.borrow());
                 let mut roots = InputRoots::collect(
@@ -232,7 +232,7 @@ fn returned_partial_adapters_project_body_results_without_changing_stored_callab
                         }
                     })
                     .collect::<Vec<_>>();
-                let references = crate::vm::admission::program_references(
+                let references = crate::admission::machine::program_references(
                     program,
                     &shapes,
                     &bodies,
@@ -282,7 +282,7 @@ fn returned_partial_adapters_project_body_results_without_changing_stored_callab
         ));
         if checked {
             let (parameters, result, witnesses) =
-                crate::vm::admission::pending_shape(&machine).unwrap();
+                crate::admission::machine::pending_shape(&machine).unwrap();
             let prelude =
                 Prelude::new(&machine.program().unwrap().tables.borrow());
             assert_eq!(parameters.len(), 3);
@@ -437,7 +437,7 @@ fn partial_views_preserve_consumed_scalar_witnesses() {
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,
@@ -633,7 +633,7 @@ fn borrowed_full_calls_keep_filled_and_new_callback_sources_distinct() {
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,

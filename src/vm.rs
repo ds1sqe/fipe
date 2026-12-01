@@ -9,29 +9,28 @@
 //! driven by the same loop. One machine serves a session: its globals
 //! are the accepted lines' values and each line's program indexes the
 //! shared tables.
-pub(crate) mod admission;
 mod assign;
 mod budget;
-mod calls;
+pub(crate) mod calls;
 mod casts;
-mod defaults;
-mod dispatch;
+pub(crate) mod defaults;
+pub(crate) mod dispatch;
 mod drive;
 mod entries;
-mod fits;
+pub(crate) mod fits;
 mod frames;
-mod globals;
+pub(crate) mod globals;
 mod immediate;
-mod merge;
-mod natives;
+pub(crate) mod merge;
+pub(crate) mod natives;
 mod order;
-mod pending;
+pub(crate) mod pending;
 mod predicates;
-mod resource;
+pub(crate) mod resource;
 pub(crate) mod retained;
 pub(crate) mod shape;
-mod step;
-mod stepping;
+pub(crate) mod step;
+pub(crate) mod stepping;
 mod walk;
 
 use crate::{
@@ -114,7 +113,7 @@ pub fn input_spot(program: &mir::Program) -> Result<ir::Type, InputError> {
     borrowed_input_spot(program, &tables).cloned()
 }
 
-fn borrowed_input_spot<'a>(
+pub(crate) fn borrowed_input_spot<'a>(
     program: &'a mir::Program,
     tables: &'a ir::Tables,
 ) -> Result<&'a ir::Type, InputError> {
@@ -146,7 +145,7 @@ fn borrowed_input_spot<'a>(
 /// Host input over the run in progress: owed to the function the last
 /// line of node `line` makes, or applied to it.
 #[derive(Debug)]
-enum Input {
+pub(crate) enum Input {
     Owed { value: Value, line: usize },
     Applied { line: usize },
 }
@@ -154,15 +153,15 @@ enum Input {
 /// Which body of a run is in progress: a module's init, by its
 /// position in `Program.inits`, or the main.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stage {
+pub(crate) enum Stage {
     Init(usize),
     Main,
 }
 
 #[derive(Debug)]
-struct EnvironmentEntry {
-    key: usize,
-    value: Value,
+pub(crate) struct EnvironmentEntry {
+    pub(crate) key: usize,
+    pub(crate) value: Value,
     /// Original live frame index, body and With node; absent in legacy mode.
     #[cfg_attr(
         not(test),
@@ -171,46 +170,47 @@ struct EnvironmentEntry {
             reason = "read only by the test-only `vm::retained::visit_environment`"
         )
     )]
-    origin: Option<(usize, usize, usize)>,
+    pub(crate) origin: Option<(usize, usize, usize)>,
 }
 
 /// The machine of one session.
 #[derive(Debug)]
 pub struct Machine {
     /// Each value definition's stored value, by definition index.
-    globals: Vec<Option<Value>>,
+    pub(crate) globals: Vec<Option<Value>>,
     /// Which modules ran their init body, by module index.
-    initialized: Vec<bool>,
+    pub(crate) initialized: Vec<bool>,
     /// The units each run may spend; `None` is unbounded.
     budget: Option<u64>,
     charged: u64,
     pub(crate) ordinary_resources: bool,
-    admission_meter: Option<Rc<crate::meter::RunMeter>>,
-    admission_shapes: Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
-    frames: frames::Frames,
+    pub(crate) admission_meter: Option<Rc<crate::meter::RunMeter>>,
+    pub(crate) admission_shapes:
+        Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
+    pub(crate) frames: frames::Frames,
     /// The natives, chosen once per tables; rebuilt when the tables grew.
-    natives: Option<(usize, Rc<Natives>)>,
+    pub(crate) natives: Option<(usize, Rc<Natives>)>,
     /// The prelude's meanings, found once per tables.
-    prelude: Option<(usize, Rc<Prelude>)>,
+    pub(crate) prelude: Option<(usize, Rc<Prelude>)>,
     /// The body of the run in progress; `None` between runs.
-    stage: Option<Stage>,
+    pub(crate) stage: Option<Stage>,
     /// The host call an owed reply answers.
-    waiting: Option<Owed>,
+    pub(crate) waiting: Option<Owed>,
     /// The `with` keys and values open, outermost first.
-    environment: Vec<EnvironmentEntry>,
+    pub(crate) environment: Vec<EnvironmentEntry>,
     /// Every program run so far, joined: the bodies frames and function
     /// values index.
-    program: Option<Rc<mir::Program>>,
+    pub(crate) program: Option<Rc<mir::Program>>,
     /// Whether the run in progress was begun stepped.
-    stepping: bool,
+    pub(crate) stepping: bool,
     /// The stops a stepped run reached and has not handed out yet.
-    stops: VecDeque<Stop>,
+    pub(crate) stops: VecDeque<Stop>,
     /// Each main expression line's value in the run in progress or the
     /// last one, with the line's IR node.
     lines: Vec<(usize, Value)>,
     /// The host input of the run in progress, if it takes one.
-    input: Option<Input>,
-    retained_entry: Option<retained::RetainedCall>,
+    pub(crate) input: Option<Input>,
+    pub(crate) retained_entry: Option<retained::RetainedCall>,
 }
 
 impl Drop for Machine {
@@ -231,7 +231,7 @@ impl Drop for Machine {
     }
 }
 
-fn release_program(program: &mut Option<Rc<mir::Program>>) {
+pub(crate) fn release_program(program: &mut Option<Rc<mir::Program>>) {
     if let Some(mut program) = program.take() {
         if Rc::strong_count(&program) == 1 {
             crate::compile::admission::drain_program(Rc::make_mut(
@@ -275,10 +275,10 @@ pub(crate) enum Return {
 #[derive(Debug)]
 pub(crate) struct Owed {
     back: Return,
-    expected: resource::Frozen,
-    shape: Option<shape::InvocationShape>,
-    refused: bool,
-    site: Fault,
+    pub(crate) expected: resource::Frozen,
+    pub(crate) shape: Option<shape::InvocationShape>,
+    pub(crate) refused: bool,
+    pub(crate) site: Fault,
 }
 
 /// What a step decided.
@@ -292,7 +292,7 @@ pub(crate) enum Flow {
 }
 
 impl Machine {
-    fn truncate_globals(&mut self, from: usize) {
+    pub(crate) fn truncate_globals(&mut self, from: usize) {
         let from = from.min(self.globals.len());
         for value in self.globals.drain(from..).flatten() {
             crate::value::resource::Values::drain(value);
@@ -494,7 +494,7 @@ impl Machine {
         Ok(self.advance(&program))
     }
 
-    fn admit_input(
+    pub(crate) fn admit_input(
         &mut self,
         program: &mir::Program,
         input: &Value,
@@ -553,7 +553,7 @@ impl Machine {
         self.admission_meter.is_some() || !self.admission_shapes.is_empty()
     }
 
-    fn reset_run(&mut self) {
+    pub(crate) fn reset_run(&mut self) {
         self.retained_entry = None;
         self.charged = 0;
         self.frames.clear();
@@ -581,7 +581,7 @@ impl Machine {
         self.program.as_deref()
     }
 
-    fn joined(&self) -> Rc<mir::Program> {
+    pub(crate) fn joined(&self) -> Rc<mir::Program> {
         Rc::clone(self.program.as_ref().expect("a program ran"))
     }
 
@@ -649,7 +649,7 @@ impl Machine {
 
     /// Step the run until it ends or asks the host; each body of the
     /// stage in turn, from an empty frame stack.
-    fn advance(
+    pub(crate) fn advance(
         &mut self,
         program: &mir::Program,
     ) -> Outcome<Result<Value, Fault>> {
@@ -745,7 +745,7 @@ impl Machine {
         }
     }
 
-    fn end(&mut self) {
+    pub(crate) fn end(&mut self) {
         self.retained_entry = None;
         self.frames.clear();
         self.clear_environment();
@@ -840,7 +840,7 @@ impl Machine {
         }))
     }
 
-    fn resource_work(&self) -> typework::Work {
+    pub(crate) fn resource_work(&self) -> typework::Work {
         let left = self.budget.map(|limit| limit.saturating_sub(self.charged));
         self.admission_meter
             .as_ref()
@@ -904,7 +904,7 @@ impl Machine {
 
     /// Size the globals and modules to the tables; refresh the natives
     /// and the prelude when the tables grew.
-    fn prepare(&mut self, program: &mir::Program) {
+    pub(crate) fn prepare(&mut self, program: &mir::Program) {
         let tables = program.tables.borrow();
         if self.globals.len() < tables.definitions.len() {
             self.globals.resize(tables.definitions.len(), None);

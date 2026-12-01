@@ -226,7 +226,7 @@ fn admit_projection(guarded_supported: bool) {
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,
@@ -668,7 +668,7 @@ fn guarded_admit_rebuilds_actual_nested_binding_capture_paths() {
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,

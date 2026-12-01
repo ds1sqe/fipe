@@ -1,9 +1,9 @@
-use crate::value::typework;
 #[cfg(test)]
-use crate::vm::admission::closure_context;
-use crate::vm::admission::{
+use crate::admission::machine::closure_context;
+use crate::admission::machine::{
     ir, Forest, Prototype, PrototypeNamespace, Rc, Type,
 };
+use crate::value::typework;
 use crate::vm::shape::project_context;
 
 impl<'a> Prototype<'a> {
@@ -149,7 +149,7 @@ impl<'a> Prototype<'a> {
         }
         Ok(())
     }
-    pub(in crate::vm::admission) fn view(
+    pub(in crate::admission::machine) fn view(
         &mut self,
         program: &crate::mir::Program,
         shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
@@ -266,7 +266,7 @@ impl<'a> Prototype<'a> {
         clippy::excessive_nesting,
         reason = "nesting ratchet: restructure when this function is next changed"
     )]
-    pub(in crate::vm::admission) fn projected(
+    pub(in crate::admission::machine) fn projected(
         &self,
         root: &crate::types::Type,
     ) -> Result<Forest, crate::admission::RunError> {

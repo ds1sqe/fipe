@@ -26,7 +26,7 @@ pub(super) enum After {
 /// A composite predicate in progress: the stack of combinators above
 /// the leaf being decided.
 #[derive(Debug)]
-pub(super) struct Run {
+pub struct Run {
     stack: Vec<Node>,
     value: Value,
     after: After,

@@ -246,7 +246,7 @@ fn refused_entry_preserves_entire_old_machine_and_fuel() {
     assert!(fuel > 0);
     let program = Rc::clone(&owner.installed.as_ref().unwrap().code.0.owner);
     let before = snapshot(&owner);
-    assert!(crate::vm::admission::pending_shape(&owner.machine).is_some());
+    assert!(crate::admission::machine::pending_shape(&owner.machine).is_some());
     let refusals = [
         owner.begin(&missing, RunLimits::default()),
         owner.begin_with_input(&arity, Value::Int(1), RunLimits::default()),

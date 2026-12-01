@@ -84,7 +84,7 @@ fn actual_external_default_override_and_resource_schema_cannot_issue_intrinsic_l
                     crate::mir::Callee::Host(index) => *index == declaration,
                     crate::mir::Callee::Native(index) => matches!(
                         checked_native(program, *index, &meter),
-                        Ok(super::super::natives::Native::Default(_))
+                        Ok(crate::vm::natives::Native::Default(_))
                     ),
                     crate::mir::Callee::Derived {
                         kind: ir::Derived::Default,

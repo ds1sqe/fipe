@@ -12,7 +12,7 @@ use crate::{
 };
 use alloc::{rc::Rc, vec::Vec};
 
-pub(super) fn switch_key(value: &Value) -> Option<usize> {
+pub fn switch_key(value: &Value) -> Option<usize> {
     match value {
         Value::Record(record) => Some(record.constructor),
         Value::Packed(packed) => Some(match packed.source_type() {
@@ -28,7 +28,7 @@ pub(super) fn switch_key(value: &Value) -> Option<usize> {
 
 impl Machine {
     /// One step of the top frame.
-    pub(super) fn step(
+    pub(crate) fn step(
         &mut self,
         program: &mir::Program,
     ) -> Result<Flow, Fault> {

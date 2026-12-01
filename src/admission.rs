@@ -4,6 +4,7 @@ pub(crate) mod cache;
 mod graph;
 mod input;
 mod interface;
+pub(crate) mod machine;
 pub(crate) mod producer;
 mod profile;
 mod runtime;

@@ -168,7 +168,7 @@ fn active_map_output(distinct: bool, chain: bool) {
         "the mapper emits the exact callback with its original parameter capture");
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         code,
         &[],
@@ -183,11 +183,11 @@ fn active_map_output(distinct: bool, chain: bool) {
         program.bodies[callback.body].node,
         original.bodies[callback.body].node
     );
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -485,7 +485,7 @@ fn active_map_repeat_shares_proof_authority_without_sharing_runtime_closures() {
     );
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &[],
@@ -499,11 +499,11 @@ fn active_map_repeat_shares_proof_authority_without_sharing_runtime_closures() {
         program.bodies[left.body].node,
         original.bodies[left.body].node
     );
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )
@@ -535,7 +535,7 @@ fn active_map_repeat_shares_proof_authority_without_sharing_runtime_closures() {
     let meanings = &trace.contexts[default.context].meanings.0;
     let proof = Rc::new(RunMeter::new(RunLimits::default()));
     assert_eq!(
-        crate::vm::admission::default_leaf_output(
+        crate::admission::machine::default_leaf_output(
             program,
             prepared.shapes(),
             (default.site, meanings),
@@ -585,7 +585,7 @@ fn active_map_repeat_shares_proof_authority_without_sharing_runtime_closures() {
             _ => (),
         }
         let attempt = Rc::new(RunMeter::new(limits));
-        let result = crate::vm::admission::default_leaf_output(
+        let result = crate::admission::machine::default_leaf_output(
             program,
             prepared.shapes(),
             (default.site, meanings),
@@ -722,7 +722,7 @@ fn receiver_preflight_follows_an_actual_closure_capture_into_mapped_results() {
     );
     let machine = Machine::new(None);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let prepared = crate::vm::admission::prepare_program(
+    let prepared = crate::admission::machine::prepare_program(
         &machine,
         &code,
         &[],
@@ -733,11 +733,11 @@ fn receiver_preflight_follows_an_actual_closure_capture_into_mapped_results() {
     .unwrap();
     let program = prepared.program();
     assert_eq!(program.bodies[saved.body].node, original_node);
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &code.0.catalog,
         &meter,
     )

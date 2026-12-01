@@ -165,7 +165,7 @@ fn opaque_polymorphic_children_keep_fixed_results_and_valid_use_specialization()
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
     let boolean = prelude.bool.unwrap();
-    let actual = crate::vm::admission::closure_callable(
+    let actual = crate::admission::machine::closure_callable(
         program,
         &shapes,
         child,
@@ -268,7 +268,7 @@ fn opaque_crossed_parent_and_child_binders_require_finite_consistency() {
     assert!(
         matches!(required,ir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(ir::Type::Parameter(a),ir::Type::Meaning {index,arguments}) if *index==vector&&matches!(arguments.as_slice(),[ir::Type::Parameter(b)] if a==b)))
     );
-    let actual = crate::vm::admission::closure_callable(
+    let actual = crate::admission::machine::closure_callable(
         program,
         &shapes,
         child,
@@ -352,7 +352,7 @@ fn retained_partial_callback_keeps_its_actual_filled_result_constraint() {
         "the original dynamic Value-call stores its supplied slot"
     );
     let program = machine.program().unwrap();
-    let actual = crate::vm::admission::closure_callable(
+    let actual = crate::admission::machine::closure_callable(
         program,
         &shapes,
         child,
@@ -434,7 +434,7 @@ fn retained_alias_scopes_preserve_independent_uses_and_creator_images() {
         parameter: Box::new(parameter),
         result: Box::new(result),
     };
-    let mut proof = crate::vm::admission::Prototype::new(Rc::new(
+    let mut proof = crate::admission::machine::Prototype::new(Rc::new(
         RunMeter::new(RunLimits::default()),
     ))
     .unwrap();
@@ -743,7 +743,7 @@ fn original_distinct_own_formals_preserve_one_shared_structured_image() {
             result: Box::new(ir::Type::Tuple(vec![left, right])),
         }),
     };
-    let mut proof = crate::vm::admission::Prototype::new(Rc::new(
+    let mut proof = crate::admission::machine::Prototype::new(Rc::new(
         RunMeter::new(RunLimits::default()),
     ))
     .unwrap();

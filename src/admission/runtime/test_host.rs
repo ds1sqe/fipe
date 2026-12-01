@@ -287,15 +287,17 @@ pub(super) fn dispatch(
         .expect("registered member");
     // Only checked installs record the call's instantiated shape.
     let unknown = crate::ir::Type::Unit;
-    let (parameters, result, meanings) = crate::vm::admission::pending_shape(
-        machine,
-    )
-    .unwrap_or((&[], &unknown, &[]));
+    let (parameters, result, meanings) =
+        crate::admission::machine::pending_shape(machine).unwrap_or((
+            &[],
+            &unknown,
+            &[],
+        ));
     let mut project = |path: &[crate::value::resource::ResourceStep]| {
         if path.is_empty() {
             machine.pending_resource_type()
         } else {
-            crate::vm::admission::pending_projection(
+            crate::admission::machine::pending_projection(
                 machine,
                 path,
                 Rc::new(RunMeter::new(RunLimits::default())),

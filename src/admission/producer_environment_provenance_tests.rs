@@ -160,7 +160,9 @@ fn actual_generic_captured_shadowed_with_projects_original_types_while_suspended
             assert_eq!(frames(&machine), before_frames);
             assert_eq!(machine.charged(), before_fuel);
             assert_eq!(execution.charges(), before_execution);
-            assert!(crate::vm::admission::pending_shape(&machine).is_some());
+            assert!(
+                crate::admission::machine::pending_shape(&machine).is_some()
+            );
         }
         drop(Values(arguments));
         for (_, value) in environment {

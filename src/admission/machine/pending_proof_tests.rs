@@ -56,7 +56,7 @@ fn pure_owed_projection_and_fit_preserve_waiting_until_original_reply() {
             .expect("checked call retains its original shape");
         (
             machine.charged(),
-            core::ptr::from_ref::<super::super::Owed>(owed) as usize,
+            core::ptr::from_ref::<crate::vm::Owed>(owed) as usize,
             &raw const owed.expected as usize,
             (
                 core::ptr::from_ref::<InvocationShape>(shape) as usize,

@@ -29,7 +29,7 @@ fn answering_a_host_fault_ends_the_fact_lifetime_before_the_terminal_stop() {
     owner
         .answer(&call, Reply::Value(Err("host fault".into())), limits)
         .unwrap();
-    assert!(crate::vm::admission::idle(&owner.machine));
+    assert!(crate::admission::machine::idle(&owner.machine));
     assert!(owner.installed.as_ref().unwrap().facts.is_none());
     // Only a terminal result is queued; there is no remaining Host graph.
     owner

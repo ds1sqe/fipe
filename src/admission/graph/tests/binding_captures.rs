@@ -107,7 +107,7 @@ fn constructed_callback_receiver(known: bool) {
         unreachable!()
     };
     assert!(program.bodies[wrapper.body].blocks.iter().flat_map(|block|&block.statements).any(|statement|matches!(statement,crate::mir::Statement::Assign(_,crate::mir::Rvalue::Construct {fields,..}) if fields.len()==1)));
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &[wrapper.body],
@@ -168,7 +168,7 @@ fn constructed_callback_receiver(known: bool) {
     };
     fields[0] = crate::mir::Operand::Const(usize::MAX);
     assert!(matches!(
-        crate::vm::admission::program_references(
+        crate::admission::machine::program_references(
             &malformed,
             &shapes,
             &[wrapper.body],
@@ -202,7 +202,7 @@ fn constructed_callback_receiver(known: bool) {
                 usize::MAX,
             ),
         );
-        let missing_references = crate::vm::admission::program_references(
+        let missing_references = crate::admission::machine::program_references(
             &missing,
             &shapes,
             &[wrapper.body],
@@ -485,7 +485,7 @@ fn nonprefix_binding_chain(depth: usize, full_quotas: bool) {
             &Rc::new(RunMeter::new(RunLimits::default())),
         )
         .unwrap();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &[wrapper.body],

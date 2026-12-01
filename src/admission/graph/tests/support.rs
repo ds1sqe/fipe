@@ -435,7 +435,7 @@ pub(super) fn receiver_trace(
     let Value::Function(wrapper) = &values[0] else {
         unreachable!()
     };
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &[wrapper.body],
@@ -592,7 +592,7 @@ pub(super) fn receiver_graph(
     let Value::Function(wrapper) = &values[0] else {
         unreachable!()
     };
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &[wrapper.body],

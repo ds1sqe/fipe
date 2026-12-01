@@ -314,7 +314,7 @@ impl<'a> SourceRun<'a, '_> {
             _ => Vec::new(),
         };
         let mut complete = !values.is_empty()
-            || crate::vm::admission::primitive_local(
+            || crate::admission::machine::primitive_local(
                 program,
                 trace.shapes,
                 body,

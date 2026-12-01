@@ -61,7 +61,7 @@ fn genuine_zero_length_array_default_still_calls_element_default_once() {
     let tables = code.program.tables.borrow();
     assert_eq!(tables.declarations[declaration].label, "default");
     let (parameters, result, witnesses) =
-        crate::vm::admission::pending_shape(&machine).unwrap();
+        crate::admission::machine::pending_shape(&machine).unwrap();
     assert!(parameters.is_empty());
     assert_eq!(witnesses.len(), 1);
     let ir::Type::Meaning { index, arguments } = result else {

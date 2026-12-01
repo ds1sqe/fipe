@@ -40,7 +40,7 @@ fn walk(walk: Walk) -> Step {
 /// `sort`: the keys first, by the `by` function, then a stable bottom-up
 /// merge of the positions, each comparison of two keys a move.
 #[derive(Debug)]
-pub(super) struct Sort {
+pub struct Sort {
     items: Rc<Vec<Value>>,
     by: Value,
     desc: bool,
@@ -232,7 +232,7 @@ impl Sort {
 /// `count`: each distinct item in its first order with how often it
 /// occurs, items compared by `eq`.
 #[derive(Debug)]
-pub(super) struct Count {
+pub struct Count {
     items: Rc<Vec<Value>>,
     index: usize,
     distinct: Vec<(Value, usize)>,

@@ -70,13 +70,13 @@ fn fit(
 }
 
 /// A proof-owned source projection; deferred membership still needs a certificate.
-pub(super) struct PackedExpectation {
-    pub(super) source: crate::ir::owned::Forest,
-    pub(super) defer: bool,
+pub struct PackedExpectation {
+    pub(crate) source: crate::ir::owned::Forest,
+    pub(crate) defer: bool,
 }
 /// Inspect domains with scoped Packed evidence. The second result flags an
 /// unresolved membership obligation, never successful admission.
-pub(super) fn inspect<'a>(
+pub fn inspect<'a>(
     value: &'a Value,
     ty: &ir::Type,
     tables: &ir::Tables,

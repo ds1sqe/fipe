@@ -113,7 +113,7 @@ impl<'a> SourceRun<'a, '_> {
                 }
             }
             if item.default.is_some()
-                && crate::vm::admission::reads_global(
+                && crate::admission::machine::reads_global(
                     Some(&block.statements[statement]),
                     &block.terminator,
                     index,
@@ -279,7 +279,7 @@ impl<'a> SourceRun<'a, '_> {
                 SourceWork::emit(pending, ValueSource::Data, &[], goal, meter)?;
             }
             let default = if item.default.is_some()
-                && crate::vm::admission::reads_global(
+                && crate::admission::machine::reads_global(
                     None,
                     &prior.terminator,
                     index,
@@ -323,7 +323,7 @@ impl<'a> SourceRun<'a, '_> {
             .map(|machine| {
                 trace.prepared.map_or_else(
                     || {
-                        crate::vm::admission::known_global(
+                        crate::admission::machine::known_global(
                             machine, program, index, meter,
                         )
                     },
@@ -335,7 +335,7 @@ impl<'a> SourceRun<'a, '_> {
             .transpose()?
             .flatten();
         if let Some(value) = value {
-            crate::vm::admission::value_references(
+            crate::admission::machine::value_references(
                 value,
                 &program.tables.borrow(),
                 meter,

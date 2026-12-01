@@ -40,7 +40,7 @@ fn rvalue(
 }
 
 /// Stop at the first unset global, preserving the original operand order.
-pub(super) fn in_statement(
+pub fn in_statement(
     statement: &Statement,
     visit: &mut impl FnMut(&Operand) -> Result<Option<usize>, Reason>,
 ) -> Result<Option<usize>, Reason> {
@@ -54,7 +54,7 @@ pub(super) fn in_statement(
     }
 }
 
-pub(super) fn in_terminator(
+pub fn in_terminator(
     terminator: &Terminator,
     visit: &mut impl FnMut(&Operand) -> Result<Option<usize>, Reason>,
 ) -> Result<Option<usize>, Reason> {

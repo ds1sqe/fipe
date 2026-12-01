@@ -72,11 +72,11 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
         .prepare_code(report.executable().unwrap(), &setup)
         .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &report.executable().unwrap().0.catalog,
         &setup,
     )
@@ -211,11 +211,11 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
         .prepare_code(array.executable().unwrap(), &meter())
         .unwrap();
     let program = prepared.program();
-    let references = crate::vm::admission::program_generation_references(
+    let references = crate::admission::machine::program_generation_references(
         program,
         prepared.shapes(),
         &[program.main],
-        crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
+        crate::admission::machine::ReferenceOrigins::Bodies(prepared.owners()),
         &array.executable().unwrap().0.catalog,
         &meter(),
     )
@@ -287,15 +287,18 @@ fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
             .prepare_code(report.executable().unwrap(), &setup)
             .unwrap();
         let program = prepared.program();
-        let references = crate::vm::admission::program_generation_references(
-            program,
-            prepared.shapes(),
-            &[program.main],
-            crate::vm::admission::ReferenceOrigins::Bodies(prepared.owners()),
-            &report.executable().unwrap().0.catalog,
-            &setup,
-        )
-        .unwrap();
+        let references =
+            crate::admission::machine::program_generation_references(
+                program,
+                prepared.shapes(),
+                &[program.main],
+                crate::admission::machine::ReferenceOrigins::Bodies(
+                    prepared.owners(),
+                ),
+                &report.executable().unwrap().0.catalog,
+                &setup,
+            )
+            .unwrap();
         let roots = super::super::super::graph::InputRoots {
             callables: Vec::new(),
         };
@@ -366,7 +369,7 @@ fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
     let prepared = owner
         .prepare_code(retained.as_ref().unwrap(), &meter())
         .unwrap();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         prepared.program(),
         prepared.shapes(),
         &[prepared.program().main],

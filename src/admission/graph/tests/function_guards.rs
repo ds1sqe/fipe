@@ -368,7 +368,7 @@ fn repeated_function_guards_preserve_actual_bound_aliases_and_order() {
             &Rc::new(RunMeter::new(RunLimits::default())),
         )
         .unwrap();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &[wrapper.body],
@@ -697,7 +697,7 @@ fn emitted_guard_mapping(known_receiver: bool) {
             closure.body
         })
         .collect::<Vec<_>>();
-    let references = crate::vm::admission::program_references(
+    let references = crate::admission::machine::program_references(
         program,
         &shapes,
         &bodies,
@@ -786,11 +786,11 @@ fn emitted_guard_mapping(known_receiver: bool) {
                 &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
-        crate::vm::admission::test_contexts(
+        crate::admission::machine::test_contexts(
             program,
             &shapes,
             (Trace::guard_entry(guard.root), predicate, &witnesses),
-            crate::vm::admission::TestReach::References,
+            crate::admission::machine::TestReach::References,
             &Rc::new(RunMeter::new(RunLimits::default())),
             |body, _, _| {
                 selected =

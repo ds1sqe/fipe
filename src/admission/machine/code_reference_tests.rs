@@ -152,7 +152,7 @@ fn actual_function_constant_adds_its_physical_body_to_reference_work() {
         Rc::new(RunMeter::new(RunLimits::default())),
     )
     .unwrap();
-    let mut machine = super::super::Machine::new(None);
+    let mut machine = crate::vm::Machine::new(None);
     let mut shapes = Vec::new();
     let outcome = evaluate_prepared(
         &mut machine,

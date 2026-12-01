@@ -107,7 +107,7 @@ fn actual_push_reserves_entry_before_growth_with_independent_quota() {
             }
             assert!(matches!(
                 machine.step(&program),
-                Ok(super::super::Flow::Continue)
+                Ok(crate::vm::Flow::Continue)
             ));
         }
         let meter = Rc::new(RunMeter::new(limits));

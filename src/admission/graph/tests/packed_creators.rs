@@ -28,12 +28,12 @@ fn packed_numeric_creator(generic: bool) {
     );
     let program = machine.program().unwrap();
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let meanings = crate::vm::admission::closure_context(
+    let meanings = crate::admission::machine::closure_context(
         program, &shapes, parent, None, &meter,
     )
     .unwrap();
     let mut symbolic = false;
-    crate::vm::admission::visit_closure_parts(program,&shapes,parent,&meanings.0,&meter,|_,ty|{symbolic=matches!(&ty.0[0],ir::Type::Packed(parts) if parts.iter().any(|part|matches!(part,ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Sum(parts) if parts.len()==2&&parts.iter().all(|part|matches!(part,ir::Type::Parameter(_))))))));Ok(())}).unwrap();
+    crate::admission::machine::visit_closure_parts(program,&shapes,parent,&meanings.0,&meter,|_,ty|{symbolic=matches!(&ty.0[0],ir::Type::Packed(parts) if parts.iter().any(|part|matches!(part,ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Sum(parts) if parts.len()==2&&parts.iter().all(|part|matches!(part,ir::Type::Parameter(_))))))));Ok(())}).unwrap();
     assert!(
         symbolic,
         "original retained expected choice still contains the erased n+m"
@@ -184,7 +184,7 @@ fn original_packed_alternative_respects_its_retained_sibling_values() {
     assert!(
         matches!(&values[1],Value::Tuple(parts) if parts.len()==3&&prelude.is_true(&parts[0])&&matches!(parts[1],Value::Int(7)))
     );
-    let meanings = crate::vm::admission::closure_context(
+    let meanings = crate::admission::machine::closure_context(
         program,
         &shapes,
         parent,
@@ -193,7 +193,7 @@ fn original_packed_alternative_respects_its_retained_sibling_values() {
     )
     .unwrap();
     let mut open = 0;
-    crate::vm::admission::visit_closure_parts(
+    crate::admission::machine::visit_closure_parts(
         program,
         &shapes,
         parent,
@@ -278,7 +278,8 @@ fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
     for sibling in [false, true] {
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let mut proof =
-            crate::vm::admission::Prototype::new(Rc::clone(&meter)).unwrap();
+            crate::admission::machine::Prototype::new(Rc::clone(&meter))
+                .unwrap();
         proof
             .retain(
                 packed,
@@ -297,7 +298,7 @@ fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
         assert!(proof.validate(program,&shapes,&prelude).unwrap(),"later finite choice must survive the impossible first numeric branch and sibling constraints");
     }
     for (value, valid) in [(&values[1], true), (&values[4], false)] {
-        let mut proof = crate::vm::admission::Prototype::new(Rc::new(
+        let mut proof = crate::admission::machine::Prototype::new(Rc::new(
             RunMeter::new(RunLimits::default()),
         ))
         .unwrap();
@@ -317,7 +318,7 @@ fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
             "the branch exposes a concrete callback obligation in the sibling"
         );
     }
-    let mut proof = crate::vm::admission::Prototype::new(Rc::new(
+    let mut proof = crate::admission::machine::Prototype::new(Rc::new(
         RunMeter::new(RunLimits::default()),
     ))
     .unwrap();
@@ -352,7 +353,7 @@ fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
         .unwrap(),
     ));
     for (value, valid) in [(&values[3], true), (&values[2], false)] {
-        let mut proof = crate::vm::admission::Prototype::new(Rc::new(
+        let mut proof = crate::admission::machine::Prototype::new(Rc::new(
             RunMeter::new(RunLimits::default()),
         ))
         .unwrap();
@@ -391,7 +392,7 @@ fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
         .unwrap(),
     ));
     for (value, valid) in [(packed, true), (&bad_inner, false)] {
-        let mut proof = crate::vm::admission::Prototype::new(Rc::new(
+        let mut proof = crate::admission::machine::Prototype::new(Rc::new(
             RunMeter::new(RunLimits::default()),
         ))
         .unwrap();
@@ -446,7 +447,7 @@ fn original_independent_packed_creators_align_without_shared_payload_identity()
         assert_ne!(a.body, b.body);
         assert!(matches!(&values[1],Value::Tuple(parts) if parts.len()==2));
         let program = machine.program().unwrap();
-        let meanings = crate::vm::admission::closure_context(
+        let meanings = crate::admission::machine::closure_context(
             program,
             &shapes,
             parent,
@@ -456,7 +457,7 @@ fn original_independent_packed_creators_align_without_shared_payload_identity()
         .unwrap();
         let mut binder = None;
         let mut count = 0;
-        crate::vm::admission::visit_closure_parts(
+        crate::admission::machine::visit_closure_parts(
             program,
             &shapes,
             parent,
@@ -629,7 +630,7 @@ fn original_numeric_packed_creators_preserve_their_shared_caller_image() {
             a.source_type()
         ));
     }
-    let meanings = crate::vm::admission::closure_context(
+    let meanings = crate::admission::machine::closure_context(
         program,
         &shapes,
         parent,
@@ -639,7 +640,7 @@ fn original_numeric_packed_creators_preserve_their_shared_caller_image() {
     .unwrap();
     let mut binder = None;
     let mut count = 0;
-    crate::vm::admission::visit_closure_parts(
+    crate::admission::machine::visit_closure_parts(
         program,
         &shapes,
         parent,
@@ -810,7 +811,7 @@ fn original_abstract_pack_sources_retain_shared_creator_witness_images() {
         ])),
     };
     for shared in [false, true] {
-        let mut proof = crate::vm::admission::Prototype::new(Rc::new(
+        let mut proof = crate::admission::machine::Prototype::new(Rc::new(
             RunMeter::new(RunLimits::default()),
         ))
         .unwrap();
@@ -835,8 +836,9 @@ fn original_abstract_pack_sources_retain_shared_creator_witness_images() {
         let run = |limits| {
             let meter = Rc::new(RunMeter::new(limits));
             let result = (|| {
-                let mut proof =
-                    crate::vm::admission::Prototype::new(Rc::clone(&meter))?;
+                let mut proof = crate::admission::machine::Prototype::new(
+                    Rc::clone(&meter),
+                )?;
                 let left = usize::MAX - 1;
                 let right = usize::MAX - 2;
                 let callback = ir::Type::Function {
