@@ -28,6 +28,7 @@ standard-host scripts from the language/conformance examples.
 
 - `bash scripts/check.sh` checks schemas and layout, fetches locked dependencies,
   and runs formatting, Clippy and documentation checks.
+  The edges listed in `scripts/layout/module-edges.txt` must form no cycle.
 - `bash scripts/test.sh` runs workspace tests offline. Run `cargo fetch --locked`
   first if dependencies are missing.
 - `bash scripts/ci.sh MODE [debug|release]` runs the CI job described below.

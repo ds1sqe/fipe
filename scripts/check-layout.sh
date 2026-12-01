@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Layout guard: file length, test separation, pagination and root module edges.
+# Layout guard: file length, test separation, pagination and acyclic root module edges.
 # Today's violations live in scripts/layout/*.txt; a listed item may not get
 # worse, an unlisted file must comply and a fixed item must leave its list.
 # In a checkout, add new files to git to check them. Elsewhere use find.
@@ -130,6 +130,13 @@ read_list inline-tests.txt 1; for e in "${entries[@]}"; do want_inline[$e]=1; do
 read_list pagination.txt 1; for e in "${entries[@]}"; do want_pag[${e%% *}]=1; done
 read_list module-edges.txt 0; for e in "${entries[@]}"; do want_edges[$e]=1; done
 
+if ! loops=$(printf '%s\n' "${!want_edges[@]}" | LC_ALL=C tsort 2>&1 >/dev/null); then
+    # Each loop header is followed by one "tsort: module" line per member.
+    cycle=$(awk '/^tsort: [^ ]+$/ { print $2; found = 1; next } found { exit }' \
+        <<< "$loops" | paste -sd ' ')
+    [[ -n $cycle ]] || { echo "$loops" >&2; exit 1; }
+    fail "module edges form a cycle: $cycle" "remove one edge of the cycle by moving the dependency down"
+fi
 for e in "${!edges[@]}"; do
     [[ -n ${want_edges[$e]:-} ]] || fail "new module edge $e at ${edges[$e]}" \
         "remove the cross-module dependency"

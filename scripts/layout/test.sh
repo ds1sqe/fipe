@@ -187,6 +187,9 @@ echo 'a b' > "$edges"
 expect pass "listed module edge"
 : > src/a.rs
 expect fail "stale module edge"
+printf 'a b\nb c\nc a\n' > "$edges"
+expect fail "cycle in listed module edges"
+grep -Eq '^FAIL: module edges form a cycle: (a b c|b c a|c a b)$' "$work/out"
 : > "$edges"
 cat > src/a.rs <<'RS'
 // crate::b
