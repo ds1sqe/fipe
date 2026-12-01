@@ -1,6 +1,7 @@
 //! Shared checking diagnostics and policies for files and sessions.
 mod context;
 pub(crate) mod evaluate;
+mod evaluated_description;
 pub(crate) mod lower;
 mod standalone;
 pub use context::{

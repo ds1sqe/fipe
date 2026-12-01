@@ -177,12 +177,3 @@ vm token
 vm typed
 vm types
 vm value
-words ast
-words check
-words decl
-words infer
-words ir
-words resolve
-words types
-words value
-words vm

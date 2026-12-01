@@ -3,9 +3,8 @@
 //! source: a `Duplicate` says what is duplicated, not where the first
 //! one stands.
 
-use crate::{
-    check::Evaluated, decl, infer, ir, resolve, types::Type, value, vm,
-};
+use super::Reason;
+use crate::{decl, resolve, types::Type};
 use alloc::{
     format,
     string::{String, ToString},
@@ -184,7 +183,7 @@ fn conversion(
     }
 }
 
-impl fmt::Display for infer::Reason {
+impl fmt::Display for Reason {
     #[allow(clippy::too_many_lines)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -366,88 +365,6 @@ impl fmt::Display for infer::Reason {
                 f,
                 "no constructor outside the module: private field \
                  `{field}` has no default"
-            ),
-        }
-    }
-}
-
-impl fmt::Display for vm::InputError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(
-            "host input enters a last line that is a function of one open \
-             spot; ",
-        )?;
-        match self.spots {
-            0 => f.write_str("this one is not a function"),
-            spots => write!(f, "this one has {spots}"),
-        }
-    }
-}
-
-impl value::Reason {
-    /// The reason in words, with what only the run's tables know: a
-    /// refuted entry names its limit, and a refuted divisor test reads
-    /// as a division by zero. Other reasons read as their `Display`.
-    #[must_use]
-    pub fn describe(&self, tables: &ir::Tables) -> String {
-        match self {
-            Self::Failed { entry, value } => {
-                let entry = &tables.entries[*entry];
-                if matches!(entry.predicate, ir::Predicate::Nonzero { .. }) {
-                    format!("division by zero: divisor is {value}")
-                } else {
-                    format!("refuted entry against {}: {value}", entry.label)
-                }
-            }
-            other => other.to_string(),
-        }
-    }
-}
-
-impl Evaluated {
-    /// What went wrong in a compile-time evaluation that refuted its test
-    /// or Faulted with `reason`, in words.
-    #[must_use]
-    pub fn describe(&self, reason: &value::Reason) -> String {
-        match (self, reason) {
-            (
-                Self::Entry {
-                    limit,
-                    value: Some(value),
-                },
-                value::Reason::Failed { .. },
-            ) => format!("refuted entry against {limit}: {value}"),
-            (
-                Self::Entry {
-                    limit,
-                    value: Some(value),
-                },
-                reason,
-            ) => format!(
-                "refuted entry against {limit}: the test Faults on {value}: \
-                 {reason}"
-            ),
-            (Self::Entry { limit, value: None }, value::Reason::Budget) => {
-                format!(
-                    "the compile-time test of {limit} is not settled: the \
-                     compile budget is exhausted"
-                )
-            }
-            (Self::Entry { limit, value: None }, reason) => format!(
-                "the value entering {limit} Faults at compile time: {reason}"
-            ),
-            (Self::Literal { meaning }, reason) => {
-                format!("the literal Faults reading {meaning}: {reason}")
-            }
-            (Self::Demand, value::Reason::Budget) => String::from(
-                "the value demanded at compile time is not ready: the \
-                 compile budget is exhausted",
-            ),
-            (Self::Demand, reason) => {
-                format!("the value demanded at compile time Faults: {reason}")
-            }
-            (Self::Sequence { meaning }, reason) => format!(
-                "the sequence of {meaning} Faults on this bracket: {reason}"
             ),
         }
     }

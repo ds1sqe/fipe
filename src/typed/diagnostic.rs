@@ -1,3 +1,5 @@
+mod display;
+
 use crate::{resolve::Origin, token::Span, types::Type};
 use alloc::{string::String, vec::Vec};
 

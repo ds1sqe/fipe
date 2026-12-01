@@ -36,4 +36,3 @@ pub mod value;
 /// Lines may be checked ahead of their runs.
 ///
 pub mod vm;
-mod words;
