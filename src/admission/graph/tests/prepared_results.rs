@@ -130,7 +130,7 @@ fn prepared_result_callback(layout: usize) {
         .unwrap();
     let body = program.definitions[definition].unwrap();
     let mut actual = 0;
-    crate::vm::admission::visit_values(
+    crate::vm::retained::visit_values(
         &Value::Tuple(Rc::clone(&values)),
         &setup,
         |value| {

@@ -56,11 +56,11 @@ fn actual_generic_captured_shadowed_with_projects_original_types_while_suspended
     );
     let execution = Rc::new(RunMeter::new(RunLimits::default()));
     let mut machine = Machine::new(None);
-    let mut outcome = crate::vm::admission::evaluate_prepared(
+    let mut outcome = crate::vm::retained::evaluate_prepared(
         &mut machine,
         &code.program,
         |machine, program, mapping| {
-            crate::vm::admission::install_shapes(
+            crate::vm::retained::install_shapes(
                 machine,
                 program,
                 mapping,
@@ -73,7 +73,7 @@ fn actual_generic_captured_shadowed_with_projects_original_types_while_suspended
                 checked.source.admission_declarations(),
                 checked.source.admission_sources(),
             )?;
-            crate::vm::admission::install_meter(machine, Rc::clone(&execution));
+            crate::vm::retained::install_meter(machine, Rc::clone(&execution));
             Ok::<_, crate::admission::PrepareError>(())
         },
     )
@@ -99,7 +99,7 @@ fn actual_generic_captured_shadowed_with_projects_original_types_while_suspended
         let before_execution = execution.charges();
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
         let mut visited = 0;
-        crate::vm::admission::visit_environment(&machine,program,&meter,|key,value,ty| {
+        crate::vm::retained::visit_environment(&machine,program,&meter,|key,value,ty| {
             assert_eq!(key,environment[visited].0);
             assert_eq!(value,&environment[visited].1);
             let tables=program.tables.borrow();
@@ -121,7 +121,7 @@ fn actual_generic_captured_shadowed_with_projects_original_types_while_suspended
             members: charges.members,
             work: charges.work,
         };
-        crate::vm::admission::visit_environment(
+        crate::vm::retained::visit_environment(
             &machine,
             program,
             &Rc::new(RunMeter::new(exact)),
@@ -155,7 +155,7 @@ fn actual_generic_captured_shadowed_with_projects_original_types_while_suspended
             ),
         ] {
             assert!(
-                matches!(crate::vm::admission::visit_environment(&machine,program,&Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
+                matches!(crate::vm::retained::visit_environment(&machine,program,&Rc::new(RunMeter::new(limits)),|_,_,_|Ok(())),Err(RunError::LimitExceeded {bound:actual,..}) if actual==bound)
             );
             assert_eq!(frames(&machine), before_frames);
             assert_eq!(machine.charged(), before_fuel);
@@ -173,7 +173,7 @@ fn actual_generic_captured_shadowed_with_projects_original_types_while_suspended
     }
     assert!(matches!(outcome, Outcome::Done(Ok(Value::Int(42)))));
     assert!(machine.frames().is_empty());
-    crate::vm::admission::visit_environment(
+    crate::vm::retained::visit_environment(
         &machine,
         machine.program().unwrap(),
         &Rc::new(RunMeter::new(RunLimits::default())),

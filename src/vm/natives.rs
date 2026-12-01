@@ -58,7 +58,7 @@ pub(super) struct Ctx<'a> {
     /// The type of the call's destination, witnesses in place.
     pub(super) result: Option<&'a ir::Type>,
     /// Full checked invocation, distinct from an ordinary result-only hint.
-    pub(super) shape: Option<&'a super::admission::InvocationShape>,
+    pub(super) shape: Option<&'a super::shape::InvocationShape>,
     /// Internal Walk frames can be checked without owning an invocation shape.
     pub(super) checked: bool,
     pub(super) work: &'a typework::Work,
@@ -87,7 +87,7 @@ impl Ctx<'_> {
                     .ok_or_else(|| {
                         Reason::Host("missing native callback shape".into())
                     })?;
-                super::admission::InvocationShape::from_callable(
+                super::shape::InvocationShape::from_callable(
                     callable,
                     args.0.len(),
                     self.tables,

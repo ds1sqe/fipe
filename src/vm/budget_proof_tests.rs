@@ -60,7 +60,7 @@ fn bounded_occurrence_prices_keep_original_fuel_and_stop_shared_dags() {
         nodes: 128,
         ..RunLimits::default()
     }));
-    super::super::admission::install_meter(&mut machine, Rc::clone(&meter));
+    super::super::retained::install_meter(&mut machine, Rc::clone(&meter));
     assert_eq!(
         machine.pay_native(Native::Show, &[shared(48)]),
         Err(Reason::Budget)

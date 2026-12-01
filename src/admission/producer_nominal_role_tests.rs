@@ -76,7 +76,7 @@ fn nominal_roles_survive_bounded_copy_and_physical_program_use() {
     }
     drop(tables);
     let mut machine = crate::vm::Machine::new(None);
-    let outcome = crate::vm::admission::evaluate_prepared(
+    let outcome = crate::vm::retained::evaluate_prepared(
         &mut machine,
         &code.program,
         |_, program, _| {
@@ -204,7 +204,7 @@ fn nominal_roles_follow_shared_table_meanings_across_body_join() {
         "genuine source lines share the original table owner"
     );
     let mut remapped = false;
-    let outcome = crate::vm::admission::evaluate_prepared(
+    let outcome = crate::vm::retained::evaluate_prepared(
         &mut machine,
         &second.program,
         |_, program, mapping| {

@@ -958,7 +958,7 @@ pub(super) fn supplied_target(
         supplied_route(&row.target, |op| Ok(ctx.natives.get(op).is_some()))?;
     match &row.target {
         ir::Implementation::Definition { index, meanings } => {
-            let shape = super::admission::InvocationShape::row(
+            let shape = super::shape::InvocationShape::row(
                 location,
                 (row, bindings),
                 args.0.len(),
@@ -1001,7 +1001,7 @@ pub(super) fn supplied_target(
             )?;
             let result = copied.0.pop().expect("supplied result");
             let shape = if ctx.has_checked_context() {
-                super::admission::InvocationShape::selected(
+                super::shape::InvocationShape::selected(
                     row,
                     bindings,
                     args.0.len(),
@@ -1010,7 +1010,7 @@ pub(super) fn supplied_target(
                     &ctx.work.independent(),
                 )?
             } else {
-                super::admission::InvocationShape::result_only(result)
+                super::shape::InvocationShape::result_only(result)
             };
             Ok(Some(Invoke::Declared {
                 declaration: *op,

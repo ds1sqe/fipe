@@ -3,6 +3,7 @@ use crate::admission::producer::{CheckedReport, CheckedSession};
 use crate::admission::{Limits, ProducerLimits, RunError, RunLimits};
 use crate::embed::Outcome;
 use crate::value::typework;
+use crate::vm::shape::project_context;
 use alloc::vec::Vec;
 
 fn checked(source: &mut CheckedSession, text: &str) -> CheckedReport {

@@ -784,7 +784,7 @@ fn capture_parts_require_actual_values_to_match_projected_places() {
     .unwrap();
     let mut machine = Machine::new(None);
     let mut shapes = Vec::new();
-    let outcome = crate::vm::admission::evaluate_prepared(
+    let outcome = crate::vm::retained::evaluate_prepared(
         &mut machine,
         &compiled.program,
         |_, program, mapping| {

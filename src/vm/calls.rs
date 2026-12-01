@@ -98,24 +98,24 @@ pub(super) fn adapter_prefix(
 #[derive(Debug)]
 pub(super) enum Invoke {
     /// A function value applied to arguments, by eval/apply.
-    Function(Value, Vec<Value>, Option<super::admission::InvocationShape>),
+    Function(Value, Vec<Value>, Option<super::shape::InvocationShape>),
     /// A body entered with its spots and witnesses.
     Body {
         body: usize,
         args: Vec<Value>,
         meanings: Vec<ir::Type>,
-        shape: Option<super::admission::InvocationShape>,
+        shape: Option<super::shape::InvocationShape>,
     },
     /// An unset monomorphic value member, computed into its global slot.
     Global {
         definition: usize,
-        shape: Option<super::admission::InvocationShape>,
+        shape: Option<super::shape::InvocationShape>,
     },
     /// A supplied Host row with the exact result known by its native caller.
     Declared {
         declaration: usize,
         args: Vec<Value>,
-        shape: super::admission::InvocationShape,
+        shape: super::shape::InvocationShape,
     },
     /// A value already in hand.
     Value(Value),
@@ -126,7 +126,7 @@ pub(super) enum Invoke {
 impl Invoke {
     pub(super) fn with_shape(
         mut self,
-        shape: Option<super::admission::InvocationShape>,
+        shape: Option<super::shape::InvocationShape>,
     ) -> Self {
         match &mut self {
             Self::Function(_, _, current)
@@ -153,7 +153,7 @@ impl Machine {
         args: Vec<Value>,
         meanings: Vec<ir::Type>,
         result: ir::Type,
-        shape: Option<super::admission::InvocationShape>,
+        shape: Option<super::shape::InvocationShape>,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
@@ -193,7 +193,7 @@ impl Machine {
                 *op,
                 args,
                 shape.or_else(|| {
-                    Some(super::admission::InvocationShape::result_only(
+                    Some(super::shape::InvocationShape::result_only(
                         result.0.pop().expect("result"),
                     ))
                 }),
@@ -205,7 +205,7 @@ impl Machine {
                 *declaration,
                 args,
                 shape.unwrap_or_else(|| {
-                    super::admission::InvocationShape::result_only(
+                    super::shape::InvocationShape::result_only(
                         result.0.pop().expect("result"),
                     )
                 }),
@@ -341,7 +341,7 @@ impl Machine {
             program,
             op,
             args,
-            result.map(super::admission::InvocationShape::result_only),
+            result.map(super::shape::InvocationShape::result_only),
             back,
             node,
         )
@@ -351,7 +351,7 @@ impl Machine {
         program: &mir::Program,
         op: usize,
         args: Vec<Value>,
-        shape: Option<super::admission::InvocationShape>,
+        shape: Option<super::shape::InvocationShape>,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
@@ -386,7 +386,7 @@ impl Machine {
                 globals: &self.globals,
                 result: shape
                     .as_ref()
-                    .map(super::admission::InvocationShape::result),
+                    .map(super::shape::InvocationShape::result),
                 shape: if self.has_checked_context() {
                     shape.as_ref()
                 } else {
@@ -483,7 +483,7 @@ impl Machine {
         match &row.target {
             ir::Implementation::Field(index) => {
                 let mut args = crate::value::resource::Values(args);
-                let shape = super::admission::InvocationShape::row(
+                let shape = super::shape::InvocationShape::row(
                     (member, selected.row),
                     (row, &selected.bindings),
                     args.0.len(),
@@ -505,7 +505,7 @@ impl Machine {
             ir::Implementation::Declared(declaration) => {
                 if self.has_checked_context() {
                     let work = self.resource_work().independent();
-                    let shape = super::admission::InvocationShape::selected(
+                    let shape = super::shape::InvocationShape::selected(
                         row,
                         &selected.bindings,
                         args.len(),
@@ -578,7 +578,7 @@ impl Machine {
             }
             ir::Implementation::Definition { index, meanings } => {
                 let mut args = crate::value::resource::Values(args);
-                let shape = super::admission::InvocationShape::row(
+                let shape = super::shape::InvocationShape::row(
                     (member, selected.row),
                     (row, &selected.bindings),
                     args.0.len(),
@@ -633,7 +633,7 @@ impl Machine {
         program: &mir::Program,
         field: (usize, usize),
         args: Vec<Value>,
-        shape: Option<super::admission::InvocationShape>,
+        shape: Option<super::shape::InvocationShape>,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
@@ -985,7 +985,7 @@ impl Machine {
         program: &mir::Program,
         function: &Value,
         args: Vec<Value>,
-        shape: Option<&super::admission::InvocationShape>,
+        shape: Option<&super::shape::InvocationShape>,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {

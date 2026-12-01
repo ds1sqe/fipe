@@ -1,95 +1,10 @@
 use super::{
     callable_expectation, context_witnesses, input_application, ir,
-    normalize_projected, predicate_references, project_context,
-    type_references, Forest, InvocationShape, Rc, RunMeter, Type,
+    predicate_references, type_references, Forest, Rc, RunMeter, Type,
 };
 use crate::value::typework;
-
-pub(super) enum SpecializationError {
-    ShapeMismatch,
-    Reason(crate::value::Reason),
-}
-
-impl From<crate::value::Reason> for SpecializationError {
-    fn from(reason: crate::value::Reason) -> Self {
-        Self::Reason(reason)
-    }
-}
-
-impl From<SpecializationError> for crate::value::Reason {
-    fn from(error: SpecializationError) -> Self {
-        match error {
-            SpecializationError::ShapeMismatch => {
-                Self::Host("checked callable shape mismatch".into())
-            }
-            SpecializationError::Reason(reason) => reason,
-        }
-    }
-}
-
-pub(super) fn specialize_meanings(
-    (body, shape): (&crate::mir::Body, &crate::compile::admission::BodyShape),
-    meanings: &mut Forest,
-    actual: &Type,
-    filled: usize,
-    tables: &ir::Tables,
-    from: usize,
-    work: &typework::Work,
-) -> Result<(), SpecializationError> {
-    use crate::value::Reason;
-    let mut callable = shape
-        .callable
-        .0
-        .first()
-        .ok_or_else(|| Reason::Host("missing checked callable".into()))?;
-    for _ in 0..filled {
-        work.proof(1)?;
-        let Type::Function { result, .. } = callable else {
-            return Err(
-                Reason::Host("invalid checked filled callable".into()).into()
-            );
-        };
-        callable = result;
-    }
-    let pattern =
-        project_context(callable, body, shape, &meanings.0, tables, work)?;
-    let mut actual = typework::materialize(
-        actual,
-        &[],
-        &[],
-        tables,
-        &work.independent(),
-        &mut Ok,
-    )?;
-    normalize_projected(&mut actual, tables, work)?;
-    let mut bindings = alloc::vec::Vec::new();
-    if !super::resource::matches(
-        &pattern.0[0],
-        &actual.0[0],
-        &mut bindings,
-        work,
-    )? {
-        return Err(SpecializationError::ShapeMismatch);
-    }
-    let mut projected = Forest::default();
-    let parts = meanings.0.get(from..).ok_or_else(|| {
-        Reason::Host("invalid witness specialization range".into())
-    })?;
-    work.edges(parts.len())?;
-    for ty in parts {
-        let mut copied =
-            super::resource::materialize_borrowed(ty, &bindings, tables, work)?;
-        projected.0.append(&mut copied.0);
-    }
-    while meanings.0.len() > from {
-        drop(Forest(alloc::vec![meanings
-            .0
-            .pop()
-            .expect("specialized witness")]));
-    }
-    meanings.0.append(&mut projected.0);
-    Ok(())
-}
+use crate::vm::shape::{project_context, InvocationShape};
+use crate::vm::stepping::specialize_meanings;
 
 /// Scratch witnesses for one actual closure. Missing checked suffixes stay open
 /// until actual callable evidence binds them; no caller frame supplies captures.

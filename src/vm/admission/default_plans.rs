@@ -1,10 +1,10 @@
 use super::{
-    checked_native, ir, native_default, project_context, record_field_types,
-    supplied_context, DefaultLeaf, Forest, GenerationReferences,
-    InvocationShape, PreparedProgram, Rc, ReferenceOrigins, References,
-    RunMeter, Space, Type,
+    checked_native, ir, native_default, record_field_types, supplied_context,
+    DefaultLeaf, Forest, GenerationReferences, PreparedProgram, Rc,
+    ReferenceOrigins, References, RunMeter, Space, Type,
 };
 use crate::value::typework;
+use crate::vm::shape::{project_context, InvocationShape};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DefaultLeafEvidence {

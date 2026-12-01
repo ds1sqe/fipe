@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::retained::{evaluate_prepared, install_meter, install_shapes};
 use crate::{
     admission::RunLimits,
     embed::{Outcome, Reply, Request},

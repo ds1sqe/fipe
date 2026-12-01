@@ -40,7 +40,7 @@ pub(super) fn stored_callback_fixture(
     .unwrap();
     let mut machine = Machine::new(None);
     let mut shapes = Vec::new();
-    let outcome = crate::vm::admission::evaluate_prepared(
+    let outcome = crate::vm::retained::evaluate_prepared(
         &mut machine,
         &compiled.program,
         |_, program, mapping| {
@@ -78,12 +78,12 @@ pub(super) fn stored_checked_callback_fixture(
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
     let mut machine = Machine::new(None);
     let mut shapes = Vec::new();
-    let outcome = crate::vm::admission::evaluate_prepared(
+    let outcome = crate::vm::retained::evaluate_prepared(
         &mut machine,
         &code.program,
         |machine, program, mapping| {
-            crate::vm::admission::install_meter(machine, Rc::clone(&meter));
-            crate::vm::admission::install_shapes(
+            crate::vm::retained::install_meter(machine, Rc::clone(&meter));
+            crate::vm::retained::install_shapes(
                 machine,
                 program,
                 mapping,

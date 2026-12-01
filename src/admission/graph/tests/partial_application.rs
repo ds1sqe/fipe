@@ -26,7 +26,7 @@ fn returned_partial_adapters_project_body_results_without_changing_stored_callab
     for checked in [false, true] {
         let mut machine = Machine::new(None);
         let mut shapes = Vec::new();
-        let outcome = crate::vm::admission::evaluate_prepared(
+        let outcome = crate::vm::retained::evaluate_prepared(
             &mut machine,
             &compiled.program,
             |machine, program, mapping| {
@@ -38,14 +38,14 @@ fn returned_partial_adapters_project_body_results_without_changing_stored_callab
                     }
                 }
                 if checked {
-                    crate::vm::admission::install_shapes(
+                    crate::vm::retained::install_shapes(
                         machine,
                         program,
                         mapping,
                         &compiled.shapes,
                         &RunMeter::new(RunLimits::default()),
                     )?;
-                    crate::vm::admission::install_meter(
+                    crate::vm::retained::install_meter(
                         machine,
                         Rc::new(RunMeter::new(RunLimits::default())),
                     );

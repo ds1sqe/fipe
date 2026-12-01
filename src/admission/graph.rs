@@ -17,7 +17,7 @@ use source_run::SourceWork;
 pub(super) struct Call {
     pub(super) site: (usize, usize),
     pub(super) context: usize,
-    pub(super) shape: Rc<crate::vm::admission::InvocationShape>,
+    pub(super) shape: Rc<crate::vm::shape::InvocationShape>,
     targets: Vec<usize>,
     results: Vec<CallResult>,
     pub(super) complete: bool,
@@ -71,7 +71,7 @@ impl<'a> InputRoots<'a> {
         let mut roots = Self {
             callables: Vec::new(),
         };
-        crate::vm::admission::visit_values(value, meter, |value| {
+        crate::vm::retained::visit_values(value, meter, |value| {
             crate::vm::admission::value_references(value, tables, meter)?;
             if matches!(value, Value::Function(_)) {
                 meter.nodes(1)?;
@@ -94,7 +94,7 @@ impl<'a> InputRoots<'a> {
         meter: &Rc<RunMeter>,
     ) -> Result<Self, RunError> {
         let mut roots = Self::typed(value, expected, tables, prelude, meter)?;
-        crate::vm::admission::visit_values(value, meter, |value| {
+        crate::vm::retained::visit_values(value, meter, |value| {
             crate::vm::admission::value_references(value, tables, meter)?;
             let Value::Function(function) = value else {
                 return Ok(());
@@ -1285,7 +1285,7 @@ fn primitive_type(ty: &ir::Type, prelude: &Prelude) -> bool {
 /// A callee shape with the argument sources supplied to it.
 #[derive(Clone, Copy)]
 struct Application<'s, 'a> {
-    shape: &'s Rc<crate::vm::admission::InvocationShape>,
+    shape: &'s Rc<crate::vm::shape::InvocationShape>,
     supplied: &'s [Option<ArgumentSource<'a>>],
 }
 
@@ -1296,7 +1296,7 @@ struct CallSite<'s> {
     /// The call's block and the position of its terminator.
     site: (usize, usize),
     args: &'s [crate::mir::Operand],
-    shape: &'s Rc<crate::vm::admission::InvocationShape>,
+    shape: &'s Rc<crate::vm::shape::InvocationShape>,
 }
 
 fn call_sources<'a>(
@@ -1571,7 +1571,7 @@ struct DefaultPart<'a> {
     context: Option<usize>,
     function: Option<(usize, Rc<Forest>)>,
     declaration: Option<usize>,
-    invocation: Option<Rc<crate::vm::admission::InvocationShape>>,
+    invocation: Option<Rc<crate::vm::shape::InvocationShape>>,
     global: Option<usize>,
     initializer_used: bool,
     values: Vec<ValueSource<'a>>,
@@ -3077,7 +3077,7 @@ impl<'a> Trace<'a> {
         index: usize,
         meter: &RunMeter,
     ) -> Result<
-        Option<(usize, usize, &crate::vm::admission::InvocationShape)>,
+        Option<(usize, usize, &crate::vm::shape::InvocationShape)>,
         RunError,
     > {
         meter.work(1)?;
@@ -3742,7 +3742,7 @@ impl<'a> Trace<'a> {
         call: usize,
         source: ValueSource<'a>,
         layout: MapLayout,
-        invocation: &crate::vm::admission::InvocationShape,
+        invocation: &crate::vm::shape::InvocationShape,
         program: &'a crate::mir::Program,
         meter: &Rc<RunMeter>,
     ) -> Result<Option<usize>, RunError> {
@@ -4062,7 +4062,7 @@ impl<'a> Trace<'a> {
         call: usize,
         source: ValueSource<'a>,
         kind: NativeOutputKind,
-        predicate: &crate::vm::admission::InvocationShape,
+        predicate: &crate::vm::shape::InvocationShape,
         program: &'a crate::mir::Program,
         meter: &Rc<RunMeter>,
     ) -> Result<Option<usize>, RunError> {
@@ -4821,7 +4821,7 @@ impl<'a> Trace<'a> {
         &mut self,
         context: usize,
         block: usize,
-        shape: &crate::vm::admission::InvocationShape,
+        shape: &crate::vm::shape::InvocationShape,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
         meter: &Rc<RunMeter>,
@@ -5176,7 +5176,7 @@ impl<'a> Trace<'a> {
         &mut self,
         source: ValueSource<'a>,
         program: &'a crate::mir::Program,
-        shape: &crate::vm::admission::InvocationShape,
+        shape: &crate::vm::shape::InvocationShape,
         meter: &Rc<RunMeter>,
     ) -> Result<CallableView<'a>, RunError> {
         let mut view = self
@@ -7302,7 +7302,7 @@ impl<'a> Trace<'a> {
         &mut self,
         program: &'a crate::mir::Program,
         references: &[(usize, usize)],
-        invocation: &crate::vm::admission::InvocationShape,
+        invocation: &crate::vm::shape::InvocationShape,
         keys: Vec<CallResult>,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, bool), RunError> {
@@ -8545,7 +8545,7 @@ impl<'a> Trace<'a> {
         program: &crate::mir::Program,
         live: bool,
         member: crate::vm::admission::WalkedMember,
-        shape: &crate::vm::admission::InvocationShape,
+        shape: &crate::vm::shape::InvocationShape,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, bool), RunError> {
         use crate::vm::admission::WalkedComparison;
@@ -8603,7 +8603,7 @@ impl<'a> Trace<'a> {
         program: &crate::mir::Program,
         live: bool,
         site: (usize, usize),
-        shape: &crate::vm::admission::InvocationShape,
+        shape: &crate::vm::shape::InvocationShape,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, bool), RunError> {
         use crate::vm::admission::{

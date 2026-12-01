@@ -1,11 +1,15 @@
 //! A stepped run: the same steps as `run`, handed out as stops before
 //! each statement and terminator and after each write.
+use super::shape::{
+    normalize_projected, project_context, project_frame, InvocationShape,
+};
 use super::{Fault, Frame, Input, InputError, Machine, Stop};
 use crate::{
     embed::{Outcome, Reply},
+    ir::{self, owned::Forest, Type},
     mir,
     mir::Statement,
-    value::Value,
+    value::{typework, Value},
 };
 
 impl Machine {
@@ -221,4 +225,242 @@ impl Machine {
         self.frames.push(Frame::Body(frame));
         Ok(())
     }
+}
+
+impl super::Machine {
+    /// Extend the original meanings owner; never change hidden-driven evaluation.
+    pub(super) fn checked_meanings(
+        &self,
+        program: &crate::mir::Program,
+        body_index: usize,
+        meanings: &mut Forest,
+        invocation: Option<&InvocationShape>,
+        filled: usize,
+        explicit: Option<&ir::Instantiation>,
+    ) -> Result<(), crate::value::Reason> {
+        use crate::value::Reason;
+        if self.admission_shapes.is_empty() {
+            return Ok(());
+        }
+        let work = self.resource_work().independent();
+        let body = program
+            .bodies
+            .get(body_index)
+            .ok_or_else(|| Reason::Host("invalid checked body".into()))?;
+        let shape = self
+            .admission_shapes
+            .get(body_index)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| Reason::Host("missing checked body shape".into()))?;
+        if shape.source_node != body.node {
+            return Err(Reason::Host("mismatched checked body shape".into()));
+        }
+        let prefix = body.hidden.len();
+        let total = work.sum(prefix, shape.parameters.len())?;
+        if meanings.0.len() == prefix {
+            work.edges(shape.parameters.len())?;
+            for (position, parameter) in shape.parameters.iter().enumerate() {
+                let creator = if position < shape.creator {
+                    self.frames.last()
+                } else {
+                    None
+                };
+                let mut projected =
+                    if let Some(super::Frame::Body(frame)) = creator {
+                        project_frame(
+                            self,
+                            frame,
+                            program,
+                            &Type::Parameter(*parameter),
+                            &work,
+                        )?
+                    } else {
+                        work.nodes(1)?;
+                        Forest(alloc::vec![Type::Parameter(*parameter)])
+                    };
+                meanings.0.append(&mut projected.0);
+            }
+        } else if meanings.0.len() != total {
+            return Err(Reason::Host(
+                "invalid checked closure witnesses".into(),
+            ));
+        }
+        if shape.parameters.is_empty() {
+            return Ok(());
+        }
+        if let Some(explicit) = explicit
+            .or_else(|| {
+                invocation
+                    .and_then(|invocation| invocation.instantiation.as_ref())
+            })
+            .filter(|explicit| shape.owner == Some(explicit.target))
+        {
+            apply_instantiation(
+                body,
+                shape,
+                meanings,
+                explicit,
+                &program.tables.borrow(),
+                &work,
+            )?;
+        }
+        let Some(invocation) = invocation else {
+            return Ok(());
+        };
+        let tables = program.tables.borrow();
+        let actual = invocation.callable(&work, &tables)?;
+        specialize_meanings(
+            (body, shape),
+            meanings,
+            &actual.0[0],
+            filled,
+            &tables,
+            body.hidden.len(),
+            &work,
+        )?;
+        Ok(())
+    }
+}
+
+pub(super) fn apply_instantiation(
+    body: &crate::mir::Body,
+    shape: &crate::compile::admission::BodyShape,
+    meanings: &mut Forest,
+    explicit: &ir::Instantiation,
+    tables: &ir::Tables,
+    work: &typework::Work,
+) -> Result<(), crate::value::Reason> {
+    use crate::value::Reason;
+    let prefix = body.hidden.len();
+    let bindings = &explicit.bindings;
+    if bindings.parameters.len() != bindings.arguments.0.len() {
+        return Err(Reason::Host("invalid checked instantiation count".into()));
+    }
+    work.edges(bindings.parameters.len())?;
+    work.proof(
+        u64::try_from(bindings.parameters.len())
+            .map_err(|_| work.overflow())?,
+    )?;
+    let mut actual: alloc::vec::Vec<(usize, &Type)> = alloc::vec::Vec::new();
+    for (parameter, ty) in bindings.parameters.iter().zip(&bindings.arguments.0)
+    {
+        work.proof(u64::try_from(actual.len()).map_err(|_| work.overflow())?)?;
+        if let Some((_, known)) =
+            actual.iter().find(|(known, _)| known == parameter)
+        {
+            if !typework::equal_current(known, ty, work)? {
+                return Err(Reason::Host(
+                    "inconsistent checked source binder".into(),
+                ));
+            }
+        } else {
+            actual.push((*parameter, ty));
+        }
+    }
+    let mut suffix = Forest::default();
+    work.edges(shape.parameters.len())?;
+    for (parameter, ty) in shape.parameters.iter().zip(&meanings.0[prefix..]) {
+        work.proof(u64::try_from(actual.len()).map_err(|_| work.overflow())?)?;
+        let source = actual
+            .iter()
+            .find_map(|(id, ty)| (id == parameter).then_some(*ty));
+        let mut copied = if let Some(source) = source {
+            // Explicit arguments already belong to the caller's scope.
+            super::resource::materialize_borrowed(source, &[], tables, work)?
+        } else {
+            super::resource::materialize_borrowed(ty, &actual, tables, work)?
+        };
+        suffix.0.append(&mut copied.0);
+    }
+    while meanings.0.len() > prefix {
+        drop(Forest(alloc::vec![meanings.0.pop().expect("suffix")]));
+    }
+    meanings.0.append(&mut suffix.0);
+    Ok(())
+}
+
+pub(super) enum SpecializationError {
+    ShapeMismatch,
+    Reason(crate::value::Reason),
+}
+
+impl From<crate::value::Reason> for SpecializationError {
+    fn from(reason: crate::value::Reason) -> Self {
+        Self::Reason(reason)
+    }
+}
+
+impl From<SpecializationError> for crate::value::Reason {
+    fn from(error: SpecializationError) -> Self {
+        match error {
+            SpecializationError::ShapeMismatch => {
+                Self::Host("checked callable shape mismatch".into())
+            }
+            SpecializationError::Reason(reason) => reason,
+        }
+    }
+}
+
+pub(super) fn specialize_meanings(
+    (body, shape): (&crate::mir::Body, &crate::compile::admission::BodyShape),
+    meanings: &mut Forest,
+    actual: &Type,
+    filled: usize,
+    tables: &ir::Tables,
+    from: usize,
+    work: &typework::Work,
+) -> Result<(), SpecializationError> {
+    use crate::value::Reason;
+    let mut callable = shape
+        .callable
+        .0
+        .first()
+        .ok_or_else(|| Reason::Host("missing checked callable".into()))?;
+    for _ in 0..filled {
+        work.proof(1)?;
+        let Type::Function { result, .. } = callable else {
+            return Err(
+                Reason::Host("invalid checked filled callable".into()).into()
+            );
+        };
+        callable = result;
+    }
+    let pattern =
+        project_context(callable, body, shape, &meanings.0, tables, work)?;
+    let mut actual = typework::materialize(
+        actual,
+        &[],
+        &[],
+        tables,
+        &work.independent(),
+        &mut Ok,
+    )?;
+    normalize_projected(&mut actual, tables, work)?;
+    let mut bindings = alloc::vec::Vec::new();
+    if !super::resource::matches(
+        &pattern.0[0],
+        &actual.0[0],
+        &mut bindings,
+        work,
+    )? {
+        return Err(SpecializationError::ShapeMismatch);
+    }
+    let mut projected = Forest::default();
+    let parts = meanings.0.get(from..).ok_or_else(|| {
+        Reason::Host("invalid witness specialization range".into())
+    })?;
+    work.edges(parts.len())?;
+    for ty in parts {
+        let mut copied =
+            super::resource::materialize_borrowed(ty, &bindings, tables, work)?;
+        projected.0.append(&mut copied.0);
+    }
+    while meanings.0.len() > from {
+        drop(Forest(alloc::vec![meanings
+            .0
+            .pop()
+            .expect("specialized witness")]));
+    }
+    meanings.0.append(&mut projected.0);
+    Ok(())
 }

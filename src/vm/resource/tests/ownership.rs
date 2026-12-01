@@ -356,7 +356,7 @@ fn last_owner_probe(owner: &'static str, test: &'static str) {
                         node: joined.bodies[joined.main].node,
                         pending: crate::vm::pending::Pending::Once(None),
                         back: crate::vm::Return::Finish,
-                        result: copied.0.pop().map(crate::vm::admission::InvocationShape::result_only),
+                        result: copied.0.pop().map(crate::vm::shape::InvocationShape::result_only),
                     }));
                     if abandon { assert!(machine.abandon()); } else { machine.end(); }
                     assert!(machine.frames.is_empty());

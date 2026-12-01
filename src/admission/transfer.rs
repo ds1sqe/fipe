@@ -341,7 +341,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         let mut meter = TransferMeter::new(limits)?;
         let mut source = false;
         meter.observe(|meter| {
-            Ok(crate::vm::admission::visit_values(
+            Ok(crate::vm::retained::visit_values(
                 &root.value,
                 &meter.run,
                 |value| {

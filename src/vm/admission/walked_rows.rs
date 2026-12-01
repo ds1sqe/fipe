@@ -1,9 +1,11 @@
 use super::{
-    apply_instantiation, context_witnesses, default_target, extend_parameters,
-    ir, project_context, row_target, selected_row_references, DefaultTarget,
-    Forest, InvocationShape, PreparedProgram, Rc, RunBound, RunMeter, Type,
+    context_witnesses, default_target, extend_parameters, ir, row_target,
+    selected_row_references, DefaultTarget, Forest, PreparedProgram, Rc,
+    RunBound, RunMeter, Type,
 };
 use crate::value::typework;
+use crate::vm::shape::{project_context, InvocationShape};
+use crate::vm::stepping::apply_instantiation;
 
 /// The row a Dispatch call selects for one receiver, as the VM's `row` runs it.
 pub enum DispatchedRow {

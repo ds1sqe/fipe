@@ -16,26 +16,26 @@ source is still hashed, and the drift fixtures of the backend
 | Copy | Source | Hash | What |
 | --- | --- | --- | --- |
 | `src/ops/budget.rs` | `src/vm/budget.rs` | `edbc5d5aa4f71c19` | paying nodes and units; every native's size term |
-| `src/ops/natives.rs` | `src/vm/natives.rs` | `e13c8986c2e79e8e` | the natives' table by prelude label and declared type; the members a walk consults |
+| `src/ops/natives.rs` | `src/vm/natives.rs` | `f1deaa9dfcac54d6` | the natives' table by prelude label and declared type; the members a walk consults |
 | `src/ops/immediate.rs` | `src/vm/immediate.rs` | `be5f641a31b17971` | what each native does; a Fault where a list function meets a written `Items` value |
 | `src/ops/immediate.rs` | `src/vm/step.rs` | `10476fc3f276cff3` | a leaf value |
 | `src/ops/slots.rs` | `src/vm/assign.rs` | `546d04ae0f9baf96` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
 | `src/ops/slots.rs` | `src/vm/step.rs` | `10476fc3f276cff3` | a field read, a switch's key, an unset global's body run first, or its Fault at the reading site when it has none |
 | `src/ops/slots.rs` | `src/vm/globals.rs` | `47ec510212ffec20` | the globals a step reads, before it runs |
-| `src/ops/calls.rs` | `src/vm/calls.rs` | `82dedc6ac61fe56d` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
+| `src/ops/calls.rs` | `src/vm/calls.rs` | `e4d3a31c7b797399` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
 | `src/ops/calls.rs` | `src/value/typework.rs` | `40bed44f4a4e4cf2` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls.rs` | `src/vm/step.rs` | `10476fc3f276cff3` | a call terminator: its witnesses and result type substituted |
-| `src/ops/calls.rs` | `src/vm/pending.rs` | `9497540dc8217f55` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
-| `src/ops/calls.rs` | `src/vm/drive.rs` | `38a6097fcc61521d` | what an invocation runs |
-| `src/ops/calls.rs` | `src/vm.rs` | `c00700744c5108bd` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
-| `src/ops/mod.rs` | `src/vm.rs` | `c00700744c5108bd` | a Fault at a node; a frame's witnesses substituted in a type |
+| `src/ops/calls.rs` | `src/vm/pending.rs` | `5b3cd3ae49858239` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
+| `src/ops/calls.rs` | `src/vm/drive.rs` | `b514fb5715bda3e9` | what an invocation runs |
+| `src/ops/calls.rs` | `src/vm.rs` | `2309bf1b3ca19db2` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
+| `src/ops/mod.rs` | `src/vm.rs` | `2309bf1b3ca19db2` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `src/vm/step.rs` | `10476fc3f276cff3` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `39c714c83dbbdb86` | a row by a witness or a value's tag; a packed receiver unpacked |
 | `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `e069a59d7767ba41` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/walk.rs` | `src/vm/walk.rs` | `517072db731656ab` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
 | `src/ops/walk.rs` | `src/vm/defaults.rs` | `33af875db7ed45cf` | the default of a type, a written `default` where met |
-| `src/ops/walk.rs` | `src/vm/pending.rs` | `9497540dc8217f55` | a written row by a type or a value's tag, and its call |
-| `src/ops/higher.rs` | `src/vm/pending.rs` | `9497540dc8217f55` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
+| `src/ops/walk.rs` | `src/vm/pending.rs` | `5b3cd3ae49858239` | a written row by a type or a value's tag, and its call |
+| `src/ops/higher.rs` | `src/vm/pending.rs` | `5b3cd3ae49858239` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `src/vm/order.rs` | `7b1422bd757a9b2d` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `bae88820e4b0a162` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
 | `src/ops/predicates.rs` | `src/value/typework.rs` | `40bed44f4a4e4cf2` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
@@ -45,7 +45,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/casts.rs` | `src/vm/casts.rs` | `aadbd4b5a7d742a4` | the casts' rows |
 | `src/ops/fits.rs` | `src/vm/fits.rs` | `2cc69d6790fc6731` | the shape a reply must have, whole |
 | `src/ops/fits.rs` | `src/value/resource.rs` | `f5526d3f3f81df17` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
-| `src/abi.rs` | `src/vm/frames.rs` | `fc3643da9f7885d3` | a frame's locals as it opens |
+| `src/abi.rs` | `src/vm/frames.rs` | `0652df6b84cee647` | a frame's locals as it opens |
 | `src/ops/priced.rs` | `src/vm/resource.rs` | `66c9b5d4fcedca40` | the full resource price: type copies, selection, packed metadata, the frozen reply and input expectation |
 | `src/ops/priced.rs` | `src/value/typework.rs` | `40bed44f4a4e4cf2` | charged type materialization, equality and substitution used by resource pricing |
 | `src/ops/priced.rs` | `src/vm/fits.rs` | `2cc69d6790fc6731` | a source or retained receiver fitted at the full price |

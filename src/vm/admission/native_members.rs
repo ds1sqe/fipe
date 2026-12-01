@@ -1,8 +1,8 @@
 use super::{
-    checked_native, ir, InvocationShape, NativeCallback, Rc, RunMeter, Type,
-    WalkedMember,
+    checked_native, ir, NativeCallback, Rc, RunMeter, Type, WalkedMember,
 };
 use crate::value::typework::{self, copy_type};
+use crate::vm::shape::InvocationShape;
 
 /// The dispatch members a prelude native can hand values to, as the VM's
 /// natives call them (`natives::Members` and its readers). The match is

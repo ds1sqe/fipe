@@ -28,6 +28,8 @@ mod order;
 mod pending;
 mod predicates;
 mod resource;
+pub(crate) mod retained;
+pub(crate) mod shape;
 mod step;
 mod stepping;
 mod walk;
@@ -37,7 +39,7 @@ use crate::{
     ir::{self, Withdrawn},
     mir,
     token::Span,
-    value::{typework, Prelude, Reason, Value},
+    value::{resource::ResourceError, typework, Prelude, Reason, Value},
 };
 use alloc::{collections::VecDeque, rc::Rc, vec::Vec};
 pub use frames::{BodyFrame, Frame, NativeFrame};
@@ -166,7 +168,7 @@ struct EnvironmentEntry {
         not(test),
         expect(
             dead_code,
-            reason = "read only by the test-only `vm::admission::visit_environment`"
+            reason = "read only by the test-only `vm::retained::visit_environment`"
         )
     )]
     origin: Option<(usize, usize, usize)>,
@@ -208,7 +210,7 @@ pub struct Machine {
     lines: Vec<(usize, Value)>,
     /// The host input of the run in progress, if it takes one.
     input: Option<Input>,
-    retained_entry: Option<admission::RetainedCall>,
+    retained_entry: Option<retained::RetainedCall>,
 }
 
 impl Drop for Machine {
@@ -274,7 +276,7 @@ pub(crate) enum Return {
 pub(crate) struct Owed {
     back: Return,
     expected: resource::Frozen,
-    shape: Option<admission::InvocationShape>,
+    shape: Option<shape::InvocationShape>,
     refused: bool,
     site: Fault,
 }
@@ -802,7 +804,7 @@ impl Machine {
         program: &mir::Program,
         declaration: usize,
         arguments: Vec<Value>,
-        shape: admission::InvocationShape,
+        shape: shape::InvocationShape,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
@@ -858,16 +860,10 @@ impl Machine {
     /// composite/ordinary result. It never guesses a nested resource position.
     pub fn pending_resource_type(
         &self,
-    ) -> Result<
-        crate::value::resource::ResourceType,
-        crate::value::resource::ResourceError,
-    > {
-        let owed = self
-            .waiting
-            .as_ref()
-            .ok_or(crate::value::resource::ResourceError::NoPendingCall)?;
+    ) -> Result<crate::value::resource::ResourceType, ResourceError> {
+        let owed = self.waiting.as_ref().ok_or(ResourceError::NoPendingCall)?;
         if owed.refused {
-            return Err(crate::value::resource::ResourceError::Budget);
+            return Err(ResourceError::Budget);
         }
         owed.expected.direct()
     }
@@ -885,11 +881,7 @@ impl Machine {
     pub fn pending_resource_type_at(
         &mut self,
         path: &[crate::value::resource::ResourceStep],
-    ) -> Result<
-        crate::value::resource::ResourceType,
-        crate::value::resource::ResourceError,
-    > {
-        use crate::value::resource::ResourceError;
+    ) -> Result<crate::value::resource::ResourceType, ResourceError> {
         let owed = self.waiting.as_ref().ok_or(ResourceError::NoPendingCall)?;
         if owed.refused {
             return Err(ResourceError::Budget);

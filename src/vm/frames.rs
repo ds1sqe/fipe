@@ -93,7 +93,7 @@ pub struct NativeFrame {
     /// The type of the call's destination, witnesses in place, which
     /// every move of the frame reads; `None` for a frame no call typed
     /// (a test, an application, a walk another native asked for).
-    pub(super) result: Option<super::admission::InvocationShape>,
+    pub(super) result: Option<super::shape::InvocationShape>,
 }
 
 impl NativeFrame {

@@ -29,11 +29,11 @@ fn genuine_zero_length_array_default_still_calls_element_default_once() {
         Limits::default(),
     );
     let mut machine = Machine::new(None);
-    let outcome = crate::vm::admission::evaluate_prepared(
+    let outcome = crate::vm::retained::evaluate_prepared(
         &mut machine,
         &code.program,
         |machine, program, mapping| {
-            crate::vm::admission::install_shapes(
+            crate::vm::retained::install_shapes(
                 machine,
                 program,
                 mapping,

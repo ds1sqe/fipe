@@ -1,10 +1,11 @@
 use super::{
-    apply_instantiation, constructed_fields, ir, normalize_projected,
-    project_context, record_field_types, record_parts, sequence_element,
-    specialize_meanings, unchanged_record_fields, DefaultLeaf, Forest,
-    InvocationShape, NativeCallback, Rc, RunMeter, Type,
+    constructed_fields, ir, record_field_types, record_parts, sequence_element,
+    unchanged_record_fields, DefaultLeaf, Forest, NativeCallback, Rc, RunMeter,
+    Type,
 };
 use crate::value::typework;
+use crate::vm::shape::{normalize_projected, project_context, InvocationShape};
+use crate::vm::stepping::{apply_instantiation, specialize_meanings};
 
 /// Project only the runtime fields created by the selected Map operation.
 pub fn mapped_output_fields(

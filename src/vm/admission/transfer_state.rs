@@ -1,8 +1,9 @@
 use super::{
-    visit_values, GenerationReferences, Rc, ReferenceOrigins, References,
-    RunMeter, Space, TransferMeter,
+    GenerationReferences, Rc, ReferenceOrigins, References, RunMeter, Space,
+    TransferMeter,
 };
 use crate::value::typework;
+use crate::vm::retained::visit_values;
 
 /// Live slots describe a new body's entry only between runs.
 pub const fn idle(machine: &super::Machine) -> bool {

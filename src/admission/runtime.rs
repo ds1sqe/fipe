@@ -826,7 +826,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             return Err(RunError::InvalidCall);
         }
         let mut source = false;
-        vm::visit_values(root, &meter, |value| {
+        crate::vm::retained::visit_values(root, &meter, |value| {
             source |= matches!(
                 value,
                 Value::Record(_)
@@ -1595,7 +1595,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         }
         let mut callable = false;
         let restricted = self.current(call)?.ordinary_reply;
-        crate::vm::admission::visit_values(value, meter, |part| {
+        crate::vm::retained::visit_values(value, meter, |part| {
             if restricted
                 && matches!(
                     part,

@@ -33,7 +33,7 @@ fn repeated_function_guards_preserve_actual_bound_aliases_and_order() {
     .unwrap();
     let mut machine = Machine::new(None);
     let mut shapes = Vec::new();
-    let mut outcome = crate::vm::admission::evaluate_prepared(
+    let mut outcome = crate::vm::retained::evaluate_prepared(
         &mut machine,
         &compiled.program,
         |_, program, mapping| {

@@ -1,5 +1,6 @@
-use super::{ir, project_context, Forest, InvocationShape, Rc, RunMeter, Type};
+use super::{ir, Forest, Rc, RunMeter, Type};
 use crate::value::typework::{self, copy_type};
+use crate::vm::shape::{project_context, InvocationShape};
 
 pub fn local_context(
     program: &crate::mir::Program,

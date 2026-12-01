@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::shape::InvocationShape;
 use crate::{
     admission::{producer::Executable, Limits, ProducerLimits, RunLimits},
     embed::{Outcome, Reply, Request},

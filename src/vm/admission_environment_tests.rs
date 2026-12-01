@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::retained::{install_meter, visit_environment};
 use crate::{
     admission::{
         producer::{CheckedSession, Executable},

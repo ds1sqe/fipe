@@ -1,6 +1,7 @@
 use super::*;
 use crate::admission::RunLimits;
 use crate::value::typework;
+use crate::vm::stepping::apply_instantiation;
 use alloc::{vec, vec::Vec};
 
 #[test]

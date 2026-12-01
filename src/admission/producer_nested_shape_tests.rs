@@ -40,11 +40,11 @@ fn nested_show_eq_cmp_sort_and_count_keep_original_generic_types() {
             Limits::default(),
         );
         let mut machine = Machine::new(None);
-        let mut outcome = crate::vm::admission::evaluate_prepared(
+        let mut outcome = crate::vm::retained::evaluate_prepared(
             &mut machine,
             &code.program,
             |machine, program, mapping| {
-                crate::vm::admission::install_shapes(
+                crate::vm::retained::install_shapes(
                     machine,
                     program,
                     mapping,

@@ -2,8 +2,9 @@ use crate::value::typework;
 #[cfg(test)]
 use crate::vm::admission::closure_context;
 use crate::vm::admission::{
-    ir, project_context, Forest, Prototype, PrototypeNamespace, Rc, Type,
+    ir, Forest, Prototype, PrototypeNamespace, Rc, Type,
 };
+use crate::vm::shape::project_context;
 
 impl<'a> Prototype<'a> {
     #[expect(

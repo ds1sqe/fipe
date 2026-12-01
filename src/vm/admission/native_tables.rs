@@ -1,8 +1,9 @@
 use super::{
-    ir, native_members, CheckedNativeError, InvocationShape, NativeMembers, Rc,
-    RunBound, RunMeter,
+    ir, native_members, CheckedNativeError, NativeMembers, Rc, RunBound,
+    RunMeter,
 };
 use crate::value::typework;
+use crate::vm::shape::InvocationShape;
 
 pub fn checked_natives(
     tables: &ir::Tables,

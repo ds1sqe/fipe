@@ -1,4 +1,6 @@
 use super::*;
+use crate::vm::retained::{evaluate_prepared, install_shapes};
+use crate::vm::shape::project_context;
 use crate::{
     admission::{RunError, RunLimits},
     embed::Outcome,

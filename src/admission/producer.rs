@@ -2437,7 +2437,7 @@ impl Preparation for CompileContext {
             natives
         };
         let prelude = self.prelude(&program.tables.borrow())?;
-        crate::vm::admission::install_meter(machine, Rc::clone(&self.meter));
+        crate::vm::retained::install_meter(machine, Rc::clone(&self.meter));
         crate::vm::admission::install_natives(machine, program, natives);
         crate::vm::admission::install_prelude(machine, program, prelude);
         Ok(())
@@ -2473,11 +2473,11 @@ fn execute_metered(
 ) {
     let meter = Rc::new(RunMeter::new(limits));
     let mut machine = crate::vm::Machine::new(None);
-    let outcome = crate::vm::admission::evaluate_prepared(
+    let outcome = crate::vm::retained::evaluate_prepared(
         &mut machine,
         &code.program,
         |machine, program, mapping| {
-            crate::vm::admission::install_shapes(
+            crate::vm::retained::install_shapes(
                 machine,
                 program,
                 mapping,
@@ -2490,7 +2490,7 @@ fn execute_metered(
                 session.source.admission_declarations(),
                 session.source.admission_sources(),
             )?;
-            crate::vm::admission::install_meter(machine, Rc::clone(&meter));
+            crate::vm::retained::install_meter(machine, Rc::clone(&meter));
             Ok::<_, super::PrepareError>(())
         },
     )

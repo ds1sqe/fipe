@@ -332,7 +332,7 @@ fn retained_partial_callback_keeps_its_actual_filled_result_constraint() {
         panic!("genuine carrier and partial")
     };
     let mut retains_integer = false;
-    crate::vm::admission::visit_values(
+    crate::vm::retained::visit_values(
         &values[1],
         &Rc::new(RunMeter::new(RunLimits::default())),
         |value| {
@@ -631,7 +631,7 @@ fn original_host_returned_value_records_generalization_and_actual_use() {
     .unwrap();
     let mut machine = Machine::new(None);
     let mut shapes = Vec::new();
-    let mut outcome = crate::vm::admission::evaluate_prepared(
+    let mut outcome = crate::vm::retained::evaluate_prepared(
         &mut machine,
         &compiled.program,
         |_, program, mapping| {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::retained::evaluate_prepared;
 use crate::{
     admission::{RunError, RunLimits},
     mir::{Operand, Rvalue, Statement, Terminator},

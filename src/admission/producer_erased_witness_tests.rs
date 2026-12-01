@@ -33,11 +33,11 @@ fn stored_closure_identity_initializer_and_original_fuel_survive_checked_witness
                 Rc::new(RunMeter::new(ProducerLimits::default())),
                 Limits::default(),
             );
-            crate::vm::admission::evaluate_prepared(
+            crate::vm::retained::evaluate_prepared(
                 &mut machine,
                 &code.program,
                 |machine, program, mapping| {
-                    crate::vm::admission::install_shapes(
+                    crate::vm::retained::install_shapes(
                         machine,
                         program,
                         mapping,
@@ -50,7 +50,7 @@ fn stored_closure_identity_initializer_and_original_fuel_survive_checked_witness
                         checked.source.admission_declarations(),
                         checked.source.admission_sources(),
                     )?;
-                    crate::vm::admission::install_meter(
+                    crate::vm::retained::install_meter(
                         machine,
                         Rc::new(RunMeter::new(RunLimits::default())),
                     );
@@ -405,11 +405,11 @@ fn callback_source(case: usize, source: &str, expected: &str, roots: usize) {
                 Rc::new(RunMeter::new(ProducerLimits::default())),
                 Limits::default(),
             );
-            crate::vm::admission::evaluate_prepared(
+            crate::vm::retained::evaluate_prepared(
                 &mut machine,
                 &code.program,
                 |machine, program, mapping| {
-                    crate::vm::admission::install_shapes(
+                    crate::vm::retained::install_shapes(
                         machine,
                         program,
                         mapping,
@@ -422,7 +422,7 @@ fn callback_source(case: usize, source: &str, expected: &str, roots: usize) {
                         checked.source.admission_declarations(),
                         checked.source.admission_sources(),
                     )?;
-                    crate::vm::admission::install_meter(
+                    crate::vm::retained::install_meter(
                         machine,
                         Rc::new(RunMeter::new(RunLimits::default())),
                     );
@@ -445,7 +445,7 @@ fn callback_source(case: usize, source: &str, expected: &str, roots: usize) {
                     assert_eq!(environment.len(), 1);
                     if guarded {
                         let mut visited = 0;
-                        crate::vm::admission::visit_environment(&machine,machine.program().unwrap(),&Rc::new(RunMeter::new(RunLimits::default())),|_,value,ty| {
+                        crate::vm::retained::visit_environment(&machine,machine.program().unwrap(),&Rc::new(RunMeter::new(RunLimits::default())),|_,value,ty| {
                             assert_eq!(value,&environment[0].1);
                             let program=machine.program().unwrap();
                             let tables=program.tables.borrow();

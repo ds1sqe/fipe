@@ -833,11 +833,11 @@ fn evaluate_context(
         matches!(proof.ingress, Ingress::Ordinary | Ingress::Data)
     });
     let outcome = if let Some(checked) = checked {
-        match crate::vm::admission::evaluate_prepared(
+        match crate::vm::retained::evaluate_prepared(
             &mut machine,
             &program,
             |machine, program, mapping| {
-                crate::vm::admission::install_shapes(
+                crate::vm::retained::install_shapes(
                     machine,
                     program,
                     mapping,

@@ -23,7 +23,7 @@ fn genuine_generic_callable_contexts_keep_integer_and_string_calls_separate() {
     .unwrap();
     let mut machine = Machine::new(None);
     let mut shapes = Vec::new();
-    let outcome = crate::vm::admission::evaluate_prepared(
+    let outcome = crate::vm::retained::evaluate_prepared(
         &mut machine,
         &compiled.program,
         |_, program, mapping| {
@@ -195,7 +195,7 @@ fn two_hop_body_calls_keep_distinct_inner_contexts_and_recursive_contexts_termin
         .unwrap();
         let mut machine = Machine::new(None);
         let mut shapes = Vec::new();
-        let outcome = crate::vm::admission::evaluate_prepared(
+        let outcome = crate::vm::retained::evaluate_prepared(
             &mut machine,
             &compiled.program,
             |_, program, mapping| {
@@ -367,7 +367,7 @@ fn original_generic_value_thunks_and_written_receiver_adapters_enter_static_cont
         let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
         let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let mut machine=Machine::new(None);let mut shapes=Vec::new();
-        let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
+        let outcome=crate::vm::retained::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
             shapes.resize_with(program.bodies.len(),||None);
             for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}}
             Ok::<_,crate::admission::PrepareError>(())
@@ -418,7 +418,7 @@ fn original_open_wrapper_capture_enters_the_actual_callback_context() {
     .unwrap();
     let mut machine = Machine::new(None);
     let mut shapes = Vec::new();
-    let outcome = crate::vm::admission::evaluate_prepared(
+    let outcome = crate::vm::retained::evaluate_prepared(
         &mut machine,
         &compiled.program,
         |_, program, mapping| {
@@ -586,7 +586,7 @@ fn borrowed_local_sources_follow_reachable_branch_and_constructor_definitions()
     let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
     let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
     let mut machine=Machine::new(None);let mut shapes=Vec::new();
-    let outcome=crate::vm::admission::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
+    let outcome=crate::vm::retained::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
         shapes.resize_with(program.bodies.len(),||None);
         for (original,physical) in mapping.iter().enumerate() {if let Some(physical)=physical {shapes[*physical]=Some(Rc::clone(&compiled.shapes[original]));}}
         Ok::<_,crate::admission::PrepareError>(())
@@ -595,7 +595,7 @@ fn borrowed_local_sources_follow_reachable_branch_and_constructor_definitions()
     for value in result.iter().take(roots_count) {
     let Value::Function(wrapper)=value else {panic!("branch callback")};
     let mut callbacks=Vec::new();
-    crate::vm::admission::visit_values(value,&Rc::new(RunMeter::new(RunLimits::default())),|value| {
+    crate::vm::retained::visit_values(value,&Rc::new(RunMeter::new(RunLimits::default())),|value| {
         if let Value::Function(closure)=value {if !Rc::ptr_eq(closure,wrapper) {callbacks.push(closure);}}
         Ok(())
     }).unwrap();
@@ -687,7 +687,7 @@ fn created_admitted_returned_callables_reach_their_actual_host_context() {
     .unwrap();
     let mut machine = Machine::new(None);
     let mut shapes = Vec::new();
-    let outcome = crate::vm::admission::evaluate_prepared(
+    let outcome = crate::vm::retained::evaluate_prepared(
         &mut machine,
         &compiled.program,
         |_, program, mapping| {

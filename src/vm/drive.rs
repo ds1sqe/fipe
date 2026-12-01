@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 pub(super) struct Start {
     back: Return,
     node: usize,
-    result: Option<super::admission::InvocationShape>,
+    result: Option<super::shape::InvocationShape>,
 }
 
 impl Start {
@@ -27,13 +27,13 @@ impl Start {
         Self {
             back,
             node,
-            result: result.map(super::admission::InvocationShape::result_only),
+            result: result.map(super::shape::InvocationShape::result_only),
         }
     }
     pub(super) const fn shaped(
         back: Return,
         node: usize,
-        result: Option<super::admission::InvocationShape>,
+        result: Option<super::shape::InvocationShape>,
     ) -> Self {
         Self { back, node, result }
     }
@@ -142,7 +142,7 @@ impl Machine {
                 result: frame
                     .result
                     .as_ref()
-                    .map(super::admission::InvocationShape::result),
+                    .map(super::shape::InvocationShape::result),
                 shape: if checked { frame.result.as_ref() } else { None },
                 checked,
                 work: &work,

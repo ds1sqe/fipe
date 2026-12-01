@@ -53,11 +53,11 @@ fn supplied_shapes(operation: &str) {
             Limits::default(),
         );
         let mut machine = Machine::new(None);
-        let mut outcome = crate::vm::admission::evaluate_prepared(
+        let mut outcome = crate::vm::retained::evaluate_prepared(
             &mut machine,
             &code.program,
             |machine, program, mapping| {
-                crate::vm::admission::install_shapes(
+                crate::vm::retained::install_shapes(
                     machine,
                     program,
                     mapping,

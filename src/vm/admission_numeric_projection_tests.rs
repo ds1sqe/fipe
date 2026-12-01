@@ -1,6 +1,7 @@
 use super::*;
 use crate::admission::RunLimits;
 use crate::value::typework;
+use crate::vm::shape::normalize_projected;
 use alloc::{boxed::Box, vec, vec::Vec};
 fn sum() -> Type {
     Type::Sum(vec![Type::Number(3.into()), Type::Number(2.into())])

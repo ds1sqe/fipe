@@ -4,9 +4,7 @@ mod body_contexts;
 mod call_contracts;
 mod closures;
 mod default_plans;
-mod invocation_shape;
 mod local_values;
-mod machine_hooks;
 mod native_members;
 mod native_tables;
 mod outputs_receivers;
@@ -14,15 +12,14 @@ mod pending_sites;
 mod prepared_programs;
 mod prototype;
 mod references;
-mod retained_call;
 mod transfer_state;
 mod walked_rows;
 mod witnesses;
 
 use super::{
     borrowed_input_spot, calls, defaults, dispatch, fits, globals, merge,
-    natives, pending, release_program, resource, step, BodyFrame, Fault, Frame,
-    Input, Machine, Natives, Return, Stop,
+    natives, pending, release_program, resource, step, Input, Machine, Natives,
+    Stop,
 };
 use aggregates::context_witnesses;
 use aggregates::record_field_types;
@@ -35,22 +32,17 @@ pub use aggregates::{
 pub use aggregates::{hidden_witness, repeat_length, HiddenUse};
 use aggregates::{sequence_element, unchanged_record_fields};
 pub use body_contexts::emitted_body_context;
-use body_contexts::{
-    apply_instantiation, extend_parameters, initial_body_context,
-    normalize_projected, project_context,
-};
-use body_contexts::{instantiation_parameters, project_record};
+use body_contexts::{extend_parameters, initial_body_context};
+use call_contracts::checked_native;
 pub use call_contracts::{
     call_context, call_contract, native_callback, native_default,
 };
-use call_contracts::{checked_native, invocation_context};
 #[cfg(test)]
 pub use closures::closure_callable;
 use closures::closure_meanings;
 pub use closures::root_application;
 pub use closures::visit_closure_parts;
 pub use closures::{closure_context, invocation_callable};
-use closures::{specialize_meanings, SpecializationError};
 #[cfg(test)]
 use default_plans::classify_default_leaf;
 #[cfg(test)]
@@ -60,19 +52,12 @@ pub use default_plans::{
     native_default_output, DefaultLeafEvidence, DefaultPartKind, DefaultTarget,
 };
 use default_plans::{row_target, selected_row_references};
-pub use invocation_shape::InvocationShape;
 use local_values::record_parts;
 pub use local_values::{
     callable_expectation, input_application, local_context, parameter_type,
     preflight_value, primitive_local,
 };
 pub use local_values::{switch_aggregate_key, switch_value_key};
-pub(super) use machine_hooks::project_frame;
-#[cfg(test)]
-pub use machine_hooks::visit_environment;
-pub use machine_hooks::{
-    evaluate_prepared, install_meter, install_shapes, visit_values,
-};
 pub use native_members::{
     native_callback_shape, native_members, statement_code, terminator_code,
     NativeMembers, SiteCode,
@@ -107,7 +92,6 @@ use references::GenerationReferences;
 pub use references::ReferenceOrigins;
 use references::References;
 pub use references::{program_generation_references, program_references};
-pub(super) use retained_call::RetainedCall;
 pub use transfer_state::{
     idle, transfer_check_coverage, transfer_dependencies, transfer_global,
     transfer_idle, transfer_install, transfer_pending_initializers,

@@ -8,7 +8,7 @@ use crate::{
     mir::Program,
     token::Span,
     value::Value,
-    vm::{admission::visit_values, Fault, InputError, Machine},
+    vm::{retained::visit_values, Fault, InputError, Machine},
 };
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::{

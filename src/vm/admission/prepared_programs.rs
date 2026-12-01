@@ -1,7 +1,9 @@
 use super::{
     checked_native_table, checked_prelude, initial_body_context, ir, Forest,
-    InvocationShape, Rc, RetainedCall, RunBound, RunMeter, Space, Type,
+    Rc, RunBound, RunMeter, Space, Type,
 };
+use crate::vm::retained::RetainedCall;
+use crate::vm::shape::InvocationShape;
 
 struct KeptProgram {
     program: Option<Rc<crate::mir::Program>>,
@@ -624,7 +626,7 @@ pub fn take_retained_data(machine: &mut super::Machine) -> Option<super::Stop> {
 /// Continue only the program already installed by the accepted scratch owner.
 pub fn run_installed(
     machine: &mut super::Machine,
-) -> crate::embed::Outcome<Result<crate::value::Value, super::Fault>> {
+) -> crate::embed::Outcome<Result<crate::value::Value, crate::vm::Fault>> {
     let program = machine.joined();
     machine.advance(&program)
 }

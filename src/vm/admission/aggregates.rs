@@ -1,8 +1,6 @@
-use super::{
-    ir, normalize_projected, project_context, record_parts, Forest, Rc,
-    RunMeter, Type,
-};
+use super::{ir, record_parts, Forest, Rc, RunMeter, Type};
 use crate::value::typework::{self, types_equal};
+use crate::vm::shape::{normalize_projected, project_context};
 
 /// Which VM read a hidden witness feeds (contract C4); a position has one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
