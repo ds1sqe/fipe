@@ -4,7 +4,7 @@ use crate::{
     ast::Module,
     decl::Declarations,
     resolve::{self, Resolved},
-    typed::Typed,
+    typed::{binding::Local, Typed},
 };
 use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 use core::cell::RefCell;
@@ -274,8 +274,8 @@ impl FileCache {
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug))]
 pub(super) enum Constructor {
-    Checking(super::Local),
-    Checked(super::Local, crate::typed::DeclaredConstructor),
+    Checking(Local),
+    Checked(Local, crate::typed::DeclaredConstructor),
     Failed,
 }
 
@@ -372,7 +372,7 @@ impl Infer<'_> {
     pub(super) fn file_locals(
         &self,
         stem: &str,
-    ) -> Vec<((usize, usize), super::Local)> {
+    ) -> Vec<((usize, usize), Local)> {
         let Some((checked, (_, module))) = self
             .checked_file(stem)
             .zip(self.files.iter().find(|(name, _)| name == stem))
@@ -405,7 +405,7 @@ impl Infer<'_> {
                 };
                 Some((
                     (name.span.start, name.span.end),
-                    super::Local {
+                    Local {
                         scheme,
                         heads,
                         owner: None,

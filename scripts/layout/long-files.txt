@@ -14,7 +14,7 @@
 1270 src/compile.rs
 1167 src/decl/claims.rs
 1085 src/format/documentation.rs
-2997 src/infer.rs
+2769 src/infer.rs
 1052 src/infer/bind.rs
 2057 src/infer/claims.rs
 1863 src/infer/dot.rs
@@ -22,10 +22,10 @@
 4854 src/infer/interface.rs
 1729 src/infer/lower.rs
 1034 src/infer/record.rs
-3766 src/infer/spots.rs
+3765 src/infer/spots.rs
 4039 src/resolve.rs
 1294 src/session.rs
-1068 src/typed.rs
+1067 src/typed.rs
 2167 src/types.rs
 1009 src/vm.rs
 1264 src/vm/calls.rs

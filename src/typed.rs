@@ -1,14 +1,15 @@
 //! The typed tree: a type per expression and a scheme per binding, over
 //! a module and its [`Resolved`](crate::resolve::Resolved) names.
 
-pub(crate) mod contract;
-
+pub(crate) mod binding;
 pub(crate) mod bindings;
+pub(crate) mod contract;
+pub(crate) mod diagnostic;
 pub mod known;
 pub(crate) mod plan;
 use crate::types::{Obligation, Scheme, SourceTypes, Subst, Type};
-use crate::{ast::ExprId, infer::Local};
-use alloc::vec::Vec;
+use crate::{ast::ExprId, typed::binding::SpotSupply};
+use alloc::{string::String, vec::Vec};
 use contract::{ContractUse, SourceContract, UseSite};
 #[doc(no_inline)]
 pub use plan::{
@@ -100,13 +101,11 @@ pub struct Typed {
     /// Open entries to be tested when evaluation reaches their places.
     pub checks: Vec<Check>,
     pub(crate) known: Vec<known::Known>,
-    pub(crate) supplied: alloc::collections::BTreeMap<
-        (usize, usize),
-        Vec<(alloc::string::String, crate::infer::Supply)>,
-    >,
+    pub(crate) supplied:
+        alloc::collections::BTreeMap<(usize, usize), Vec<(String, SpotSupply)>>,
     pub(crate) facts: Vec<((usize, usize), known::Known)>,
     /// Every binding and item by its site, for a session's frame.
-    pub(crate) frozen: Vec<((usize, usize), Local)>,
+    pub(crate) frozen: Vec<((usize, usize), crate::typed::binding::Local)>,
     /// The weak variables after this module: those its frozen
     /// monomorphic types share with the lines after it.
     pub(crate) weak: Subst,
@@ -410,8 +409,8 @@ impl Teardown {
         }
         for (_, supply) in typed.supplied.values_mut().flatten() {
             match supply {
-                crate::infer::Supply::Typed(ty, _) => SourceTypes::drain(ty),
-                crate::infer::Supply::Default(known) => {
+                SpotSupply::Typed(ty, _) => SourceTypes::drain(ty),
+                SpotSupply::Default(known) => {
                     self.0.push(OwnedMetadata::Known(core::mem::take(known)));
                 }
                 _ => (),
@@ -427,8 +426,8 @@ impl Teardown {
             }
         }
     }
-    fn error(mut reason: crate::infer::Reason) {
-        use crate::infer::Reason as R;
+    fn error(mut reason: diagnostic::Reason) {
+        use diagnostic::Reason as R;
         loop {
             match reason {
                 R::Default {
@@ -560,7 +559,7 @@ pub struct DocumentationMember {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocumentationIssue {
-    Inference(crate::infer::Error),
+    Inference(diagnostic::Error),
     /// The checked meaning has no unique written provider.
     NoWrittenProvider(crate::token::Span),
 }

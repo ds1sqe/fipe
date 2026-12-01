@@ -30,7 +30,7 @@ GROUPS = {
         IndexedTarget IndexedRow""",
     "admission": "Operation BodyOperation BodyRecord Use Row Requirements",
     "types": "TypeName Obligation Scheme",
-    "infer": "Local",
+    "typed/binding": "Local",
     "compile/admission": "CallShape BodyShape",
     "typed/known": "Integer End Range Failure Take Feed",
 }
@@ -58,7 +58,8 @@ IMPORTS = {
     "Scheme": "crate::types::Scheme", "Obligation": "crate::types::Obligation",
     "Subst": "crate::types::Subst", "Known": "crate::typed::known::Known",
     "known::Known": "crate::typed::known::Known",
-    "Check": "crate::typed::Check", "Local": "crate::infer::Local",
+    "Check": "crate::typed::Check", "Local": "crate::typed::binding::Local",
+    "SpotSupply": "crate::typed::binding::SpotSupply",
     "ExprId": "crate::ast::ExprId", "TypeId": "crate::ast::TypeId",
     "Module": "crate::ast::Module", "Rebuild": "crate::ir::Rebuild",
     "Mode": "crate::ir::Mode", "RefCell": "core::cell::RefCell",

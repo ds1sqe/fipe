@@ -33,8 +33,9 @@ mod record;
 mod spots;
 mod test;
 mod trial;
+pub use crate::typed::diagnostic::{Error, Reason};
 pub use documentation::infer_declared_documentation;
-pub(crate) use spots::{SourceNodes, Supply};
+pub(crate) use spots::SourceNodes;
 
 use crate::{
     ast::{Arm, Entry, ExprId, ExprKind, ImplMember, ItemKind, Module, Name},
@@ -43,188 +44,13 @@ use crate::{
     resolve::{Origin, Resolved, Target},
     token::Span,
     typed::{
+        binding::{Head, Local, SpotSupply},
         contract::{ContractUse, SourceContract, UseSite},
         Typed,
     },
     types::{replace, Lit, Mismatch, Obligation, Scheme, Subst, Type, Var},
 };
 use alloc::{collections::BTreeMap, rc::Rc, string::String, vec, vec::Vec};
-
-/// A located type error.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Error {
-    pub span: Span,
-    pub reason: Reason,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Reason {
-    Spots {
-        problem: crate::decl::SpotProblem,
-    },
-    TypeDepth,
-    CallReading {
-        style: crate::ast::CallStyle,
-    },
-    /// `actual` at `span` against `expected`, which `other` required.
-    Mismatch {
-        expected: Type,
-        actual: Type,
-        other: Span,
-    },
-    /// A type that would contain itself.
-    Occurs,
-    /// An outcome bracket or marked operator with no known family.
-    UnknownFamily,
-    NothingPayload,
-    OutcomeText {
-        family: Type,
-    },
-    /// No field or member on `ty`; `other` is the
-    /// use that made a scheme's head `ty`, or the dot itself.
-    NoField {
-        ty: Type,
-        other: Span,
-    },
-    ClaimBlock {
-        claim: Type,
-        problem: String,
-    },
-    MissingClaim {
-        ty: Type,
-        claim: Type,
-    },
-    MissingMember {
-        ty: Type,
-        name: String,
-    },
-    /// No default meaning accepts all the literal forms together.
-    NoCommonMeaning {
-        forms: Vec<String>,
-    },
-    NotAFunction,
-    /// Record syntax needs a record layout or a sum constructor with fields.
-    NotRecord,
-    /// A file cannot supply marked resource types, directly or through signatures.
-    ResourceInFile {
-        module: String,
-    },
-    Conversion {
-        source: Option<Type>,
-        target: Type,
-        candidates: Vec<Type>,
-    },
-    ConflictingConversion,
-    ExtraArgument,
-    /// An `if` without `else` whose body has a value: such an `if` is
-    /// `()`.
-    IfWithoutElse,
-    /// A literal written with operands, as `2 ^ 10`: a literal takes
-    /// none; at the first operand.
-    LiteralApplied,
-    /// A positional operand while a Bool spot is open: positional
-    /// operands fill non-Bool spots only.
-    PositionalBool,
-    NonBoolChaining,
-    /// A spot's declared default does not meet its spot; `cause` is the
-    /// first error of the default's own typing, none when its names did
-    /// not resolve.
-    Default {
-        name: String,
-        cause: Option<alloc::boxed::Box<Self>>,
-    },
-    DeclarationValue {
-        name: String,
-        origin: Origin,
-        declaration: Span,
-    },
-    /// A flag naming no spot.
-    UnknownSpot {
-        name: String,
-    },
-    /// A valued flag with no operand after it.
-    FlagOperand {
-        name: String,
-    },
-    /// A spot supplied twice, by name.
-    DuplicateSupply {
-        name: String,
-    },
-    /// A pipe into a stage with no open spot.
-    FilledSpot,
-    /// A stage on `Maybe`'s miss side with an open spot: `|!` on a
-    /// `Maybe` supplies nothing, so its stage must be a value.
-    OpenSpot,
-    /// `||` or `&&` on `Either` or another non-`Bool` type.
-    NeedsMaybeOrResult,
-    /// `|:` or `|!` on a type that is no outcome.
-    NeedsOutcome,
-    /// A type-dependent form reserved for a later minor.
-    NotYetChecked {
-        form: crate::resolve::Unchecked,
-    },
-    /// A non-last line of a body whose value is not `()`.
-    Discarded,
-    /// A record construction without a field that has no default.
-    MissingField {
-        name: String,
-    },
-    /// An integer literal outside its type's range.
-    OutOfRange,
-    /// A literal `ty` cannot hold exactly: a fraction at an integer
-    /// place that is no integer, or an integer past a float's precision.
-    NotExact {
-        ty: Type,
-    },
-    /// An outcome bracket at a place whose type has no bracket form.
-    NoBracketForm {
-        ty: Type,
-    },
-    /// `||` with a right side of another outcome family than the left.
-    FamilyClash {
-        left: Type,
-        right: Type,
-    },
-    /// A payload pattern on a constructor without fields.
-    NoPayload {
-        name: String,
-    },
-    /// `[:]` or `[!]` with no payload where the side carries one.
-    MissingPayload {
-        good: bool,
-        ty: Type,
-    },
-    /// A refuted limit, or an open entry in a strict session.
-    Limit {
-        message: String,
-    },
-    /// An obligation on a variable that left the binding's type.
-    Ambiguous {
-        class: String,
-    },
-    /// A binding whose value is no function, generic in a type its
-    /// value runs a test on: the value runs once, with no meaning for
-    /// that type. An annotation that fixes the type is needed.
-    GenericValue {
-        name: String,
-    },
-    /// A value of a file module reached again through its own `use`
-    /// lines, which has no type; resolve reports the cycle at its `use`.
-    ImportCycle,
-    /// `value.a`: a non-`pub` inherent member `a` of the value's type,
-    /// declared in another module.
-    PrivateMember {
-        member: String,
-    },
-    PrivateField {
-        field: String,
-    },
-    /// A record constructed outside its module while a private field
-    /// has no default: the derived constructor does not exist there.
-    NoConstructor {
-        field: String,
-    },
-}
 
 /// Type one resolved module. `files` are the file modules its `use`
 /// lines may name, as given to [`resolve`](crate::resolve::resolve).
@@ -389,7 +215,7 @@ struct LexicalFacts {
     entries: Vec<crate::limits::EntryInput>,
     checks: Vec<crate::typed::Check>,
     casts: Vec<Option<alloc::boxed::Box<crate::typed::Cast>>>,
-    supplied: BTreeMap<(usize, usize), Vec<(String, Supply)>>,
+    supplied: BTreeMap<(usize, usize), Vec<(String, SpotSupply)>>,
     bound: BTreeMap<(usize, usize), crate::typed::Bound>,
     bindings: Vec<Option<Scheme>>,
     locals: BTreeMap<(usize, usize), Local>,
@@ -547,7 +373,7 @@ struct State {
     families: Vec<outcome::Pending>,
     /// Marked-pipe rebuilds whose stage result is not known yet.
     rebuilding: Vec<outcome::Rebuilding>,
-    supplied: BTreeMap<(usize, usize), Vec<(String, Supply)>>,
+    supplied: BTreeMap<(usize, usize), Vec<(String, SpotSupply)>>,
     bound: BTreeMap<(usize, usize), crate::typed::Bound>,
     defaults: Vec<(Origin, Span)>,
     bindings: Vec<Option<Scheme>>,
@@ -957,60 +783,6 @@ struct Generalized {
     scheme: Scheme,
     owner: Option<Type>,
 }
-
-/// A lexical binding's scheme; a session's frame keeps its accepted
-/// lines' bindings in this form.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Local {
-    pub(crate) owner: Option<Type>,
-    pub(crate) scheme: Scheme,
-    /// The spot list of a binding whose value is an arm list.
-    pub(crate) heads: Option<Vec<Head>>,
-}
-
-/// One head position of an arm list: its name, and whether it defaults.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Head {
-    name: Option<String>,
-    default: bool,
-    value: Option<ExprId>,
-    site: Span,
-}
-crate::codec::codec_struct!(Head {
-    name,
-    default,
-    value,
-    site
-});
-
-impl Head {
-    /// Only the authenticated transfer snapshot may copy this checked head.
-    /// This preserves source evidence; it grants no construction or run permit.
-    pub(crate) fn transfer_copy(
-        &self,
-        meter: &mut crate::meter::transfer::TransferMeter,
-    ) -> Result<Self, crate::meter::transfer::TransferError> {
-        use crate::meter::transfer::TransferBound;
-        meter.node()?;
-        meter.add(
-            TransferBound::Bytes,
-            19 + usize::from(self.value.is_some()) * 8,
-        )?;
-        Ok(Self {
-            name: self
-                .name
-                .as_deref()
-                .map(|name| meter.text(name))
-                .transpose()?,
-            default: self.default,
-            value: self.value,
-            site: self.site,
-        })
-    }
-}
-
-#[cfg(test)]
-mod transfer_head_tests;
 
 /// A value of this module known before its line: an impl member, or
 /// a written constructor.

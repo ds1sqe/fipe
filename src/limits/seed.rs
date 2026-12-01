@@ -3,6 +3,7 @@ use super::{
     Entry, Error, ExprId, ExprKind, ItemKind, Literal, Origin, Pass, PipeOp,
     Span, String, Target, ToString, Type, TypeReason, Vec,
 };
+use crate::typed::binding::SpotSupply;
 use crate::typed::known::{self, Integer, Known, Range};
 use crate::typed::plan::{Frequency, Phase, Reason};
 impl Pass<'_> {
@@ -296,7 +297,7 @@ impl Pass<'_> {
         };
         for (name, supply) in values {
             let fact = match supply {
-                crate::infer::Supply::Declared(origin, id) => {
+                SpotSupply::Declared(origin, id) => {
                     self.owner(origin).map_or_else(Known::default, |module| {
                         spot_test(module, *id, &parts)
                     })
@@ -308,12 +309,12 @@ impl Pass<'_> {
         parts
     }
 
-    pub(super) fn supply_fact(&self, supply: &crate::infer::Supply) -> Known {
+    pub(super) fn supply_fact(&self, supply: &SpotSupply) -> Known {
         let get = |id: ExprId| self.typed.known[id.0].clone();
         match supply {
-            crate::infer::Supply::Declared(..) => Known::default(),
-            crate::infer::Supply::Expr(id) => get(*id),
-            crate::infer::Supply::Collected(ids) => Known {
+            SpotSupply::Declared(..) => Known::default(),
+            SpotSupply::Expr(id) => get(*id),
+            SpotSupply::Collected(ids) => Known {
                 parts: core::iter::once((
                     String::from("len"),
                     exact(Integer::from(ids.len() as u64)),
@@ -326,12 +327,12 @@ impl Pass<'_> {
                 .collect(),
                 ..Known::default()
             },
-            crate::infer::Supply::Default(known) => known.clone(),
-            crate::infer::Supply::True(_) => Known {
+            SpotSupply::Default(known) => known.clone(),
+            SpotSupply::True(_) => Known {
                 boolean: Some(true),
                 ..Known::default()
             },
-            crate::infer::Supply::Typed(_, span) => self
+            SpotSupply::Typed(_, span) => self
                 .module
                 .expressions
                 .iter()

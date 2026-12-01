@@ -11,7 +11,7 @@ use crate::{
     },
     resolve::{Origin, Target},
     token::Span,
-    typed::Typed,
+    typed::{binding::Local, Typed},
     types::{Obligation, Scheme, Subst, Type},
 };
 use alloc::{string::String, vec::Vec};
@@ -1726,7 +1726,7 @@ impl<'a> Infer<'a> {
     /// the module's own declarations are named by the module.
     fn imported_member(
         &mut self,
-        local: &super::Local,
+        local: &Local,
         stem: &str,
         span: Span,
     ) -> (Type, Vec<Type>, Option<Type>) {
@@ -1739,7 +1739,7 @@ impl<'a> Infer<'a> {
 
     fn imported_declared_member(
         &mut self,
-        local: &super::Local,
+        local: &Local,
         origin: &Origin,
         span: Span,
     ) -> (Type, Vec<Type>, Option<Type>) {

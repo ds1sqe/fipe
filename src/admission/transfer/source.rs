@@ -296,7 +296,7 @@ macro_rules! owner_copy {
         }
     };
 }
-owner_copy!(crate::infer::Head);
+owner_copy!(crate::typed::binding::Head);
 
 impl Product for crate::infer::interface::Projection {
     type Owned = Owner<Self>;
@@ -2161,7 +2161,7 @@ product_enum!(FrozenLit, crate::types::Lit, {
     Int { negative: bool, magnitude: crate::token::Magnitude },
     Float { whole: Option<(bool, crate::token::Magnitude)> },
 }, {}, { Text, Bytes });
-product_enum!(FrozenSupply, crate::infer::Supply, {}, {
+product_enum!(FrozenSupply, crate::typed::binding::SpotSupply, {}, {
     Expr(value: crate::ast::ExprId), Collected(values: Vec<crate::ast::ExprId>),
     Default(value: crate::typed::known::Known), True(value: crate::token::Span),
     Typed(value: crate::types::Type, span: crate::token::Span),

@@ -253,12 +253,9 @@ product_struct!(FrozenTypedTyped, crate::typed::Typed, {
     unsolved: Vec<crate::types::Obligation>,
     checks: Vec<crate::typed::Check>,
     known: Vec<crate::typed::known::Known>,
-    supplied: alloc::collections::BTreeMap<
-        (usize, usize),
-        Vec<(alloc::string::String, crate::infer::Supply)>,
-    >,
+    supplied: alloc::collections::BTreeMap<(usize, usize), Vec<(String, crate::typed::binding::SpotSupply)>>,
     facts: Vec<((usize, usize), crate::typed::known::Known)>,
-    frozen: Vec<((usize, usize), crate::infer::Local)>,
+    frozen: Vec<((usize, usize), crate::typed::binding::Local)>,
     weak: crate::types::Subst,
     ; documentation, tests, warnings
 });
@@ -987,10 +984,10 @@ product_struct!(FrozenTypesScheme, crate::types::Scheme, {
     ty: crate::types::Type,
 });
 
-product_struct!(FrozenInferLocal, crate::infer::Local, {
+product_struct!(FrozenTypedBindingLocal, crate::typed::binding::Local, {
     owner: Option<crate::types::Type>,
     scheme: crate::types::Scheme,
-    heads: Option<Vec<crate::infer::Head>>,
+    heads: Option<Vec<crate::typed::binding::Head>>,
 });
 
 product_struct!(FrozenCompileAdmissionCallShape, crate::compile::admission::CallShape, {

@@ -9,7 +9,7 @@
 //! [types.md]: https://github.com/ds1sqe/fipe/blob/develop/Documentation/spec/03-types.md
 
 use super::{
-    is_prelude, prelude, Error, Expected, Generalized, Infer, Lit, Local, Owed,
+    is_prelude, prelude, Error, Expected, Generalized, Infer, Lit, Owed,
     Reason, Status,
 };
 use crate::{
@@ -83,7 +83,7 @@ impl Infer<'_> {
                     || self.skeleton(arms),
                     |expected| expected.ty.clone(),
                 );
-                let local = Local {
+                let local = crate::typed::binding::Local {
                     owner: None,
                     scheme: Scheme::mono(ty.clone()),
                     heads: Some(self.heads(arms)),
@@ -120,7 +120,7 @@ impl Infer<'_> {
                     ExprKind::Arms(arms) => Some(self.heads(arms)),
                     _ => None,
                 };
-                let local = Local {
+                let local = crate::typed::binding::Local {
                     owner: None,
                     scheme: scheme.clone(),
                     heads,

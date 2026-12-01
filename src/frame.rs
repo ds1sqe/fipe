@@ -8,9 +8,9 @@
 
 use crate::{
     ast::{Entry, ImplMember, ItemKind, Module},
-    infer::Local,
     resolve::{Definition, Origin, Resolved, Target},
     token::Span,
+    typed::binding::Local,
     typed::Typed,
     types::{Subst, Type},
 };

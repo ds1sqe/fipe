@@ -5,6 +5,7 @@ use super::{
     Literal, Module, Origin, Pass, PipeOp, String, Target, ToString, Type,
     TypeId, TypeKind, TypeName, TypeReason, Vec,
 };
+use crate::typed::binding::SpotSupply;
 use crate::typed::known::{self, Integer, Known, Range};
 use crate::typed::plan::{Check, Place, Reason};
 impl Pass<'_> {
@@ -278,10 +279,7 @@ impl Pass<'_> {
                 .and_then(|values| {
                     values.iter().find(|(n, supply)| {
                         *n == name
-                            && !matches!(
-                                supply,
-                                crate::infer::Supply::Declared(..)
-                            )
+                            && !matches!(supply, SpotSupply::Declared(..))
                     })
                 })
                 .map(|(_, supplied)| self.supply_fact(supplied))

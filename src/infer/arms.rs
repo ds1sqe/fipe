@@ -2,11 +2,12 @@
 //! one input type per head position across the arms, `Bool` guards,
 //! one result type, and every pattern checked against its input.
 
-use super::{prelude, prelude_of, Expected, Head, Infer, Reason};
+use super::{prelude, prelude_of, Expected, Infer, Reason};
 use crate::{
     ast::{Arm, Module, PatternId, PatternKind},
     resolve::Target,
     token::Span,
+    typed::binding::Head,
     types::Type,
 };
 use alloc::vec::Vec;

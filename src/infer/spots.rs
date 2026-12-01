@@ -6,32 +6,20 @@
 //! [evaluation.md]: https://github.com/ds1sqe/fipe/blob/develop/Documentation/spec/08-evaluation.md
 
 use super::{
-    is_prelude, prelude, Callee, Expected, Head, Infer, Key, Local, Reason,
-    Slot, State,
+    is_prelude, prelude, Callee, Expected, Infer, Key, Reason, Slot, State,
 };
 use crate::{
     ast::{Argument, ArgumentKind, ExprId, ExprKind},
     resolve::{Origin, Target},
     token::Span,
-    typed::{bindings::Bindings, contract::UseSite},
+    typed::{
+        binding::{Head, Local, SpotSupply},
+        bindings::Bindings,
+        contract::UseSite,
+    },
     types::{Scheme, Type},
 };
 use alloc::{rc::Rc, string::String, vec, vec::Vec};
-
-/// What fills a spot.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Supply {
-    Expr(ExprId),
-    Collected(Vec<ExprId>),
-    Default(crate::typed::known::Known),
-    /// A bare Bool flag.
-    True(Span),
-    /// A value typed already: the pipe's input or a dot's head.
-    Typed(Type, Span),
-    /// A spot left to its declared default, in the callee's home: what
-    /// the default's expression says, read with the spots before it.
-    Declared(Origin, ExprId),
-}
 
 impl Infer<'_> {
     /// The callee at `id`, with its spot list when it has one.
@@ -553,20 +541,21 @@ impl Infer<'_> {
         stage: Span,
         expected: Option<&Type>,
     ) -> Type {
+        use SpotSupply::Typed;
         let mark = self.state.obligations.len();
         let contract_binding = callee.contract_binding.clone();
         let mut slots = callee.spots.unwrap_or_default();
         let result = callee.ty;
-        let mut filled: Vec<Option<Supply>> = vec![None; slots.len()];
+        let mut filled: Vec<Option<SpotSupply>> = vec![None; slots.len()];
         let head_slot = callee.supplied.as_ref().map(|(index, _, _)| *index);
         if let Some((index, ty, span)) = callee.supplied {
-            filled[index] = Some(Supply::Typed(ty, span));
+            filled[index] = Some(Typed(ty, span));
         }
         let consumed = self.flags(&slots, arguments, &mut filled);
         let extra = self.positional(&slots, arguments, &consumed, &mut filled);
         if let Some((ty, span)) = pipe {
             match filled.iter().rposition(Option::is_none) {
-                Some(index) => filled[index] = Some(Supply::Typed(ty, span)),
+                Some(index) => filled[index] = Some(Typed(ty, span)),
                 None => self.error(stage, Reason::FilledSpot),
             }
         }
@@ -614,7 +603,7 @@ impl Infer<'_> {
             {
                 if let Some(known) = self.type_default(&self.apply(&slot.ty)) {
                     slot.default = true;
-                    *supply = Some(Supply::Default(known));
+                    *supply = Some(SpotSupply::Default(known));
                 }
             }
         }
@@ -625,7 +614,7 @@ impl Infer<'_> {
                 let name = slot.name.clone()?;
                 let supply = match value {
                     Some(value) => value.clone(),
-                    None => Supply::Declared(home.clone(), slot.value?),
+                    None => SpotSupply::Declared(home.clone(), slot.value?),
                 };
                 Some((name, supply))
             })
@@ -661,7 +650,7 @@ impl Infer<'_> {
         &mut self,
         home: &Origin,
         slots: &[super::Slot],
-        filled: &[Option<Supply>],
+        filled: &[Option<SpotSupply>],
         stage: Span,
     ) {
         for (index, supply) in filled.iter().enumerate() {
@@ -678,7 +667,7 @@ impl Infer<'_> {
         &mut self,
         (target, kind): (&Type, &str),
         slot: &Type,
-        supply: Option<&Supply>,
+        supply: Option<&SpotSupply>,
         result: &Type,
         mark: usize,
         stage: Span,
@@ -983,12 +972,13 @@ impl Infer<'_> {
     fn record_binding(
         &mut self,
         slots: &[Slot],
-        filled: &[Option<Supply>],
+        filled: &[Option<SpotSupply>],
         head: Option<usize>,
         home: Option<&Origin>,
         stage: Span,
     ) {
         use crate::typed::{Bound, DefaultValue, Supply as Source};
+        use SpotSupply::{Declared, Default};
         let mut bound = Bound {
             spots: slots
                 .iter()
@@ -999,11 +989,13 @@ impl Infer<'_> {
         let mut supplied = Vec::new();
         for (index, (slot, value)) in slots.iter().zip(filled).enumerate() {
             let source = match value {
-                Some(Supply::Expr(id)) => {
+                Some(SpotSupply::Expr(id)) => {
                     Some((self.span(*id), Source::Expression(*id)))
                 }
-                Some(Supply::True(span)) => Some((*span, Source::Flag(*span))),
-                Some(Supply::Typed(_, span)) => Some((
+                Some(SpotSupply::True(span)) => {
+                    Some((*span, Source::Flag(*span)))
+                }
+                Some(SpotSupply::Typed(_, span)) => Some((
                     *span,
                     if head == Some(index) {
                         Source::Head(*span)
@@ -1011,13 +1003,13 @@ impl Infer<'_> {
                         Source::Pipe(*span)
                     },
                 )),
-                Some(Supply::Collected(ids)) => {
+                Some(SpotSupply::Collected(ids)) => {
                     supplied.extend(ids.iter().map(|id| {
                         (self.span(*id).start, index, Source::Element(*id))
                     }));
                     continue;
                 }
-                None | Some(Supply::Default(_) | Supply::Declared(..)) => None,
+                None | Some(Default(_) | Declared(..)) => None,
             };
             if let Some((span, source)) = source {
                 supplied.push((span.start, index, source));
@@ -1051,7 +1043,7 @@ impl Infer<'_> {
         &mut self,
         slots: &[Slot],
         arguments: &[Argument],
-        filled: &mut [Option<Supply>],
+        filled: &mut [Option<SpotSupply>],
     ) -> Vec<bool> {
         let mut consumed = vec![false; arguments.len()];
         for (index, argument) in arguments.iter().enumerate() {
@@ -1103,7 +1095,8 @@ impl Infer<'_> {
                         if filled[slot].is_some() {
                             self.duplicate_supply(&slots[slot], argument.span);
                         } else {
-                            filled[slot] = Some(Supply::True(argument.span));
+                            filled[slot] =
+                                Some(SpotSupply::True(argument.span));
                         }
                     }
                 }
@@ -1111,9 +1104,9 @@ impl Infer<'_> {
             }
             let supply = match (slot, value) {
                 (None, _) => None,
-                (Some(_), Some(value)) => Some(Supply::Expr(*value)),
+                (Some(_), Some(value)) => Some(SpotSupply::Expr(*value)),
                 (Some(slot), None) if self.is_bool(&slots[slot].ty) => {
-                    Some(Supply::True(argument.span))
+                    Some(SpotSupply::True(argument.span))
                 }
                 (Some(_), None) => match arguments.get(index + 1) {
                     Some(Argument {
@@ -1121,7 +1114,7 @@ impl Infer<'_> {
                         ..
                     }) => {
                         consumed[index + 1] = true;
-                        Some(Supply::Expr(*next))
+                        Some(SpotSupply::Expr(*next))
                     }
                     _ => None,
                 },
@@ -1190,7 +1183,7 @@ impl Infer<'_> {
         slots: &[Slot],
         arguments: &[Argument],
         consumed: &[bool],
-        filled: &mut [Option<Supply>],
+        filled: &mut [Option<SpotSupply>],
     ) -> Vec<ExprId> {
         let mut extra = Vec::new();
         let trailing = slots
@@ -1216,13 +1209,16 @@ impl Infer<'_> {
             }
             if next < slots.len() {
                 if trailing == Some(next) {
-                    if let Some(Supply::Collected(values)) = &mut filled[next] {
+                    if let Some(SpotSupply::Collected(values)) =
+                        &mut filled[next]
+                    {
                         values.push(*value);
                     } else {
-                        filled[next] = Some(Supply::Collected(vec![*value]));
+                        filled[next] =
+                            Some(SpotSupply::Collected(vec![*value]));
                     }
                 } else {
-                    filled[next] = Some(Supply::Expr(*value));
+                    filled[next] = Some(SpotSupply::Expr(*value));
                 }
             } else {
                 extra.push(*value);
@@ -1403,7 +1399,7 @@ impl Infer<'_> {
     fn supply(
         &mut self,
         slots: &[Slot],
-        filled: &mut [Option<Supply>],
+        filled: &mut [Option<SpotSupply>],
         stage: Span,
         receiver: Option<usize>,
     ) {
@@ -1411,7 +1407,7 @@ impl Infer<'_> {
             slots.iter().zip(filled.iter()).enumerate()
         {
             match supply {
-                Some(Supply::Typed(ty, span)) => {
+                Some(SpotSupply::Typed(ty, span)) => {
                     self.argument_span(&slot.ty, *span);
                     self.enter(
                         &slot.ty,
@@ -1422,7 +1418,7 @@ impl Infer<'_> {
                         receiver == Some(index),
                     );
                 }
-                Some(Supply::True(span)) => {
+                Some(SpotSupply::True(span)) => {
                     self.unify(&slot.ty, &prelude("Bool"), *span, stage);
                     let ty = self.apply(&slot.ty);
                     if crate::limits::has_limits(&ty) {
@@ -1448,7 +1444,7 @@ impl Infer<'_> {
         for pass in [false, true] {
             for (slot, supply) in slots.iter().zip(filled.iter_mut()) {
                 if !pass {
-                    if let Some(Supply::Collected(ids)) = supply {
+                    if let Some(SpotSupply::Collected(ids)) = supply {
                         if ids.len() == 1 {
                             let errors = self.state.errors.len();
                             let whole = self.snapshot();
@@ -1466,7 +1462,7 @@ impl Infer<'_> {
                             self.dots();
                             if self.state.errors.len() == errors {
                                 self.keep(whole);
-                                *supply = Some(Supply::Expr(id));
+                                *supply = Some(SpotSupply::Expr(id));
                                 continue;
                             }
                             self.restore(whole);
@@ -1491,7 +1487,7 @@ impl Infer<'_> {
                         continue;
                     }
                 }
-                if let Some(Supply::Expr(id)) = supply {
+                if let Some(SpotSupply::Expr(id)) = supply {
                     if late(id) == pass {
                         let expected = Expected {
                             place_kind: slot.place_kind.clone(),
@@ -1718,12 +1714,14 @@ impl Infer<'_> {
         &mut self,
         target: &Type,
         kind: &str,
-        supply: &Supply,
+        supply: &SpotSupply,
         slot: &Type,
     ) {
         let applied = self.apply(target);
         let literal = match supply {
-            Supply::Expr(id) => super::casts::grouped_literal(self.module, *id),
+            SpotSupply::Expr(id) => {
+                super::casts::grouped_literal(self.module, *id)
+            }
             _ => None,
         };
         if matches!(kind, "to" | "try")
@@ -3633,7 +3631,7 @@ impl Infer<'_> {
         &mut self,
         binding: Option<&super::ContractBindingUse>,
         slots: &[super::Slot],
-        filled: &[Option<Supply>],
+        filled: &[Option<SpotSupply>],
         stage: Span,
     ) {
         if self.state.solving_dots {
@@ -3670,7 +3668,7 @@ impl Infer<'_> {
         key: &crate::typed::MemberContractUse,
         contract: &crate::typed::MemberContract,
         slots: &[super::Slot],
-        filled: &[Option<Supply>],
+        filled: &[Option<SpotSupply>],
         stage: Span,
     ) {
         for read in &contract.reads {
@@ -3724,7 +3722,8 @@ impl Infer<'_> {
                     if !crate::limits::has_limits(&target) {
                         continue;
                     }
-                    let Some(Some(Supply::Expr(value))) = filled.get(formal)
+                    let Some(Some(SpotSupply::Expr(value))) =
+                        filled.get(formal)
                     else {
                         continue;
                     };

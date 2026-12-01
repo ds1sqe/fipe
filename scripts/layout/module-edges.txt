@@ -73,7 +73,6 @@ format lex
 format parse
 format token
 frame ast
-frame infer
 frame resolve
 frame token
 frame typed
@@ -148,8 +147,10 @@ session token
 session typed
 session types
 typed ast
-typed infer
+typed codec
+typed decl
 typed ir
+typed meter
 typed resolve
 typed token
 typed types
