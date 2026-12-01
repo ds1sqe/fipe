@@ -90,10 +90,10 @@ infer resolve
 infer token
 infer typed
 infer types
+ir meter
 ir resolve
 ir token
 ir typed
-ir value
 lex documentation
 lex token
 library ast

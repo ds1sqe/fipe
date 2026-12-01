@@ -436,7 +436,7 @@ impl Machine {
         &mut self,
         program: &mir::Program,
         predicate: &ir::Predicate,
-    ) -> Result<crate::value::resource::Predicates, crate::value::Reason> {
+    ) -> Result<crate::ir::owned::Predicates, crate::value::Reason> {
         let work = self.resource_work();
         let copied = super::resource::copy_predicate(
             predicate,
@@ -449,7 +449,7 @@ impl Machine {
     pub(super) fn owned_predicate_run(
         &mut self,
         program: &mir::Program,
-        predicate: crate::value::resource::Predicates,
+        predicate: crate::ir::owned::Predicates,
         values: Vec<Value>,
         after: After,
         witnesses: super::resource::Witnesses,

@@ -177,8 +177,8 @@ impl Index {
         meter: Option<&crate::meter::RunMeter>,
     ) -> Result<ir::Type, crate::meter::RunBound> {
         use crate::{
+            ir::owned::Forest,
             meter::{Charges, RunBound},
-            value::resource::Forest,
         };
         enum Shape {
             Meaning(usize),
@@ -465,7 +465,7 @@ impl Index {
             };
             let mut bindings = ir::InstantiationBindings {
                 parameters,
-                arguments: crate::value::resource::Forest::default(),
+                arguments: crate::ir::owned::Forest::default(),
             };
             for ty in arguments {
                 bindings.arguments.0.push(self.type_input_with(

@@ -111,7 +111,7 @@ impl Ctx<'_> {
     pub(super) fn parameter(
         &self,
         index: usize,
-    ) -> Result<Option<crate::value::resource::Forest>, Reason> {
+    ) -> Result<Option<crate::ir::owned::Forest>, Reason> {
         if !self.has_checked_context() {
             return Ok(None);
         }

@@ -43,7 +43,7 @@ fn copy_failure_source(
             },
         ]
     } else {
-        drop(crate::value::resource::Predicates(vec![predicate]));
+        drop(crate::ir::owned::Predicates(vec![predicate]));
         Vec::new()
     };
     crate::value::Closure {

@@ -1,10 +1,8 @@
 //! Frozen Host admission and charged resource type work.
 use crate::{
-    ir::{self, Type},
+    ir::{self, owned::Forest, Type},
     value::{
-        resource::{
-            Descriptor, Forest, ResourceError, ResourceStep, ResourceType,
-        },
+        resource::{Descriptor, ResourceError, ResourceStep, ResourceType},
         Reason,
     },
 };
@@ -310,7 +308,7 @@ fn materialize_bound<'a>(
 }
 
 /// The creator's exact parameter associations, retained without owning predicate trees.
-pub(super) type Witnesses = Rc<[(usize, Rc<crate::value::Meaning>)]>;
+pub(super) type Witnesses = Rc<[(usize, Rc<crate::ir::owned::Meaning>)]>;
 
 pub(super) fn capture_predicate(
     predicate: &ir::Predicate,
@@ -326,7 +324,7 @@ pub(super) fn capture_predicate(
     }
     work.pay(1)?;
     let mut jobs = vec![Job::Predicate(predicate, entry)];
-    let mut captured: Vec<(usize, Rc<crate::value::Meaning>)> = Vec::new();
+    let mut captured: Vec<(usize, Rc<crate::ir::owned::Meaning>)> = Vec::new();
     while let Some(job) = jobs.pop() {
         work.pay(1)?;
         match job {
@@ -420,7 +418,7 @@ fn capture_parameter(
     meanings: &[Type],
     tables: &ir::Tables,
     work: &Work,
-    captured: &mut Vec<(usize, Rc<crate::value::Meaning>)>,
+    captured: &mut Vec<(usize, Rc<crate::ir::owned::Meaning>)>,
 ) -> Result<(), Reason> {
     work.pay(u64::try_from(captured.len()).unwrap_or(u64::MAX))?;
     if captured.iter().any(|(id, _)| *id == parameter) {
@@ -436,7 +434,7 @@ fn capture_parameter(
     let mut copied = materialize(actual, &[], &[], tables, work, &mut Ok)?;
     work.pay(1)?;
     let actual = copied.0.pop().expect("one captured witness");
-    captured.push((parameter, Rc::new(crate::value::Meaning::new(actual))));
+    captured.push((parameter, Rc::new(crate::ir::owned::Meaning::new(actual))));
     Ok(())
 }
 
@@ -727,7 +725,7 @@ pub(super) struct Frozen {
     ordinary: bool,
     exposes_resources: bool,
     association: Vec<(usize, Rc<()>)>,
-    issued: crate::value::resource::Issued,
+    issued: crate::ir::resource_cache::Issued,
 }
 impl core::fmt::Debug for Frozen {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -854,7 +852,7 @@ impl Frozen {
                 ordinary: true,
                 exposes_resources: false,
                 association: Vec::new(),
-                issued: crate::value::resource::Issued::default(),
+                issued: crate::ir::resource_cache::Issued::default(),
             });
         }
         let root = materialize(ty, &[], &[], tables, work, &mut Ok)?;
@@ -876,7 +874,7 @@ impl Frozen {
             ordinary: false,
             exposes_resources: false,
             association: Vec::new(),
-            issued: crate::value::resource::Issued::default(),
+            issued: crate::ir::resource_cache::Issued::default(),
         };
         loop {
             let mut changed = false;
@@ -2471,8 +2469,8 @@ pub(super) fn copy_predicate(
     predicate: &ir::Predicate,
     tables: &ir::Tables,
     work: &Work,
-) -> Result<crate::value::resource::Predicates, Reason> {
-    use crate::value::resource::Predicates;
+) -> Result<crate::ir::owned::Predicates, Reason> {
+    use crate::ir::owned::Predicates;
     work.pay(1)?;
     work.edges(1)?;
     let mut jobs = vec![PredicateCopy::Read(predicate)];

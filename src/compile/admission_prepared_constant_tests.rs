@@ -144,8 +144,8 @@ fn shared_packed_constructor_rejects_a_genuine_issued_resource() {
     .unwrap();
     let value = crate::value::resource::ResourceDomain::new()
         .issue(&resource, Rc::from(&b"issued"[..]));
-    let source = Rc::new(crate::value::Meaning::new(ir::Type::Unit));
-    let target = Rc::new(crate::value::Meaning::new(ir::Type::Unit));
+    let source = Rc::new(crate::ir::owned::Meaning::new(ir::Type::Unit));
+    let target = Rc::new(crate::ir::owned::Meaning::new(ir::Type::Unit));
     assert!(
         Packed::data_roots(Rc::clone(&source), Rc::clone(&target), &value)
             .is_none()

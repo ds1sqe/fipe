@@ -257,7 +257,7 @@ fn spelling_deep_dynamic_witness_uses_iterative_traversal() {
     for _ in 0..20_000 {
         ty = ir::Type::Not(Box::new(ty));
     }
-    let guarded = crate::value::Meaning::new(ty);
+    let guarded = crate::ir::owned::Meaning::new(ty);
     let label = named(guarded.as_type(), &ir::Tables::default());
     assert_eq!(label.len(), 20_003);
     assert!(label.starts_with("a !!!"));

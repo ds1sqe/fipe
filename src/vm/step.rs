@@ -86,7 +86,7 @@ impl Machine {
             })?;
             BodyFrame::reserve(program, body, &work)
                 .map_err(|reason| Self::fault(program, node, reason))?;
-            let mut meanings = crate::value::resource::Forest::default();
+            let mut meanings = crate::ir::owned::Forest::default();
             self.checked_meanings(program, body, &mut meanings, None, 0, None)
                 .map_err(|reason| Self::fault(program, node, reason))?;
             let frame = BodyFrame::new(
@@ -216,7 +216,7 @@ impl Machine {
                 let tables = program.tables.borrow();
                 if !work.charges_resources(&tables) && !work.is_bounded() {
                     return Ok(Value::Meaning(Rc::new(
-                        crate::value::Meaning::new(
+                        crate::ir::owned::Meaning::new(
                             frame.meanings[index].clone(),
                         ),
                     )));
@@ -235,9 +235,11 @@ impl Machine {
             };
             self.pay(work.spent())?;
             let mut copied = result?;
-            return Ok(Value::Meaning(Rc::new(crate::value::Meaning::new(
-                copied.0.pop().expect("hidden meaning"),
-            ))));
+            return Ok(Value::Meaning(Rc::new(
+                crate::ir::owned::Meaning::new(
+                    copied.0.pop().expect("hidden meaning"),
+                ),
+            )));
         }
         let Some(Frame::Body(frame)) = self.frames.last() else {
             unreachable!("body frame")
@@ -431,7 +433,7 @@ impl Machine {
         let args = self
             .operands(program, args)
             .map_err(|reason| Self::fault(program, node, reason))?;
-        let mut copied = crate::value::resource::Forest::default();
+        let mut copied = crate::ir::owned::Forest::default();
         for (position, ty) in meanings.iter().enumerate() {
             let callable = position == 0
                 && matches!(

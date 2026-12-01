@@ -57,7 +57,7 @@ pub(super) enum Decision<'a> {
 pub(super) struct Cases {
     pub(super) value: Operand,
     pub(super) place: Operand,
-    pub(super) ty: crate::value::resource::Forest,
+    pub(super) ty: crate::ir::owned::Forest,
     pub(super) keys: Vec<usize>,
     pub(super) covered: bool,
 }

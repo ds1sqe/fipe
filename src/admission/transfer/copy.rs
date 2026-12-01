@@ -288,7 +288,7 @@ impl TransferMeter {
     pub(crate) fn ir_type(
         &mut self,
         source: &crate::ir::Type,
-    ) -> Result<crate::value::resource::Forest, TransferError> {
+    ) -> Result<crate::ir::owned::Forest, TransferError> {
         self.reserve_ir_type(source)?;
         Ok(crate::vm::admission::copy_type(
             source,
@@ -388,7 +388,7 @@ impl TransferMeter {
     pub(crate) fn predicate(
         &mut self,
         source: &crate::ir::Predicate,
-    ) -> Result<crate::value::resource::Predicates, TransferError> {
+    ) -> Result<crate::ir::owned::Predicates, TransferError> {
         self.reserve_predicate(source)?;
         Ok(crate::vm::admission::copy_predicate(
             source,

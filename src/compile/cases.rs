@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 pub(super) struct Branches<'a> {
     place: Operand,
-    ty: crate::value::resource::Forest,
+    ty: crate::ir::owned::Forest,
     keys: alloc::vec::IntoIter<usize>,
     blocks: alloc::vec::IntoIter<usize>,
     rows: Vec<Row<'a>>,

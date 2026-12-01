@@ -1,5 +1,5 @@
 use super::*;
-use crate::value::resource::ResourceCache;
+use crate::ir::resource_cache::ResourceCache;
 use alloc::rc::Rc;
 
 #[test]

@@ -3,7 +3,7 @@
 use super::{Export, Import, Product, Ref, Result};
 use crate::codec::{codec_enum, codec_struct};
 use crate::meter::transfer::{invalid, TransferBound};
-use crate::{ir::Constant, token::Magnitude, value::Meaning};
+use crate::{ir::owned::Meaning, ir::Constant, token::Magnitude};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 
 pub struct Frozen(Vec<Node>);

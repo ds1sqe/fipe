@@ -25,7 +25,7 @@ pub(super) enum Target {
         member: usize,
         receiver: ir::Receiver,
         /// Full checked callable, in source argument order.
-        signature: crate::value::resource::Forest,
+        signature: crate::ir::owned::Forest,
     },
     /// A function value.
     Value(Operand, Option<usize>),
@@ -37,12 +37,12 @@ impl Drop for Target {
         match self {
             Self::Static(callee, meanings, _) => {
                 super::admission::drain_callee(callee);
-                drop(crate::value::resource::Forest(core::mem::take(meanings)));
+                drop(crate::ir::owned::Forest(core::mem::take(meanings)));
             }
             Self::Dispatch {
                 receiver: ir::Receiver::Meaning(ty),
                 ..
-            } => crate::value::resource::Forest::drain(ty),
+            } => crate::ir::owned::Forest::drain(ty),
             Self::Construct { .. }
             | Self::Dispatch { .. }
             | Self::Value(..)
@@ -56,7 +56,7 @@ impl Drop for Target {
 pub(super) struct Arguments {
     pub(super) args: Vec<Operand>,
     pub(super) receiver: Option<Operand>,
-    pub(super) argument: Option<crate::value::resource::Forest>,
+    pub(super) argument: Option<crate::ir::owned::Forest>,
 }
 
 /// A call node's recorded parts.
@@ -220,7 +220,7 @@ impl Builder<'_, '_> {
                 Derived::Default => "default",
             };
             if let Err(bound) = self.lowering.reach_members(&[member]) {
-                drop(crate::value::resource::Forest(alloc::vec![ty]));
+                drop(crate::ir::owned::Forest(alloc::vec![ty]));
                 return Err(bound);
             }
             Callee::Derived { kind, ty }
@@ -505,7 +505,7 @@ impl Builder<'_, '_> {
                 let (_, result) =
                     self.lowering.signature(ty, site.open.len())?;
                 let mut callable =
-                    crate::value::resource::Forest(alloc::vec![result]);
+                    crate::ir::owned::Forest(alloc::vec![result]);
                 for slot in slots.iter().rev() {
                     self.lowering.charge(1, 2, 1)?;
                     let parameter = self

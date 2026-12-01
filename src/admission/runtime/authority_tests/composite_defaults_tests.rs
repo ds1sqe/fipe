@@ -161,7 +161,7 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
         arguments: alloc::vec![crate::ir::Type::Unit],
     };
     let mut original =
-        crate::value::resource::Forest(alloc::vec![core::mem::replace(
+        crate::ir::owned::Forest(alloc::vec![core::mem::replace(
             &mut program.tables.borrow_mut().dispatch[member].rows[row.row].ty,
             wrong
         )]);
@@ -178,7 +178,7 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
         &mut program.tables.borrow_mut().dispatch[member].rows[row.row].ty,
         original.0.pop().unwrap(),
     );
-    drop(crate::value::resource::Forest(alloc::vec![wrong]));
+    drop(crate::ir::owned::Forest(alloc::vec![wrong]));
     assert!(matches!(refused, Err(RunError::InvalidInputReference {..})),
         "mechanically incompatible known row result still refuses while result-only generics may instantiate");
     assert!(

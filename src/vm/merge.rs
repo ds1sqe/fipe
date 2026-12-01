@@ -244,7 +244,7 @@ impl crate::admission::producer::Copier {
             } => {
                 let args = self.mir_scalars(args)?;
                 let mut meanings =
-                    crate::value::resource::Forest(self.types(meanings)?);
+                    crate::ir::owned::Forest(self.types(meanings)?);
                 let callee = match callee {
                     Callee::Body(body) => Callee::Body(*body),
                     Callee::Native(op) => Callee::Native(*op),

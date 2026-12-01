@@ -135,9 +135,9 @@ use witnesses::{
 
 use crate::{
     admission::producer::Space,
+    ir::owned::Forest,
     ir::{self, Type},
     meter::{transfer::TransferMeter, RunBound, RunMeter},
-    value::resource::Forest,
 };
 use alloc::rc::Rc;
 pub use prototype::Prototype;

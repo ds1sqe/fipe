@@ -84,7 +84,7 @@ fn unrelated_ordinary_records_do_not_allocate_production_stamps() {
 
 #[test]
 fn resource_cache_clone_and_pruning_are_sparse() {
-    let cache = crate::value::resource::ResourceCache::default();
+    let cache = crate::ir::resource_cache::ResourceCache::default();
     let empty_fork = cache.clone();
     assert_eq!(cache.len(), 0);
     assert_eq!(empty_fork.len(), 0);

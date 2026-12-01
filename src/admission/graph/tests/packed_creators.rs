@@ -529,7 +529,7 @@ fn original_distinct_packed_creators_preserve_their_shared_caller_image() {
     else {
         panic!("original child packed values")
     };
-    assert!(crate::value::resource::type_equal(
+    assert!(crate::ir::owned::type_equal(
         a.source_type(),
         b.source_type()
     ));
@@ -595,7 +595,7 @@ fn original_numeric_packed_creators_preserve_their_shared_caller_image() {
     else {
         panic!("original child packed values")
     };
-    assert!(crate::value::resource::type_equal(
+    assert!(crate::ir::owned::type_equal(
         a.source_type(),
         b.source_type()
     ));
@@ -605,7 +605,7 @@ fn original_numeric_packed_creators_preserve_their_shared_caller_image() {
         else {
             panic!("original numeric callback source")
         };
-        assert!(crate::value::resource::type_equal(parameter, result));
+        assert!(crate::ir::owned::type_equal(parameter, result));
         let ir::Type::Array { element, length } = &**parameter else {
             panic!("original symbolic array parameter: {parameter:?}")
         };
@@ -624,7 +624,7 @@ fn original_numeric_packed_creators_preserve_their_shared_caller_image() {
     for child in [first, second] {
         assert_eq!(program.bodies[child.body].hidden.len(), 1);
         assert_eq!(child.meanings.len(), 1);
-        assert!(crate::value::resource::type_equal(
+        assert!(crate::ir::owned::type_equal(
             &child.meanings[0],
             a.source_type()
         ));
@@ -719,7 +719,7 @@ fn original_abstract_pack_sources_retain_shared_creator_witness_images() {
             panic!("actual packed return")
         };
         assert!(
-            matches!(actual.source_type(),ir::Type::Packed(parts) if parts.len()==2&&parts.iter().any(|part|crate::value::resource::type_equal(part,first.source_type()))),
+            matches!(actual.source_type(),ir::Type::Packed(parts) if parts.len()==2&&parts.iter().any(|part|crate::ir::owned::type_equal(part,first.source_type()))),
             "original return adds a descriptive outer Packed layer"
         );
     }
@@ -732,11 +732,11 @@ fn original_abstract_pack_sources_retain_shared_creator_witness_images() {
         panic!("expected genuine residual abstract source")
     };
     assert_eq!(q, r);
-    assert!(crate::value::resource::type_equal(
+    assert!(crate::ir::owned::type_equal(
         first.source_type(),
         second.source_type()
     ));
-    assert!(parent.meanings.iter().any(|meaning|crate::value::resource::type_equal(meaning,first.source_type())),"original retained witness carries the whole shared abstract function image");
+    assert!(parent.meanings.iter().any(|meaning|crate::ir::owned::type_equal(meaning,first.source_type())),"original retained witness carries the whole shared abstract function image");
     let program = machine.program().unwrap();
     assert_eq!(parent.body, other.body);
     assert!(

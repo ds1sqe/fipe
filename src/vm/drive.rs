@@ -154,7 +154,7 @@ impl Machine {
             if let Step::Call(super::calls::Invoke::Body { meanings, .. }) =
                 step
             {
-                drop(crate::value::resource::Forest(meanings));
+                drop(crate::ir::owned::Forest(meanings));
             }
             return Err(Self::fault(program, node, reason));
         }
@@ -217,7 +217,7 @@ impl Machine {
                 meanings,
                 shape,
             } => {
-                let mut meanings = crate::value::resource::Forest(meanings);
+                let mut meanings = crate::ir::owned::Forest(meanings);
                 self.checked_meanings(
                     program,
                     body,
@@ -247,7 +247,7 @@ impl Machine {
             Invoke::Global { definition, shape } => {
                 let body = program.globals[definition]
                     .expect("an unset value member has a computation body");
-                let mut meanings = crate::value::resource::Forest::default();
+                let mut meanings = crate::ir::owned::Forest::default();
                 self.checked_meanings(
                     program,
                     body,

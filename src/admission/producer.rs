@@ -6,9 +6,9 @@ use crate::{
     embed::{Outcome, Reply, Request},
     infer::catalog::Interface,
     ir,
+    ir::owned::{Forest, Predicates},
     resolve::sources::SourceContext,
     session::{self, Session},
-    value::resource::{Forest, Predicates},
 };
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 

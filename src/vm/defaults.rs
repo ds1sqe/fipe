@@ -96,8 +96,8 @@ pub(super) fn parts<'a>(
     arguments: &[ir::Type],
     tables: &ir::Tables,
     work: &super::resource::Work,
-) -> Result<crate::value::resource::Forest, Reason> {
-    let mut copied = crate::value::resource::Forest::default();
+) -> Result<crate::ir::owned::Forest, Reason> {
+    let mut copied = crate::ir::owned::Forest::default();
     for ty in parts {
         work.edges(1)?;
         let ordinary = work.independent();

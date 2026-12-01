@@ -206,7 +206,7 @@ impl Machine {
             &self.resource_work().independent(),
         )
         .map_err(fault)?;
-        let mut meanings = crate::value::resource::Forest::default();
+        let mut meanings = crate::ir::owned::Forest::default();
         self.checked_meanings(program, body, &mut meanings, None, 0, None)
             .map_err(fault)?;
         let frame = super::BodyFrame::new(

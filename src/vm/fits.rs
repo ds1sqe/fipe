@@ -71,7 +71,7 @@ fn fit(
 
 /// A proof-owned source projection; deferred membership still needs a certificate.
 pub(super) struct PackedExpectation {
-    pub(super) source: crate::value::resource::Forest,
+    pub(super) source: crate::ir::owned::Forest,
     pub(super) defer: bool,
 }
 /// Inspect domains with scoped Packed evidence. The second result flags an
@@ -84,7 +84,7 @@ pub(super) fn inspect<'a>(
     meter: &super::resource::Work,
     visit: impl FnMut(
         &'a Value,
-        crate::value::resource::Forest,
+        crate::ir::owned::Forest,
     ) -> Result<(), crate::value::Reason>,
     packed: impl FnMut(
         &'a Value,
@@ -110,7 +110,7 @@ fn visit<'a>(
     mode: Mode,
     mut visit: impl FnMut(
         &'a Value,
-        crate::value::resource::Forest,
+        crate::ir::owned::Forest,
     ) -> Result<(), crate::value::Reason>,
     mut packed: impl FnMut(
         &'a Value,
@@ -121,7 +121,7 @@ fn visit<'a>(
         crate::value::Reason,
     >,
 ) -> Result<(bool, bool), crate::value::Reason> {
-    use crate::value::resource::Forest;
+    use crate::ir::owned::Forest;
     let (tables, prelude, meter) = context;
     let ordinary = meter.independent();
     let paid =
@@ -228,7 +228,7 @@ impl Fit<'_> {
         &self,
         value: &'a Value,
         ty: &ir::Type,
-        pending: &mut Vec<(&'a Value, crate::value::resource::Forest)>,
+        pending: &mut Vec<(&'a Value, crate::ir::owned::Forest)>,
         packed_policy: &mut impl FnMut(
             &'a Value,
             &[ir::Type],
@@ -240,17 +240,16 @@ impl Fit<'_> {
         deferred: &mut bool,
     ) -> Result<bool, crate::value::Reason> {
         let Self { paid, syntax, .. } = *self;
-        let mut queue = |value,
-                         part: &ir::Type|
-         -> Result<(), crate::value::Reason> {
-            paid.layout_edges(1)?;
-            paid.transfer_vec::<(&Value, crate::value::resource::Forest)>(1)?;
-            pending.push((
-                value,
-                materialize(part, &[], &[], syntax, paid, &mut Ok)?,
-            ));
-            Ok(())
-        };
+        let mut queue =
+            |value, part: &ir::Type| -> Result<(), crate::value::Reason> {
+                paid.layout_edges(1)?;
+                paid.transfer_vec::<(&Value, crate::ir::owned::Forest)>(1)?;
+                pending.push((
+                    value,
+                    materialize(part, &[], &[], syntax, paid, &mut Ok)?,
+                ));
+                Ok(())
+            };
         Ok(match (ty, value) {
             (ir::Type::Unit, Value::Unit)
             | (ir::Type::Function { .. }, Value::Function(_)) => true,
@@ -329,7 +328,7 @@ impl Fit<'_> {
         value: &'a Value,
         ty: &ir::Type,
         nominal: (usize, &[ir::Type]),
-        pending: &mut Vec<(&'a Value, crate::value::resource::Forest)>,
+        pending: &mut Vec<(&'a Value, crate::ir::owned::Forest)>,
     ) -> Result<bool, crate::value::Reason> {
         let Self {
             tables,
@@ -341,17 +340,16 @@ impl Fit<'_> {
         } = *self;
         let (index, arguments) = nominal;
         let index = &index;
-        let mut queue = |value,
-                         part: &ir::Type|
-         -> Result<(), crate::value::Reason> {
-            paid.layout_edges(1)?;
-            paid.transfer_vec::<(&Value, crate::value::resource::Forest)>(1)?;
-            pending.push((
-                value,
-                materialize(part, &[], &[], syntax, paid, &mut Ok)?,
-            ));
-            Ok(())
-        };
+        let mut queue =
+            |value, part: &ir::Type| -> Result<(), crate::value::Reason> {
+                paid.layout_edges(1)?;
+                paid.transfer_vec::<(&Value, crate::ir::owned::Forest)>(1)?;
+                pending.push((
+                    value,
+                    materialize(part, &[], &[], syntax, paid, &mut Ok)?,
+                ));
+                Ok(())
+            };
         let Some(meaning) = tables.meanings.get(*index) else {
             return Ok(false);
         };
@@ -398,7 +396,7 @@ impl Fit<'_> {
                         constructor.fields.iter().zip(&record.fields)
                     {
                         paid.layout_edges(1)?;
-                        paid.transfer_vec::<(&Value, crate::value::resource::Forest)>(1)?;
+                        paid.transfer_vec::<(&Value, crate::ir::owned::Forest)>(1)?;
                         pending.push((
                             value,
                             materialize(
@@ -478,7 +476,7 @@ pub(super) fn host_built(
         return Ok(false);
     };
     if let Value::Packed(packed) = value {
-        if crate::value::resource::type_equal(packed.target_type(), ty) {
+        if crate::ir::owned::type_equal(packed.target_type(), ty) {
             work.pay(1)?;
             return Ok(true);
         }

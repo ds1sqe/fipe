@@ -9,7 +9,7 @@ use super::{
 use crate::typed::lowering::Derived;
 use crate::{
     ir,
-    value::resource::Forest,
+    ir::owned::Forest,
     value::{structural, Reason, Value},
 };
 use alloc::{string::String, vec::Vec};
@@ -56,9 +56,7 @@ pub(super) struct Build {
 
 impl Drop for Build {
     fn drop(&mut self) {
-        drop(crate::value::resource::Forest(core::mem::take(
-            &mut self.parts,
-        )));
+        drop(crate::ir::owned::Forest(core::mem::take(&mut self.parts)));
         drop(crate::value::resource::Values(core::mem::take(
             &mut self.built,
         )));
@@ -230,10 +228,7 @@ fn children<'a>(
                     super::resource::packed_type(b, false, ctx.tables, &work)?;
                 super::resource::equal_current(&a.0[0], &b.0[0], &work)?
             } else {
-                crate::value::resource::type_equal(
-                    a.source_type(),
-                    b.source_type(),
-                )
+                crate::ir::owned::type_equal(a.source_type(), b.source_type())
             };
             equal.then_some((
                 core::slice::from_ref(a.value()),

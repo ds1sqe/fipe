@@ -181,7 +181,7 @@ impl<H, R> Installed<'_, H, R> {
         }
         for (value, ty) in self.replies.drain(..) {
             crate::value::resource::Values::drain(value);
-            drop(crate::value::resource::Forest(alloc::vec![ty]));
+            drop(crate::ir::owned::Forest(alloc::vec![ty]));
         }
     }
 }
@@ -1977,10 +1977,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 .exhausted()
                 .map_or(RunError::InvalidCall, RunError::from)
         })?;
-        let result =
-            crate::value::resource::Forest(result.into_iter().collect());
+        let result = crate::ir::owned::Forest(result.into_iter().collect());
         if !result.0.first().is_some_and(|result| {
-            crate::value::resource::type_equal(result, call.result)
+            crate::ir::owned::type_equal(result, call.result)
         }) {
             return Err(RunError::InvalidCall);
         }

@@ -22,7 +22,7 @@ enum Binding<'a> {
     Pattern(&'a Pattern, Operand),
     Parts {
         place: Operand,
-        ty: crate::value::resource::Forest,
+        ty: crate::ir::owned::Forest,
         shape: Shape,
         parts: alloc::vec::IntoIter<(usize, &'a Pattern)>,
         read: Vec<(usize, Operand)>,
@@ -34,7 +34,7 @@ impl<'a> Builder<'_, 'a> {
     pub(super) fn place_type(
         &self,
         place: Operand,
-    ) -> super::Lowered<crate::value::resource::Forest> {
+    ) -> super::Lowered<crate::ir::owned::Forest> {
         Ok({
             let Operand::Local(index) = place else {
                 unreachable!("a place is a local")

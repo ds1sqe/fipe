@@ -577,7 +577,7 @@ pub(super) fn context_type(
     contexts: &[usize],
 ) -> super::Lowered<ir::Type> {
     lowering.charge(3, 5, u64::try_from(contexts.len()).unwrap_or(u64::MAX))?;
-    let mut target = crate::value::resource::Forest(alloc::vec![
+    let mut target = crate::ir::owned::Forest(alloc::vec![
         lowering.copied_type(&lowering.tables.nodes[node].ty)?
     ]);
     for context in contexts.iter().rev() {
@@ -590,9 +590,10 @@ pub(super) fn context_type(
             continue;
         }
         if let Some(ty) = context_payload(lowering, left, good)? {
-            drop(crate::value::resource::Forest(alloc::vec![
-                core::mem::replace(&mut target.0[0], ty)
-            ]));
+            drop(crate::ir::owned::Forest(alloc::vec![core::mem::replace(
+                &mut target.0[0],
+                ty
+            )]));
         }
         break;
     }

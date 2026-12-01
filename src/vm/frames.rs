@@ -106,7 +106,7 @@ impl NativeFrame {
 impl BodyFrame {
     /// Drop the frame, its values and witnesses without recursive drops.
     pub(super) fn release(self) {
-        drop(crate::value::resource::Forest(self.meanings));
+        drop(crate::ir::owned::Forest(self.meanings));
         drop(crate::value::resource::Values(self.locals));
         drop(crate::value::resource::Values(self.captures));
     }

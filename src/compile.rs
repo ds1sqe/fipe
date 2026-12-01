@@ -20,7 +20,12 @@ mod patterns;
 pub(crate) mod resources;
 mod thunks;
 
-use crate::{ir, mir, mir::Terminator, value::Value};
+use crate::{
+    ir::{self, owned::Forest},
+    mir,
+    mir::Terminator,
+    value::Value,
+};
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 use builder::Builder;
 pub(crate) use constants::{host_reader, prelude_operation, runs_reader};
@@ -116,9 +121,9 @@ fn lower_evaluation(
     let main = if contexts.is_empty() {
         lowering.lines(&[node])?
     } else {
-        let result = crate::value::resource::Forest(alloc::vec![
-            outcomes::context_type(&lowering, node, contexts)?
-        ]);
+        let result = Forest(alloc::vec![outcomes::context_type(
+            &lowering, node, contexts
+        )?]);
         let result_copy = lowering.copied_type(&result.0[0])?;
         let mut builder = Builder::new(
             &mut lowering,
@@ -729,16 +734,9 @@ impl Lowering<'_> {
     }
 
     /// A type with every fixed session meaning substituted.
-    pub(super) fn fixed(
-        &self,
-        ty: &ir::Type,
-    ) -> Lowered<crate::value::resource::Forest> {
+    pub(super) fn fixed(&self, ty: &ir::Type) -> Lowered<Forest> {
         self.admission_meter.as_ref().map_or_else(
-            || {
-                Ok(crate::value::resource::Forest(alloc::vec![
-                    dispatch::fixed(self.tables, ty)
-                ]))
-            },
+            || Ok(Forest(alloc::vec![dispatch::fixed(self.tables, ty)])),
             |meter| {
                 crate::vm::admission::project_type(
                     ty,
@@ -750,12 +748,9 @@ impl Lowering<'_> {
             },
         )
     }
-    fn copied_forest(
-        &self,
-        ty: &ir::Type,
-    ) -> Lowered<crate::value::resource::Forest> {
+    fn copied_forest(&self, ty: &ir::Type) -> Lowered<Forest> {
         self.admission_meter.as_ref().map_or_else(
-            || Ok(crate::value::resource::Forest(alloc::vec![ty.clone()])),
+            || Ok(Forest(alloc::vec![ty.clone()])),
             |meter| crate::vm::admission::copy_type(ty, meter),
         )
     }
@@ -871,7 +866,7 @@ impl Lowering<'_> {
     ) -> Lowered<(Vec<ir::Type>, ir::Type)> {
         Ok({
             self.charge(0, arity, u64::try_from(arity).unwrap_or(u64::MAX))?;
-            let mut parameters = crate::value::resource::Forest::default();
+            let mut parameters = Forest::default();
             for _ in 0..arity {
                 let ir::Type::Function { parameter, result } = ty else {
                     unreachable!("an original callable has every formal")

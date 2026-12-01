@@ -371,7 +371,7 @@ impl Drop for Pending {
                         }
                         Invoke::Body { args, meanings, .. } => {
                             drop(crate::value::resource::Values(args));
-                            drop(crate::value::resource::Forest(meanings));
+                            drop(crate::ir::owned::Forest(meanings));
                         }
                         Invoke::Declared { args, .. } => {
                             drop(crate::value::resource::Values(args));
@@ -967,7 +967,7 @@ pub(super) fn supplied_target(
                 ctx.tables,
                 ctx.work,
             )?;
-            let mut copied = crate::value::resource::Forest::default();
+            let mut copied = crate::ir::owned::Forest::default();
             for ty in meanings {
                 ctx.work.edges(1)?;
                 copied.0.push(super::resource::substitute_bindings(

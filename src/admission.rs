@@ -223,7 +223,7 @@ pub struct Requirements {
 }
 impl Drop for Requirements {
     fn drop(&mut self) {
-        use crate::value::resource::Forest;
+        use crate::ir::owned::Forest;
         // Drain one owned subtree at a time, including quota-failure prefixes.
         for usage in &mut self.uses {
             producer::SourceTypes::drain(&mut usage.callable);
@@ -314,8 +314,7 @@ impl Requirements {
         let result = self.uses.len();
         let entry = if let Some(copier) = copier {
             let origin = copier.origin(origin)?;
-            let mut lowered =
-                crate::value::resource::Forest(copier.types(meanings)?);
+            let mut lowered = crate::ir::owned::Forest(copier.types(meanings)?);
             let mut callable =
                 crate::vm::admission::copy_type(callable, &copier.meter)?;
             // Move the source roots only after every fallible IR copy succeeds.

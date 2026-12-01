@@ -706,10 +706,10 @@ fn typed_input_roots_preserve_domain_precedence_aliases_and_quotas() {
             constructor: 0,
             fields: Vec::new(),
         })),
-        Value::Meaning(Rc::new(crate::value::Meaning::new(ir::Type::Session(
-            usize::MAX,
-        )))),
-        Value::Meaning(Rc::new(crate::value::Meaning::new(
+        Value::Meaning(Rc::new(crate::ir::owned::Meaning::new(
+            ir::Type::Session(usize::MAX),
+        ))),
+        Value::Meaning(Rc::new(crate::ir::owned::Meaning::new(
             ir::Type::Meaning {
                 index: prelude.integer.unwrap(),
                 arguments: vec![ir::Type::Unit],

@@ -19,7 +19,7 @@ pub struct Selected {
 impl Drop for Selected {
     fn drop(&mut self) {
         for (_, ty) in self.bindings.drain(..) {
-            drop(crate::value::resource::Forest(alloc::vec![ty]));
+            drop(crate::ir::owned::Forest(alloc::vec![ty]));
         }
     }
 }
@@ -413,8 +413,8 @@ impl Builder<'_, '_> {
         &mut self,
         member: usize,
         selected: &Selected,
-        callable: &mut crate::value::resource::Forest,
-        operands: (&mut Arguments, &mut crate::value::resource::Forest),
+        callable: &mut crate::ir::owned::Forest,
+        operands: (&mut Arguments, &mut crate::ir::owned::Forest),
         from: usize,
         node: usize,
     ) -> super::Lowered<Option<Callee>> {
@@ -513,7 +513,7 @@ impl Builder<'_, '_> {
         row: &ir::DispatchRow,
         bindings: &[(usize, Type)],
         witness: &Type,
-        operands: (&mut Arguments, &mut crate::value::resource::Forest),
+        operands: (&mut Arguments, &mut crate::ir::owned::Forest),
         dest: usize,
         node: usize,
     ) -> super::Lowered<Option<(Callee, Vec<ir::Type>)>> {
@@ -530,9 +530,9 @@ impl Builder<'_, '_> {
                             u64::try_from(parameters.0.len() - receiver)
                                 .map_err(|_| RunBound::Work)?,
                         )?;
-                        drop(crate::value::resource::Forest(alloc::vec![
-                            parameters.0.remove(receiver)
-                        ]));
+                        drop(crate::ir::owned::Forest(alloc::vec![parameters
+                            .0
+                            .remove(receiver)]));
                     }
                     if arguments.args.is_empty() {
                         self.assign(dest, Rvalue::Field(value, *index), node)?;
@@ -581,7 +581,7 @@ impl Builder<'_, '_> {
         &mut self,
         member: usize,
         by: &ir::Receiver,
-        mut signature: crate::value::resource::Forest,
+        mut signature: crate::ir::owned::Forest,
         arguments: &mut Arguments,
         dest: usize,
         node: usize,
@@ -595,7 +595,7 @@ impl Builder<'_, '_> {
                     meter,
                 )?
             } else {
-                crate::value::resource::Forest::default()
+                crate::ir::owned::Forest::default()
             };
             let source_receiver = if matches!(by, ir::Receiver::Value(_)) {
                 arguments.receiver.map(|receiver| {
@@ -616,7 +616,7 @@ impl Builder<'_, '_> {
             } else {
                 None
             };
-            let mut callable = crate::value::resource::Forest::default();
+            let mut callable = crate::ir::owned::Forest::default();
             if let Some(from) = source_receiver {
                 callable.0.push(canonical_callable(
                     signature.0.pop().expect("checked signature"),
@@ -814,8 +814,8 @@ fn canonical_callable(
     supplied: usize,
     receiver: usize,
 ) -> Type {
-    let mut tail = crate::value::resource::Forest(alloc::vec![signature]);
-    let mut parameters = crate::value::resource::Forest::default();
+    let mut tail = crate::ir::owned::Forest(alloc::vec![signature]);
+    let mut parameters = crate::ir::owned::Forest::default();
     for _ in 0..supplied {
         match tail.0.pop().expect("callable tail") {
             Type::Function { parameter, result } => {

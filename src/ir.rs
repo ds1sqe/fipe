@@ -1,5 +1,7 @@
 //! Checked, indexed input to a backend. Names here are display labels;
 //! every executable reference is a table index or a value slot.
+pub(crate) mod owned;
+pub(crate) mod resource_cache;
 use crate::token::{Magnitude, Span};
 pub use crate::typed::lowering::{
     ConversionMode, Derived, Mode, Projection, Rebuild,
@@ -72,7 +74,7 @@ pub struct Tables {
     pub(crate) host_uses: Vec<IndexedUse>,
     pub(crate) host_rows: Vec<IndexedRow>,
     pub(crate) host_checked: Vec<crate::typed::DeclaredExpression>,
-    pub(crate) resource_cache: crate::value::resource::ResourceCache,
+    pub(crate) resource_cache: crate::ir::resource_cache::ResourceCache,
     /// Any marked Host declaration, including private and unused types.
     pub has_resources: bool,
     /// Display labels; native authority comes from `prelude_namespace`.
@@ -115,7 +117,7 @@ pub(crate) enum InstantiationTarget {
 #[derive(Default)]
 pub(crate) struct InstantiationBindings {
     pub(crate) parameters: Vec<usize>,
-    pub(crate) arguments: crate::value::resource::Forest,
+    pub(crate) arguments: crate::ir::owned::Forest,
 }
 impl core::fmt::Debug for InstantiationBindings {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -134,7 +136,7 @@ impl PartialEq for InstantiationBindings {
                 .0
                 .iter()
                 .zip(&other.arguments.0)
-                .all(|(a, b)| crate::value::resource::type_equal(a, b))
+                .all(|(a, b)| crate::ir::owned::type_equal(a, b))
     }
 }
 impl Eq for InstantiationBindings {}
@@ -162,8 +164,8 @@ pub enum Constant {
     },
     /// Resource-free packed data; no checked membership evidence is retained.
     Packed {
-        source: Rc<crate::value::Meaning>,
-        target: Rc<crate::value::Meaning>,
+        source: Rc<crate::ir::owned::Meaning>,
+        target: Rc<crate::ir::owned::Meaning>,
         value: Box<Self>,
     },
 }

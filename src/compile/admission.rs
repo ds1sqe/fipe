@@ -1,7 +1,7 @@
 //! Private creation-site metadata, produced alongside the original compiler MIR.
 use super::{builder::Builder, Lowering};
 use crate::meter::{RunBound, RunMeter};
-use crate::{ir, mir, value::resource::Forest};
+use crate::{ir, ir::owned::Forest, mir};
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 
 pub(super) fn charge(
@@ -511,7 +511,7 @@ pub(super) fn drain_rvalue(value: &mut mir::Rvalue) {
         }
         mir::Rvalue::Pack { tag, .. } => Forest::drain(tag),
         mir::Rvalue::Convert { predicate, .. } => {
-            crate::value::resource::Predicates::drain(predicate);
+            crate::ir::owned::Predicates::drain(predicate);
         }
         mir::Rvalue::Use(_)
         | mir::Rvalue::Admit { .. }
@@ -528,7 +528,7 @@ pub(super) fn drain_rvalue(value: &mut mir::Rvalue) {
 pub(super) fn drain_terminator(terminator: &mut mir::Terminator) {
     match terminator {
         mir::Terminator::Test { predicate, .. } => {
-            crate::value::resource::Predicates::drain(predicate);
+            crate::ir::owned::Predicates::drain(predicate);
         }
         mir::Terminator::Call {
             callee, meanings, ..

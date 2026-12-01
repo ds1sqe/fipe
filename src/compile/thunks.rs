@@ -93,7 +93,7 @@ impl Builder<'_, '_> {
         locals: &[Option<usize>],
         target: Target,
         receiver_spot: Option<usize>,
-        argument: Option<crate::value::resource::Forest>,
+        argument: Option<crate::ir::owned::Forest>,
     ) -> super::Lowered<Rvalue> {
         Ok({
             let Site {
@@ -194,7 +194,7 @@ impl Builder<'_, '_> {
             let target = Target::Dispatch {
                 member,
                 receiver: ir::Receiver::Value(value),
-                signature: crate::value::resource::Forest(alloc::vec![
+                signature: crate::ir::owned::Forest(alloc::vec![
                     ir::Type::Function {
                         parameter: alloc::boxed::Box::new(
                             self.lowering
@@ -253,9 +253,9 @@ impl Builder<'_, '_> {
                     Target::Dispatch {
                         member: *member,
                         receiver: receiver.clone(),
-                        signature: crate::value::resource::Forest(alloc::vec![
-                            self.lowering.copied_type(ty)?
-                        ]),
+                        signature: crate::ir::owned::Forest(alloc::vec![self
+                            .lowering
+                            .copied_type(ty)?]),
                     },
                 ),
                 ir::Kind::Constructor {
@@ -381,12 +381,12 @@ impl super::Lowering<'_> {
         signature: &ir::Type,
         declared_arity: Option<usize>,
     ) -> super::Lowered<(
-        crate::value::resource::Forest,
-        crate::value::resource::Forest,
+        crate::ir::owned::Forest,
+        crate::ir::owned::Forest,
         Vec<usize>,
         Target,
     )> {
-        use crate::value::resource::Forest;
+        use crate::ir::owned::Forest;
         match target {
             ir::Implementation::Definition { index, .. } => {
                 let body = self.definitions[*index].expect("reached raw body");
@@ -550,10 +550,10 @@ impl super::Lowering<'_> {
                 Some(entry) => {
                     self.charge(0, 1, 1)?;
                     let predicate =
-                        crate::value::resource::Predicates(alloc::vec![self
+                        crate::ir::owned::Predicates(alloc::vec![self
                             .copied_predicate(
-                            &tables.entries[entry].predicate
-                        )?]);
+                                &tables.entries[entry].predicate
+                            )?]);
                     self.reach_predicate(&predicate.0[0])?;
                     input_parameters(
                         &predicate.0[0],
@@ -652,7 +652,7 @@ impl super::Lowering<'_> {
                     result_id += 1;
                 }
                 assert!(result_id <= used.len(), "a fresh result parameter");
-                crate::value::resource::Forest::drain(&mut result.0[0]);
+                crate::ir::owned::Forest::drain(&mut result.0[0]);
                 result.0[0] = ir::Type::Parameter(result_id);
                 let position = witnesses.len();
                 self.charge(0, 1, 1)?;

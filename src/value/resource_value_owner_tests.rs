@@ -56,7 +56,7 @@ fn deep_container_owners_preserve_both_shared_alias_orders() {
                 let weak = Rc::downgrade(&leaf);
                 let alias = Value::Seq(leaf);
                 let mut value = alias.clone();
-                let meaning = Rc::new(super::super::Meaning::new(Type::Unit));
+                let meaning = Rc::new(crate::ir::owned::Meaning::new(Type::Unit));
                 for n in 0..20_000 {
                     value = match n % 5 {
                         0 => Value::Tuple(Rc::new(alloc::vec![value])),

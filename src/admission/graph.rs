@@ -6,8 +6,8 @@ mod source_run;
 
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::{
-    ir,
-    value::{resource::Forest, Prelude, Value},
+    ir::{self, owned::Forest},
+    value::{Prelude, Value},
 };
 use alloc::{rc::Rc, vec::Vec};
 use core::cell::OnceCell;
@@ -22,7 +22,7 @@ pub(super) struct Call {
     results: Vec<CallResult>,
     pub(super) complete: bool,
 }
-type Witnesses = Rc<[(usize, Rc<crate::value::Meaning>)]>;
+type Witnesses = Rc<[(usize, Rc<crate::ir::owned::Meaning>)]>;
 /// A context's body, meanings and argument sources, before insertion.
 type ContextEntry<'a> = (usize, Rc<Forest>, Vec<Option<ArgumentSource<'a>>>);
 

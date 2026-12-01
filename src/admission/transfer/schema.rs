@@ -410,7 +410,7 @@ product_struct!(FrozenIrTables, crate::ir::Tables, {
     host_uses: Vec<crate::ir::IndexedUse>,
     host_rows: Vec<crate::ir::IndexedRow>,
     host_checked: Vec<crate::typed::DeclaredExpression>,
-    resource_cache: crate::value::resource::ResourceCache,
+    resource_cache: crate::ir::resource_cache::ResourceCache,
     has_resources: bool,
     namespaces: Vec<String>,
     prelude_namespace: Option<usize>,
@@ -437,7 +437,7 @@ product_struct!(FrozenIrInstantiation, crate::ir::Instantiation, {
 
 product_struct!(FrozenIrInstantiationBindings, crate::ir::InstantiationBindings, {
     parameters: Vec<usize>,
-    arguments: crate::value::resource::Forest,
+    arguments: crate::ir::owned::Forest,
 });
 
 product_struct!(FrozenIrSlot, crate::ir::Slot, {
@@ -992,7 +992,7 @@ product_struct!(FrozenTypedBindingLocal, crate::typed::binding::Local, {
 
 product_struct!(FrozenCompileAdmissionCallShape, crate::compile::admission::CallShape, {
     block: usize,
-    parameters: crate::value::resource::Forest,
+    parameters: crate::ir::owned::Forest,
     instantiation: Option<crate::ir::Instantiation>,
 });
 
@@ -1001,8 +1001,8 @@ product_struct!(FrozenCompileAdmissionBodyShape, crate::compile::admission::Body
     owner: Option<crate::ir::InstantiationTarget>,
     parameters: Vec<usize>,
     creator: usize,
-    captures: crate::value::resource::Forest,
-    callable: crate::value::resource::Forest,
+    captures: crate::ir::owned::Forest,
+    callable: crate::ir::owned::Forest,
     roles: Vec<crate::compile::admission::HiddenRole>,
     calls: Vec<crate::compile::admission::CallShape>,
     creations: Vec<((usize, usize), crate::ir::Instantiation)>,

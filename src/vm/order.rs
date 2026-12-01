@@ -356,7 +356,7 @@ impl Count {
 
 fn key_type(
     ctx: &Ctx<'_>,
-) -> Result<Option<crate::value::resource::Forest>, crate::value::Reason> {
+) -> Result<Option<crate::ir::owned::Forest>, crate::value::Reason> {
     if !ctx.has_checked_context() {
         return Ok(None);
     }
@@ -379,7 +379,7 @@ fn key_type(
 }
 fn item_type(
     ctx: &Ctx<'_>,
-) -> Result<Option<crate::value::resource::Forest>, crate::value::Reason> {
+) -> Result<Option<crate::ir::owned::Forest>, crate::value::Reason> {
     if !ctx.has_checked_context() {
         return Ok(None);
     }

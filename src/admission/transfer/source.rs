@@ -2,6 +2,7 @@
 //! source syntax, compiler bodies and handler proof remain distinct.
 use crate::codec::{Codec, DecodeError, Reader, Result as Decoded, Writer};
 use crate::infer::catalog::Interface;
+use crate::ir::{owned::Forest, Type};
 use crate::meter::transfer::TransferBound;
 use crate::meter::transfer::{invalid, TransferError, TransferMeter};
 use alloc::collections::BTreeMap;
@@ -392,17 +393,14 @@ tree_product!(
     source_type,
     |root| drop(crate::types::SourceTypes(alloc::vec![root]))
 );
-tree_product!(
-    crate::ir::Type,
-    crate::value::resource::Forest,
-    ir_type,
-    |root| drop(crate::value::resource::Forest(alloc::vec![root]))
-);
+tree_product!(Type, Forest, ir_type, |root| drop(Forest(alloc::vec![
+    root
+])));
 tree_product!(
     crate::ir::Predicate,
-    crate::value::resource::Predicates,
+    crate::ir::owned::Predicates,
     predicate,
-    |root| drop(crate::value::resource::Predicates(alloc::vec![root]))
+    |root| drop(crate::ir::owned::Predicates(alloc::vec![root]))
 );
 tree_product!(
     crate::ir::Pattern,
@@ -1052,7 +1050,7 @@ macro_rules! registry {
     };
 }
 
-type Witness = (usize, Rc<crate::value::Meaning>);
+type Witness = (usize, Rc<crate::ir::owned::Meaning>);
 type Witnesses = [Witness];
 
 registry!(
@@ -1061,7 +1059,7 @@ registry!(
     Typed: crate::typed::Typed,
     Contract: crate::admission::SourceContract,
     Instantiation: crate::ir::InstantiationBindings,
-    Meaning: crate::value::Meaning,
+    Meaning: crate::ir::owned::Meaning,
     Shape: crate::compile::admission::BodyShape,
     Requirements: crate::admission::Requirements,
     Interface: crate::infer::catalog::Interface,
@@ -2001,7 +1999,7 @@ pub enum FrozenValue {
     Tuple(Ref<Vec<crate::value::Value>>),
     Record(Ref<crate::value::Record>),
     Closure(Ref<crate::value::Closure>),
-    Meaning(Ref<crate::value::Meaning>),
+    Meaning(Ref<crate::ir::owned::Meaning>),
     Packed(Ref<crate::value::Packed>),
 }
 crate::codec::codec_enum!(FrozenValue {
@@ -2055,7 +2053,7 @@ impl crate::value::Value {
                 )?)
             }
             FrozenValue::Meaning(v) => {
-                Self::Meaning(<Rc<crate::value::Meaning> as Product>::thaw(
+                Self::Meaning(<Rc<crate::ir::owned::Meaning> as Product>::thaw(
                     v, input,
                 )?)
             }
@@ -2206,8 +2204,8 @@ impl Product for Rc<Witnesses> {
     }
 }
 
-impl Product for crate::value::Meaning {
-    type Owned = crate::value::resource::Forest;
+impl Product for crate::ir::owned::Meaning {
+    type Owned = crate::ir::owned::Forest;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         out.meter.ir_type(self.as_type())
     }
@@ -2230,8 +2228,8 @@ impl Product for crate::value::Meaning {
 }
 
 pub struct FrozenPacked {
-    source: Ref<crate::value::Meaning>,
-    target: Ref<crate::value::Meaning>,
+    source: Ref<crate::ir::owned::Meaning>,
+    target: Ref<crate::ir::owned::Meaning>,
     value: FrozenValue,
     association: Option<Ref<crate::value::PackAssociation>>,
 }
@@ -2279,11 +2277,11 @@ impl Product for crate::value::Packed {
         input.meter.allocation::<Self>(1)?;
         input.meter.allocation::<usize>(2)?;
         input.meter.allocation::<crate::value::Value>(4)?;
-        let source = <Rc<crate::value::Meaning> as Product>::thaw(
+        let source = <Rc<crate::ir::owned::Meaning> as Product>::thaw(
             &mut value.source,
             input,
         )?;
-        let target = <Rc<crate::value::Meaning> as Product>::thaw(
+        let target = <Rc<crate::ir::owned::Meaning> as Product>::thaw(
             &mut value.target,
             input,
         )?;
@@ -2550,10 +2548,10 @@ macro_rules! type_forest {
         }
     };
 }
-type_forest!(crate::value::resource::Forest, crate::ir::Type);
+type_forest!(crate::ir::owned::Forest, crate::ir::Type);
 type_forest!(crate::types::SourceTypes, crate::types::Type);
 
-impl Product for crate::value::resource::ResourceCache {
+impl Product for crate::ir::resource_cache::ResourceCache {
     type Owned = <Vec<(usize, Rc<()>)> as Product>::Owned;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         out.meter

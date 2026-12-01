@@ -53,7 +53,7 @@ impl Drop for Builder<'_, '_> {
     fn drop(&mut self) {
         if self.lowering.admission_meter.is_some() {
             for local in &mut self.locals {
-                crate::value::resource::Forest::drain(&mut local.ty);
+                crate::ir::owned::Forest::drain(&mut local.ty);
             }
             for block in &mut self.blocks {
                 for statement in &mut block.statements {
@@ -79,7 +79,7 @@ impl<'l, 'a> Builder<'l, 'a> {
     ) -> super::Lowered<Self> {
         Ok({
             if let Err(bound) = lowering.charge(1, 2, 1) {
-                drop(crate::value::resource::Forest(alloc::vec![result]));
+                drop(crate::ir::owned::Forest(alloc::vec![result]));
                 return Err(bound);
             }
             Self {
@@ -179,7 +179,7 @@ impl<'l, 'a> Builder<'l, 'a> {
     ) -> super::Lowered<usize> {
         Ok({
             if let Err(bound) = self.lowering.charge(1, 1, 1) {
-                drop(crate::value::resource::Forest(alloc::vec![ty]));
+                drop(crate::ir::owned::Forest(alloc::vec![ty]));
                 return Err(bound);
             }
             self.locals.push(mir::Local { ty, slot });

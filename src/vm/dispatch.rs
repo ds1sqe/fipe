@@ -2,7 +2,7 @@
 use super::resource::{self, Selection, Work};
 use crate::{
     ir,
-    value::resource::Forest,
+    ir::owned::Forest,
     value::{Prelude, Reason, Value},
 };
 use alloc::vec::Vec;

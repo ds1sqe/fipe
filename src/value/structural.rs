@@ -31,7 +31,7 @@ fn pairs<'a>(
             && a.fields.len() == b.fields.len())
         .then(|| a.fields.iter().zip(b.fields.iter()).collect()),
         (Value::Packed(a), Value::Packed(b)) => {
-            super::resource::type_equal(a.source_type(), b.source_type())
+            crate::ir::owned::type_equal(a.source_type(), b.source_type())
                 .then(|| alloc::vec![(a.value(), b.value())])
         }
         (Value::Function(a), Value::Function(b)) => {
@@ -461,7 +461,7 @@ pub(crate) fn packed_order(
             ir::Type::Meaning { index: a, .. },
             ir::Type::Meaning { index: b, .. },
         ) => Some(a.cmp(b)),
-        (a, b) if super::resource::type_equal(a, b) => Some(Ordering::Equal),
+        (a, b) if crate::ir::owned::type_equal(a, b) => Some(Ordering::Equal),
         _ => None,
     }
 }

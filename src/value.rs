@@ -81,35 +81,7 @@ impl Value {
     }
 }
 
-/// An owned hidden type witness, not a resource identity or authorization.
-///
-/// Cloning its `Rc` preserves aliases; the last owner drops the type iteratively.
-pub struct Meaning {
-    ty: ir::Type,
-}
-impl Meaning {
-    /// Own an existing type tree as a hidden witness.
-    #[must_use]
-    pub const fn new(ty: ir::Type) -> Self {
-        Self { ty }
-    }
-    /// Borrow the underlying type without cloning its tree.
-    #[must_use]
-    pub const fn as_type(&self) -> &ir::Type {
-        &self.ty
-    }
-}
-impl fmt::Debug for Meaning {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&self.ty, f)
-    }
-}
-impl Drop for Meaning {
-    fn drop(&mut self) {
-        let root = core::mem::replace(&mut self.ty, ir::Type::Unit);
-        drop(resource::Forest(alloc::vec![root]));
-    }
-}
+pub use crate::ir::owned::Meaning;
 
 /// An immutable packed payload. Its types describe the captured source context;
 /// they are not current-table identities or permission to use a resource.
@@ -223,7 +195,7 @@ impl Packed {
 }
 impl PartialEq for Packed {
     fn eq(&self, other: &Self) -> bool {
-        resource::type_equal(self.source_type(), other.source_type())
+        ir::owned::type_equal(self.source_type(), other.source_type())
             && self.value == other.value
     }
 }
@@ -235,12 +207,6 @@ impl fmt::Debug for Packed {
             .finish_non_exhaustive()
     }
 }
-impl PartialEq for Meaning {
-    fn eq(&self, other: &Self) -> bool {
-        resource::type_equal(&self.ty, &other.ty)
-    }
-}
-impl Eq for Meaning {}
 
 /// A constructed value of a meaning, by constructor index.
 #[derive(Clone, Debug, PartialEq)]
@@ -268,7 +234,7 @@ pub struct Closure {
 
 impl Drop for Closure {
     fn drop(&mut self) {
-        drop(resource::Forest(core::mem::take(&mut self.meanings)));
+        drop(ir::owned::Forest(core::mem::take(&mut self.meanings)));
         drop(resource::Values(core::mem::take(&mut self.captures)));
         drop(resource::Values(core::mem::take(&mut self.filled)));
     }
@@ -298,7 +264,7 @@ impl Drop for Guard {
             &mut self.predicate,
             ir::Predicate::All(Vec::new()),
         );
-        drop(resource::Predicates(alloc::vec![predicate]));
+        drop(ir::owned::Predicates(alloc::vec![predicate]));
     }
 }
 

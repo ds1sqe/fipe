@@ -27,7 +27,10 @@ fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_
         // Mechanical materializer control; source-owned remapping is covered
         // by the genuine retained Sorted guard projection test.
         let witnesses: Witnesses = if with_witness {
-            Rc::from(vec![(0, Rc::new(crate::value::Meaning::new(Type::Unit)))])
+            Rc::from(vec![(
+                0,
+                Rc::new(crate::ir::owned::Meaning::new(Type::Unit)),
+            )])
         } else {
             Rc::from([])
         };

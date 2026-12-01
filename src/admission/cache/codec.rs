@@ -302,6 +302,6 @@ codec_enum!(crate::ir::PatternKind {
     Tuple(a),
 });
 codec_struct!(crate::types::SourceTypes { 0 });
-codec_struct!(crate::value::resource::Forest { 0 });
-codec_struct!(crate::value::resource::Predicates { 0 });
+codec_struct!(crate::ir::owned::Forest { 0 });
+codec_struct!(crate::ir::owned::Predicates { 0 });
 codec_struct!(crate::admission::producer::Patterns { 0 });

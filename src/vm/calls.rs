@@ -39,8 +39,8 @@ pub(super) fn adapter_prefix(
     row: &ir::DispatchRow,
     bindings: &[(usize, ir::Type)],
     work: &super::resource::Work,
-) -> Result<crate::value::resource::Forest, Reason> {
-    use crate::value::resource::Forest;
+) -> Result<crate::ir::owned::Forest, Reason> {
+    use crate::ir::owned::Forest;
     let tables = program.tables.borrow();
     let invalid = || Reason::Host("invalid selected receiver adapter".into());
     let body = program.bodies.get(adapter.body).ok_or_else(invalid)?;
@@ -162,8 +162,8 @@ impl Machine {
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        let mut result = crate::value::resource::Forest(alloc::vec![result]);
-        let mut meanings = crate::value::resource::Forest(meanings);
+        let mut result = crate::ir::owned::Forest(alloc::vec![result]);
+        let mut meanings = crate::ir::owned::Forest(meanings);
         let fault = |reason| Self::fault(program, node, reason);
         match callee {
             Callee::Body(body) => {
@@ -220,7 +220,7 @@ impl Machine {
             Callee::Derived { kind, ty } => {
                 let ty = { self.substitute(program, ty).map_err(&fault)? };
                 let checked = self.has_checked_context();
-                let mut owned = crate::value::resource::Forest(alloc::vec![ty]);
+                let mut owned = crate::ir::owned::Forest(alloc::vec![ty]);
                 let projected = if checked && !matches!(kind, Derived::Default)
                 {
                     let work = self.resource_work().independent();
@@ -252,7 +252,7 @@ impl Machine {
                 self.start(program, Pending::Walk(walk), start)
             }
             Callee::Dispatch { member, witness } => {
-                let mut types = crate::value::resource::Forest::default();
+                let mut types = crate::ir::owned::Forest::default();
                 let receiver = match witness {
                     mir::Witness::Value(operand) => {
                         let value =
@@ -433,11 +433,11 @@ impl Machine {
         source_receiver: Option<usize>,
         mut args: Vec<Value>,
         result: ir::Type,
-        mut callable: crate::value::resource::Forest,
+        mut callable: crate::ir::owned::Forest,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        let mut result = crate::value::resource::Forest(alloc::vec![result]);
+        let mut result = crate::ir::owned::Forest(alloc::vec![result]);
         let eq = self.natives().members.eq == Some(member);
         let cmp = self.natives().members.cmp == Some(member);
         let tables = program.tables.borrow();
@@ -550,7 +550,7 @@ impl Machine {
                     .pop()
                     .expect("derived type");
                 let checked = self.has_checked_context();
-                let mut owned = crate::value::resource::Forest(alloc::vec![ty]);
+                let mut owned = crate::ir::owned::Forest(alloc::vec![ty]);
                 let projected = if checked && !matches!(kind, Derived::Default)
                 {
                     let work = self.resource_work().independent();
@@ -680,7 +680,7 @@ impl Machine {
         bindings: &[(usize, ir::Type)],
     ) -> Result<Vec<ir::Type>, Reason> {
         let work = self.resource_work();
-        let mut copied = crate::value::resource::Forest::default();
+        let mut copied = crate::ir::owned::Forest::default();
         let result = (|| {
             let tables = program.tables.borrow();
             for ty in types {
@@ -699,7 +699,7 @@ impl Machine {
     /// Peel only at full invocation; retain every temporary on failure.
     fn project_protocol_result(
         &mut self,
-        meanings: &mut crate::value::resource::Forest,
+        meanings: &mut crate::ir::owned::Forest,
         result: &mir::ReceiverResult,
     ) -> Result<(), Reason> {
         let work = self.resource_work();
@@ -716,9 +716,9 @@ impl Machine {
         adapter: &mir::ReceiverAdapter,
         row: &ir::DispatchRow,
         selected: &Selected,
-        callable: &mut crate::value::resource::Forest,
+        callable: &mut crate::ir::owned::Forest,
         node: usize,
-    ) -> Result<crate::value::resource::Forest, Fault> {
+    ) -> Result<crate::ir::owned::Forest, Fault> {
         let work = self.resource_work();
         let result =
             adapter_prefix(program, adapter, row, &selected.bindings, &work);
@@ -749,14 +749,14 @@ impl Machine {
         closure: &Closure,
         node: usize,
         guarded_partial: bool,
-    ) -> Result<crate::value::resource::Forest, Fault> {
+    ) -> Result<crate::ir::owned::Forest, Fault> {
         let callable = program
             .receiver_contexts
             .get(closure.body)
             .and_then(Option::as_ref)
             .and_then(|context| context.protocol_result.as_ref())
             .map(|result| result.meaning);
-        let mut meanings = crate::value::resource::Forest::default();
+        let mut meanings = crate::ir::owned::Forest::default();
         let prefix = program.bodies[closure.body].hidden.len();
         for (position, ty) in closure.meanings.iter().enumerate() {
             if position >= prefix && !self.admission_shapes.is_empty() {
@@ -807,7 +807,7 @@ impl Machine {
         spots: &mut [Value],
         node: usize,
     ) -> Result<bool, Fault> {
-        let mut expected = crate::value::resource::Forest(
+        let mut expected = crate::ir::owned::Forest(
             self.bound_types(
                 program,
                 core::slice::from_ref(&meanings[context.receiver_meaning]),
@@ -841,7 +841,7 @@ impl Machine {
         &mut self,
         program: &mir::Program,
         context: &mir::ReceiverContext,
-        meanings: &mut crate::value::resource::Forest,
+        meanings: &mut crate::ir::owned::Forest,
         spots: &mut [Value],
         back: Return,
         node: usize,
@@ -892,7 +892,7 @@ impl Machine {
         program: &mir::Program,
         closure: &Rc<Closure>,
         args: Vec<Value>,
-        mut meanings: crate::value::resource::Forest,
+        mut meanings: crate::ir::owned::Forest,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
@@ -1169,7 +1169,7 @@ pub(super) fn definition_invoke(
     args: Vec<Value>,
     meanings: Vec<ir::Type>,
 ) -> Invoke {
-    let mut meanings = crate::value::resource::Forest(meanings);
+    let mut meanings = crate::ir::owned::Forest(meanings);
     if let Some(body) = program.definitions[index] {
         if args.len() != program.bodies[body].arity {
             return Invoke::Function(
@@ -1228,21 +1228,20 @@ pub(super) fn definition_invoke(
 /// Move the stored caller callable to its protocol result without publishing it.
 /// The runtime pays before installing the returned root; graph callers use scratch.
 pub(super) fn peel_protocol_result(
-    meanings: &mut crate::value::resource::Forest,
+    meanings: &mut crate::ir::owned::Forest,
     result: &mir::ReceiverResult,
     work: &super::resource::Work,
-) -> Result<crate::value::resource::Forest, Reason> {
+) -> Result<crate::ir::owned::Forest, Reason> {
     work.allocation(2, 1, 0)?;
     let source = meanings
         .0
         .get_mut(result.meaning)
         .ok_or_else(|| Reason::Host("missing method callable".into()))?;
-    let mut tail =
-        crate::value::resource::Forest(alloc::vec![core::mem::replace(
-            source,
-            ir::Type::Unit
-        )]);
-    let mut discarded = crate::value::resource::Forest::default();
+    let mut tail = crate::ir::owned::Forest(alloc::vec![core::mem::replace(
+        source,
+        ir::Type::Unit
+    )]);
+    let mut discarded = crate::ir::owned::Forest::default();
     for _ in 0..result.arity {
         work.pay(2)?;
         work.edges(1)?;

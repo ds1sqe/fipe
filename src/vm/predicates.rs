@@ -40,7 +40,7 @@ pub(super) struct Run {
 
 #[derive(Debug)]
 enum RunRoot {
-    Owned(crate::value::resource::Predicates),
+    Owned(crate::ir::owned::Predicates),
     Guard(super::pending::GuardJob),
 }
 impl RunRoot {
@@ -67,7 +67,7 @@ enum Kind {
 
 impl Run {
     pub(super) fn owned(
-        predicate: crate::value::resource::Predicates,
+        predicate: crate::ir::owned::Predicates,
         values: Vec<Value>,
         after: After,
         witnesses: super::resource::Witnesses,
@@ -228,8 +228,7 @@ impl Run {
                 &mut node.parts[node.next],
                 Predicate::All(Vec::new()),
             );
-            let mut owned =
-                crate::value::resource::Predicates(alloc::vec![part]);
+            let mut owned = crate::ir::owned::Predicates(alloc::vec![part]);
             node.next += 1;
             match &mut owned.0[0] {
                 Predicate::All(parts) => self.stack.push(Node {
@@ -273,9 +272,8 @@ impl Run {
                             "limit test {index} has no body"
                         )));
                     };
-                    let raw_meanings = crate::value::resource::Forest(
-                        core::mem::take(meanings),
-                    );
+                    let raw_meanings =
+                        crate::ir::owned::Forest(core::mem::take(meanings));
                     let mut meanings = match super::resource::predicate_meanings(
                         &raw_meanings.0,
                         self.witnesses(),
@@ -387,7 +385,7 @@ fn nonzero(value: &Value) -> bool {
 
 impl Drop for Node {
     fn drop(&mut self) {
-        drop(crate::value::resource::Predicates(core::mem::take(
+        drop(crate::ir::owned::Predicates(core::mem::take(
             &mut self.parts,
         )));
     }

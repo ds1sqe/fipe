@@ -131,7 +131,7 @@ pub fn predicates_equal(
 pub fn copy_predicate(
     predicate: &ir::Predicate,
     meter: &Rc<RunMeter>,
-) -> Result<crate::value::resource::Predicates, RunBound> {
+) -> Result<crate::ir::owned::Predicates, RunBound> {
     let work = super::resource::Work::bounded(Rc::clone(meter));
     super::resource::copy_predicate(predicate, &ir::Tables::default(), &work)
         .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
