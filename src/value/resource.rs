@@ -201,15 +201,15 @@ impl core::error::Error for ResourceError {}
 
 /// Nominal identities indexed both ways, so a lookup never scans.
 #[derive(Clone, Default)]
-struct Store {
-    by_meaning: BTreeMap<usize, Rc<()>>,
+pub(crate) struct Store {
+    pub(crate) by_meaning: BTreeMap<usize, Rc<()>>,
     /// Keyed by the address of a stamp that `by_meaning` keeps alive, so a
     /// key address is never reused while it is a key. Never iterate this
     /// map: its order is allocation order.
-    by_stamp: BTreeMap<*const (), usize>,
+    pub(crate) by_stamp: BTreeMap<*const (), usize>,
 }
 impl Store {
-    fn insert(&mut self, index: usize, stamp: Rc<()>) {
+    pub(crate) fn insert(&mut self, index: usize, stamp: Rc<()>) {
         self.by_stamp.insert(Rc::as_ptr(&stamp), index);
         self.by_meaning.insert(index, stamp);
     }
@@ -218,7 +218,7 @@ impl Store {
 /// Sparse nominal identities. Copying Tables deliberately starts a fresh context.
 /// An empty cache allocates nothing.
 #[derive(Default)]
-pub(crate) struct ResourceCache(RefCell<Option<Rc<Store>>>);
+pub(crate) struct ResourceCache(pub(crate) RefCell<Option<Rc<Store>>>);
 
 /// The identities a cache held when a pending expectation was captured.
 #[derive(Default)]
@@ -264,53 +264,7 @@ impl ResourceCache {
         }
         Ok(copied)
     }
-
-    /// Only validated private transfer reconstruction may install this fresh
-    /// local map. Ordinals are indexes into staging's freshly minted stamp
-    /// registry; no `ResourceRef`, domain, grant or source stamp is imported.
-    pub(crate) fn transfer_reconstruct(
-        entries: &[(usize, usize)],
-        stamps: &crate::admission::transfer::source::FreshStamps<'_>,
-        meanings: usize,
-        meter: &mut crate::meter::Meter,
-    ) -> Result<Self, crate::meter::TransferError> {
-        use crate::meter::{Locator, TransferBound, TransferError};
-        let invalid = || TransferError::InvalidPacket {
-            at: Locator::default(),
-        };
-        meter.node()?;
-        meter.add(TransferBound::Bytes, 8)?;
-        if entries.is_empty() {
-            return Ok(Self::default());
-        }
-        // The shared box: its two reference counts and the store.
-        meter.allocation::<(usize, usize, Store)>(1)?;
-        let mut store = Store::default();
-        for (index, ordinal) in entries {
-            meter.node()?;
-            meter.edges(1)?;
-            let seen = store.by_meaning.len();
-            meter.identity_work(seen)?;
-            if *index >= meanings || store.by_meaning.contains_key(index) {
-                return Err(invalid());
-            }
-            meter.identity_insert::<usize, Rc<()>>(seen)?;
-            meter.identity_insert::<*const (), usize>(seen)?;
-            meter.add(TransferBound::Bytes, 16)?;
-            let stamp = stamps.get(*ordinal).ok_or_else(invalid)?;
-            // One stamp names one meaning; a genuine cache never shares one.
-            if store.by_stamp.contains_key(&Rc::as_ptr(stamp)) {
-                return Err(invalid());
-            }
-            store.insert(*index, Rc::clone(stamp));
-        }
-        Ok(Self(RefCell::new(Some(Rc::new(store)))))
-    }
 }
-
-#[cfg(test)]
-#[path = "resource_transfer_cache_tests.rs"]
-mod transfer_cache_tests;
 
 #[cfg(test)]
 #[path = "resource_cache_index_tests.rs"]

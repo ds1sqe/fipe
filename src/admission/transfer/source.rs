@@ -1750,26 +1750,10 @@ impl Data {
     }
 }
 
-/// A view of stamps minted by this unpublished reconstruction arena.
-/// Its private constructor cannot wrap a caller-supplied catalog stamp.
-pub struct FreshStamps<'a>(&'a [Local]);
-impl FreshStamps<'_> {
-    pub(crate) fn get(&self, ordinal: usize) -> Option<&Rc<()>> {
-        match self.0.get(ordinal) {
-            Some(Local::Stamp(stamp)) => Some(stamp),
-            _ => None,
-        }
-    }
-}
+mod stamps;
 #[cfg(test)]
-pub fn test_fresh_stamps<T>(
-    count: usize,
-    visit: impl FnOnce(&FreshStamps<'_>) -> T,
-) -> T {
-    let locals: Vec<_> =
-        (0..count).map(|_| Local::Stamp(Rc::new(()))).collect();
-    visit(&FreshStamps(&locals))
-}
+pub use stamps::test_fresh_stamps;
+pub use stamps::FreshStamps;
 
 pub struct Import<'m> {
     pub meter: &'m mut Meter,

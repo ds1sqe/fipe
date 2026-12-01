@@ -6,7 +6,7 @@
 9452 src/admission/graph.rs
 3945 src/admission/producer.rs
 3020 src/admission/runtime.rs
-2617 src/admission/transfer/source.rs
+2601 src/admission/transfer/source.rs
 1075 src/check/evaluate.rs
 1124 src/check/lower.rs
 1819 src/check/lower/emit.rs
