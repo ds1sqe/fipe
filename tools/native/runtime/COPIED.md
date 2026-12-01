@@ -23,22 +23,22 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/slots.rs` | `src/vm/step.rs` | `e603e1f358e31444` | a field read, a switch's key, an unset global's body run first, or its Fault at the reading site when it has none |
 | `src/ops/slots.rs` | `src/vm/globals.rs` | `47ec510212ffec20` | the globals a step reads, before it runs |
 | `src/ops/calls.rs` | `src/vm/calls.rs` | `f41281e289a40301` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
-| `src/ops/calls.rs` | `src/vm/resource.rs` | `7981105759ef8d64` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
+| `src/ops/calls.rs` | `src/vm/resource.rs` | `b9ffc00374390f0b` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls.rs` | `src/vm/step.rs` | `e603e1f358e31444` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `src/vm/pending.rs` | `9164053018f61a71` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `fcb0ad583a11b440` | what an invocation runs |
-| `src/ops/calls.rs` | `src/vm.rs` | `b62becacefecd684` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
-| `src/ops/mod.rs` | `src/vm.rs` | `b62becacefecd684` | a Fault at a node; a frame's witnesses substituted in a type |
+| `src/ops/calls.rs` | `src/vm.rs` | `ea2629fca8cec5d9` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
+| `src/ops/mod.rs` | `src/vm.rs` | `ea2629fca8cec5d9` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `src/vm/step.rs` | `e603e1f358e31444` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
-| `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `e7c05c37b0a9ee69` | a row by a witness or a value's tag; a packed receiver unpacked |
-| `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `6e9302f446f37315` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
+| `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `384b8a3a7a550954` | a row by a witness or a value's tag; a packed receiver unpacked |
+| `src/ops/dispatch.rs` | `src/compile/dispatch.rs` | `5b0c97991e735ff8` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/walk.rs` | `src/vm/walk.rs` | `769ddf4913bd4687` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
 | `src/ops/walk.rs` | `src/vm/defaults.rs` | `52cdfca6f36d7779` | the default of a type, a written `default` where met |
 | `src/ops/walk.rs` | `src/vm/pending.rs` | `9164053018f61a71` | a written row by a type or a value's tag, and its call |
 | `src/ops/higher.rs` | `src/vm/pending.rs` | `9164053018f61a71` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
-| `src/ops/higher.rs` | `src/vm/order.rs` | `fcd78a958930a0fe` | *rewritten*: `sort` (the VM's merge order), `count` |
+| `src/ops/higher.rs` | `src/vm/order.rs` | `d4012133a1003bb8` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `d45113b4908bba08` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
-| `src/ops/predicates.rs` | `src/vm/resource.rs` | `7981105759ef8d64` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
+| `src/ops/predicates.rs` | `src/vm/resource.rs` | `b9ffc00374390f0b` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
 | `src/ops/predicates.rs` | `src/value/resource.rs` | `c56039e782068118` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/entries.rs` | `src/vm/entries.rs` | `6da22fee28e2ab33` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
 | `src/ops/entries.rs` | `src/vm/step.rs` | `e603e1f358e31444` | the `Enter` statement |
@@ -46,9 +46,9 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/fits.rs` | `src/vm/fits.rs` | `522f4f619faf8acd` | the shape a reply must have, whole |
 | `src/ops/fits.rs` | `src/value/resource.rs` | `c56039e782068118` | shared API dependency, not a copied walker: proof-independent logical data traversal also used by `mod.rs` and `start.rs` admission |
 | `src/abi.rs` | `src/vm/frames.rs` | `3a2a072aac2d67b0` | a frame's locals as it opens |
-| `src/ops/priced.rs` | `src/vm/resource.rs` | `7981105759ef8d64` | the full resource price: type copies, selection, packed metadata, the frozen reply and input expectation |
+| `src/ops/priced.rs` | `src/vm/resource.rs` | `b9ffc00374390f0b` | the full resource price: type copies, selection, packed metadata, the frozen reply and input expectation |
 | `src/ops/priced.rs` | `src/vm/fits.rs` | `522f4f619faf8acd` | a source or retained receiver fitted at the full price |
-| `src/ops/priced.rs` | `src/vm/dispatch.rs` | `e7c05c37b0a9ee69` | charged selection and unpacking, the resource pair |
+| `src/ops/priced.rs` | `src/vm/dispatch.rs` | `384b8a3a7a550954` | charged selection and unpacking, the resource pair |
 
 ## VM lifecycle/context review (2026-10-23)
 
