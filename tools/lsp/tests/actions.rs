@@ -1,26 +1,17 @@
 //! Completion, rename and formatting through the wire, over the
 //! examples, the conformance host and files written for the test.
 
+mod common;
+
+use common::{at, find, message, open, references, rename, root, uri};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use fipe_lsp::{serve, transport, Options};
 use serde_json::{json, Value};
 
-/// The repository the package sits in.
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap()
-}
-
 fn examples() -> PathBuf {
     root().join("Documentation/examples")
-}
-
-fn uri(path: &Path) -> String {
-    fipe_lsp::uri::of(path).as_str().to_string()
 }
 
 /// Every message the server writes for `messages`, after an
@@ -69,93 +60,8 @@ fn exchange_with_encoding(
     replies
 }
 
-fn open(uri: &str, text: &str) -> Value {
-    json!({
-        "jsonrpc": "2.0", "method": "textDocument/didOpen",
-        "params": {"textDocument": {
-            "uri": uri, "languageId": "fipe", "version": 1, "text": text,
-        }},
-    })
-}
-
-fn at(
-    id: u64,
-    method: &str,
-    uri: &str,
-    (line, character): (u32, u32),
-) -> Value {
-    json!({
-        "jsonrpc": "2.0", "id": id, "method": method,
-        "params": {
-            "textDocument": {"uri": uri},
-            "position": {"line": line, "character": character},
-        },
-    })
-}
-
-fn rename(id: u64, uri: &str, at: (u32, u32), name: &str) -> Value {
-    json!({
-        "jsonrpc": "2.0", "id": id, "method": "textDocument/rename",
-        "params": {
-            "textDocument": {"uri": uri},
-            "position": {"line": at.0, "character": at.1},
-            "newName": name,
-        },
-    })
-}
-
-fn references(
-    id: u64,
-    uri: &str,
-    position: (u32, u32),
-    declaration: bool,
-) -> Value {
-    let mut message = at(id, "textDocument/references", uri, position);
-    message["params"]["context"] = json!({ "includeDeclaration": declaration });
-    message
-}
-
-fn message(replies: &[Value], id: u64) -> &Value {
-    replies
-        .iter()
-        .find(|message| message["id"] == id)
-        .unwrap_or_else(|| panic!("no reply {id}: {replies:?}"))
-}
-
-/// The (line, character) of the end of `text`.
-fn end(text: &str) -> (u32, u32) {
-    let line = text.matches('\n').count();
-    let start = text.rfind('\n').map_or(0, |at| at + 1);
-    (
-        u32::try_from(line).unwrap(),
-        u32::try_from(text.len() - start).unwrap(),
-    )
-}
-
-/// The (line, character) of the first `needle` in `text`, in bytes.
-fn find(text: &str, needle: &str) -> (u32, u32) {
-    let at = text.find(needle).unwrap_or_else(|| panic!("no {needle}"));
-    let line = text[..at].matches('\n').count();
-    let start = text[..at].rfind('\n').map_or(0, |n| n + 1);
-    (
-        u32::try_from(line).unwrap(),
-        u32::try_from(at - start).unwrap(),
-    )
-}
-
-/// The labels a completion at the end of `text` offers.
 fn labels(path: &Path, text: &str) -> Vec<String> {
-    let uri = uri(path);
-    let replies = exchange(&[
-        open(&uri, text),
-        at(1, "textDocument/completion", &uri, end(text)),
-    ]);
-    message(&replies, 1)["result"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{replies:?}"))
-        .iter()
-        .map(|item| item["label"].as_str().unwrap().to_string())
-        .collect()
+    common::labels(exchange, path, text)
 }
 
 /// The text each edit of a rename replaces, by file name.

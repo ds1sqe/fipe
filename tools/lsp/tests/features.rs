@@ -2,95 +2,12 @@
 //! actions through the wire, over the examples, the conformance host
 //! and files written for the test.
 
-use std::io::Cursor;
+mod common;
+
+use common::{at, exchange, exchange_with, open, result, root, uri};
 use std::path::{Path, PathBuf};
 
-use fipe_lsp::{serve, transport, Options};
 use serde_json::{json, Value};
-
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap()
-}
-
-fn uri(path: &Path) -> String {
-    fipe_lsp::uri::of(path).as_str().to_string()
-}
-
-/// Every message the server writes for `messages`, after an
-/// `initialize` offering UTF-8, with the conformance host and
-/// `options` as the initialization options' other keys.
-fn exchange_with(options: &Value, messages: &[Value]) -> Vec<Value> {
-    let mut input = Vec::new();
-    let mut initialization =
-        json!({ "host": root().join("tests/fixtures/host") });
-    if let (Some(into), Some(from)) =
-        (initialization.as_object_mut(), options.as_object())
-    {
-        for (key, value) in from {
-            into.insert(key.clone(), value.clone());
-        }
-    }
-    let initialize = json!({
-        "jsonrpc": "2.0", "id": 0, "method": "initialize",
-        "params": {
-            "capabilities": {"general": {"positionEncodings": ["utf-8"]}},
-            "initializationOptions": initialization,
-        },
-    });
-    let tail = [
-        json!({"jsonrpc": "2.0", "id": 999, "method": "shutdown"}),
-        json!({"jsonrpc": "2.0", "method": "exit"}),
-    ];
-    for message in std::iter::once(&initialize).chain(messages).chain(&tail) {
-        transport::write(&mut input, message).unwrap();
-    }
-    let mut output = Vec::new();
-    serve(&mut Cursor::new(input), &mut output, &Options::default()).unwrap();
-    let mut read = Cursor::new(output);
-    let mut replies = Vec::new();
-    while let Some(message) = transport::read(&mut read).unwrap() {
-        replies.push(message);
-    }
-    replies
-}
-
-fn exchange(messages: &[Value]) -> Vec<Value> {
-    exchange_with(&json!({}), messages)
-}
-
-fn open(uri: &str, text: &str) -> Value {
-    json!({
-        "jsonrpc": "2.0", "method": "textDocument/didOpen",
-        "params": {"textDocument": {
-            "uri": uri, "languageId": "fipe", "version": 1, "text": text,
-        }},
-    })
-}
-
-fn at(
-    id: u64,
-    method: &str,
-    uri: &str,
-    (line, character): (u32, u32),
-) -> Value {
-    json!({
-        "jsonrpc": "2.0", "id": id, "method": method,
-        "params": {
-            "textDocument": {"uri": uri},
-            "position": {"line": line, "character": character},
-        },
-    })
-}
-
-fn result(replies: &[Value], id: u64) -> &Value {
-    &replies
-        .iter()
-        .find(|message| message["id"] == id)
-        .unwrap_or_else(|| panic!("no reply {id}: {replies:?}"))["result"]
-}
 
 /// The line and character after `needle`'s first occurrence.
 fn after(text: &str, needle: &str) -> (u32, u32) {

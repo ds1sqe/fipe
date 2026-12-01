@@ -2,22 +2,14 @@
 //! messages, requests out of order, document synchronization and the
 //! diagnostics of documents that use a changed one.
 
+mod common;
+
+use common::{open, root, uri};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use fipe_lsp::{serve, transport, Options};
 use serde_json::{json, Value};
-
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap()
-}
-
-fn uri(path: &Path) -> String {
-    fipe_lsp::uri::of(path).as_str().to_string()
-}
 
 fn framed(messages: &[Value]) -> Vec<u8> {
     let mut input = Vec::new();
@@ -161,15 +153,6 @@ fn a_document_uri_that_does_not_parse_publishes_nothing() {
     let (_, replies) = run(framed(&messages));
     assert!(replies.iter().all(Value::is_object), "{replies:?}");
     assert_eq!(replies.len(), 2, "{replies:?}");
-}
-
-fn open(uri: &str, text: &str) -> Value {
-    json!({
-        "jsonrpc": "2.0", "method": "textDocument/didOpen",
-        "params": {"textDocument": {
-            "uri": uri, "languageId": "fipe", "version": 1, "text": text,
-        }},
-    })
 }
 
 fn diagnostics_of<'a>(replies: &'a [Value], uri: &str) -> Vec<&'a Value> {

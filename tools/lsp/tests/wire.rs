@@ -1,23 +1,14 @@
 //! The server through the wire: framed requests in, framed replies and
 //! notifications out, over the examples and the conformance host.
 
+mod common;
+
+use common::{change, find, open, result as reply, root, uri};
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use fipe_lsp::{serve, transport, Options};
 use serde_json::{json, Value};
-
-/// The repository the package sits in.
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap()
-}
-
-fn uri(path: &Path) -> String {
-    fipe_lsp::uri::of(path).as_str().to_string()
-}
 
 /// Every message the server writes for `messages`, after an
 /// `initialize` offering `encodings`, with the conformance host.
@@ -55,25 +46,6 @@ fn exchange(encodings: &[&str], messages: &[Value]) -> Vec<Value> {
     replies
 }
 
-fn open(uri: &str, text: &str) -> Value {
-    json!({
-        "jsonrpc": "2.0", "method": "textDocument/didOpen",
-        "params": {"textDocument": {
-            "uri": uri, "languageId": "fipe", "version": 1, "text": text,
-        }},
-    })
-}
-
-fn change(uri: &str, text: &str) -> Value {
-    json!({
-        "jsonrpc": "2.0", "method": "textDocument/didChange",
-        "params": {
-            "textDocument": {"uri": uri, "version": 2},
-            "contentChanges": [{"text": text}],
-        },
-    })
-}
-
 fn at(id: u64, method: &str, uri: &str, line: u32, character: u32) -> Value {
     json!({
         "jsonrpc": "2.0", "id": id, "method": method,
@@ -85,13 +57,6 @@ fn at(id: u64, method: &str, uri: &str, line: u32, character: u32) -> Value {
     })
 }
 
-fn reply(replies: &[Value], id: u64) -> &Value {
-    &replies
-        .iter()
-        .find(|message| message["id"] == id)
-        .unwrap_or_else(|| panic!("no reply {id}: {replies:?}"))["result"]
-}
-
 fn published(replies: &[Value]) -> Vec<&Value> {
     replies
         .iter()
@@ -100,15 +65,6 @@ fn published(replies: &[Value]) -> Vec<&Value> {
         })
         .map(|message| &message["params"]["diagnostics"])
         .collect()
-}
-
-/// The (line, character) of the first `needle` in `text`, in bytes.
-fn find(text: &str, needle: &str) -> (u32, u32) {
-    let at = text.find(needle).unwrap_or_else(|| panic!("no {needle}"));
-    let line = text[..at].matches('\n').count();
-    let start = text[..at].rfind('\n').map_or(0, |n| n + 1);
-    let column = at - start;
-    (u32::try_from(line).unwrap(), u32::try_from(column).unwrap())
 }
 
 #[test]

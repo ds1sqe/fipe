@@ -1,4 +1,7 @@
 //! Explicit metadata selection is offline, atomic and scoped to initialization.
+mod common;
+
+use common::uri;
 use fipe_lsp::{
     loader::{self, Host, Interface, InterfaceProblem},
     serve, transport, Options,
@@ -25,18 +28,15 @@ fn input(module: &str, path: &Path) -> Interface {
         path: path.to_owned(),
     }
 }
-fn uri(path: &Path) -> String {
-    fipe_lsp::uri::of(path).as_str().to_owned()
-}
 fn initialize(id: u64, options: &Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":"initialize","params":{
         "capabilities":{"general":{"positionEncodings":["utf-8"]}},"initializationOptions":options}})
 }
 fn open(path: &Path, text: &str) -> Value {
-    json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri(path),"languageId":"fipe","version":1,"text":text}}})
+    common::open(&uri(path), text)
 }
 fn at(id: u64, method: &str, path: &Path, line: u32, character: u32) -> Value {
-    json!({"jsonrpc":"2.0","id":id,"method":method,"params":{"textDocument":{"uri":uri(path)},"position":{"line":line,"character":character}}})
+    common::at(id, method, &uri(path), (line, character))
 }
 fn response(messages: &[Value], id: u64) -> &Value {
     messages.iter().find(|m| m["id"] == id).unwrap()
@@ -451,7 +451,7 @@ fn scripted(
     decode(writer.bytes)
 }
 fn changed(path: &Path, text: &str) -> Value {
-    json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri(path),"version":2},"contentChanges":[{"text":text}]}})
+    common::change(&uri(path), text)
 }
 fn close(path: &Path) -> Value {
     json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri(path)}}})
