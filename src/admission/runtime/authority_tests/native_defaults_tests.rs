@@ -11,7 +11,7 @@ fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
     declarations
         .module("host", "pub echo: Integer -> Integer")
         .unwrap();
-    let interface = super::super::super::Interface::check(
+    let interface = crate::infer::catalog::Interface::check(
         &declarations,
         &[],
         Limits::default(),

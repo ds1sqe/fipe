@@ -7,11 +7,12 @@ use super::{
     },
     CallId, CheckedMachine, RunError,
 };
+use crate::infer::catalog::Interface;
 use crate::{
     admission::{
         producer::Executable,
         profile::{Entry, Profile, Transport},
-        Charges, Interface, Limits, ProfileLimits, RunBound, RunLimits,
+        Charges, Limits, ProfileLimits, RunBound, RunLimits,
     },
     embed::{Outcome, Reply},
     value::Value,

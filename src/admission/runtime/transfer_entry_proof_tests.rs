@@ -1,8 +1,9 @@
 use super::*;
 use crate::admission::{
-    CheckedSession, Interface, Limits, ProducerLimits, ProfileLimits,
-    RunLimits, TransferLimits,
+    CheckedSession, Limits, ProducerLimits, ProfileLimits, RunLimits,
+    TransferLimits,
 };
+use crate::infer::catalog::Interface;
 
 fn prove(
     machine: &CheckedMachine<'_, (), ()>,

@@ -1,5 +1,6 @@
 //! Immutable binding of source selectors to the actual dispatch closures.
-use super::{Interface, ProfileLimits, ProviderMember, RunError};
+use super::{ProfileLimits, RunError};
+use crate::infer::catalog::{Interface, ProviderMember};
 use crate::meter::RunMeter;
 use crate::{
     ir,

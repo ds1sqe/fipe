@@ -4,6 +4,7 @@ use crate::meter::{transfer::TransferMeter, RunBound, RunMeter};
 use crate::{
     check,
     embed::{Outcome, Reply, Request},
+    infer::catalog::Interface,
     ir,
     resolve::sources::SourceContext,
     session::{self, Session},
@@ -1577,7 +1578,7 @@ impl Generations {
 /// Every checked program retains this owner alongside its private raw Rc.
 pub struct Catalog {
     pub(crate) tables: Rc<RefCell<ir::Tables>>,
-    pub(crate) interface: Rc<super::Interface>,
+    pub(crate) interface: Rc<Interface>,
     pub(crate) prelude_selectors: Vec<Option<usize>>,
     pub(crate) generations: Generations,
     pub(crate) revision: u64,
@@ -1588,7 +1589,7 @@ impl Catalog {
     /// The packet remains private; this is not a public Program admission API.
     pub(crate) fn transfer_reconstruct(
         tables: Rc<core::cell::RefCell<ir::Tables>>,
-        interface: Rc<super::Interface>,
+        interface: Rc<Interface>,
         prelude_selectors: Vec<Option<usize>>,
         generations: Generations,
         revision: u64,
@@ -1619,7 +1620,7 @@ impl Catalog {
     pub(crate) fn prove_intrinsic(
         &self,
         declaration: usize,
-        target: &super::Interface,
+        target: &Interface,
         meter: &Rc<RunMeter>,
         at: super::Locator,
     ) -> Result<(), super::RunError> {
@@ -1696,7 +1697,7 @@ struct Remembered {
     declarations: crate::decl::Declarations,
     files: Vec<(String, crate::ast::Module)>,
     limits: super::Limits,
-    interface: Rc<super::Interface>,
+    interface: Rc<Interface>,
     compared: Compared,
 }
 impl Remembered {
@@ -1730,7 +1731,7 @@ impl Compared {
 }
 pub struct Producer {
     published: RefCell<Published>,
-    pub(crate) intrinsics: Rc<super::Interface>,
+    pub(crate) intrinsics: Rc<Interface>,
     canonical: crate::decl::Declarations,
     remembered: RefCell<Option<Remembered>>,
     transfer_owner: RefCell<Option<Rc<super::transfer::source::SourceOwner>>>,
@@ -1744,7 +1745,7 @@ pub struct TransferProducerView<'a> {
     pub(crate) latest: Option<Rc<Catalog>>,
     pub(crate) next_revision: u64,
     pub(crate) next_generation: u64,
-    pub(crate) intrinsics: &'a Rc<super::Interface>,
+    pub(crate) intrinsics: &'a Rc<Interface>,
     pub(crate) canonical: &'a crate::decl::Declarations,
 }
 impl Producer {
@@ -1811,7 +1812,7 @@ impl Producer {
         latest: Option<Rc<Catalog>>,
         next_revision: u64,
         next_generation: u64,
-        intrinsics: Rc<super::Interface>,
+        intrinsics: Rc<Interface>,
         canonical: crate::decl::Declarations,
     ) -> Self {
         Self {
@@ -1887,7 +1888,7 @@ impl Producer {
         declarations: &crate::decl::Declarations,
         files: &[(String, crate::ast::Module)],
         limits: super::Limits,
-    ) -> Option<Rc<super::Interface>> {
+    ) -> Option<Rc<Interface>> {
         self.remembered
             .borrow()
             .as_ref()
@@ -2499,7 +2500,7 @@ impl Executable {
     /// producer's entry, and the context and script entries only when it
     /// has no diagnostic.
     ///
-    /// Unlike [`Interface::check_cached`](super::Interface::check_cached),
+    /// Unlike [`Interface::check_cached`],
     /// nothing a caller can read differs on a hit: the report's source,
     /// warnings, diagnostics and entries and the executable's source,
     /// charges and run are the cold ones. The stored entries omit
@@ -2787,7 +2788,7 @@ fn charge_prelude_declarations(
     Ok(())
 }
 fn prelude_selector_at(
-    interface: &super::Interface,
+    interface: &Interface,
     site: crate::token::Span,
     meter: &RunMeter,
 ) -> Result<Option<usize>, super::PrepareError> {
@@ -2807,7 +2808,7 @@ fn prelude_selector_at(
 }
 fn capture_prelude_selectors(
     declarations: &crate::decl::Declarations,
-    interface: &super::Interface,
+    interface: &Interface,
     meter: &RunMeter,
 ) -> Result<Vec<Option<usize>>, super::PrepareError> {
     charge_prelude_declarations(declarations, meter)?;
@@ -3517,7 +3518,7 @@ pub struct CompileContext {
     owner: Rc<Producer>,
     meter: Rc<RunMeter>,
     limits: super::Limits,
-    interface: OnceCell<Rc<super::Interface>>,
+    interface: OnceCell<Rc<Interface>>,
     /// The key of `interface` when this attempt built it rather than
     /// recalling it; committed to the producer only if the attempt is.
     built: RefCell<Option<InterfaceKey>>,
@@ -3558,7 +3559,7 @@ impl CompileContext {
         &self,
         declarations: &crate::decl::Declarations,
         sources: SourceContext<'_>,
-    ) -> Result<Rc<super::Interface>, super::PrepareError> {
+    ) -> Result<Rc<Interface>, super::PrepareError> {
         if let Some(interface) = self.interface.get() {
             return Ok(Rc::clone(interface));
         }
@@ -3589,7 +3590,7 @@ impl CompileContext {
     /// repeats included, exactly as if nothing were kept (C9).
     fn known<T>(
         &self,
-        interface: &super::Interface,
+        interface: &Interface,
         find: impl Fn(&Compared) -> Option<T>,
     ) -> Option<T> {
         #[cfg(test)]
@@ -3606,11 +3607,7 @@ impl CompileContext {
     }
     /// Stage a comparison for `commit`, only when it was reached against
     /// this attempt's own interface.
-    fn stage(
-        &self,
-        interface: &super::Interface,
-        record: impl FnOnce(&mut Compared),
-    ) {
+    fn stage(&self, interface: &Interface, record: impl FnOnce(&mut Compared)) {
         if self
             .interface
             .get()
@@ -3637,7 +3634,7 @@ impl CompileContext {
     fn source_selector(
         &self,
         declarations: &crate::decl::Declarations,
-        interface: &super::Interface,
+        interface: &Interface,
         declaration: &ir::Declaration,
     ) -> Result<usize, super::PrepareError> {
         charge_prelude_declarations(declarations, &self.meter)?;
@@ -3657,7 +3654,7 @@ impl CompileContext {
     fn compatible_declaration(
         &self,
         declarations: &crate::decl::Declarations,
-        interface: &super::Interface,
+        interface: &Interface,
         declaration: &ir::Declaration,
     ) -> Result<bool, super::PrepareError> {
         if let Some(known) = self.known(interface, |compared| {
@@ -3675,7 +3672,7 @@ impl CompileContext {
     fn compare_declaration(
         &self,
         declarations: &crate::decl::Declarations,
-        interface: &super::Interface,
+        interface: &Interface,
         declaration: &ir::Declaration,
     ) -> Result<bool, super::PrepareError> {
         let selected =

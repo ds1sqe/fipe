@@ -14,7 +14,7 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
     ) -> Rc<Profile<'static, usize, usize>> {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", declaration).unwrap();
-        let interface = super::super::super::Interface::check(
+        let interface = crate::infer::catalog::Interface::check(
             &declarations,
             &[],
             Limits::default(),
@@ -238,7 +238,7 @@ fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
     use super::super::super::profile::{Entry, Transport};
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("host", "pub echo: a -> a").unwrap();
-    let interface = super::super::super::Interface::check(
+    let interface = crate::infer::catalog::Interface::check(
         &declarations,
         &[],
         Limits::default(),

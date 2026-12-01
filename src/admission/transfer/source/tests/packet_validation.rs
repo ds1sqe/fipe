@@ -1,9 +1,10 @@
 use super::super::*;
 use crate::admission::{
-    CheckedMachine, CheckedSession, Interface, Limits, ProducerLimits, Profile,
+    CheckedMachine, CheckedSession, Limits, ProducerLimits, Profile,
     ProfileLimits, RunLimits, TransferLimits,
 };
 use crate::embed::Outcome;
+use crate::infer::catalog::Interface;
 use crate::value::Value;
 
 pub(in crate::admission::transfer) fn data_cycle(

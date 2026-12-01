@@ -433,7 +433,7 @@ fn ordinary_retained_root_cannot_hide_an_unbound_written_body() {
     declarations
         .module("host", "pub sentinel: Integer -> Integer")
         .unwrap();
-    let interface = crate::admission::Interface::check(
+    let interface = crate::infer::catalog::Interface::check(
         &declarations,
         &[],
         Limits::default(),

@@ -77,7 +77,6 @@ frame resolve
 frame token
 frame typed
 frame types
-infer admission
 infer ast
 infer codec
 infer decl

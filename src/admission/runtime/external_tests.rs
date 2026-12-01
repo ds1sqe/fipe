@@ -3,11 +3,12 @@
 //! into `dispatch_external`. Results, refusals and the handler's view of
 //! each call equal `run_with_input_from` on the same profile.
 use super::{test_host::declarations, CheckedMachine, ExternalCall, RunError};
+use crate::infer::catalog::Interface;
 use crate::{
     admission::{
         profile::{Entry, Invocation, Profile, Transport},
-        AcquireError, Executable, Interface, Limits, ProducerLimits,
-        ProfileLimits, RunLimits,
+        AcquireError, Executable, Limits, ProducerLimits, ProfileLimits,
+        RunLimits,
     },
     embed::{Outcome, Reply, Request},
     ir::Tables,

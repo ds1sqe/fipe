@@ -16,8 +16,9 @@ use crate::codec::{sha256, DecodeError};
 use super::{
     producer::{Code, Producer},
     transfer::source::{self, Graph, Product},
-    Charges, Interface, Limits,
+    Charges, Limits,
 };
+use crate::infer::catalog::Interface;
 use crate::ir::Assessment;
 use crate::meter::transfer::{TransferError, TransferLimits, TransferMeter};
 use alloc::{format, rc::Rc, string::String, vec::Vec};

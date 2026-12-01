@@ -9,7 +9,7 @@ fn native_only_callback_arguments_retain_their_actual_host_binding() {
     use super::super::super::profile::{Entry, Transport};
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("host", "pub echo: a -> a").unwrap();
-    let interface = super::super::super::Interface::check(
+    let interface = crate::infer::catalog::Interface::check(
         &declarations,
         &[],
         Limits::default(),
@@ -178,7 +178,7 @@ fn native_map_unavailable_input(future: bool) {
             "pub echo: Integer -> Integer\npub items: () -> Vec<Integer>",
         )
         .unwrap();
-    let interface = super::super::super::Interface::check(
+    let interface = crate::infer::catalog::Interface::check(
         &declarations,
         &[],
         Limits::default(),

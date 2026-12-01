@@ -3,10 +3,10 @@ use super::{decode, encode, Base, Side};
 use crate::admission::transfer::source::{Graph, Ref};
 use crate::admission::{
     producer::{Code, Executable, Producer},
-    Interface, Limits, ProducerLimits,
+    Limits, ProducerLimits,
 };
 use crate::codec::{self, Codec, DecodeError, Reader, Writer};
-use crate::decl::Declarations;
+use crate::{decl::Declarations, infer::catalog::Interface};
 use alloc::{
     boxed::Box,
     rc::Rc,

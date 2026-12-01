@@ -4,9 +4,9 @@
 1012 src/admission.rs
 1314 src/admission/cache/tests.rs
 9451 src/admission/graph.rs
-3944 src/admission/producer.rs
+3941 src/admission/producer.rs
 3020 src/admission/runtime.rs
-2601 src/admission/transfer/source.rs
+2598 src/admission/transfer/source.rs
 1072 src/check/evaluate.rs
 1121 src/check/lower.rs
 1819 src/check/lower/emit.rs
@@ -19,7 +19,7 @@
 2057 src/infer/claims.rs
 1863 src/infer/dot.rs
 1019 src/infer/hidden.rs
-4852 src/infer/interface.rs
+4851 src/infer/interface.rs
 1729 src/infer/lower.rs
 1031 src/infer/record.rs
 3765 src/infer/spots.rs

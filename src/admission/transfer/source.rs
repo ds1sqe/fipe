@@ -1,6 +1,7 @@
 //! Owned source products. Shared ownership becomes typed private ordinals;
 //! source syntax, compiler bodies and handler proof remain distinct.
 use crate::codec::{Codec, DecodeError, Reader, Result as Decoded, Writer};
+use crate::infer::catalog::Interface;
 use crate::meter::transfer::TransferBound;
 use crate::meter::transfer::{invalid, TransferError, TransferMeter};
 use alloc::collections::BTreeMap;
@@ -1063,7 +1064,7 @@ registry!(
     Meaning: crate::value::Meaning,
     Shape: crate::compile::admission::BodyShape,
     Requirements: crate::admission::Requirements,
-    Interface: crate::admission::Interface,
+    Interface: crate::infer::catalog::Interface,
     Contracts: crate::typed::contract::Contracts,
     Projections: Vec<crate::infer::interface::Projection>,
     Checked: Vec<crate::typed::DeclaredExpression>,
@@ -2363,7 +2364,7 @@ impl Product for crate::typed::contract::Contracts {
     }
 }
 
-product_struct!(FrozenInterface, crate::admission::Interface, {
+product_struct!(FrozenInterface, Interface, {
     members: Rc<crate::typed::contract::Contracts>,
     projections: Rc<Vec<crate::infer::interface::Projection>>,
     checked: Rc<Vec<crate::typed::DeclaredExpression>>,
@@ -2371,7 +2372,7 @@ product_struct!(FrozenInterface, crate::admission::Interface, {
 
 pub struct FrozenCatalog {
     tables: <Rc<core::cell::RefCell<crate::ir::Tables>> as Product>::Owned,
-    interface: <Rc<crate::admission::Interface> as Product>::Owned,
+    interface: <Rc<Interface> as Product>::Owned,
     prelude_selectors: <Vec<Option<usize>> as Product>::Owned,
     generations: <crate::admission::producer::Generations as Product>::Owned,
     revision: u64,
@@ -2400,10 +2401,8 @@ impl Product for crate::admission::producer::Catalog {
                 &mut value.tables,
                 input,
             )?;
-        let interface = <Rc<crate::admission::Interface> as Product>::thaw(
-            &mut value.interface,
-            input,
-        )?;
+        let interface =
+            <Rc<Interface> as Product>::thaw(&mut value.interface, input)?;
         let prelude_selectors = <Vec<Option<usize>> as Product>::thaw(
             &mut value.prelude_selectors,
             input,
@@ -2445,7 +2444,7 @@ pub struct FrozenProducer {
     latest: <Option<Rc<crate::admission::producer::Catalog>> as Product>::Owned,
     next_revision: u64,
     next_generation: u64,
-    intrinsics: <Rc<crate::admission::Interface> as Product>::Owned,
+    intrinsics: <Rc<Interface> as Product>::Owned,
     canonical: <crate::decl::Declarations as Product>::Owned,
 }
 crate::codec::codec_struct!(FrozenProducer {
@@ -2473,10 +2472,8 @@ impl Product for crate::admission::producer::Producer {
                 &mut value.latest,
                 input,
             )?;
-        let intrinsics = <Rc<crate::admission::Interface> as Product>::thaw(
-            &mut value.intrinsics,
-            input,
-        )?;
+        let intrinsics =
+            <Rc<Interface> as Product>::thaw(&mut value.intrinsics, input)?;
         let mut canonical = Owner::new(crate::decl::Declarations::thaw(
             &mut value.canonical,
             input,

@@ -2,12 +2,13 @@
 //! Its registered functions have observable effects; nothing accepts every
 //! name. Checked runs reach it through `CheckedMachine::dispatch`; only
 //! unchecked control Machines use the legacy name-mapped `dispatch` below.
+use crate::infer::catalog::Interface;
 use crate::meter::RunMeter;
 use crate::{
     admission::{
         profile::{Dispatched, Entry, Invocation, Profile, Transport},
-        CheckedAccepted, CheckedSession, Executable, Interface, Limits,
-        ProducerLimits, ProfileLimits, RunLimits,
+        CheckedAccepted, CheckedSession, Executable, Limits, ProducerLimits,
+        ProfileLimits, RunLimits,
     },
     embed::{Outcome, Reply, Request},
     token::Span,

@@ -1,5 +1,6 @@
 use super::*;
 use crate::admission::RunLimits;
+use crate::infer::catalog::Interface;
 use crate::meter::RunMeter;
 
 /// One interface check, with the probe memo on or bypassed: its outcome

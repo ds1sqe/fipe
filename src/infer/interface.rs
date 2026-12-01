@@ -1,8 +1,7 @@
 //! Queries use original declarations and disposable inference/cache state.
-use super::{files::FileCache, Infer};
+use super::{catalog::Interface, files::FileCache, Infer};
 use crate::typed::lowering::{ConversionMode, Derived, Mode, Rebuild};
 use crate::{
-    admission::Interface,
     ast::{
         self, Entry, ExprId, ExprKind, ItemKind, Name, PatternId, PatternKind,
         TypeId, TypeKind,

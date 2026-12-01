@@ -1,5 +1,6 @@
 use super::*;
 use crate::admission::{Limits, PrepareError, ProducerLimits};
+use crate::infer::catalog::Interface;
 use alloc::format;
 
 /// Ten steps: plain lines, a diagnostic, and a file reply that changes
@@ -30,7 +31,7 @@ fn session(limits: ProducerLimits) -> CheckedSession {
 fn forget(session: &CheckedSession) {
     *session.owner.remembered.borrow_mut() = None;
 }
-fn remembered(session: &CheckedSession) -> Option<Rc<super::super::Interface>> {
+fn remembered(session: &CheckedSession) -> Option<Rc<Interface>> {
     session
         .owner
         .remembered

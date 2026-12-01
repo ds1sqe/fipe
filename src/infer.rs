@@ -9,10 +9,10 @@
 //!
 //! [types.md]: https://github.com/ds1sqe/fipe/blob/develop/Documentation/spec/03-types.md
 //! [evaluation.md]: https://github.com/ds1sqe/fipe/blob/develop/Documentation/spec/08-evaluation.md
-
 mod arms;
 mod bind;
 mod casts;
+pub(crate) mod catalog;
 mod claims;
 mod containers;
 mod contracts;

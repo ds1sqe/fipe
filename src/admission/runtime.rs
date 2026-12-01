@@ -2887,7 +2887,7 @@ fn same_origin(
 }
 
 fn source_selector(
-    interface: &super::Interface,
+    interface: &crate::infer::catalog::Interface,
     source: &super::SourceContract,
     meter: &RunMeter,
     at: Locator,

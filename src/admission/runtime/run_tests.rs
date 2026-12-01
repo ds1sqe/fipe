@@ -8,11 +8,12 @@ use super::{
     },
     CheckedMachine, RunError,
 };
+use crate::infer::catalog::Interface;
 use crate::{
     admission::{
         producer::CheckedSession,
         profile::{Entry, Profile, Transport},
-        Interface, Limits, ProfileLimits, RunLimits,
+        Limits, ProfileLimits, RunLimits,
     },
     embed::{Outcome, Reply, Request},
     value::Value,

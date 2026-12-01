@@ -3,11 +3,12 @@
 //! machine dropped, and a fresh machine over a fresh Host restores it and
 //! runs later session lines with no Host call.
 use super::{test_host, CheckedMachine};
+use crate::infer::catalog::Interface;
 use crate::{
     admission::{
-        CheckedAccepted, CheckedSession, Entry, Executable, Interface,
-        Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
-        RunLimits, TransferError, TransferLimits, Transport,
+        CheckedAccepted, CheckedSession, Entry, Executable, Invocation, Limits,
+        ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
+        TransferError, TransferLimits, Transport,
     },
     embed::{Outcome, Reply},
     value::{Reason, Value},

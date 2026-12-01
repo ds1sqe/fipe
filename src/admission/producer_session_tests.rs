@@ -29,7 +29,7 @@ fn ordinary(session: &mut CheckedSession) {
 }
 
 fn value(session: &CheckedSession, report: &CheckedReport, expected: i64) {
-    let interface = crate::admission::Interface::check(
+    let interface = crate::infer::catalog::Interface::check(
         session.source.admission_declarations(),
         &[],
         Limits::default(),
@@ -67,7 +67,7 @@ fn request(session: &mut CheckedSession, query: bool, text: &str, name: &str) {
 #[test]
 fn compile_limit_refusal_rolls_back_the_public_session_journal() {
     let mut session = new();
-    let interface = crate::admission::Interface::check(
+    let interface = crate::infer::catalog::Interface::check(
         &crate::decl::Declarations::new(),
         &[],
         Limits::default(),
@@ -429,7 +429,7 @@ fn withdrawing_an_earlier_prepared_line_keeps_later_valid_cached_files() {
 #[test]
 fn failed_file_attempt_keeps_stored_values_and_later_written_members() {
     let mut session = new();
-    let interface = super::super::Interface::check(
+    let interface = crate::infer::catalog::Interface::check(
         &crate::decl::Declarations::new(),
         &[],
         Limits::default(),
