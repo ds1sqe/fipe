@@ -9378,9 +9378,8 @@ impl<'a> SourceRun<'a, '_> {
         let (program, references, meter) =
             (self.program, self.references, self.meter);
         while let Some(job) = self.pending.pop() {
-            let trace = &mut *self.trace;
             meter.work(1)?;
-            let (mut item, goal) = match job {
+            let (item, goal) = match job {
                 SourceWork::Done { goal } => {
                     self.results[goal].done = true;
                     continue;
@@ -9523,1072 +9522,52 @@ impl<'a> SourceRun<'a, '_> {
                 }
                 SourceWork::Read { value, goal } => (value, goal),
             };
-            // Both active and finished reads already contribute to their goal.
-            if !item.visit(goal, &mut self.visited, meter)? {
-                continue;
-            }
-            let context =
-                trace.contexts.get(item.context).ok_or_else(invalid)?;
-            let body = program.bodies.get(context.body).ok_or_else(invalid)?;
-            let block = body.blocks.get(item.block).ok_or_else(invalid)?;
-            if item.before > block.statements.len() {
-                return Err(invalid());
-            }
-            match item.operand {
-                Operand::Const(index) => SourceWork::emit(
-                    &mut self.pending,
-                    ValueSource::Value(
-                        program.constants.get(index).ok_or_else(invalid)?,
-                    ),
-                    &item.fields,
-                    goal,
-                    meter,
-                )?,
-                Operand::Capture(index) => {
-                    if let Some(origin) = context.origin {
-                        if !trace.read_capture(
-                            &mut self.pending,
-                            origin,
-                            index,
-                            Demand {
-                                fields: &item.fields,
-                                goal,
-                            },
-                            program,
-                            meter,
-                        )? {
-                            self.results[goal].complete = false;
-                        }
-                    } else {
-                        self.results[goal].complete = false;
-                    }
+            self.read(item, goal, &invalid, |mut item, local, trace, (context, body, block), pending, results, switch_inputs, outcome_inputs| {
+                if local >= body.locals.len() {
+                    return Err(invalid());
                 }
-                Operand::Global(index) => {
-                    // A store earlier in this block replaces the live slot before
-                    // this read; retain its original source, including unknowns.
-                    let mut stored = None;
-                    let mut read = None;
-                    for statement in (0..item.before).rev() {
-                        meter.work(1)?;
-                        if let Statement::Store { definition, value } =
-                            &block.statements[statement]
+                let mut defined = false;
+                for index in (0..item.before).rev() {
+                    meter.work(1)?;
+                    match &block.statements[index] {
+                        Statement::Assign(target, value)
+                            if *target == local =>
                         {
-                            if *definition == index {
-                                stored = Some((statement, *value));
-                                break;
-                            }
-                        }
-                        if item.default.is_some()
-                            && crate::vm::admission::reads_global(
-                                Some(&block.statements[statement]),
-                                &block.terminator,
-                                index,
-                                meter,
-                            )?
-                        {
-                            read = Some(statement);
-                            break;
-                        }
-                    }
-                    if let Some((before, value)) = stored {
-                        SourceWork::read(
-                            &mut self.pending,
-                            item.context,
-                            (item.block, before),
-                            value,
-                            Demand {
-                                fields: &item.fields,
-                                goal,
-                            },
-                            item.default,
-                            meter,
-                        )?;
-                        continue;
-                    }
-                    // An earlier read ran any unset initializer and stored its
-                    // result, so this read returns that slot as the earlier
-                    // reader saw it, without entering the initializer again.
-                    if let Some(before) = read {
-                        self.slot_paths.0 = true;
-                        SourceWork::read(
-                            &mut self.pending,
-                            item.context,
-                            (item.block, before),
-                            item.operand,
-                            Demand {
-                                fields: &item.fields,
-                                goal,
-                            },
-                            None,
-                            meter,
-                        )?;
-                        continue;
-                    }
-                    if item.block != 0 {
-                        let mut found = false;
-                        for predecessor in Predecessors::get(
-                            trace.predecessors.as_ref(),
-                            program,
-                            references,
-                            context.body,
-                            item.block,
-                            meter,
-                        )? {
-                            let predecessor = predecessor?;
-                            let prior = body
-                                .blocks
-                                .get(predecessor)
-                                .ok_or_else(invalid)?;
-                            if !context.feasible.edge(
-                                predecessor,
-                                item.block,
-                                meter,
-                            )? {
-                                continue;
-                            }
-                            found = true;
-                            if let Terminator::Switch { value, .. } =
-                                &prior.terminator
-                            {
-                                if *value == item.operand {
-                                    let query = OperandUse {
-                                        default: None,
-                                        context: item.context,
-                                        block: predecessor,
-                                        before: prior.statements.len(),
-                                        operand: item.operand,
-                                        fields: Vec::new(),
-                                    };
-                                    let (sources, fresh) = SourceResult::query(
-                                        &query,
-                                        &mut self.switch_inputs,
-                                        &mut self.results,
-                                        meter,
-                                    )?;
-                                    SourceWork::reserve(
-                                        item.fields.len(),
-                                        meter,
-                                    )?;
-                                    self.pending.push(
-                                        SourceWork::SwitchSources {
-                                            sources,
-                                            goal,
-                                            context: item.context,
-                                            block: predecessor,
-                                            target: item.block,
-                                            fields: item.fields.clone(),
-                                        },
-                                    );
-                                    if fresh {
-                                        SourceWork::reserve(0, meter)?;
-                                        self.pending.push(SourceWork::Done {
-                                            goal: sources,
-                                        });
-                                        SourceWork::reserve(0, meter)?;
-                                        self.pending.push(SourceWork::Read {
-                                            value: query,
-                                            goal: sources,
-                                        });
-                                    }
-                                    continue;
-                                }
-                            }
-
-                            if matches!(
-                                prior.terminator,
-                                Terminator::Call { .. }
-                            ) {
-                                let mut safe = false;
-                                for (call, value) in
-                                    trace.calls.iter().enumerate()
-                                {
-                                    meter.work(1)?;
-                                    if value.context == item.context
-                                        && value.site
-                                            == (context.body, predecessor)
-                                    {
-                                        safe = trace.call_preserves_global(
-                                            program, references, call, index,
-                                            meter,
-                                        )?;
-                                        break;
-                                    }
-                                }
-                                // Any value a data-only global holds is
-                                // data-only: `Data`, and the read goes on
-                                // to the slot as the call found it, which
-                                // still must be set.
-                                if !safe
-                                    && !trace.data_global(
-                                        program,
-                                        index,
-                                        &item.fields,
-                                        meter,
-                                    )?
-                                {
-                                    self.results[goal].complete = false;
-                                    continue;
-                                }
-                                if !safe {
-                                    SourceWork::emit(
-                                        &mut self.pending,
-                                        ValueSource::Data,
-                                        &[],
-                                        goal,
-                                        meter,
-                                    )?;
-                                }
-                            } else if matches!(
-                                prior.terminator,
-                                Terminator::Test { .. }
-                            ) {
-                                if !trace.data_global(
-                                    program,
-                                    index,
-                                    &item.fields,
-                                    meter,
-                                )? {
-                                    self.results[goal].complete = false;
-                                    continue;
-                                }
-                                SourceWork::emit(
-                                    &mut self.pending,
-                                    ValueSource::Data,
-                                    &[],
-                                    goal,
-                                    meter,
-                                )?;
-                            }
-                            let default = if item.default.is_some()
-                                && crate::vm::admission::reads_global(
-                                    None,
-                                    &prior.terminator,
-                                    index,
-                                    meter,
-                                )? {
-                                self.slot_paths.0 = true;
-                                None
-                            } else {
-                                item.default
-                            };
-                            SourceWork::read(
-                                &mut self.pending,
-                                item.context,
-                                (predecessor, prior.statements.len()),
-                                item.operand,
-                                Demand {
-                                    fields: &item.fields,
-                                    goal,
-                                },
-                                default,
-                                meter,
-                            )?;
-                        }
-                        if !found {
-                            self.results[goal].complete = false;
-                        }
-                        continue;
-                    }
-                    let value = trace
-                        .machine
-                        .map(|machine| {
-                            trace.prepared.map_or_else(
-                                || {
-                                    crate::vm::admission::known_global(
-                                        machine, program, index, meter,
-                                    )
-                                },
-                                |prepared| {
-                                    prepared.known_global(
-                                        machine, program, index, meter,
-                                    )
-                                },
-                            )
-                        })
-                        .transpose()?
-                        .flatten();
-                    if let Some(value) = value {
-                        crate::vm::admission::value_references(
-                            value,
-                            &program.tables.borrow(),
-                            meter,
-                        )?;
-                        SourceWork::emit(
-                            &mut self.pending,
-                            ValueSource::Value(value),
-                            &item.fields,
-                            goal,
-                            meter,
-                        )?;
-                    } else if let Some(target) = {
-                        if let Some(part) = item
-                            .default
-                            .and_then(|part| trace.defaults.get(part))
-                            .filter(|part| part.global == Some(index))
-                        {
-                            part.context
-                        } else if let Some((target, meanings)) = trace
-                            .prepared
-                            .zip(trace.machine)
-                            .map(|(prepared, machine)| {
-                                prepared.global_context(machine, index, meter)
-                            })
-                            .transpose()?
-                            .flatten()
-                        {
-                            meter.nodes(1)?;
-                            Some(trace.insert(
-                                target,
-                                Rc::new(meanings),
-                                None,
-                                Vec::new(),
-                                meter,
-                            )?)
-                        } else {
-                            None
-                        }
-                    } {
-                        if let Some(part) = item.default {
-                            self.slot_paths.1 = true;
-                            let owner = trace
-                                .defaults
-                                .get_mut(part)
-                                .ok_or_else(invalid)?;
-                            if owner.global == Some(index)
-                                && owner.context == Some(target)
-                            {
-                                owner.initializer_used = true;
-                            }
-                            let call = owner.call;
-                            if trace.contexts[trace.calls[call].context]
-                                .entered_by
-                                .is_some()
-                            {
-                                trace.enter(
-                                    target,
-                                    EnteredBy::Call(call),
-                                    meter,
-                                )?;
-                            }
-                        }
-                        let mut found = false;
-                        for &(body_index, returned) in references {
-                            meter.work(1)?;
-                            if body_index != trace.contexts[target].body
-                                || !trace.contexts[target]
-                                    .feasible
-                                    .block(returned)
-                            {
-                                continue;
-                            }
-                            let returned_block = program
-                                .bodies
-                                .get(body_index)
-                                .and_then(|body| body.blocks.get(returned))
-                                .ok_or_else(invalid)?;
-                            if matches!(
-                                returned_block.terminator,
-                                Terminator::Return
-                            ) {
-                                found = true;
-                                SourceWork::read(
-                                    &mut self.pending,
-                                    target,
-                                    (returned, returned_block.statements.len()),
-                                    Operand::Local(0),
-                                    Demand {
-                                        fields: &item.fields,
-                                        goal,
-                                    },
-                                    None,
-                                    meter,
-                                )?;
-                            }
-                        }
-                        self.results[goal].complete &= found;
-                    } else if let Some((main, stores)) =
-                        trace.stored_by_main(program, index, meter)?
-                    {
-                        // Main stores this global on every path to its
-                        // return and nothing else writes it, so after main
-                        // returned the slot holds what main stored.
-                        // `early_stored_read` refuses a reader that may run
-                        // before, unless the read is data-only: that holds
-                        // no code whenever it runs, and a slot without an
-                        // initializer body runs none when read.
-                        if !trace.data_global(
-                            program,
-                            index,
-                            &item.fields,
-                            meter,
-                        )? {
-                            meter.work(
-                                u64::try_from(trace.stored_reads.len())
-                                    .map_err(|_| {
-                                        meter.refuse(RunBound::Work)
-                                    })?,
-                            )?;
-                            if !trace.stored_reads.contains(&item.context) {
-                                meter.edges(1)?;
-                                trace.stored_reads.push(item.context);
-                            }
-                        }
-                        for (block, statement, value) in stores {
-                            SourceWork::read(
-                                &mut self.pending,
-                                main,
-                                (block, statement),
-                                value,
-                                Demand {
-                                    fields: &item.fields,
-                                    goal,
-                                },
-                                None,
-                                meter,
-                            )?;
-                        }
-                    } else {
-                        self.results[goal].complete = false;
-                    }
-                }
-                Operand::Hidden(_) => self.results[goal].complete = false,
-                Operand::Local(local) => {
-                    if local >= body.locals.len() {
-                        return Err(invalid());
-                    }
-                    let mut defined = false;
-                    for index in (0..item.before).rev() {
-                        meter.work(1)?;
-                        match &block.statements[index] {
-                            Statement::Assign(target, value)
-                                if *target == local =>
-                            {
-                                defined = true;
-                                match value {
-                                    Rvalue::Use(operand) => {
-                                        let site =
-                                            (context.body, item.block, index);
-                                        let copied = crate::vm::admission::outcome_passthrough(
-                                            program, site, meter,
-                                        )?.is_some();
-                                        if copied {
-                                            let _schema = trace
-                                                .outcome_schema(
-                                                    item.context,
-                                                    item.block,
-                                                    index,
-                                                    program,
-                                                    meter,
-                                                )?;
-                                            if item.fields.is_empty() {
-                                                SourceWork::outcome(
-                                                    &mut self.pending,
-                                                    &mut self.outcome_inputs,
-                                                    &mut self.results,
-                                                    &item,
-                                                    (index, *operand),
-                                                    goal,
-                                                    meter,
-                                                )?;
-                                                break;
-                                            }
-                                        }
-                                        SourceWork::read(
-                                            &mut self.pending,
-                                            item.context,
-                                            (item.block, index),
-                                            *operand,
-                                            Demand {
-                                                fields: &item.fields,
-                                                goal,
-                                            },
-                                            None,
-                                            meter,
-                                        )?;
-                                    }
-                                    Rvalue::Field(operand, field) => {
-                                        meter.edges(1)?;
-                                        item.fields.push(*field);
-                                        SourceWork::read(
-                                            &mut self.pending,
-                                            item.context,
-                                            (item.block, index),
-                                            *operand,
-                                            Demand {
-                                                fields: &item.fields,
-                                                goal,
-                                            },
-                                            None,
-                                            meter,
-                                        )?;
-                                    }
-                                    value
-                                        if item.fields.is_empty()
-                                            && AggregateKind::of(value)
-                                                .is_some() =>
-                                    {
-                                        SourceWork::emit(
-                                            &mut self.pending,
-                                            ValueSource::Aggregate {
-                                                kind: AggregateKind::of(value)
-                                                    .expect(
-                                                    "matched actual aggregate",
-                                                ),
-                                                context: item.context,
-                                                block: item.block,
-                                                statement: index,
-                                            },
-                                            &[],
-                                            goal,
-                                            meter,
-                                        )?;
-                                    }
-                                    Rvalue::Tuple(parts)
-                                    | Rvalue::Array(parts)
-                                    | Rvalue::Construct {
-                                        fields: parts, ..
-                                    } => {
-                                        if let Some(field) = item.fields.pop() {
-                                            if let Some(operand) =
-                                                parts.get(field)
-                                            {
-                                                SourceWork::read(
-                                                    &mut self.pending,
-                                                    item.context,
-                                                    (item.block, index),
-                                                    *operand,
-                                                    Demand {
-                                                        fields: &item.fields,
-                                                        goal,
-                                                    },
-                                                    None,
-                                                    meter,
-                                                )?;
-                                            } else {
-                                                self.results[goal].complete =
-                                                    false;
-                                            }
-                                        } else {
-                                            self.results[goal].complete = false;
-                                        }
-                                    }
-                                    Rvalue::Repeat { value, length } => {
-                                        if let Some(field) = item.fields.pop() {
-                                            let length = crate::vm::admission::repeat_length(length, &context.meanings.0, meter)?;
-                                            if length.is_none() {
-                                                self.results[goal].complete =
-                                                    false;
-                                            }
-                                            if length.is_none_or(|length| {
-                                                u64::try_from(field).is_ok_and(
-                                                    |field| field < length,
-                                                )
-                                            }) {
-                                                SourceWork::read(
-                                                    &mut self.pending,
-                                                    item.context,
-                                                    (item.block, index),
-                                                    *value,
-                                                    Demand {
-                                                        fields: &item.fields,
-                                                        goal,
-                                                    },
-                                                    None,
-                                                    meter,
-                                                )?;
-                                            } else {
-                                                self.results[goal].complete =
-                                                    false;
-                                            }
-                                        } else {
-                                            self.results[goal].complete = false;
-                                        }
-                                    }
-                                    Rvalue::Wrap { value, .. } => {
-                                        if item.fields.pop() == Some(0) {
-                                            SourceWork::read(
-                                                &mut self.pending,
+                            defined = true;
+                            match value {
+                                Rvalue::Use(operand) => {
+                                    let site =
+                                        (context.body, item.block, index);
+                                    let copied = crate::vm::admission::outcome_passthrough(
+                                        program, site, meter,
+                                    )?.is_some();
+                                    if copied {
+                                        let _schema = trace
+                                            .outcome_schema(
                                                 item.context,
-                                                (item.block, index),
-                                                *value,
-                                                Demand {
-                                                    fields: &item.fields,
-                                                    goal,
-                                                },
-                                                None,
+                                                item.block,
+                                                index,
+                                                program,
                                                 meter,
                                             )?;
-                                        } else {
-                                            self.results[goal].complete = false;
-                                        }
-                                    }
-                                    Rvalue::Pack { value, .. } => {
-                                        if item.fields.pop().is_some() {
-                                            SourceWork::read(
-                                                &mut self.pending,
-                                                item.context,
-                                                (item.block, index),
-                                                *value,
-                                                Demand {
-                                                    fields: &item.fields,
-                                                    goal,
-                                                },
-                                                None,
-                                                meter,
-                                            )?;
-                                        } else {
-                                            self.results[goal].complete = false;
-                                        }
-                                    }
-                                    Rvalue::Closure { .. }
-                                        if item.fields.is_empty() =>
-                                    {
-                                        SourceWork::emit(
-                                            &mut self.pending,
-                                            ValueSource::Closure {
-                                                context: item.context,
-                                                block: item.block,
-                                                statement: index,
-                                            },
-                                            &[],
-                                            goal,
-                                            meter,
-                                        )?;
-                                    }
-                                    Rvalue::Admit { values, spot } => {
-                                        if let Some(part) = item.fields.pop() {
-                                            if part > 1 {
-                                                return Err(invalid());
-                                            }
-                                            let operand = values[1];
-                                            meter.nodes(2)?;
-                                            meter.edges(1)?;
-                                            let callee = self.results.len();
-                                            self.results.push(SourceResult {
-                                                values: Vec::new(),
-                                                complete: true,
-                                                done: false,
-                                            });
-                                            SourceWork::reserve(0, meter)?;
-                                            self.pending.push(
-                                                SourceWork::FinishAdmission {
-                                                    goal,
-                                                    callee,
-                                                    value: OperandUse {
-                                                        default: None,
-                                                        context: item.context,
-                                                        block: item.block,
-                                                        before: index,
-                                                        operand,
-                                                        fields: core::mem::take(
-                                                            &mut item.fields,
-                                                        ),
-                                                    },
-                                                    part,
-                                                    spot: *spot,
-                                                },
-                                            );
-                                            SourceWork::reserve(0, meter)?;
-                                            self.pending.push(
-                                                SourceWork::Done {
-                                                    goal: callee,
-                                                },
-                                            );
-                                            SourceWork::read(
-                                                &mut self.pending,
-                                                item.context,
-                                                (item.block, index),
-                                                values[0],
-                                                Demand {
-                                                    fields: &[],
-                                                    goal: callee,
-                                                },
-                                                None,
-                                                meter,
-                                            )?;
-                                        } else {
-                                            self.results[goal].complete = false;
-                                        }
-                                    }
-                                    // A cast, conversion or length making a
-                                    // data-only value: `Data`.
-                                    Rvalue::Cast { .. }
-                                    | Rvalue::Convert { .. }
-                                    | Rvalue::Length(_) => {
-                                        let ty = crate::vm::admission::local_context(
-                                            program,
-                                            trace.shapes,
-                                            context.body,
-                                            local,
-                                            &context.meanings.0,
-                                            meter,
-                                        )?;
-                                        if trace.projected_data_only(
-                                            program,
-                                            ty.0.first().ok_or_else(invalid)?,
-                                            &item.fields,
-                                            meter,
-                                        )? {
-                                            SourceWork::emit(
-                                                &mut self.pending,
-                                                ValueSource::Data,
-                                                &[],
+                                        if item.fields.is_empty() {
+                                            SourceWork::outcome(
+                                                pending,
+                                                outcome_inputs,
+                                                results,
+                                                &item,
+                                                (index, *operand),
                                                 goal,
                                                 meter,
                                             )?;
-                                        } else {
-                                            self.results[goal].complete = false;
+                                            break;
                                         }
                                     }
-                                    _ => self.results[goal].complete = false,
-                                }
-                                break;
-                            }
-                            Statement::Enter {
-                                entry,
-                                value: Operand::Local(target),
-                            } if *target == local => {
-                                // An entry that is not a function contract
-                                // tests the value and never replaces it, so
-                                // the source is the value before it. Only at
-                                // a data-only local, which holds no callable
-                                // an entry could be misapplied to.
-                                let contract = matches!(
-                                    program
-                                        .tables
-                                        .borrow()
-                                        .entries
-                                        .get(*entry)
-                                        .map(|entry| &entry.predicate),
-                                    Some(ir::Predicate::Function { .. }) | None
-                                );
-                                if !contract
-                                    && trace.data_only(
-                                        program,
-                                        &body.locals[local].ty,
-                                        meter,
-                                    )?
-                                {
-                                    continue;
-                                }
-                                defined = true;
-                                let tables = program.tables.borrow();
-                                let entry_value = tables
-                                    .entries
-                                    .get(*entry)
-                                    .ok_or_else(invalid)?;
-                                if matches!(
-                                    entry_value.predicate,
-                                    ir::Predicate::Function { .. }
-                                ) {
-                                    meter.nodes(2)?;
-                                    meter.edges(1)?;
-                                    let sources = self.results.len();
-                                    self.results.push(SourceResult {
-                                        values: Vec::new(),
-                                        complete: true,
-                                        done: false,
-                                    });
-                                    SourceWork::reserve(
-                                        item.fields.len(),
-                                        meter,
-                                    )?;
-                                    self.pending.push(
-                                        SourceWork::FinishEntry {
-                                            goal,
-                                            sources,
-                                            context: item.context,
-                                            entry: *entry,
-                                            fields: core::mem::take(
-                                                &mut item.fields,
-                                            ),
-                                        },
-                                    );
-                                    SourceWork::reserve(0, meter)?;
-                                    self.pending.push(SourceWork::Done {
-                                        goal: sources,
-                                    });
                                     SourceWork::read(
-                                        &mut self.pending,
+                                        pending,
                                         item.context,
                                         (item.block, index),
-                                        item.operand,
-                                        Demand {
-                                            fields: &[],
-                                            goal: sources,
-                                        },
-                                        None,
-                                        meter,
-                                    )?;
-                                } else {
-                                    self.results[goal].complete = false;
-                                }
-                                break;
-                            }
-                            _ => (),
-                        }
-                    }
-                    if !defined {
-                        for predecessor in Predecessors::get(
-                            trace.predecessors.as_ref(),
-                            program,
-                            references,
-                            context.body,
-                            item.block,
-                            meter,
-                        )? {
-                            let predecessor = predecessor?;
-                            let prior = body
-                                .blocks
-                                .get(predecessor)
-                                .ok_or_else(invalid)?;
-                            if !context.feasible.edge(
-                                predecessor,
-                                item.block,
-                                meter,
-                            )? {
-                                continue;
-                            }
-                            if let Terminator::Switch { value, .. } =
-                                &prior.terminator
-                            {
-                                if *value == item.operand {
-                                    let query = OperandUse {
-                                        default: None,
-                                        context: item.context,
-                                        block: predecessor,
-                                        before: prior.statements.len(),
-                                        operand: item.operand,
-                                        fields: Vec::new(),
-                                    };
-                                    let (sources, fresh) = SourceResult::query(
-                                        &query,
-                                        &mut self.switch_inputs,
-                                        &mut self.results,
-                                        meter,
-                                    )?;
-                                    SourceWork::reserve(
-                                        item.fields.len(),
-                                        meter,
-                                    )?;
-                                    self.pending.push(
-                                        SourceWork::SwitchSources {
-                                            sources,
-                                            goal,
-                                            context: item.context,
-                                            block: predecessor,
-                                            target: item.block,
-                                            fields: item.fields.clone(),
-                                        },
-                                    );
-                                    if fresh {
-                                        SourceWork::reserve(0, meter)?;
-                                        self.pending.push(SourceWork::Done {
-                                            goal: sources,
-                                        });
-                                        SourceWork::reserve(0, meter)?;
-                                        self.pending.push(SourceWork::Read {
-                                            value: query,
-                                            goal: sources,
-                                        });
-                                    }
-                                    continue;
-                                }
-                            }
-                            if matches!(prior.terminator,Terminator::Call {dest,..} if dest==local)
-                            {
-                                let mut targets = false;
-                                let mut scalar = None;
-                                let mut data = None;
-                                for call in &trace.calls {
-                                    meter.work(1)?;
-                                    if call.context != item.context
-                                        || call.site
-                                            != (context.body, predecessor)
-                                    {
-                                        continue;
-                                    }
-                                    if !call.complete {
-                                        self.results[goal].complete = false;
-                                    }
-                                    // A complete call answering a primitive
-                                    // scalar (a native, a host reply, a
-                                    // comparison), or the read projecting
-                                    // one out of its result, needs no value
-                                    // source, as a constant does not. A
-                                    // generic result is read at the
-                                    // destination's type in this context.
-                                    if call.complete && scalar.is_none() {
-                                        let mut primitive = trace
-                                            .projected_primitive(
-                                                program,
-                                                call.shape.result(),
-                                                &item.fields,
-                                                meter,
-                                            )?;
-                                        if !primitive {
-                                            let local_type = crate::vm::admission::local_context(
-                                                program,
-                                                trace.shapes,
-                                                context.body,
-                                                local,
-                                                &context.meanings.0,
-                                                meter,
-                                            )?;
-                                            primitive = trace
-                                                .projected_primitive(
-                                                    program,
-                                                    local_type
-                                                        .0
-                                                        .first()
-                                                        .ok_or_else(invalid)?,
-                                                    &item.fields,
-                                                    meter,
-                                                )?;
-                                        }
-                                        scalar = Some(primitive);
-                                    }
-                                    targets |=
-                                        call.complete && scalar == Some(true);
-                                    // A complete call with no modeled result
-                                    // (a Host reply, a native's output)
-                                    // answering data-only values: they hold
-                                    // no callable, and a native walking them
-                                    // enters its callback with `Data`.
-                                    if call.complete
-                                        && call.results.is_empty()
-                                        && scalar == Some(false)
-                                    {
-                                        if data.is_none() {
-                                            let mut found = trace
-                                                .projected_data_only(
-                                                    program,
-                                                    call.shape.result(),
-                                                    &item.fields,
-                                                    meter,
-                                                )?;
-                                            if !found {
-                                                let local_type = crate::vm::admission::local_context(
-                                                    program,
-                                                    trace.shapes,
-                                                    context.body,
-                                                    local,
-                                                    &context.meanings.0,
-                                                    meter,
-                                                )?;
-                                                found = trace
-                                                    .projected_data_only(
-                                                        program,
-                                                        local_type
-                                                            .0
-                                                            .first()
-                                                            .ok_or_else(
-                                                                invalid,
-                                                            )?,
-                                                        &item.fields,
-                                                        meter,
-                                                    )?;
-                                            }
-                                            // A native may fold an argument
-                                            // of a written meaning through
-                                            // its `Items` implementation,
-                                            // which the graph does not model.
-                                            if found
-                                                && !matches!(
-                                                    prior.terminator,
-                                                    Terminator::Call {
-                                                        callee: crate::mir::Callee::Host(_),
-                                                        ..
-                                                    }
-                                                )
-                                            {
-                                                found = Trace::prelude_arguments(
-                                                    program,
-                                                    call.shape.parameters(),
-                                                    meter,
-                                                )?;
-                                            }
-                                            data = Some(found);
-                                        }
-                                        if data == Some(true) {
-                                            targets = true;
-                                            SourceWork::emit(
-                                                &mut self.pending,
-                                                ValueSource::Data,
-                                                &[],
-                                                goal,
-                                                meter,
-                                            )?;
-                                        }
-                                    }
-                                    // A callable a Host reply carries is
-                                    // traced and bound by the reply gate
-                                    // before it is delivered: no code here.
-                                    // Only an all-primitive reply part has
-                                    // no other source.
-                                    if matches!(
-                                        prior.terminator,
-                                        Terminator::Call {
-                                            callee: crate::mir::Callee::Host(_),
-                                            ..
-                                        }
-                                    ) && call.complete
-                                        && trace.reply_part_gated(
-                                            program,
-                                            call.shape.result(),
-                                            &item.fields,
-                                            meter,
-                                        )?
-                                    {
-                                        targets = true;
-                                    }
-                                    for result in &call.results {
-                                        targets = true;
-                                        meter.work(1)?;
-                                        self.results[goal].complete &= trace
-                                            .emit_completed(
-                                                *result,
-                                                Demand {
-                                                    fields: &item.fields,
-                                                    goal,
-                                                },
-                                                &mut self.pending,
-                                                program,
-                                                references,
-                                                meter,
-                                            )?;
-                                    }
-                                }
-                                if !targets {
-                                    self.results[goal].complete = false;
-                                }
-                            } else {
-                                SourceWork::read(
-                                    &mut self.pending,
-                                    item.context,
-                                    (predecessor, prior.statements.len()),
-                                    item.operand,
-                                    Demand {
-                                        fields: &item.fields,
-                                        goal,
-                                    },
-                                    None,
-                                    meter,
-                                )?;
-                            }
-                        }
-                        if item.block == 0 && local > 0 {
-                            match context
-                                .arguments
-                                .get(local - 1)
-                                .and_then(Option::as_ref)
-                            {
-                                Some(ArgumentSource::Operand(source)) => {
-                                    SourceWork::read(
-                                        &mut self.pending,
-                                        source.context,
-                                        (source.block, source.before),
-                                        source.operand,
+                                        *operand,
                                         Demand {
                                             fields: &item.fields,
                                             goal,
@@ -10597,32 +9576,623 @@ impl<'a> SourceRun<'a, '_> {
                                         meter,
                                     )?;
                                 }
-                                Some(ArgumentSource::Sources(sources))
-                                    if !sources.is_empty() =>
+                                Rvalue::Field(operand, field) => {
+                                    meter.edges(1)?;
+                                    item.fields.push(*field);
+                                    SourceWork::read(
+                                        pending,
+                                        item.context,
+                                        (item.block, index),
+                                        *operand,
+                                        Demand {
+                                            fields: &item.fields,
+                                            goal,
+                                        },
+                                        None,
+                                        meter,
+                                    )?;
+                                }
+                                value
+                                    if item.fields.is_empty()
+                                        && AggregateKind::of(value)
+                                            .is_some() =>
                                 {
-                                    for source in sources {
-                                        meter.work(1)?;
+                                    SourceWork::emit(
+                                        pending,
+                                        ValueSource::Aggregate {
+                                            kind: AggregateKind::of(value)
+                                                .expect(
+                                                "matched actual aggregate",
+                                            ),
+                                            context: item.context,
+                                            block: item.block,
+                                            statement: index,
+                                        },
+                                        &[],
+                                        goal,
+                                        meter,
+                                    )?;
+                                }
+                                Rvalue::Tuple(parts)
+                                | Rvalue::Array(parts)
+                                | Rvalue::Construct {
+                                    fields: parts, ..
+                                } => {
+                                    if let Some(field) = item.fields.pop() {
+                                        if let Some(operand) =
+                                            parts.get(field)
+                                        {
+                                            SourceWork::read(
+                                                pending,
+                                                item.context,
+                                                (item.block, index),
+                                                *operand,
+                                                Demand {
+                                                    fields: &item.fields,
+                                                    goal,
+                                                },
+                                                None,
+                                                meter,
+                                            )?;
+                                        } else {
+                                            results[goal].complete =
+                                                false;
+                                        }
+                                    } else {
+                                        results[goal].complete = false;
+                                    }
+                                }
+                                Rvalue::Repeat { value, length } => {
+                                    if let Some(field) = item.fields.pop() {
+                                        let length = crate::vm::admission::repeat_length(length, &context.meanings.0, meter)?;
+                                        if length.is_none() {
+                                            results[goal].complete =
+                                                false;
+                                        }
+                                        if length.is_none_or(|length| {
+                                            u64::try_from(field).is_ok_and(
+                                                |field| field < length,
+                                            )
+                                        }) {
+                                            SourceWork::read(
+                                                pending,
+                                                item.context,
+                                                (item.block, index),
+                                                *value,
+                                                Demand {
+                                                    fields: &item.fields,
+                                                    goal,
+                                                },
+                                                None,
+                                                meter,
+                                            )?;
+                                        } else {
+                                            results[goal].complete =
+                                                false;
+                                        }
+                                    } else {
+                                        results[goal].complete = false;
+                                    }
+                                }
+                                Rvalue::Wrap { value, .. } => {
+                                    if item.fields.pop() == Some(0) {
+                                        SourceWork::read(
+                                            pending,
+                                            item.context,
+                                            (item.block, index),
+                                            *value,
+                                            Demand {
+                                                fields: &item.fields,
+                                                goal,
+                                            },
+                                            None,
+                                            meter,
+                                        )?;
+                                    } else {
+                                        results[goal].complete = false;
+                                    }
+                                }
+                                Rvalue::Pack { value, .. } => {
+                                    if item.fields.pop().is_some() {
+                                        SourceWork::read(
+                                            pending,
+                                            item.context,
+                                            (item.block, index),
+                                            *value,
+                                            Demand {
+                                                fields: &item.fields,
+                                                goal,
+                                            },
+                                            None,
+                                            meter,
+                                        )?;
+                                    } else {
+                                        results[goal].complete = false;
+                                    }
+                                }
+                                Rvalue::Closure { .. }
+                                    if item.fields.is_empty() =>
+                                {
+                                    SourceWork::emit(
+                                        pending,
+                                        ValueSource::Closure {
+                                            context: item.context,
+                                            block: item.block,
+                                            statement: index,
+                                        },
+                                        &[],
+                                        goal,
+                                        meter,
+                                    )?;
+                                }
+                                Rvalue::Admit { values, spot } => {
+                                    if let Some(part) = item.fields.pop() {
+                                        if part > 1 {
+                                            return Err(invalid());
+                                        }
+                                        let operand = values[1];
+                                        meter.nodes(2)?;
+                                        meter.edges(1)?;
+                                        let callee = results.len();
+                                        results.push(SourceResult {
+                                            values: Vec::new(),
+                                            complete: true,
+                                            done: false,
+                                        });
+                                        SourceWork::reserve(0, meter)?;
+                                        pending.push(
+                                            SourceWork::FinishAdmission {
+                                                goal,
+                                                callee,
+                                                value: OperandUse {
+                                                    default: None,
+                                                    context: item.context,
+                                                    block: item.block,
+                                                    before: index,
+                                                    operand,
+                                                    fields: core::mem::take(
+                                                        &mut item.fields,
+                                                    ),
+                                                },
+                                                part,
+                                                spot: *spot,
+                                            },
+                                        );
+                                        SourceWork::reserve(0, meter)?;
+                                        pending.push(
+                                            SourceWork::Done {
+                                                goal: callee,
+                                            },
+                                        );
+                                        SourceWork::read(
+                                            pending,
+                                            item.context,
+                                            (item.block, index),
+                                            values[0],
+                                            Demand {
+                                                fields: &[],
+                                                goal: callee,
+                                            },
+                                            None,
+                                            meter,
+                                        )?;
+                                    } else {
+                                        results[goal].complete = false;
+                                    }
+                                }
+                                // A cast, conversion or length making a
+                                // data-only value: `Data`.
+                                Rvalue::Cast { .. }
+                                | Rvalue::Convert { .. }
+                                | Rvalue::Length(_) => {
+                                    let ty = crate::vm::admission::local_context(
+                                        program,
+                                        trace.shapes,
+                                        context.body,
+                                        local,
+                                        &context.meanings.0,
+                                        meter,
+                                    )?;
+                                    if trace.projected_data_only(
+                                        program,
+                                        ty.0.first().ok_or_else(invalid)?,
+                                        &item.fields,
+                                        meter,
+                                    )? {
                                         SourceWork::emit(
-                                            &mut self.pending,
-                                            *source,
+                                            pending,
+                                            ValueSource::Data,
+                                            &[],
+                                            goal,
+                                            meter,
+                                        )?;
+                                    } else {
+                                        results[goal].complete = false;
+                                    }
+                                }
+                                _ => results[goal].complete = false,
+                            }
+                            break;
+                        }
+                        Statement::Enter {
+                            entry,
+                            value: Operand::Local(target),
+                        } if *target == local => {
+                            // An entry that is not a function contract
+                            // tests the value and never replaces it, so
+                            // the source is the value before it. Only at
+                            // a data-only local, which holds no callable
+                            // an entry could be misapplied to.
+                            let contract = matches!(
+                                program
+                                    .tables
+                                    .borrow()
+                                    .entries
+                                    .get(*entry)
+                                    .map(|entry| &entry.predicate),
+                                Some(ir::Predicate::Function { .. }) | None
+                            );
+                            if !contract
+                                && trace.data_only(
+                                    program,
+                                    &body.locals[local].ty,
+                                    meter,
+                                )?
+                            {
+                                continue;
+                            }
+                            defined = true;
+                            let tables = program.tables.borrow();
+                            let entry_value = tables
+                                .entries
+                                .get(*entry)
+                                .ok_or_else(invalid)?;
+                            if matches!(
+                                entry_value.predicate,
+                                ir::Predicate::Function { .. }
+                            ) {
+                                meter.nodes(2)?;
+                                meter.edges(1)?;
+                                let sources = results.len();
+                                results.push(SourceResult {
+                                    values: Vec::new(),
+                                    complete: true,
+                                    done: false,
+                                });
+                                SourceWork::reserve(
+                                    item.fields.len(),
+                                    meter,
+                                )?;
+                                pending.push(
+                                    SourceWork::FinishEntry {
+                                        goal,
+                                        sources,
+                                        context: item.context,
+                                        entry: *entry,
+                                        fields: core::mem::take(
+                                            &mut item.fields,
+                                        ),
+                                    },
+                                );
+                                SourceWork::reserve(0, meter)?;
+                                pending.push(SourceWork::Done {
+                                    goal: sources,
+                                });
+                                SourceWork::read(
+                                    pending,
+                                    item.context,
+                                    (item.block, index),
+                                    item.operand,
+                                    Demand {
+                                        fields: &[],
+                                        goal: sources,
+                                    },
+                                    None,
+                                    meter,
+                                )?;
+                            } else {
+                                results[goal].complete = false;
+                            }
+                            break;
+                        }
+                        _ => (),
+                    }
+                }
+                if !defined {
+                    for predecessor in Predecessors::get(
+                        trace.predecessors.as_ref(),
+                        program,
+                        references,
+                        context.body,
+                        item.block,
+                        meter,
+                    )? {
+                        let predecessor = predecessor?;
+                        let prior = body
+                            .blocks
+                            .get(predecessor)
+                            .ok_or_else(invalid)?;
+                        if !context.feasible.edge(
+                            predecessor,
+                            item.block,
+                            meter,
+                        )? {
+                            continue;
+                        }
+                        if let Terminator::Switch { value, .. } =
+                            &prior.terminator
+                        {
+                            if *value == item.operand {
+                                let query = OperandUse {
+                                    default: None,
+                                    context: item.context,
+                                    block: predecessor,
+                                    before: prior.statements.len(),
+                                    operand: item.operand,
+                                    fields: Vec::new(),
+                                };
+                                let (sources, fresh) = SourceResult::query(
+                                    &query,
+                                    switch_inputs,
+                                    results,
+                                    meter,
+                                )?;
+                                SourceWork::reserve(
+                                    item.fields.len(),
+                                    meter,
+                                )?;
+                                pending.push(
+                                    SourceWork::SwitchSources {
+                                        sources,
+                                        goal,
+                                        context: item.context,
+                                        block: predecessor,
+                                        target: item.block,
+                                        fields: item.fields.clone(),
+                                    },
+                                );
+                                if fresh {
+                                    SourceWork::reserve(0, meter)?;
+                                    pending.push(SourceWork::Done {
+                                        goal: sources,
+                                    });
+                                    SourceWork::reserve(0, meter)?;
+                                    pending.push(SourceWork::Read {
+                                        value: query,
+                                        goal: sources,
+                                    });
+                                }
+                                continue;
+                            }
+                        }
+                        if matches!(prior.terminator,Terminator::Call {dest,..} if dest==local)
+                        {
+                            let mut targets = false;
+                            let mut scalar = None;
+                            let mut data = None;
+                            for call in &trace.calls {
+                                meter.work(1)?;
+                                if call.context != item.context
+                                    || call.site
+                                        != (context.body, predecessor)
+                                {
+                                    continue;
+                                }
+                                if !call.complete {
+                                    results[goal].complete = false;
+                                }
+                                // A complete call answering a primitive
+                                // scalar (a native, a host reply, a
+                                // comparison), or the read projecting
+                                // one out of its result, needs no value
+                                // source, as a constant does not. A
+                                // generic result is read at the
+                                // destination's type in this context.
+                                if call.complete && scalar.is_none() {
+                                    let mut primitive = trace
+                                        .projected_primitive(
+                                            program,
+                                            call.shape.result(),
                                             &item.fields,
+                                            meter,
+                                        )?;
+                                    if !primitive {
+                                        let local_type = crate::vm::admission::local_context(
+                                            program,
+                                            trace.shapes,
+                                            context.body,
+                                            local,
+                                            &context.meanings.0,
+                                            meter,
+                                        )?;
+                                        primitive = trace
+                                            .projected_primitive(
+                                                program,
+                                                local_type
+                                                    .0
+                                                    .first()
+                                                    .ok_or_else(invalid)?,
+                                                &item.fields,
+                                                meter,
+                                            )?;
+                                    }
+                                    scalar = Some(primitive);
+                                }
+                                targets |=
+                                    call.complete && scalar == Some(true);
+                                // A complete call with no modeled result
+                                // (a Host reply, a native's output)
+                                // answering data-only values: they hold
+                                // no callable, and a native walking them
+                                // enters its callback with `Data`.
+                                if call.complete
+                                    && call.results.is_empty()
+                                    && scalar == Some(false)
+                                {
+                                    if data.is_none() {
+                                        let mut found = trace
+                                            .projected_data_only(
+                                                program,
+                                                call.shape.result(),
+                                                &item.fields,
+                                                meter,
+                                            )?;
+                                        if !found {
+                                            let local_type = crate::vm::admission::local_context(
+                                                program,
+                                                trace.shapes,
+                                                context.body,
+                                                local,
+                                                &context.meanings.0,
+                                                meter,
+                                            )?;
+                                            found = trace
+                                                .projected_data_only(
+                                                    program,
+                                                    local_type
+                                                        .0
+                                                        .first()
+                                                        .ok_or_else(
+                                                            invalid,
+                                                        )?,
+                                                    &item.fields,
+                                                    meter,
+                                                )?;
+                                        }
+                                        // A native may fold an argument
+                                        // of a written meaning through
+                                        // its `Items` implementation,
+                                        // which the graph does not model.
+                                        if found
+                                            && !matches!(
+                                                prior.terminator,
+                                                Terminator::Call {
+                                                    callee: crate::mir::Callee::Host(_),
+                                                    ..
+                                                }
+                                            )
+                                        {
+                                            found = Trace::prelude_arguments(
+                                                program,
+                                                call.shape.parameters(),
+                                                meter,
+                                            )?;
+                                        }
+                                        data = Some(found);
+                                    }
+                                    if data == Some(true) {
+                                        targets = true;
+                                        SourceWork::emit(
+                                            pending,
+                                            ValueSource::Data,
+                                            &[],
                                             goal,
                                             meter,
                                         )?;
                                     }
                                 }
-                                _ => {
-                                    // A data-only parameter with no source
-                                    // holds no callable: `Data`.
-                                    if trace.data_local(program, (context.body, local), &context.meanings.0, &item.fields, meter)? {
-                                        SourceWork::emit(&mut self.pending, ValueSource::Data, &[], goal, meter)?;
-                                    } else if !item.fields.is_empty()||!crate::vm::admission::primitive_local(program,trace.shapes,context.body,local,&context.meanings.0,&trace.prelude,meter)? {self.results[goal].complete=false;}
+                                // A callable a Host reply carries is
+                                // traced and bound by the reply gate
+                                // before it is delivered: no code here.
+                                // Only an all-primitive reply part has
+                                // no other source.
+                                if matches!(
+                                    prior.terminator,
+                                    Terminator::Call {
+                                        callee: crate::mir::Callee::Host(_),
+                                        ..
+                                    }
+                                ) && call.complete
+                                    && trace.reply_part_gated(
+                                        program,
+                                        call.shape.result(),
+                                        &item.fields,
+                                        meter,
+                                    )?
+                                {
+                                    targets = true;
                                 }
+                                for result in &call.results {
+                                    targets = true;
+                                    meter.work(1)?;
+                                    results[goal].complete &= trace
+                                        .emit_completed(
+                                            *result,
+                                            Demand {
+                                                fields: &item.fields,
+                                                goal,
+                                            },
+                                            pending,
+                                            program,
+                                            references,
+                                            meter,
+                                        )?;
+                                }
+                            }
+                            if !targets {
+                                results[goal].complete = false;
+                            }
+                        } else {
+                            SourceWork::read(
+                                pending,
+                                item.context,
+                                (predecessor, prior.statements.len()),
+                                item.operand,
+                                Demand {
+                                    fields: &item.fields,
+                                    goal,
+                                },
+                                None,
+                                meter,
+                            )?;
+                        }
+                    }
+                    if item.block == 0 && local > 0 {
+                        match context
+                            .arguments
+                            .get(local - 1)
+                            .and_then(Option::as_ref)
+                        {
+                            Some(ArgumentSource::Operand(source)) => {
+                                SourceWork::read(
+                                    pending,
+                                    source.context,
+                                    (source.block, source.before),
+                                    source.operand,
+                                    Demand {
+                                        fields: &item.fields,
+                                        goal,
+                                    },
+                                    None,
+                                    meter,
+                                )?;
+                            }
+                            Some(ArgumentSource::Sources(sources))
+                                if !sources.is_empty() =>
+                            {
+                                for source in sources {
+                                    meter.work(1)?;
+                                    SourceWork::emit(
+                                        pending,
+                                        *source,
+                                        &item.fields,
+                                        goal,
+                                        meter,
+                                    )?;
+                                }
+                            }
+                            _ => {
+                                // A data-only parameter with no source
+                                // holds no callable: `Data`.
+                                if trace.data_local(program, (context.body, local), &context.meanings.0, &item.fields, meter)? {
+                                    SourceWork::emit(pending, ValueSource::Data, &[], goal, meter)?;
+                                } else if !item.fields.is_empty()||!crate::vm::admission::primitive_local(program,trace.shapes,context.body,local,&context.meanings.0,&trace.prelude,meter)? {results[goal].complete=false;}
                             }
                         }
                     }
                 }
-            }
+                Ok(())
+            })?;
         }
         self.finish(invalid)
     }
