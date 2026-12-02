@@ -96,9 +96,9 @@ fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
         );
     assert!(default.0.shape.parameters().is_empty());
     assert!(
-        matches!(default.0.shape.result(), crate::ir::Type::Meaning {index, arguments}
+        matches!(default.0.shape.result(), crate::hir::Type::Meaning {index, arguments}
         if Some(*index) == prepared.prelude().vec && matches!(arguments.as_slice(),
-            [crate::ir::Type::Meaning {index, arguments}] if Some(*index) == prepared.prelude().integer && arguments.is_empty()))
+            [crate::hir::Type::Meaning {index, arguments}] if Some(*index) == prepared.prelude().integer && arguments.is_empty()))
     );
     let map = trace
         .calls

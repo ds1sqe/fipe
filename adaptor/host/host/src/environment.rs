@@ -3,7 +3,7 @@
 //! only by [`crate::Host::profile`]; [`crate::Host::answer`] has none.
 use crate::answer::constructor;
 use fipe::{
-    ir::Tables,
+    hir::Tables,
     value::{Prelude, Value},
 };
 use std::{

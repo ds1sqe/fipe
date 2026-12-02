@@ -29,7 +29,7 @@ no name is executable and the MIR carries no string.
 
 ## Prelude identity and raw IR migration
 
-`ir::Tables::prelude_namespace` identifies the actual builtin Prelude by
+`hir::Tables::prelude_namespace` identifies the actual builtin Prelude by
 namespace index. Checked lowering sets it from `Origin::Prelude`; namespace
 labels remain presentation only. A file named `prelude` has its own index
 and never supplies native operations or builtin value meanings. Session

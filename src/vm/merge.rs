@@ -235,7 +235,7 @@ fn mir_terminator(
         } => {
             let args = mir_scalars(copier, args)?;
             let mut meanings =
-                crate::ir::owned::Forest(copier.types(meanings)?);
+                crate::hir::owned::Forest(copier.types(meanings)?);
             let callee = match callee {
                 Callee::Body(body) => Callee::Body(*body),
                 Callee::Native(op) => Callee::Native(*op),
@@ -303,7 +303,7 @@ impl Prepared {
     }
 }
 const fn skeleton(
-    tables: Rc<core::cell::RefCell<crate::ir::Tables>>,
+    tables: Rc<core::cell::RefCell<crate::hir::Tables>>,
     host_contracts: Option<Rc<crate::capture::Requirements>>,
 ) -> Program {
     Program {
@@ -464,15 +464,15 @@ pub(super) fn forget(program: &mut Program, definitions: usize, tests: usize) {
         match (&adapter.target, &row.target) {
             (
                 crate::mir::ReceiverTarget::Definition(old),
-                crate::ir::Implementation::Definition { index, .. },
+                crate::hir::Implementation::Definition { index, .. },
             ) => old == index && tables.definitions.get(*index).is_some(),
             (
                 crate::mir::ReceiverTarget::Declared(old),
-                crate::ir::Implementation::Declared(index),
+                crate::hir::Implementation::Declared(index),
             ) => old == index && tables.declarations.get(*index).is_some(),
             (
                 crate::mir::ReceiverTarget::Derived(old),
-                crate::ir::Implementation::Derived { kind, .. },
+                crate::hir::Implementation::Derived { kind, .. },
             ) => old == kind,
             _ => false,
         }

@@ -54,7 +54,7 @@ fn bound_base_and_nested_arguments_keep_both_nominal_contexts() {
             .ty(&caller_home, &Type::Rigid(alloc::string::String::from("a")));
         assert_eq!(
             direct,
-            ir::Predicate::All(alloc::vec![ir::Predicate::Test {
+            hir::Predicate::All(alloc::vec![hir::Predicate::Test {
                 index: 0,
                 meanings: alloc::vec![expected_parameter]
             }])
@@ -72,7 +72,7 @@ fn bound_base_and_nested_arguments_keep_both_nominal_contexts() {
         let expected_argument = index.ty(&caller_home, &argument);
         assert_eq!(
             predicate,
-            ir::Predicate::All(alloc::vec![ir::Predicate::Test {
+            hir::Predicate::All(alloc::vec![hir::Predicate::Test {
                 index: 1,
                 meanings: alloc::vec![expected_argument]
             }])

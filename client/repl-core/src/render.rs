@@ -7,20 +7,20 @@ use alloc::{
 };
 use core::fmt::Write as _;
 use fipe::{
-    decl, infer, ir, parse, resolve,
+    decl, hir, infer, parse, resolve,
     token::{Source, Span},
     value::{structural, Reason, Value},
 };
 
 /// A value in the language's spelling (`6`, `Just 2`, `[1, 2]`, `"a"`,
 /// `Point 1 2`, `(1, "a")`, `<function>`), never through a `show` member.
-pub fn value(value: &Value, tables: &ir::Tables) -> String {
+pub fn value(value: &Value, tables: &hir::Tables) -> String {
     structural::show(value, tables)
 }
 
 /// A Fault's reason in words; a refuted entry names its limit and the
 /// value, as the checker's refutation does, the caret giving the place.
-pub fn fault(reason: &Reason, tables: &ir::Tables) -> String {
+pub fn fault(reason: &Reason, tables: &hir::Tables) -> String {
     reason.describe(tables)
 }
 

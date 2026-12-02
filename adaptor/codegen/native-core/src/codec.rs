@@ -15,7 +15,7 @@ use fipe::{
     check::{self, NativeRoute, Standalone},
     decl::Declarations,
     embed::Request,
-    ir,
+    hir,
     lex::lex,
     library,
     mir::Program,
@@ -1718,56 +1718,56 @@ impl<'r, 'a> ValueReader<'r, 'a> {
     }
 }
 
-fn type_into(out: &mut Vec<u8>, ty: &ir::Type) {
+fn type_into(out: &mut Vec<u8>, ty: &hir::Type) {
     let mut work = vec![ty];
     while let Some(ty) = work.pop() {
         match ty {
-            ir::Type::Unit => number(out, 0),
-            ir::Type::Parameter(i) => {
+            hir::Type::Unit => number(out, 0),
+            hir::Type::Parameter(i) => {
                 number(out, 1);
                 number(out, *i as u64);
             }
-            ir::Type::Session(i) => {
+            hir::Type::Session(i) => {
                 number(out, 2);
                 number(out, *i as u64);
             }
-            ir::Type::Number(n) => {
+            hir::Type::Number(n) => {
                 number(out, 3);
                 bytes(out, n.to_string().as_bytes());
             }
-            ir::Type::Meaning { index, arguments } => {
+            hir::Type::Meaning { index, arguments } => {
                 number(out, 4);
                 number(out, *index as u64);
                 number(out, arguments.len() as u64);
                 work.extend(arguments.iter().rev());
             }
-            ir::Type::Tuple(p)
-            | ir::Type::Packed(p)
-            | ir::Type::All(p)
-            | ir::Type::Sum(p) => {
+            hir::Type::Tuple(p)
+            | hir::Type::Packed(p)
+            | hir::Type::All(p)
+            | hir::Type::Sum(p) => {
                 number(
                     out,
                     match ty {
-                        ir::Type::Tuple(_) => 5,
-                        ir::Type::Packed(_) => 8,
-                        ir::Type::All(_) => 9,
+                        hir::Type::Tuple(_) => 5,
+                        hir::Type::Packed(_) => 8,
+                        hir::Type::All(_) => 9,
                         _ => 11,
                     },
                 );
                 number(out, p.len() as u64);
                 work.extend(p.iter().rev());
             }
-            ir::Type::Array { element, length } => {
+            hir::Type::Array { element, length } => {
                 number(out, 6);
                 work.push(length);
                 work.push(element);
             }
-            ir::Type::Function { parameter, result } => {
+            hir::Type::Function { parameter, result } => {
                 number(out, 7);
                 work.push(result);
                 work.push(parameter);
             }
-            ir::Type::Not(inner) => {
+            hir::Type::Not(inner) => {
                 number(out, 10);
                 work.push(inner);
             }
@@ -1777,29 +1777,29 @@ fn type_into(out: &mut Vec<u8>, ty: &ir::Type) {
 
 // Partial decode/copy roots have the same iterative last-owner behavior as Meaning.
 #[derive(Default)]
-struct TypeForest(Vec<ir::Type>);
+struct TypeForest(Vec<hir::Type>);
 impl Drop for TypeForest {
     fn drop(&mut self) {
         while let Some(ty) = self.0.pop() {
             match ty {
-                ir::Type::Meaning { arguments, .. }
-                | ir::Type::Tuple(arguments)
-                | ir::Type::Packed(arguments)
-                | ir::Type::All(arguments)
-                | ir::Type::Sum(arguments) => self.0.extend(arguments),
-                ir::Type::Array { element, length } => {
+                hir::Type::Meaning { arguments, .. }
+                | hir::Type::Tuple(arguments)
+                | hir::Type::Packed(arguments)
+                | hir::Type::All(arguments)
+                | hir::Type::Sum(arguments) => self.0.extend(arguments),
+                hir::Type::Array { element, length } => {
                     self.0.push(*element);
                     self.0.push(*length);
                 }
-                ir::Type::Function { parameter, result } => {
+                hir::Type::Function { parameter, result } => {
                     self.0.push(*parameter);
                     self.0.push(*result);
                 }
-                ir::Type::Not(inner) => self.0.push(*inner),
-                ir::Type::Unit
-                | ir::Type::Parameter(_)
-                | ir::Type::Session(_)
-                | ir::Type::Number(_) => {}
+                hir::Type::Not(inner) => self.0.push(*inner),
+                hir::Type::Unit
+                | hir::Type::Parameter(_)
+                | hir::Type::Session(_)
+                | hir::Type::Number(_) => {}
             }
         }
     }
@@ -1818,25 +1818,25 @@ enum TypeShape {
 fn finish_type(shape: TypeShape, n: usize, done: &mut TypeForest) {
     let mut p = TypeForest(done.0.split_off(done.0.len() - n));
     let ty = match shape {
-        TypeShape::Meaning(index) => ir::Type::Meaning {
+        TypeShape::Meaning(index) => hir::Type::Meaning {
             index,
             arguments: std::mem::take(&mut p.0),
         },
-        TypeShape::Tuple => ir::Type::Tuple(std::mem::take(&mut p.0)),
-        TypeShape::Packed => ir::Type::Packed(std::mem::take(&mut p.0)),
-        TypeShape::All => ir::Type::All(std::mem::take(&mut p.0)),
-        TypeShape::Sum => ir::Type::Sum(std::mem::take(&mut p.0)),
+        TypeShape::Tuple => hir::Type::Tuple(std::mem::take(&mut p.0)),
+        TypeShape::Packed => hir::Type::Packed(std::mem::take(&mut p.0)),
+        TypeShape::All => hir::Type::All(std::mem::take(&mut p.0)),
+        TypeShape::Sum => hir::Type::Sum(std::mem::take(&mut p.0)),
         TypeShape::Array => {
             let length = Box::new(p.0.pop().unwrap());
             let element = Box::new(p.0.pop().unwrap());
-            ir::Type::Array { element, length }
+            hir::Type::Array { element, length }
         }
         TypeShape::Function => {
             let result = Box::new(p.0.pop().unwrap());
             let parameter = Box::new(p.0.pop().unwrap());
-            ir::Type::Function { parameter, result }
+            hir::Type::Function { parameter, result }
         }
-        TypeShape::Not => ir::Type::Not(Box::new(p.0.pop().unwrap())),
+        TypeShape::Not => hir::Type::Not(Box::new(p.0.pop().unwrap())),
     };
     done.0.push(ty);
 }
@@ -1915,7 +1915,7 @@ impl Reader<'_> {
         ValueReader::new(self).value(shown)
     }
 
-    fn type_root(&mut self) -> Result<ir::Type, Error> {
+    fn type_root(&mut self) -> Result<hir::Type, Error> {
         enum Job {
             Read,
             Finish(TypeShape, usize),
@@ -1930,21 +1930,21 @@ impl Reader<'_> {
                     reads -= 1;
                     let (shape, n) = match self.number()? {
                         0 => {
-                            done.0.push(ir::Type::Unit);
+                            done.0.push(hir::Type::Unit);
                             continue;
                         }
                         1 => {
-                            done.0.push(ir::Type::Parameter(self.index()?));
+                            done.0.push(hir::Type::Parameter(self.index()?));
                             continue;
                         }
                         2 => {
-                            done.0.push(ir::Type::Session(self.index()?));
+                            done.0.push(hir::Type::Session(self.index()?));
                             continue;
                         }
                         3 => {
                             let n = Magnitude::parse(&self.text()?, 10)
                                 .ok_or(Error::Malformed)?;
-                            done.0.push(ir::Type::Number(n));
+                            done.0.push(hir::Type::Number(n));
                             continue;
                         }
                         4 => {

@@ -14,7 +14,7 @@ fn genuine_prepared_nested_and_packed_constants_keep_quota_boundaries() {
             let module = crate::parse::parse(crate::lex::lex(source)).unwrap();
             let unit = crate::check::check(&module, &crate::decl::Declarations::new(), &[], crate::check::Options::default()).unwrap();
             let tables = unit.tables();
-            let constant = tables.prepared.values().find(|constant| if packed { matches!(constant, ir::Constant::Packed { .. }) } else { matches!(constant, ir::Constant::Tuple(parts) if matches!(parts.first(), Some(ir::Constant::Tuple(_)))) }).expect("genuine compile-prepared container");
+            let constant = tables.prepared.values().find(|constant| if packed { matches!(constant, hir::Constant::Packed { .. }) } else { matches!(constant, hir::Constant::Tuple(parts) if matches!(parts.first(), Some(hir::Constant::Tuple(_)))) }).expect("genuine compile-prepared container");
             let expected = super::super::constant_value(constant, None).unwrap();
             assert_eq!(matches!(expected, Value::Packed(_)), packed);
             if packed {
@@ -23,10 +23,10 @@ fn genuine_prepared_nested_and_packed_constants_keep_quota_boundaries() {
                 assert_eq!(tables.meanings[payload.meaning].label, "A");
                 assert_eq!(payload.fields, vec![Value::Int(7)]);
                 assert!(value.association().is_none());
-                let ir::Constant::Packed { source, target, .. } = constant else { unreachable!() };
+                let hir::Constant::Packed { source, target, .. } = constant else { unreachable!() };
                 assert_eq!(value.source_type(), source.as_type());
                 assert_eq!(value.target_type(), target.as_type());
-                let ir::Type::Meaning { index, .. } = value.source_type() else { panic!("original source meaning") };
+                let hir::Type::Meaning { index, .. } = value.source_type() else { panic!("original source meaning") };
                 assert_eq!(tables.meanings[*index].label, "A");
             } else {
                 let expected_tuple = Value::Tuple(Rc::new(vec![Value::Tuple(Rc::new(vec![Value::Int(7), Value::text("é")])), Value::seq(vec![Value::seq(vec![Value::Int(1), Value::Int(2)]), Value::seq(Vec::new())])]));
@@ -36,7 +36,7 @@ fn genuine_prepared_nested_and_packed_constants_keep_quota_boundaries() {
             let meter = Rc::new(RunMeter::new(RunLimits::default()));
             let actual = super::super::constant_value(constant, Some(&meter)).unwrap();
             assert_eq!(actual, expected);
-            if let (Value::Packed(actual), ir::Constant::Packed { source, target, .. }) = (&actual, constant) {
+            if let (Value::Packed(actual), hir::Constant::Packed { source, target, .. }) = (&actual, constant) {
                 let (actual_source, actual_target) = actual.roots();
                 assert!(Rc::ptr_eq(&actual_source, source) && Rc::ptr_eq(&actual_target, target));
                 assert!(actual.association().is_none());
@@ -62,8 +62,8 @@ fn genuine_prepared_nested_and_packed_constants_keep_quota_boundaries() {
 #[test]
 fn wide_constant_enqueue_refuses_work_before_extending_children() {
     let constant =
-        crate::capture::copier::tables::Constants(vec![ir::Constant::Tuple(
-            vec![ir::Constant::Unit; 20_000],
+        crate::capture::copier::tables::Constants(vec![hir::Constant::Tuple(
+            vec![hir::Constant::Unit; 20_000],
         )]);
     let meter = Rc::new(RunMeter::new(RunLimits {
         work: 2,
@@ -105,7 +105,7 @@ fn dedup_retains_root_float_bits_nested_equality_first_match_and_packed_policy()
     assert_eq!(lowering.constant(tuple(0.0)).unwrap(), first);
     let packed = || {
         Value::Packed(Rc::new(
-            Packed::from_data(ir::Type::Unit, ir::Type::Unit, &Value::Int(7))
+            Packed::from_data(hir::Type::Unit, hir::Type::Unit, &Value::Int(7))
                 .unwrap(),
         ))
     };
@@ -144,8 +144,8 @@ fn shared_packed_constructor_rejects_a_genuine_issued_resource() {
     .unwrap();
     let value = crate::value::resource::ResourceDomain::new()
         .issue(&resource, Rc::from(&b"issued"[..]));
-    let source = Rc::new(crate::ir::owned::Meaning::new(ir::Type::Unit));
-    let target = Rc::new(crate::ir::owned::Meaning::new(ir::Type::Unit));
+    let source = Rc::new(crate::hir::owned::Meaning::new(hir::Type::Unit));
+    let target = Rc::new(crate::hir::owned::Meaning::new(hir::Type::Unit));
     assert!(
         Packed::data_roots(Rc::clone(&source), Rc::clone(&target), &value)
             .is_none()

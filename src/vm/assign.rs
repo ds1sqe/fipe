@@ -8,7 +8,7 @@ use super::{
 };
 use crate::typed::lowering::ConversionMode;
 use crate::{
-    ir, mir,
+    hir, mir,
     mir::Rvalue,
     value::{current, Closure, Reason, Record, Value},
 };
@@ -84,7 +84,7 @@ impl Machine {
             }
             Rvalue::Cast { row, value, .. } => {
                 // The target is the local's type, witnesses in place.
-                let target = crate::ir::owned::Forest(alloc::vec![
+                let target = crate::hir::owned::Forest(alloc::vec![
                     self.local_type(program, dest)?
                 ]);
                 let value = self.operand(program, *value)?;
@@ -207,7 +207,7 @@ impl Machine {
                     unreachable!()
                 };
                 match &frame.meanings[index] {
-                    ir::Type::Number(number) => {
+                    hir::Type::Number(number) => {
                         number.to_u64().expect("a length fits")
                     }
                     other => unreachable!("a length, not {other:?}"),
@@ -229,14 +229,14 @@ impl Machine {
         program: &mir::Program,
         body: usize,
         captures: &[mir::Operand],
-        meanings: &[ir::Type],
+        meanings: &[hir::Type],
     ) -> Result<Value, Reason> {
         let work = self.resource_work().independent();
         work.nodes(1)?;
         work.edges(meanings.len())?;
         work.proof(u64::try_from(meanings.len()).map_err(|_| Reason::Budget)?)?;
         let captures = self.operands(program, captures)?;
-        let mut copied = crate::ir::owned::Forest::default();
+        let mut copied = crate::hir::owned::Forest::default();
         let callable = program
             .receiver_contexts
             .get(body)
@@ -277,10 +277,10 @@ impl Machine {
         &mut self,
         program: &mir::Program,
         dest: usize,
-        tag: &ir::Type,
+        tag: &hir::Type,
         value: mir::Operand,
     ) -> Result<Value, Reason> {
-        let mut roots = crate::ir::owned::Forest(alloc::vec![
+        let mut roots = crate::hir::owned::Forest(alloc::vec![
             self.substitute(program, tag)?
         ]);
         roots.0.push(self.local_type(program, dest)?);
@@ -310,7 +310,7 @@ impl Machine {
     ) -> Result<Value, Reason> {
         let mut args =
             crate::value::resource::Values(self.operands(program, args)?);
-        let result = crate::ir::owned::Forest(alloc::vec![
+        let result = crate::hir::owned::Forest(alloc::vec![
             self.local_type(program, dest)?
         ]);
         let natives = self.natives();
@@ -349,7 +349,7 @@ impl Machine {
         program: &mir::Program,
         dest: usize,
         mode: ConversionMode,
-        predicate: &ir::Predicate,
+        predicate: &hir::Predicate,
         value: Value,
         node: usize,
     ) -> Result<Flow, Reason> {
@@ -357,11 +357,11 @@ impl Machine {
         let value = match mode {
             ConversionMode::Direct => value,
             ConversionMode::Wrap => {
-                let ty = crate::ir::owned::Forest(alloc::vec![
+                let ty = crate::hir::owned::Forest(alloc::vec![
                     self.local_type(program, dest)?
                 ]);
                 match &ty.0[0] {
-                    ir::Type::Meaning { index, .. }
+                    hir::Type::Meaning { index, .. }
                         if Some(*index) == prelude.maybe =>
                     {
                         prelude.just(value)

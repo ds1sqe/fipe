@@ -157,12 +157,12 @@ fn inactive_native_callback_output(then: bool, chain: bool) {
         "the known inactive input has no unresolved callback application"
     );
     assert!(
-        matches!(native.shape.parameters().get(1), Some(ir::Type::Meaning {arguments, ..})
-        if matches!(arguments.first(), Some(ir::Type::Meaning {index, ..}) if Some(*index) == if chain {prepared.prelude().string} else {prepared.prelude().integer}))
+        matches!(native.shape.parameters().get(1), Some(hir::Type::Meaning {arguments, ..})
+        if matches!(arguments.first(), Some(hir::Type::Meaning {index, ..}) if Some(*index) == if chain {prepared.prelude().string} else {prepared.prelude().integer}))
     );
     assert!(
-        matches!(native.shape.result(), ir::Type::Meaning {arguments, ..}
-        if matches!(arguments.first(), Some(ir::Type::Meaning {index, ..}) if Some(*index) == if chain {prepared.prelude().integer} else {prepared.prelude().string})),
+        matches!(native.shape.result(), hir::Type::Meaning {arguments, ..}
+        if matches!(arguments.first(), Some(hir::Type::Meaning {index, ..}) if Some(*index) == if chain {prepared.prelude().integer} else {prepared.prelude().string})),
         "only the unused success branch changes type"
     );
     if chain {
@@ -225,8 +225,8 @@ fn inactive_native_callback_output(then: bool, chain: bool) {
                 "the source remains flat after validating the intermediate result/input relation");
             assert!(
                 matches!(trace.calls[output.origin].shape.parameters().get(1),
-                Some(ir::Type::Meaning {arguments, ..}) if matches!(arguments.first(),
-                    Some(ir::Type::Meaning {index, ..}) if Some(*index) == prepared.prelude().integer))
+                Some(hir::Type::Meaning {arguments, ..}) if matches!(arguments.first(),
+                    Some(hir::Type::Meaning {index, ..}) if Some(*index) == prepared.prelude().integer))
             );
         }
     }
@@ -327,10 +327,10 @@ fn inactive_native_callback_output(then: bool, chain: bool) {
         trace.calls[native_index].shape.parameters().get(1).unwrap();
     let result_type = trace.calls[native_index].shape.result();
     let mut wrong = typework::copy_type(result_type, &meter).unwrap();
-    let ir::Type::Meaning { arguments, .. } = &mut wrong.0[0] else {
+    let hir::Type::Meaning { arguments, .. } = &mut wrong.0[0] else {
         unreachable!()
     };
-    *arguments.last_mut().unwrap() = ir::Type::Unit;
+    *arguments.last_mut().unwrap() = hir::Type::Unit;
     assert!(matches!(crate::admission::machine::native_record_output_value(borrowed,
         input_type, &wrong.0[0], &program.tables.borrow(), &meter),
         Err(RunError::InvalidInputReference {..})),
@@ -441,10 +441,10 @@ fn two_outcome_copies_in_one_block_have_independent_schema_proofs() {
         panic!("copy")
     };
     let mut wrong = body.locals[local].clone();
-    let ir::Type::Meaning { arguments, .. } = &mut wrong.ty else {
+    let hir::Type::Meaning { arguments, .. } = &mut wrong.ty else {
         panic!("Result")
     };
-    arguments[1] = ir::Type::Unit;
+    arguments[1] = hir::Type::Unit;
     let local = body.locals.len();
     body.locals.push(wrong);
     let second = body.blocks[block].statements.len();
@@ -586,7 +586,7 @@ fn an_outcome_copy_without_a_constructor_source_stays_incomplete() {
     let body = &mut program.bodies[main];
     let function = body.locals.len();
     body.locals.push(crate::mir::Local {
-        ty: ir::Type::Unit,
+        ty: hir::Type::Unit,
         slot: None,
     });
     let Statement::Assign(target, Rvalue::Use(operand)) =

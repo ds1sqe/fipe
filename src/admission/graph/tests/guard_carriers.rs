@@ -12,13 +12,13 @@ fn retained_guard_predicates_reach_their_original_test_body() {
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
     let integer = prelude.integer.unwrap();
-    let scalar = || ir::Type::Meaning {
+    let scalar = || hir::Type::Meaning {
         index: integer,
         arguments: Vec::new(),
     };
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Function {
-            parameter: Box::new(ir::Type::Function {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Function {
+            parameter: Box::new(hir::Type::Function {
                 parameter: Box::new(scalar()),
                 result: Box::new(scalar()),
             }),
@@ -137,10 +137,10 @@ fn retained_guard_predicates_reach_their_original_test_body() {
         .unwrap();
     let predicate=trace.calls.iter().find(|call|program.tests.iter().flatten().any(|body|*body==call.site.0)&&matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Native(index),..} if program.tables.borrow().declarations[index].label=="cmp")).expect("retained actual guard reaches its original pure Test body and native comparison");
     assert!(
-        matches!(predicate.shape.parameters(),[ir::Type::Meaning {index:a,..},ir::Type::Meaning {index:b,..}] if *a==integer&&*b==integer)
+        matches!(predicate.shape.parameters(),[hir::Type::Meaning {index:a,..},hir::Type::Meaning {index:b,..}] if *a==integer&&*b==integer)
     );
     assert!(
-        matches!(predicate.shape.result(),ir::Type::Meaning {index,..} if Some(*index)==prelude.ordering)
+        matches!(predicate.shape.result(),hir::Type::Meaning {index,..} if Some(*index)==prelude.ordering)
     );
     assert_eq!(machine.charged(), fuel);
 }
@@ -247,10 +247,10 @@ fn higher_order_guard_carrier(terminal_mapping: bool) {
         .position(|definition| definition.label == "k")
         .unwrap();
     let k = program.definitions[k].unwrap();
-    assert!(program.bodies[k].blocks.iter().flat_map(|block|&block.statements).any(|statement|matches!(statement,crate::mir::Statement::Enter {entry,..} if matches!(tables.entries[*entry].predicate,ir::Predicate::Function {..}))),"original reachable k body performs Function Enter");
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Unit),
-        result: Box::new(ir::Type::Meaning {
+    assert!(program.bodies[k].blocks.iter().flat_map(|block|&block.statements).any(|statement|matches!(statement,crate::mir::Statement::Enter {entry,..} if matches!(tables.entries[*entry].predicate,hir::Predicate::Function {..}))),"original reachable k body performs Function Enter");
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Unit),
+        result: Box::new(hir::Type::Meaning {
             index: prelude.integer.unwrap(),
             arguments: Vec::new(),
         }),
@@ -386,7 +386,7 @@ fn higher_order_guard_carrier(terminal_mapping: bool) {
                             if *original == entry)));
                 let mut terminal = &tables.entries[entry].predicate;
                 let mut functions = 0;
-                while let ir::Predicate::Function { result, .. } = terminal {
+                while let hir::Predicate::Function { result, .. } = terminal {
                     terminal = result;
                     functions += 1;
                 }
@@ -493,11 +493,11 @@ fn direct_guard_tests_keep_the_actual_filled_carrier_as_self() {
         let mut pending = vec![&guard.predicate];
         while let Some(predicate) = pending.pop() {
             match predicate {
-                ir::Predicate::Test { .. } => direct = true,
-                ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                hir::Predicate::Test { .. } => direct = true,
+                hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                     pending.extend(parts);
                 }
-                ir::Predicate::Not(inner) => pending.push(inner),
+                hir::Predicate::Not(inner) => pending.push(inner),
                 _ => (),
             }
         }
@@ -507,12 +507,12 @@ fn direct_guard_tests_keep_the_actual_filled_carrier_as_self() {
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
     let integer = prelude.integer.unwrap();
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Meaning {
             index: integer,
             arguments: Vec::new(),
         }),
-        result: Box::new(ir::Type::Meaning {
+        result: Box::new(hir::Type::Meaning {
             index: integer,
             arguments: Vec::new(),
         }),
@@ -564,10 +564,10 @@ fn direct_guard_tests_keep_the_actual_filled_carrier_as_self() {
         .unwrap();
     let called=trace.calls.iter().find(|call|matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[index].label=="positive")).expect("original pure Test reaches the callback in its actual filled carrier");
     assert!(
-        matches!(called.shape.parameters(),[ir::Type::Meaning {index,..}] if *index==integer)
+        matches!(called.shape.parameters(),[hir::Type::Meaning {index,..}] if *index==integer)
     );
     assert!(
-        matches!(called.shape.result(),ir::Type::Meaning {index,..} if Some(*index)==prelude.bool)
+        matches!(called.shape.result(),hir::Type::Meaning {index,..} if Some(*index)==prelude.bool)
     );
     assert_eq!(machine.charged(), fuel);
 }

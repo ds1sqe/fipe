@@ -1,6 +1,6 @@
 //! A local that has a name in the source reaches it through its slot;
 //! a temporary has none.
-use super::{ir, program};
+use super::{hir, program};
 
 /// The text of each named local in every body, in body and local
 /// order, and how many locals have no slot.
@@ -62,7 +62,7 @@ fn a_capture_is_named_by_the_slot_it_captures() {
         .nodes
         .iter()
         .filter_map(|node| match &node.kind {
-            ir::Kind::Function { captures, .. } if !captures.is_empty() => {
+            hir::Kind::Function { captures, .. } if !captures.is_empty() => {
                 Some(captures.clone())
             }
             _ => None,

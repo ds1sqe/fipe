@@ -20,8 +20,8 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../../../../../src/compile/dispatch.rs"),
     ),
     (
-        "src/ir/owned.rs",
-        include_str!("../../../../../src/ir/owned.rs"),
+        "src/hir/owned.rs",
+        include_str!("../../../../../src/hir/owned.rs"),
     ),
     (
         "src/value/current.rs",

@@ -183,12 +183,12 @@ fn admit_projection(guarded_supported: bool) {
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
     let integer = prelude.integer.unwrap();
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Meaning {
             index: prelude.bool.unwrap(),
             arguments: Vec::new(),
         }),
-        result: Box::new(ir::Type::Meaning {
+        result: Box::new(hir::Type::Meaning {
             index: integer,
             arguments: Vec::new(),
         }),
@@ -383,10 +383,10 @@ fn admit_projection(guarded_supported: bool) {
                 let mut predicate = &original.predicate;
                 let mut path = Vec::new();
                 let mut spot = argument_closure.filled.len();
-                while let ir::Predicate::Function { parameter, result } =
+                while let hir::Predicate::Function { parameter, result } =
                     predicate
                 {
-                    if !matches!(&**parameter,ir::Predicate::All(parts) if parts.is_empty())
+                    if !matches!(&**parameter,hir::Predicate::All(parts) if parts.is_empty())
                     {
                         let guard = &changed.guards[next];
                         assert!(
@@ -634,9 +634,9 @@ fn guarded_admit_rebuilds_actual_nested_binding_capture_paths() {
         .position(|definition| definition.label == "apply")
         .and_then(|index| program.definitions[index])
         .unwrap();
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Unit),
-        result: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Unit),
+        result: Box::new(hir::Type::Meaning {
             index: prelude.integer.unwrap(),
             arguments: Vec::new(),
         }),

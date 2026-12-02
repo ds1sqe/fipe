@@ -1,5 +1,5 @@
 use super::{
-    checked_native, ir, NativeCallback, Rc, RunMeter, Type, WalkedMember,
+    checked_native, hir, NativeCallback, Rc, RunMeter, Type, WalkedMember,
 };
 use crate::value::typework::{self, copy_type};
 use crate::vm::shape::InvocationShape;
@@ -179,7 +179,7 @@ pub enum SiteCode<'m> {
     /// A gate pattern or a checked conversion: tests `predicate` on
     /// `value` itself (`Machine::predicate_branch`, `Machine::convert`).
     Test {
-        predicate: &'m ir::Predicate,
+        predicate: &'m hir::Predicate,
         value: crate::mir::Operand,
     },
     /// `Admit`: runs the callee's input guards for one supplied spot
@@ -197,7 +197,7 @@ pub const fn statement_code(statement: &crate::mir::Statement) -> SiteCode<'_> {
         Statement::Assign(dest, rvalue) => match rvalue {
             Rvalue::Admit { .. } => SiteCode::Admit { dest: *dest },
             Rvalue::Convert {
-                mode: ir::ConversionMode::Check | ir::ConversionMode::TryCheck,
+                mode: hir::ConversionMode::Check | hir::ConversionMode::TryCheck,
                 predicate,
                 value,
             } => SiteCode::Test {
@@ -207,9 +207,9 @@ pub const fn statement_code(statement: &crate::mir::Statement) -> SiteCode<'_> {
             // assign.rs `convert`: these modes adapt the value only.
             Rvalue::Convert {
                 mode:
-                    ir::ConversionMode::Direct
-                    | ir::ConversionMode::Wrap
-                    | ir::ConversionMode::Unwrap,
+                    hir::ConversionMode::Direct
+                    | hir::ConversionMode::Wrap
+                    | hir::ConversionMode::Unwrap,
                 ..
             }
             // Structural: a value built, read or validated (`fits`,

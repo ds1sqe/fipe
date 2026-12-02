@@ -1,5 +1,5 @@
 use super::Local;
-use crate::ir::resource_cache::{ResourceCache, Store};
+use crate::hir::resource_cache::{ResourceCache, Store};
 use alloc::rc::Rc;
 #[cfg(test)]
 use alloc::vec::Vec;

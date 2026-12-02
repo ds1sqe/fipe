@@ -1,7 +1,7 @@
 mod source_types;
 pub mod tables;
 
-use crate::ir::{
+use crate::hir::{
     self,
     owned::{Forest, Predicates},
 };
@@ -59,7 +59,7 @@ impl Copier {
                 .collect(),
         })
     }
-    pub(crate) fn ty(&self, ty: &ir::Type) -> Result<ir::Type, RunBound> {
+    pub(crate) fn ty(&self, ty: &hir::Type) -> Result<hir::Type, RunBound> {
         Ok(typework::copy_type(ty, &self.meter)?
             .0
             .pop()
@@ -67,8 +67,8 @@ impl Copier {
     }
     pub(crate) fn types(
         &self,
-        types: &[ir::Type],
-    ) -> Result<Vec<ir::Type>, RunBound> {
+        types: &[hir::Type],
+    ) -> Result<Vec<hir::Type>, RunBound> {
         self.meter.edges(types.len())?;
         let mut copied = Forest::default();
         for ty in types {
@@ -78,8 +78,8 @@ impl Copier {
     }
     fn predicate(
         &self,
-        predicate: &ir::Predicate,
-    ) -> Result<ir::Predicate, RunBound> {
+        predicate: &hir::Predicate,
+    ) -> Result<hir::Predicate, RunBound> {
         Ok(typework::copy_predicate(predicate, &self.meter)?
             .0
             .pop()
@@ -97,24 +97,24 @@ impl Copier {
     }
     pub(crate) fn implementation(
         &self,
-        target: &ir::Implementation,
-    ) -> Result<ir::Implementation, RunBound> {
+        target: &hir::Implementation,
+    ) -> Result<hir::Implementation, RunBound> {
         self.meter.nodes(1)?;
         Ok(match target {
-            ir::Implementation::Field(index) => {
-                ir::Implementation::Field(*index)
+            hir::Implementation::Field(index) => {
+                hir::Implementation::Field(*index)
             }
-            ir::Implementation::Declared(index) => {
-                ir::Implementation::Declared(*index)
+            hir::Implementation::Declared(index) => {
+                hir::Implementation::Declared(*index)
             }
-            ir::Implementation::Definition { index, meanings } => {
-                ir::Implementation::Definition {
+            hir::Implementation::Definition { index, meanings } => {
+                hir::Implementation::Definition {
                     index: *index,
                     meanings: self.types(meanings)?,
                 }
             }
-            ir::Implementation::Derived { kind, ty } => {
-                ir::Implementation::Derived {
+            hir::Implementation::Derived { kind, ty } => {
+                hir::Implementation::Derived {
                     kind: *kind,
                     ty: self.ty(ty)?,
                 }
@@ -123,8 +123,8 @@ impl Copier {
     }
     pub(crate) fn row(
         &self,
-        row: &ir::DispatchRow,
-    ) -> Result<ir::DispatchRow, RunBound> {
+        row: &hir::DispatchRow,
+    ) -> Result<hir::DispatchRow, RunBound> {
         self.meter.nodes(1)?;
         let mut types = typework::copy_type(&row.ty, &self.meter)?;
         types.0.push(self.ty(&row.receiver)?);
@@ -138,7 +138,7 @@ impl Copier {
             .map(|_| types.0.pop().expect("row argument"));
         let receiver = types.0.pop().expect("row receiver");
         let ty = types.0.pop().expect("row callable");
-        Ok(ir::DispatchRow {
+        Ok(hir::DispatchRow {
             input_contract: row.input_contract,
             ty,
             declared_arity: row.declared_arity,
@@ -150,44 +150,44 @@ impl Copier {
     }
     fn receiver(
         &self,
-        receiver: &ir::Receiver,
-    ) -> Result<ir::Receiver, RunBound> {
+        receiver: &hir::Receiver,
+    ) -> Result<hir::Receiver, RunBound> {
         Ok(match receiver {
-            ir::Receiver::Value(value) => ir::Receiver::Value(*value),
-            ir::Receiver::Meaning(ty) => ir::Receiver::Meaning(self.ty(ty)?),
+            hir::Receiver::Value(value) => hir::Receiver::Value(*value),
+            hir::Receiver::Meaning(ty) => hir::Receiver::Meaning(self.ty(ty)?),
         })
     }
-    fn form(&self, form: &ir::Form) -> Result<ir::Form, RunBound> {
+    fn form(&self, form: &hir::Form) -> Result<hir::Form, RunBound> {
         let magnitude = |n: &crate::token::Magnitude| -> Result<crate::token::Magnitude, RunBound> {
             self.meter.work(u64::try_from(n.bit_length().div_ceil(64)).map_err(|_| RunBound::Work)?)?;
             Ok(n.clone())
         };
         Ok(match form {
-            ir::Form::Unit => ir::Form::Unit,
-            ir::Form::Whole {
+            hir::Form::Unit => hir::Form::Unit,
+            hir::Form::Whole {
                 negative,
                 magnitude: n,
                 radix,
                 digits,
-            } => ir::Form::Whole {
+            } => hir::Form::Whole {
                 negative: *negative,
                 magnitude: magnitude(n)?,
                 radix: *radix,
                 digits: *digits,
             },
-            ir::Form::Fraction {
+            hir::Form::Fraction {
                 negative,
                 digits,
                 exponent_negative,
                 exponent,
-            } => ir::Form::Fraction {
+            } => hir::Form::Fraction {
                 negative: *negative,
                 digits: magnitude(digits)?,
                 exponent_negative: *exponent_negative,
                 exponent: magnitude(exponent)?,
             },
-            ir::Form::Text(text) => ir::Form::Text(self.text(text)?),
-            ir::Form::Bytes(bytes) => ir::Form::Bytes(self.scalars(bytes)?),
+            hir::Form::Text(text) => hir::Form::Text(self.text(text)?),
+            hir::Form::Bytes(bytes) => hir::Form::Bytes(self.scalars(bytes)?),
         })
     }
     #[allow(
@@ -196,11 +196,11 @@ impl Copier {
     )]
     pub(crate) fn pattern(
         &self,
-        root: &ir::Pattern,
-    ) -> Result<ir::Pattern, RunBound> {
+        root: &hir::Pattern,
+    ) -> Result<hir::Pattern, RunBound> {
         enum Job<'a> {
-            Read(&'a ir::Pattern),
-            Finish(&'a ir::Pattern, usize),
+            Read(&'a hir::Pattern),
+            Finish(&'a hir::Pattern, usize),
         }
         self.meter.edges(1)?;
         let mut pending = alloc::vec![Job::Read(root)];
@@ -211,9 +211,9 @@ impl Copier {
                 Job::Read(pattern) => {
                     self.meter.nodes(1)?;
                     let children: Vec<_> = match &pattern.kind {
-                        ir::PatternKind::Constructor { parts, .. }
-                        | ir::PatternKind::List(parts)
-                        | ir::PatternKind::Tuple(parts) => {
+                        hir::PatternKind::Constructor { parts, .. }
+                        | hir::PatternKind::List(parts)
+                        | hir::PatternKind::Tuple(parts) => {
                             self.meter.edges(
                                 parts
                                     .len()
@@ -222,7 +222,7 @@ impl Copier {
                             )?;
                             parts.iter().collect()
                         }
-                        ir::PatternKind::Record { fields, .. } => {
+                        hir::PatternKind::Record { fields, .. } => {
                             self.meter.edges(
                                 fields
                                     .len()
@@ -231,19 +231,19 @@ impl Copier {
                             )?;
                             fields.iter().map(|(_, value)| value).collect()
                         }
-                        ir::PatternKind::Side { payload, .. } => {
+                        hir::PatternKind::Side { payload, .. } => {
                             self.meter
                                 .edges(usize::from(payload.is_some()) + 1)?;
                             payload.iter().map(Box::as_ref).collect()
                         }
-                        ir::PatternKind::Gate { payload, .. }
-                        | ir::PatternKind::Tag { payload, .. } => {
+                        hir::PatternKind::Gate { payload, .. }
+                        | hir::PatternKind::Tag { payload, .. } => {
                             self.meter.edges(2)?;
                             alloc::vec![payload.as_ref()]
                         }
-                        ir::PatternKind::Any
-                        | ir::PatternKind::Slot(_)
-                        | ir::PatternKind::Literal { .. } => Vec::new(),
+                        hir::PatternKind::Any
+                        | hir::PatternKind::Slot(_)
+                        | hir::PatternKind::Literal { .. } => Vec::new(),
                     };
                     pending.push(Job::Finish(pattern, children.len()));
                     pending.extend(children.into_iter().rev().map(Job::Read));
@@ -252,33 +252,33 @@ impl Copier {
                     let mut parts =
                         Patterns(done.0.split_off(done.0.len() - count));
                     let kind = match &pattern.kind {
-                        ir::PatternKind::Any => ir::PatternKind::Any,
-                        ir::PatternKind::Slot(slot) => {
-                            ir::PatternKind::Slot(*slot)
+                        hir::PatternKind::Any => hir::PatternKind::Any,
+                        hir::PatternKind::Slot(slot) => {
+                            hir::PatternKind::Slot(*slot)
                         }
-                        ir::PatternKind::Literal {
+                        hir::PatternKind::Literal {
                             value,
                             equality,
                             self_spot,
-                        } => ir::PatternKind::Literal {
+                        } => hir::PatternKind::Literal {
                             value: *value,
                             equality: *equality,
                             self_spot: *self_spot,
                         },
-                        ir::PatternKind::Constructor {
+                        hir::PatternKind::Constructor {
                             meaning,
                             constructor,
                             ..
-                        } => ir::PatternKind::Constructor {
+                        } => hir::PatternKind::Constructor {
                             meaning: *meaning,
                             constructor: *constructor,
                             parts: core::mem::take(&mut parts.0),
                         },
-                        ir::PatternKind::Record {
+                        hir::PatternKind::Record {
                             meaning,
                             constructor,
                             fields,
-                        } => ir::PatternKind::Record {
+                        } => hir::PatternKind::Record {
                             meaning: *meaning,
                             constructor: *constructor,
                             fields: fields
@@ -287,36 +287,36 @@ impl Copier {
                                 .zip(core::mem::take(&mut parts.0))
                                 .collect(),
                         },
-                        ir::PatternKind::Side { good, .. } => {
-                            ir::PatternKind::Side {
+                        hir::PatternKind::Side { good, .. } => {
+                            hir::PatternKind::Side {
                                 good: *good,
                                 payload: parts.0.pop().map(Box::new),
                             }
                         }
-                        ir::PatternKind::Gate { predicate, .. } => {
-                            ir::PatternKind::Gate {
+                        hir::PatternKind::Gate { predicate, .. } => {
+                            hir::PatternKind::Gate {
                                 predicate: self.predicate(predicate)?,
                                 payload: Box::new(
                                     parts.0.pop().expect("gate payload"),
                                 ),
                             }
                         }
-                        ir::PatternKind::Tag { meaning, .. } => {
-                            ir::PatternKind::Tag {
+                        hir::PatternKind::Tag { meaning, .. } => {
+                            hir::PatternKind::Tag {
                                 meaning: *meaning,
                                 payload: Box::new(
                                     parts.0.pop().expect("tag payload"),
                                 ),
                             }
                         }
-                        ir::PatternKind::List(_) => {
-                            ir::PatternKind::List(core::mem::take(&mut parts.0))
-                        }
-                        ir::PatternKind::Tuple(_) => ir::PatternKind::Tuple(
+                        hir::PatternKind::List(_) => hir::PatternKind::List(
+                            core::mem::take(&mut parts.0),
+                        ),
+                        hir::PatternKind::Tuple(_) => hir::PatternKind::Tuple(
                             core::mem::take(&mut parts.0),
                         ),
                     };
-                    done.0.push(ir::Pattern {
+                    done.0.push(hir::Pattern {
                         span: pattern.span,
                         kind,
                     });
@@ -329,8 +329,8 @@ impl Copier {
         clippy::too_many_lines,
         reason = "one exhaustive copy with an arm per IR node kind"
     )]
-    fn kind(&self, kind: &ir::Kind) -> Result<ir::Kind, RunBound> {
-        use ir::Kind as K;
+    fn kind(&self, kind: &hir::Kind) -> Result<hir::Kind, RunBound> {
+        use hir::Kind as K;
         self.meter.nodes(1)?;
         Ok(match kind {
             K::Timing { phase, value } => K::Timing {
@@ -452,7 +452,7 @@ impl Copier {
                     for pattern in &arm.patterns {
                         patterns.0.push(self.pattern(pattern)?);
                     }
-                    copied.0.push(ir::Arm {
+                    copied.0.push(hir::Arm {
                         span: arm.span,
                         patterns: core::mem::take(&mut patterns.0),
                         guard: arm.guard,
@@ -559,7 +559,7 @@ impl Copier {
 }
 
 #[derive(Default)]
-struct Arms(Vec<ir::Arm>);
+struct Arms(Vec<hir::Arm>);
 impl Drop for Arms {
     fn drop(&mut self) {
         for arm in self.0.drain(..) {
@@ -569,28 +569,28 @@ impl Drop for Arms {
 }
 
 #[derive(Default)]
-pub struct Patterns(pub(crate) Vec<ir::Pattern>);
+pub struct Patterns(pub(crate) Vec<hir::Pattern>);
 impl Drop for Patterns {
     fn drop(&mut self) {
         while let Some(pattern) = self.0.pop() {
             match pattern.kind {
-                ir::PatternKind::Constructor { parts, .. }
-                | ir::PatternKind::List(parts)
-                | ir::PatternKind::Tuple(parts) => self.0.extend(parts),
-                ir::PatternKind::Record { fields, .. } => {
+                hir::PatternKind::Constructor { parts, .. }
+                | hir::PatternKind::List(parts)
+                | hir::PatternKind::Tuple(parts) => self.0.extend(parts),
+                hir::PatternKind::Record { fields, .. } => {
                     self.0.extend(fields.into_iter().map(|(_, value)| value));
                 }
-                ir::PatternKind::Side { payload, .. } => {
+                hir::PatternKind::Side { payload, .. } => {
                     self.0.extend(payload.map(|value| *value));
                 }
-                ir::PatternKind::Gate { predicate, payload } => {
+                hir::PatternKind::Gate { predicate, payload } => {
                     drop(Predicates(alloc::vec![predicate]));
                     self.0.push(*payload);
                 }
-                ir::PatternKind::Tag { payload, .. } => self.0.push(*payload),
-                ir::PatternKind::Any
-                | ir::PatternKind::Slot(_)
-                | ir::PatternKind::Literal { .. } => {}
+                hir::PatternKind::Tag { payload, .. } => self.0.push(*payload),
+                hir::PatternKind::Any
+                | hir::PatternKind::Slot(_)
+                | hir::PatternKind::Literal { .. } => {}
             }
         }
     }

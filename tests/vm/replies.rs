@@ -5,7 +5,7 @@ use super::{check, lex, parse, run::BUDGET, Declarations, Machine, Outcome};
 use fipe::{
     compile,
     embed::Reply,
-    ir::Tables,
+    hir::Tables,
     mir::Program,
     value::{Prelude, Reason, Record, Value},
     vm::{Fault, Stop},

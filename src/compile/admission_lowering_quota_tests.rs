@@ -70,9 +70,9 @@ fn deep_mir_cleanup_drains_one_subtree_without_recursive_drop() {
     let mut compiled =
         compile(&unit, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
     // Cleanup stress only; this modified MIR is never published or run.
-    let mut ty = ir::Type::Unit;
+    let mut ty = hir::Type::Unit;
     for _ in 0..20_000 {
-        ty = ir::Type::Not(Box::new(ty));
+        ty = hir::Type::Not(Box::new(ty));
     }
     compiled.program.bodies[0].locals[0].ty = ty;
     drain_bodies(&mut compiled.program.bodies);
@@ -81,7 +81,7 @@ fn deep_mir_cleanup_drains_one_subtree_without_recursive_drop() {
         .bodies
         .iter()
         .flat_map(|body| &body.locals)
-        .all(|local| matches!(local.ty, ir::Type::Unit)));
+        .all(|local| matches!(local.ty, hir::Type::Unit)));
 }
 
 #[test]

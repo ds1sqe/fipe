@@ -54,14 +54,14 @@ fn derived_defaults_and_bound_roots_roundtrip() {
         meanings: Vec::new(),
         ty: crate::types::Type::Unit,
     });
-    roundtrip(crate::ir::Definition {
+    roundtrip(crate::hir::Definition {
         derived_default: true,
         namespace: 0,
         label: String::from("default"),
         span: crate::token::Span { start: 0, end: 1 },
         parameters: Vec::new(),
         hidden: Vec::new(),
-        ty: crate::ir::Type::Unit,
+        ty: crate::hir::Type::Unit,
         body: 2,
         slot: 3,
     });
@@ -397,15 +397,15 @@ fn owned_graph_preserves_pack_associations_and_witness_array_classes() {
     drop(table);
     let source_stamp = Rc::as_ptr(&stamp) as usize;
     let checked = Rc::new(crate::value::Packed::checked(
-        crate::ir::Type::Unit,
-        crate::ir::Type::Unit,
+        crate::hir::Type::Unit,
+        crate::hir::Type::Unit,
         Value::Unit,
         alloc::vec![(meaning, Rc::clone(&stamp))],
     ));
     let copied = Rc::new((*checked).clone());
     let distinct = Rc::new(crate::value::Packed::checked(
-        crate::ir::Type::Unit,
-        crate::ir::Type::Unit,
+        crate::hir::Type::Unit,
+        crate::hir::Type::Unit,
         Value::Unit,
         alloc::vec![(meaning, stamp)],
     ));
@@ -422,19 +422,19 @@ fn owned_graph_preserves_pack_associations_and_witness_array_classes() {
         crate::value::Guard {
             spot: 0,
             entry: 0,
-            predicate: crate::ir::Predicate::All(Vec::new()),
+            predicate: crate::hir::Predicate::All(Vec::new()),
             witnesses: Rc::clone(&witnesses)
         },
         crate::value::Guard {
             spot: 0,
             entry: 0,
-            predicate: crate::ir::Predicate::All(Vec::new()),
+            predicate: crate::hir::Predicate::All(Vec::new()),
             witnesses
         },
         crate::value::Guard {
             spot: 0,
             entry: 0,
-            predicate: crate::ir::Predicate::All(Vec::new()),
+            predicate: crate::hir::Predicate::All(Vec::new()),
             witnesses: equal_witnesses
         },
     ];

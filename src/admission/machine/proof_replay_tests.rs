@@ -9,7 +9,7 @@ use alloc::{vec, vec::Vec};
 fn numeric_source_alignment_preserves_repeated_symbolic_lengths() {
     // Mechanical equation isolates source alignment; the graph test supplies
     // the genuine source creation and retained layout.
-    let tables = ir::Tables::default();
+    let tables = hir::Tables::default();
     let prelude = crate::value::Prelude::new(&tables);
     let value = Value::Unit;
     let mut proof =
@@ -67,7 +67,7 @@ fn numeric_source_alignment_handles_sums_roles_and_quota_replay() {
         crate::admission::Charges,
         Option<RunBound>,
     ) {
-        let tables = ir::Tables::default();
+        let tables = hir::Tables::default();
         let prelude = crate::value::Prelude::new(&tables);
         let value = Value::Unit;
         let meter = Rc::new(RunMeter::new(limits));
@@ -217,7 +217,7 @@ fn numeric_source_alignment_handles_sums_roles_and_quota_replay() {
 #[test]
 fn numeric_source_partitions_do_not_starve_later_alignments() {
     use alloc::boxed::Box;
-    let tables = ir::Tables::default();
+    let tables = hir::Tables::default();
     let prelude = crate::value::Prelude::new(&tables);
     let value = Value::Unit;
     let mut proof =
@@ -261,7 +261,7 @@ fn numeric_source_partitions_do_not_starve_later_alignments() {
 }
 #[test]
 fn source_alignment_preserves_scopes_injectivity_and_abstract_structure() {
-    let tables = ir::Tables::default();
+    let tables = hir::Tables::default();
     let value = Value::Unit;
     for case in 0..5 {
         let mut proof =
@@ -326,7 +326,7 @@ fn source_alignment_preserves_scopes_injectivity_and_abstract_structure() {
 fn a_late_source_specialization_rejects_only_its_choice() {
     let mut proof =
         Prototype::new(Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
-    let tables = ir::Tables::default();
+    let tables = hir::Tables::default();
     let value = Value::Unit;
     let mut saw_conflict = false;
     let mut saw_success = false;
@@ -466,7 +466,7 @@ fn every_replay_outcome_restores_the_same_baseline_and_drops_deep_trials() {
             for outcome in 0..7 {
                 let meter = Rc::new(RunMeter::new(RunLimits::default()));
                 let mut proof = Prototype::new(Rc::clone(&meter)).unwrap();
-                let mut tables = ir::Tables::default();
+                let mut tables = hir::Tables::default();
                 tables.session_meanings.push(None);
                 let base = proof.variable(0, false, 99, false).unwrap();
                 assert!(proof.equation(&S::Var(base), &S::Unit).unwrap());

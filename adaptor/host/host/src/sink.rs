@@ -1,7 +1,7 @@
 //! The sink policy: main lines, writes to `out` and Faults as bytes on
 //! the success and error output.
 use fipe::{
-    ir::Tables,
+    hir::Tables,
     token::Source,
     value::{structural, Prelude, Record, Value},
     vm::Fault,

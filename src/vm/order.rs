@@ -357,11 +357,11 @@ impl Count {
 
 fn key_type(
     ctx: &Ctx<'_>,
-) -> Result<Option<crate::ir::owned::Forest>, crate::value::Reason> {
+) -> Result<Option<crate::hir::owned::Forest>, crate::value::Reason> {
     if !ctx.has_checked_context() {
         return Ok(None);
     }
-    let Some(crate::ir::Type::Function { result, .. }) =
+    let Some(crate::hir::Type::Function { result, .. }) =
         ctx.shape.and_then(|shape| shape.parameters().first())
     else {
         return Err(crate::value::Reason::Host(
@@ -380,14 +380,14 @@ fn key_type(
 }
 fn item_type(
     ctx: &Ctx<'_>,
-) -> Result<Option<crate::ir::owned::Forest>, crate::value::Reason> {
+) -> Result<Option<crate::hir::owned::Forest>, crate::value::Reason> {
     if !ctx.has_checked_context() {
         return Ok(None);
     }
     let original = match ctx.shape.and_then(|shape| shape.parameters().first())
     {
-        Some(crate::ir::Type::Array { element, .. }) => Some(element.as_ref()),
-        Some(crate::ir::Type::Meaning { index, arguments })
+        Some(crate::hir::Type::Array { element, .. }) => Some(element.as_ref()),
+        Some(crate::hir::Type::Meaning { index, arguments })
             if Some(*index) == ctx.prelude.vec =>
         {
             arguments.first()

@@ -1,6 +1,6 @@
 use super::{Copier, Patterns};
 use crate::capture::{Operation, Use};
-use crate::ir::{
+use crate::hir::{
     self,
     owned::{Forest, Predicates},
     IndexedRow, IndexedTarget, IndexedUse,
@@ -14,11 +14,11 @@ use alloc::{boxed::Box, rc::Rc, vec::Vec};
 impl Copier {
     pub(crate) fn meaning(
         &self,
-        meaning: &ir::Meaning,
-    ) -> Result<ir::Meaning, RunBound> {
+        meaning: &hir::Meaning,
+    ) -> Result<hir::Meaning, RunBound> {
         self.meter.nodes(1)?;
-        let mut owner = TableCopy(ir::Tables::default());
-        owner.0.meanings.push(ir::Meaning {
+        let mut owner = TableCopy(hir::Tables::default());
+        owner.0.meanings.push(hir::Meaning {
             resource: meaning.resource,
             parameter_kinds: self.scalars(&meaning.parameter_kinds)?,
             label: self.text(&meaning.label)?,
@@ -30,7 +30,7 @@ impl Copier {
         self.meter.edges(meaning.constructors.len())?;
         for constructor in &meaning.constructors {
             self.meter.nodes(1)?;
-            copied.constructors.push(ir::Constructor {
+            copied.constructors.push(hir::Constructor {
                 label: self.text(&constructor.label)?,
                 fields: Vec::new(),
             });
@@ -43,7 +43,7 @@ impl Copier {
             for field in &constructor.fields {
                 self.meter.nodes(1)?;
                 let label = self.text(&field.label)?;
-                fields.push(ir::Field {
+                fields.push(hir::Field {
                     label,
                     ty: self.ty(&field.ty)?,
                 });
@@ -51,11 +51,11 @@ impl Copier {
         }
         Ok(owner.0.meanings.pop().expect("one meaning"))
     }
-    pub(crate) fn slot(&self, slot: &ir::Slot) -> Result<ir::Slot, RunBound> {
+    pub(crate) fn slot(&self, slot: &hir::Slot) -> Result<hir::Slot, RunBound> {
         self.meter.nodes(1)?;
         let parameters = self.scalars(&slot.parameters)?;
         let hidden = self.scalars(&slot.hidden)?;
-        Ok(ir::Slot {
+        Ok(hir::Slot {
             ty: self.ty(&slot.ty)?,
             parameters,
             hidden,
@@ -63,11 +63,11 @@ impl Copier {
             name: slot.name,
         })
     }
-    pub(crate) fn node(&self, node: &ir::Node) -> Result<ir::Node, RunBound> {
+    pub(crate) fn node(&self, node: &hir::Node) -> Result<hir::Node, RunBound> {
         self.meter.nodes(1)?;
         let mut ty = typework::copy_type(&node.ty, &self.meter)?;
         let kind = self.kind(&node.kind)?;
-        Ok(ir::Node {
+        Ok(hir::Node {
             namespace: node.namespace,
             span: node.span,
             ty: ty.0.pop().expect("node type"),
@@ -149,10 +149,10 @@ impl Copier {
     )]
     pub(crate) fn tables(
         &self,
-        original: &ir::Tables,
-    ) -> Result<ir::Tables, RunBound> {
+        original: &hir::Tables,
+    ) -> Result<hir::Tables, RunBound> {
         self.meter.nodes(1)?;
-        let mut snapshot = TableCopy(ir::Tables::default());
+        let mut snapshot = TableCopy(hir::Tables::default());
         snapshot.0.has_resources = original.has_resources;
         snapshot.0.prelude_namespace = original.prelude_namespace;
         self.meter.edges(original.instantiations.len())?;
@@ -160,7 +160,7 @@ impl Copier {
             self.meter.nodes(2)?;
             let parameters = self.scalars(&original.bindings.parameters)?;
             self.meter.edges(original.bindings.arguments.0.len())?;
-            let mut bindings = ir::InstantiationBindings {
+            let mut bindings = hir::InstantiationBindings {
                 parameters,
                 arguments: Forest::default(),
             };
@@ -168,7 +168,7 @@ impl Copier {
                 self.meter.work(1)?;
                 bindings.arguments.0.push(self.ty(ty)?);
             }
-            snapshot.0.instantiations.push(ir::Instantiation {
+            snapshot.0.instantiations.push(hir::Instantiation {
                 node: original.node,
                 target: original.target,
                 row: original.row,
@@ -188,7 +188,7 @@ impl Copier {
         }
         for dispatch in &original.dispatch {
             self.meter.nodes(1)?;
-            snapshot.0.dispatch.push(ir::Dispatch {
+            snapshot.0.dispatch.push(hir::Dispatch {
                 label: self.text(&dispatch.label)?,
                 rows: Vec::new(),
             });
@@ -208,7 +208,7 @@ impl Copier {
             let label = self.text(&definition.label)?;
             let parameters = self.scalars(&definition.parameters)?;
             let hidden = self.scalars(&definition.hidden)?;
-            snapshot.0.definitions.push(ir::Definition {
+            snapshot.0.definitions.push(hir::Definition {
                 derived_default: definition.derived_default,
                 namespace: definition.namespace,
                 label,
@@ -223,7 +223,7 @@ impl Copier {
         for declaration in &original.declarations {
             self.meter.nodes(1)?;
             let label = self.text(&declaration.label)?;
-            snapshot.0.declarations.push(ir::Declaration {
+            snapshot.0.declarations.push(hir::Declaration {
                 namespace: declaration.namespace,
                 index: declaration.index,
                 label,
@@ -233,14 +233,14 @@ impl Copier {
         }
         for module in &original.modules {
             self.meter.nodes(1)?;
-            snapshot.0.modules.push(ir::Module {
+            snapshot.0.modules.push(hir::Module {
                 label: self.text(&module.label)?,
                 lines: self.scalars(&module.lines)?,
             });
         }
         for test in &original.tests {
             self.meter.nodes(1)?;
-            snapshot.0.tests.push(ir::Test {
+            snapshot.0.tests.push(hir::Test {
                 parameters: self.scalars(&test.parameters)?,
                 namespace: test.namespace,
                 span: test.span,
@@ -252,7 +252,7 @@ impl Copier {
             self.meter.nodes(1)?;
             let path = self.scalars(&entry.path)?;
             let label = self.text(&entry.label)?;
-            snapshot.0.entries.push(ir::Entry {
+            snapshot.0.entries.push(hir::Entry {
                 path,
                 span: entry.span,
                 namespace: entry.namespace,
@@ -342,22 +342,22 @@ impl Copier {
 }
 
 #[derive(Default)]
-pub struct Constants(pub(crate) Vec<ir::Constant>);
+pub struct Constants(pub(crate) Vec<hir::Constant>);
 impl Drop for Constants {
     fn drop(&mut self) {
         while let Some(constant) = self.0.pop() {
             match constant {
-                ir::Constant::Sequence(parts)
-                | ir::Constant::Tuple(parts)
-                | ir::Constant::Record { fields: parts, .. } => {
+                hir::Constant::Sequence(parts)
+                | hir::Constant::Tuple(parts)
+                | hir::Constant::Record { fields: parts, .. } => {
                     self.0.extend(parts);
                 }
-                ir::Constant::Packed { value, .. } => self.0.push(*value),
-                ir::Constant::Unit
-                | ir::Constant::Integer { .. }
-                | ir::Constant::F32(_)
-                | ir::Constant::F64(_)
-                | ir::Constant::Text(_) => {}
+                hir::Constant::Packed { value, .. } => self.0.push(*value),
+                hir::Constant::Unit
+                | hir::Constant::Integer { .. }
+                | hir::Constant::F32(_)
+                | hir::Constant::F64(_)
+                | hir::Constant::Text(_) => {}
             }
         }
     }
@@ -367,10 +367,13 @@ impl Copier {
         clippy::too_many_lines,
         reason = "one worklist copy with an arm per constant variant"
     )]
-    fn constant(&self, root: &ir::Constant) -> Result<ir::Constant, RunBound> {
+    fn constant(
+        &self,
+        root: &hir::Constant,
+    ) -> Result<hir::Constant, RunBound> {
         enum Job<'a> {
-            Read(&'a ir::Constant),
-            Finish(&'a ir::Constant, usize),
+            Read(&'a hir::Constant),
+            Finish(&'a hir::Constant, usize),
         }
         self.meter.edges(1)?;
         let mut pending = alloc::vec![Job::Read(root)];
@@ -381,8 +384,8 @@ impl Copier {
                 Job::Read(constant) => {
                     self.meter.nodes(1)?;
                     match constant {
-                        ir::Constant::Unit => done.0.push(ir::Constant::Unit),
-                        ir::Constant::Integer {
+                        hir::Constant::Unit => done.0.push(hir::Constant::Unit),
+                        hir::Constant::Integer {
                             negative,
                             magnitude,
                         } => {
@@ -392,23 +395,23 @@ impl Copier {
                                 )
                                 .map_err(|_| RunBound::Work)?,
                             )?;
-                            done.0.push(ir::Constant::Integer {
+                            done.0.push(hir::Constant::Integer {
                                 negative: *negative,
                                 magnitude: magnitude.clone(),
                             });
                         }
-                        ir::Constant::F32(bits) => {
-                            done.0.push(ir::Constant::F32(*bits));
+                        hir::Constant::F32(bits) => {
+                            done.0.push(hir::Constant::F32(*bits));
                         }
-                        ir::Constant::F64(bits) => {
-                            done.0.push(ir::Constant::F64(*bits));
+                        hir::Constant::F64(bits) => {
+                            done.0.push(hir::Constant::F64(*bits));
                         }
-                        ir::Constant::Text(text) => {
-                            done.0.push(ir::Constant::Text(self.text(text)?));
+                        hir::Constant::Text(text) => {
+                            done.0.push(hir::Constant::Text(self.text(text)?));
                         }
-                        ir::Constant::Sequence(parts)
-                        | ir::Constant::Tuple(parts)
-                        | ir::Constant::Record { fields: parts, .. } => {
+                        hir::Constant::Sequence(parts)
+                        | hir::Constant::Tuple(parts)
+                        | hir::Constant::Record { fields: parts, .. } => {
                             self.meter.edges(
                                 parts
                                     .len()
@@ -418,7 +421,7 @@ impl Copier {
                             pending.push(Job::Finish(constant, parts.len()));
                             pending.extend(parts.iter().rev().map(Job::Read));
                         }
-                        ir::Constant::Packed { value, .. } => {
+                        hir::Constant::Packed { value, .. } => {
                             self.meter.edges(2)?;
                             pending.push(Job::Finish(constant, 1));
                             pending.push(Job::Read(value));
@@ -429,23 +432,23 @@ impl Copier {
                     let mut parts =
                         Constants(done.0.split_off(done.0.len() - count));
                     let constant = match constant {
-                        ir::Constant::Sequence(_) => ir::Constant::Sequence(
+                        hir::Constant::Sequence(_) => hir::Constant::Sequence(
                             core::mem::take(&mut parts.0),
                         ),
-                        ir::Constant::Tuple(_) => {
-                            ir::Constant::Tuple(core::mem::take(&mut parts.0))
+                        hir::Constant::Tuple(_) => {
+                            hir::Constant::Tuple(core::mem::take(&mut parts.0))
                         }
-                        ir::Constant::Record {
+                        hir::Constant::Record {
                             meaning,
                             constructor,
                             ..
-                        } => ir::Constant::Record {
+                        } => hir::Constant::Record {
                             meaning: *meaning,
                             constructor: *constructor,
                             fields: core::mem::take(&mut parts.0),
                         },
-                        ir::Constant::Packed { source, target, .. } => {
-                            ir::Constant::Packed {
+                        hir::Constant::Packed { source, target, .. } => {
+                            hir::Constant::Packed {
                                 source: Rc::clone(source),
                                 target: Rc::clone(target),
                                 value: Box::new(
@@ -456,11 +459,11 @@ impl Copier {
                                 ),
                             }
                         }
-                        ir::Constant::Unit
-                        | ir::Constant::Integer { .. }
-                        | ir::Constant::F32(_)
-                        | ir::Constant::F64(_)
-                        | ir::Constant::Text(_) => {
+                        hir::Constant::Unit
+                        | hir::Constant::Integer { .. }
+                        | hir::Constant::F32(_)
+                        | hir::Constant::F64(_)
+                        | hir::Constant::Text(_) => {
                             unreachable!("leaf constant has no finish job")
                         }
                     };
@@ -474,7 +477,7 @@ impl Copier {
 
 /// Own partially built tables until every fallible reservation succeeds.
 /// Any failed deep copy destroys its accumulated recursive syntax iteratively.
-pub struct TableCopy(pub(crate) ir::Tables);
+pub struct TableCopy(pub(crate) hir::Tables);
 impl Drop for TableCopy {
     fn drop(&mut self) {
         let tables = &mut self.0;
@@ -514,7 +517,7 @@ impl Drop for TableCopy {
             Forest::drain(&mut node.ty);
             drain_kind(core::mem::replace(
                 &mut node.kind,
-                ir::Kind::Declared(0),
+                hir::Kind::Declared(0),
             ));
         }
         for slot in &mut tables.session_meanings {
@@ -525,7 +528,7 @@ impl Drop for TableCopy {
         for target in &mut tables.host_targets {
             drain_implementation(core::mem::replace(
                 &mut target.target,
-                ir::Implementation::Field(0),
+                hir::Implementation::Field(0),
             ));
         }
         for usage in &mut tables.host_uses {
@@ -551,13 +554,15 @@ fn drain_usage(usage: &mut ContractUse) {
         drop(SourceTypes(alloc::vec![ty]));
     }
 }
-fn drain_implementation(target: ir::Implementation) {
+fn drain_implementation(target: hir::Implementation) {
     match target {
-        ir::Implementation::Definition { meanings, .. } => {
+        hir::Implementation::Definition { meanings, .. } => {
             drop(Forest(meanings));
         }
-        ir::Implementation::Derived { ty, .. } => drop(Forest(alloc::vec![ty])),
-        ir::Implementation::Field(_) | ir::Implementation::Declared(_) => (),
+        hir::Implementation::Derived { ty, .. } => {
+            drop(Forest(alloc::vec![ty]));
+        }
+        hir::Implementation::Field(_) | hir::Implementation::Declared(_) => (),
     }
 }
 pub fn drain_operation(operation: &mut Operation) {
@@ -571,7 +576,7 @@ pub fn drain_operation(operation: &mut Operation) {
         }
     }
 }
-pub fn drain_row(row: &mut ir::DispatchRow) {
+pub fn drain_row(row: &mut hir::DispatchRow) {
     Forest::drain(&mut row.ty);
     Forest::drain(&mut row.receiver);
     if let Some(argument) = row.argument.take() {
@@ -579,11 +584,11 @@ pub fn drain_row(row: &mut ir::DispatchRow) {
     }
     drain_implementation(core::mem::replace(
         &mut row.target,
-        ir::Implementation::Field(0),
+        hir::Implementation::Field(0),
     ));
 }
-fn drain_kind(kind: ir::Kind) {
-    use ir::Kind as K;
+fn drain_kind(kind: hir::Kind) {
+    use hir::Kind as K;
     match kind {
         K::Convert {
             from,
@@ -602,7 +607,7 @@ fn drain_kind(kind: ir::Kind) {
         | K::Repeat { length: ty, .. }
         | K::Pack { tag: ty, .. }
         | K::Dispatch {
-            receiver: ir::Receiver::Meaning(ty),
+            receiver: hir::Receiver::Meaning(ty),
             ..
         } => drop(Forest(alloc::vec![ty])),
         K::Function { arms, .. } => {
@@ -624,7 +629,7 @@ fn drain_kind(kind: ir::Kind) {
         | K::Tuple(_)
         | K::Array(_)
         | K::Dispatch {
-            receiver: ir::Receiver::Value(_),
+            receiver: hir::Receiver::Value(_),
             ..
         }
         | K::Call { .. }

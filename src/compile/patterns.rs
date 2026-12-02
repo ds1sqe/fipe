@@ -4,7 +4,7 @@
 //! value and the irrefutable binds in `parts`.
 use super::{builder::Builder, parts::Shape, Lowering};
 use crate::{
-    ir::{self, Pattern, PatternKind, Type},
+    hir::{self, Pattern, PatternKind, Type},
     mir::{Operand, Rvalue, Terminator},
 };
 use alloc::vec::Vec;
@@ -34,7 +34,7 @@ impl Row<'_> {
 /// The arm list under lowering and each arm's body block, built once.
 pub(super) struct Match<'a> {
     pub(super) node: usize,
-    pub(super) arms: &'a [ir::Arm],
+    pub(super) arms: &'a [hir::Arm],
     pub(super) bodies: Vec<Option<usize>>,
     pending: Vec<Decision<'a>>,
 }
@@ -57,7 +57,7 @@ pub(super) enum Decision<'a> {
 pub(super) struct Cases {
     pub(super) value: Operand,
     pub(super) place: Operand,
-    pub(super) ty: crate::ir::owned::Forest,
+    pub(super) ty: crate::hir::owned::Forest,
     pub(super) keys: Vec<usize>,
     pub(super) covered: bool,
 }
@@ -66,7 +66,7 @@ pub(super) struct Cases {
 /// by the prelude's declaration order when the unit never constructed
 /// or matched a `Bool` and the checker left the layout empty.
 pub(super) fn true_false(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meaning: usize,
 ) -> (usize, usize) {
     let layout = &tables.meanings[meaning].constructors;
@@ -140,7 +140,7 @@ pub(super) fn build_function<'a>(
     node: usize,
     hidden: &[usize],
     captures: &[usize],
-    arms: &'a [ir::Arm],
+    arms: &'a [hir::Arm],
     reserved: Option<usize>,
     recursive: Option<usize>,
 ) -> super::Lowered<usize> {

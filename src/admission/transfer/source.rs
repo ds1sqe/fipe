@@ -1,8 +1,8 @@
 //! Owned source products. Shared ownership becomes typed private ordinals;
 //! source syntax, compiler bodies and handler proof remain distinct.
 use crate::codec::{Codec, DecodeError, Reader, Result as Decoded, Writer};
+use crate::hir::{owned::Forest, Type};
 use crate::infer::catalog::Interface;
-use crate::ir::{owned::Forest, Type};
 use crate::meter::transfer::TransferBound;
 use crate::meter::transfer::{invalid, TransferError, TransferMeter};
 use crate::{ast::Literal, types::Subst, value::Value};
@@ -149,7 +149,7 @@ scalars!(
     crate::typed::lowering::Derived,
     crate::typed::lowering::Mode,
     crate::typed::lowering::Rebuild,
-    crate::ir::CastRow,
+    crate::hir::CastRow,
     crate::typed::lowering::ConversionMode,
     crate::types::Var,
     crate::typed::CastRow,
@@ -174,11 +174,11 @@ copied_scalar!(
 );
 copied_scalar!(crate::capture::BodyUse, _ => 9);
 copied_scalar!(
-    crate::ir::InstantiationTarget,
+    crate::hir::InstantiationTarget,
     _ => 9
 );
 scalars!(());
-scalars!(crate::ir::Phase);
+scalars!(crate::hir::Phase);
 
 impl<T: Product, const N: usize> Product for [T; N] {
     type Owned = Vec<T::Owned>;
@@ -400,13 +400,13 @@ tree_product!(Type, Forest, super::copy::ir_type, |root| drop(Forest(
     alloc::vec![root]
 )));
 tree_product!(
-    crate::ir::Predicate,
-    crate::ir::owned::Predicates,
+    crate::hir::Predicate,
+    crate::hir::owned::Predicates,
     super::copy::predicate,
-    |root| drop(crate::ir::owned::Predicates(alloc::vec![root]))
+    |root| drop(crate::hir::owned::Predicates(alloc::vec![root]))
 );
 tree_product!(
-    crate::ir::Pattern,
+    crate::hir::Pattern,
     crate::capture::copier::Patterns,
     super::copy::pattern,
     |root| drop(crate::capture::copier::Patterns(alloc::vec![root]))
@@ -1053,7 +1053,7 @@ macro_rules! registry {
     };
 }
 
-type Witness = (usize, Rc<crate::ir::owned::Meaning>);
+type Witness = (usize, Rc<crate::hir::owned::Meaning>);
 type Witnesses = [Witness];
 
 registry!(
@@ -1061,15 +1061,15 @@ registry!(
     Resolved: crate::resolve::Resolved,
     Typed: crate::typed::Typed,
     Contract: crate::admission::SourceContract,
-    Instantiation: crate::ir::InstantiationBindings,
-    Meaning: crate::ir::owned::Meaning,
+    Instantiation: crate::hir::InstantiationBindings,
+    Meaning: crate::hir::owned::Meaning,
     Shape: crate::compile::admission::BodyShape,
     Requirements: crate::capture::Requirements,
     Interface: crate::infer::catalog::Interface,
     Contracts: crate::typed::contract::Contracts,
     Projections: Vec<crate::infer::interface::Projection>,
     Checked: Vec<crate::typed::DeclaredExpression>,
-    Tables: core::cell::RefCell<crate::ir::Tables>,
+    Tables: core::cell::RefCell<crate::hir::Tables>,
     Catalog: crate::admission::producer::Catalog,
     Producer: crate::admission::producer::Producer,
     Code: crate::admission::producer::Code,
@@ -2002,7 +2002,7 @@ pub enum FrozenValue {
     Tuple(Ref<Vec<crate::value::Value>>),
     Record(Ref<crate::value::Record>),
     Closure(Ref<crate::value::Closure>),
-    Meaning(Ref<crate::ir::owned::Meaning>),
+    Meaning(Ref<crate::hir::owned::Meaning>),
     Packed(Ref<crate::value::Packed>),
 }
 crate::codec::codec_enum!(FrozenValue {
@@ -2053,7 +2053,7 @@ fn thaw_prepaid(
             <Rc<crate::value::Closure> as Product>::thaw(v, input)?,
         ),
         FrozenValue::Meaning(v) => {
-            Value::Meaning(<Rc<crate::ir::owned::Meaning> as Product>::thaw(
+            Value::Meaning(<Rc<crate::hir::owned::Meaning> as Product>::thaw(
                 v, input,
             )?)
         }
@@ -2148,11 +2148,11 @@ impl Product for crate::value::Value {
 product_struct!(FrozenBig, crate::value::BigInt, { negative: bool, magnitude: crate::token::Magnitude });
 product_struct!(FrozenRecord, crate::value::Record, { meaning: usize, constructor: usize, fields: Vec<crate::value::Value> });
 product_struct!(FrozenClosure, crate::value::Closure, {
-    body: usize, captures: Vec<crate::value::Value>, meanings: Vec<crate::ir::Type>,
+    body: usize, captures: Vec<crate::value::Value>, meanings: Vec<crate::hir::Type>,
     filled: Vec<crate::value::Value>, guards: Vec<crate::value::Guard>,
 }, drop);
 product_struct!(FrozenGuard, crate::value::Guard, {
-    spot: usize, entry: usize, predicate: crate::ir::Predicate, witnesses: Rc<Witnesses>,
+    spot: usize, entry: usize, predicate: crate::hir::Predicate, witnesses: Rc<Witnesses>,
 }, drop);
 product_struct!(FrozenAssociation, crate::value::PackAssociation, { bindings: Vec<(usize, Rc<()>)> });
 product_enum!(FrozenLit, crate::types::Lit, {
@@ -2203,13 +2203,13 @@ impl Product for Rc<Witnesses> {
     }
 }
 
-impl Product for crate::ir::owned::Meaning {
-    type Owned = crate::ir::owned::Forest;
+impl Product for crate::hir::owned::Meaning {
+    type Owned = crate::hir::owned::Forest;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         super::copy::ir_type(out.meter, self.as_type())
     }
     fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
-        Ok(Self::new(<crate::ir::Type as Product>::thaw(value, input)?))
+        Ok(Self::new(<Type as Product>::thaw(value, input)?))
     }
     fn refs(
         _: &Self::Owned,
@@ -2227,8 +2227,8 @@ impl Product for crate::ir::owned::Meaning {
 }
 
 pub struct FrozenPacked {
-    source: Ref<crate::ir::owned::Meaning>,
-    target: Ref<crate::ir::owned::Meaning>,
+    source: Ref<crate::hir::owned::Meaning>,
+    target: Ref<crate::hir::owned::Meaning>,
     value: FrozenValue,
     association: Option<Ref<crate::value::PackAssociation>>,
 }
@@ -2276,11 +2276,11 @@ impl Product for crate::value::Packed {
         input.meter.allocation::<Self>(1)?;
         input.meter.allocation::<usize>(2)?;
         input.meter.allocation::<crate::value::Value>(4)?;
-        let source = <Rc<crate::ir::owned::Meaning> as Product>::thaw(
+        let source = <Rc<crate::hir::owned::Meaning> as Product>::thaw(
             &mut value.source,
             input,
         )?;
-        let target = <Rc<crate::ir::owned::Meaning> as Product>::thaw(
+        let target = <Rc<crate::hir::owned::Meaning> as Product>::thaw(
             &mut value.target,
             input,
         )?;
@@ -2368,7 +2368,7 @@ product_struct!(FrozenInterface, Interface, {
 }, drop);
 
 pub struct FrozenCatalog {
-    tables: <Rc<core::cell::RefCell<crate::ir::Tables>> as Product>::Owned,
+    tables: <Rc<core::cell::RefCell<crate::hir::Tables>> as Product>::Owned,
     interface: <Rc<Interface> as Product>::Owned,
     prelude_selectors: <Vec<Option<usize>> as Product>::Owned,
     generations: <crate::admission::producer::Generations as Product>::Owned,
@@ -2394,7 +2394,7 @@ impl Product for crate::admission::producer::Catalog {
     }
     fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         let tables =
-            <Rc<core::cell::RefCell<crate::ir::Tables>> as Product>::thaw(
+            <Rc<core::cell::RefCell<crate::hir::Tables>> as Product>::thaw(
                 &mut value.tables,
                 input,
             )?;
@@ -2547,10 +2547,10 @@ macro_rules! type_forest {
         }
     };
 }
-type_forest!(crate::ir::owned::Forest, crate::ir::Type);
+type_forest!(crate::hir::owned::Forest, crate::hir::Type);
 type_forest!(crate::types::SourceTypes, crate::types::Type);
 
-impl Product for crate::ir::resource_cache::ResourceCache {
+impl Product for crate::hir::resource_cache::ResourceCache {
     type Owned = <Vec<(usize, Rc<()>)> as Product>::Owned;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         out.meter

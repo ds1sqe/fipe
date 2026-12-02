@@ -144,23 +144,23 @@ fn completed_callable_result_before_host_reply(beyond: bool) {
     assert_eq!(args.len(), 1);
     assert!(matches!(
         program.bodies[apply].locals[*dest].ty,
-        ir::Type::Function { .. }
+        hir::Type::Function { .. }
     ));
-    let ir::Kind::Call { open, .. } =
+    let hir::Kind::Call { open, .. } =
         &tables.nodes[*block.nodes.last().unwrap()].kind
     else {
         panic!("original closed supply")
     };
     assert!(open.is_empty());
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Meaning {
             index: prelude.vec.unwrap(),
-            arguments: vec![ir::Type::Meaning {
+            arguments: vec![hir::Type::Meaning {
                 index: prelude.integer.unwrap(),
                 arguments: Vec::new(),
             }],
         }),
-        result: Box::new(ir::Type::Meaning {
+        result: Box::new(hir::Type::Meaning {
             index: prelude.integer.unwrap(),
             arguments: Vec::new(),
         }),
@@ -297,7 +297,7 @@ fn completed_callable_result_before_host_reply(beyond: bool) {
                 &Rc::new(RunMeter::new(RunLimits::default())),
             )
             .unwrap();
-        assert!(witnesses.iter().any(|(_,meaning)|matches!(meaning.as_type(),ir::Type::Meaning {index,arguments} if Some(*index)==prelude.integer&&arguments.is_empty())),"original creator witness remains Integer after scalar supply");
+        assert!(witnesses.iter().any(|(_,meaning)|matches!(meaning.as_type(),hir::Type::Meaning {index,arguments} if Some(*index)==prelude.integer&&arguments.is_empty())),"original creator witness remains Integer after scalar supply");
     }
     trace
         .calls
@@ -597,7 +597,7 @@ fn excess_application_result(filled: bool) {
             })
             .expect("original outer Global -> assigned Local -> id Body call");
         let block = &program.bodies[wrapper.body].blocks[target];
-        assert!(block.statements.iter().any(|statement|matches!(statement,crate::mir::Statement::Enter {entry,value:crate::mir::Operand::Local(local)} if *local==dest&&matches!(tables.entries[*entry].predicate,ir::Predicate::Function {..}))));
+        assert!(block.statements.iter().any(|statement|matches!(statement,crate::mir::Statement::Enter {entry,value:crate::mir::Operand::Local(local)} if *local==dest&&matches!(tables.entries[*entry].predicate,hir::Predicate::Function {..}))));
         assert!(
             matches!(&block.terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(body),args,..} if *body==apply&&args.contains(&crate::mir::Operand::Local(dest))),
             "original id result -> Function Enter -> apply2 source chain"
@@ -624,11 +624,11 @@ fn excess_application_result(filled: bool) {
         panic!("original dynamic excess application")
     };
     assert_eq!(args.len(), 2);
-    let scalar = || ir::Type::Meaning {
+    let scalar = || hir::Type::Meaning {
         index: integer,
         arguments: Vec::new(),
     };
-    let expected = ir::Type::Function {
+    let expected = hir::Type::Function {
         parameter: Box::new(scalar()),
         result: Box::new(scalar()),
     };

@@ -42,9 +42,9 @@ fn packed_receiver_choices_keep_each_selected_row_and_payload_correlated() {
             matches!(receiver.fields.as_slice(), [Value::Int(n)] if *n == number)
         );
         assert!(tables.dispatch.iter().flat_map(|member| &member.rows).any(
-            |row| matches!(row.target, ir::Implementation::Declared(index)
+            |row| matches!(row.target, hir::Implementation::Declared(index)
                 if index == declaration)
-                && matches!(row.receiver, ir::Type::Meaning {index, ..}
+                && matches!(row.receiver, hir::Type::Meaning {index, ..}
                     if index == receiver.meaning)
         ));
         drop(tables);
@@ -59,12 +59,12 @@ fn packed_receiver_choices_keep_each_selected_row_and_payload_correlated() {
     let program = machine.program().unwrap();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Meaning {
             index: prelude.bool.unwrap(),
             arguments: Vec::new(),
         }),
-        result: Box::new(ir::Type::Meaning {
+        result: Box::new(hir::Type::Meaning {
             index: prelude.integer.unwrap(),
             arguments: Vec::new(),
         }),
@@ -133,7 +133,7 @@ fn packed_receiver_choices_keep_each_selected_row_and_payload_correlated() {
             .find(|adapter| adapter.body == context.body)
             .unwrap();
         let row = &tables.dispatch[adapter.member].rows[adapter.row];
-        let ir::Type::Meaning { index, .. } = row.receiver else {
+        let hir::Type::Meaning { index, .. } = row.receiver else {
             unreachable!()
         };
         let Some(Some(ArgumentSource::Sources(sources))) =
@@ -296,9 +296,9 @@ fn dynamic_adapter_full_call(packed: bool, stored: bool) {
             .any(|row| row.receiver_spot == Some(2)),
         "selected declaration retains self after number and text"
     );
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Unit),
-        result: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Unit),
+        result: Box::new(hir::Type::Meaning {
             index: prelude.integer.unwrap(),
             arguments: Vec::new(),
         }),

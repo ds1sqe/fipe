@@ -4,7 +4,7 @@ mod requirements;
 
 use crate::meter::{RunBound, RunMeter};
 use crate::typed::contract::{Contracts, UseSite};
-use crate::{ir, resolve::Origin, typed, types::Type, value::typework};
+use crate::{hir, resolve::Origin, typed, types::Type, value::typework};
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,8 +27,8 @@ pub enum Operation {
         block: usize,
         dispatch: usize,
         row: usize,
-        receiver: ir::Type,
-        bindings: Vec<(usize, ir::Type)>,
+        receiver: hir::Type,
+        bindings: Vec<(usize, hir::Type)>,
     },
     DynamicRow {
         dispatch: usize,
@@ -163,8 +163,8 @@ pub struct Use {
     pub callable: Type,
     pub meanings: Vec<Type>,
     pub receiver: Option<Type>,
-    pub lowered_callable: ir::Type,
-    pub lowered_meanings: Vec<ir::Type>,
+    pub lowered_callable: hir::Type,
+    pub lowered_meanings: Vec<hir::Type>,
 }
 /// A successful dynamic row's actual contract, separate from body reachability.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,7 +183,7 @@ pub struct Requirements {
     pub(crate) bodies: Vec<Vec<usize>>,
     pub(crate) operations: Vec<Vec<BodyOperation>>,
     pub(crate) rows: Vec<Row>,
-    pub(crate) row_identities: BTreeMap<(usize, usize), ir::DispatchRow>,
+    pub(crate) row_identities: BTreeMap<(usize, usize), hir::DispatchRow>,
     /// Actual checked defaults/predicates already consumed by the checker.
     pub(crate) checked: Vec<typed::DeclaredExpression>,
 }

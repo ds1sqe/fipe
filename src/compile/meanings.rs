@@ -1,13 +1,13 @@
 //! Meanings read from types: outcome and `Bool` indices, field types
 //! under an outcome's arguments.
-use crate::ir;
+use crate::hir;
 
 /// The meaning index of an outcome or `Bool` type, through a fixed
 /// session slot.
-pub(super) fn meaning_of(tables: &ir::Tables, ty: &ir::Type) -> usize {
+pub(super) fn meaning_of(tables: &hir::Tables, ty: &hir::Type) -> usize {
     match ty {
-        ir::Type::Meaning { index, .. } => *index,
-        ir::Type::Session(slot) => meaning_of(
+        hir::Type::Meaning { index, .. } => *index,
+        hir::Type::Session(slot) => meaning_of(
             tables,
             tables.session_meanings[*slot]
                 .as_ref()
@@ -18,7 +18,10 @@ pub(super) fn meaning_of(tables: &ir::Tables, ty: &ir::Type) -> usize {
 }
 
 /// `Bool`'s `True` and `False` constructors.
-pub(super) fn bool_cases(tables: &ir::Tables, ty: &ir::Type) -> (usize, usize) {
+pub(super) fn bool_cases(
+    tables: &hir::Tables,
+    ty: &hir::Type,
+) -> (usize, usize) {
     let constructors = &tables.meanings[meaning_of(tables, ty)].constructors;
     let position = |label: &str| {
         constructors
@@ -31,7 +34,7 @@ pub(super) fn bool_cases(tables: &ir::Tables, ty: &ir::Type) -> (usize, usize) {
 
 /// An outcome's good and bad constructors, by label: `Just`, `Ok` and
 /// `Right` are good; `Either` declares its bad side, `Left`, first.
-pub(super) fn sides(tables: &ir::Tables, ty: &ir::Type) -> (usize, usize) {
+pub(super) fn sides(tables: &hir::Tables, ty: &hir::Type) -> (usize, usize) {
     let constructors = &tables.meanings[meaning_of(tables, ty)].constructors;
     let position = |labels: [&str; 3]| {
         constructors

@@ -87,7 +87,7 @@ fn actual_external_default_override_and_resource_schema_cannot_issue_intrinsic_l
                         Ok(crate::vm::natives::Native::Default(_))
                     ),
                     crate::mir::Callee::Derived {
-                        kind: ir::Derived::Default,
+                        kind: hir::Derived::Default,
                         ..
                     } => true,
                     _ => false,

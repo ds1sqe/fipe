@@ -11,7 +11,7 @@
 //! "message"`; other lines are ignored. Values are read back with the
 //! crate's lexer against the run's tables: constructors by their label.
 use fipe::{
-    ir::Tables,
+    hir::Tables,
     lex::lex,
     token::{Kind, Symbol, Token},
     value::{Record, Value},

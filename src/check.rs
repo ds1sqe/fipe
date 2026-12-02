@@ -255,7 +255,7 @@ pub(crate) fn settle(
     phase: &evaluate::Phase,
     origins: &[resolve::Origin],
 ) -> Vec<Settled> {
-    let same = |check: &crate::typed::Check, entry: &crate::ir::Entry| {
+    let same = |check: &crate::typed::Check, entry: &crate::hir::Entry| {
         check.place_origin == origins[entry.namespace]
             && check.place == entry.span
             && check.name == entry.label
@@ -500,7 +500,7 @@ pub fn check(
     declarations: &Declarations,
     files: &[(String, Module)],
     options: Options,
-) -> Result<crate::ir::Unit, Vec<Error>> {
+) -> Result<crate::hir::Unit, Vec<Error>> {
     check_at(module, declarations, files, options, None)
 }
 
@@ -517,7 +517,7 @@ pub fn check_at(
     files: &[(String, Module)],
     options: Options,
     home: Option<&str>,
-) -> Result<crate::ir::Unit, Vec<Error>> {
+) -> Result<crate::hir::Unit, Vec<Error>> {
     check_with_cache(
         module,
         declarations,
@@ -541,7 +541,7 @@ pub fn check_prepared_at(
     prepared: &crate::resolve::sources::Prepared,
     options: Options,
     home: Option<&str>,
-) -> Result<crate::ir::Unit, Vec<Error>> {
+) -> Result<crate::hir::Unit, Vec<Error>> {
     check_with_cache(
         module,
         prepared.declarations(),
@@ -568,7 +568,7 @@ pub fn check_prepared_files_at(
     files: &[(String, Module)],
     options: Options,
     home: Option<&str>,
-) -> Result<crate::ir::Unit, Vec<Error>> {
+) -> Result<crate::hir::Unit, Vec<Error>> {
     check_with_cache(
         module,
         prepared.declarations(),
@@ -611,7 +611,7 @@ fn check_with_cache(
     options: Options,
     home: Option<&str>,
     cache: &FileCache,
-) -> Result<crate::ir::Unit, Vec<Error>> {
+) -> Result<crate::hir::Unit, Vec<Error>> {
     let checked = stages(
         module,
         declarations,
@@ -641,7 +641,7 @@ pub(crate) trait Preparation {
     fn failed(&self, error: crate::meter::PrepareError);
     fn representations(
         &self,
-        unit: &crate::ir::Unit,
+        unit: &crate::hir::Unit,
         declarations: &Declarations,
         sources: crate::resolve::sources::SourceContext<'_>,
     ) -> Result<(), crate::meter::PrepareError>;
@@ -665,7 +665,7 @@ pub(crate) fn check_at_checked(
     home: Option<&str>,
     context: &dyn Preparation,
 ) -> (
-    Result<crate::ir::Unit, Vec<Error>>,
+    Result<crate::hir::Unit, Vec<Error>>,
     Vec<crate::typed::Warning>,
 ) {
     let cache = FileCache::fresh(sources);
@@ -801,7 +801,7 @@ fn finish(
 }
 
 fn standalone_pricing(
-    unit: &mut crate::ir::Unit,
+    unit: &mut crate::hir::Unit,
     context: Option<&dyn Preparation>,
 ) -> Result<(), Vec<Error>> {
     if unit.tables().has_resources {
@@ -840,7 +840,7 @@ fn checked_emit(
     files: &[(String, Module)],
     cache: &FileCache,
     context: &dyn Preparation,
-) -> Result<crate::ir::Unit, Vec<Error>> {
+) -> Result<crate::hir::Unit, Vec<Error>> {
     let refuse = |bound| {
         context.failed(crate::meter::PrepareError::LimitExceeded { bound });
         Vec::new()

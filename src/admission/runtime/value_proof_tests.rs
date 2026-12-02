@@ -38,12 +38,12 @@ fn internal_scalar_and_constructor_failures_without_input_are_value_proofs() {
                     _ => None,
                 })
                 .unwrap();
-            let crate::ir::Type::Meaning { arguments, .. } =
+            let crate::hir::Type::Meaning { arguments, .. } =
                 &mut body.locals[local].ty
             else {
                 panic!("Result");
             };
-            arguments[0] = crate::ir::Type::Unit;
+            arguments[0] = crate::hir::Type::Unit;
         } else {
             program.constants[0] = Value::text("wrong");
         }

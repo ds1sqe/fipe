@@ -115,8 +115,8 @@ use witnesses::{
 
 use crate::{
     admission::producer::Space,
-    ir::owned::Forest,
-    ir::{self, Type},
+    hir::owned::Forest,
+    hir::{self, Type},
     meter::{transfer::TransferMeter, RunBound, RunMeter},
 };
 use alloc::rc::Rc;

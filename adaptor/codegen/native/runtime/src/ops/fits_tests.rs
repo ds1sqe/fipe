@@ -2,8 +2,8 @@ use super::*;
 
 fn fits(
     value: &Value,
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     prelude: &Prelude,
 ) -> bool {
     super::fits(value, ty, tables, prelude, &mut |_| Ok(())).unwrap()
@@ -52,9 +52,9 @@ fn native_refusal(_out: &mut Value) -> u32 {
         .position(|meaning| meaning.label == "Opaque")
         .unwrap();
     for ty in [
-        ir::Type::Parameter(0),
-        ir::Type::Session(usize::MAX),
-        ir::Type::Meaning {
+        hir::Type::Parameter(0),
+        hir::Type::Session(usize::MAX),
+        hir::Type::Meaning {
             index: opaque,
             arguments: vec![],
         },
@@ -74,14 +74,14 @@ fn native_refusal(_out: &mut Value) -> u32 {
         assert!(fits(&Value::Int(7), &ty, &tables, &ctx.prelude));
     }
     assert!(fipe::value::Packed::from_data(
-        ir::Type::Unit,
-        ir::Type::Parameter(0),
+        hir::Type::Unit,
+        hir::Type::Parameter(0),
         &resource
     )
     .is_none());
-    let function = ir::Type::Function {
-        parameter: Box::new(ir::Type::Unit),
-        result: Box::new(ir::Type::Unit),
+    let function = hir::Type::Function {
+        parameter: Box::new(hir::Type::Unit),
+        result: Box::new(hir::Type::Unit),
     };
     for hidden in [
         closure(vec![resource.clone()], vec![]),

@@ -1,5 +1,5 @@
 use fipe::{
-    ir,
+    hir,
     mir::{Callee, Operand, Program, Rvalue, Statement, Terminator},
 };
 
@@ -133,7 +133,7 @@ fn check_operands(
 }
 
 fn check_constructor(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meaning: usize,
     constructor: usize,
     fields: usize,
@@ -146,7 +146,7 @@ fn check_constructor(
 
 fn check_rvalue(
     program: &Program,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     body: &fipe::mir::Body,
     rvalue: &Rvalue,
 ) {
@@ -224,7 +224,7 @@ fn check_rvalue(
 
 fn check_terminator(
     program: &Program,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     body: &fipe::mir::Body,
     terminator: &Terminator,
 ) {
@@ -348,58 +348,58 @@ fn check_result_paths(body: &fipe::mir::Body) {
     }
 }
 
-fn check_predicate(tables: &ir::Tables, predicate: &ir::Predicate) {
+fn check_predicate(tables: &hir::Tables, predicate: &hir::Predicate) {
     match predicate {
-        ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+        hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
             for part in parts {
                 check_predicate(tables, part);
             }
         }
-        ir::Predicate::Not(part) => check_predicate(tables, part),
-        ir::Predicate::Test { index, meanings } => {
+        hir::Predicate::Not(part) => check_predicate(tables, part),
+        hir::Predicate::Test { index, meanings } => {
             assert!(*index < tables.tests.len());
             assert_eq!(meanings.len(), tables.tests[*index].parameters.len());
             for ty in meanings {
                 check_type(tables, ty);
             }
         }
-        ir::Predicate::Function { parameter, result } => {
+        hir::Predicate::Function { parameter, result } => {
             check_predicate(tables, parameter);
             check_predicate(tables, result);
         }
-        ir::Predicate::Nonzero { .. } => (),
+        hir::Predicate::Nonzero { .. } => (),
     }
 }
 
-fn check_type(tables: &ir::Tables, ty: &ir::Type) {
+fn check_type(tables: &hir::Tables, ty: &hir::Type) {
     match ty {
-        ir::Type::Unit | ir::Type::Parameter(_) | ir::Type::Number(_) => (),
-        ir::Type::Session(index) => {
+        hir::Type::Unit | hir::Type::Parameter(_) | hir::Type::Number(_) => (),
+        hir::Type::Session(index) => {
             assert!(*index < tables.session_meanings.len());
         }
-        ir::Type::Meaning { index, arguments } => {
+        hir::Type::Meaning { index, arguments } => {
             assert!(*index < tables.meanings.len());
             for ty in arguments {
                 check_type(tables, ty);
             }
         }
-        ir::Type::Tuple(parts)
-        | ir::Type::Packed(parts)
-        | ir::Type::All(parts)
-        | ir::Type::Sum(parts) => {
+        hir::Type::Tuple(parts)
+        | hir::Type::Packed(parts)
+        | hir::Type::All(parts)
+        | hir::Type::Sum(parts) => {
             for ty in parts {
                 check_type(tables, ty);
             }
         }
-        ir::Type::Array { element, length } => {
+        hir::Type::Array { element, length } => {
             check_type(tables, element);
             check_type(tables, length);
         }
-        ir::Type::Function { parameter, result } => {
+        hir::Type::Function { parameter, result } => {
             check_type(tables, parameter);
             check_type(tables, result);
         }
-        ir::Type::Not(inner) => check_type(tables, inner),
+        hir::Type::Not(inner) => check_type(tables, inner),
     }
 }
 

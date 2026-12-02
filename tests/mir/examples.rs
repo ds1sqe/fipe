@@ -75,7 +75,7 @@ fn documentation_examples_lower_and_walk() {
             let entry = &tables.entries[*entry];
             assert_ne!(
                 entry.phase,
-                fipe::ir::Phase::Compile,
+                fipe::hir::Phase::Compile,
                 "{name}: {entry:?}"
             );
         }

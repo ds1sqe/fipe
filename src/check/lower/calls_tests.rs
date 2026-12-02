@@ -93,16 +93,16 @@ fn observe(header: &str, required: bool) {
 }
 
 fn assert_predicate_uses_selected_receiver_binder(
-    tables: &ir::Tables,
-    receiver: &ir::Type,
+    tables: &hir::Tables,
+    receiver: &hir::Type,
     selected: &crate::compile::dispatch::Selected,
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     header: &str,
 ) {
-    let ir::Type::Meaning { arguments, .. } = receiver else {
+    let hir::Type::Meaning { arguments, .. } = receiver else {
         panic!("generic owner receiver")
     };
-    let [ir::Type::Parameter(parameter)] = arguments.as_slice() else {
+    let [hir::Type::Parameter(parameter)] = arguments.as_slice() else {
         panic!("one real owner binder")
     };
     let actual_binding = selected
@@ -110,7 +110,7 @@ fn assert_predicate_uses_selected_receiver_binder(
         .iter()
         .find(|(id, _)| id == parameter)
         .expect("predicate owner binder has selected actual");
-    let ir::Type::Meaning {
+    let hir::Type::Meaning {
         index: integer,
         arguments,
     } = &actual_binding.1
@@ -127,20 +127,20 @@ fn assert_predicate_uses_selected_receiver_binder(
     let mut matching = 0;
     while let Some(predicate) = pending.pop() {
         match predicate {
-            ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+            hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                 pending.extend(parts);
             }
-            ir::Predicate::Not(inner) => pending.push(inner),
-            ir::Predicate::Function { parameter, result } => {
+            hir::Predicate::Not(inner) => pending.push(inner),
+            hir::Predicate::Function { parameter, result } => {
                 pending.extend([parameter.as_ref(), result.as_ref()]);
             }
-            ir::Predicate::Test { index, meanings } => {
+            hir::Predicate::Test { index, meanings } => {
                 let test = &tables.tests[*index];
                 if tables.namespaces[test.namespace] == "methods"
                     && header.get(test.span.start..test.span.end)
                         == Some("self < 10")
                 {
-                    assert_eq!(meanings, &[ir::Type::Parameter(*parameter)]);
+                    assert_eq!(meanings, &[hir::Type::Parameter(*parameter)]);
                     assert_eq!(
                         crate::compile::dispatch::substitute(
                             &meanings[0],
@@ -151,7 +151,7 @@ fn assert_predicate_uses_selected_receiver_binder(
                     matching += 1;
                 }
             }
-            ir::Predicate::Nonzero { .. } => {}
+            hir::Predicate::Nonzero { .. } => {}
         }
     }
     assert!(

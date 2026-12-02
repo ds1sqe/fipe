@@ -25,7 +25,7 @@ use super::{
 };
 use crate::start;
 use fipe::{
-    ir::{self, Type},
+    hir::{self, Type},
     value::{resource::ResourceRef, Packed, Prelude, Reason, Value},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,7 +56,7 @@ pub(super) fn left() -> Option<u64> {
 /// paid as the VM pays it, within what the run may still spend.
 fn current(
     reference: &ResourceRef,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     node: usize,
 ) -> Result<Type, Faulted> {
     let (ty, spent) = reference.resource_type().current_type(tables, left());
@@ -91,7 +91,7 @@ pub(super) fn unpacked(
     ctx: &Ctx,
     args: &mut [Value],
     spot: usize,
-    (row, bindings): (&ir::DispatchRow, &[(usize, Type)]),
+    (row, bindings): (&hir::DispatchRow, &[(usize, Type)]),
     (eq, cmp): (bool, bool),
     node: usize,
 ) -> Result<bool, Faulted> {
@@ -142,7 +142,7 @@ pub(super) fn copied(
 
 /// `materialize` over `tables`: the parameters' count, then the copy.
 pub(super) fn copy(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     ty: &Type,
     parameters: &[usize],
     arguments: &[Type],
@@ -158,7 +158,7 @@ pub(super) fn copy(
 
 /// `substitute_bindings`: the bindings' count, then the copy.
 pub(super) fn substitute(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     ty: &Type,
     bindings: &[(usize, Type)],
     node: usize,
@@ -347,7 +347,7 @@ fn equal_bindings(
 /// `capture_bindings`: the distinct meanings of `roots`.
 pub(super) fn capture_bindings(
     roots: &[&Type],
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     node: usize,
 ) -> Result<Vec<usize>, Faulted> {
     pay(units(roots.len()), node)?;
@@ -477,7 +477,7 @@ fn matches<'a>(
 
 /// `resource::select`: each row matched, each binding copied.
 fn select(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     member: usize,
     receiver: &Type,
     argument: Option<&Type>,
@@ -507,7 +507,7 @@ fn select(
             let copied = copy(tables, ty, &[], &[], node)?;
             selected.bindings.push((parameter, copied));
         }
-        if matches!(row.target, ir::Implementation::Field(_)) {
+        if matches!(row.target, hir::Implementation::Field(_)) {
             return Ok(Some(selected));
         }
         if found.as_ref().is_none_or(|earlier| {
@@ -523,7 +523,7 @@ fn select(
 /// `dispatch::select_for` at the full price: a pack by its layers, a
 /// concrete type by its rows, else the head meaning.
 pub(super) fn select_for(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
     member: usize,
     ty: Option<&Type>,
@@ -556,7 +556,7 @@ pub(super) fn select_for(
 }
 
 fn packed_select(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
     member: usize,
     explicit: Option<&Type>,
@@ -581,7 +581,7 @@ fn packed_select(
                 if retained_receiver(
                     value,
                     &receiver.0[0],
-                    matches!(row.target, ir::Implementation::Field(_)),
+                    matches!(row.target, hir::Implementation::Field(_)),
                     tables,
                     prelude,
                     node,
@@ -615,7 +615,7 @@ fn packed_select(
 /// Both metadata roots of each layer, before any priority return.
 fn preflight(
     value: &Value,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     node: usize,
 ) -> Result<(), Faulted> {
     validate_current(value, tables, node)?;
@@ -676,7 +676,7 @@ fn data_only(value: &Value, node: usize) -> Result<bool, Faulted> {
 /// metadata and layers checked, each shared allocation once.
 fn validate_current(
     value: &Value,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     node: usize,
 ) -> Result<(), Faulted> {
     if data_only(value, node)? {
@@ -727,7 +727,7 @@ fn validate_current(
 fn packed_type(
     packed: &Packed,
     target: bool,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     node: usize,
 ) -> Result<Types, Faulted> {
     let (ty, spent) = packed.current_type(target, tables, left());
@@ -753,7 +753,7 @@ fn retained_receiver(
     value: &Value,
     ty: &Type,
     field: bool,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
     node: usize,
 ) -> Result<bool, Faulted> {
@@ -769,11 +769,11 @@ fn retained_receiver(
 fn fit(
     value: &Value,
     ty: &Type,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
     node: usize,
 ) -> Result<bool, Faulted> {
-    let empty = ir::Tables::default();
+    let empty = hir::Tables::default();
     let mut pending =
         vec![(value, Types(vec![copy(&empty, ty, &[], &[], node)?]))];
     // One unit per allocation looked up and one per type it already met.
@@ -874,7 +874,7 @@ fn fit(
 fn fit_nominal<'v>(
     value: &'v Value,
     (ty, index, arguments): (&Type, usize, &[Type]),
-    (tables, prelude): (&ir::Tables, &Prelude),
+    (tables, prelude): (&hir::Tables, &Prelude),
     queue: &mut impl FnMut(
         &'v Value,
         &Type,
@@ -953,7 +953,7 @@ fn fit_nominal<'v>(
 fn opaque(
     value: &Value,
     ty: &Type,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     node: usize,
 ) -> Result<bool, Faulted> {
     if data_only(value, node)? {
@@ -982,9 +982,9 @@ fn opaque(
 fn unpack(
     args: &mut [Value],
     spot: usize,
-    (row, bindings): (&ir::DispatchRow, &[(usize, Type)]),
+    (row, bindings): (&hir::DispatchRow, &[(usize, Type)]),
     (eq, cmp): (bool, bool),
-    (tables, prelude): (&ir::Tables, &Prelude),
+    (tables, prelude): (&hir::Tables, &Prelude),
     node: usize,
 ) -> Result<bool, Faulted> {
     let receiver =
@@ -995,7 +995,7 @@ fn unpack(
     if spot >= args.len() {
         return Ok(true);
     }
-    let field = matches!(row.target, ir::Implementation::Field(_));
+    let field = matches!(row.target, hir::Implementation::Field(_));
     let Some((opened, retained)) =
         open_for(&args[spot], &receiver.0[0], field, tables, prelude, node)?
     else {
@@ -1028,7 +1028,7 @@ fn open_for<'a>(
     value: &'a Value,
     receiver: &Type,
     field: bool,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
     node: usize,
 ) -> Result<Option<(&'a Value, bool)>, Faulted> {
@@ -1065,7 +1065,7 @@ fn comparison_operands(
     spot: usize,
     receiver: &Type,
     (eq, retained): (bool, bool),
-    (tables, prelude): (&ir::Tables, &Prelude),
+    (tables, prelude): (&hir::Tables, &Prelude),
     replace: &mut Vec<(usize, Value)>,
     node: usize,
 ) -> Result<bool, Faulted> {
@@ -1165,7 +1165,7 @@ fn comparison_operands(
 pub(super) fn resource_pair(
     a: &Value,
     b: &Value,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     node: usize,
 ) -> Result<Option<bool>, Faulted> {
     if data_only(a, node)? && data_only(b, node)? {
@@ -1309,7 +1309,7 @@ fn nominals(
 
 fn capture_templates(
     root: &Type,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     node: usize,
 ) -> Result<BTreeMap<usize, Template>, Faulted> {
     let mut pending = Vec::new();
@@ -1413,7 +1413,7 @@ impl Frozen {
 
     fn finish_capture(
         &mut self,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         node: usize,
     ) -> Result<(), Faulted> {
         let summary = self.summary(&self.root.0[0], &[], node)?;
@@ -1648,7 +1648,7 @@ impl Frozen {
     /// The price of `witness`: the type copied over empty tables, each
     /// stamped meaning found among those met so far.
     fn witness(&self, ty: &Type, node: usize) -> Result<(), Faulted> {
-        let empty = ir::Tables::default();
+        let empty = hir::Tables::default();
         let mut stamps: Vec<usize> = Vec::new();
         calls::type_mode(
             (&empty, &mut |index| {
@@ -1688,10 +1688,10 @@ impl Frozen {
     pub(super) fn fits(
         &self,
         value: &Value,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         node: usize,
     ) -> Result<bool, Faulted> {
-        let empty = ir::Tables::default();
+        let empty = hir::Tables::default();
         let root = copy(&empty, &self.root.0[0], &[], &[], node)?;
         let mut pending = vec![(value, Types(vec![root]))];
         let mut seen: BTreeMap<(u8, usize), Vec<Types>> = BTreeMap::new();
@@ -1780,14 +1780,14 @@ impl Frozen {
     fn fits_nominal<'v>(
         &self,
         ty: &Type,
-        (value, tables): (&'v Value, &ir::Tables),
+        (value, tables): (&'v Value, &hir::Tables),
         pending: &mut Vec<(&'v Value, Types)>,
         node: usize,
     ) -> Result<bool, Faulted> {
         let Type::Meaning { index, arguments } = ty else {
             unreachable!("nominal admission")
         };
-        let empty = ir::Tables::default();
+        let empty = hir::Tables::default();
         let template = &self.templates[index];
         let prelude = &self.prelude;
         if template.resource {

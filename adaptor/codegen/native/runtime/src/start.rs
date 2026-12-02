@@ -254,7 +254,7 @@ fn refused(
 fn ran(
     run: fn(&mut Value) -> u32,
     input: Option<Value>,
-    spot: Option<&fipe::ir::Type>,
+    spot: Option<&fipe::hir::Type>,
     line: usize,
 ) -> Result<Value, fipe::vm::Fault> {
     let misfit = input

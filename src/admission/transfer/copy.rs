@@ -6,9 +6,9 @@ use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 
 pub fn pattern(
     meter: &mut TransferMeter,
-    root: &crate::ir::Pattern,
+    root: &crate::hir::Pattern,
 ) -> Result<crate::capture::copier::Patterns, TransferError> {
-    use crate::ir::PatternKind as P;
+    use crate::hir::PatternKind as P;
     let mut pending = Vec::new();
     meter.grow(&mut pending, 1)?;
     pending.push((root, 1_usize));
@@ -16,7 +16,7 @@ pub fn pattern(
         meter.work(1)?;
         meter.depth(depth)?;
         meter.add(TransferBound::Bytes, 17)?;
-        meter.allocation::<crate::ir::Pattern>(8)?;
+        meter.allocation::<crate::hir::Pattern>(8)?;
         let depth = depth.checked_add(1).ok_or_else(invalid)?;
         match &pattern.kind {
             P::Any => (),
@@ -33,7 +33,7 @@ pub fn pattern(
             }
             | P::List(parts)
             | P::Tuple(parts) => {
-                meter.payload::<crate::ir::Pattern>(parts.len())?;
+                meter.payload::<crate::hir::Pattern>(parts.len())?;
                 meter.add(
                     TransferBound::Bytes,
                     if matches!(
@@ -57,7 +57,7 @@ pub fn pattern(
                 constructor: _,
                 fields,
             } => {
-                meter.payload::<(usize, crate::ir::Pattern)>(fields.len())?;
+                meter.payload::<(usize, crate::hir::Pattern)>(fields.len())?;
                 meter.add(
                     TransferBound::Bytes,
                     fields
@@ -72,13 +72,13 @@ pub fn pattern(
             P::Side { good: _, payload } => {
                 meter.add(TransferBound::Bytes, 2)?;
                 if let Some(payload) = payload {
-                    meter.payload::<crate::ir::Pattern>(1)?;
+                    meter.payload::<crate::hir::Pattern>(1)?;
                     meter.grow(&mut pending, 1)?;
                     pending.push((payload, depth));
                 }
             }
             P::Gate { predicate, payload } => {
-                meter.payload::<crate::ir::Pattern>(1)?;
+                meter.payload::<crate::hir::Pattern>(1)?;
                 reserve_predicate(meter, predicate)?;
                 meter.grow(&mut pending, 1)?;
                 pending.push((payload, depth));
@@ -87,7 +87,7 @@ pub fn pattern(
                 meaning: _,
                 payload,
             } => {
-                meter.payload::<crate::ir::Pattern>(1)?;
+                meter.payload::<crate::hir::Pattern>(1)?;
                 meter.add(TransferBound::Bytes, 8)?;
                 meter.grow(&mut pending, 1)?;
                 pending.push((payload, depth));
@@ -221,17 +221,17 @@ pub fn value_depth(
 
 pub fn ir_type(
     meter: &mut TransferMeter,
-    source: &crate::ir::Type,
-) -> Result<crate::ir::owned::Forest, TransferError> {
+    source: &crate::hir::Type,
+) -> Result<crate::hir::owned::Forest, TransferError> {
     reserve_ir_type(meter, source)?;
     Ok(typework::copy_type(source, &Rc::clone(&meter.run))?)
 }
 
 fn reserve_ir_type(
     meter: &mut TransferMeter,
-    source: &crate::ir::Type,
+    source: &crate::hir::Type,
 ) -> Result<(), TransferError> {
-    use crate::ir::Type as T;
+    use crate::hir::Type as T;
     let mut pending = Vec::new();
     meter.grow(&mut pending, 1)?;
     pending.push((source, 1_usize));
@@ -318,17 +318,17 @@ fn reserve_ir_type(
 
 pub fn predicate(
     meter: &mut TransferMeter,
-    source: &crate::ir::Predicate,
-) -> Result<crate::ir::owned::Predicates, TransferError> {
+    source: &crate::hir::Predicate,
+) -> Result<crate::hir::owned::Predicates, TransferError> {
     reserve_predicate(meter, source)?;
     Ok(typework::copy_predicate(source, &Rc::clone(&meter.run))?)
 }
 
 fn reserve_predicate(
     meter: &mut TransferMeter,
-    source: &crate::ir::Predicate,
+    source: &crate::hir::Predicate,
 ) -> Result<(), TransferError> {
-    use crate::ir::Predicate as P;
+    use crate::hir::Predicate as P;
     let mut pending = Vec::new();
     meter.grow(&mut pending, 1)?;
     pending.push((source, 1_usize));
@@ -370,7 +370,7 @@ fn reserve_predicate(
             }
             P::Test { index: _, meanings } => {
                 meter.add(TransferBound::Bytes, 16)?;
-                meter.payload::<crate::ir::Type>(meanings.len())?;
+                meter.payload::<crate::hir::Type>(meanings.len())?;
                 for meaning in meanings {
                     reserve_ir_type(meter, meaning)?;
                 }

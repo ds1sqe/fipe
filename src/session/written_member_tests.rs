@@ -3,7 +3,7 @@ use crate::admission::RunLimits;
 use crate::meter::RunMeter;
 use alloc::rc::Rc;
 
-fn unit(session: &mut Session, text: &str) -> crate::ir::Unit {
+fn unit(session: &mut Session, text: &str) -> crate::hir::Unit {
     let Outcome::Done(report) = session.line(text) else {
         panic!("no files")
     };
@@ -35,10 +35,10 @@ fn every_definition_row_is_delivered_by_both_compilers() {
             let tables = delivered.tables();
             let member = tables.dispatch.iter().find(|member| member.label == label).unwrap();
             let row = member.rows.iter().rev().find(|row| {
-                matches!(&row.receiver, crate::ir::Type::Meaning { index, .. }
+                matches!(&row.receiver, crate::hir::Type::Meaning { index, .. }
                     if tables.meanings[*index].label == "P")
             }).expect("P receiver");
-            let crate::ir::Implementation::Definition { index, .. } = &row.target else {
+            let crate::hir::Implementation::Definition { index, .. } = &row.target else {
                 panic!("written definition for {label}")
             };
             assert!(delivered.written_members.as_ref().unwrap().contains(index), "{label}: {:?}", delivered.written_members);

@@ -30,7 +30,7 @@ fn opaque_parents_keep_concrete_callback_constraints() {
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
         let prelude = Prelude::new(&tables);
-        let expected = ir::Type::Parameter(usize::MAX);
+        let expected = hir::Type::Parameter(usize::MAX);
         let mut valid = InputRoots::collect(
             &values[0],
             &expected,
@@ -88,9 +88,9 @@ fn opaque_callback_parts_share_the_original_parent_binder() {
         .0
         .iter()
         .map(|ty| match ty {
-            ir::Type::Function { parameter, result } => {
+            hir::Type::Function { parameter, result } => {
                 match (&**parameter, &**result) {
-                    (ir::Type::Parameter(a), ir::Type::Parameter(b))
+                    (hir::Type::Parameter(a), hir::Type::Parameter(b))
                         if a == b =>
                     {
                         *a
@@ -108,7 +108,7 @@ fn opaque_callback_parts_share_the_original_parent_binder() {
     let program = machine.program().unwrap();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let expected = ir::Type::Parameter(usize::MAX);
+    let expected = hir::Type::Parameter(usize::MAX);
     let mut valid = InputRoots::collect(
         &values[0],
         &expected,
@@ -173,16 +173,16 @@ fn opaque_polymorphic_children_keep_fixed_results_and_valid_use_specialization()
     )
     .unwrap();
     assert!(
-        matches!(&actual.0[0],ir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(ir::Type::Parameter(a),ir::Type::Parameter(b)) if a==b)),
+        matches!(&actual.0[0],hir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(hir::Type::Parameter(a),hir::Type::Parameter(b)) if a==b)),
         "genuine raw child still has its own polymorphic scheme"
     );
-    let opaque = ir::Type::Parameter(usize::MAX);
-    let concrete = ir::Type::Function {
-        parameter: Box::new(ir::Type::Meaning {
+    let opaque = hir::Type::Parameter(usize::MAX);
+    let concrete = hir::Type::Function {
+        parameter: Box::new(hir::Type::Meaning {
             index: boolean,
             arguments: Vec::new(),
         }),
-        result: Box::new(ir::Type::Meaning {
+        result: Box::new(hir::Type::Meaning {
             index: boolean,
             arguments: Vec::new(),
         }),
@@ -266,7 +266,7 @@ fn opaque_crossed_parent_and_child_binders_require_finite_consistency() {
     let vector = prelude.vec.unwrap();
     let required = &shapes[parent.body].as_ref().unwrap().captures.0[0];
     assert!(
-        matches!(required,ir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(ir::Type::Parameter(a),ir::Type::Meaning {index,arguments}) if *index==vector&&matches!(arguments.as_slice(),[ir::Type::Parameter(b)] if a==b)))
+        matches!(required,hir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(hir::Type::Parameter(a),hir::Type::Meaning {index,arguments}) if *index==vector&&matches!(arguments.as_slice(),[hir::Type::Parameter(b)] if a==b)))
     );
     let actual = crate::admission::machine::closure_callable(
         program,
@@ -276,12 +276,12 @@ fn opaque_crossed_parent_and_child_binders_require_finite_consistency() {
     )
     .unwrap();
     assert!(
-        matches!(&actual.0[0],ir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(ir::Type::Meaning {index,arguments},ir::Type::Parameter(b)) if *index==vector&&matches!(arguments.as_slice(),[ir::Type::Parameter(a)] if a==b)))
+        matches!(&actual.0[0],hir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(hir::Type::Meaning {index,arguments},hir::Type::Parameter(b)) if *index==vector&&matches!(arguments.as_slice(),[hir::Type::Parameter(a)] if a==b)))
     );
     let mut malformed = parent.as_ref().clone();
     malformed.captures[0] = values[1].clone();
     let malformed = Value::Function(Rc::new(malformed));
-    let expected = ir::Type::Parameter(usize::MAX);
+    let expected = hir::Type::Parameter(usize::MAX);
     let mut valid = InputRoots::collect(
         &values[0],
         &expected,
@@ -359,17 +359,17 @@ fn retained_partial_callback_keeps_its_actual_filled_result_constraint() {
         &Rc::new(RunMeter::new(RunLimits::default())),
     )
     .unwrap();
-    let ir::Type::Function { result, .. } = &actual.0[0] else {
+    let hir::Type::Function { result, .. } = &actual.0[0] else {
         panic!("remaining callable")
     };
-    assert!(matches!(&**result,ir::Type::Parameter(_)),"the genuine filled result remains erased until sibling constraints solve it");
+    assert!(matches!(&**result,hir::Type::Parameter(_)),"the genuine filled result remains erased until sibling constraints solve it");
     assert!(child.meanings.is_empty());
     let mut malformed = parent.as_ref().clone();
     malformed.captures[0] = values[1].clone();
     let malformed = Value::Function(Rc::new(malformed));
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let opaque = ir::Type::Parameter(usize::MAX);
+    let opaque = hir::Type::Parameter(usize::MAX);
     let mut valid = InputRoots::collect(
         &values[0],
         &opaque,
@@ -420,20 +420,21 @@ fn retained_alias_scopes_preserve_independent_uses_and_creator_images() {
     let program = machine.program().unwrap();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let integer = ir::Type::Meaning {
+    let integer = hir::Type::Meaning {
         index: prelude.integer.unwrap(),
         arguments: Vec::new(),
     };
-    let string = ir::Type::Meaning {
+    let string = hir::Type::Meaning {
         index: prelude.string.unwrap(),
         arguments: Vec::new(),
     };
     let vector = prelude.vec.unwrap();
     drop(tables);
-    let callable = |parameter: ir::Type, result: ir::Type| ir::Type::Function {
-        parameter: Box::new(parameter),
-        result: Box::new(result),
-    };
+    let callable =
+        |parameter: hir::Type, result: hir::Type| hir::Type::Function {
+            parameter: Box::new(parameter),
+            result: Box::new(result),
+        };
     let mut proof = crate::admission::machine::Prototype::new(Rc::new(
         RunMeter::new(RunLimits::default()),
     ))
@@ -459,7 +460,7 @@ fn retained_alias_scopes_preserve_independent_uses_and_creator_images() {
                 .unwrap(),
             "one generic own image can have independent actual uses"
         );
-        let vector = ir::Type::Meaning {
+        let vector = hir::Type::Meaning {
             index: vector,
             arguments: vec![ty.clone()],
         };
@@ -479,21 +480,21 @@ fn retained_alias_scopes_preserve_independent_uses_and_creator_images() {
         .compare(
             &callable(
                 integer.clone(),
-                ir::Type::Tuple(vec![integer.clone(), integer.clone()])
+                hir::Type::Tuple(vec![integer.clone(), integer.clone()])
             ),
             program,
             &shapes,
             first
         )
         .unwrap());
-    assert!(proof.compare(&callable(string.clone(),ir::Type::Tuple(vec![string.clone(),string.clone()])),program,&shapes,second).unwrap(),"independently created closures do not share a creator solely by numeric spelling");
+    assert!(proof.compare(&callable(string.clone(),hir::Type::Tuple(vec![string.clone(),string.clone()])),program,&shapes,second).unwrap(),"independently created closures do not share a creator solely by numeric spelling");
     assert_eq!(proof.settle().unwrap(), crate::types::LengthState::Settled);
     assert!(
         !proof
             .compare(
                 &callable(
                     integer.clone(),
-                    ir::Type::Tuple(vec![string, integer])
+                    hir::Type::Tuple(vec![string, integer])
                 ),
                 program,
                 &shapes,
@@ -542,7 +543,7 @@ fn solved_retained_parts_keep_nested_callable_constraints() {
         let program = machine.program().unwrap();
         let tables = program.tables.borrow();
         let prelude = Prelude::new(&tables);
-        let opaque = ir::Type::Parameter(usize::MAX);
+        let opaque = hir::Type::Parameter(usize::MAX);
         let mut valid = InputRoots::collect(
             &values[0],
             &opaque,
@@ -700,7 +701,7 @@ fn original_host_returned_value_records_generalization_and_actual_use() {
     assert_eq!(program.bodies[first.body].hidden.len(), 1);
     assert_eq!(shape.creator, 2);
     assert!(
-        matches!((first.meanings.as_slice(),second.meanings.as_slice()),([ir::Type::Parameter(a)],[ir::Type::Parameter(b)]) if a!=b)
+        matches!((first.meanings.as_slice(),second.meanings.as_slice()),([hir::Type::Parameter(a)],[hir::Type::Parameter(b)]) if a!=b)
     );
 }
 
@@ -714,11 +715,11 @@ fn original_distinct_own_formals_preserve_one_shared_structured_image() {
     let program = machine.program().unwrap();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let integer = ir::Type::Meaning {
+    let integer = hir::Type::Meaning {
         index: prelude.integer.unwrap(),
         arguments: Vec::new(),
     };
-    let string = ir::Type::Meaning {
+    let string = hir::Type::Meaning {
         index: prelude.string.unwrap(),
         arguments: Vec::new(),
     };
@@ -731,16 +732,16 @@ fn original_distinct_own_formals_preserve_one_shared_structured_image() {
     };
     assert_eq!(program.bodies[same.body].hidden.len(), 2);
     assert!(
-        matches!(same.meanings.as_slice(),[ir::Type::Parameter(a),ir::Type::Parameter(b)] if a==b)
+        matches!(same.meanings.as_slice(),[hir::Type::Parameter(a),hir::Type::Parameter(b)] if a==b)
     );
     assert!(
-        matches!(structured.meanings.as_slice(),[ir::Type::Meaning {index:a,arguments:x},ir::Type::Meaning {index:b,arguments:y}] if *a==vector&&a==b&&matches!((x.as_slice(),y.as_slice()),([ir::Type::Parameter(p)],[ir::Type::Parameter(q)]) if p==q))
+        matches!(structured.meanings.as_slice(),[hir::Type::Meaning {index:a,arguments:x},hir::Type::Meaning {index:b,arguments:y}] if *a==vector&&a==b&&matches!((x.as_slice(),y.as_slice()),([hir::Type::Parameter(p)],[hir::Type::Parameter(q)]) if p==q))
     );
-    let callable = |left: ir::Type, right: ir::Type| ir::Type::Function {
+    let callable = |left: hir::Type, right: hir::Type| hir::Type::Function {
         parameter: Box::new(left.clone()),
-        result: Box::new(ir::Type::Function {
+        result: Box::new(hir::Type::Function {
             parameter: Box::new(right.clone()),
-            result: Box::new(ir::Type::Tuple(vec![left, right])),
+            result: Box::new(hir::Type::Tuple(vec![left, right])),
         }),
     };
     let mut proof = crate::admission::machine::Prototype::new(Rc::new(
@@ -751,7 +752,7 @@ fn original_distinct_own_formals_preserve_one_shared_structured_image() {
         assert!(proof
             .compare(&callable(ty.clone(), ty.clone()), program, &shapes, same)
             .unwrap());
-        let vector = ir::Type::Meaning {
+        let vector = hir::Type::Meaning {
             index: vector,
             arguments: vec![ty.clone()],
         };
@@ -804,7 +805,7 @@ fn original_alias_images_and_independent_creators_keep_formal_scope_evidence() {
         .position(|id| own.contains(id))
         .expect("original hidden own formal");
     let formal = hidden[position];
-    let ir::Type::Parameter(image) = alias.meanings[position] else {
+    let hir::Type::Parameter(image) = alias.meanings[position] else {
         panic!("original generic alias image: {:?}", alias.meanings)
     };
     assert_ne!(
@@ -813,7 +814,7 @@ fn original_alias_images_and_independent_creators_keep_formal_scope_evidence() {
     );
     assert_eq!(alias.body, vector.body);
     assert!(
-        matches!(&vector.meanings[position],ir::Type::Meaning {arguments,..} if matches!(arguments.as_slice(),[ir::Type::Parameter(_)])),
+        matches!(&vector.meanings[position],hir::Type::Meaning {arguments,..} if matches!(arguments.as_slice(),[hir::Type::Parameter(_)])),
         "a structured original image survives unchanged"
     );
     assert_eq!(first.body, second.body);
@@ -827,7 +828,7 @@ fn original_alias_images_and_independent_creators_keep_formal_scope_evidence() {
         .iter()
         .any(|value| matches!(value,Value::Text(text) if text.as_str()=="s")));
     assert!(
-        matches!((first.meanings.as_slice(),second.meanings.as_slice()),([ir::Type::Parameter(a)],[ir::Type::Parameter(b)]) if a!=b)
+        matches!((first.meanings.as_slice(),second.meanings.as_slice()),([hir::Type::Parameter(a)],[hir::Type::Parameter(b)]) if a!=b)
     );
 }
 
@@ -861,11 +862,11 @@ fn checked_alias_images_preserve_the_existing_formal_and_creator_layout() {
         .expect("original hidden own formal");
     let formal = program.bodies[alias.body].hidden[position];
     assert!(
-        matches!(alias.meanings[position],ir::Type::Parameter(image) if image!=formal)
+        matches!(alias.meanings[position],hir::Type::Parameter(image) if image!=formal)
     );
     assert_eq!(alias.body, vector.body);
     assert!(
-        matches!(&vector.meanings[position],ir::Type::Meaning {arguments,..} if matches!(arguments.as_slice(),[ir::Type::Parameter(_)]))
+        matches!(&vector.meanings[position],hir::Type::Meaning {arguments,..} if matches!(arguments.as_slice(),[hir::Type::Parameter(_)]))
     );
     assert_eq!(first.body, second.body);
     assert!(!Rc::ptr_eq(first, second));
@@ -878,9 +879,9 @@ fn checked_alias_images_preserve_the_existing_formal_and_creator_layout() {
     }
     let prelude = Prelude::new(&tables);
     assert!(
-        matches!(&first.meanings[1],ir::Type::Meaning {index,arguments} if Some(*index)==prelude.integer&&arguments.is_empty())
+        matches!(&first.meanings[1],hir::Type::Meaning {index,arguments} if Some(*index)==prelude.integer&&arguments.is_empty())
     );
     assert!(
-        matches!(&second.meanings[1],ir::Type::Meaning {index,arguments} if Some(*index)==prelude.string&&arguments.is_empty())
+        matches!(&second.meanings[1],hir::Type::Meaning {index,arguments} if Some(*index)==prelude.string&&arguments.is_empty())
     );
 }

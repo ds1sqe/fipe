@@ -64,12 +64,12 @@ fn genuine_zero_length_array_default_still_calls_element_default_once() {
         crate::admission::machine::pending_shape(&machine).unwrap();
     assert!(parameters.is_empty());
     assert_eq!(witnesses.len(), 1);
-    let ir::Type::Meaning { index, arguments } = result else {
+    let hir::Type::Meaning { index, arguments } = result else {
         panic!("Token result")
     };
     assert_eq!(tables.meanings[*index].label, "Token");
     assert!(
-        matches!(arguments.as_slice(),[ir::Type::Meaning {index,..}] if tables.meanings[*index].label=="Integer")
+        matches!(arguments.as_slice(),[hir::Type::Meaning {index,..}] if tables.meanings[*index].label=="Integer")
     );
     let prelude = crate::value::Prelude::new(&tables);
     let reply = Value::Record(Rc::new(Record {

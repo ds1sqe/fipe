@@ -2,7 +2,7 @@
 //! caller reads anything, and the refusal of a combined read-and-run entry.
 use super::{Executable, RunError, RunLimits};
 use crate::meter::RunMeter;
-use crate::{ir, value::Prelude};
+use crate::{hir, value::Prelude};
 use alloc::rc::Rc;
 
 /// Bounded read-only metadata of the one input spot a run's last line
@@ -71,14 +71,14 @@ impl Executable {
 
 /// Describe the input spot `spot` over `tables`.
 pub(super) fn describe(
-    spot: &ir::Type,
-    tables: &ir::Tables,
+    spot: &hir::Type,
+    tables: &hir::Tables,
     prelude: &Prelude,
     meter: &RunMeter,
 ) -> Result<InputDescriptor, RunError> {
     let meaning = |ty| -> Result<_, RunError> {
         match fixed(ty, tables, meter)? {
-            ir::Type::Meaning { index, arguments } => {
+            hir::Type::Meaning { index, arguments } => {
                 Ok(Some((Some(*index), arguments.as_slice())))
             }
             _ => Ok(None),
@@ -102,14 +102,14 @@ pub(super) fn describe(
 /// `ty` with every session meaning a later line fixed followed. Each step
 /// pays, so a cycle of fixings exhausts the meter.
 fn fixed<'a>(
-    mut ty: &'a ir::Type,
-    tables: &'a ir::Tables,
+    mut ty: &'a hir::Type,
+    tables: &'a hir::Tables,
     meter: &RunMeter,
-) -> Result<&'a ir::Type, RunError> {
+) -> Result<&'a hir::Type, RunError> {
     loop {
         meter.work(1)?;
         match ty {
-            ir::Type::Session(index) => {
+            hir::Type::Session(index) => {
                 match tables.session_meanings.get(*index) {
                     Some(Some(next)) => ty = next,
                     _ => return Ok(ty),

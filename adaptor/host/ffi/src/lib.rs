@@ -16,7 +16,7 @@ use fipe::{
     admission::{self, Entry, Interface, Invocation, Transport},
     decl::{self, Declarations},
     embed::Request,
-    ir::{Tables, Type},
+    hir::{Tables, Type},
     resolve::Origin,
     types,
     value::{Prelude, Value},

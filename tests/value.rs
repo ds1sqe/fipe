@@ -2,7 +2,7 @@ mod common;
 
 use alloc::rc::Rc;
 use fipe::{
-    ir,
+    hir,
     value::{Prelude, Record, Value},
 };
 
@@ -33,7 +33,7 @@ const fn lcg(state: &mut u64) -> u64 {
 }
 
 /// The meaning index of a label in the unit's tables.
-fn meaning(tables: &ir::Tables, label: &str) -> usize {
+fn meaning(tables: &hir::Tables, label: &str) -> usize {
     tables
         .meanings
         .iter()
@@ -44,7 +44,7 @@ fn meaning(tables: &ir::Tables, label: &str) -> usize {
 /// A number form: `Whole` of an integer, or `Fraction` of digits and an
 /// exponent, with empty affixes.
 fn form(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     whole: Option<Value>,
     fraction: Option<(Value, Value)>,
 ) -> Value {
@@ -67,7 +67,7 @@ fn form(
     }))
 }
 
-fn unit() -> ir::Unit {
+fn unit() -> hir::Unit {
     common::pipeline::checked(NAMING)
 }
 
@@ -123,7 +123,7 @@ mod text;
 
 #[test]
 fn hidden_meaning_preserves_borrowed_type_debug_and_single_rc_alias() {
-    let ty = ir::Type::Tuple(vec![ir::Type::Unit, ir::Type::Unit]);
+    let ty = hir::Type::Tuple(vec![hir::Type::Unit, hir::Type::Unit]);
     let expected_debug = format!("{ty:?}");
     let witness = Rc::new(fipe::value::Meaning::new(ty.clone()));
     assert_eq!(witness.as_type(), &ty);
@@ -149,9 +149,9 @@ fn hidden_meaning_preserves_borrowed_type_debug_and_single_rc_alias() {
 
 #[test]
 fn raw_tables_require_explicit_prelude_identity() {
-    let mut tables = ir::Tables::default();
+    let mut tables = hir::Tables::default();
     tables.namespaces.push("prelude".into());
-    tables.meanings.push(ir::Meaning {
+    tables.meanings.push(hir::Meaning {
         parameter_kinds: Vec::new(),
         resource: false,
         namespace: 0,

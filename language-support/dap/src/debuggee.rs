@@ -15,7 +15,7 @@ use crate::{
 use fipe::{
     admission::{AcquireError, Executable, RunView},
     embed::Request,
-    ir::{Kind, Tables},
+    hir::{Kind, Tables},
     value::{structural::show, Prelude, Value},
     vm::{Fault, Frame, Stop},
 };

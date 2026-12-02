@@ -1,5 +1,5 @@
 use super::{
-    context_witnesses, default_target, extend_parameters, ir, row_target,
+    context_witnesses, default_target, extend_parameters, hir, row_target,
     selected_row_references, DefaultTarget, Forest, PreparedProgram, Rc,
     RunBound, RunMeter, Type,
 };
@@ -100,7 +100,7 @@ pub fn dispatched_adapter_context(
                     .and_then(|member| member.rows.get(selected.row))
                     .ok_or_else(invalid)?;
                 return Ok(match row.target {
-                    ir::Implementation::Declared(declaration)
+                    hir::Implementation::Declared(declaration)
                         if row.receiver_spot.is_none() =>
                     {
                         Some(DispatchedRow::Declared(declaration))
@@ -187,7 +187,7 @@ pub fn dispatched_adapter_context(
             .get(*member)
             .and_then(|member| member.rows.get(selected.row))
             .ok_or_else(invalid)?;
-        if let ir::Implementation::Field(index) = row.target {
+        if let hir::Implementation::Field(index) = row.target {
             // A packed field receiver opens first; that opening stays unmodeled.
             return Ok((!matches!(
                 receiver,
@@ -466,8 +466,8 @@ pub fn walked_row(
         // A prelude declaration is an intrinsic the walk keeps structural;
         // any other declared row is a host's written row.
         let written = match row.target {
-            ir::Implementation::Definition { .. } => Some(true),
-            ir::Implementation::Declared(declaration) => (Some(
+            hir::Implementation::Definition { .. } => Some(true),
+            hir::Implementation::Declared(declaration) => (Some(
                 tables
                     .declarations
                     .get(declaration)
@@ -562,7 +562,7 @@ pub fn sum_zero_target(
         };
         let row = &tables.dispatch[member].rows[selected.row];
         if row.input_contract.is_some()
-            || !matches!(row.target, ir::Implementation::Definition { .. })
+            || !matches!(row.target, hir::Implementation::Definition { .. })
         {
             return Ok(None);
         }

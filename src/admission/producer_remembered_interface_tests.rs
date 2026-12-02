@@ -256,7 +256,7 @@ fn comparisons_match_fresh_ones(warm: &CheckedSession) {
         Limits::default(),
     );
     for (index, verdict) in declarations {
-        let declaration = ir::Declaration {
+        let declaration = hir::Declaration {
             index,
             ..warm
                 .source

@@ -1,4 +1,4 @@
-use super::{ir, Index, Origin, Rc, RefCell, Shape, TypeName, Vec};
+use super::{hir, Index, Origin, Rc, RefCell, Shape, TypeName, Vec};
 use alloc::collections::BTreeMap;
 use core::cell::{Ref, RefMut};
 
@@ -99,10 +99,10 @@ impl Journal {
 /// with what was there.
 #[derive(Clone, Debug)]
 enum Undo {
-    Meaning(usize, ir::Meaning),
-    SessionMeaning(usize, Option<ir::Type>),
-    SlotEntry(usize, ir::Slot),
-    Node(usize, ir::Node),
+    Meaning(usize, hir::Meaning),
+    SessionMeaning(usize, Option<hir::Type>),
+    SlotEntry(usize, hir::Slot),
+    Node(usize, hir::Node),
     Rows(usize, usize),
     Slot((Origin, crate::token::Span), Option<usize>),
     Shape(TypeName, Option<(Origin, Shape)>),
@@ -207,7 +207,7 @@ impl Index {
 /// a write out of `rollback` and `withdraw`.
 #[derive(Clone, Debug, Default)]
 pub struct Store {
-    tables: Rc<RefCell<ir::Tables>>,
+    tables: Rc<RefCell<hir::Tables>>,
     /// Collected only while emitting a session line; scripts need no delivery.
     written_members: Option<Vec<usize>>,
     slots: BTreeMap<(Origin, crate::token::Span), usize>,
@@ -271,7 +271,7 @@ impl Store {
         }
     }
 
-    pub fn capture_host_target(&self, target: crate::ir::IndexedTarget) {
+    pub fn capture_host_target(&self, target: crate::hir::IndexedTarget) {
         if target.origin == Origin::Prelude
             || self.tables().host_targets.contains(&target)
         {
@@ -286,7 +286,7 @@ impl Store {
     }
 
     /// The tables, for reading.
-    pub fn tables(&self) -> Ref<'_, ir::Tables> {
+    pub fn tables(&self) -> Ref<'_, hir::Tables> {
         self.tables.borrow()
     }
 
@@ -299,7 +299,7 @@ impl Store {
     }
 
     /// The tables an emitted unit shares with later stages.
-    pub fn unit(&self) -> Rc<RefCell<ir::Tables>> {
+    pub fn unit(&self) -> Rc<RefCell<hir::Tables>> {
         Rc::clone(&self.tables)
     }
 
@@ -363,27 +363,27 @@ impl Store {
     }
 
     append! {
-        push_instantiation: instantiations, ir::Instantiation;
-        push_host_target: host_targets, crate::ir::IndexedTarget;
-        push_host_use: host_uses, crate::ir::IndexedUse;
-        push_host_row: host_rows, crate::ir::IndexedRow;
+        push_instantiation: instantiations, hir::Instantiation;
+        push_host_target: host_targets, crate::hir::IndexedTarget;
+        push_host_use: host_uses, crate::hir::IndexedUse;
+        push_host_row: host_rows, crate::hir::IndexedRow;
         push_host_checked: host_checked, crate::typed::DeclaredExpression;
         push_key: keys, alloc::string::String;
-        push_meaning: meanings, ir::Meaning;
-        push_dispatch: dispatch, ir::Dispatch;
-        push_definition: definitions, ir::Definition;
-        push_declaration: declarations, ir::Declaration;
-        push_module: modules, ir::Module;
-        push_test: tests, ir::Test;
-        push_entry: entries, ir::Entry;
-        push_node: nodes, ir::Node;
-        push_slot: slots, ir::Slot;
-        push_session_meaning: session_meanings, Option<ir::Type>;
+        push_meaning: meanings, hir::Meaning;
+        push_dispatch: dispatch, hir::Dispatch;
+        push_definition: definitions, hir::Definition;
+        push_declaration: declarations, hir::Declaration;
+        push_module: modules, hir::Module;
+        push_test: tests, hir::Test;
+        push_entry: entries, hir::Entry;
+        push_node: nodes, hir::Node;
+        push_slot: slots, hir::Slot;
+        push_session_meaning: session_meanings, Option<hir::Type>;
     }
 
     /// Journal a write, when a line may be refused and what it changes
     /// stood before the line.
-    fn note(&mut self, undo: impl FnOnce(&ir::Tables, &Mark) -> Option<Undo>) {
+    fn note(&mut self, undo: impl FnOnce(&hir::Tables, &Mark) -> Option<Undo>) {
         if let Some(Journal { mark, undos }) = &mut self.journal {
             if let Some(undo) = undo(&self.tables.borrow(), mark) {
                 undos.push(undo);
@@ -410,7 +410,7 @@ impl Store {
     }
 
     /// A node to rewrite.
-    pub fn node_mut(&mut self, index: usize) -> RefMut<'_, ir::Node> {
+    pub fn node_mut(&mut self, index: usize) -> RefMut<'_, hir::Node> {
         self.note(|tables, mark| {
             (index < mark.nodes)
                 .then(|| Undo::Node(index, tables.nodes[index].clone()))
@@ -419,7 +419,7 @@ impl Store {
     }
 
     /// A meaning to fill.
-    pub fn meaning_mut(&mut self, index: usize) -> RefMut<'_, ir::Meaning> {
+    pub fn meaning_mut(&mut self, index: usize) -> RefMut<'_, hir::Meaning> {
         self.note(|tables, mark| {
             (index < mark.meanings)
                 .then(|| Undo::Meaning(index, tables.meanings[index].clone()))
@@ -430,7 +430,7 @@ impl Store {
     }
 
     /// A slot to complete.
-    pub fn slot_mut(&mut self, index: usize) -> RefMut<'_, ir::Slot> {
+    pub fn slot_mut(&mut self, index: usize) -> RefMut<'_, hir::Slot> {
         self.note(|tables, mark| {
             (index < mark.slots)
                 .then(|| Undo::SlotEntry(index, tables.slots[index].clone()))
@@ -442,7 +442,7 @@ impl Store {
     pub fn session_meaning_mut(
         &mut self,
         slot: usize,
-    ) -> RefMut<'_, Option<ir::Type>> {
+    ) -> RefMut<'_, Option<hir::Type>> {
         self.note(|tables, mark| {
             (slot < mark.session_meanings).then(|| {
                 Undo::SessionMeaning(
@@ -457,13 +457,13 @@ impl Store {
     }
 
     /// Add a row to a dispatch table.
-    pub fn push_row(&mut self, dispatch: usize, row: ir::DispatchRow) {
+    pub fn push_row(&mut self, dispatch: usize, row: hir::DispatchRow) {
         self.note(|tables, mark| {
             (dispatch < mark.dispatch).then(|| {
                 Undo::Rows(dispatch, tables.dispatch[dispatch].rows.len())
             })
         });
-        if let (Some(written), ir::Implementation::Definition { index, .. }) =
+        if let (Some(written), hir::Implementation::Definition { index, .. }) =
             (&mut self.written_members, &row.target)
         {
             written.push(*index);
@@ -557,7 +557,7 @@ impl Store {
 
 /// The original table writes are shared by source withdrawal and its pure plan.
 /// An undo of the index's own collections is handed back unapplied.
-fn restore_table(tables: &mut ir::Tables, undo: Undo) -> Option<Undo> {
+fn restore_table(tables: &mut hir::Tables, undo: Undo) -> Option<Undo> {
     match undo {
         Undo::Meaning(index, meaning) => tables.meanings[index] = meaning,
         Undo::SessionMeaning(slot, value) => {
@@ -573,7 +573,7 @@ fn restore_table(tables: &mut ir::Tables, undo: Undo) -> Option<Undo> {
     }
     None
 }
-fn truncate_tables(tables: &mut ir::Tables, mark: &Mark) {
+fn truncate_tables(tables: &mut hir::Tables, mark: &Mark) {
     tables.host_targets.truncate(mark.host_targets);
     tables.instantiations.truncate(mark.instantiations);
     tables.host_uses.truncate(mark.host_uses);

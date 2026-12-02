@@ -32,7 +32,7 @@ fn deferred_domain_inspection_never_omits_strict_membership_or_payload() {
     let packed = Value::Packed(Rc::new(
         Packed::from_data(source.clone(), symbolic.clone(), &payload).unwrap(),
     ));
-    let tables = ir::Tables::default();
+    let tables = hir::Tables::default();
     let prelude = crate::value::Prelude::new(&tables);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
     assert!(!visit_typed(

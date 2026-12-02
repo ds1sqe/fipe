@@ -108,7 +108,7 @@ fn repeated_function_guards_preserve_actual_bound_aliases_and_order() {
         .iter()
         .filter(|guard| {
             guard.spot == 2
-                && matches!(guard.predicate, ir::Predicate::Function { .. })
+                && matches!(guard.predicate, hir::Predicate::Function { .. })
         })
         .collect::<Vec<_>>();
     assert_eq!(selected.len(), 1);
@@ -188,7 +188,7 @@ fn repeated_function_guards_preserve_actual_bound_aliases_and_order() {
                             guard.spot != 2
                                 || !matches!(
                                     guard.predicate,
-                                    ir::Predicate::Function { .. }
+                                    hir::Predicate::Function { .. }
                                 )
                         })
                         .collect::<Vec<_>>();
@@ -302,11 +302,11 @@ fn repeated_function_guards_preserve_actual_bound_aliases_and_order() {
                                 guard.spot == 2
                                     && matches!(
                                         guard.predicate,
-                                        ir::Predicate::Function { .. }
+                                        hir::Predicate::Function { .. }
                                     )
                             })
                             .unwrap();
-                        let ir::Predicate::Function { parameter, .. } =
+                        let hir::Predicate::Function { parameter, .. } =
                             &selected.predicate
                         else {
                             panic!("original Function contract");
@@ -344,9 +344,9 @@ fn repeated_function_guards_preserve_actual_bound_aliases_and_order() {
     let fuel = machine.charged();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Unit),
-        result: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Unit),
+        result: Box::new(hir::Type::Meaning {
             index: prelude.integer.unwrap(),
             arguments: Vec::new(),
         }),
@@ -663,9 +663,9 @@ fn emitted_guard_mapping(known_receiver: bool) {
     let program = machine.program().unwrap();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Unit),
-        result: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Unit),
+        result: Box::new(hir::Type::Meaning {
             index: prelude.integer.unwrap(),
             arguments: Vec::new(),
         }),

@@ -8,7 +8,7 @@ use super::{
     Flow, Machine, Return,
 };
 use crate::{
-    ir, mir,
+    hir, mir,
     typed::lowering::Projection,
     value::{typework, Value},
 };
@@ -60,7 +60,7 @@ impl Machine {
     pub(super) fn predicate_witnesses(
         &mut self,
         program: &mir::Program,
-        predicate: &ir::Predicate,
+        predicate: &hir::Predicate,
         entry: bool,
     ) -> Result<super::resource::Witnesses, crate::value::Reason> {
         let work = self.resource_work();
@@ -123,7 +123,7 @@ impl Machine {
         node: usize,
     ) -> Result<Flow, crate::value::Reason> {
         let guard = job.guard();
-        if let (Value::Function(closure), ir::Predicate::Function { .. }) =
+        if let (Value::Function(closure), hir::Predicate::Function { .. }) =
             (&value, &guard.predicate)
         {
             let guarded = self.guard_with_witnesses(
@@ -162,7 +162,7 @@ impl Machine {
         program: &crate::mir::Program,
         closure: &crate::value::Closure,
         entry: usize,
-        predicate: &ir::Predicate,
+        predicate: &hir::Predicate,
     ) -> Result<Value, crate::value::Reason> {
         let witnesses = self.predicate_witnesses(program, predicate, true)?;
         self.guard_with_witnesses(
@@ -176,7 +176,7 @@ impl Machine {
         program: &crate::mir::Program,
         closure: &crate::value::Closure,
         entry: usize,
-        predicate: &ir::Predicate,
+        predicate: &hir::Predicate,
         witnesses: &super::resource::Witnesses,
     ) -> Result<Value, crate::value::Reason> {
         let work = self.resource_work();
@@ -400,15 +400,15 @@ impl Machine {
         program: &mir::Program,
         closure: &mut crate::value::Closure,
         entry: usize,
-        mut predicate: &ir::Predicate,
+        mut predicate: &hir::Predicate,
         witnesses: &super::resource::Witnesses,
     ) -> Result<(), crate::value::Reason> {
         let mut spot = closure.filled.len();
-        while let ir::Predicate::Function { parameter, result } = predicate {
+        while let hir::Predicate::Function { parameter, result } = predicate {
             let work = self.resource_work();
             let copied = (|| {
                 work.pay(1)?;
-                if **parameter == ir::Predicate::All(Vec::new()) {
+                if **parameter == hir::Predicate::All(Vec::new()) {
                     return Ok(None);
                 }
                 work.pay(2)?;
@@ -439,8 +439,8 @@ impl Machine {
     pub(super) fn snapshot_predicate(
         &mut self,
         program: &mir::Program,
-        predicate: &ir::Predicate,
-    ) -> Result<crate::ir::owned::Predicates, crate::value::Reason> {
+        predicate: &hir::Predicate,
+    ) -> Result<crate::hir::owned::Predicates, crate::value::Reason> {
         let work = self.resource_work();
         let copied = typework::predicate::copy_predicate(
             predicate,
@@ -453,7 +453,7 @@ impl Machine {
     pub(super) fn owned_predicate_run(
         &mut self,
         program: &mir::Program,
-        predicate: crate::ir::owned::Predicates,
+        predicate: crate::hir::owned::Predicates,
         values: Vec<Value>,
         after: After,
         witnesses: super::resource::Witnesses,

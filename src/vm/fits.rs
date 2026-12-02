@@ -5,7 +5,7 @@
 //! any value of its kind, an opaque type any data the Host could build.
 use crate::value::typework::{self, materialize};
 use crate::{
-    ir,
+    hir,
     value::{current, Prelude, Value},
 };
 use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
@@ -15,8 +15,8 @@ use core::fmt::Write as _;
 /// work list, so a deep value grows the list, not the Rust stack.
 pub(super) fn fits(
     value: &Value,
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     prelude: &Prelude,
     meter: &typework::Work,
 ) -> Result<bool, crate::value::Reason> {
@@ -30,8 +30,8 @@ enum Mode {
 }
 pub(super) fn source_receiver(
     value: &Value,
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     prelude: &Prelude,
     meter: &typework::Work,
 ) -> Result<bool, crate::value::Reason> {
@@ -39,9 +39,9 @@ pub(super) fn source_receiver(
 }
 pub(super) fn retained_receiver(
     value: &Value,
-    ty: &ir::Type,
+    ty: &hir::Type,
     field: bool,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
     meter: &typework::Work,
 ) -> Result<bool, crate::value::Reason> {
@@ -52,8 +52,8 @@ pub(super) fn retained_receiver(
 }
 fn fit(
     value: &Value,
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     prelude: &Prelude,
     meter: &typework::Work,
     mode: Mode,
@@ -71,24 +71,24 @@ fn fit(
 
 /// A proof-owned source projection; deferred membership still needs a certificate.
 pub struct PackedExpectation {
-    pub(crate) source: crate::ir::owned::Forest,
+    pub(crate) source: crate::hir::owned::Forest,
     pub(crate) defer: bool,
 }
 /// Inspect domains with scoped Packed evidence. The second result flags an
 /// unresolved membership obligation, never successful admission.
 pub fn inspect<'a>(
     value: &'a Value,
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     prelude: &Prelude,
     meter: &typework::Work,
     visit: impl FnMut(
         &'a Value,
-        crate::ir::owned::Forest,
+        crate::hir::owned::Forest,
     ) -> Result<(), crate::value::Reason>,
     packed: impl FnMut(
         &'a Value,
-        &[ir::Type],
+        &[hir::Type],
         &crate::value::Packed,
     )
         -> Result<Option<PackedExpectation>, crate::value::Reason>,
@@ -105,23 +105,23 @@ pub fn inspect<'a>(
 
 fn visit<'a>(
     value: &'a Value,
-    ty: &ir::Type,
-    context: (&ir::Tables, &Prelude, &typework::Work),
+    ty: &hir::Type,
+    context: (&hir::Tables, &Prelude, &typework::Work),
     mode: Mode,
     mut visit: impl FnMut(
         &'a Value,
-        crate::ir::owned::Forest,
+        crate::hir::owned::Forest,
     ) -> Result<(), crate::value::Reason>,
     mut packed: impl FnMut(
         &'a Value,
-        &[ir::Type],
+        &[hir::Type],
         &crate::value::Packed,
     ) -> Result<
         Option<PackedExpectation>,
         crate::value::Reason,
     >,
 ) -> Result<(bool, bool), crate::value::Reason> {
-    use crate::ir::owned::Forest;
+    use crate::hir::owned::Forest;
     let (tables, prelude, meter) = context;
     let ordinary = meter.independent();
     let paid =
@@ -130,7 +130,7 @@ fn visit<'a>(
         } else {
             &ordinary
         };
-    let captured = ir::Tables::default();
+    let captured = hir::Tables::default();
     let syntax = if matches!(mode, Mode::Ordinary) {
         tables
     } else {
@@ -199,11 +199,11 @@ fn visit<'a>(
 
 #[derive(Clone, Copy)]
 struct Fit<'a> {
-    tables: &'a ir::Tables,
+    tables: &'a hir::Tables,
     prelude: &'a Prelude,
     paid: &'a typework::Work,
     scan: &'a typework::Work,
-    syntax: &'a ir::Tables,
+    syntax: &'a hir::Tables,
     mode: Mode,
 }
 impl Fit<'_> {
@@ -227,11 +227,11 @@ impl Fit<'_> {
     fn part<'a>(
         &self,
         value: &'a Value,
-        ty: &ir::Type,
-        pending: &mut Vec<(&'a Value, crate::ir::owned::Forest)>,
+        ty: &hir::Type,
+        pending: &mut Vec<(&'a Value, crate::hir::owned::Forest)>,
         packed_policy: &mut impl FnMut(
             &'a Value,
-            &[ir::Type],
+            &[hir::Type],
             &crate::value::Packed,
         ) -> Result<
             Option<PackedExpectation>,
@@ -241,9 +241,9 @@ impl Fit<'_> {
     ) -> Result<bool, crate::value::Reason> {
         let Self { paid, syntax, .. } = *self;
         let mut queue =
-            |value, part: &ir::Type| -> Result<(), crate::value::Reason> {
+            |value, part: &hir::Type| -> Result<(), crate::value::Reason> {
                 paid.layout_edges(1)?;
-                paid.transfer_vec::<(&Value, crate::ir::owned::Forest)>(1)?;
+                paid.transfer_vec::<(&Value, crate::hir::owned::Forest)>(1)?;
                 pending.push((
                     value,
                     materialize(part, &[], &[], syntax, paid, &mut Ok)?,
@@ -251,18 +251,18 @@ impl Fit<'_> {
                 Ok(())
             };
         Ok(match (ty, value) {
-            (ir::Type::Unit, Value::Unit)
-            | (ir::Type::Function { .. }, Value::Function(_)) => true,
+            (hir::Type::Unit, Value::Unit)
+            | (hir::Type::Function { .. }, Value::Function(_)) => true,
             (
-                ir::Type::Parameter(_)
-                | ir::Type::Session(_)
-                | ir::Type::Number(_)
-                | ir::Type::All(_)
-                | ir::Type::Not(_)
-                | ir::Type::Sum(_),
+                hir::Type::Parameter(_)
+                | hir::Type::Session(_)
+                | hir::Type::Number(_)
+                | hir::Type::All(_)
+                | hir::Type::Not(_)
+                | hir::Type::Sum(_),
                 _,
             ) => self.data_only(value)?,
-            (ir::Type::Tuple(parts), Value::Tuple(values)) => {
+            (hir::Type::Tuple(parts), Value::Tuple(values)) => {
                 if parts.len() == values.len() {
                     for (part, value) in parts.iter().zip(values.iter()) {
                         queue(value, part)?;
@@ -272,8 +272,8 @@ impl Fit<'_> {
                     false
                 }
             }
-            (ir::Type::Array { element, length }, Value::Seq(values)) => {
-                if matches!(length.as_ref(),ir::Type::Number(n) if n.to_u64()!=u64::try_from(values.len()).ok())
+            (hir::Type::Array { element, length }, Value::Seq(values)) => {
+                if matches!(length.as_ref(),hir::Type::Number(n) if n.to_u64()!=u64::try_from(values.len()).ok())
                 {
                     false
                 } else {
@@ -283,7 +283,7 @@ impl Fit<'_> {
                     true
                 }
             }
-            (ir::Type::Packed(parts), Value::Packed(packed)) => {
+            (hir::Type::Packed(parts), Value::Packed(packed)) => {
                 let projected = packed_policy(value, parts, packed)?;
                 let source = if let Some(projected) = &projected {
                     if projected.source.0.len() != 1 {
@@ -316,7 +316,7 @@ impl Fit<'_> {
                     false
                 }
             }
-            (ir::Type::Meaning { index, arguments }, value) => {
+            (hir::Type::Meaning { index, arguments }, value) => {
                 return self.nominal(value, ty, (*index, arguments), pending);
             }
             _ => false,
@@ -325,9 +325,9 @@ impl Fit<'_> {
     fn nominal<'a>(
         &self,
         value: &'a Value,
-        ty: &ir::Type,
-        nominal: (usize, &[ir::Type]),
-        pending: &mut Vec<(&'a Value, crate::ir::owned::Forest)>,
+        ty: &hir::Type,
+        nominal: (usize, &[hir::Type]),
+        pending: &mut Vec<(&'a Value, crate::hir::owned::Forest)>,
     ) -> Result<bool, crate::value::Reason> {
         let Self {
             tables,
@@ -340,9 +340,9 @@ impl Fit<'_> {
         let (index, arguments) = nominal;
         let index = &index;
         let mut queue =
-            |value, part: &ir::Type| -> Result<(), crate::value::Reason> {
+            |value, part: &hir::Type| -> Result<(), crate::value::Reason> {
                 paid.layout_edges(1)?;
-                paid.transfer_vec::<(&Value, crate::ir::owned::Forest)>(1)?;
+                paid.transfer_vec::<(&Value, crate::hir::owned::Forest)>(1)?;
                 pending.push((
                     value,
                     materialize(part, &[], &[], syntax, paid, &mut Ok)?,
@@ -392,7 +392,7 @@ impl Fit<'_> {
                         constructor.fields.iter().zip(&record.fields)
                     {
                         paid.layout_edges(1)?;
-                        paid.transfer_vec::<(&Value, crate::ir::owned::Forest)>(1)?;
+                        paid.transfer_vec::<(&Value, crate::hir::owned::Forest)>(1)?;
                         pending.push((
                             value,
                             materialize(
@@ -419,7 +419,7 @@ impl Fit<'_> {
     fn opaque(
         &self,
         value: &Value,
-        ty: &ir::Type,
+        ty: &hir::Type,
     ) -> Result<bool, crate::value::Reason> {
         let Self {
             tables, paid, mode, ..
@@ -460,18 +460,18 @@ impl Fit<'_> {
 // every Host namespace when one needs it.
 pub(super) fn host_built(
     value: &Value,
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     work: &typework::Work,
 ) -> Result<bool, crate::value::Reason> {
-    let ir::Type::Meaning { index, .. } = ty else {
+    let hir::Type::Meaning { index, .. } = ty else {
         return Ok(false);
     };
     let Some(home) = tables.meanings.get(*index).map(|m| m.namespace) else {
         return Ok(false);
     };
     if let Value::Packed(packed) = value {
-        if crate::ir::owned::type_equal(packed.target_type(), ty) {
+        if crate::hir::owned::type_equal(packed.target_type(), ty) {
             work.pay(1)?;
             return Ok(true);
         }
@@ -511,27 +511,27 @@ pub(super) fn host_built(
     }
     while let Some(ty) = types.pop() {
         match ty {
-            ir::Type::Meaning { index, arguments } => {
+            hir::Type::Meaning { index, arguments } => {
                 if !host(*index) {
                     return Ok(false);
                 }
                 types.extend(arguments);
             }
-            ir::Type::Tuple(parts)
-            | ir::Type::Packed(parts)
-            | ir::Type::All(parts)
-            | ir::Type::Sum(parts) => types.extend(parts),
-            ir::Type::Array { element, length } => {
+            hir::Type::Tuple(parts)
+            | hir::Type::Packed(parts)
+            | hir::Type::All(parts)
+            | hir::Type::Sum(parts) => types.extend(parts),
+            hir::Type::Array { element, length } => {
                 types.extend([&**element, &**length]);
             }
-            ir::Type::Function { parameter, result } => {
+            hir::Type::Function { parameter, result } => {
                 types.extend([&**parameter, &**result]);
             }
-            ir::Type::Not(inner) => types.push(inner),
-            ir::Type::Unit
-            | ir::Type::Parameter(_)
-            | ir::Type::Session(_)
-            | ir::Type::Number(_) => {}
+            hir::Type::Not(inner) => types.push(inner),
+            hir::Type::Unit
+            | hir::Type::Parameter(_)
+            | hir::Type::Session(_)
+            | hir::Type::Number(_) => {}
         }
     }
     Ok(true)
@@ -540,14 +540,14 @@ pub(super) fn host_built(
 /// A type in the language's spelling, with an article: `an Integer`,
 /// `a Vec<String>`, `a ()`.
 #[cfg(test)]
-fn named(ty: &ir::Type, tables: &ir::Tables) -> String {
+fn named(ty: &hir::Type, tables: &hir::Tables) -> String {
     named_with(ty, tables, &typework::Work::new(None))
         .expect("ordinary type spelling")
 }
 
 pub(super) fn named_with(
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     work: &typework::Work,
 ) -> Result<String, crate::value::Reason> {
     let spelled = spell_with(ty, tables, work)?;
@@ -565,7 +565,7 @@ pub(super) fn named_with(
 }
 
 #[cfg(test)]
-fn spell(ty: &ir::Type, tables: &ir::Tables) -> String {
+fn spell(ty: &hir::Type, tables: &hir::Tables) -> String {
     spell_with(ty, tables, &typework::Work::new(None))
         .expect("ordinary type spelling")
 }
@@ -574,13 +574,13 @@ fn spell(ty: &ir::Type, tables: &ir::Tables) -> String {
     reason = "one worklist spelling with an arm per type variant"
 )]
 fn spell_with(
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     work: &typework::Work,
 ) -> Result<String, crate::value::Reason> {
     use crate::value::Reason;
     enum Job<'a> {
-        Read(&'a ir::Type, bool),
+        Read(&'a hir::Type, bool),
         Text(&'a str),
     }
     let mut out = String::new();
@@ -599,43 +599,46 @@ fn spell_with(
         work.edges(16)?;
         work.proof(16)?;
         let pending = match ty {
-            ir::Type::Meaning { arguments, .. }
-            | ir::Type::Tuple(arguments)
-            | ir::Type::Packed(arguments)
-            | ir::Type::All(arguments)
-            | ir::Type::Sum(arguments) => arguments
+            hir::Type::Meaning { arguments, .. }
+            | hir::Type::Tuple(arguments)
+            | hir::Type::Packed(arguments)
+            | hir::Type::All(arguments)
+            | hir::Type::Sum(arguments) => arguments
                 .len()
                 .checked_mul(2)
                 .and_then(|n| n.checked_add(3))
                 .ok_or(Reason::Budget)?,
-            ir::Type::Function { .. } | ir::Type::Array { .. } => 5,
-            ir::Type::Not(_) | ir::Type::Session(_) => 2,
-            ir::Type::Unit | ir::Type::Number(_) | ir::Type::Parameter(_) => 1,
+            hir::Type::Function { .. } | hir::Type::Array { .. } => 5,
+            hir::Type::Not(_) | hir::Type::Session(_) => 2,
+            hir::Type::Unit
+            | hir::Type::Number(_)
+            | hir::Type::Parameter(_) => 1,
         };
         work.edges(pending)?;
         work.proof(u64::try_from(pending).unwrap_or(u64::MAX))?;
         let wrap = grouped
             && matches!(
                 ty,
-                ir::Type::Tuple(_)
-                    | ir::Type::Function { .. }
-                    | ir::Type::Packed(_)
-                    | ir::Type::All(_)
-                    | ir::Type::Sum(_)
+                hir::Type::Tuple(_)
+                    | hir::Type::Function { .. }
+                    | hir::Type::Packed(_)
+                    | hir::Type::All(_)
+                    | hir::Type::Sum(_)
             );
         if wrap {
             out.push('(');
             jobs.push(Job::Text(")"));
         }
         match ty {
-            ir::Type::Unit => out.push_str("()"),
-            ir::Type::Parameter(_) => out.push('_'),
-            ir::Type::Session(slot) => match tables.session_meanings.get(*slot)
-            {
-                Some(Some(fixed)) => jobs.push(Job::Read(fixed, false)),
-                _ => out.push('_'),
-            },
-            ir::Type::Number(n) => {
+            hir::Type::Unit => out.push_str("()"),
+            hir::Type::Parameter(_) => out.push('_'),
+            hir::Type::Session(slot) => {
+                match tables.session_meanings.get(*slot) {
+                    Some(Some(fixed)) => jobs.push(Job::Read(fixed, false)),
+                    _ => out.push('_'),
+                }
+            }
+            hir::Type::Number(n) => {
                 let bits =
                     n.bit_length().checked_add(1).ok_or(Reason::Budget)?;
                 let bytes = bits.checked_mul(3).ok_or(Reason::Budget)?;
@@ -647,7 +650,7 @@ fn spell_with(
                 work.proof(u64::try_from(steps).unwrap_or(u64::MAX))?;
                 let _ = write!(out, "{n}");
             }
-            ir::Type::Meaning { index, arguments } => {
+            hir::Type::Meaning { index, arguments } => {
                 let meaning = tables.meanings.get(*index);
                 if meaning.is_none() && work.is_bounded() {
                     return Err(Reason::Host(
@@ -670,14 +673,14 @@ fn spell_with(
                     }
                 }
             }
-            ir::Type::Tuple(parts)
-            | ir::Type::Packed(parts)
-            | ir::Type::All(parts)
-            | ir::Type::Sum(parts) => {
+            hir::Type::Tuple(parts)
+            | hir::Type::Packed(parts)
+            | hir::Type::All(parts)
+            | hir::Type::Sum(parts) => {
                 let between = match ty {
-                    ir::Type::Tuple(_) => " * ",
-                    ir::Type::Packed(_) => " | ",
-                    ir::Type::All(_) => " & ",
+                    hir::Type::Tuple(_) => " * ",
+                    hir::Type::Packed(_) => " | ",
+                    hir::Type::All(_) => " & ",
                     _ => " + ",
                 };
                 for (index, part) in parts.iter().enumerate().rev() {
@@ -687,19 +690,19 @@ fn spell_with(
                     }
                 }
             }
-            ir::Type::Array { element, length } => {
+            hir::Type::Array { element, length } => {
                 out.push('[');
                 jobs.push(Job::Text("]"));
                 jobs.push(Job::Read(length, false));
                 jobs.push(Job::Text("; "));
                 jobs.push(Job::Read(element, false));
             }
-            ir::Type::Function { parameter, result } => {
+            hir::Type::Function { parameter, result } => {
                 jobs.push(Job::Read(result, false));
                 jobs.push(Job::Text(" -> "));
                 jobs.push(Job::Read(parameter, true));
             }
-            ir::Type::Not(inner) => {
+            hir::Type::Not(inner) => {
                 out.push('!');
                 jobs.push(Job::Read(inner, true));
             }

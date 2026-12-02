@@ -286,7 +286,7 @@ pub(super) fn dispatch(
         .unwrap()
         .expect("registered member");
     // Only checked installs record the call's instantiated shape.
-    let unknown = crate::ir::Type::Unit;
+    let unknown = crate::hir::Type::Unit;
     let (parameters, result, meanings) =
         crate::admission::machine::pending_shape(machine).unwrap_or((
             &[],

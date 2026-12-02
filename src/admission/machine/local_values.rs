@@ -1,4 +1,4 @@
-use super::{ir, Forest, Rc, RunMeter, Type};
+use super::{hir, Forest, Rc, RunMeter, Type};
 use crate::value::typework::{self, copy_type};
 use crate::vm::shape::{project_context, InvocationShape};
 
@@ -52,7 +52,7 @@ pub fn callable_expectation(
 /// installed witness.
 pub fn input_application<'t>(
     mut ty: &'t Type,
-    tables: &'t ir::Tables,
+    tables: &'t hir::Tables,
     meter: &Rc<RunMeter>,
 ) -> Result<InvocationShape, crate::admission::RunError> {
     // A session meaning stands for its fixed type, as `borrowed_input_spot`

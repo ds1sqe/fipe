@@ -12,7 +12,7 @@ use super::{
     walk, Ctx, Faulted,
 };
 use fipe::{
-    ir,
+    hir,
     value::{arith, float, structural, Reason, Record, Value},
 };
 use std::{cmp::Ordering, rc::Rc};
@@ -83,7 +83,7 @@ pub fn filter(
 pub fn sum(
     ctx: &Ctx,
     over: &Value,
-    result: Option<&ir::Type>,
+    result: Option<&hir::Type>,
     node: usize,
 ) -> Result<Value, Faulted> {
     let at = |reason| fail(node, reason);
@@ -95,7 +95,7 @@ pub fn sum(
             Some(Of::F64) => Ok(Value::F64(0.0)),
             Some(Of::Integer) | None => Ok(arith::zero()),
             Some(_) => {
-                let Some(ir::Type::Meaning { .. }) = result else {
+                let Some(hir::Type::Meaning { .. }) = result else {
                     unreachable!()
                 };
                 zero_of(ctx, result.expect("sum result"), node)
@@ -126,7 +126,7 @@ pub fn sum(
 }
 
 /// The written `zero` of a meaning, for an empty sum of its values.
-fn zero_of(ctx: &Ctx, ty: &ir::Type, node: usize) -> Result<Value, Faulted> {
+fn zero_of(ctx: &Ctx, ty: &hir::Type, node: usize) -> Result<Value, Faulted> {
     let missing = || fail(node, Reason::Message(String::from("no zero")));
     let member = ctx.natives.members.zero.ok_or_else(missing)?;
     let selected = super::priced::selected(ctx, member, Some(ty), None, node)?

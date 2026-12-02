@@ -404,95 +404,95 @@ product_struct!(FrozenTypedMemberContract, crate::typed::MemberContract, {
     reads: Vec<crate::typed::MemberContractRead>,
 });
 
-product_struct!(FrozenIrTables, crate::ir::Tables, {
-    instantiations: Vec<crate::ir::Instantiation>,
-    host_targets: Vec<crate::ir::IndexedTarget>,
-    host_uses: Vec<crate::ir::IndexedUse>,
-    host_rows: Vec<crate::ir::IndexedRow>,
+product_struct!(FrozenHirTables, crate::hir::Tables, {
+    instantiations: Vec<crate::hir::Instantiation>,
+    host_targets: Vec<crate::hir::IndexedTarget>,
+    host_uses: Vec<crate::hir::IndexedUse>,
+    host_rows: Vec<crate::hir::IndexedRow>,
     host_checked: Vec<crate::typed::DeclaredExpression>,
-    resource_cache: crate::ir::resource_cache::ResourceCache,
+    resource_cache: crate::hir::resource_cache::ResourceCache,
     has_resources: bool,
     namespaces: Vec<String>,
     prelude_namespace: Option<usize>,
     keys: Vec<String>,
-    meanings: Vec<crate::ir::Meaning>,
-    dispatch: Vec<crate::ir::Dispatch>,
-    definitions: Vec<crate::ir::Definition>,
-    declarations: Vec<crate::ir::Declaration>,
-    modules: Vec<crate::ir::Module>,
-    tests: Vec<crate::ir::Test>,
-    entries: Vec<crate::ir::Entry>,
-    nodes: Vec<crate::ir::Node>,
-    slots: Vec<crate::ir::Slot>,
-    session_meanings: Vec<Option<crate::ir::Type>>,
-    prepared: BTreeMap<usize, crate::ir::Constant>,
+    meanings: Vec<crate::hir::Meaning>,
+    dispatch: Vec<crate::hir::Dispatch>,
+    definitions: Vec<crate::hir::Definition>,
+    declarations: Vec<crate::hir::Declaration>,
+    modules: Vec<crate::hir::Module>,
+    tests: Vec<crate::hir::Test>,
+    entries: Vec<crate::hir::Entry>,
+    nodes: Vec<crate::hir::Node>,
+    slots: Vec<crate::hir::Slot>,
+    session_meanings: Vec<Option<crate::hir::Type>>,
+    prepared: BTreeMap<usize, crate::hir::Constant>,
 });
 
-product_struct!(FrozenIrInstantiation, crate::ir::Instantiation, {
+product_struct!(FrozenHirInstantiation, crate::hir::Instantiation, {
     node: usize,
-    target: crate::ir::InstantiationTarget,
+    target: crate::hir::InstantiationTarget,
     row: Option<(usize, usize)>,
-    bindings: Rc<crate::ir::InstantiationBindings>,
+    bindings: Rc<crate::hir::InstantiationBindings>,
 });
 
-product_struct!(FrozenIrInstantiationBindings, crate::ir::InstantiationBindings, {
+product_struct!(FrozenHirInstantiationBindings, crate::hir::InstantiationBindings, {
     parameters: Vec<usize>,
-    arguments: crate::ir::owned::Forest,
+    arguments: crate::hir::owned::Forest,
 });
 
-product_struct!(FrozenIrSlot, crate::ir::Slot, {
-    ty: crate::ir::Type,
+product_struct!(FrozenHirSlot, crate::hir::Slot, {
+    ty: crate::hir::Type,
     parameters: Vec<usize>,
     hidden: Vec<usize>,
     definition: Option<usize>,
     name: Option<(usize, crate::token::Span)>,
 });
 
-product_struct!(FrozenIrMeaning, crate::ir::Meaning, {
+product_struct!(FrozenHirMeaning, crate::hir::Meaning, {
     resource: bool,
     parameter_kinds: Vec<bool>,
     label: String,
     namespace: usize,
     parameters: Vec<usize>,
-    constructors: Vec<crate::ir::Constructor>,
+    constructors: Vec<crate::hir::Constructor>,
 });
 
-product_struct!(FrozenIrConstructor, crate::ir::Constructor, {
+product_struct!(FrozenHirConstructor, crate::hir::Constructor, {
     label: String,
-    fields: Vec<crate::ir::Field>,
+    fields: Vec<crate::hir::Field>,
 });
 
-product_struct!(FrozenIrField, crate::ir::Field, {
+product_struct!(FrozenHirField, crate::hir::Field, {
     label: String,
-    ty: crate::ir::Type,
+    ty: crate::hir::Type,
 });
 
-product_struct!(FrozenIrDefinition, crate::ir::Definition, {
+product_struct!(FrozenHirDefinition, crate::hir::Definition, {
     derived_default: bool,
     namespace: usize,
     label: String,
     span: crate::token::Span,
     parameters: Vec<usize>,
     hidden: Vec<usize>,
-    ty: crate::ir::Type,
+    ty: crate::hir::Type,
     body: usize,
     slot: usize,
 });
 
-product_struct!(FrozenIrDeclaration, crate::ir::Declaration, {
+product_struct!(FrozenHirDeclaration, crate::hir::Declaration, {
     namespace: usize,
     index: usize,
     label: String,
-    ty: crate::ir::Type,
+    ty: crate::hir::Type,
     reply: Option<usize>,
 });
 
-product_struct!(FrozenIrModule, crate::ir::Module, {
+product_struct!(FrozenHirModule, crate::hir::Module, {
     label: String,
     lines: Vec<usize>,
 });
 
-product_struct!(FrozenIrTest, crate::ir::Test, {
+product_struct!(FrozenHirTest, crate::hir::Test, {
     parameters: Vec<usize>,
     namespace: usize,
     span: crate::token::Span,
@@ -500,53 +500,53 @@ product_struct!(FrozenIrTest, crate::ir::Test, {
     self_slot: usize,
 });
 
-product_struct!(FrozenIrEntry, crate::ir::Entry, {
+product_struct!(FrozenHirEntry, crate::hir::Entry, {
     path: Vec<crate::typed::lowering::Projection>,
     span: crate::token::Span,
     namespace: usize,
     label: String,
-    predicate: crate::ir::Predicate,
-    phase: crate::ir::Phase,
-    frequency: crate::ir::Frequency,
-    reason: crate::ir::Reason,
+    predicate: crate::hir::Predicate,
+    phase: crate::hir::Phase,
+    frequency: crate::hir::Frequency,
+    reason: crate::hir::Reason,
 });
 
-scalars!(crate::ir::Frequency);
-scalars!(crate::ir::Reason);
-product_struct!(FrozenIrNode, crate::ir::Node, {
+scalars!(crate::hir::Frequency);
+scalars!(crate::hir::Reason);
+product_struct!(FrozenHirNode, crate::hir::Node, {
     namespace: usize,
     span: crate::token::Span,
-    ty: crate::ir::Type,
-    kind: crate::ir::Kind,
+    ty: crate::hir::Type,
+    kind: crate::hir::Kind,
 });
 
-product_enum!(FrozenIrKind, crate::ir::Kind,
+product_enum!(FrozenHirKind, crate::hir::Kind,
     {
-        Timing { phase: crate::ir::Phase, value: usize },
-        Convert { callee: Option<usize>, mode: crate::typed::lowering::ConversionMode, from: crate::ir::Type, to: crate::ir::Type, parameter: crate::ir::Predicate, target: crate::ir::Predicate },
-        Literal { form: crate::ir::Form, reader: Option<usize> },
-        Local { slot: usize, meanings: Vec<crate::ir::Type> },
-        Capture { slot: usize, meanings: Vec<crate::ir::Type> },
-        Definition { index: usize, meanings: Vec<crate::ir::Type> },
-        Derived { kind: crate::typed::lowering::Derived, ty: crate::ir::Type },
+        Timing { phase: crate::hir::Phase, value: usize },
+        Convert { callee: Option<usize>, mode: crate::typed::lowering::ConversionMode, from: crate::hir::Type, to: crate::hir::Type, parameter: crate::hir::Predicate, target: crate::hir::Predicate },
+        Literal { form: crate::hir::Form, reader: Option<usize> },
+        Local { slot: usize, meanings: Vec<crate::hir::Type> },
+        Capture { slot: usize, meanings: Vec<crate::hir::Type> },
+        Definition { index: usize, meanings: Vec<crate::hir::Type> },
+        Derived { kind: crate::typed::lowering::Derived, ty: crate::hir::Type },
         Construct { meaning: usize, constructor: usize, fields: Vec<usize> },
         Constructor { meaning: usize, constructor: usize, fields: Vec<usize> },
         Ordering { value: usize, accepted: Vec<usize> },
         Field { value: usize, index: usize },
-        Repeat { value: usize, length: crate::ir::Type },
-        Dispatch { receiver: crate::ir::Receiver, member: usize },
-        Call { callee: usize, slots: Vec<usize>, supplies: Vec<crate::ir::Supply>, defaults: Vec<(usize, usize)>, open: Vec<usize> },
-        Function { parameters: Vec<usize>, hidden: Vec<usize>, captures: Vec<usize>, arms: Vec<crate::ir::Arm> },
+        Repeat { value: usize, length: crate::hir::Type },
+        Dispatch { receiver: crate::hir::Receiver, member: usize },
+        Call { callee: usize, slots: Vec<usize>, supplies: Vec<crate::hir::Supply>, defaults: Vec<(usize, usize)>, open: Vec<usize> },
+        Function { parameters: Vec<usize>, hidden: Vec<usize>, captures: Vec<usize>, arms: Vec<crate::hir::Arm> },
         If { condition: usize, then_body: usize, else_body: usize },
-        Bind { pattern: crate::ir::Pattern, value: usize },
+        Bind { pattern: crate::hir::Pattern, value: usize },
         With { key: usize, value: usize, body: usize },
-        Lift { pattern: crate::ir::Pattern, value: usize, body: usize, rebuild: crate::typed::lowering::Rebuild },
+        Lift { pattern: crate::hir::Pattern, value: usize, body: usize, rebuild: crate::typed::lowering::Rebuild },
         Pipe { left: usize, stage: usize },
         Marked { good: bool, left: usize, stage: usize, rebuild: crate::typed::lowering::Rebuild },
         Or { mode: crate::typed::lowering::Mode, left: usize, right: usize },
         And { mode: crate::typed::lowering::Mode, rebuild: Option<crate::typed::lowering::Rebuild>, left: usize, right: usize },
-        Cast { operation: Option<usize>, row: crate::ir::CastRow, from: crate::ir::Type, to: crate::ir::Type, value: usize },
-        Pack { tag: crate::ir::Type, value: usize },
+        Cast { operation: Option<usize>, row: crate::hir::CastRow, from: crate::hir::Type, to: crate::hir::Type, value: usize },
+        Pack { tag: crate::hir::Type, value: usize },
         Enter { entry: usize, value: usize },
     },
     {
@@ -557,20 +557,20 @@ product_enum!(FrozenIrKind, crate::ir::Kind,
     },
     {  });
 
-product_struct!(FrozenIrSupply, crate::ir::Supply, {
+product_struct!(FrozenHirSupply, crate::hir::Supply, {
     spot: usize,
     value: usize,
     element: bool,
 });
 
-product_struct!(FrozenIrArm, crate::ir::Arm, {
+product_struct!(FrozenHirArm, crate::hir::Arm, {
     span: crate::token::Span,
-    patterns: Vec<crate::ir::Pattern>,
+    patterns: Vec<crate::hir::Pattern>,
     guard: Option<usize>,
     body: usize,
 });
 
-product_enum!(FrozenIrForm, crate::ir::Form,
+product_enum!(FrozenHirForm, crate::hir::Form,
     {
         Whole { negative: bool, magnitude: crate::token::Magnitude, radix: u8, digits: usize },
         Fraction { negative: bool, digits: crate::token::Magnitude, exponent_negative: bool, exponent: crate::token::Magnitude },
@@ -581,25 +581,25 @@ product_enum!(FrozenIrForm, crate::ir::Form,
     },
     { Unit });
 
-product_struct!(FrozenIrDispatch, crate::ir::Dispatch, {
+product_struct!(FrozenHirDispatch, crate::hir::Dispatch, {
     label: String,
-    rows: Vec<crate::ir::DispatchRow>,
+    rows: Vec<crate::hir::DispatchRow>,
 });
 
-product_struct!(FrozenIrDispatchRow, crate::ir::DispatchRow, {
+product_struct!(FrozenHirDispatchRow, crate::hir::DispatchRow, {
     input_contract: Option<usize>,
-    ty: crate::ir::Type,
+    ty: crate::hir::Type,
     declared_arity: Option<usize>,
-    receiver: crate::ir::Type,
+    receiver: crate::hir::Type,
     receiver_spot: Option<usize>,
-    argument: Option<crate::ir::Type>,
-    target: crate::ir::Implementation,
+    argument: Option<crate::hir::Type>,
+    target: crate::hir::Implementation,
 });
 
-product_enum!(FrozenIrImplementation, crate::ir::Implementation,
+product_enum!(FrozenHirImplementation, crate::hir::Implementation,
     {
-        Definition { index: usize, meanings: Vec<crate::ir::Type> },
-        Derived { kind: crate::typed::lowering::Derived, ty: crate::ir::Type },
+        Definition { index: usize, meanings: Vec<crate::hir::Type> },
+        Derived { kind: crate::typed::lowering::Derived, ty: crate::hir::Type },
     },
     {
         Field(v0: usize),
@@ -607,41 +607,41 @@ product_enum!(FrozenIrImplementation, crate::ir::Implementation,
     },
     {  });
 
-product_enum!(FrozenIrReceiver, crate::ir::Receiver,
+product_enum!(FrozenHirReceiver, crate::hir::Receiver,
     {
     },
     {
         Value(v0: usize),
-        Meaning(v0: crate::ir::Type),
+        Meaning(v0: crate::hir::Type),
     },
     {  });
 
-product_struct!(FrozenIrIndexedUse, crate::ir::IndexedUse, {
+product_struct!(FrozenHirIndexedUse, crate::hir::IndexedUse, {
     node: usize,
     origin: crate::resolve::Origin,
     site: crate::typed::contract::UseSite,
     usage: crate::typed::contract::ContractUse,
-    callable: crate::ir::Type,
-    meanings: Vec<crate::ir::Type>,
+    callable: crate::hir::Type,
+    meanings: Vec<crate::hir::Type>,
 });
 
-product_struct!(FrozenIrIndexedTarget, crate::ir::IndexedTarget, {
+product_struct!(FrozenHirIndexedTarget, crate::hir::IndexedTarget, {
     origin: crate::resolve::Origin,
     site: crate::token::Span,
-    target: crate::ir::Implementation,
+    target: crate::hir::Implementation,
 });
 
-product_struct!(FrozenIrIndexedRow, crate::ir::IndexedRow, {
+product_struct!(FrozenHirIndexedRow, crate::hir::IndexedRow, {
     dispatch: usize,
     row: usize,
     usage: crate::typed::contract::ContractUse,
-    callable: crate::ir::Type,
-    meanings: Vec<crate::ir::Type>,
+    callable: crate::hir::Type,
+    meanings: Vec<crate::hir::Type>,
 });
 
 product_struct!(FrozenMirProgram, crate::mir::Program, {
     host_contracts: Option<Rc<crate::capture::Requirements>>,
-    tables: Rc<core::cell::RefCell<crate::ir::Tables>>,
+    tables: Rc<core::cell::RefCell<crate::hir::Tables>>,
     bodies: Vec<crate::mir::Body>,
     receiver_adapters: Vec<crate::mir::ReceiverAdapter>,
     receiver_contexts: Vec<Option<crate::mir::ReceiverContext>>,
@@ -702,7 +702,7 @@ product_struct!(FrozenMirOpenBinding, crate::mir::OpenBinding, {
 });
 
 product_struct!(FrozenMirLocal, crate::mir::Local, {
-    ty: crate::ir::Type,
+    ty: crate::hir::Type,
     slot: Option<usize>,
 });
 
@@ -731,11 +731,11 @@ product_enum!(FrozenMirRvalue, crate::mir::Rvalue,
         Admit { values: [crate::mir::Operand; 2], spot: usize },
         Construct { meaning: usize, constructor: usize, fields: Vec<crate::mir::Operand> },
         Repeat { value: crate::mir::Operand, length: crate::mir::Length },
-        Closure { body: usize, captures: Vec<crate::mir::Operand>, meanings: Vec<crate::ir::Type> },
+        Closure { body: usize, captures: Vec<crate::mir::Operand>, meanings: Vec<crate::hir::Type> },
         Wrap { meaning: usize, constructor: usize, value: crate::mir::Operand },
-        Cast { row: crate::ir::CastRow, from: crate::ir::Type, to: crate::ir::Type, value: crate::mir::Operand },
-        Convert { mode: crate::typed::lowering::ConversionMode, predicate: crate::ir::Predicate, value: crate::mir::Operand },
-        Pack { tag: crate::ir::Type, value: crate::mir::Operand },
+        Cast { row: crate::hir::CastRow, from: crate::hir::Type, to: crate::hir::Type, value: crate::mir::Operand },
+        Convert { mode: crate::typed::lowering::ConversionMode, predicate: crate::hir::Predicate, value: crate::mir::Operand },
+        Pack { tag: crate::hir::Type, value: crate::mir::Operand },
         Native { op: usize, args: Vec<crate::mir::Operand> },
     },
     {
@@ -751,8 +751,8 @@ scalars!(crate::mir::Length);
 product_enum!(FrozenMirTerminator, crate::mir::Terminator,
     {
         Switch { value: crate::mir::Operand, cases: Vec<(usize, usize)>, otherwise: Option<usize> },
-        Test { predicate: crate::ir::Predicate, value: crate::mir::Operand, pass: usize, fail: usize },
-        Call { callee: crate::mir::Callee, args: Vec<crate::mir::Operand>, meanings: Vec<crate::ir::Type>, dest: usize, target: usize },
+        Test { predicate: crate::hir::Predicate, value: crate::mir::Operand, pass: usize, fail: usize },
+        Call { callee: crate::mir::Callee, args: Vec<crate::mir::Operand>, meanings: Vec<crate::hir::Type>, dest: usize, target: usize },
     },
     {
         Goto(v0: usize),
@@ -761,7 +761,7 @@ product_enum!(FrozenMirTerminator, crate::mir::Terminator,
 
 product_enum!(FrozenMirCallee, crate::mir::Callee,
     {
-        Derived { kind: crate::typed::lowering::Derived, ty: crate::ir::Type },
+        Derived { kind: crate::typed::lowering::Derived, ty: crate::hir::Type },
         Dispatch { member: usize, witness: crate::mir::Witness },
     },
     {
@@ -777,7 +777,7 @@ product_enum!(FrozenMirWitness, crate::mir::Witness,
     },
     {
         Value(v0: crate::mir::Operand),
-        Meaning(v0: crate::ir::Type),
+        Meaning(v0: crate::hir::Type),
     },
     {  });
 
@@ -917,7 +917,7 @@ product_enum!(FrozenCaptureOperation, crate::capture::Operation,
     {
         Source { node: usize },
         Call { block: usize },
-        SelectedRow { block: usize, dispatch: usize, row: usize, receiver: crate::ir::Type, bindings: Vec<(usize, crate::ir::Type)> },
+        SelectedRow { block: usize, dispatch: usize, row: usize, receiver: crate::hir::Type, bindings: Vec<(usize, crate::hir::Type)> },
         DynamicRow { dispatch: usize, row: usize, block: usize },
         WalkedRow { dispatch: usize, row: usize, block: usize },
         ReceiverAdapter { dispatch: usize, row: usize },
@@ -943,8 +943,8 @@ product_struct!(FrozenCaptureUse, crate::capture::Use, {
     callable: crate::types::Type,
     meanings: Vec<crate::types::Type>,
     receiver: Option<crate::types::Type>,
-    lowered_callable: crate::ir::Type,
-    lowered_meanings: Vec<crate::ir::Type>,
+    lowered_callable: crate::hir::Type,
+    lowered_meanings: Vec<crate::hir::Type>,
 });
 
 product_struct!(FrozenCaptureRow, crate::capture::Row, {
@@ -959,7 +959,7 @@ product_struct!(FrozenCaptureRequirements, crate::capture::Requirements, {
     bodies: Vec<Vec<usize>>,
     operations: Vec<Vec<crate::capture::BodyOperation>>,
     rows: Vec<crate::capture::Row>,
-    row_identities: BTreeMap<(usize, usize), crate::ir::DispatchRow>,
+    row_identities: BTreeMap<(usize, usize), crate::hir::DispatchRow>,
     checked: Vec<crate::typed::DeclaredExpression>,
 }, drop);
 
@@ -992,20 +992,20 @@ product_struct!(FrozenTypedBindingLocal, crate::typed::binding::Local, {
 
 product_struct!(FrozenCompileAdmissionCallShape, crate::compile::admission::CallShape, {
     block: usize,
-    parameters: crate::ir::owned::Forest,
-    instantiation: Option<crate::ir::Instantiation>,
+    parameters: crate::hir::owned::Forest,
+    instantiation: Option<crate::hir::Instantiation>,
 });
 
 product_struct!(FrozenCompileAdmissionBodyShape, crate::compile::admission::BodyShape, {
     source_node: usize,
-    owner: Option<crate::ir::InstantiationTarget>,
+    owner: Option<crate::hir::InstantiationTarget>,
     parameters: Vec<usize>,
     creator: usize,
-    captures: crate::ir::owned::Forest,
-    callable: crate::ir::owned::Forest,
+    captures: crate::hir::owned::Forest,
+    callable: crate::hir::owned::Forest,
     roles: Vec<crate::compile::admission::HiddenRole>,
     calls: Vec<crate::compile::admission::CallShape>,
-    creations: Vec<((usize, usize), crate::ir::Instantiation)>,
+    creations: Vec<((usize, usize), crate::hir::Instantiation)>,
 });
 
 product_struct!(FrozenTypedKnownInteger, crate::typed::known::Integer, {

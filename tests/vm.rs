@@ -6,7 +6,7 @@ use fipe::{
     check,
     decl::Declarations,
     embed::Outcome,
-    ir,
+    hir,
     lex::lex,
     parse::parse,
     value::{structural, Value},
@@ -73,7 +73,7 @@ mod resources;
 fn public_fields_move_out_of_body_frame() {
     fn parts(
         frame: fipe::vm::BodyFrame,
-    ) -> (Vec<Value>, Vec<Value>, Vec<ir::Type>) {
+    ) -> (Vec<Value>, Vec<Value>, Vec<hir::Type>) {
         (frame.locals, frame.captures, frame.meanings)
     }
     let parts: fn(fipe::vm::BodyFrame) -> _ = parts;

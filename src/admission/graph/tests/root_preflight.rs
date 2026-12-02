@@ -89,12 +89,12 @@ fn stored_preflight_memo_separates_packed_views_and_never_retains_refusal() {
     let payload = Value::seq(vec![Value::Unit; 3]);
     let packed = |source| {
         Value::Packed(Rc::new(
-            crate::value::Packed::from_data(source, ir::Type::Unit, &payload)
+            crate::value::Packed::from_data(source, hir::Type::Unit, &payload)
                 .unwrap(),
         ))
     };
-    let valid = packed(ir::Type::Unit);
-    let invalid = packed(ir::Type::Meaning {
+    let valid = packed(hir::Type::Unit);
+    let invalid = packed(hir::Type::Meaning {
         index: usize::MAX,
         arguments: Vec::new(),
     });
@@ -128,12 +128,12 @@ fn stored_preflight_memo_separates_expected_types() {
     .unwrap();
     let machine = Machine::new(None);
     let stored = Value::seq(vec![Value::Unit; 10]);
-    let array = |element| ir::Type::Array {
+    let array = |element| hir::Type::Array {
         element: Box::new(element),
-        length: Box::new(ir::Type::Number(10.into())),
+        length: Box::new(hir::Type::Number(10.into())),
     };
-    let valid = array(ir::Type::Unit);
-    let invalid = array(ir::Type::Tuple(vec![ir::Type::Unit]));
+    let valid = array(hir::Type::Unit);
+    let invalid = array(hir::Type::Tuple(vec![hir::Type::Unit]));
     let mut trace = preflight_trace(&code.0.program, &machine);
     let fresh = || Rc::new(RunMeter::new(RunLimits::default()));
     assert!(trace
@@ -166,7 +166,7 @@ fn stored_preflight_memo_revalidates_replaced_value_in_next_proof() {
     .unwrap();
     let machine = Machine::new(None);
     let stale = ResourceType(Rc::new(Descriptor {
-        root: Forest(vec![ir::Type::Meaning {
+        root: Forest(vec![hir::Type::Meaning {
             index: 0,
             arguments: Vec::new(),
         }]),
@@ -174,9 +174,9 @@ fn stored_preflight_memo_revalidates_replaced_value_in_next_proof() {
     }));
     let mut stored = Value::seq(vec![Value::Unit; 100]);
     let address = core::ptr::from_ref(&stored);
-    let expected = ir::Type::Array {
-        element: Box::new(ir::Type::Unit),
-        length: Box::new(ir::Type::Number(100.into())),
+    let expected = hir::Type::Array {
+        element: Box::new(hir::Type::Unit),
+        length: Box::new(hir::Type::Number(100.into())),
     };
     let fresh = || Rc::new(RunMeter::new(RunLimits::default()));
     {
@@ -605,17 +605,17 @@ fn typed_input_roots_preserve_domain_precedence_aliases_and_quotas() {
     };
     let tables = code.program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let callable = |index| ir::Type::Function {
-        parameter: Box::new(ir::Type::Meaning {
+    let callable = |index| hir::Type::Function {
+        parameter: Box::new(hir::Type::Meaning {
             index,
             arguments: Vec::new(),
         }),
-        result: Box::new(ir::Type::Meaning {
+        result: Box::new(hir::Type::Meaning {
             index,
             arguments: Vec::new(),
         }),
     };
-    let expected = ir::Type::Tuple(vec![
+    let expected = hir::Type::Tuple(vec![
         callable(prelude.integer.unwrap()),
         callable(prelude.string.unwrap()),
     ]);
@@ -639,10 +639,10 @@ fn typed_input_roots_preserve_domain_precedence_aliases_and_quotas() {
         );
     }
     assert!(
-        matches!(&roots.callables[0].expected.as_ref().unwrap().0[0],ir::Type::Function {parameter,..} if matches!(parameter.as_ref(),ir::Type::Meaning {index,..} if Some(*index)==prelude.string))
+        matches!(&roots.callables[0].expected.as_ref().unwrap().0[0],hir::Type::Function {parameter,..} if matches!(parameter.as_ref(),hir::Type::Meaning {index,..} if Some(*index)==prelude.string))
     );
     assert!(
-        matches!(&roots.callables[1].expected.as_ref().unwrap().0[0],ir::Type::Function {parameter,..} if matches!(parameter.as_ref(),ir::Type::Meaning {index,..} if Some(*index)==prelude.integer))
+        matches!(&roots.callables[1].expected.as_ref().unwrap().0[0],hir::Type::Function {parameter,..} if matches!(parameter.as_ref(),hir::Type::Meaning {index,..} if Some(*index)==prelude.integer))
     );
     let used = meter.charges();
     let exact = RunLimits {
@@ -679,14 +679,14 @@ fn typed_input_roots_preserve_domain_precedence_aliases_and_quotas() {
         guards: Vec::new(),
     }));
     let input = Value::Tuple(Rc::new(vec![Value::Int(7), malformed]));
-    let expected = ir::Type::Tuple(vec![
-        ir::Type::Unit,
+    let expected = hir::Type::Tuple(vec![
+        hir::Type::Unit,
         callable(prelude.integer.unwrap()),
     ]);
     assert!(matches!(InputRoots::collect(&input,&expected,&tables,&prelude,&Rc::new(RunMeter::new(RunLimits::default()))),Err(RunError::InputMismatch {..})),"a collected malformed function cannot outrank the later domain mismatch");
     let opaque = InputRoots::collect(
         &input,
-        &ir::Type::Parameter(0),
+        &hir::Type::Parameter(0),
         &tables,
         &prelude,
         &Rc::new(RunMeter::new(RunLimits::default())),
@@ -707,13 +707,13 @@ fn typed_input_roots_preserve_domain_precedence_aliases_and_quotas() {
             constructor: 0,
             fields: Vec::new(),
         })),
-        Value::Meaning(Rc::new(crate::ir::owned::Meaning::new(
-            ir::Type::Session(usize::MAX),
+        Value::Meaning(Rc::new(crate::hir::owned::Meaning::new(
+            hir::Type::Session(usize::MAX),
         ))),
-        Value::Meaning(Rc::new(crate::ir::owned::Meaning::new(
-            ir::Type::Meaning {
+        Value::Meaning(Rc::new(crate::hir::owned::Meaning::new(
+            hir::Type::Meaning {
                 index: prelude.integer.unwrap(),
-                arguments: vec![ir::Type::Unit],
+                arguments: vec![hir::Type::Unit],
             },
         ))),
     ] {
@@ -721,7 +721,7 @@ fn typed_input_roots_preserve_domain_precedence_aliases_and_quotas() {
             matches!(
                 InputRoots::collect(
                     &malformed,
-                    &ir::Type::Unit,
+                    &hir::Type::Unit,
                     &tables,
                     &prelude,
                     &Rc::new(RunMeter::new(RunLimits::default()))
@@ -733,7 +733,7 @@ fn typed_input_roots_preserve_domain_precedence_aliases_and_quotas() {
         assert!(matches!(
             InputRoots::collect(
                 &malformed,
-                &ir::Type::Parameter(0),
+                &hir::Type::Parameter(0),
                 &tables,
                 &prelude,
                 &Rc::new(RunMeter::new(RunLimits::default()))
@@ -751,7 +751,7 @@ fn typed_input_roots_preserve_domain_precedence_aliases_and_quotas() {
     let opaque = Value::Tuple(Rc::new(vec![Value::F64(f64::NAN), nested]));
     let opaque = InputRoots::collect(
         &opaque,
-        &ir::Type::Parameter(0),
+        &hir::Type::Parameter(0),
         &tables,
         &prelude,
         &Rc::new(RunMeter::new(RunLimits::default())),
@@ -810,13 +810,13 @@ fn capture_parts_require_actual_values_to_match_projected_places() {
     let program = machine.program().unwrap();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let scalar = |index| ir::Type::Meaning {
+    let scalar = |index| hir::Type::Meaning {
         index,
         arguments: Vec::new(),
     };
-    let expected = ir::Type::Function {
+    let expected = hir::Type::Function {
         parameter: Box::new(scalar(prelude.string.unwrap())),
-        result: Box::new(ir::Type::Tuple(vec![
+        result: Box::new(hir::Type::Tuple(vec![
             scalar(prelude.integer.unwrap()),
             scalar(prelude.string.unwrap()),
         ])),

@@ -8,7 +8,7 @@ pub const CAPTURE_SOURCE: &str = "use host\nstep = { (b, Nothing) x => (b, Just 
 #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_fuel(
 ) {
-    let tables = ir::Tables::default();
+    let tables = hir::Tables::default();
     for (arguments, with_witness, expected, fuel) in [
         (vec![], true, vec![], 0),
         (
@@ -30,7 +30,7 @@ fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_
         let witnesses: Witnesses = if with_witness {
             Rc::from(vec![(
                 0,
-                Rc::new(crate::ir::owned::Meaning::new(Type::Unit)),
+                Rc::new(crate::hir::owned::Meaning::new(Type::Unit)),
             )])
         } else {
             Rc::from([])
@@ -118,23 +118,23 @@ fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_
 }
 
 fn capture_test_parameters(
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     test: usize,
 ) -> Vec<usize> {
     let mut predicates = vec![predicate];
     let mut types = Vec::new();
     while let Some(predicate) = predicates.pop() {
         match predicate {
-            ir::Predicate::Test { index, meanings } if *index == test => {
+            hir::Predicate::Test { index, meanings } if *index == test => {
                 types.extend(meanings);
             }
-            ir::Predicate::Function { parameter, result } => {
+            hir::Predicate::Function { parameter, result } => {
                 predicates.extend([parameter.as_ref(), result.as_ref()]);
             }
-            ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+            hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                 predicates.extend(parts);
             }
-            ir::Predicate::Not(inner) => predicates.push(inner),
+            hir::Predicate::Not(inner) => predicates.push(inner),
             _ => {}
         }
     }
@@ -163,7 +163,7 @@ fn capture_test_parameters(
 }
 
 fn checked_capture_template(
-) -> (crate::mir::Program, ir::Predicate, Vec<usize>, Vec<usize>) {
+) -> (crate::mir::Program, hir::Predicate, Vec<usize>, Vec<usize>) {
     let mut host = crate::decl::Declarations::new();
     host.module(
         "host",
@@ -208,7 +208,7 @@ fn checked_capture_template(
                     continue;
                 };
                 let predicate = &tables.entries[*entry].predicate;
-                if !matches!(predicate, ir::Predicate::Function { .. }) {
+                if !matches!(predicate, hir::Predicate::Function { .. }) {
                     continue;
                 }
                 let ids = capture_test_parameters(predicate, test);
@@ -310,10 +310,10 @@ fn checked_predicate_capture_rejects_missing_creator_bindings() {
         "Run does not descend a Function template"
     );
     let mut tail = &predicate;
-    while let ir::Predicate::Function { result, .. } = tail {
+    while let hir::Predicate::Function { result, .. } = tail {
         tail = result;
     }
-    assert!(!matches!(tail, ir::Predicate::Function { .. }));
+    assert!(!matches!(tail, hir::Predicate::Function { .. }));
     let work = Work::new(None);
     let unused =
         capture_predicate(tail, true, &[], &[], &tables, &work).unwrap();

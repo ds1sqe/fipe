@@ -1,4 +1,4 @@
-use super::{ir, record_parts, Forest, Rc, RunMeter, Type};
+use super::{hir, record_parts, Forest, Rc, RunMeter, Type};
 use crate::value::{
     current,
     typework::{self, types_equal},
@@ -364,7 +364,7 @@ pub fn packed_source_link(
 /// Materialize only the actual constructor fields. Callers separately retain
 /// the authority for the schema being projected (source or native result).
 pub(super) fn record_field_types(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meaning: usize,
     arguments: &[Type],
     constructor: usize,
@@ -484,8 +484,8 @@ pub fn outcome_passthrough(
     let node = *block.nodes.get(site.2).ok_or_else(invalid)?;
     let tables = program.tables.borrow();
     let source = match tables.nodes.get(node).map(|node| &node.kind) {
-        Some(ir::Kind::Lift { value, .. }) => *value,
-        Some(ir::Kind::Marked { left, .. }) => *left,
+        Some(hir::Kind::Lift { value, .. }) => *value,
+        Some(hir::Kind::Marked { left, .. }) => *left,
         _ => return Ok(None),
     };
     if types_equal(&tables.nodes[source].ty, &body.locals[*local].ty, meter)? {
@@ -512,8 +512,8 @@ pub fn outcome_passthrough(
                 meter.refuse(crate::admission::RunBound::Work)
             })?)?;
         let inactive = match tables.nodes[node].kind {
-            ir::Kind::Lift { .. } => *otherwise == Some(site.1),
-            ir::Kind::Marked { .. } => {
+            hir::Kind::Lift { .. } => *otherwise == Some(site.1),
+            hir::Kind::Marked { .. } => {
                 cases.get(1).is_some_and(|case| case.1 == site.1)
             }
             _ => false,
@@ -630,7 +630,7 @@ pub fn outcome_copy_schema(
 }
 
 pub(super) fn unchanged_record_fields(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     source: &Forest,
     result: &Type,
     meaning: usize,

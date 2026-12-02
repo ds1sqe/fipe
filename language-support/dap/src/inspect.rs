@@ -1,6 +1,6 @@
 //! What a stop shows: named values, nested by constructor and field,
 //! each compound one behind a `variablesReference` the client expands.
-use fipe::{ir::Tables, value::structural::show, value::Value};
+use fipe::{hir::Tables, value::structural::show, value::Value};
 use serde_json::{json, Value as Json};
 
 /// One shown item: a value of the run, or words the adapter wrote.

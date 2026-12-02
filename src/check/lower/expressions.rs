@@ -1,4 +1,4 @@
-use super::{form, ir, Index, Origin, Rc, Scope, Source, Type, Vec};
+use super::{form, hir, Index, Origin, Rc, Scope, Source, Type, Vec};
 use crate::typed::lowering::ConversionMode as C;
 
 /// A literal's form; a fraction the checker read as an integer is handed
@@ -7,7 +7,7 @@ fn literal_form(
     source: &Source<'_>,
     id: crate::ast::ExprId,
     literal: &crate::ast::Literal,
-) -> ir::Form {
+) -> hir::Form {
     let integer = source.typed.expr(id).is_some_and(|ty| {
         matches!(crate::limits::meanings::meaning(ty), Type::Named { name, .. }
             if name.origin == Origin::Prelude && name.name == "Integer")
@@ -20,7 +20,7 @@ fn literal_form(
     };
     whole.map_or_else(
         || form(literal),
-        |(negative, magnitude)| ir::Form::Whole {
+        |(negative, magnitude)| hir::Form::Whole {
             negative,
             digits: alloc::format!("{magnitude}").len(),
             magnitude,
@@ -36,8 +36,8 @@ impl Index {
         &mut self,
         source: &Source<'_>,
         span: crate::token::Span,
-        array: ir::Kind,
-    ) -> ir::Kind {
+        array: hir::Kind,
+    ) -> hir::Kind {
         let callee = self.chosen(source, span, None);
         let Type::Function { parameter, .. } =
             &source.typed.callee_types[&(span.start, span.end)]
@@ -46,17 +46,17 @@ impl Index {
         };
         let value = self.source_node(source, span, parameter, array);
         let ty = self.source_ty(source, parameter);
-        let slot = self.store.push_slot(ir::Slot {
+        let slot = self.store.push_slot(hir::Slot {
             ty,
             parameters: Vec::new(),
             hidden: Vec::new(),
             definition: None,
             name: None,
         });
-        ir::Kind::Call {
+        hir::Kind::Call {
             callee,
             slots: alloc::vec![slot],
-            supplies: alloc::vec![ir::Supply {
+            supplies: alloc::vec![hir::Supply {
                 spot: 0,
                 value,
                 element: false,
@@ -71,7 +71,7 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         id: crate::ast::ExprId,
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         use crate::ast::ExprKind as E;
         let expression = &source.module.expressions[id.0];
         let span = expression.span;
@@ -83,23 +83,23 @@ impl Index {
                     .selected
                     .contains_key(&site)
                     .then(|| self.chosen(source, span, None));
-                ir::Kind::Literal {
+                hir::Kind::Literal {
                     form: literal_form(source, id, literal),
                     reader,
                 }
             }
-            E::Word(text) | E::Path(text) => ir::Kind::Literal {
-                form: ir::Form::Text(text.clone()),
+            E::Word(text) | E::Path(text) => hir::Kind::Literal {
+                form: hir::Form::Text(text.clone()),
                 reader: None,
             },
             E::Group(parts) | E::Block(parts) => {
                 self.sequence(source, scope, parts)
             }
-            E::Tuple(parts) => ir::Kind::Tuple(
+            E::Tuple(parts) => hir::Kind::Tuple(
                 parts.iter().map(|id| scope.expression(*id)).collect(),
             ),
             E::List(parts) => self.list_expression(source, scope, span, parts),
-            E::Bind { pattern, value, .. } => ir::Kind::Bind {
+            E::Bind { pattern, value, .. } => hir::Kind::Bind {
                 pattern: self.pattern(source, scope, *pattern),
                 value: scope.expression(*value),
             },
@@ -111,8 +111,8 @@ impl Index {
                 if source.resolved.expr(id)
                     == Some(&crate::resolve::Target::Word) =>
             {
-                ir::Kind::Literal {
-                    form: ir::Form::Text(name.segments.join(".")),
+                hir::Kind::Literal {
+                    form: hir::Form::Text(name.segments.join(".")),
                     reader: None,
                 }
             }
@@ -179,9 +179,9 @@ impl Index {
         scope: &Scope,
         span: crate::token::Span,
         parts: &[crate::ast::ExprId],
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         let site = (span.start, span.end);
-        let array = ir::Kind::Array(
+        let array = hir::Kind::Array(
             parts.iter().map(|id| scope.expression(*id)).collect(),
         );
         match source.typed.selected.get(&site) {
@@ -201,7 +201,7 @@ impl Index {
         span: crate::token::Span,
         callee: crate::ast::ExprId,
         arguments: &[crate::ast::Argument],
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         let site = (span.start, span.end);
 
         if let Some(phase) =
@@ -214,11 +214,11 @@ impl Index {
             else {
                 unreachable!("checked timing operand")
             };
-            return ir::Kind::Timing {
+            return hir::Kind::Timing {
                 phase: if phase == crate::typed::Phase::Compile {
-                    ir::Phase::Compile
+                    hir::Phase::Compile
                 } else {
-                    ir::Phase::Init
+                    hir::Phase::Init
                 },
                 value: scope.expression(*value),
             };
@@ -243,7 +243,7 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         id: crate::ast::ExprId,
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         use crate::ast::ExprKind as E;
         let expression = &source.module.expressions[id.0];
         let span = expression.span;
@@ -283,13 +283,13 @@ impl Index {
                         })
                         .collect();
                     let kind = if let Some(index) = definition {
-                        ir::Kind::Definition { index, meanings }
+                        hir::Kind::Definition { index, meanings }
                     } else {
-                        ir::Kind::Local { slot, meanings }
+                        hir::Kind::Local { slot, meanings }
                     };
                     let target = definition.map_or(
-                        ir::InstantiationTarget::Slot(slot),
-                        ir::InstantiationTarget::Definition,
+                        hir::InstantiationTarget::Slot(slot),
+                        hir::InstantiationTarget::Definition,
                     );
                     let evidence =
                         self.instantiation(source, target, arguments);
@@ -328,7 +328,7 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         id: crate::ast::ExprId,
-    ) -> Option<ir::Kind> {
+    ) -> Option<hir::Kind> {
         let span = source.module.expressions[id.0].span;
         let site = (span.start, span.end);
         if let Some(steps) = source.typed.accesses.get(&site) {
@@ -358,7 +358,7 @@ impl Index {
         span: crate::token::Span,
         steps: &[crate::typed::Access],
         mut receiver: usize,
-    ) -> Option<ir::Kind> {
+    ) -> Option<hir::Kind> {
         let site = (span.start, span.end);
         let outer = source
             .typed
@@ -458,11 +458,11 @@ impl Index {
                 // name is; a Local here would become a capture of a slot
                 // no closure supplies.
                 self.store.tables().slots[slot].definition.map_or_else(
-                    || ir::Kind::Local {
+                    || hir::Kind::Local {
                         slot,
                         meanings: Vec::new(),
                     },
-                    |index| ir::Kind::Definition {
+                    |index| hir::Kind::Definition {
                         index,
                         meanings: Vec::new(),
                     },
@@ -510,7 +510,7 @@ impl Index {
                         None,
                     );
                 };
-                ir::Kind::Definition {
+                hir::Kind::Definition {
                     index,
                     meanings: Vec::new(),
                 }
@@ -579,7 +579,7 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         id: crate::ast::ExprId,
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         use crate::ast::ExprKind as E;
         let expression = &source.module.expressions[id.0];
         let span = expression.span;
@@ -591,7 +591,7 @@ impl Index {
                     unreachable!("selector function")
                 };
                 let input = self.source_ty(source, parameter);
-                let slot = self.store.push_slot(ir::Slot {
+                let slot = self.store.push_slot(hir::Slot {
                     ty: input,
                     parameters: Vec::new(),
                     hidden: Vec::new(),
@@ -602,7 +602,7 @@ impl Index {
                     source,
                     span,
                     parameter,
-                    ir::Kind::Local {
+                    hir::Kind::Local {
                         slot,
                         meanings: Vec::new(),
                     },
@@ -644,15 +644,15 @@ impl Index {
                             self.source_node(source, span, result, kind)
                         });
                 }
-                ir::Kind::Function {
+                hir::Kind::Function {
                     parameters: Vec::new(),
                     hidden: Vec::new(),
                     captures: Vec::new(),
-                    arms: alloc::vec![ir::Arm {
+                    arms: alloc::vec![hir::Arm {
                         span,
-                        patterns: alloc::vec![ir::Pattern {
+                        patterns: alloc::vec![hir::Pattern {
                             span,
-                            kind: ir::PatternKind::Slot(slot)
+                            kind: hir::PatternKind::Slot(slot)
                         }],
                         guard: None,
                         body: receiver
@@ -670,7 +670,7 @@ impl Index {
         operator: crate::token::Span,
         value: crate::ast::ExprId,
         kind: &crate::ast::ExprKind,
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         use crate::ast::ExprKind as E;
         let site = (operator.start, operator.end);
         let receiver = scope.expression(value);
@@ -723,7 +723,7 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         id: crate::ast::ExprId,
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         use crate::ast::ExprKind as E;
         let expression = &source.module.expressions[id.0];
         let span = expression.span;
@@ -780,7 +780,7 @@ impl Index {
                             "Ordering",
                             Vec::new(),
                         );
-                        let ir::Type::Meaning { index, .. } =
+                        let hir::Type::Meaning { index, .. } =
                             self.source_ty(source, &ordering)
                         else {
                             unreachable!()
@@ -791,14 +791,14 @@ impl Index {
                             .collect();
                         let value =
                             self.source_node(source, span, &ordering, call);
-                        return ir::Kind::Ordering { value, accepted };
+                        return hir::Kind::Ordering { value, accepted };
                     }
                     if op == BinaryOp::NotEqual {
                         let condition =
                             self.source_node(source, span, ty, call);
                         let then_body = self.boolean(source, span, false);
                         let else_body = self.boolean(source, span, true);
-                        return ir::Kind::If {
+                        return hir::Kind::If {
                             condition,
                             then_body,
                             else_body,
@@ -816,7 +816,7 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         id: crate::ast::ExprId,
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         use crate::ast::{ExprKind as E, PipeOp};
         let expression = &source.module.expressions[id.0];
         match &expression.kind {
@@ -840,19 +840,19 @@ impl Index {
                     {
                         self.applied_stage(source, stage, left, right)
                     }
-                    PipeOp::Plain => ir::Kind::Pipe { left, stage: right },
-                    PipeOp::Good | PipeOp::Bad => ir::Kind::Marked {
+                    PipeOp::Plain => hir::Kind::Pipe { left, stage: right },
+                    PipeOp::Good | PipeOp::Bad => hir::Kind::Marked {
                         good: *op == PipeOp::Good,
                         left,
                         stage: right,
                         rebuild: source.typed.rebuilds[&stage_site],
                     },
-                    PipeOp::Or => ir::Kind::Or {
+                    PipeOp::Or => hir::Kind::Or {
                         mode: source.typed.modes[&site],
                         left,
                         right,
                     },
-                    PipeOp::And => ir::Kind::And {
+                    PipeOp::And => hir::Kind::And {
                         mode: source.typed.modes[&site],
                         rebuild: source
                             .typed
@@ -876,23 +876,23 @@ impl Index {
         stage: crate::ast::ExprId,
         input: usize,
         function: usize,
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         let Some(Type::Function { parameter, .. }) = source.typed.expr(stage)
         else {
             unreachable!("a stage of a function type")
         };
         let ty = self.source_ty(source, parameter);
-        let slot = self.store.push_slot(ir::Slot {
+        let slot = self.store.push_slot(hir::Slot {
             ty,
             parameters: Vec::new(),
             hidden: Vec::new(),
             definition: None,
             name: None,
         });
-        ir::Kind::Call {
+        hir::Kind::Call {
             callee: function,
             slots: alloc::vec![slot],
-            supplies: alloc::vec![ir::Supply {
+            supplies: alloc::vec![hir::Supply {
                 spot: 0,
                 value: input,
                 element: false,
@@ -907,13 +907,13 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         id: crate::ast::ExprId,
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         use crate::ast::ExprKind as E;
         let expression = &source.module.expressions[id.0];
         let ty = source.typed.expr(id).expect("checked expression");
         match &expression.kind {
             E::Outcome { good, payload } => {
-                let ir::Type::Meaning { index: meaning, .. } =
+                let hir::Type::Meaning { index: meaning, .. } =
                     self.source_ty(source, ty)
                 else {
                     unreachable!("outcome meaning")
@@ -944,13 +944,13 @@ impl Index {
                         source,
                         expression.span,
                         &Type::Unit,
-                        ir::Kind::Literal {
-                            form: ir::Form::Unit,
+                        hir::Kind::Literal {
+                            form: hir::Form::Unit,
                             reader: None
                         }
                     )]
                 };
-                ir::Kind::Construct {
+                hir::Kind::Construct {
                     meaning,
                     constructor,
                     fields,
@@ -965,7 +965,7 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         id: crate::ast::ExprId,
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         use crate::ast::ExprKind as E;
         let expression = &source.module.expressions[id.0];
         match &expression.kind {
@@ -979,7 +979,7 @@ impl Index {
                     .position(|key| key == &label);
                 let key =
                     existing.unwrap_or_else(|| self.store.push_key(label));
-                ir::Kind::With {
+                hir::Kind::With {
                     key,
                     value: scope.expression(*value),
                     body: scope.expression(*body),
@@ -994,7 +994,7 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         id: crate::ast::ExprId,
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         use crate::ast::ExprKind as E;
         let expression = &source.module.expressions[id.0];
         let span = expression.span;
@@ -1010,15 +1010,15 @@ impl Index {
                             source,
                             span,
                             &Type::Unit,
-                            ir::Kind::Literal {
-                                form: ir::Form::Unit,
+                            hir::Kind::Literal {
+                                form: hir::Form::Unit,
                                 reader: None,
                             },
                         )
                     },
                     |id| scope.expression(id),
                 );
-                ir::Kind::If {
+                hir::Kind::If {
                     condition: scope.expression(*condition),
                     then_body: scope.expression(*then_body),
                     else_body,
@@ -1033,10 +1033,10 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         arms: &[crate::ast::Arm],
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         let arms = arms
             .iter()
-            .map(|arm| ir::Arm {
+            .map(|arm| hir::Arm {
                 span: arm.span,
                 patterns: arm
                     .patterns
@@ -1047,7 +1047,7 @@ impl Index {
                 body: scope.expression(arm.body),
             })
             .collect();
-        ir::Kind::Function {
+        hir::Kind::Function {
             parameters: Vec::new(),
             hidden: Vec::new(),
             captures: Vec::new(),
@@ -1062,7 +1062,7 @@ impl Index {
         value: bool,
     ) -> usize {
         let ty = Type::named(Origin::Prelude, "Bool", Vec::new());
-        let ir::Type::Meaning { index: meaning, .. } =
+        let hir::Type::Meaning { index: meaning, .. } =
             self.source_ty(source, &ty)
         else {
             unreachable!()
@@ -1073,7 +1073,7 @@ impl Index {
             source,
             span,
             &ty,
-            ir::Kind::Construct {
+            hir::Kind::Construct {
                 meaning,
                 constructor,
                 fields: Vec::new(),
@@ -1089,7 +1089,7 @@ impl Index {
         target_node: usize,
         span: crate::token::Span,
         receiver: Option<usize>,
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         let site = (span.start, span.end);
         if source.typed.derived_defaults.contains_key(&site)
             || source.typed.conversions.contains_key(&site)
@@ -1184,7 +1184,7 @@ impl Index {
                     &conversion.to,
                     &mut Vec::new(),
                 );
-                let kind = ir::Kind::Convert {
+                let kind = hir::Kind::Convert {
                     callee,
                     mode: conversion.mode,
                     from,

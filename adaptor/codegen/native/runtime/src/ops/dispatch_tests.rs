@@ -27,14 +27,14 @@ fn session_default_precedence_is_shared_by_both_native_selectors() {
             continue;
         };
         let generated = rows.rows.iter().position(|row| match row.target {
-            ir::Implementation::Definition { index, .. } => {
+            hir::Implementation::Definition { index, .. } => {
                 tables.definitions[index].derived_default
             }
             _ => false,
         });
         let Some(generated) = generated else { continue };
         let receiver = &rows.rows[generated].receiver;
-        let ir::Type::Meaning { index: meaning, .. } = receiver else {
+        let hir::Type::Meaning { index: meaning, .. } = receiver else {
             panic!("Leaf receiver")
         };
         let expected = if entry.starts_with("impl") {
@@ -43,7 +43,7 @@ fn session_default_precedence_is_shared_by_both_native_selectors() {
                 .position(|row| {
                     row.receiver == *receiver
                         && match row.target {
-                            ir::Implementation::Definition {
+                            hir::Implementation::Definition {
                                 index, ..
                             } => !tables.definitions[index].derived_default,
                             _ => false,

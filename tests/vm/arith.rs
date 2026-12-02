@@ -1,5 +1,5 @@
 use super::run::{run, shown};
-use super::{ir, Value};
+use super::{hir, Value};
 use fipe::value::Reason;
 
 #[test]
@@ -62,7 +62,7 @@ fn the_span_of_a_fault_is_in_the_unit() {
     let fault = run(source).unwrap_err();
     // The divisor's division test Faults first, at the divisor.
     assert_eq!(&source[fault.span.start..fault.span.end], "0");
-    let _ = ir::Phase::Eval;
+    let _ = hir::Phase::Eval;
 }
 
 #[test]

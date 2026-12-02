@@ -2,8 +2,8 @@
 use super::resource::{self, Selection};
 use crate::value::typework::{self, Work};
 use crate::{
-    ir,
-    ir::owned::Forest,
+    hir,
+    hir::owned::Forest,
     value::{current, Prelude, Reason, Value},
 };
 use alloc::vec::Vec;
@@ -12,7 +12,7 @@ pub(super) fn tag(value: &Value, prelude: &Prelude) -> Option<usize> {
     match value {
         Value::Record(x) => Some(x.meaning),
         Value::Packed(x) => match x.source_type() {
-            ir::Type::Meaning { index, .. } => Some(*index),
+            hir::Type::Meaning { index, .. } => Some(*index),
             _ => None,
         },
         Value::Int(_) | Value::Big(_) => prelude.integer,
@@ -24,18 +24,18 @@ pub(super) fn tag(value: &Value, prelude: &Prelude) -> Option<usize> {
     }
 }
 fn full_select(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     member: usize,
-    ty: &ir::Type,
+    ty: &hir::Type,
     work: &Work,
 ) -> Result<Option<Selection>, Reason> {
     resource::select(tables, member, ty, None, work)
 }
 fn packed_select(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
     member: usize,
-    explicit: Option<&ir::Type>,
+    explicit: Option<&hir::Type>,
     value: &Value,
     work: &Work,
 ) -> Result<Option<Selection>, Reason> {
@@ -58,7 +58,7 @@ fn packed_select(
                 if super::fits::retained_receiver(
                     value,
                     &receiver.0[0],
-                    matches!(row.target, ir::Implementation::Field(_)),
+                    matches!(row.target, hir::Implementation::Field(_)),
                     tables,
                     prelude,
                     work,
@@ -103,10 +103,10 @@ fn packed_select(
     Ok(None)
 }
 pub fn select_for(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
     member: usize,
-    ty: Option<&ir::Type>,
+    ty: Option<&hir::Type>,
     value: Option<&Value>,
     work: &Work,
 ) -> Result<Option<Selection>, Reason> {
@@ -129,13 +129,13 @@ pub fn select_for(
             if let Some(selected) = full_select(tables, member, ty, work)? {
                 return Ok(Some(selected));
             }
-        } else if matches!(ty,ir::Type::Meaning{index,..} if tables.meanings.get(*index).is_some_and(|m|m.resource))
+        } else if matches!(ty,hir::Type::Meaning{index,..} if tables.meanings.get(*index).is_some_and(|m|m.resource))
         {
             return Err(Reason::Host("nonconcrete resource receiver".into()));
         }
     }
     let head = value.and_then(|v| tag(v, prelude)).or(match ty {
-        Some(ir::Type::Meaning { index, .. }) => Some(*index),
+        Some(hir::Type::Meaning { index, .. }) => Some(*index),
         _ => None,
     });
     if work.is_bounded() {
@@ -163,9 +163,9 @@ pub fn select_for(
 
 fn open_for<'a>(
     value: &'a Value,
-    receiver: &ir::Type,
+    receiver: &hir::Type,
     field: bool,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
     work: &Work,
 ) -> Result<Option<(&'a Value, bool)>, Reason> {
@@ -207,7 +207,7 @@ fn open_for<'a>(
 /// Preflight both metadata roots of each actual layer before any priority return.
 pub fn preflight(
     value: &Value,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<(), Reason> {
     current::validate_current(value, tables, work)?;
@@ -223,10 +223,10 @@ pub fn preflight(
 pub fn unpack(
     args: &mut [Value],
     spot: usize,
-    row: &ir::DispatchRow,
-    bindings: &[(usize, ir::Type)],
+    row: &hir::DispatchRow,
+    bindings: &[(usize, hir::Type)],
     comparison: (bool, bool),
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<bool, Reason> {
     let mut replacements = Vec::new();
@@ -255,9 +255,9 @@ pub fn unpack(
 pub fn unpack_borrowed<'a>(
     args: (usize, &impl Fn(usize) -> &'a Value),
     spot: usize,
-    selected: (&ir::DispatchRow, &[(usize, ir::Type)]),
+    selected: (&hir::DispatchRow, &[(usize, hir::Type)]),
     comparison: (bool, bool),
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
     mut replace: impl FnMut(usize, &'a Value) -> Result<(), Reason>,
 ) -> Result<bool, Reason> {
@@ -286,7 +286,7 @@ pub fn unpack_borrowed<'a>(
     let Some((opened, retained)) = open_for(
         value,
         &receiver.0[0],
-        matches!(row.target, ir::Implementation::Field(_)),
+        matches!(row.target, hir::Implementation::Field(_)),
         tables,
         &prelude,
         work,
@@ -320,9 +320,9 @@ fn comparison_operands<'a>(
     count: usize,
     get: &impl Fn(usize) -> &'a Value,
     spot: usize,
-    receiver: &ir::Type,
+    receiver: &hir::Type,
     comparison: (bool, bool, bool),
-    context: (&ir::Tables, &Prelude, &Work),
+    context: (&hir::Tables, &Prelude, &Work),
     replace: &mut impl FnMut(usize, &'a Value) -> Result<(), Reason>,
 ) -> Result<bool, Reason> {
     let (eq, _cmp, retained) = comparison;
@@ -409,8 +409,8 @@ fn comparison_operands<'a>(
 /// intrinsic mismatch, where `eq` answers false and `cmp` faults.
 fn paired_operand<'a>(
     other: &'a Value,
-    receiver: &ir::Type,
-    tables: &ir::Tables,
+    receiver: &hir::Type,
+    tables: &hir::Tables,
     prelude: &Prelude,
     work: &Work,
 ) -> Result<Option<&'a Value>, Reason> {
@@ -430,8 +430,8 @@ fn paired_operand<'a>(
 /// reject is kept: the graph may over-enter the row, never under-enter it.
 pub fn constructed_pair<'a>(
     other: &'a Value,
-    receiver: &ir::Type,
-    tables: &ir::Tables,
+    receiver: &hir::Type,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<Option<&'a Value>, Reason> {
     let ordinary = work.independent();
@@ -449,7 +449,7 @@ fn comparison_sources<'a>(
     count: usize,
     get: &impl Fn(usize) -> &'a Value,
     spot: usize,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
     work: &Work,
 ) -> Result<(), Reason> {
@@ -479,7 +479,7 @@ fn comparison_sources<'a>(
 pub(super) fn resource_pair(
     a: &Value,
     b: &Value,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<Option<bool>, Reason> {
     let ordinary = work.independent();

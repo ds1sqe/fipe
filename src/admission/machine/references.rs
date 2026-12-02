@@ -1,5 +1,5 @@
 use super::{
-    closure_meanings, hidden_witness, ir, type_references_using,
+    closure_meanings, hidden_witness, hir, type_references_using,
     value_reference, visit_predicate_tests_using, HiddenUse, Rc, RunMeter,
     Space, Type,
 };
@@ -104,7 +104,7 @@ impl References<'_> {
     fn empty_unit_body(
         &self,
         body: usize,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Result<bool, crate::value::Reason> {
         if !tables.nodes.is_empty() {
             return Ok(false);
@@ -180,7 +180,7 @@ impl References<'_> {
         &self,
         body: usize,
         ty: &Type,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Result<(), crate::value::Reason> {
         let target = self
             .generations
@@ -198,8 +198,8 @@ impl References<'_> {
     pub(super) fn predicate(
         &self,
         body: usize,
-        predicate: &ir::Predicate,
-        tables: &ir::Tables,
+        predicate: &hir::Predicate,
+        tables: &hir::Tables,
     ) -> Result<(), crate::value::Reason> {
         let target = self
             .generations
@@ -262,15 +262,15 @@ impl References<'_> {
     fn instantiation(
         &self,
         body: usize,
-        record: &ir::Instantiation,
-        tables: &ir::Tables,
+        record: &hir::Instantiation,
+        tables: &hir::Tables,
     ) -> Result<(), crate::value::Reason> {
         self.check(body, Space::Node, record.node)?;
         match record.target {
-            ir::InstantiationTarget::Definition(index) => {
+            hir::InstantiationTarget::Definition(index) => {
                 self.check(body, Space::Definition, index)?;
             }
-            ir::InstantiationTarget::Slot(index) => {
+            hir::InstantiationTarget::Slot(index) => {
                 self.check(body, Space::Slot, index)?;
             }
         }
@@ -291,7 +291,7 @@ impl References<'_> {
         &self,
         body: usize,
         value: &crate::value::Value,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Result<(), crate::value::Reason> {
         if self.generations.is_none() {
             return Ok(());
@@ -493,10 +493,10 @@ impl References<'_> {
         }
         if let Some(owner) = shape.owner {
             match owner {
-                ir::InstantiationTarget::Definition(definition) => {
+                hir::InstantiationTarget::Definition(definition) => {
                     self.check(index, Space::Definition, definition)?;
                 }
-                ir::InstantiationTarget::Slot(slot) => {
+                hir::InstantiationTarget::Slot(slot) => {
                     self.check(index, Space::Slot, slot)?;
                 }
             }

@@ -1,5 +1,5 @@
 use super::{
-    home_origin, ir, Index, Origin, Scope, Source, Type, TypeInput, TypeName,
+    hir, home_origin, Index, Origin, Scope, Source, Type, TypeInput, TypeName,
     Vec,
 };
 
@@ -9,7 +9,7 @@ impl Index {
         source: &Source<'_>,
         ty: &Type,
         visiting: &mut Vec<TypeName>,
-    ) -> ir::Predicate {
+    ) -> hir::Predicate {
         self.predicate_input(
             TypeInput {
                 ty,
@@ -25,13 +25,13 @@ impl Index {
         &mut self,
         input: TypeInput<'_>,
         visiting: &mut Vec<TypeName>,
-    ) -> ir::Predicate {
+    ) -> hir::Predicate {
         if let Some(actual) = input.bound() {
             return self.predicate_input(actual, visiting);
         }
         let TypeInput { ty, home, .. } = input;
         match ty {
-            Type::Function { parameter, result } => ir::Predicate::Function {
+            Type::Function { parameter, result } => hir::Predicate::Function {
                 parameter: alloc::boxed::Box::new(
                     self.predicate_input(input.child(parameter), visiting),
                 ),
@@ -39,19 +39,19 @@ impl Index {
                     self.predicate_input(input.child(result), visiting),
                 ),
             },
-            Type::Both(parts) => ir::Predicate::All(
+            Type::Both(parts) => hir::Predicate::All(
                 parts
                     .iter()
                     .map(|ty| self.predicate_input(input.child(ty), visiting))
                     .collect(),
             ),
-            Type::Either(parts) => ir::Predicate::Any(
+            Type::Either(parts) => hir::Predicate::Any(
                 parts
                     .iter()
                     .map(|ty| self.predicate_input(input.child(ty), visiting))
                     .collect(),
             ),
-            Type::Not(inner) => ir::Predicate::Not(alloc::boxed::Box::new(
+            Type::Not(inner) => hir::Predicate::Not(alloc::boxed::Box::new(
                 self.predicate_input(input.child(inner), visiting),
             )),
             Type::Limited { name, .. } => {
@@ -63,7 +63,7 @@ impl Index {
                     name: name.name.clone(),
                 };
                 if visiting.contains(&name) {
-                    return ir::Predicate::All(Vec::new());
+                    return hir::Predicate::All(Vec::new());
                 }
                 visiting.push(name.clone());
                 let mut predicates = Vec::new();
@@ -101,7 +101,7 @@ impl Index {
                 }
                 for index in self.gates.get(&name).cloned().unwrap_or_default()
                 {
-                    predicates.push(ir::Predicate::Test {
+                    predicates.push(hir::Predicate::Test {
                         index,
                         meanings: arguments
                             .iter()
@@ -110,9 +110,9 @@ impl Index {
                     });
                 }
                 visiting.pop();
-                ir::Predicate::All(predicates)
+                hir::Predicate::All(predicates)
             }
-            _ => ir::Predicate::All(Vec::new()),
+            _ => hir::Predicate::All(Vec::new()),
         }
     }
 
@@ -128,16 +128,15 @@ impl Index {
         (span, namespace): (crate::token::Span, usize),
         input: bool,
     ) -> Option<usize> {
-        fn tests(predicate: &ir::Predicate) -> bool {
+        fn tests(predicate: &hir::Predicate) -> bool {
             match predicate {
-                ir::Predicate::Test { .. } | ir::Predicate::Nonzero { .. } => {
-                    true
-                }
-                ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                hir::Predicate::Test { .. }
+                | hir::Predicate::Nonzero { .. } => true,
+                hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                     parts.iter().any(tests)
                 }
-                ir::Predicate::Not(inner) => tests(inner),
-                ir::Predicate::Function { .. } => false,
+                hir::Predicate::Not(inner) => tests(inner),
+                hir::Predicate::Function { .. } => false,
             }
         }
         let mut predicate = self.source_predicate(source, ty, &mut Vec::new());
@@ -145,9 +144,9 @@ impl Index {
             return None;
         }
         if input {
-            predicate = ir::Predicate::Function {
+            predicate = hir::Predicate::Function {
                 parameter: alloc::boxed::Box::new(predicate),
-                result: alloc::boxed::Box::new(ir::Predicate::All(Vec::new())),
+                result: alloc::boxed::Box::new(hir::Predicate::All(Vec::new())),
             };
         }
         let label = match ty {
@@ -156,15 +155,15 @@ impl Index {
             }
             other => alloc::string::ToString::to_string(other),
         };
-        Some(self.store.push_entry(ir::Entry {
+        Some(self.store.push_entry(hir::Entry {
             path: Vec::new(),
             namespace,
             span,
             label,
             predicate,
-            phase: ir::Phase::Eval,
-            frequency: ir::Frequency::PerCall,
-            reason: ir::Reason::UnknownInput,
+            phase: hir::Phase::Eval,
+            frequency: hir::Frequency::PerCall,
+            reason: hir::Reason::UnknownInput,
         }))
     }
 
@@ -215,7 +214,7 @@ impl Index {
             let parameters = arguments
                 .iter()
                 .map(|ty| {
-                    let ir::Type::Parameter(index) =
+                    let hir::Type::Parameter(index) =
                         self.ty(&test_source.home, ty)
                     else {
                         unreachable!("test parameter")
@@ -224,7 +223,7 @@ impl Index {
                 })
                 .collect();
             let namespace = self.namespace(&test_source.home);
-            let index = self.store.push_test(ir::Test {
+            let index = self.store.push_test(hir::Test {
                 parameters,
                 namespace,
                 span: test_source.module.expressions[test.value.0].span,
@@ -269,9 +268,9 @@ impl Index {
             .unwrap_or_else(|| scope.expression(*expression));
         loop {
             let next = match &self.store.tables().nodes[call].kind {
-                ir::Kind::Cast { value, .. }
-                | ir::Kind::Pack { value, .. }
-                | ir::Kind::Enter { value, .. } => Some(*value),
+                hir::Kind::Cast { value, .. }
+                | hir::Kind::Pack { value, .. }
+                | hir::Kind::Enter { value, .. } => Some(*value),
                 _ => None,
             };
             let Some(next) = next else { break };
@@ -279,7 +278,7 @@ impl Index {
         }
         let value = {
             let tables = self.store.tables();
-            let ir::Kind::Call { supplies, .. } = &tables.nodes[call].kind
+            let hir::Kind::Call { supplies, .. } = &tables.nodes[call].kind
             else {
                 unreachable!("bound marked stage is a call")
             };
@@ -290,14 +289,14 @@ impl Index {
                 .value
         };
         let namespace = self.namespace(&source.home);
-        let entered = self.store.push_node(ir::Node {
+        let entered = self.store.push_node(hir::Node {
             namespace,
             span: check.place,
             ty,
-            kind: ir::Kind::Enter { entry, value },
+            kind: hir::Kind::Enter { entry, value },
         });
         let mut node = self.store.node_mut(call);
-        let ir::Kind::Call { supplies, .. } = &mut node.kind else {
+        let hir::Kind::Call { supplies, .. } = &mut node.kind else {
             unreachable!("marked call")
         };
         supplies
@@ -312,7 +311,7 @@ impl Index {
         &mut self,
         source: &Source<'_>,
         scope: &Scope,
-        plan: &mut Vec<ir::Entry>,
+        plan: &mut Vec<hir::Entry>,
     ) {
         for check in &source.typed.checks {
             if check.role == crate::typed::plan::CheckRole::CallerReport {
@@ -333,40 +332,40 @@ impl Index {
             let namespace =
                 self.namespace(&home_origin(&source.home, &check.place_origin));
             let predicate = check.target.as_ref().map_or(
-                ir::Predicate::Nonzero {
+                hir::Predicate::Nonzero {
                     when_integer: check.when_integer,
                 },
                 |ty| self.source_predicate(source, ty, &mut Vec::new()),
             );
             let entry = self.store.tables().entries.len();
-            let recorded = ir::Entry {
+            let recorded = hir::Entry {
                 path: check.path.clone(),
                 namespace,
                 span: check.place,
                 label: check.name.clone(),
                 predicate,
                 phase: match check.phase {
-                    crate::typed::Phase::Compile => ir::Phase::Compile,
-                    crate::typed::Phase::Init => ir::Phase::Init,
-                    crate::typed::Phase::Eval => ir::Phase::Eval,
+                    crate::typed::Phase::Compile => hir::Phase::Compile,
+                    crate::typed::Phase::Init => hir::Phase::Init,
+                    crate::typed::Phase::Eval => hir::Phase::Eval,
                 },
                 frequency: match check.frequency {
-                    crate::typed::Frequency::Once => ir::Frequency::Once,
-                    crate::typed::Frequency::PerCall => ir::Frequency::PerCall,
+                    crate::typed::Frequency::Once => hir::Frequency::Once,
+                    crate::typed::Frequency::PerCall => hir::Frequency::PerCall,
                     crate::typed::Frequency::PerElement => {
-                        ir::Frequency::PerElement
+                        hir::Frequency::PerElement
                     }
                 },
                 reason: match check.reason {
                     crate::typed::CheckReason::UnknownInput => {
-                        ir::Reason::UnknownInput
+                        hir::Reason::UnknownInput
                     }
-                    crate::typed::CheckReason::NoRule => ir::Reason::NoRule,
+                    crate::typed::CheckReason::NoRule => hir::Reason::NoRule,
                     crate::typed::CheckReason::CompileTimeEvaluation => {
-                        ir::Reason::CompileTimeEvaluation
+                        hir::Reason::CompileTimeEvaluation
                     }
                     crate::typed::CheckReason::CompileBudget => {
-                        ir::Reason::CompileBudget
+                        hir::Reason::CompileBudget
                     }
                 },
             };
@@ -387,7 +386,7 @@ impl Index {
                 let value = self.store.push_node(saved);
                 self.store.retarget_host_uses(*node, value, false);
                 self.store.node_mut(*node).kind =
-                    ir::Kind::Enter { entry, value };
+                    hir::Kind::Enter { entry, value };
             }
         }
     }

@@ -1,12 +1,12 @@
 use super::{
-    ir, native_members, CheckedNativeError, NativeMembers, Rc, RunBound,
+    hir, native_members, CheckedNativeError, NativeMembers, Rc, RunBound,
     RunMeter,
 };
 use crate::value::typework;
 use crate::vm::shape::InvocationShape;
 
 pub fn checked_natives(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     selected: &[usize],
     meter: Rc<RunMeter>,
 ) -> Result<Rc<super::Natives>, CheckedNativeError> {
@@ -15,7 +15,7 @@ pub fn checked_natives(
 }
 /// The checked natives for `selected`, with admission refusals.
 pub fn checked_native_table(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     selected: &[usize],
     meter: &Rc<RunMeter>,
 ) -> Result<Rc<super::Natives>, crate::admission::RunError> {
@@ -49,7 +49,7 @@ pub fn checked_native_table(
 /// or an invalid result meaning is `false`: such a declaration stays
 /// uninstalled rather than refusing a run that never selects it.
 pub fn has_checked_native(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     declaration: usize,
     meter: &Rc<RunMeter>,
 ) -> Result<bool, crate::admission::RunError> {
@@ -78,7 +78,7 @@ pub fn has_checked_native(
 /// uninstalled Prelude row of one of them to a run-time fault. The whole
 /// struct is destructured, so a new walk member must be named here.
 pub fn routed_members(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: &Rc<RunMeter>,
 ) -> Result<[Option<usize>; 9], crate::admission::RunError> {
     let super::natives::Members {
@@ -107,10 +107,10 @@ pub fn walked_labels(
     use crate::mir::Callee;
     Ok(match callee {
         Callee::Derived { kind, .. } => match kind {
-            ir::Derived::Eq => &["eq"],
-            ir::Derived::Cmp => &["cmp"],
-            ir::Derived::Show => &["show"],
-            ir::Derived::Default => &["default"],
+            hir::Derived::Eq => &["eq"],
+            hir::Derived::Cmp => &["cmp"],
+            hir::Derived::Show => &["show"],
+            hir::Derived::Default => &["default"],
         },
         Callee::Native(declaration) => {
             match native_members(program, *declaration, shape, meter)? {
@@ -142,8 +142,8 @@ pub fn install_native_table(
 /// the ordinary Session rolled its shared tables back.
 pub fn withdraw_installed(
     machine: &mut super::Machine,
-    tables: Rc<core::cell::RefCell<ir::Tables>>,
-    withdrawn: &ir::Withdrawn,
+    tables: Rc<core::cell::RefCell<hir::Tables>>,
+    withdrawn: &hir::Withdrawn,
 ) {
     if let Some(program) = machine.program.as_mut() {
         Rc::make_mut(program).tables = tables;
@@ -160,7 +160,7 @@ pub fn install_natives(
 }
 
 pub fn checked_prelude(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: &RunMeter,
 ) -> Result<Rc<crate::value::Prelude>, RunBound> {
     let work = u64::try_from(tables.meanings.len())

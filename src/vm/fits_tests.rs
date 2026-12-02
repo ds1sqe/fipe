@@ -4,7 +4,7 @@ use alloc::boxed::Box;
 
 #[test]
 fn ordinary_fit_does_not_enter_transfer_prepayment() {
-    let tables = ir::Tables::default();
+    let tables = hir::Tables::default();
     let prelude = Prelude::new(&tables);
     let meter = alloc::rc::Rc::new(crate::meter::RunMeter::new(
         crate::admission::RunLimits::default(),
@@ -12,7 +12,7 @@ fn ordinary_fit_does_not_enter_transfer_prepayment() {
     let work = typework::Work::bounded(alloc::rc::Rc::clone(&meter));
     let value =
         Value::Tuple(alloc::rc::Rc::new(vec![Value::Unit, Value::Unit]));
-    let ty = ir::Type::Tuple(vec![ir::Type::Unit, ir::Type::Unit]);
+    let ty = hir::Type::Tuple(vec![hir::Type::Unit, hir::Type::Unit]);
     assert!(fits(&value, &ty, &tables, &prelude, &work).unwrap());
     assert_eq!(
         meter.charges(),
@@ -77,7 +77,7 @@ fn an_opaque_type_takes_only_what_its_host_can_build() {
             }))
         };
         let prelude = Rc::new(Prelude::new(&tables));
-        let named = |index| ir::Type::Meaning {
+        let named = |index| hir::Type::Meaning {
             index,
             arguments: vec![],
         };
@@ -109,7 +109,7 @@ fn an_opaque_type_takes_only_what_its_host_can_build() {
             (record("K"), false),
             (Value::Tuple(Rc::new(vec![Value::Unit, record("K")])), false),
             (prelude.just(Value::seq(vec![record("K")])), false),
-            (packed(ir::Type::Unit, k.clone(), Value::Unit), false),
+            (packed(hir::Type::Unit, k.clone(), Value::Unit), false),
             (laundered.clone(), false),
             (prelude.just(laundered), false),
         ] {
@@ -138,10 +138,10 @@ fn an_opaque_type_takes_only_what_its_host_can_build() {
 /// A receiver's resource pack fits the opaque type only when that
 /// type is its target.
 fn resource_packs_fit_at_their_own_target(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
-    opaque: &ir::Type,
-    show: &ir::Type,
+    opaque: &hir::Type,
+    show: &hir::Type,
 ) {
     use alloc::rc::Rc;
     let work = typework::Work::new(None);
@@ -175,8 +175,8 @@ fn resource_packs_fit_at_their_own_target(
 /// The ordinary reply fit, as `Frozen` runs it without resources.
 fn fits_ordinary(
     value: &Value,
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     prelude: &Prelude,
 ) -> Result<bool, crate::value::Reason> {
     fits(value, ty, tables, prelude, &typework::Work::new(None))
@@ -189,14 +189,14 @@ fn fits_ordinary(
 #[test]
 fn the_reply_fit_pays_linearly_for_its_allocations() {
     use alloc::rc::Rc;
-    let tables = ir::Tables::default();
+    let tables = hir::Tables::default();
     let prelude = Prelude::new(&tables);
-    let ty = ir::Type::Array {
-        element: alloc::boxed::Box::new(ir::Type::Tuple(vec![
-            ir::Type::Unit,
-            ir::Type::Unit,
+    let ty = hir::Type::Array {
+        element: alloc::boxed::Box::new(hir::Type::Tuple(vec![
+            hir::Type::Unit,
+            hir::Type::Unit,
         ])),
-        length: alloc::boxed::Box::new(ir::Type::Unit),
+        length: alloc::boxed::Box::new(hir::Type::Unit),
     };
     let pair = || Value::Tuple(Rc::new(vec![Value::Unit, Value::Unit]));
     let spent = |value: &Value| {
@@ -222,32 +222,37 @@ fn the_reply_fit_pays_linearly_for_its_allocations() {
 
 #[test]
 fn spelling_preserves_grouping_and_argument_order() {
-    let ty = ir::Type::Function {
-        parameter: Box::new(ir::Type::Tuple(vec![
-            ir::Type::Unit,
-            ir::Type::Parameter(7),
+    let ty = hir::Type::Function {
+        parameter: Box::new(hir::Type::Tuple(vec![
+            hir::Type::Unit,
+            hir::Type::Parameter(7),
         ])),
-        result: Box::new(ir::Type::Array {
-            element: Box::new(ir::Type::Not(Box::new(ir::Type::Parameter(2)))),
-            length: Box::new(ir::Type::Unit),
+        result: Box::new(hir::Type::Array {
+            element: Box::new(hir::Type::Not(Box::new(hir::Type::Parameter(
+                2,
+            )))),
+            length: Box::new(hir::Type::Unit),
         }),
     };
-    assert_eq!(named(&ty, &ir::Tables::default()), "a (() * _) -> [!_; ()]");
-    let alternatives = ir::Type::Packed(vec![
-        ir::Type::Unit,
-        ir::Type::Sum(vec![ir::Type::Parameter(1), ir::Type::Unit]),
+    assert_eq!(
+        named(&ty, &hir::Tables::default()),
+        "a (() * _) -> [!_; ()]"
+    );
+    let alternatives = hir::Type::Packed(vec![
+        hir::Type::Unit,
+        hir::Type::Sum(vec![hir::Type::Parameter(1), hir::Type::Unit]),
     ]);
     assert_eq!(
-        spell(&alternatives, &ir::Tables::default()),
+        spell(&alternatives, &hir::Tables::default()),
         "() | (_ + ())"
     );
     assert_eq!(
         spell(
-            &ir::Type::Meaning {
+            &hir::Type::Meaning {
                 index: usize::MAX,
                 arguments: vec![]
             },
-            &ir::Tables::default()
+            &hir::Tables::default()
         ),
         "checked value"
     );
@@ -255,12 +260,12 @@ fn spelling_preserves_grouping_and_argument_order() {
 
 #[test]
 fn spelling_deep_dynamic_witness_uses_iterative_traversal() {
-    let mut ty = ir::Type::Parameter(0);
+    let mut ty = hir::Type::Parameter(0);
     for _ in 0..20_000 {
-        ty = ir::Type::Not(Box::new(ty));
+        ty = hir::Type::Not(Box::new(ty));
     }
-    let guarded = crate::ir::owned::Meaning::new(ty);
-    let label = named(guarded.as_type(), &ir::Tables::default());
+    let guarded = crate::hir::owned::Meaning::new(ty);
+    let label = named(guarded.as_type(), &hir::Tables::default());
     assert_eq!(label.len(), 20_003);
     assert!(label.starts_with("a !!!"));
     assert!(label.ends_with('_'));

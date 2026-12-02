@@ -1,7 +1,7 @@
 //! Opaque Host references. These types prove checked language identity only;
 //! liveness, grants, payloads and closing remain the Host's responsibility.
 use crate::{
-    ir::{self, owned::Forest, Type},
+    hir::{self, owned::Forest, Type},
     value::Value,
 };
 use alloc::{rc::Rc, vec::Vec};
@@ -206,7 +206,7 @@ impl ResourceType {
     /// Returns a located lookup/classification error; unused declarations may not
     /// yet have a materialized meaning and return `NotFound`.
     pub fn registered(
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         namespace: &str,
         name: &str,
     ) -> Result<Self, ResourceError> {

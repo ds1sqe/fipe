@@ -21,7 +21,7 @@ pub(crate) mod resources;
 mod thunks;
 
 use crate::{
-    ir::{self, owned::Forest},
+    hir::{self, owned::Forest, Implementation},
     mir,
     mir::Terminator,
     value::{typework, Value},
@@ -39,7 +39,7 @@ type Lowered<T> = Result<T, crate::meter::RunBound>;
 /// # Panics
 /// Panics only if a checker invariant is broken, a crate defect.
 #[must_use]
-pub fn compile(unit: &ir::Unit) -> mir::Program {
+pub fn compile(unit: &hir::Unit) -> mir::Program {
     (|| -> Lowered<mir::Program> {
         let tables = unit.tables();
         let mut lowering =
@@ -87,13 +87,13 @@ pub(crate) enum Unavailable {
 /// # Panics
 /// Panics only if a checker invariant is broken, a crate defect.
 pub(crate) fn evaluation(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     node: usize,
 ) -> Result<mir::Program, Unavailable> {
     ordinary_evaluation(unit, node, &[])
 }
 fn ordinary_evaluation(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     node: usize,
     contexts: &[usize],
 ) -> Result<mir::Program, Unavailable> {
@@ -106,7 +106,7 @@ fn ordinary_evaluation(
     }
 }
 fn lower_evaluation(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     node: usize,
     contexts: &[usize],
     meter: Option<Rc<crate::meter::RunMeter>>,
@@ -158,7 +158,7 @@ fn lower_evaluation(
     reason = "nesting ratchet: restructure when this function is next changed"
 )]
 pub(crate) fn constant_value(
-    root: &ir::Constant,
+    root: &hir::Constant,
     meter: Option<&Rc<crate::meter::RunMeter>>,
 ) -> Lowered<Value> {
     use crate::{
@@ -169,8 +169,8 @@ pub(crate) fn constant_value(
         },
     };
     enum Job<'a> {
-        Read(&'a ir::Constant),
-        Finish(&'a ir::Constant, usize),
+        Read(&'a hir::Constant),
+        Finish(&'a hir::Constant, usize),
     }
     let pay = |nodes, edges, work| -> Lowered<()> {
         if let Some(meter) = meter {
@@ -192,8 +192,8 @@ pub(crate) fn constant_value(
             Job::Read(constant) => {
                 pay(1, 1, 0)?;
                 let value = match constant {
-                    ir::Constant::Unit => Value::Unit,
-                    ir::Constant::Integer {
+                    hir::Constant::Unit => Value::Unit,
+                    hir::Constant::Integer {
                         negative,
                         magnitude,
                     } => {
@@ -205,13 +205,13 @@ pub(crate) fn constant_value(
                         )?;
                         Value::integer(*negative, magnitude.clone())
                     }
-                    ir::Constant::F32(bits) => {
+                    hir::Constant::F32(bits) => {
                         Value::F32(f32::from_bits(*bits))
                     }
-                    ir::Constant::F64(bits) => {
+                    hir::Constant::F64(bits) => {
                         Value::F64(f64::from_bits(*bits))
                     }
-                    ir::Constant::Text(text) => {
+                    hir::Constant::Text(text) => {
                         pay(
                             0,
                             text.len(),
@@ -220,9 +220,9 @@ pub(crate) fn constant_value(
                         )?;
                         Value::text(text)
                     }
-                    ir::Constant::Sequence(parts)
-                    | ir::Constant::Tuple(parts)
-                    | ir::Constant::Record { fields: parts, .. } => {
+                    hir::Constant::Sequence(parts)
+                    | hir::Constant::Tuple(parts)
+                    | hir::Constant::Record { fields: parts, .. } => {
                         pay(
                             0,
                             parts
@@ -238,7 +238,7 @@ pub(crate) fn constant_value(
                         pending.extend(parts.iter().rev().map(Job::Read));
                         continue;
                     }
-                    ir::Constant::Packed { value, .. } => {
+                    hir::Constant::Packed { value, .. } => {
                         pay(0, 2, 2)?;
                         pending.push(Job::Finish(constant, 1));
                         pending.push(Job::Read(value));
@@ -255,13 +255,13 @@ pub(crate) fn constant_value(
                 )?;
                 let mut parts = Values(done.0.split_off(done.0.len() - count));
                 let value = match constant {
-                    ir::Constant::Sequence(_) => {
+                    hir::Constant::Sequence(_) => {
                         Value::seq(core::mem::take(&mut parts.0))
                     }
-                    ir::Constant::Tuple(_) => {
+                    hir::Constant::Tuple(_) => {
                         Value::Tuple(Rc::new(core::mem::take(&mut parts.0)))
                     }
-                    ir::Constant::Record {
+                    hir::Constant::Record {
                         meaning,
                         constructor,
                         ..
@@ -270,7 +270,7 @@ pub(crate) fn constant_value(
                         constructor: *constructor,
                         fields: core::mem::take(&mut parts.0),
                     })),
-                    ir::Constant::Packed { source, target, .. } => {
+                    hir::Constant::Packed { source, target, .. } => {
                         let packed = Packed::data_roots_with(
                             Rc::clone(source),
                             Rc::clone(target),
@@ -308,11 +308,11 @@ pub(crate) fn constant_value(
                         .expect("a prepared constant is resource-free");
                         Value::Packed(Rc::new(packed))
                     }
-                    ir::Constant::Unit
-                    | ir::Constant::Integer { .. }
-                    | ir::Constant::F32(_)
-                    | ir::Constant::F64(_)
-                    | ir::Constant::Text(_) => {
+                    hir::Constant::Unit
+                    | hir::Constant::Integer { .. }
+                    | hir::Constant::F32(_)
+                    | hir::Constant::F64(_)
+                    | hir::Constant::Text(_) => {
                         unreachable!("constant leaf has no finish job")
                     }
                 };
@@ -325,7 +325,7 @@ pub(crate) fn constant_value(
 
 /// Which definitions a line stores, optionally only destructured bindings.
 fn stored(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     destructured: bool,
     meter: Option<&crate::meter::RunMeter>,
 ) -> Lowered<Vec<bool>> {
@@ -342,11 +342,11 @@ fn stored(
     }
     let mut stored = alloc::vec![false; tables.definitions.len()];
     for node in &tables.nodes {
-        if let ir::Kind::Bind { pattern, .. } | ir::Kind::Lift { pattern, .. } =
-            &node.kind
+        if let hir::Kind::Bind { pattern, .. }
+        | hir::Kind::Lift { pattern, .. } = &node.kind
         {
             if !destructured
-                || !matches!(pattern.kind, ir::PatternKind::Slot(_))
+                || !matches!(pattern.kind, hir::PatternKind::Slot(_))
             {
                 mark_stored(tables, pattern, &mut stored, meter)?;
             }
@@ -355,12 +355,12 @@ fn stored(
     Ok(stored)
 }
 fn mark_stored(
-    tables: &ir::Tables,
-    pattern: &ir::Pattern,
+    tables: &hir::Tables,
+    pattern: &hir::Pattern,
     stored: &mut [bool],
     meter: Option<&crate::meter::RunMeter>,
 ) -> Lowered<()> {
-    use ir::PatternKind as P;
+    use hir::PatternKind as P;
     if let Some(meter) = meter {
         meter.edges(1)?;
     }
@@ -417,7 +417,7 @@ enum Pending {
 
 /// The program under construction.
 struct Lowering<'a> {
-    tables: &'a Ref<'a, ir::Tables>,
+    tables: &'a Ref<'a, hir::Tables>,
     /// The prelude's namespace, whose declarations are native.
     prelude: Option<usize>,
     bodies: Vec<mir::Body>,
@@ -461,7 +461,7 @@ impl Drop for Lowering<'_> {
 
 impl<'a> Lowering<'a> {
     fn new(
-        tables: &'a Ref<'a, ir::Tables>,
+        tables: &'a Ref<'a, hir::Tables>,
         stored: Vec<bool>,
         meter: Option<Rc<crate::meter::RunMeter>>,
     ) -> Lowered<Self> {
@@ -503,7 +503,7 @@ impl<'a> Lowering<'a> {
     /// Lower the pending bodies and assemble the program.
     fn program(
         &mut self,
-        unit: &ir::Unit,
+        unit: &hir::Unit,
         inits: Vec<(usize, usize)>,
         main: usize,
         input: Option<usize>,
@@ -583,7 +583,7 @@ impl Lowering<'_> {
             let node = self.unwrapped(self.tables.definitions[definition].body);
             if !matches!(
                 self.tables.nodes[node].kind,
-                ir::Kind::Function { .. }
+                hir::Kind::Function { .. }
             ) {
                 return Ok(None);
             }
@@ -610,22 +610,22 @@ impl Lowering<'_> {
     /// Lower every test a predicate composes, so a backend finds them.
     pub(super) fn reach_predicate(
         &mut self,
-        predicate: &ir::Predicate,
+        predicate: &hir::Predicate,
     ) -> Lowered<()> {
         let _: () = {
             match predicate {
-                ir::Predicate::Nonzero { .. } => (),
-                ir::Predicate::Function { parameter, result } => {
+                hir::Predicate::Nonzero { .. } => (),
+                hir::Predicate::Function { parameter, result } => {
                     self.reach_predicate(parameter)?;
                     self.reach_predicate(result)?;
                 }
-                ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                     for part in parts {
                         self.reach_predicate(part)?;
                     }
                 }
-                ir::Predicate::Not(inner) => self.reach_predicate(inner)?,
-                ir::Predicate::Test { index, .. } => {
+                hir::Predicate::Not(inner) => self.reach_predicate(inner)?,
+                hir::Predicate::Test { index, .. } => {
                     self.test_body(*index)?;
                 }
             }
@@ -636,7 +636,7 @@ impl Lowering<'_> {
     fn charge(&self, nodes: usize, edges: usize, work: u64) -> Lowered<()> {
         admission::charge(self.admission_meter.as_ref(), nodes, edges, work)
     }
-    fn copied_type(&self, ty: &ir::Type) -> Lowered<ir::Type> {
+    fn copied_type(&self, ty: &hir::Type) -> Lowered<hir::Type> {
         match &self.admission_meter {
             Some(meter) => Ok(typework::copy_type(ty, meter)?
                 .0
@@ -647,16 +647,16 @@ impl Lowering<'_> {
     }
     fn projected_type(
         &self,
-        ty: &ir::Type,
+        ty: &hir::Type,
         parameters: &[usize],
-        arguments: &[ir::Type],
-    ) -> Lowered<ir::Type> {
+        arguments: &[hir::Type],
+    ) -> Lowered<hir::Type> {
         match &self.admission_meter {
             Some(meter) => Ok(typework::project_type(
                 ty,
                 parameters,
                 arguments,
-                &ir::Tables::default(),
+                &hir::Tables::default(),
                 meter,
             )?
             .0
@@ -667,9 +667,9 @@ impl Lowering<'_> {
     }
     fn bound_type(
         &self,
-        ty: &ir::Type,
-        bindings: &[(usize, ir::Type)],
-    ) -> Lowered<ir::Type> {
+        ty: &hir::Type,
+        bindings: &[(usize, hir::Type)],
+    ) -> Lowered<hir::Type> {
         self.admission_meter.as_ref().map_or_else(
             || Ok(dispatch::substitute(ty, bindings)),
             |meter| typework::bound_type(ty, bindings, meter),
@@ -677,14 +677,14 @@ impl Lowering<'_> {
     }
     fn field_type(
         &self,
-        ty: &ir::Type,
+        ty: &hir::Type,
         meaning: usize,
         constructor: usize,
         field: usize,
-    ) -> Lowered<ir::Type> {
+    ) -> Lowered<hir::Type> {
         let declared = &self.tables.meanings[meaning];
         let arguments = match ty {
-            ir::Type::Meaning { index, arguments } if *index == meaning => {
+            hir::Type::Meaning { index, arguments } if *index == meaning => {
                 arguments.as_slice()
             }
             _ => &[],
@@ -697,11 +697,11 @@ impl Lowering<'_> {
     }
     fn instantiate(
         &self,
-        ty: &ir::Type,
+        ty: &hir::Type,
         parameters: &[usize],
-        outcome: &ir::Type,
-    ) -> Lowered<ir::Type> {
-        let ir::Type::Meaning { arguments, .. } = outcome else {
+        outcome: &hir::Type,
+    ) -> Lowered<hir::Type> {
+        let hir::Type::Meaning { arguments, .. } = outcome else {
             unreachable!("an original outcome is nominal")
         };
         self.projected_type(ty, parameters, arguments)
@@ -709,8 +709,8 @@ impl Lowering<'_> {
 
     fn predicates_equal(
         &self,
-        a: &ir::Predicate,
-        b: &ir::Predicate,
+        a: &hir::Predicate,
+        b: &hir::Predicate,
     ) -> Lowered<bool> {
         self.admission_meter.as_ref().map_or_else(
             || Ok(a == b),
@@ -720,8 +720,8 @@ impl Lowering<'_> {
 
     fn copied_predicate(
         &self,
-        predicate: &ir::Predicate,
-    ) -> Lowered<ir::Predicate> {
+        predicate: &hir::Predicate,
+    ) -> Lowered<hir::Predicate> {
         match &self.admission_meter {
             Some(meter) => Ok(typework::copy_predicate(predicate, meter)?
                 .0
@@ -732,13 +732,13 @@ impl Lowering<'_> {
     }
 
     /// A type with every fixed session meaning substituted.
-    pub(super) fn fixed(&self, ty: &ir::Type) -> Lowered<Forest> {
+    pub(super) fn fixed(&self, ty: &hir::Type) -> Lowered<Forest> {
         self.admission_meter.as_ref().map_or_else(
             || Ok(Forest(alloc::vec![dispatch::fixed(self.tables, ty)])),
             |meter| typework::project_type(ty, &[], &[], self.tables, meter),
         )
     }
-    fn copied_forest(&self, ty: &ir::Type) -> Lowered<Forest> {
+    fn copied_forest(&self, ty: &hir::Type) -> Lowered<Forest> {
         self.admission_meter.as_ref().map_or_else(
             || Ok(Forest(alloc::vec![ty.clone()])),
             |meter| typework::copy_type(ty, meter),
@@ -758,7 +758,7 @@ impl Lowering<'_> {
                 .filter(|member| labels.contains(&member.label.as_str()))
                 .flat_map(|member| member.rows.iter())
                 .filter_map(|row| match row.target {
-                    ir::Implementation::Definition { index, .. } => Some(index),
+                    Implementation::Definition { index, .. } => Some(index),
                     _ => None,
                 })
                 .collect();
@@ -814,7 +814,7 @@ impl Lowering<'_> {
 
     /// A definition's body is the function below its single-part blocks.
     fn unwrapped(&self, mut node: usize) -> usize {
-        while let ir::Kind::Block(parts) = &self.tables.nodes[node].kind {
+        while let hir::Kind::Block(parts) = &self.tables.nodes[node].kind {
             let [part] = parts.as_slice() else { break };
             node = *part;
         }
@@ -851,14 +851,14 @@ impl Lowering<'_> {
     /// Original formal places followed by the residual result type.
     fn signature(
         &self,
-        mut ty: &ir::Type,
+        mut ty: &hir::Type,
         arity: usize,
-    ) -> Lowered<(Vec<ir::Type>, ir::Type)> {
+    ) -> Lowered<(Vec<hir::Type>, hir::Type)> {
         Ok({
             self.charge(0, arity, u64::try_from(arity).unwrap_or(u64::MAX))?;
             let mut parameters = Forest::default();
             for _ in 0..arity {
-                let ir::Type::Function { parameter, result } = ty else {
+                let hir::Type::Function { parameter, result } = ty else {
                     unreachable!("an original callable has every formal")
                 };
                 parameters.0.push(self.copied_type(parameter)?);
@@ -869,10 +869,10 @@ impl Lowering<'_> {
         })
     }
 
-    fn arity(ty: &ir::Type) -> usize {
+    fn arity(ty: &hir::Type) -> usize {
         let mut count = 0;
         let mut ty = ty;
-        while let ir::Type::Function { result, .. } = ty {
+        while let hir::Type::Function { result, .. } = ty {
             count += 1;
             ty = result;
         }
@@ -880,7 +880,7 @@ impl Lowering<'_> {
     }
 }
 
-// All original constant emitters supply data: literals/form records or ir::Constant.
+// All original constant emitters supply data: literals/form records or hir::Constant.
 // Root float bits distinguish literals; nested values retain derived float equality.
 fn same(
     a: &Value,
@@ -986,7 +986,7 @@ impl Lowering<'_> {
                 .last()
                 .map(|last| self.copied_type(&self.tables.nodes[*last].ty))
                 .transpose()?
-                .unwrap_or(ir::Type::Unit);
+                .unwrap_or(hir::Type::Unit);
             let mut builder =
                 Builder::new(self, node, result, Vec::new(), Vec::new())?;
             builder.sequence(node, lines, Some(0))?;
@@ -1005,7 +1005,7 @@ impl Lowering<'_> {
                 .last()
                 .map(|last| self.copied_type(&self.tables.nodes[*last].ty))
                 .transpose()?
-                .unwrap_or(ir::Type::Unit);
+                .unwrap_or(hir::Type::Unit);
             let mut builder =
                 Builder::new(self, node, result, Vec::new(), Vec::new())?;
             builder.main_lines(node, lines, Some(0))?;
@@ -1021,7 +1021,7 @@ impl Lowering<'_> {
         body: usize,
     ) -> Lowered<()> {
         let node = self.unwrapped(self.tables.definitions[definition].body);
-        let ir::Kind::Function {
+        let hir::Kind::Function {
             hidden,
             captures,
             arms,
@@ -1088,7 +1088,7 @@ impl Lowering<'_> {
 
     /// A limit test's reserved body: one spot, the self slot.
     pub(super) fn test(&mut self, test: usize, body: usize) -> Lowered<()> {
-        let ir::Test {
+        let hir::Test {
             parameters,
             body: node,
             self_slot,
@@ -1109,11 +1109,11 @@ impl Lowering<'_> {
 
 /// Actual marked scopes around an adapter, outermost first.
 pub(crate) fn marked_contexts(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     node: usize,
 ) -> Result<Vec<usize>, Unavailable> {
     let nearest = tables.nodes.iter().enumerate().find_map(|(index, n)| {
-        let ir::Kind::Marked { left, stage, .. } = n.kind else {
+        let hir::Kind::Marked { left, stage, .. } = n.kind else {
             return None;
         };
         (node != left && outcomes::supplied_target(tables, stage, node, left))
@@ -1133,7 +1133,7 @@ pub(crate) fn marked_contexts(
                 if contexts.contains(&index) {
                     return None;
                 }
-                let ir::Kind::Marked { stage, .. } = n.kind else {
+                let hir::Kind::Marked { stage, .. } = n.kind else {
                     return None;
                 };
                 executable_contains(tables, stage, inner)
@@ -1141,7 +1141,7 @@ pub(crate) fn marked_contexts(
             })
             .collect();
         let parent = parents.iter().find(|(p, _)| {
-            let ir::Kind::Marked { stage, .. } = tables.nodes[*p].kind else {
+            let hir::Kind::Marked { stage, .. } = tables.nodes[*p].kind else {
                 unreachable!("marked parent")
             };
             !parents.iter().any(|(other, _)| {
@@ -1163,7 +1163,7 @@ pub(crate) fn marked_contexts(
 }
 
 fn executable_contains(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     start: usize,
     target: usize,
 ) -> Option<bool> {
@@ -1178,7 +1178,7 @@ fn executable_contains(
         }
         let mut edges = Vec::new();
         match &tables.nodes[node].kind {
-            ir::Kind::Call {
+            hir::Kind::Call {
                 callee,
                 supplies,
                 defaults,
@@ -1188,24 +1188,24 @@ fn executable_contains(
                 edges.extend(supplies.iter().map(|s| s.value));
                 edges.extend(defaults.iter().map(|(_, n)| *n));
             }
-            ir::Kind::Cast {
+            hir::Kind::Cast {
                 value, operation, ..
             } => {
                 edges.push(*value);
                 edges.extend(operation.iter().copied());
             }
-            ir::Kind::Timing { value, .. }
-            | ir::Kind::Ordering { value, .. }
-            | ir::Kind::Field { value, .. }
-            | ir::Kind::Repeat { value, .. }
-            | ir::Kind::Bind { value, .. }
-            | ir::Kind::Pack { value, .. }
-            | ir::Kind::Enter { value, .. } => edges.push(*value),
-            ir::Kind::Tuple(parts)
-            | ir::Kind::Array(parts)
-            | ir::Kind::Block(parts)
-            | ir::Kind::Construct { fields: parts, .. } => edges.extend(parts),
-            ir::Kind::If {
+            hir::Kind::Timing { value, .. }
+            | hir::Kind::Ordering { value, .. }
+            | hir::Kind::Field { value, .. }
+            | hir::Kind::Repeat { value, .. }
+            | hir::Kind::Bind { value, .. }
+            | hir::Kind::Pack { value, .. }
+            | hir::Kind::Enter { value, .. } => edges.push(*value),
+            hir::Kind::Tuple(parts)
+            | hir::Kind::Array(parts)
+            | hir::Kind::Block(parts)
+            | hir::Kind::Construct { fields: parts, .. } => edges.extend(parts),
+            hir::Kind::If {
                 condition,
                 then_body,
                 else_body,
@@ -1213,33 +1213,33 @@ fn executable_contains(
                 edges.push(*condition);
                 pending.extend([(*then_body, true), (*else_body, true)]);
             }
-            ir::Kind::With { key, value, body } => {
+            hir::Kind::With { key, value, body } => {
                 edges.extend([*key, *value, *body]);
             }
-            ir::Kind::Lift { value, body, .. } => {
+            hir::Kind::Lift { value, body, .. } => {
                 edges.push(*value);
                 pending.push((*body, true));
             }
-            ir::Kind::Pipe { left, stage }
-            | ir::Kind::Marked { left, stage, .. } => {
+            hir::Kind::Pipe { left, stage }
+            | hir::Kind::Marked { left, stage, .. } => {
                 edges.extend([*left, *stage]);
             }
-            ir::Kind::Or { left, right, .. }
-            | ir::Kind::And { left, right, .. } => {
+            hir::Kind::Or { left, right, .. }
+            | hir::Kind::And { left, right, .. } => {
                 edges.push(*left);
                 pending.push((*right, true));
             }
             // A separately called body is not an enclosing execution environment.
-            ir::Kind::Function { .. }
-            | ir::Kind::Definition { .. }
-            | ir::Kind::Local { .. }
-            | ir::Kind::Capture { .. }
-            | ir::Kind::Declared(_)
-            | ir::Kind::Derived { .. }
-            | ir::Kind::Constructor { .. }
-            | ir::Kind::Dispatch { .. }
-            | ir::Kind::Literal { .. }
-            | ir::Kind::Convert { .. } => (),
+            hir::Kind::Function { .. }
+            | hir::Kind::Definition { .. }
+            | hir::Kind::Local { .. }
+            | hir::Kind::Capture { .. }
+            | hir::Kind::Declared(_)
+            | hir::Kind::Derived { .. }
+            | hir::Kind::Constructor { .. }
+            | hir::Kind::Dispatch { .. }
+            | hir::Kind::Literal { .. }
+            | hir::Kind::Convert { .. } => (),
         }
         pending.extend(edges.into_iter().map(|n| (n, conditional)));
     }
@@ -1247,7 +1247,7 @@ fn executable_contains(
 }
 
 pub(crate) fn contextual_evaluation(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     node: usize,
     contexts: &[usize],
 ) -> Result<mir::Program, Unavailable> {

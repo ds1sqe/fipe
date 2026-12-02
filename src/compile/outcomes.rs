@@ -5,7 +5,7 @@ use super::{
 };
 use crate::typed::lowering::{Mode, Rebuild};
 use crate::{
-    ir,
+    hir,
     mir::{Callee, Operand, Rvalue, Statement, Terminator},
 };
 use alloc::{vec, vec::Vec};
@@ -17,22 +17,22 @@ impl<'a> Builder<'_, 'a> {
     pub(super) fn outcome(
         &mut self,
         node: usize,
-        kind: &'a ir::Kind,
+        kind: &'a hir::Kind,
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         Ok({
             match kind {
-                ir::Kind::Marked {
+                hir::Kind::Marked {
                     good,
                     left,
                     stage,
                     rebuild,
                 } => self.marked(node, *good, *left, *stage, *rebuild, dest)?,
-                ir::Kind::Lift { .. } => self.lift(node, dest, false)?,
-                ir::Kind::Or { mode, left, right } => {
+                hir::Kind::Lift { .. } => self.lift(node, dest, false)?,
+                hir::Kind::Or { mode, left, right } => {
                     self.fallback(node, *mode, *left, *right, dest)?
                 }
-                ir::Kind::And {
+                hir::Kind::And {
                     mode,
                     rebuild,
                     left,
@@ -40,13 +40,13 @@ impl<'a> Builder<'_, 'a> {
                 } => {
                     self.sequencing(node, *mode, *rebuild, *left, *right, dest)?
                 }
-                ir::Kind::Ordering { value, accepted } => {
+                hir::Kind::Ordering { value, accepted } => {
                     self.ordering(node, *value, accepted, dest)?
                 }
-                ir::Kind::Cast { .. }
-                | ir::Kind::Convert { .. }
-                | ir::Kind::Pack { .. }
-                | ir::Kind::Enter { .. } => self.adapter(node, kind, dest)?,
+                hir::Kind::Cast { .. }
+                | hir::Kind::Convert { .. }
+                | hir::Kind::Pack { .. }
+                | hir::Kind::Enter { .. } => self.adapter(node, kind, dest)?,
                 other => unreachable!("an outcome of {other:?}"),
             }
         })
@@ -136,7 +136,7 @@ impl<'a> Builder<'_, 'a> {
                 return Ok(result);
             }
             let function = self.lower(stage)?;
-            let ir::Type::Function { result, .. } = &tables.nodes[stage].ty
+            let hir::Type::Function { result, .. } = &tables.nodes[stage].ty
             else {
                 unreachable!("a stage takes the payload")
             };
@@ -162,7 +162,7 @@ impl<'a> Builder<'_, 'a> {
         &mut self,
         rebuild: Rebuild,
         side: usize,
-        ty: &ir::Type,
+        ty: &hir::Type,
         result: Operand,
         dest: usize,
         node: usize,
@@ -204,10 +204,10 @@ impl<'a> Builder<'_, 'a> {
                 let substituted = self.substituted.contains_key(line)
                     || tables.prepared.contains_key(line);
                 let value = match &tables.nodes[*line].kind {
-                    ir::Kind::Lift { .. } if !substituted => {
+                    hir::Kind::Lift { .. } if !substituted => {
                         self.lift(*line, dest, true)?
                     }
-                    ir::Kind::Bind { .. } => self.lower_to(*line, dest)?,
+                    hir::Kind::Bind { .. } => self.lower_to(*line, dest)?,
                     _ => {
                         let value = self.lower_to(*line, dest)?;
                         self.emit(Statement::Line(value), *line)?;
@@ -230,7 +230,7 @@ impl<'a> Builder<'_, 'a> {
         main: bool,
     ) -> super::Lowered<Operand> {
         Ok({
-            let ir::Kind::Lift {
+            let hir::Kind::Lift {
                 pattern,
                 value,
                 body,
@@ -250,12 +250,12 @@ impl<'a> Builder<'_, 'a> {
             // lower to Side or bundled Prelude Just/Ok's single payload field.
             // A compound payload stays inside that field.
             let (constructor, payload) = match &pattern.kind {
-            ir::PatternKind::Side { good, payload } => {
+            hir::PatternKind::Side { good, payload } => {
                 let (good_side, bad_side) =
                     sides(self.tables(), &self.tables().nodes[value].ty);
                 (if *good { good_side } else { bad_side }, payload.as_deref())
             }
-            ir::PatternKind::Constructor {
+            hir::PatternKind::Constructor {
                 constructor, parts, ..
             } => match parts.as_slice() {
                 [] => (*constructor, None),
@@ -281,8 +281,8 @@ impl<'a> Builder<'_, 'a> {
             self.terminate(Terminator::Goto(join), node)?;
             self.switch_to(hit);
             match payload.map(|payload| &payload.kind) {
-                None | Some(ir::PatternKind::Any) => (),
-                Some(ir::PatternKind::Slot(slot))
+                None | Some(hir::PatternKind::Any) => (),
+                Some(hir::PatternKind::Slot(slot))
                     if self.tables().slots[*slot].definition.is_none() =>
                 {
                     let local = self.slot_local(*slot)?;
@@ -307,7 +307,7 @@ impl<'a> Builder<'_, 'a> {
                 }
             }
             let result = match &self.tables().nodes[body].kind {
-                ir::Kind::Block(lines) if main => {
+                hir::Kind::Block(lines) if main => {
                     self.count(body)?;
                     self.main_lines(body, lines, None)?
                 }
@@ -486,25 +486,29 @@ impl<'a> Builder<'_, 'a> {
 }
 
 // A checked payload conversion belongs to the selected branch, not the outcome.
-fn supplied_payload(tables: &ir::Tables, mut node: usize, left: usize) -> bool {
+fn supplied_payload(
+    tables: &hir::Tables,
+    mut node: usize,
+    left: usize,
+) -> bool {
     loop {
         if node == left {
             return true;
         }
         node = match &tables.nodes[node].kind {
-            ir::Kind::Cast { value, .. }
-            | ir::Kind::Pack { value, .. }
-            | ir::Kind::Enter { value, .. } => *value,
-            ir::Kind::Block(parts) if parts.len() == 1 => parts[0],
+            hir::Kind::Cast { value, .. }
+            | hir::Kind::Pack { value, .. }
+            | hir::Kind::Enter { value, .. } => *value,
+            hir::Kind::Block(parts) if parts.len() == 1 => parts[0],
             _ => return false,
         };
     }
 }
 
-fn supplied_stage(tables: &ir::Tables, mut stage: usize, left: usize) -> bool {
+fn supplied_stage(tables: &hir::Tables, mut stage: usize, left: usize) -> bool {
     loop {
         stage = match &tables.nodes[stage].kind {
-            ir::Kind::Call {
+            hir::Kind::Call {
                 callee, supplies, ..
             } => {
                 if supplies
@@ -515,9 +519,9 @@ fn supplied_stage(tables: &ir::Tables, mut stage: usize, left: usize) -> bool {
                 }
                 *callee
             }
-            ir::Kind::Cast { value, .. }
-            | ir::Kind::Pack { value, .. }
-            | ir::Kind::Enter { value, .. } => *value,
+            hir::Kind::Cast { value, .. }
+            | hir::Kind::Pack { value, .. }
+            | hir::Kind::Enter { value, .. } => *value,
             _ => return false,
         };
     }
@@ -528,14 +532,14 @@ fn supplied_stage(tables: &ir::Tables, mut stage: usize, left: usize) -> bool {
     reason = "nesting ratchet: restructure when this function is next changed"
 )]
 pub(super) fn supplied_target(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     mut stage: usize,
     target: usize,
     left: usize,
 ) -> bool {
     loop {
         stage = match &tables.nodes[stage].kind {
-            ir::Kind::Call {
+            hir::Kind::Call {
                 callee, supplies, ..
             } => {
                 for supply in supplies {
@@ -550,10 +554,10 @@ pub(super) fn supplied_target(
                         }
                         found |= value == target;
                         value = match &tables.nodes[value].kind {
-                            ir::Kind::Cast { value, .. }
-                            | ir::Kind::Pack { value, .. }
-                            | ir::Kind::Enter { value, .. } => *value,
-                            ir::Kind::Block(parts) if parts.len() == 1 => {
+                            hir::Kind::Cast { value, .. }
+                            | hir::Kind::Pack { value, .. }
+                            | hir::Kind::Enter { value, .. } => *value,
+                            hir::Kind::Block(parts) if parts.len() == 1 => {
                                 parts[0]
                             }
                             _ => break,
@@ -562,10 +566,10 @@ pub(super) fn supplied_target(
                 }
                 *callee
             }
-            ir::Kind::Cast { value, .. }
-            | ir::Kind::Pack { value, .. }
-            | ir::Kind::Enter { value, .. } => *value,
-            ir::Kind::Block(parts) if parts.len() == 1 => parts[0],
+            hir::Kind::Cast { value, .. }
+            | hir::Kind::Pack { value, .. }
+            | hir::Kind::Enter { value, .. } => *value,
+            hir::Kind::Block(parts) if parts.len() == 1 => parts[0],
             _ => return false,
         };
     }
@@ -575,13 +579,13 @@ pub(super) fn context_type(
     lowering: &super::Lowering<'_>,
     node: usize,
     contexts: &[usize],
-) -> super::Lowered<ir::Type> {
+) -> super::Lowered<hir::Type> {
     lowering.charge(3, 5, u64::try_from(contexts.len()).unwrap_or(u64::MAX))?;
-    let mut target = crate::ir::owned::Forest(alloc::vec![
+    let mut target = crate::hir::owned::Forest(alloc::vec![
         lowering.copied_type(&lowering.tables.nodes[node].ty)?
     ]);
     for context in contexts.iter().rev() {
-        let ir::Kind::Marked { left, good, .. } =
+        let hir::Kind::Marked { left, good, .. } =
             lowering.tables.nodes[*context].kind
         else {
             unreachable!("marked context")
@@ -590,23 +594,23 @@ pub(super) fn context_type(
             continue;
         }
         if let Some(ty) = context_payload(lowering, left, good)? {
-            drop(crate::ir::owned::Forest(alloc::vec![core::mem::replace(
+            drop(crate::hir::owned::Forest(alloc::vec![core::mem::replace(
                 &mut target.0[0],
                 ty
             )]));
         }
         break;
     }
-    Ok(ir::Type::Sum(vec![
-        ir::Type::Tuple(Vec::new()),
-        ir::Type::Tuple(vec![target.0.pop().expect("context target")]),
+    Ok(hir::Type::Sum(vec![
+        hir::Type::Tuple(Vec::new()),
+        hir::Type::Tuple(vec![target.0.pop().expect("context target")]),
     ]))
 }
 fn context_payload(
     lowering: &super::Lowering<'_>,
     left: usize,
     good: bool,
-) -> super::Lowered<Option<ir::Type>> {
+) -> super::Lowered<Option<hir::Type>> {
     let outcome = lowering.fixed(&lowering.tables.nodes[left].ty)?;
     let meaning = meaning_of(lowering.tables, &outcome.0[0]);
     let (yes, no) = sides(lowering.tables, &outcome.0[0]);
@@ -630,7 +634,7 @@ impl Builder<'_, '_> {
         &mut self,
         node: usize,
         contexts: &[usize],
-        result_type: &ir::Type,
+        result_type: &hir::Type,
     ) -> super::Lowered<Operand> {
         Ok({
             let dest =
@@ -640,7 +644,7 @@ impl Builder<'_, '_> {
                 self.assign(dest, Rvalue::Tuple(vec![value]), node)?;
                 return Ok(Operand::Local(dest));
             };
-            let ir::Kind::Marked { left, good, .. } =
+            let hir::Kind::Marked { left, good, .. } =
                 self.tables().nodes[context].kind
             else {
                 unreachable!("marked context")

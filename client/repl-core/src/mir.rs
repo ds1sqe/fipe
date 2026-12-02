@@ -2,7 +2,7 @@ use super::{ir::meaning, Outs};
 use alloc::{format, string::String, vec::Vec};
 use core::fmt::Write as _;
 use fipe::{
-    ir::{Derived, Kind, Predicate, Tables, Unit},
+    hir::{Derived, Kind, Predicate, Tables, Unit},
     mir::{Callee, Operand, Program, Rvalue, Statement, Terminator, Witness},
 };
 
@@ -176,7 +176,7 @@ fn operands(parts: &[Operand], tables: &Tables) -> String {
         .join(", ")
 }
 
-fn meanings(parts: &[fipe::ir::Type], tables: &Tables) -> String {
+fn meanings(parts: &[fipe::hir::Type], tables: &Tables) -> String {
     if parts.is_empty() {
         return String::new();
     }
@@ -241,11 +241,11 @@ fn rvalue(rvalue: &Rvalue, tables: &Tables) -> String {
             meaning(from, tables),
             meaning(to, tables),
             match row {
-                fipe::ir::CastRow::Number => "number",
-                fipe::ir::CastRow::Read => "read",
-                fipe::ir::CastRow::Show => "show",
-                fipe::ir::CastRow::Codec => "codec",
-                fipe::ir::CastRow::Bytes => "bytes",
+                fipe::hir::CastRow::Number => "number",
+                fipe::hir::CastRow::Read => "read",
+                fipe::hir::CastRow::Show => "show",
+                fipe::hir::CastRow::Codec => "codec",
+                fipe::hir::CastRow::Bytes => "bytes",
             }
         ),
         Rvalue::Admit { values, spot } => format!(
@@ -262,11 +262,11 @@ fn rvalue(rvalue: &Rvalue, tables: &Tables) -> String {
             "convert {} by {}{}",
             operand(value, tables),
             match mode {
-                fipe::ir::ConversionMode::Direct => "direct",
-                fipe::ir::ConversionMode::Wrap => "wrap",
-                fipe::ir::ConversionMode::Unwrap => "unwrap",
-                fipe::ir::ConversionMode::Check => "check",
-                fipe::ir::ConversionMode::TryCheck => "try check",
+                fipe::hir::ConversionMode::Direct => "direct",
+                fipe::hir::ConversionMode::Wrap => "wrap",
+                fipe::hir::ConversionMode::Unwrap => "unwrap",
+                fipe::hir::ConversionMode::Check => "check",
+                fipe::hir::ConversionMode::TryCheck => "try check",
             },
             self::predicate(predicate, tables)
         ),
@@ -285,8 +285,8 @@ fn rvalue(rvalue: &Rvalue, tables: &Tables) -> String {
 
 /// The tests a predicate composes, in words; nothing for one every
 /// value passes.
-fn predicate(predicate: &fipe::ir::Predicate, tables: &Tables) -> String {
-    use fipe::ir::Predicate;
+fn predicate(predicate: &fipe::hir::Predicate, tables: &Tables) -> String {
+    use fipe::hir::Predicate;
     fn words(predicate: &Predicate, tables: &Tables) -> Option<String> {
         match predicate {
             Predicate::All(parts) | Predicate::Any(parts) => {
@@ -389,12 +389,12 @@ fn terminator(
                 .iter()
                 .map(|(key, block)| {
                     let name = match ty {
-                        Some(fipe::ir::Type::Meaning { index, .. })
+                        Some(fipe::hir::Type::Meaning { index, .. })
                             if tables.meanings[*index].label == "Integer" =>
                         {
                             format!("{key}")
                         }
-                        Some(fipe::ir::Type::Meaning { index, .. }) => tables
+                        Some(fipe::hir::Type::Meaning { index, .. }) => tables
                             .meanings[*index]
                             .constructors
                             .get(*key)
@@ -402,7 +402,7 @@ fn terminator(
                                 || format!("case {key}"),
                                 |constructor| constructor.label.clone(),
                             ),
-                        Some(fipe::ir::Type::Packed(_)) => {
+                        Some(fipe::hir::Type::Packed(_)) => {
                             tables.meanings[*key].label.clone()
                         }
                         _ => format!("case {key}"),

@@ -5,7 +5,7 @@
 //! packed receiver unpacked).
 use super::Ctx;
 use fipe::{
-    ir::{self, Type},
+    hir::{self, Type},
     value::{Prelude, Value},
 };
 use std::rc::Rc;
@@ -21,7 +21,7 @@ pub struct Selected {
 /// matched by head meaning, then by the argument's meaning; a field row
 /// wins over a member row. Written members precede derived fallbacks.
 pub fn select(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     member: usize,
     receiver: &Type,
     argument: Option<&Type>,
@@ -40,7 +40,7 @@ pub fn select(
                 continue;
             }
         }
-        if matches!(row.target, ir::Implementation::Field(_)) {
+        if matches!(row.target, hir::Implementation::Field(_)) {
             return Some(selected);
         }
         if found.as_ref().is_none_or(|earlier| {
@@ -149,7 +149,7 @@ impl Drop for Selected {
 /// the row's parameters stay unbound.
 #[must_use]
 pub fn select_by_head(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     member: usize,
     meaning: usize,
 ) -> Option<Selected> {
@@ -166,7 +166,7 @@ pub fn select_by_head(
             row: index,
             bindings: Vec::new(),
         };
-        if matches!(row.target, ir::Implementation::Field(_)) {
+        if matches!(row.target, hir::Implementation::Field(_)) {
             return Some(selected);
         }
         if found.as_ref().is_none_or(|earlier| {
@@ -223,7 +223,7 @@ pub(super) fn arguments(
     materialize(ty, &bindings, None)
 }
 pub(super) fn frame_type(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     ty: &Type,
     parameters: &[usize],
     arguments: &[Rc<fipe::value::Meaning>],
@@ -263,7 +263,7 @@ fn exposed<'a>(
     value: &'a Value,
     receiver: &Type,
     field: bool,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
 ) -> Result<&'a Value, fipe::value::Reason> {
     let invalid = || {
@@ -301,7 +301,7 @@ fn exposed<'a>(
 }
 
 fn eligible(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
     member: usize,
     selected: &Selected,
@@ -312,7 +312,7 @@ fn eligible(
     exposed(
         value,
         &receiver.0[0],
-        matches!(row.target, ir::Implementation::Field(_)),
+        matches!(row.target, hir::Implementation::Field(_)),
         tables,
         prelude,
     )
@@ -320,7 +320,7 @@ fn eligible(
 }
 
 // Descriptive roots may be public Host data: bounds precede even static priority.
-fn packed_indices(value: &Value, tables: &ir::Tables) -> bool {
+fn packed_indices(value: &Value, tables: &hir::Tables) -> bool {
     let mut value = value;
     while let Value::Packed(packed) = value {
         let mut types = vec![packed.source_type(), packed.target_type()];
@@ -358,7 +358,7 @@ fn packed_indices(value: &Value, tables: &ir::Tables) -> bool {
 
 /// Prefer each real wrapper target, then its full source, without erasing layers.
 pub fn select_for(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &Prelude,
     member: usize,
     ty: Option<&Type>,
@@ -415,7 +415,7 @@ pub fn select_for(
 pub fn unpack(
     args: &mut [Value],
     spot: usize,
-    row: &ir::DispatchRow,
+    row: &hir::DispatchRow,
     bindings: &[(usize, Type)],
     eq: bool,
     cmp: bool,
@@ -432,7 +432,7 @@ pub fn unpack(
         ));
     }
     let receiver = Types(vec![substitute(&row.receiver, bindings)]);
-    let field = matches!(row.target, ir::Implementation::Field(_));
+    let field = matches!(row.target, hir::Implementation::Field(_));
     let selected = exposed(value, &receiver.0[0], field, &tables, prelude)?;
     let opened = !std::ptr::eq(value, selected);
     let mut changes = vec![(spot, selected.clone())];
@@ -603,7 +603,7 @@ enum Copy<'a> {
 fn materialize<'a>(
     ty: &'a Type,
     bindings: &[(usize, &'a Type)],
-    tables: Option<&'a ir::Tables>,
+    tables: Option<&'a hir::Tables>,
 ) -> Type {
     let mut jobs = vec![Copy::Read(ty, true)];
     let mut done = Types::default();

@@ -1,6 +1,6 @@
 //! Private owned snapshots; source pointers are never packet contents.
 use super::{CheckedMachine, Locator, Profile, RunError, RunLimits};
-use crate::ir::owned::Meaning;
+use crate::hir::owned::Meaning;
 use crate::meter::transfer::{
     bounded, invalid, TransferBound, TransferCharges, TransferError,
     TransferLimits, TransferMeter,

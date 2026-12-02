@@ -202,7 +202,7 @@ fn missing_or_mismatched_environment_origin_is_never_projected() {
         .borrow()
         .nodes
         .iter()
-        .position(|node| !matches!(node.kind, crate::ir::Kind::With { .. }))
+        .position(|node| !matches!(node.kind, crate::hir::Kind::With { .. }))
         .unwrap();
     machine.environment[0].origin = valid;
     visit_environment(&machine,&program,&Rc::new(RunMeter::new(RunLimits::default())),|_,value,ty| {

@@ -4,7 +4,7 @@ use fipe::{
     check::{self, Evaluated, Options},
     decl::Declarations,
     embed::Outcome,
-    ir,
+    hir,
     lex::lex,
     parse::parse,
     session::{Diagnostic, Report, Session},
@@ -37,7 +37,7 @@ fn session(lines: &[&str]) -> Session {
 fn checked(
     source: &str,
     options: Options,
-) -> Result<ir::Unit, Vec<check::Error>> {
+) -> Result<hir::Unit, Vec<check::Error>> {
     let module = parse(lex(source)).unwrap();
     check::check(&module, &Declarations::new(), &[], options)
 }
@@ -52,14 +52,17 @@ fn a_proved_entry_leaves_its_value_as_the_one_child_of_its_node() {
     let literals: Vec<_> = (0..tables.nodes.len())
         .filter(|index| {
             tables.nodes[*index].span.start == seven
-                && matches!(tables.nodes[*index].kind, ir::Kind::Literal { .. })
+                && matches!(
+                    tables.nodes[*index].kind,
+                    hir::Kind::Literal { .. }
+                )
         })
         .collect();
     assert_eq!(literals.len(), 1, "one node holds the literal");
     let parents = tables
         .nodes
         .iter()
-        .filter(|node| matches!(&node.kind, ir::Kind::Block(parts) if parts == &literals))
+        .filter(|node| matches!(&node.kind, hir::Kind::Block(parts) if parts == &literals))
         .count();
     assert_eq!(parents, 1, "the proved node holds the literal");
 }
@@ -162,7 +165,7 @@ fn an_exhausted_compile_budget_leaves_the_entry_open() {
     );
     let unit = report.unit.unwrap();
     assert_eq!(unit.plan.len(), 1);
-    assert_eq!(unit.plan[0].reason, ir::Reason::CompileBudget);
+    assert_eq!(unit.plan[0].reason, hir::Reason::CompileBudget);
     // Open, so it is tested when it runs.
     let program = fipe::compile::compile(&unit);
     let mut machine = fipe::vm::Machine::new(Some(1 << 20));
@@ -215,7 +218,7 @@ fn no_compile_entry_reaches_a_body_once_settled() {
                 if let fipe::mir::Statement::Enter { entry, .. } = statement {
                     assert_ne!(
                         tables.entries[*entry].phase,
-                        ir::Phase::Compile
+                        hir::Phase::Compile
                     );
                 }
             }
@@ -233,7 +236,7 @@ const SIEVE: [&str; 2] = [
     "sieve = n => upto 2 n | filter is_prime",
 ];
 
-fn run(unit: &ir::Unit) -> fipe::value::Value {
+fn run(unit: &hir::Unit) -> fipe::value::Value {
     let program = fipe::compile::compile(unit);
     match fipe::vm::Machine::new(Some(1 << 20)).run(&program) {
         Outcome::Done(Ok(value)) => value,
@@ -304,7 +307,7 @@ fn a_compile_demand_is_prepared_and_exact_for_later_lines() {
     assert!(matches!(machine.run(&program), Outcome::Done(Ok(_))));
     assert!(unit.tables().prepared.values().any(|constant| matches!(
         constant,
-        ir::Constant::Sequence(parts) if parts.len() == 25
+        hir::Constant::Sequence(parts) if parts.len() == 25
     )));
     let query = match session.query("primes") {
         Outcome::Done(report) => report,
@@ -508,8 +511,8 @@ fn an_empty_sum_is_the_zero_of_its_meaning() {
     let unit = report.unit.unwrap();
     assert!(unit.tables().prepared.values().any(|constant| matches!(
         constant,
-        ir::Constant::Record { fields, .. }
-            if fields == &[ir::Constant::F64(0), ir::Constant::F64(0)]
+        hir::Constant::Record { fields, .. }
+            if fields == &[hir::Constant::F64(0), hir::Constant::F64(0)]
     )));
 }
 

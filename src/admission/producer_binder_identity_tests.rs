@@ -23,7 +23,7 @@ fn independent_source_binders_remain_distinct_when_instantiated_equally() {
     for name in ["pair", "stamp"] {
         assert!(requirements.uses().iter().any(|usage| {
             let source = &requirements.sources()[usage.source];
-            source.member.name == name && source.scheme.variables.len() == 2 && usage.lowered_meanings.len() == 2 && usage.lowered_meanings.iter().all(|ty| matches!(ty, ir::Type::Meaning { index, arguments } if tables.meanings[*index].label == "Integer" && arguments.is_empty()))
+            source.member.name == name && source.scheme.variables.len() == 2 && usage.lowered_meanings.len() == 2 && usage.lowered_meanings.iter().all(|ty| matches!(ty, hir::Type::Meaning { index, arguments } if tables.meanings[*index].label == "Integer" && arguments.is_empty()))
         }), "both original {name} binders must survive equal actual types");
     }
 }

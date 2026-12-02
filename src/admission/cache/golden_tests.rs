@@ -3,7 +3,7 @@ use crate::compile::admission::HiddenRole;
 use crate::decl::Origin;
 use crate::token::{Magnitude, Span};
 use crate::typed::contract::{ContractUse, Member, SourceContract, UseSite};
-use crate::{ast, capture, ir, meter::Charges, mir, resolve, typed, types};
+use crate::{ast, capture, hir, meter::Charges, mir, resolve, typed, types};
 use alloc::{rc::Rc, vec, vec::Vec};
 
 fn bytes<T: Codec>(value: &T) -> Vec<u8> {
@@ -38,24 +38,24 @@ fn frontend_rows() {
 
 #[test]
 fn program_rows() {
-    let ty = ir::Type::Meaning {
+    let ty = hir::Type::Meaning {
         index: 5,
-        arguments: vec![ir::Type::Parameter(7)],
+        arguments: vec![hir::Type::Parameter(7)],
     };
     assert_eq!(bytes(&ty), [0x04, 0x05, 0x01, 0x01, 0x07]);
-    let predicate = ir::Predicate::Test {
+    let predicate = hir::Predicate::Test {
         index: 11,
-        meanings: vec![ir::Type::Session(13)],
+        meanings: vec![hir::Type::Session(13)],
     };
     assert_eq!(bytes(&predicate), [0x05, 0x0b, 0x01, 0x02, 0x0d]);
-    let pattern = ir::Pattern {
+    let pattern = hir::Pattern {
         span: Span { start: 2, end: 19 },
-        kind: ir::PatternKind::Constructor {
+        kind: hir::PatternKind::Constructor {
             meaning: 3,
             constructor: 5,
-            parts: vec![ir::Pattern {
+            parts: vec![hir::Pattern {
                 span: Span { start: 7, end: 11 },
-                kind: ir::PatternKind::Slot(13),
+                kind: hir::PatternKind::Slot(13),
             }],
         },
     };
@@ -108,25 +108,25 @@ fn frozen_tables_with_host_fields() {
     let resolved =
         resolve::resolve(&module, &crate::decl::Declarations::new(), &[])
             .unwrap();
-    let tables = ir::Tables {
-        host_targets: vec![ir::IndexedTarget {
+    let tables = hir::Tables {
+        host_targets: vec![hir::IndexedTarget {
             origin: Origin::Commands,
             site: span,
-            target: ir::Implementation::Declared(3),
+            target: hir::Implementation::Declared(3),
         }],
-        host_uses: vec![ir::IndexedUse {
+        host_uses: vec![hir::IndexedUse {
             node: 5,
             origin: Origin::This,
             site: UseSite::Callee(span),
             usage: usage.clone(),
-            callable: ir::Type::Parameter(7),
+            callable: hir::Type::Parameter(7),
             meanings: vec![],
         }],
-        host_rows: vec![ir::IndexedRow {
+        host_rows: vec![hir::IndexedRow {
             dispatch: 11,
             row: 13,
             usage,
-            callable: ir::Type::Session(17),
+            callable: hir::Type::Session(17),
             meanings: vec![],
         }],
         host_checked: vec![typed::DeclaredExpression {
@@ -135,7 +135,7 @@ fn frozen_tables_with_host_fields() {
             resolved: Rc::new(resolved),
             typed: Rc::new(typed::Typed::default()).into(),
         }],
-        ..ir::Tables::default()
+        ..hir::Tables::default()
     };
     let (entry, _) =
         super::encode(&tables, &super::Side::default(), None).unwrap();

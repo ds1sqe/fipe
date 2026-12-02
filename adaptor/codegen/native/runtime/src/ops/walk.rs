@@ -7,7 +7,7 @@
 //! code and continues with the value it returns.
 use super::{calls, dispatch, fail, priced, Ctx, Faulted};
 use fipe::{
-    ir,
+    hir,
     value::{arith, float, structural, text, Reason, Record, Value},
 };
 use std::{cmp::Ordering, rc::Rc};
@@ -16,25 +16,25 @@ use std::{cmp::Ordering, rc::Rc};
 /// for `eq` and `cmp`, `self` for `show`, none for `default`.
 pub fn derived(
     ctx: &Ctx,
-    kind: ir::Derived,
+    kind: hir::Derived,
     mut args: Vec<Value>,
-    ty: ir::Type,
+    ty: hir::Type,
     node: usize,
 ) -> Result<Value, Faulted> {
     let mut ty = dispatch::Types(vec![ty]);
     let mut arg =
         |index: usize| std::mem::replace(&mut args[index], Value::Unit);
     match kind {
-        ir::Derived::Eq => {
+        hir::Derived::Eq => {
             let (other, this) = (arg(0), arg(1));
             eq(ctx, this, other, node)
         }
-        ir::Derived::Cmp => {
+        hir::Derived::Cmp => {
             let (other, this) = (arg(0), arg(1));
             cmp(ctx, this, other, node)
         }
-        ir::Derived::Show => show(ctx, arg(0), node),
-        ir::Derived::Default => {
+        hir::Derived::Show => show(ctx, arg(0), node),
+        hir::Derived::Default => {
             default(ctx, ty.0.pop().expect("default type"), node)
         }
     }
@@ -48,9 +48,9 @@ pub fn member_call(
     ctx: &Ctx,
     member: Option<usize>,
     receiver: &Value,
-    ty: Option<&ir::Type>,
+    ty: Option<&hir::Type>,
     others: Vec<Value>,
-    result: Option<&ir::Type>,
+    result: Option<&hir::Type>,
     node: usize,
 ) -> Result<calls::Invoke, Faulted> {
     let missing = || {
@@ -102,7 +102,7 @@ pub fn member_call(
             })
         })
         .transpose()?;
-    let fixed = ir::Type::Meaning {
+    let fixed = hir::Type::Meaning {
         index: scalar.unwrap_or(0),
         arguments: Vec::new(),
     };
@@ -128,7 +128,7 @@ pub fn written_row(
     ctx: &Ctx,
     member: Option<usize>,
     receiver: &Value,
-    ty: Option<&ir::Type>,
+    ty: Option<&hir::Type>,
     node: usize,
 ) -> Result<Option<dispatch::Selected>, Faulted> {
     let Some(member) = member else {
@@ -350,8 +350,8 @@ pub fn cmp(
             (Value::Packed(x), Value::Packed(y)) => {
                 let ordering = match (x.source_type(), y.source_type()) {
                     (
-                        ir::Type::Meaning { index: a, .. },
-                        ir::Type::Meaning { index: b, .. },
+                        hir::Type::Meaning { index: a, .. },
+                        hir::Type::Meaning { index: b, .. },
                     ) => a.cmp(b),
                     (a, b) if dispatch::equal(a, b) => Ordering::Equal,
                     _ => {
@@ -473,7 +473,7 @@ pub fn show(ctx: &Ctx, value: Value, node: usize) -> Result<Value, Faulted> {
 /// A value under construction from its parts' defaults.
 struct Build {
     shape: Shape,
-    parts: Vec<ir::Type>,
+    parts: Vec<hir::Type>,
     built: Vec<Value>,
 }
 
@@ -519,7 +519,7 @@ fn assemble(mut build: Build) -> Value {
 /// The written `default` row of a meaning: its definition and meanings.
 fn written_default(
     ctx: &Ctx,
-    ty: &ir::Type,
+    ty: &hir::Type,
     node: usize,
 ) -> Result<Option<calls::Invoke>, Faulted> {
     let Some(member) = ctx.natives.members.default else {
@@ -543,11 +543,11 @@ fn written_default(
 /// Build a tuple or array before continuing the existing default walk.
 fn compound_default(
     ctx: &Ctx,
-    ty: &ir::Type,
+    ty: &hir::Type,
     node: usize,
 ) -> Result<Option<Build>, Faulted> {
     let build = match ty {
-        ir::Type::Tuple(parts) => Build {
+        hir::Type::Tuple(parts) => Build {
             shape: Shape::Tuple,
             parts: parts
                 .iter()
@@ -555,8 +555,8 @@ fn compound_default(
                 .collect::<Result<_, _>>()?,
             built: Vec::new(),
         },
-        ir::Type::Array { element, length } => {
-            let ir::Type::Number(length) = &**length else {
+        hir::Type::Array { element, length } => {
+            let hir::Type::Number(length) = &**length else {
                 return Err(fail(
                     node,
                     Reason::Message(String::from(
@@ -579,7 +579,7 @@ fn compound_default(
 
 /// The default of a type, built part by part; a meaning with a written
 /// `default` row is called for its value.
-fn default(ctx: &Ctx, ty: ir::Type, node: usize) -> Result<Value, Faulted> {
+fn default(ctx: &Ctx, ty: hir::Type, node: usize) -> Result<Value, Faulted> {
     let at = |reason| fail(node, reason);
     let mut work = vec![Build {
         shape: Shape::Top,
@@ -609,7 +609,7 @@ fn default(ctx: &Ctx, ty: ir::Type, node: usize) -> Result<Value, Faulted> {
             work.push(compound);
             continue;
         }
-        if let ir::Type::Meaning { index, arguments } = &ty.0[0] {
+        if let hir::Type::Meaning { index, arguments } = &ty.0[0] {
             if let Some(call) = written_default(ctx, &ty.0[0], node)? {
                 let value = calls::invoke(ctx, call, node)?;
                 build.built.push(value);

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::typed::lowering::ConversionMode;
 use crate::{
-    ir,
+    hir,
     mir::{Operand, Rvalue, Statement, Terminator},
 };
 use alloc::{vec, vec::Vec};
@@ -15,14 +15,14 @@ impl Builder<'_, '_> {
     pub(super) fn adapter(
         &mut self,
         node: usize,
-        kind: &ir::Kind,
+        kind: &hir::Kind,
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         Ok({
             let tables = self.tables();
             let ty = &tables.nodes[node].ty;
             match kind {
-                ir::Kind::Cast {
+                hir::Kind::Cast {
                     operation,
                     row,
                     from,
@@ -42,12 +42,12 @@ impl Builder<'_, '_> {
                     };
                     self.materialize(rvalue, dest, ty, node)?
                 }
-                ir::Kind::Convert { .. } => {
+                hir::Kind::Convert { .. } => {
                     let closure = self.convert_thunk(node)?;
                     self.count(node)?;
                     self.materialize(closure, dest, ty, node)?
                 }
-                ir::Kind::Pack { tag, value } => {
+                hir::Kind::Pack { tag, value } => {
                     let value = self.lower(*value)?;
                     self.count(node)?;
                     let rvalue = Rvalue::Pack {
@@ -56,12 +56,12 @@ impl Builder<'_, '_> {
                     };
                     self.materialize(rvalue, dest, ty, node)?
                 }
-                ir::Kind::Enter { entry, value } => {
+                hir::Kind::Enter { entry, value } => {
                     let mut value = self.lower_to(*value, dest)?;
                     // A function entry guards the value in its local.
                     if matches!(
                         tables.entries[*entry].predicate,
-                        ir::Predicate::Function { .. }
+                        hir::Predicate::Function { .. }
                     ) && !matches!(value, Operand::Local(_))
                     {
                         let local =
@@ -95,7 +95,8 @@ impl Builder<'_, '_> {
     ) -> super::Lowered<Operand> {
         Ok({
             let tables = self.tables();
-            let ir::Type::Function { result, .. } = &tables.nodes[operation].ty
+            let hir::Type::Function { result, .. } =
+                &tables.nodes[operation].ty
             else {
                 unreachable!("an operation takes the value")
             };
@@ -121,7 +122,7 @@ impl Builder<'_, '_> {
     ) -> super::Lowered<Operand> {
         Ok({
             let tables = self.tables();
-            let ir::Kind::Convert {
+            let hir::Kind::Convert {
                 callee,
                 mode,
                 from,
@@ -164,7 +165,7 @@ impl Builder<'_, '_> {
     fn convert_thunk(&mut self, node: usize) -> super::Lowered<Rvalue> {
         Ok({
             let tables = self.tables();
-            let ir::Type::Function { parameter, result } =
+            let hir::Type::Function { parameter, result } =
                 &tables.nodes[node].ty
             else {
                 unreachable!("a conversion takes the value")
@@ -192,9 +193,9 @@ impl Builder<'_, '_> {
 }
 
 /// A predicate every value passes.
-fn trivial(predicate: &ir::Predicate) -> bool {
+fn trivial(predicate: &hir::Predicate) -> bool {
     match predicate {
-        ir::Predicate::All(parts) => parts.iter().all(trivial),
+        hir::Predicate::All(parts) => parts.iter().all(trivial),
         _ => false,
     }
 }

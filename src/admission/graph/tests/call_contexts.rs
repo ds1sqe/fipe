@@ -44,7 +44,7 @@ fn genuine_generic_callable_contexts_keep_integer_and_string_calls_separate() {
     let Value::Function(function) = &result[0] else {
         panic!("source function")
     };
-    let [ir::Type::Parameter(original_witness)] = function.meanings.as_slice()
+    let [hir::Type::Parameter(original_witness)] = function.meanings.as_slice()
     else {
         panic!("actual original hidden fresh witness")
     };
@@ -52,17 +52,17 @@ fn genuine_generic_callable_contexts_keep_integer_and_string_calls_separate() {
     let program = machine.program().unwrap();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let scalar = |index| ir::Type::Meaning {
+    let scalar = |index| hir::Type::Meaning {
         index,
         arguments: Vec::new(),
     };
     let integer = prelude.integer.unwrap();
     let string = prelude.string.unwrap();
-    let callable = |index| ir::Type::Function {
+    let callable = |index| hir::Type::Function {
         parameter: Box::new(scalar(index)),
         result: Box::new(scalar(index)),
     };
-    let expected = ir::Type::Tuple(vec![callable(integer), callable(string)]);
+    let expected = hir::Type::Tuple(vec![callable(integer), callable(string)]);
     let input =
         Value::Tuple(Rc::new(vec![result[0].clone(), result[0].clone()]));
     let mut roots = InputRoots::collect(
@@ -108,7 +108,7 @@ fn genuine_generic_callable_contexts_keep_integer_and_string_calls_separate() {
             program.tables.borrow().declarations[*declaration].label,
             "echo"
         );
-        let [ir::Type::Meaning { index, arguments }] = call.shape.parameters()
+        let [hir::Type::Meaning { index, arguments }] = call.shape.parameters()
         else {
             let body = &program.bodies[call.site.0];
             let descriptor = shapes[call.site.0].as_ref().unwrap();
@@ -117,10 +117,10 @@ fn genuine_generic_callable_contexts_keep_integer_and_string_calls_separate() {
         };
         assert!(arguments.is_empty());
         assert!(
-            matches!(call.shape.result(),ir::Type::Meaning {index:result,arguments} if result==index && arguments.is_empty())
+            matches!(call.shape.result(),hir::Type::Meaning {index:result,arguments} if result==index && arguments.is_empty())
         );
         assert!(
-            matches!(call.shape.witnesses(),[ir::Type::Meaning {index:witness,arguments}] if witness==index && arguments.is_empty())
+            matches!(call.shape.witnesses(),[hir::Type::Meaning {index:witness,arguments}] if witness==index && arguments.is_empty())
         );
         actual.push(*index);
     }
@@ -160,7 +160,7 @@ fn genuine_generic_callable_contexts_keep_integer_and_string_calls_separate() {
     }
     assert_eq!(machine.charged(), fuel);
     assert!(
-        matches!(function.meanings.as_slice(),[ir::Type::Parameter(actual)] if *actual==original_witness),
+        matches!(function.meanings.as_slice(),[hir::Type::Parameter(actual)] if *actual==original_witness),
         "the stored polymorphic Rc retains its original existing prefix"
     );
 }
@@ -221,11 +221,11 @@ fn two_hop_body_calls_keep_distinct_inner_contexts_and_recursive_contexts_termin
         let prelude = Prelude::new(&tables);
         let integer = prelude.integer.unwrap();
         let string = prelude.string.unwrap();
-        let scalar = |index| ir::Type::Meaning {
+        let scalar = |index| hir::Type::Meaning {
             index,
             arguments: Vec::new(),
         };
-        let callable = |index| ir::Type::Function {
+        let callable = |index| hir::Type::Function {
             parameter: Box::new(scalar(index)),
             result: Box::new(scalar(index)),
         };
@@ -237,7 +237,7 @@ fn two_hop_body_calls_keep_distinct_inner_contexts_and_recursive_contexts_termin
         let expected = if recursive {
             callable(integer)
         } else {
-            ir::Type::Tuple(vec![callable(integer), callable(string)])
+            hir::Type::Tuple(vec![callable(integer), callable(string)])
         };
         let mut roots = InputRoots::collect(
             &input,
@@ -303,15 +303,16 @@ fn two_hop_body_calls_keep_distinct_inner_contexts_and_recursive_contexts_termin
             );
             let mut actual = Vec::new();
             for call in host {
-                let [ir::Type::Meaning { index, .. }] = call.shape.parameters()
+                let [hir::Type::Meaning { index, .. }] =
+                    call.shape.parameters()
                 else {
                     panic!("concrete inner parameter")
                 };
                 assert!(
-                    matches!(call.shape.result(),ir::Type::Meaning {index:result,..} if result==index)
+                    matches!(call.shape.result(),hir::Type::Meaning {index:result,..} if result==index)
                 );
                 assert!(
-                    matches!(call.shape.witnesses(),[ir::Type::Meaning {index:witness,..}] if witness==index)
+                    matches!(call.shape.witnesses(),[hir::Type::Meaning {index:witness,..}] if witness==index)
                 );
                 actual.push(*index);
             }
@@ -378,10 +379,10 @@ fn original_generic_value_thunks_and_written_receiver_adapters_enter_static_cont
         let integer=prelude.integer.unwrap();
         let parameter=if adapter {
             let token=tables.meanings.iter().position(|meaning|meaning.label=="Token").unwrap();
-            ir::Type::Meaning {index:token,arguments:vec![ir::Type::Meaning {index:integer,arguments:Vec::new()}]}
-        } else {ir::Type::Meaning {index:integer,arguments:Vec::new()}};
+            hir::Type::Meaning {index:token,arguments:vec![hir::Type::Meaning {index:integer,arguments:Vec::new()}]}
+        } else {hir::Type::Meaning {index:integer,arguments:Vec::new()}};
         let result_type=if adapter {prelude.bool.unwrap()} else {integer};
-        let expected=ir::Type::Function {parameter:Box::new(parameter),result:Box::new(ir::Type::Meaning {index:result_type,arguments:Vec::new()})};
+        let expected=hir::Type::Function {parameter:Box::new(parameter),result:Box::new(hir::Type::Meaning {index:result_type,arguments:Vec::new()})};
         let mut roots=InputRoots::collect(&result[0],&expected,&tables,&prelude,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();drop(tables);
         roots.closure_parts(program,&shapes,&prelude,&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
         let references=crate::admission::machine::program_references(program,&shapes,&[function.body],&Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
@@ -391,7 +392,7 @@ fn original_generic_value_thunks_and_written_receiver_adapters_enter_static_cont
         assert!(!static_calls.is_empty(),"fixture must reach original static producer");
         if adapter {
             assert!(static_calls.iter().any(|call|shapes[call.site.0].as_ref().unwrap().calls.iter().any(|original|original.block==call.site.1&&original.instantiation.is_none())),"written adapter has authentic absent direct-use evidence");
-            assert!(trace.calls.iter().any(|call|matches!(&program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[*index].label=="tick") && matches!(call.shape.parameters(),[ir::Type::Unit]) && matches!(call.shape.result(),ir::Type::Meaning {index,..} if *index==integer)));
+            assert!(trace.calls.iter().any(|call|matches!(&program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(index),..} if program.tables.borrow().declarations[*index].label=="tick") && matches!(call.shape.parameters(),[hir::Type::Unit]) && matches!(call.shape.result(),hir::Type::Meaning {index,..} if *index==integer)));
         } else {
             assert!(static_calls.iter().any(|call|matches!(&program.bodies[call.site.0].blocks[call.site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Body(target),args,..} if args.is_empty()&&program.bodies[*target].arity==0)),"generic alias uses the original zero-argument value thunk");
         }
@@ -444,7 +445,7 @@ fn original_open_wrapper_capture_enters_the_actual_callback_context() {
     let prelude = Prelude::new(&tables);
     let integer = prelude.integer.unwrap();
     let string = prelude.string.unwrap();
-    let scalar = |index| ir::Type::Meaning {
+    let scalar = |index| hir::Type::Meaning {
         index,
         arguments: Vec::new(),
     };
@@ -452,9 +453,9 @@ fn original_open_wrapper_capture_enters_the_actual_callback_context() {
     let strong_refs = Rc::strong_count(wrapper);
     let fuel = machine.charged();
     for expected_first in [integer, string] {
-        let expected = ir::Type::Function {
+        let expected = hir::Type::Function {
             parameter: Box::new(scalar(expected_first)),
-            result: Box::new(ir::Type::Tuple(vec![
+            result: Box::new(hir::Type::Tuple(vec![
                 scalar(expected_first),
                 scalar(integer),
             ])),
@@ -530,9 +531,9 @@ fn original_open_wrapper_capture_enters_the_actual_callback_context() {
             })
             .expect("Value edge reaches inner Host code");
         assert_ne!(host.site.0, wrapper.body);
-        let pair = |ty: &ir::Type| {
+        let pair = |ty: &hir::Type| {
             assert!(
-                matches!(ty,ir::Type::Tuple(parts) if matches!(parts.as_slice(),[ir::Type::Meaning {index:first,..},ir::Type::Meaning {index:second,..}] if *first==expected_first&&*second==integer))
+                matches!(ty,hir::Type::Tuple(parts) if matches!(parts.as_slice(),[hir::Type::Meaning {index:first,..},hir::Type::Meaning {index:second,..}] if *first==expected_first&&*second==integer))
             );
         };
         assert_eq!(host.shape.parameters().len(), 1);
@@ -607,7 +608,7 @@ fn borrowed_local_sources_follow_reachable_branch_and_constructor_definitions()
     let projection=body.blocks.iter().enumerate().find_map(|(block,current)|current.statements.iter().enumerate().find_map(|(statement,operation)| {
         let crate::mir::Statement::Assign(_,crate::mir::Rvalue::Admit {values,..})=operation else {return None};
         let crate::mir::Operand::Local(local)=values[1] else {return None};
-        matches!(&body.locals[local].ty,ir::Type::Meaning {index,..} if program.tables.borrow().meanings[*index].label=="Maybe").then_some(((block,statement),values[1]))
+        matches!(&body.locals[local].ty,hir::Type::Meaning {index,..} if program.tables.borrow().meanings[*index].label=="Maybe").then_some(((block,statement),values[1]))
     })).expect("original pattern-call supply has typed Maybe provenance");
     let (site,operand)=projection;
     let fuel=machine.charged();let strong=Rc::strong_count(wrapper);
@@ -712,12 +713,12 @@ fn created_admitted_returned_callables_reach_their_actual_host_context() {
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
     let integer = prelude.integer.unwrap();
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Meaning {
             index: prelude.bool.unwrap(),
             arguments: Vec::new(),
         }),
-        result: Box::new(ir::Type::Meaning {
+        result: Box::new(hir::Type::Meaning {
             index: integer,
             arguments: Vec::new(),
         }),
@@ -784,13 +785,13 @@ fn created_admitted_returned_callables_reach_their_actual_host_context() {
         );
     assert_ne!(host.site.0, wrapper.body);
     assert!(
-        matches!(host.shape.parameters(),[ir::Type::Meaning {index,..}] if *index==integer)
+        matches!(host.shape.parameters(),[hir::Type::Meaning {index,..}] if *index==integer)
     );
     assert!(
-        matches!(host.shape.result(),ir::Type::Meaning {index,..} if *index==integer)
+        matches!(host.shape.result(),hir::Type::Meaning {index,..} if *index==integer)
     );
     assert!(
-        matches!(host.shape.witnesses(),[ir::Type::Meaning {index,..}] if *index==integer)
+        matches!(host.shape.witnesses(),[hir::Type::Meaning {index,..}] if *index==integer)
     );
     assert_eq!(machine.charged(), fuel);
 }

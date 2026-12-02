@@ -3,10 +3,10 @@
 //!
 //! A program is bodies; a body is blocks over typed locals; a block is
 //! statements and one terminator. Every reference is an index into the
-//! program or into the unit's `ir::Tables`; no name is executable, and
+//! program or into the unit's `hir::Tables`; no name is executable, and
 //! nothing here is a `String`.
 mod codec;
-use crate::{ir, value::Value};
+use crate::{hir, value::Value};
 use alloc::{rc::Rc, vec::Vec};
 use core::cell::RefCell;
 
@@ -17,7 +17,7 @@ pub struct Program {
     /// Presence is metadata, not admission or protection against Program mutation.
     pub host_contracts: Option<Rc<crate::capture::Requirements>>,
     /// The unit's tables, shared by a session's units.
-    pub tables: Rc<RefCell<ir::Tables>>,
+    pub tables: Rc<RefCell<hir::Tables>>,
     pub bodies: Vec<Body>,
     /// Creation locators for live rows; withdrawal discards removed rows
     /// while retained callable bodies can still bind members of the live prefix.
@@ -43,7 +43,7 @@ pub struct Program {
     /// The body of the unit's main lines.
     pub main: usize,
     /// The entry host input passes before the main's function is applied
-    /// to it (`ir::Unit::input`).
+    /// to it (`hir::Unit::input`).
     pub input: Option<usize>,
 }
 
@@ -120,7 +120,7 @@ pub struct OpenBinding {
 /// A typed slot of a body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Local {
-    pub ty: ir::Type,
+    pub ty: hir::Type,
     /// The IR slot this local holds, whose name is
     /// `Tables.slots[slot].name`; `None` for a temporary.
     pub slot: Option<usize>,
@@ -206,7 +206,7 @@ pub enum Rvalue {
     Closure {
         body: usize,
         captures: Vec<Operand>,
-        meanings: Vec<ir::Type>,
+        meanings: Vec<hir::Type>,
     },
     /// A rebuild selected by the checker.
     Wrap {
@@ -217,20 +217,20 @@ pub enum Rvalue {
     /// A cast of `value` by its row; a selected reader or shower was
     /// called before, so the Read row unwraps and the Show row passes.
     Cast {
-        row: ir::CastRow,
-        from: ir::Type,
-        to: ir::Type,
+        row: hir::CastRow,
+        from: hir::Type,
+        to: hir::Type,
         value: Operand,
     },
     /// A conversion's adaptation of `value`; a selected member was
     /// called before. `Check` and `TryCheck` test `predicate`.
     Convert {
         mode: crate::typed::lowering::ConversionMode,
-        predicate: ir::Predicate,
+        predicate: hir::Predicate,
         value: Operand,
     },
     Pack {
-        tag: ir::Type,
+        tag: hir::Type,
         value: Operand,
     },
     /// A prelude operation by its declaration; may Fault, never
@@ -261,7 +261,7 @@ pub enum Terminator {
     },
     /// A gate pattern.
     Test {
-        predicate: ir::Predicate,
+        predicate: hir::Predicate,
         value: Operand,
         pass: usize,
         fail: usize,
@@ -271,7 +271,7 @@ pub enum Terminator {
     Call {
         callee: Callee,
         args: Vec<Operand>,
-        meanings: Vec<ir::Type>,
+        meanings: Vec<hir::Type>,
         dest: usize,
         target: usize,
     },
@@ -293,7 +293,7 @@ pub enum Callee {
     /// type, substituted by the frame when it holds a parameter.
     Derived {
         kind: crate::typed::lowering::Derived,
-        ty: ir::Type,
+        ty: hir::Type,
     },
     /// Resolved at run time by the witness.
     Dispatch {
@@ -305,11 +305,11 @@ pub enum Callee {
     Value(Operand),
 }
 
-/// What a run-time dispatch reads, mirroring `ir::Receiver`.
+/// What a run-time dispatch reads, mirroring `hir::Receiver`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Witness {
     /// The value's tag.
     Value(Operand),
     /// A meaning, substituted by the frame.
-    Meaning(ir::Type),
+    Meaning(hir::Type),
 }

@@ -440,18 +440,18 @@ fn concrete_row_context_keeps_receiver_and_bindings() {
             .nodes
             .iter()
             .filter_map(|node| match node.kind {
-                fipe::ir::Kind::Dispatch {
+                fipe::hir::Kind::Dispatch {
                     member,
-                    receiver: fipe::ir::Receiver::Value(value),
+                    receiver: fipe::hir::Receiver::Value(value),
                 } if tables.dispatch[member].label == "inspect" => Some(value),
                 _ => None,
             })
             .collect();
         assert!(!receivers.is_empty());
         for receiver in receivers {
-            tables.nodes[receiver].ty = fipe::ir::Type::Meaning {
+            tables.nodes[receiver].ty = fipe::hir::Type::Meaning {
                 index: rd,
-                arguments: vec![fipe::ir::Type::Meaning {
+                arguments: vec![fipe::hir::Type::Meaning {
                     index: integer,
                     arguments: vec![],
                 }],
@@ -474,7 +474,7 @@ fn concrete_row_context_keeps_receiver_and_bindings() {
     assert!(!rows.is_empty(), "concrete provider equality selects a row");
     assert!(rows.iter().all(|(receiver, _)| matches!(
         receiver,
-        fipe::ir::Type::Meaning { .. }
+        fipe::hir::Type::Meaning { .. }
     )));
     assert!(rows.iter().any(|(_, bindings)| !bindings.is_empty()));
 }

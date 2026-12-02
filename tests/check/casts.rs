@@ -815,7 +815,7 @@ fn marked_compile_entries_keep_payload_context_budget_and_left_validation() {
     )
     .unwrap();
     assert!(budgeted.plan.iter().any(|entry| entry.label == "Prime"
-        && entry.reason == fipe::ir::Reason::CompileBudget));
+        && entry.reason == fipe::hir::Reason::CompileBudget));
     let invalid_left = format!(
         "{MARKED_PRIME}n: Prime = 8\nr: Result<Prime,String> = Ok n\nr |: take"
     );
@@ -853,7 +853,7 @@ fn nested_marked_parameter_entries_preserve_relative_element_path() {
             .checks
             .iter()
             .any(|entry| entry.receiving_call == Some(stage)
-                && entry.path == vec![fipe::ir::Projection::Element]),
+                && entry.path == vec![fipe::hir::Projection::Element]),
         "{:?}",
         typed.checks
     );
@@ -879,7 +879,7 @@ fn contextual_entry_does_not_answer_effectful_left_during_checking() {
     // (07-checks §The plan), so its test stays open as unknown input.
     assert!(
         unit.plan.iter().any(|entry| entry.label == "Prime"
-            && entry.reason == fipe::ir::Reason::UnknownInput),
+            && entry.reason == fipe::hir::Reason::UnknownInput),
         "{:?}",
         unit.plan
     );
@@ -889,17 +889,17 @@ fn contextual_entry_does_not_answer_effectful_left_during_checking() {
             .nodes
             .iter()
             .find_map(|node| match node.kind {
-                fipe::ir::Kind::Marked { stage, .. } => Some(stage),
+                fipe::hir::Kind::Marked { stage, .. } => Some(stage),
                 _ => None,
             })
             .expect("marked receiving stage");
-        let fipe::ir::Kind::Call { supplies, .. } = &tables.nodes[stage].kind
+        let fipe::hir::Kind::Call { supplies, .. } = &tables.nodes[stage].kind
         else {
             panic!("receiving call")
         };
         assert!(supplies.iter().any(|supply| matches!(tables.nodes[supply.value].kind,
-            fipe::ir::Kind::Enter {entry,..} if tables.entries[entry].label=="Prime"
-                && tables.entries[entry].reason==fipe::ir::Reason::UnknownInput)));
+            fipe::hir::Kind::Enter {entry,..} if tables.entries[entry].label=="Prime"
+                && tables.entries[entry].reason==fipe::hir::Reason::UnknownInput)));
     }
 
     let program = compile::compile(&unit);

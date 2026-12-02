@@ -1,5 +1,5 @@
 use crate::{
-    ir::{self, owned::Forest, Type},
+    hir::{self, owned::Forest, Type},
     value::typework,
 };
 use alloc::rc::Rc;
@@ -10,7 +10,7 @@ use alloc::rc::Rc;
 pub struct InvocationShape {
     pub(crate) types: Forest,
     pub(crate) arity: usize,
-    pub(crate) instantiation: Option<ir::Instantiation>,
+    pub(crate) instantiation: Option<hir::Instantiation>,
 }
 impl InvocationShape {
     pub(crate) fn result_only(result: Type) -> Self {
@@ -30,11 +30,11 @@ impl InvocationShape {
         &self.types.0[self.arity + 1..]
     }
     pub(crate) fn selected(
-        row: &ir::DispatchRow,
+        row: &hir::DispatchRow,
         bindings: &[(usize, Type)],
         arity: usize,
         result: Type,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         work: &typework::Work,
     ) -> Result<Self, crate::value::Reason> {
         use crate::value::Reason;
@@ -116,7 +116,7 @@ impl InvocationShape {
     pub(crate) fn callable(
         &self,
         work: &typework::Work,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Result<Forest, crate::value::Reason> {
         let mut callable = typework::materialize(
             self.result(),
@@ -152,7 +152,7 @@ impl InvocationShape {
     pub(crate) fn from_callable(
         callable: &Type,
         arity: usize,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         work: &typework::Work,
     ) -> Result<Self, crate::value::Reason> {
         let mut callable = callable;
@@ -188,7 +188,7 @@ impl InvocationShape {
     pub(crate) fn remainder(
         &self,
         applied: usize,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         work: &typework::Work,
     ) -> Result<Self, crate::value::Reason> {
         if applied > self.arity {
@@ -218,11 +218,11 @@ impl InvocationShape {
 impl InvocationShape {
     pub(crate) fn row(
         location: (usize, usize),
-        selected: (&ir::DispatchRow, &[(usize, Type)]),
+        selected: (&hir::DispatchRow, &[(usize, Type)]),
         arity: usize,
         result: Option<&Type>,
         checked: bool,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         work: &typework::Work,
     ) -> Result<Option<Self>, crate::value::Reason> {
         let (row, bindings) = selected;
@@ -245,7 +245,7 @@ impl InvocationShape {
             ));
         }
         let prototype;
-        let row = if matches!(row.target, ir::Implementation::Field(_)) {
+        let row = if matches!(row.target, hir::Implementation::Field(_)) {
             prototype = field_prototype(row, &work)?;
             &prototype
         } else {
@@ -292,7 +292,7 @@ impl InvocationShape {
                 work.sum(parameters.len(), record.bindings.arguments.0.len())?,
                 parameters.len(),
             )?;
-            let mut projected = ir::InstantiationBindings {
+            let mut projected = hir::InstantiationBindings {
                 parameters: parameters.to_vec(),
                 arguments: Forest::default(),
             };
@@ -301,7 +301,7 @@ impl InvocationShape {
                     ty, bindings, tables, &work,
                 )?);
             }
-            shape.instantiation = Some(ir::Instantiation {
+            shape.instantiation = Some(hir::Instantiation {
                 node: record.node,
                 target: record.target,
                 row: record.row,
@@ -315,9 +315,9 @@ impl InvocationShape {
 /// A field row's `ty` is the projected field value; its call also supplies
 /// the receiver, at `receiver_spot`. The row with that callable prototype.
 fn field_prototype(
-    row: &ir::DispatchRow,
+    row: &hir::DispatchRow,
     work: &typework::Work,
-) -> Result<ir::DispatchRow, crate::value::Reason> {
+) -> Result<hir::DispatchRow, crate::value::Reason> {
     let spot = row.receiver_spot.unwrap_or(0);
     let mut peeled = alloc::vec::Vec::new();
     let mut rest = &row.ty;
@@ -342,7 +342,7 @@ fn field_prototype(
             result: alloc::boxed::Box::new(ty),
         };
     }
-    Ok(ir::DispatchRow { ty, ..row.clone() })
+    Ok(hir::DispatchRow { ty, ..row.clone() })
 }
 
 impl InvocationShape {
@@ -370,9 +370,9 @@ fn project_instantiation(
     machine: &super::Machine,
     frame: &super::BodyFrame,
     program: &crate::mir::Program,
-    record: &ir::Instantiation,
+    record: &hir::Instantiation,
     work: &typework::Work,
-) -> Result<ir::Instantiation, crate::value::Reason> {
+) -> Result<hir::Instantiation, crate::value::Reason> {
     let work = work.independent();
     project_record(record, &program.tables.borrow(), &work, &mut |ty| {
         project_frame(machine, frame, program, ty, &work)
@@ -383,7 +383,7 @@ impl super::Machine {
     pub(super) fn closure_instantiation(
         &self,
         program: &crate::mir::Program,
-    ) -> Result<Option<ir::Instantiation>, crate::value::Reason> {
+    ) -> Result<Option<hir::Instantiation>, crate::value::Reason> {
         if self.admission_shapes.is_empty() {
             return Ok(None);
         }
@@ -556,7 +556,8 @@ fn lowered_witnesses(
                 .get(dispatch)
                 .and_then(|member| member.rows.get(row))
                 .ok_or_else(invalid)?;
-            if let crate::ir::Implementation::Declared(declaration) = row.target
+            if let crate::hir::Implementation::Declared(declaration) =
+                row.target
             {
                 if !matches!(&body.blocks[site.1].terminator,crate::mir::Terminator::Call {callee:crate::mir::Callee::Host(actual)|crate::mir::Callee::Native(actual),..} if *actual==declaration)
                 {
@@ -608,7 +609,7 @@ fn lowered_witnesses(
 /// Standalone witnesses and contextual alternatives keep their original role.
 pub fn normalize_projected(
     types: &mut Forest,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &typework::Work,
 ) -> Result<(), crate::value::Reason> {
     use crate::value::Reason;
@@ -789,7 +790,7 @@ pub fn project_context(
     body: &crate::mir::Body,
     shape: &crate::compile::admission::BodyShape,
     meanings: &[Type],
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &typework::Work,
 ) -> Result<Forest, crate::value::Reason> {
     use crate::value::Reason;
@@ -824,8 +825,8 @@ pub fn project_context(
 }
 
 fn instantiation_parameters<'a>(
-    tables: &'a ir::Tables,
-    record: &ir::Instantiation,
+    tables: &'a hir::Tables,
+    record: &hir::Instantiation,
     work: &typework::Work,
 ) -> Result<&'a [usize], crate::value::Reason> {
     use crate::value::Reason;
@@ -835,8 +836,8 @@ fn instantiation_parameters<'a>(
         .ok_or_else(|| Reason::Host("invalid instantiation node".into()))?;
     let parameters = match (record.target, &node.kind) {
         (
-            ir::InstantiationTarget::Definition(index),
-            ir::Kind::Definition { index: actual, .. },
+            hir::InstantiationTarget::Definition(index),
+            hir::Kind::Definition { index: actual, .. },
         ) if index == *actual => {
             &tables
                 .definitions
@@ -847,9 +848,9 @@ fn instantiation_parameters<'a>(
                 .parameters
         }
         (
-            ir::InstantiationTarget::Slot(slot),
-            ir::Kind::Local { slot: actual, .. }
-            | ir::Kind::Capture { slot: actual, .. },
+            hir::InstantiationTarget::Slot(slot),
+            hir::Kind::Local { slot: actual, .. }
+            | hir::Kind::Capture { slot: actual, .. },
         ) if slot == *actual => {
             &tables
                 .slots
@@ -880,7 +881,7 @@ fn instantiation_parameters<'a>(
             .and_then(|dispatch| dispatch.rows.get(row))
             .map(|row| &row.target)
             .ok_or_else(|| Reason::Host("invalid instantiation row".into()))?;
-        if !matches!((record.target,target),(ir::InstantiationTarget::Definition(index),ir::Implementation::Definition {index:actual,..}) if index==*actual)
+        if !matches!((record.target,target),(hir::InstantiationTarget::Definition(index),hir::Implementation::Definition {index:actual,..}) if index==*actual)
         {
             return Err(Reason::Host(
                 "mismatched instantiation row target".into(),
@@ -891,18 +892,18 @@ fn instantiation_parameters<'a>(
 }
 
 pub fn project_record(
-    record: &ir::Instantiation,
-    tables: &ir::Tables,
+    record: &hir::Instantiation,
+    tables: &hir::Tables,
     work: &typework::Work,
     project: &mut impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
-) -> Result<ir::Instantiation, crate::value::Reason> {
+) -> Result<hir::Instantiation, crate::value::Reason> {
     let parameters = instantiation_parameters(tables, record, work)?;
     work.allocation(
         2,
         work.sum(parameters.len(), record.bindings.arguments.0.len())?,
         parameters.len(),
     )?;
-    let mut bindings = ir::InstantiationBindings {
+    let mut bindings = hir::InstantiationBindings {
         parameters: parameters.to_vec(),
         arguments: Forest::default(),
     };
@@ -910,7 +911,7 @@ pub fn project_record(
         let mut argument = project(argument)?;
         bindings.arguments.0.append(&mut argument.0);
     }
-    Ok(ir::Instantiation {
+    Ok(hir::Instantiation {
         node: record.node,
         target: record.target,
         row: record.row,

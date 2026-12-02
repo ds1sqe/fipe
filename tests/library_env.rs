@@ -7,7 +7,7 @@ use fipe::{
     check, compile,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
-    ir::Tables,
+    hir::Tables,
     lex::lex,
     library::{self, env, BindingError, Error, Limits, Prepared, Source},
     mir::Program,

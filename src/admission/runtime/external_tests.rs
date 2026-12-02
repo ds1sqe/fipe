@@ -11,7 +11,7 @@ use crate::{
         RunLimits,
     },
     embed::{Outcome, Reply, Request},
-    ir::Tables,
+    hir::Tables,
     mir::{Program, Terminator},
     token::Span,
     value::{Prelude, Record, Value},
@@ -173,7 +173,7 @@ fn checked(code: &Executable, mut clock: Clock, input: Option<&Value>) -> Seen {
 
 /// The waiting call's terminator node and result type, as a native engine
 /// knows them from its own code.
-fn pending(machine: &Machine, program: &Program) -> (usize, crate::ir::Type) {
+fn pending(machine: &Machine, program: &Program) -> (usize, crate::hir::Type) {
     let Some(Frame::Body(frame)) = machine.frames().last() else {
         panic!("a Host call waits in a body frame");
     };
@@ -285,7 +285,7 @@ fn forged_calls_are_refused_before_any_handler() {
         wall: true,
         ..Clock::default()
     };
-    let unit = crate::ir::Type::Unit;
+    let unit = crate::hir::Type::Unit;
     let call = |declaration, node| {
         ExternalCall::new(declaration, node, &[], &[], &[], &unit, &[])
     };
@@ -342,7 +342,7 @@ fn forged_calls_are_refused_before_any_handler() {
         );
     }
     // The real pair with a result type other than the site's.
-    let tuple = crate::ir::Type::Tuple(vec![result.clone(), result.clone()]);
+    let tuple = crate::hir::Type::Tuple(vec![result.clone(), result.clone()]);
     let real = |result| {
         ExternalCall::new(declaration, node, &[], &[], &[], result, &[])
     };
@@ -536,7 +536,7 @@ fn relay() -> Relay {
 /// type in the body.
 fn host_site(
     body: &crate::mir::Body,
-) -> Option<(usize, usize, crate::ir::Type)> {
+) -> Option<(usize, usize, crate::hir::Type)> {
     body.blocks
         .iter()
         .find_map(|block| match &block.terminator {
@@ -561,7 +561,7 @@ fn deferred_scalar_transports_are_checked_against_the_external_call() {
     let (node, declaration, result) =
         host_site(&program.bodies[program.main]).unwrap();
     let mut host = super::test_host::Host::default();
-    let tuple = crate::ir::Type::Tuple(vec![result.clone(), result.clone()]);
+    let tuple = crate::hir::Type::Tuple(vec![result.clone(), result.clone()]);
     let sequence = [Value::Seq(Rc::new(vec![Value::Int(1)]))];
     let three = [Value::Int(3)];
     let call = |arguments, result| {
@@ -588,7 +588,7 @@ fn deferred_scalar_transports_are_checked_against_the_external_call() {
 
 #[test]
 fn a_generic_site_takes_its_frame_witnesses() {
-    use crate::ir::Type;
+    use crate::hir::Type;
     let limits = RunLimits::default();
     let owner = relay();
     let program = owner.external_program().unwrap();

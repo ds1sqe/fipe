@@ -127,11 +127,11 @@ fn prepared_main_global_code(lazy: bool) {
     assert!(contract.member.provider);
     let integer = prepared.prelude().integer.unwrap();
     assert!(
-        matches!(call.shape.parameters(), [ir::Type::Meaning {index, arguments}]
+        matches!(call.shape.parameters(), [hir::Type::Meaning {index, arguments}]
         if *index == integer && arguments.is_empty())
     );
     assert!(
-        matches!(call.shape.result(), ir::Type::Meaning {index, arguments}
+        matches!(call.shape.result(), hir::Type::Meaning {index, arguments}
         if *index == integer && arguments.is_empty())
     );
     drop(tables);
@@ -403,9 +403,9 @@ fn prepared_graph_borrows_only_surviving_initialized_globals() {
         "wrong-machine stage flags are never consulted or published"
     );
     let integer = prepared.prelude().integer.unwrap();
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Unit),
-        result: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Unit),
+        result: Box::new(hir::Type::Meaning {
             index: integer,
             arguments: Vec::new(),
         }),

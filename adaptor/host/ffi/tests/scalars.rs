@@ -3,7 +3,7 @@ use fipe::{
     check, compile,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
-    ir::Type,
+    hir::Type,
     lex::lex,
     mir::Program,
     parse::parse,

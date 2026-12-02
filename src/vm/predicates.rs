@@ -6,7 +6,7 @@ use super::{
 };
 use crate::typed::lowering::ConversionMode;
 use crate::{
-    ir::{self, Predicate},
+    hir::{self, Predicate},
     value::{typework, Reason, Value},
 };
 use alloc::vec::Vec;
@@ -40,7 +40,7 @@ pub struct Run {
 
 #[derive(Debug)]
 enum RunRoot {
-    Owned(crate::ir::owned::Predicates),
+    Owned(crate::hir::owned::Predicates),
     Guard(super::pending::GuardJob),
 }
 impl RunRoot {
@@ -67,11 +67,11 @@ enum Kind {
 
 impl Run {
     pub(super) fn owned(
-        predicate: crate::ir::owned::Predicates,
+        predicate: crate::hir::owned::Predicates,
         values: Vec<Value>,
         after: After,
         witnesses: super::resource::Witnesses,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         work: &typework::Work,
     ) -> Result<Self, Reason> {
         Self::prepare(
@@ -87,7 +87,7 @@ impl Run {
     pub(super) fn guarded(
         job: super::pending::GuardJob,
         value: Value,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         work: &typework::Work,
     ) -> Result<Self, Reason> {
         let entry = job.guard().entry;
@@ -110,7 +110,7 @@ impl Run {
         values: Vec<Value>,
         after: After,
         witnesses: Option<super::resource::Witnesses>,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         work: &typework::Work,
     ) -> Result<Self, Reason> {
         let mut values = crate::value::resource::Values(values);
@@ -231,7 +231,7 @@ impl Run {
                 &mut node.parts[node.next],
                 Predicate::All(Vec::new()),
             );
-            let mut owned = crate::ir::owned::Predicates(alloc::vec![part]);
+            let mut owned = crate::hir::owned::Predicates(alloc::vec![part]);
             node.next += 1;
             match &mut owned.0[0] {
                 Predicate::All(parts) => self.stack.push(Node {
@@ -276,7 +276,7 @@ impl Run {
                         )));
                     };
                     let raw_meanings =
-                        crate::ir::owned::Forest(core::mem::take(meanings));
+                        crate::hir::owned::Forest(core::mem::take(meanings));
                     let mut meanings = match super::resource::predicate_meanings(
                         &raw_meanings.0,
                         self.witnesses(),
@@ -388,7 +388,7 @@ fn nonzero(value: &Value) -> bool {
 
 impl Drop for Node {
     fn drop(&mut self) {
-        drop(crate::ir::owned::Predicates(core::mem::take(
+        drop(crate::hir::owned::Predicates(core::mem::take(
             &mut self.parts,
         )));
     }

@@ -35,9 +35,9 @@ fn bounded_requirements_copy_preserves_original_generic_uses() {
         assert!(original.uses.iter().any(|usage|
             original.sources[usage.source].member.name == "echo"
             && matches!(&usage.lowered_callable,
-                ir::Type::Function {parameter, result}
-                if **parameter == ir::Type::Meaning {index, arguments: Vec::new()}
-                    && **result == ir::Type::Meaning {index, arguments: Vec::new()})),
+                hir::Type::Function {parameter, result}
+                if **parameter == hir::Type::Meaning {index, arguments: Vec::new()}
+                    && **result == hir::Type::Meaning {index, arguments: Vec::new()})),
             "both original concrete generic call instantiations are retained");
     }
     drop(tables);
@@ -205,22 +205,22 @@ fn bounded_requirements_copy_preserves_original_generic_uses() {
 #[test]
 #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn changed_row_target_invalidates_every_row_context() {
-    let old = ir::DispatchRow {
+    let old = hir::DispatchRow {
         input_contract: None,
-        ty: ir::Type::Function {
-            parameter: alloc::boxed::Box::new(ir::Type::Parameter(7)),
-            result: alloc::boxed::Box::new(ir::Type::Tuple(vec![
-                ir::Type::Unit,
+        ty: hir::Type::Function {
+            parameter: alloc::boxed::Box::new(hir::Type::Parameter(7)),
+            result: alloc::boxed::Box::new(hir::Type::Tuple(vec![
+                hir::Type::Unit,
             ])),
         },
         declared_arity: Some(0),
-        receiver: ir::Type::Unit,
+        receiver: hir::Type::Unit,
         receiver_spot: None,
         argument: None,
-        target: ir::Implementation::Declared(0),
+        target: hir::Implementation::Declared(0),
     };
-    let mut tables = ir::Tables::default();
-    tables.dispatch.push(ir::Dispatch {
+    let mut tables = hir::Tables::default();
+    tables.dispatch.push(hir::Dispatch {
         label: "same label and row slot".into(),
         rows: vec![old.clone()],
     });
@@ -247,12 +247,12 @@ fn changed_row_target_invalidates_every_row_context() {
                 block: 0,
                 dispatch: 0,
                 row: 0,
-                receiver: ir::Type::Tuple(vec![ir::Type::Parameter(7)]),
+                receiver: hir::Type::Tuple(vec![hir::Type::Parameter(7)]),
                 bindings: vec![(
                     7,
-                    ir::Type::Function {
-                        parameter: alloc::boxed::Box::new(ir::Type::Unit),
-                        result: alloc::boxed::Box::new(ir::Type::Unit),
+                    hir::Type::Function {
+                        parameter: alloc::boxed::Box::new(hir::Type::Unit),
+                        result: alloc::boxed::Box::new(hir::Type::Unit),
                     },
                 )],
             },
@@ -304,7 +304,7 @@ fn changed_row_target_invalidates_every_row_context() {
     assert_eq!(preserved.operations, original.operations);
     assert_eq!(preserved.body_operations(0).unwrap().len(), 6);
     assert_eq!(original.rows.len(), 1);
-    tables.dispatch[0].rows[0].target = ir::Implementation::Declared(1);
+    tables.dispatch[0].rows[0].target = hir::Implementation::Declared(1);
     captured.retain_rows(&tables);
     assert!(captured.rows().is_empty());
     assert_eq!(captured.body_operations(0).unwrap(), fixed);

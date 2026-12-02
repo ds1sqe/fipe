@@ -3,7 +3,7 @@ use super::{finish, resolved_stages, Error, Options};
 use crate::{
     ast::{Entry, Module},
     decl::Declarations,
-    infer, ir, resolve,
+    hir, infer, resolve,
     typed::files::FileCache,
 };
 use alloc::{string::String, vec::Vec};
@@ -26,7 +26,7 @@ pub enum Context<'a> {
 /// A checked fragment and its exact runtime namespace provenance.
 #[derive(Debug)]
 pub struct ContextUnit {
-    pub unit: ir::Unit,
+    pub unit: hir::Unit,
     /// Indexed by the VM's `Fault.namespace`, including distinct This/File(main).
     pub origins: Vec<resolve::Origin>,
 }

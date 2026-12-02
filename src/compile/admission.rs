@@ -3,7 +3,7 @@ use super::{builder::Builder, Lowering};
 use crate::codec::codec_struct;
 use crate::meter::{RunBound, RunMeter};
 use crate::value::typework;
-use crate::{ir, ir::owned::Forest, mir};
+use crate::{hir, hir::owned::Forest, mir};
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 
 pub(super) fn charge(
@@ -46,7 +46,7 @@ codec_struct!(HiddenRole {
 pub struct CallShape {
     pub(crate) block: usize,
     pub(crate) parameters: Forest,
-    pub(crate) instantiation: Option<ir::Instantiation>,
+    pub(crate) instantiation: Option<hir::Instantiation>,
 }
 impl core::fmt::Debug for CallShape {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -63,7 +63,7 @@ impl core::fmt::Debug for CallShape {
 #[derive(Debug)]
 pub struct BodyShape {
     pub(crate) source_node: usize,
-    pub(crate) owner: Option<ir::InstantiationTarget>,
+    pub(crate) owner: Option<hir::InstantiationTarget>,
     /// Checked evidence only; these never select stored versus generic evaluation.
     pub(crate) parameters: Vec<usize>,
     /// Leading suffix binders come from captured places, before own open binders.
@@ -72,19 +72,19 @@ pub struct BodyShape {
     pub(crate) callable: Forest,
     pub(crate) roles: Vec<HiddenRole>,
     pub(crate) calls: Vec<CallShape>,
-    pub(crate) creations: Vec<((usize, usize), ir::Instantiation)>,
+    pub(crate) creations: Vec<((usize, usize), hir::Instantiation)>,
 }
 
 fn source_owner(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     node: usize,
     meter: &RunMeter,
-) -> Result<Option<ir::InstantiationTarget>, RunBound> {
+) -> Result<Option<hir::InstantiationTarget>, RunBound> {
     let root = |mut node: usize| -> Result<usize, RunBound> {
         loop {
             meter.work(1)?;
             match &tables.nodes[node].kind {
-                ir::Kind::Block(parts) if parts.len() == 1 => node = parts[0],
+                hir::Kind::Block(parts) if parts.len() == 1 => node = parts[0],
                 _ => return Ok(node),
             }
         }
@@ -95,26 +95,26 @@ fn source_owner(
         return Ok(None);
     };
     match &source.kind {
-        ir::Kind::Definition { index, .. } => {
-            return Ok(Some(ir::InstantiationTarget::Definition(*index)))
+        hir::Kind::Definition { index, .. } => {
+            return Ok(Some(hir::InstantiationTarget::Definition(*index)))
         }
-        ir::Kind::Local { slot, .. } | ir::Kind::Capture { slot, .. } => {
-            return Ok(Some(ir::InstantiationTarget::Slot(*slot)))
+        hir::Kind::Local { slot, .. } | hir::Kind::Capture { slot, .. } => {
+            return Ok(Some(hir::InstantiationTarget::Slot(*slot)))
         }
         _ => (),
     }
     for (index, definition) in tables.definitions.iter().enumerate() {
         meter.work(1)?;
         if root(definition.body)? == node {
-            return Ok(Some(ir::InstantiationTarget::Definition(index)));
+            return Ok(Some(hir::InstantiationTarget::Definition(index)));
         }
     }
     for binding in &tables.nodes {
         meter.work(1)?;
-        if let ir::Kind::Bind { pattern, value } = &binding.kind {
-            if let ir::PatternKind::Slot(slot) = pattern.kind {
+        if let hir::Kind::Bind { pattern, value } = &binding.kind {
+            if let hir::PatternKind::Slot(slot) = pattern.kind {
                 if root(*value)? == node {
-                    return Ok(Some(ir::InstantiationTarget::Slot(slot)));
+                    return Ok(Some(hir::InstantiationTarget::Slot(slot)));
                 }
             }
         }
@@ -164,7 +164,7 @@ impl BodyShape {
             meter.edges(2)?;
             let mut copied = typework::copy_type(&parameter.ty, meter)?;
             let result = callable.0.pop().expect("one callable result");
-            callable.0.push(ir::Type::Function {
+            callable.0.push(hir::Type::Function {
                 parameter: Box::new(
                     copied.0.pop().expect("one callable parameter"),
                 ),
@@ -174,14 +174,14 @@ impl BodyShape {
         let tables = builder.tables();
         let owner = source_owner(tables, builder.node, meter)?;
         let own = match owner {
-            Some(ir::InstantiationTarget::Definition(index)) => {
+            Some(hir::InstantiationTarget::Definition(index)) => {
                 tables.definitions[index].parameters.as_slice()
             }
-            Some(ir::InstantiationTarget::Slot(slot)) => {
+            Some(hir::InstantiationTarget::Slot(slot)) => {
                 tables.slots[slot].parameters.as_slice()
             }
             None => match tables.nodes.get(builder.node).map(|n| &n.kind) {
-                Some(ir::Kind::Function { parameters, .. }) => {
+                Some(hir::Kind::Function { parameters, .. }) => {
                     parameters.as_slice()
                 }
                 _ => &[],
@@ -274,7 +274,7 @@ pub fn drain_program(program: &mut mir::Program) {
 
 /// Called only inside the source-owning admission producer, before Unit escapes.
 pub fn compile(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     meter: Rc<RunMeter>,
 ) -> Result<Compiled, RunBound> {
     let tables = unit.tables();
@@ -348,7 +348,7 @@ impl From<RunBound> for EvaluationError {
     }
 }
 pub fn evaluation(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     node: usize,
     contexts: &[usize],
     meter: Rc<RunMeter>,
@@ -416,7 +416,7 @@ impl super::builder::Builder<'_, '_> {
     pub(super) fn copy_call_parameters(
         &self,
         args: &[mir::Operand],
-        mut prototype: Option<&ir::Type>,
+        mut prototype: Option<&hir::Type>,
         meter: &Rc<RunMeter>,
     ) -> super::Lowered<Forest> {
         Ok({
@@ -438,7 +438,7 @@ impl super::builder::Builder<'_, '_> {
                         // operands are locals have no source callable.
                         mir::Operand::Global(_) | mir::Operand::Const(_) | mir::Operand::Hidden(_) => unreachable!("an untyped synthetic operand needs its original callable"),
                     }, |ty| {
-                    let ir::Type::Function { parameter, result } = ty else {
+                    let hir::Type::Function { parameter, result } = ty else {
                         unreachable!("source callable has every emitted formal")
                     };
                     prototype = Some(result);
@@ -517,7 +517,7 @@ pub(super) fn drain_rvalue(value: &mut mir::Rvalue) {
         }
         mir::Rvalue::Pack { tag, .. } => Forest::drain(tag),
         mir::Rvalue::Convert { predicate, .. } => {
-            crate::ir::owned::Predicates::drain(predicate);
+            crate::hir::owned::Predicates::drain(predicate);
         }
         mir::Rvalue::Use(_)
         | mir::Rvalue::Admit { .. }
@@ -534,7 +534,7 @@ pub(super) fn drain_rvalue(value: &mut mir::Rvalue) {
 pub(super) fn drain_terminator(terminator: &mut mir::Terminator) {
     match terminator {
         mir::Terminator::Test { predicate, .. } => {
-            crate::ir::owned::Predicates::drain(predicate);
+            crate::hir::owned::Predicates::drain(predicate);
         }
         mir::Terminator::Call {
             callee, meanings, ..

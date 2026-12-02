@@ -5,7 +5,7 @@
 //! rebuilt with guards, which each of its calls tests.
 use super::{predicates, Ctx, Faulted, Frame, Site};
 use fipe::{
-    ir::{self, Projection},
+    hir::{self, Projection},
     mir::{Operand, Statement},
     value::{Closure, Guard, Value},
 };
@@ -38,7 +38,7 @@ pub fn enter(
     if let (Value::Function(closure), Operand::Local(_)) = (&value, operand) {
         let tables = ctx.tables();
         let predicate = &tables.entries[entry].predicate;
-        if matches!(predicate, ir::Predicate::Function { .. }) {
+        if matches!(predicate, hir::Predicate::Function { .. }) {
             return Ok(Some(guard(
                 &ctx, &frame, closure, entry, predicate, node,
             )?));
@@ -77,7 +77,7 @@ fn guard(
     frame: &Frame,
     closure: &Closure,
     entry: usize,
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     node: usize,
 ) -> Result<Value, Faulted> {
     let witnesses = predicates::capture_predicate(
@@ -96,7 +96,7 @@ pub(super) fn guard_with_witnesses(
     ctx: &Ctx,
     closure: &Closure,
     entry: usize,
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     node: usize,
     witnesses: &predicates::Witnesses,
 ) -> Result<Value, Faulted> {
@@ -119,7 +119,7 @@ pub(super) fn admit_argument(
     value: Value,
     node: usize,
 ) -> Result<Value, Faulted> {
-    if let (Value::Function(closure), ir::Predicate::Function { .. }) =
+    if let (Value::Function(closure), hir::Predicate::Function { .. }) =
         (&value, &guard.predicate)
     {
         return guard_with_witnesses(
@@ -317,14 +317,14 @@ fn append_guard_parameters(
     ctx: &Ctx,
     closure: &mut Closure,
     entry: usize,
-    mut predicate: &ir::Predicate,
+    mut predicate: &hir::Predicate,
     node: usize,
     witnesses: &predicates::Witnesses,
 ) -> Result<(), Faulted> {
     let mut spot = closure.filled.len();
-    while let ir::Predicate::Function { parameter, result } = predicate {
+    while let hir::Predicate::Function { parameter, result } = predicate {
         super::pay(1, node)?;
-        if **parameter != ir::Predicate::All(Vec::new()) {
+        if **parameter != hir::Predicate::All(Vec::new()) {
             super::pay(2, node)?;
             let mut copied = predicates::copy_predicate(ctx, parameter, node)?;
             closure.guards.push(Guard {

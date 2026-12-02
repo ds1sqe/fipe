@@ -2,9 +2,9 @@ use super::super::*;
 use crate::value::typework::{predicate::copy_predicate, Work};
 
 fn session_copy_program(fixed: bool, integer: &Type) -> crate::mir::Program {
-    let mut tables = ir::Tables {
+    let mut tables = hir::Tables {
         meanings: vec![
-            ir::Meaning {
+            hir::Meaning {
                 parameter_kinds: Vec::new(),
                 resource: false,
                 label: "Integer".into(),
@@ -12,7 +12,7 @@ fn session_copy_program(fixed: bool, integer: &Type) -> crate::mir::Program {
                 parameters: Vec::new(),
                 constructors: Vec::new(),
             },
-            ir::Meaning {
+            hir::Meaning {
                 parameter_kinds: Vec::new(),
                 resource: false,
                 label: "Box".into(),
@@ -53,13 +53,13 @@ fn session_copy_program(fixed: bool, integer: &Type) -> crate::mir::Program {
 #[test]
 fn guarded_closure_session_meanings_are_semantic_but_test_syntax_is_raw() {
     for fixed in [false, true] {
-        let integer = ir::Type::Meaning {
+        let integer = hir::Type::Meaning {
             index: 0,
             arguments: Vec::new(),
         };
-        let raw = ir::Type::Meaning {
+        let raw = hir::Type::Meaning {
             index: 1,
-            arguments: vec![ir::Type::Session(0)],
+            arguments: vec![hir::Type::Session(0)],
         };
         let program = session_copy_program(fixed, &integer);
         // Private copy-engine input, not a public compiler-produced closure.
@@ -71,9 +71,9 @@ fn guarded_closure_session_meanings_are_semantic_but_test_syntax_is_raw() {
             guards: vec![crate::value::Guard {
                 spot: 0,
                 entry: 0,
-                predicate: ir::Predicate::Test {
+                predicate: hir::Predicate::Test {
                     index: 0,
-                    meanings: vec![ir::Type::Session(0)],
+                    meanings: vec![hir::Type::Session(0)],
                 },
                 witnesses: Rc::from([]),
             }],
@@ -83,7 +83,7 @@ fn guarded_closure_session_meanings_are_semantic_but_test_syntax_is_raw() {
         let copy =
             copy_guarded_closure(&source, &program, &tables, &work).unwrap();
         let expected_meaning = if fixed {
-            ir::Type::Meaning {
+            hir::Type::Meaning {
                 index: 1,
                 arguments: vec![integer],
             }
@@ -109,9 +109,9 @@ fn guarded_closure_session_meanings_are_semantic_but_test_syntax_is_raw() {
                 .unwrap();
         assert_eq!(
             raw_copy.0,
-            [ir::Predicate::Test {
+            [hir::Predicate::Test {
                 index: 0,
-                meanings: vec![ir::Type::Session(0)]
+                meanings: vec![hir::Type::Session(0)]
             }]
         );
         assert_eq!(

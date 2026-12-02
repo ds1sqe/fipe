@@ -181,7 +181,7 @@ lines too) from `vm::Machine::lines` as lines end, at a request or the run's
 end; the conformance host's policy heads `tests/fixtures/host/commands.fipe`.
 
 ~~~text
-vm::input_spot(program) -> Result<ir::Type, InputError { spots: usize }>
+vm::input_spot(program) -> Result<hir::Type, InputError { spots: usize }>
 Machine::run_with_input(&mut self, program, input: Value) -> Result<Outcome<
     Result<Value, Fault>>, InputError>
 ~~~
@@ -238,7 +238,7 @@ supplied function body's behavior.
 `registered` finds an already materialized marked zero-parameter meaning by
 exact namespace and name. An unused declaration may return `NotFound`; a
 generic type returns `NotMonomorphic`. It does not register a type, lower
-source eagerly or accept an arbitrary `ir::Type`. Registered, direct and
+source eagerly or accept an arbitrary `hir::Type`. Registered, direct and
 projected witnesses describe language type identity only. Ordinary nominal
 arguments carry identity too; matching labels or reused numeric slots are
 insufficient.
@@ -298,7 +298,7 @@ a substitute for runtime metered copying; iterative destruction does not promise
 stack safety for arbitrary deep cloning or predicate execution.
 
 The hidden `Value::Meaning` payload is now `Rc<value::Meaning>`: wrap an existing
-`ir::Type` with `value::Meaning::new(ty)` and borrow it with `as_type()`. It keeps one
+`hir::Type` with `value::Meaning::new(ty)` and borrow it with `as_type()`. It keeps one
 `Rc` ownership layer and drops the type tree iteratively on the last alias. This
 hidden witness is not a checked resource identity or Host authorization. Structural
 equality and underlying type Debug remain; arbitrary deep Type equality and cloning
@@ -659,7 +659,7 @@ Report { module: Option<ast::Module>, offset: usize,
          diagnostics: Vec<Diagnostic>, resolved: Option<resolve::Resolved>,
          typed: Option<typed::Typed>, checks: Vec<typed::Check>,
          settled: Vec<check::Settled>, warnings: Vec<typed::Warning>,
-         unit: Option<ir::Unit>, accepted: Option<Accepted> }
+         unit: Option<hir::Unit>, accepted: Option<Accepted> }
 Diagnostic = Syntax(parse::Error) | Resolve(resolve::Error)
            | Type(infer::Error) | File { stem: String, error: parse::Error }
            | FileResolve { stem: String, error: resolve::Error }

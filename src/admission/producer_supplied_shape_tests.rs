@@ -91,7 +91,7 @@ fn supplied_shapes(operation: &str) {
             if operation == "read" {
                 assert_eq!(parameters.len(), 1);
                 assert!(
-                    matches!(&parameters[0], ir::Type::Meaning { index, .. } if tables.meanings[*index].label == "String")
+                    matches!(&parameters[0], hir::Type::Meaning { index, .. } if tables.meanings[*index].label == "String")
                 );
                 assert!(
                     matches!(arguments.as_slice(), [Value::Text(text)] if text.as_str() == expected)
@@ -101,14 +101,14 @@ fn supplied_shapes(operation: &str) {
                 assert!(arguments.is_empty());
             }
             let token = if operation == "read" {
-                let ir::Type::Meaning { arguments, .. } = result else {
+                let hir::Type::Meaning { arguments, .. } = result else {
                     panic!("actual Result")
                 };
                 &arguments[0]
             } else {
                 result
             };
-            let ir::Type::Meaning {
+            let hir::Type::Meaning {
                 index: token_index,
                 arguments: types,
             } = token
@@ -117,7 +117,7 @@ fn supplied_shapes(operation: &str) {
             };
             assert_eq!(tables.meanings[*token_index].label, "Token");
             assert!(
-                matches!(types.as_slice(), [ir::Type::Meaning { index, .. }] if tables.meanings[*index].label == expected)
+                matches!(types.as_slice(), [hir::Type::Meaning { index, .. }] if tables.meanings[*index].label == expected)
             );
             assert_eq!(
                 witnesses.len(),
@@ -125,7 +125,7 @@ fn supplied_shapes(operation: &str) {
                 "one actual source binder, not duplicate operation records"
             );
             assert!(
-                matches!(&witnesses[0], ir::Type::Meaning { index, .. } if tables.meanings[*index].label == expected)
+                matches!(&witnesses[0], hir::Type::Meaning { index, .. } if tables.meanings[*index].label == expected)
             );
             // This handler mutates real state and returns the actual row's type.
             actual_calls += 1;

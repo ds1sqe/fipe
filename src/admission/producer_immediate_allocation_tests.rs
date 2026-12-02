@@ -194,7 +194,7 @@ fn genuine_native_wrappers_and_pending_starts_keep_known_outputs() {
     }
 }
 
-fn check(source: &str, expected: impl Fn(&Value, &ir::Tables)) {
+fn check(source: &str, expected: impl Fn(&Value, &hir::Tables)) {
     let mut session = CheckedSession::new(
         crate::decl::Declarations::new(),
         check::Options::default(),

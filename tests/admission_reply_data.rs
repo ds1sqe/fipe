@@ -16,7 +16,7 @@ use fipe::{
     check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
-    ir,
+    hir,
     value::{Record, Value},
     vm::{Fault, Machine},
 };
@@ -86,9 +86,9 @@ fn answer(name: &str, arguments: &[Value], entry: Option<usize>) -> Value {
 }
 
 /// The `Entry` meaning inside a reply type such as `Vec<Entry>`.
-fn entry_in(ty: &ir::Type) -> Option<usize> {
+fn entry_in(ty: &hir::Type) -> Option<usize> {
     match ty {
-        ir::Type::Meaning { index, arguments } => {
+        hir::Type::Meaning { index, arguments } => {
             arguments.first().map_or(Some(*index), entry_in)
         }
         _ => None,

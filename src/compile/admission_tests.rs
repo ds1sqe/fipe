@@ -29,7 +29,7 @@ fn original_function_and_value_thunk_capture_shapes() {
             assert_eq!(shape.source_node, body.node);
             let mut ty = &shape.callable.0[0];
             for parameter in &body.locals[1..=body.arity] {
-                let ir::Type::Function {
+                let hir::Type::Function {
                     parameter: expected,
                     result,
                 } = ty

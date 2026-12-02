@@ -1,10 +1,8 @@
 mod common;
 
 use common::pipeline::{checked, program};
-use fipe::{
-    check, compile, decl::Declarations, ir, lex::lex, mir, parse::parse,
-    value::Value,
-};
+use fipe::{check, compile, hir, lex::lex, mir, parse::parse};
+use fipe::{decl::Declarations, hir::Type, value::Value};
 
 /// Sources every row and the walk share: the straight line.
 const STRAIGHT_LINES: &[&str] = &[
@@ -90,10 +88,10 @@ fn marked_payload_conversion_preserves_outcome_switch() {
         let (unit, _) = program(source);
         let tables = unit.tables();
         let left = tables.nodes.iter().find_map(|node| match &node.kind {
-            ir::Kind::Marked { left, .. } => Some(*left),
+            hir::Kind::Marked { left, .. } => Some(*left),
             _ => None,
         }).expect("marked pipe");
-        assert!(!matches!(tables.nodes[left].kind, ir::Kind::Cast { .. }));
+        assert!(!matches!(tables.nodes[left].kind, hir::Kind::Cast { .. }));
     }
 }
 
@@ -128,12 +126,12 @@ fn pack_hidden_tracks_source_parameters_without_forcing_unused_phantoms() {
             if let mir::Statement::Assign(
                 _,
                 mir::Rvalue::Pack {
-                    tag: ir::Type::Meaning { arguments, .. },
+                    tag: hir::Type::Meaning { arguments, .. },
                     ..
                 },
             ) = statement
             {
-                let [ir::Type::Parameter(parameter)] = arguments.as_slice()
+                let [hir::Type::Parameter(parameter)] = arguments.as_slice()
                 else {
                     panic!("generic Phantom tag: {arguments:?}")
                 };
@@ -167,17 +165,17 @@ fn overloaded_conversion_call_selects_each_source_at_its_call() {
             .find(|node| {
                 node.span.start == start
                     && node.span.end == start + text.len()
-                    && matches!(node.kind, ir::Kind::Call { .. })
+                    && matches!(node.kind, hir::Kind::Call { .. })
             })
             .expect("the consuming call");
-        let ir::Kind::Call {
+        let hir::Kind::Call {
             callee, supplies, ..
         } = &call.kind
         else {
             unreachable!()
         };
         assert_eq!(supplies.len(), 1);
-        let ir::Kind::Convert {
+        let hir::Kind::Convert {
             callee: Some(operation),
             from,
             ..
@@ -185,11 +183,11 @@ fn overloaded_conversion_call_selects_each_source_at_its_call() {
         else {
             panic!("the selected conversion")
         };
-        let ir::Type::Meaning { index, .. } = from else {
+        let hir::Type::Meaning { index, .. } = from else {
             panic!("nominal source")
         };
         assert_eq!(tables.meanings[*index].label, expected);
-        let ir::Kind::Definition { index, .. } = tables.nodes[*operation].kind
+        let hir::Kind::Definition { index, .. } = tables.nodes[*operation].kind
         else {
             panic!("written conversion body")
         };
@@ -211,7 +209,7 @@ fn field_dispatch_receiver_is_the_projection_argument() {
         .iter()
         .filter(|member| member.label == "n")
         .flat_map(|member| &member.rows)
-        .filter(|row| matches!(row.target, ir::Implementation::Field(0)))
+        .filter(|row| matches!(row.target, hir::Implementation::Field(0)))
         .collect();
     assert!(!fields.is_empty(), "actual checked field dispatch");
     assert!(fields.iter().all(|row| row.receiver_spot == Some(0)));
@@ -247,7 +245,7 @@ fn field_dispatch_receiver_projects_a_function_typed_temporary_before_calling()
                 else {
                     return None;
                 };
-                matches!(body.locals[*local].ty, ir::Type::Function { .. })
+                matches!(body.locals[*local].ty, hir::Type::Function { .. })
                     .then_some(*local)
             });
             if let mir::Terminator::Call {
@@ -279,12 +277,12 @@ fn receiver_adapter_static_open_spots_are_direct_definition_calls() {
     .unwrap();
     assert!(!unit.tables().nodes.iter().any(|node| matches!(
         &node.kind,
-        ir::Kind::Dispatch {
-            receiver: ir::Receiver::Meaning(_),
+        hir::Kind::Dispatch {
+            receiver: hir::Receiver::Meaning(_),
             ..
         }
     )));
-    assert!(unit.tables().nodes.iter().any(|node| matches!(&node.kind, ir::Kind::Call { open, .. } if open.len() == 2)));
+    assert!(unit.tables().nodes.iter().any(|node| matches!(&node.kind, hir::Kind::Call { open, .. } if open.len() == 2)));
     let program = compile::compile(&unit);
     assert!(program.receiver_adapters.is_empty());
     assert!(program.bodies.iter().flat_map(|body| &body.blocks).any(
@@ -329,14 +327,14 @@ fn receiver_adapter_uses_raw_formals_and_fresh_nonphantom_context_id() {
         "ordinary phantom owner is not forced hidden"
     );
     assert_eq!(body.hidden.len(), 1);
-    let ir::Type::Meaning { arguments, .. } =
+    let hir::Type::Meaning { arguments, .. } =
         &tables.dispatch[adapter.member].rows[adapter.row].receiver
     else {
         panic!("M receiver")
     };
     assert!(!arguments
         .iter()
-        .any(|ty| *ty == ir::Type::Parameter(body.hidden[0])));
+        .any(|ty| *ty == hir::Type::Parameter(body.hidden[0])));
     assert!(body.blocks.iter().any(|block| matches!(&block.terminator, mir::Terminator::Call { callee: mir::Callee::Body(target), args, meanings, .. } if *target == raw_index && args == &[mir::Operand::Local(2), mir::Operand::Local(3), mir::Operand::Local(1)] && meanings.is_empty())));
     assert_eq!(program.receiver_contexts.len(), program.bodies.len());
     assert!(program.receiver_contexts[adapter.body].is_some());
@@ -359,8 +357,8 @@ fn bound_member_head_is_a_hidden_dispatch_witness_but_unused_phantom_is_not() {
         .unwrap();
     let body = &program.bodies[program.definitions[get].unwrap()];
     assert_eq!(body.hidden.len(), 2);
-    assert_eq!(body.locals[1].ty, ir::Type::Parameter(body.hidden[0]));
-    assert_eq!(body.locals[0].ty, ir::Type::Parameter(body.hidden[1]));
+    assert_eq!(body.locals[1].ty, hir::Type::Parameter(body.hidden[0]));
+    assert_eq!(body.locals[0].ty, hir::Type::Parameter(body.hidden[1]));
     assert_ne!(body.locals[0].ty, body.locals[1].ty);
     let unused = tables
         .definitions
@@ -399,16 +397,16 @@ fn declared_operator_function_result_has_an_inner_call_then_value_application()
         {
             if *callee == mir::Callee::Host(operation) {
                 assert_eq!(args.len(), 1);
-                let ir::Type::Function { parameter, result } =
+                let hir::Type::Function { parameter, result } =
                     &body.locals[*dest].ty
                 else {
                     panic!("whole protocol Function")
                 };
                 assert!(
-                    matches!(parameter.as_ref(),ir::Type::Meaning{index,..}if tables.meanings[*index].label=="String")
+                    matches!(parameter.as_ref(),hir::Type::Meaning{index,..}if tables.meanings[*index].label=="String")
                 );
                 assert!(
-                    matches!(result.as_ref(),ir::Type::Meaning{index,..}if tables.meanings[*index].label=="Integer")
+                    matches!(result.as_ref(),hir::Type::Meaning{index,..}if tables.meanings[*index].label=="Integer")
                 );
                 host_dest = Some(*dest);
             }
@@ -499,7 +497,7 @@ fn surviving_default_lookup_demands_its_generic_witness() {
         .unwrap();
     let body = &program.bodies[program.definitions[definition].unwrap()];
     assert_eq!(body.hidden.len(), 1);
-    assert!(body.locals.iter().any(|local| matches!(&local.ty, ir::Type::Meaning { arguments, .. } if arguments == &[ir::Type::Parameter(body.hidden[0])])));
+    assert!(body.locals.iter().any(|local| matches!(&local.ty, hir::Type::Meaning { arguments, .. } if arguments == &[hir::Type::Parameter(body.hidden[0])])));
 }
 #[test]
 fn retained_private_default_expression_demands_its_generic_witness() {
@@ -598,7 +596,7 @@ fn retained_private_default_expression_demands_its_generic_witness() {
         .unwrap();
     let body = &program.bodies[program.definitions[definition].unwrap()];
     assert_eq!(body.hidden.len(), 1);
-    assert!(body.locals.iter().any(|local| matches!(&local.ty, ir::Type::Meaning { arguments, .. } if arguments == &[ir::Type::Parameter(body.hidden[0])])));
+    assert!(body.locals.iter().any(|local| matches!(&local.ty, hir::Type::Meaning { arguments, .. } if arguments == &[hir::Type::Parameter(body.hidden[0])])));
 }
 
 #[test]
@@ -642,7 +640,7 @@ fn annotated_default_lookup_keeps_caller_binder_correspondence() {
         .unwrap();
     let body = &program.bodies[program.definitions[definition].unwrap()];
     assert_eq!(body.hidden.len(), 1);
-    assert!(body.locals.iter().any(|local| matches!(&local.ty, ir::Type::Meaning { arguments, .. } if arguments == &[ir::Type::Parameter(body.hidden[0])])));
+    assert!(body.locals.iter().any(|local| matches!(&local.ty, hir::Type::Meaning { arguments, .. } if arguments == &[hir::Type::Parameter(body.hidden[0])])));
 }
 
 #[test]
@@ -692,7 +690,7 @@ fn inherited_predicate_arguments_keep_callers_nominal_home() {
     let base = test("self.len > 0");
     let derived = test("self.len < 3");
     assert_ne!(base, derived);
-    let expected = vec![ir::Type::Meaning {
+    let expected = vec![hir::Type::Meaning {
         index: local_box,
         arguments: vec![],
     }];
@@ -703,18 +701,18 @@ fn inherited_predicate_arguments_keep_callers_nominal_home() {
         let mut relevant = Vec::new();
         while let Some(predicate) = pending.pop() {
             match predicate {
-                ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                     pending.extend(parts.iter().rev());
                 }
-                ir::Predicate::Not(inner) => pending.push(inner),
-                ir::Predicate::Test { index, meanings }
+                hir::Predicate::Not(inner) => pending.push(inner),
+                hir::Predicate::Test { index, meanings }
                     if *index == base || *index == derived =>
                 {
                     assert_eq!(
                         meanings, &expected,
                         "EVERY inherited/own entry must retain caller Box"
                     );
-                    assert_ne!(entry.phase, ir::Phase::Compile);
+                    assert_ne!(entry.phase, hir::Phase::Compile);
                     relevant.push(*index);
                     actual.push(*index);
                 }
@@ -755,11 +753,11 @@ fn inherited_entry_arguments_are_instantiated_per_use_and_alias() {
             let mut pending = vec![&entry.predicate];
             while let Some(predicate) = pending.pop() {
                 match predicate {
-                    ir::Predicate::All(parts) | ir::Predicate::Any(parts) => pending.extend(parts),
-                    ir::Predicate::Not(inner) => pending.push(inner),
-                    ir::Predicate::Test { index, meanings } if tables.tests[*index].namespace == host => {
+                    hir::Predicate::All(parts) | hir::Predicate::Any(parts) => pending.extend(parts),
+                    hir::Predicate::Not(inner) => pending.push(inner),
+                    hir::Predicate::Test { index, meanings } if tables.tests[*index].namespace == host => {
                         assert_eq!(meanings.len(), 1);
-                        let ir::Type::Meaning { index, arguments } = &meanings[0] else { panic!("concrete caller argument") };
+                        let hir::Type::Meaning { index, arguments } = &meanings[0] else { panic!("concrete caller argument") };
                         assert!(arguments.is_empty());
                         let meaning = &tables.meanings[*index];
                         assert_eq!(tables.namespaces[meaning.namespace], "prelude");
@@ -816,7 +814,7 @@ fn inherited_entry_formals_do_not_capture_qualified_nominal_names() {
                     == Some("self.len > 0")
         })
         .expect("real inherited Base test");
-    let expected = vec![ir::Type::Meaning {
+    let expected = vec![hir::Type::Meaning {
         index: external_t,
         arguments: vec![],
     }];
@@ -825,15 +823,15 @@ fn inherited_entry_formals_do_not_capture_qualified_nominal_names() {
         let mut pending = vec![&entry.predicate];
         while let Some(predicate) = pending.pop() {
             match predicate {
-                ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                     pending.extend(parts);
                 }
-                ir::Predicate::Not(inner) => pending.push(inner),
-                ir::Predicate::Test { index, meanings } if *index == base => {
+                hir::Predicate::Not(inner) => pending.push(inner),
+                hir::Predicate::Test { index, meanings } if *index == base => {
                     assert_eq!(meanings, &expected, "inherited Base uses qualified other.T, never formal Integer");
                     assert_ne!(
                         entry.phase,
-                        ir::Phase::Compile,
+                        hir::Phase::Compile,
                         "Host result keeps predicate live"
                     );
                     found += 1;
@@ -885,7 +883,7 @@ fn inherited_entry_instantiates_a_formal_only_base() {
                     == Some("self.len > 0")
         })
         .expect("formal actual retains Base predicate");
-    let expected = vec![ir::Type::Meaning {
+    let expected = vec![hir::Type::Meaning {
         index: integer,
         arguments: vec![],
     }];
@@ -894,13 +892,13 @@ fn inherited_entry_instantiates_a_formal_only_base() {
         let mut pending = vec![&entry.predicate];
         while let Some(predicate) = pending.pop() {
             match predicate {
-                ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                     pending.extend(parts);
                 }
-                ir::Predicate::Not(inner) => pending.push(inner),
-                ir::Predicate::Test { index, meanings } if *index == base => {
+                hir::Predicate::Not(inner) => pending.push(inner),
+                hir::Predicate::Test { index, meanings } if *index == base => {
                     assert_eq!(meanings, &expected);
-                    assert_ne!(entry.phase, ir::Phase::Compile);
+                    assert_ne!(entry.phase, hir::Phase::Compile);
                     found += 1;
                 }
                 _ => (),
@@ -950,7 +948,7 @@ fn declared_reply_dependencies_keep_echo_and_structured_witnesses_but_not_sink_i
             count,
             "only actual result-dependent witness for {label}"
         );
-        assert!(tables.nodes.iter().any(|node| matches!(&node.kind, ir::Kind::Definition { index: target, meanings } if *target == index && meanings.len() == count && meanings.iter().all(|ty| matches!(ty, ir::Type::Meaning { index, arguments } if tables.meanings[*index].label == "Integer" && arguments.is_empty())))), "actual instantiated {label} reference preserves the expected witness count and Integer identity");
+        assert!(tables.nodes.iter().any(|node| matches!(&node.kind, hir::Kind::Definition { index: target, meanings } if *target == index && meanings.len() == count && meanings.iter().all(|ty| matches!(ty, hir::Type::Meaning { index, arguments } if tables.meanings[*index].label == "Integer" && arguments.is_empty())))), "actual instantiated {label} reference preserves the expected witness count and Integer identity");
     }
     let program = compile::compile(&unit);
     assert!(!program.bodies.is_empty());
@@ -958,7 +956,7 @@ fn declared_reply_dependencies_keep_echo_and_structured_witnesses_but_not_sink_i
 
 fn predicate_conformance_program(
     source: &str,
-) -> (fipe::typed::Typed, ir::Unit, mir::Program) {
+) -> (fipe::typed::Typed, hir::Unit, mir::Program) {
     let mut declarations = Declarations::new();
     declarations
         .module(
@@ -981,20 +979,20 @@ fn predicate_conformance_program(
 
 /// Read exactly the test leaves that an immediate Run can invoke.
 fn predicate_conformance_run(
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     test: usize,
-    arguments: &mut Vec<ir::Type>,
+    arguments: &mut Vec<hir::Type>,
 ) {
     match predicate {
-        ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+        hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
             for part in parts {
                 predicate_conformance_run(part, test, arguments);
             }
         }
-        ir::Predicate::Not(inner) => {
+        hir::Predicate::Not(inner) => {
             predicate_conformance_run(inner, test, arguments);
         }
-        ir::Predicate::Test { index, meanings } if *index == test => {
+        hir::Predicate::Test { index, meanings } if *index == test => {
             arguments.extend(meanings.iter().cloned());
         }
         // Function is true in Run; it does not run its nested test leaves.
@@ -1003,13 +1001,13 @@ fn predicate_conformance_run(
 }
 
 fn predicate_conformance_entry(
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     test: usize,
-) -> Vec<ir::Type> {
+) -> Vec<hir::Type> {
     let mut arguments = Vec::new();
     let mut rest = predicate;
-    if matches!(rest, ir::Predicate::Function { .. }) {
-        while let ir::Predicate::Function { parameter, result } = rest {
+    if matches!(rest, hir::Predicate::Function { .. }) {
+        while let hir::Predicate::Function { parameter, result } = rest {
             predicate_conformance_run(parameter, test, &mut arguments);
             rest = result;
         }
@@ -1025,13 +1023,13 @@ struct PredicateConformanceEntry {
     body: usize,
     producer: usize,
     local: bool,
-    path: Vec<ir::Projection>,
-    arguments: Vec<ir::Type>,
+    path: Vec<hir::Projection>,
+    arguments: Vec<hir::Type>,
 }
 
 fn predicate_conformance_entries(
     source: &str,
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     program: &mir::Program,
 ) -> Vec<PredicateConformanceEntry> {
     let tables = unit.tables();
@@ -1071,7 +1069,7 @@ fn predicate_conformance_entries(
                     continue;
                 }
                 let node = block.nodes[statement_index];
-                let ir::Kind::Enter {
+                let hir::Kind::Enter {
                     entry: actual_entry,
                     value: producer,
                 } = &tables.nodes[node].kind
@@ -1080,7 +1078,7 @@ fn predicate_conformance_entries(
                 };
                 assert_eq!(actual_entry, entry);
                 let local = matches!(value, mir::Operand::Local(_));
-                if matches!(recorded.predicate, ir::Predicate::Function { .. })
+                if matches!(recorded.predicate, hir::Predicate::Function { .. })
                 {
                     assert!(
                         local,
@@ -1142,10 +1140,10 @@ fn predicate_witness_conformance_original_sorted_entries() {
             {
                 assert!(matches!(
                     tables.entries[observed.entry].predicate,
-                    ir::Predicate::Function { .. }
+                    hir::Predicate::Function { .. }
                 ));
                 for argument in &observed.arguments {
-                    let ir::Type::Parameter(parameter) = argument else {
+                    let hir::Type::Parameter(parameter) = argument else {
                         panic!("generic Test argument: {argument:?}")
                     };
                     assert!(tables.definitions[definition]
@@ -1173,7 +1171,7 @@ fn predicate_witness_conformance_original_sorted_entries() {
             {
                 assert_eq!(
                     argument,
-                    &ir::Type::Meaning {
+                    &hir::Type::Meaning {
                         index: integer,
                         arguments: Vec::new()
                     }
@@ -1201,13 +1199,13 @@ fn predicate_witness_conformance_tuple_arguments_keep_creator_validation() {
     let body = program.definitions[definition].expect("go body");
     let tuple_start = SOURCE.find("(xs, 0)").unwrap();
     let tuple = tables.nodes.iter().position(|node| {
-        node.span.start == tuple_start && matches!(&node.kind, ir::Kind::Tuple(parts) if parts.len() == 2)
+        node.span.start == tuple_start && matches!(&node.kind, hir::Kind::Tuple(parts) if parts.len() == 2)
     }).expect("the actual tuple supplied to take");
-    let ir::Kind::Tuple(parts) = &tables.nodes[tuple].kind else {
+    let hir::Kind::Tuple(parts) = &tables.nodes[tuple].kind else {
         unreachable!()
     };
     let first = predicate_conformance_local_root(&tables, parts[0]);
-    let ir::Type::Meaning {
+    let hir::Type::Meaning {
         index,
         arguments: element,
     } = &tables.nodes[first].ty
@@ -1227,7 +1225,7 @@ fn predicate_witness_conformance_tuple_arguments_keep_creator_validation() {
             "Sorted tests the actual Vec element type"
         );
         for argument in &observed.arguments {
-            let ir::Type::Parameter(parameter) = argument else {
+            let hir::Type::Parameter(parameter) = argument else {
                 panic!("tuple argument Test parameter {argument:?}")
             };
             let position = tables.definitions[definition]
@@ -1259,15 +1257,15 @@ fn predicate_witness_conformance_tuple_arguments_keep_creator_validation() {
 }
 
 fn predicate_conformance_local_root(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     mut node: usize,
 ) -> usize {
     for _ in 0..=tables.nodes.len() {
         match tables.nodes[node].kind {
-            ir::Kind::Enter { value, .. }
-            | ir::Kind::Cast { value, .. }
-            | ir::Kind::Pack { value, .. } => node = value,
-            ir::Kind::Local { .. } => return node,
+            hir::Kind::Enter { value, .. }
+            | hir::Kind::Cast { value, .. }
+            | hir::Kind::Pack { value, .. } => node = value,
+            hir::Kind::Local { .. } => return node,
             ref kind => panic!(
                 "expected the actual local under validation wrappers: {kind:?}"
             ),
@@ -1320,7 +1318,7 @@ fn predicate_fact_named_creator_arguments(
     let mut actual = 0;
     for entry in entries.iter().filter(|entry| entry.body == body) {
         for argument in &entry.arguments {
-            let ir::Type::Parameter(parameter) = argument else {
+            let hir::Type::Parameter(parameter) = argument else {
                 panic!("generic fact must use go's parameter, not an outer concrete type: {argument:?}")
             };
             let position = tables.definitions[definition]
@@ -1475,7 +1473,7 @@ fn generic_predicate_facts_read_the_exact_prior_session_owner() {
         for argument in
             predicate_conformance_entry(&tables.entries[*entry].predicate, test)
         {
-            let ir::Type::Parameter(parameter) = argument else {
+            let hir::Type::Parameter(parameter) = argument else {
                 panic!("generic prior-line contract")
             };
             let position = tables.definitions[definition].parameters.iter().position(|known| *known == parameter).expect("prior fact was instantiated to this creator, not the prior scheme's Var ID");
@@ -1548,15 +1546,15 @@ fn predicate_witness_conformance_unknown_tuple_result_keeps_projection() {
         program.definitions[definition].expect("go body is actually lowered");
     let mut actual = 0;
     for observed in entries.iter().filter(|entry| {
-        entry.body == body && entry.path == [ir::Projection::Part(0)]
+        entry.body == body && entry.path == [hir::Projection::Part(0)]
     }) {
         assert!(observed.local, "the projected whole tuple occupies a Local");
-        let ir::Kind::Call { callee, .. } =
+        let hir::Kind::Call { callee, .. } =
             tables.nodes[observed.producer].kind
         else {
             panic!("entry's actual child must be the unknown Host tuple Call")
         };
-        let ir::Kind::Declared(declaration) = tables.nodes[callee].kind else {
+        let hir::Kind::Declared(declaration) = tables.nodes[callee].kind else {
             panic!("actual Host pair callee")
         };
         assert_eq!(tables.declarations[declaration].label, "pair");
@@ -1564,11 +1562,11 @@ fn predicate_witness_conformance_unknown_tuple_result_keeps_projection() {
             tables.namespaces[tables.declarations[declaration].namespace],
             "host"
         );
-        let ir::Type::Tuple(parts) = &tables.nodes[observed.producer].ty else {
+        let Type::Tuple(parts) = &tables.nodes[observed.producer].ty else {
             panic!("actual whole tuple producer type")
         };
         assert_eq!(parts.len(), 2);
-        let ir::Type::Meaning { index, arguments } = &parts[0] else {
+        let hir::Type::Meaning { index, arguments } = &parts[0] else {
             panic!("actual tuple's Vec component")
         };
         assert_eq!(tables.meanings[*index].label, "Vec");
@@ -1582,10 +1580,10 @@ fn predicate_witness_conformance_unknown_tuple_result_keeps_projection() {
         );
         assert!(!matches!(
             tables.entries[observed.entry].predicate,
-            ir::Predicate::Function { .. }
+            hir::Predicate::Function { .. }
         ));
         for argument in &observed.arguments {
-            let ir::Type::Parameter(parameter) = argument else {
+            let hir::Type::Parameter(parameter) = argument else {
                 panic!("generic projected Test argument: {argument:?}")
             };
             let position = tables.definitions[definition]
@@ -1622,8 +1620,8 @@ fn raw_host_default_expressions<'a>(
         _ => {}
     }
 }
-fn raw_host_vec_element(ty: &ir::Type, tables: &ir::Tables) -> ir::Type {
-    let ir::Type::Meaning { index, arguments } = ty else {
+fn raw_host_vec_element(ty: &hir::Type, tables: &hir::Tables) -> hir::Type {
+    let hir::Type::Meaning { index, arguments } = ty else {
         panic!("actual Vec input")
     };
     assert_eq!(tables.meanings[*index].label, "Vec");
@@ -1792,10 +1790,10 @@ fn raw_host_helper_case(
 
 fn raw_host_helper_calls(
     program: &mir::Program,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     helper_body: usize,
     maker_body: usize,
-    maker_element: &ir::Type,
+    maker_element: &hir::Type,
     predicate: bool,
 ) {
     let helper_calls: Vec<_> = program.bodies[maker_body]
@@ -1836,7 +1834,7 @@ fn raw_host_helper_calls(
         };
         if *body == maker_body {
             if predicate {
-                let [ir::Type::Meaning { index, arguments }] =
+                let [hir::Type::Meaning { index, arguments }] =
                     meanings.as_slice()
                 else {
                     panic!("actual concrete maker witness")
@@ -1866,7 +1864,7 @@ fn raw_host_helper_calls(
 
 fn raw_host_helper_emission(
     program: &mir::Program,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     host: &str,
     helper: usize,
     maker: usize,
@@ -1883,7 +1881,7 @@ fn raw_host_helper_emission(
         (maker, maker_body, &maker_element),
     ] {
         assert_eq!(tables.definitions[definition].parameters.len(), 1);
-        let ir::Type::Parameter(parameter) = input else {
+        let hir::Type::Parameter(parameter) = input else {
             panic!("actual creator element parameter")
         };
         assert_eq!(tables.definitions[definition].parameters, [*parameter]);
@@ -2082,9 +2080,9 @@ fn exposure_method_source<'a>(
 fn exposure_predicate_only_contract(
     scheme: &fipe::types::Scheme,
     body_parameters: &[fipe::types::Type],
-    raw: &ir::Definition,
+    raw: &hir::Definition,
     rows: &[&fipe::typed::DispatchRow],
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     definition: usize,
     hidden: &[usize],
 ) {
@@ -2125,13 +2123,13 @@ fn exposure_predicate_only_contract(
         owner_arguments, arguments,
         "predicate argument is the checked owner binder"
     );
-    let ir::Type::Function {
+    let hir::Type::Function {
         parameter: owner, ..
     } = &raw.ty
     else {
         panic!("canonical erased raw prototype");
     };
-    let ir::Type::Meaning {
+    let hir::Type::Meaning {
         arguments: owner_arguments,
         ..
     } = &**owner
@@ -2140,7 +2138,7 @@ fn exposure_predicate_only_contract(
     };
     assert_eq!(
         owner_arguments,
-        &[ir::Type::Parameter(canonical)],
+        &[hir::Type::Parameter(canonical)],
         "actual slot conversion maps the same owner binder to its canonical ID"
     );
     assert!(!raw.hidden.contains(&canonical));
@@ -2161,19 +2159,19 @@ fn exposure_predicate_only_contract(
         );
     }
     assert!(tables.dispatch.iter().flat_map(|dispatch| &dispatch.rows).any(|row| {
-            matches!(&row.target, ir::Implementation::Definition { index, meanings } if *index == definition && meanings.len() == raw.hidden.len())
+            matches!(&row.target, hir::Implementation::Definition { index, meanings } if *index == definition && meanings.len() == raw.hidden.len())
         }), "raw target forwards only its original hidden subset");
 }
 
 fn exposure_raw_method<'a>(
-    tables: &'a ir::Tables,
+    tables: &'a hir::Tables,
     program: &mir::Program,
     typed: &'a fipe::typed::Typed,
     site: fipe::token::Span,
     definition: usize,
     arity: usize,
     parameter_count: usize,
-) -> (&'a ir::Definition, &'a [usize]) {
+) -> (&'a hir::Definition, &'a [usize]) {
     let raw = &tables.definitions[definition];
     assert_eq!(tables.slots[raw.slot].name, Some((raw.namespace, site)));
     assert_eq!(tables.slots[raw.slot].parameters, raw.parameters);
@@ -2368,11 +2366,11 @@ fn higher_order_result_proof_is_not_replaced_by_a_function_parameter_guard() {
         "existing variable-function route plans a real function entry"
     );
     assert!(tables.nodes.iter().any(|node| {
-        let ir::Kind::Enter { entry, .. } = node.kind else { return false; };
+        let hir::Kind::Enter { entry, .. } = node.kind else { return false; };
         let entry = &tables.entries[entry];
         tables.namespaces[entry.namespace] == "main"
             && opens.iter().any(|check| check.place == entry.span)
-            && matches!(entry.predicate, ir::Predicate::Function { .. })
+            && matches!(entry.predicate, hir::Predicate::Function { .. })
     }), "actual positive function entry is lowered, rather than treating Function as true");
 }
 
@@ -2530,16 +2528,16 @@ fn member_callable_contract_metadata_keeps_declared_places_separate_from_meaning
     }
 }
 
-fn assert_checked_lift_patterns(unit: &ir::Unit, origin: &str) {
+fn assert_checked_lift_patterns(unit: &hir::Unit, origin: &str) {
     let tables = unit.tables();
     let mut source_lifts = 0;
     for (index, node) in tables.nodes.iter().enumerate() {
-        let ir::Kind::Lift { pattern, .. } = &node.kind else {
+        let hir::Kind::Lift { pattern, .. } = &node.kind else {
             continue;
         };
         match &pattern.kind {
-            ir::PatternKind::Side { .. } => {}
-            ir::PatternKind::Constructor {
+            hir::PatternKind::Side { .. } => {}
+            hir::PatternKind::Constructor {
                 meaning,
                 constructor,
                 parts,

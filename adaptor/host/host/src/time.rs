@@ -6,7 +6,7 @@
 use crate::answer::constructor;
 use fipe::{
     embed::Reply,
-    ir::Tables,
+    hir::Tables,
     value::{resource::ResourceType, Prelude, Value},
 };
 use fipe_host_runtime::{

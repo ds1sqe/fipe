@@ -6,7 +6,7 @@ use super::{
     dispatch,
 };
 use crate::{
-    ir,
+    hir,
     mir::Operand,
     token::Magnitude,
     value::{BigInt, Record, Value},
@@ -18,7 +18,7 @@ impl Builder<'_, '_> {
     pub(super) fn literal(
         &mut self,
         node: usize,
-        form: &ir::Form,
+        form: &hir::Form,
         reader: Option<usize>,
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
@@ -34,11 +34,12 @@ impl Builder<'_, '_> {
                 return self.place(Operand::Const(constant), dest, node);
             }
             let reader = reader.expect("an unprepared literal has a reader");
-            let ir::Type::Function { parameter, .. } = &tables.nodes[reader].ty
+            let hir::Type::Function { parameter, .. } =
+                &tables.nodes[reader].ty
             else {
                 unreachable!("a reader takes the form")
             };
-            let ir::Type::Meaning { index: meaning, .. } = &**parameter else {
+            let hir::Type::Meaning { index: meaning, .. } = &**parameter else {
                 unreachable!("the form is a record")
             };
             let record = form_record(form, *meaning, tables);
@@ -61,7 +62,7 @@ impl Builder<'_, '_> {
 
     pub(super) fn literal_form(
         &self,
-        form: &ir::Form,
+        form: &hir::Form,
         constructing: bool,
     ) -> super::Lowered<()> {
         if self.lowering.admission_meter.is_none() {
@@ -106,14 +107,14 @@ impl Builder<'_, '_> {
             Ok(())
         };
         match form {
-            ir::Form::Whole { magnitude: n, .. } => magnitude(n)?,
-            ir::Form::Fraction {
+            hir::Form::Whole { magnitude: n, .. } => magnitude(n)?,
+            hir::Form::Fraction {
                 digits, exponent, ..
             } => {
                 magnitude(digits)?;
                 magnitude(exponent)?;
             }
-            ir::Form::Text(text) => {
+            hir::Form::Text(text) => {
                 work = work
                     .checked_add(
                         u64::try_from(text.len())
@@ -121,7 +122,7 @@ impl Builder<'_, '_> {
                     )
                     .ok_or(crate::meter::RunBound::Work)?;
             }
-            ir::Form::Bytes(bytes) => {
+            hir::Form::Bytes(bytes) => {
                 if constructing {
                     nodes = nodes
                         .checked_add(bytes.len())
@@ -137,21 +138,21 @@ impl Builder<'_, '_> {
                     )
                     .ok_or(crate::meter::RunBound::Work)?;
             }
-            ir::Form::Unit => {}
+            hir::Form::Unit => {}
         }
         self.lowering.charge(nodes, edges, work)
     }
 
     /// The value a reader prepares now.
-    fn prepared(&self, reader: usize, form: &ir::Form) -> Option<Value> {
+    fn prepared(&self, reader: usize, form: &hir::Form) -> Option<Value> {
         prepared(self.tables(), self.lowering.prelude, reader, form)
     }
 }
 
 /// Whether a literal node runs its reader, a program's or a prelude
 /// reader whose value is not finite, rather than being a constant now.
-pub fn runs_reader(tables: &ir::Tables, node: usize) -> bool {
-    let ir::Kind::Literal {
+pub fn runs_reader(tables: &hir::Tables, node: usize) -> bool {
+    let hir::Kind::Literal {
         form,
         reader: Some(reader),
     } = &tables.nodes[node].kind
@@ -164,8 +165,8 @@ pub fn runs_reader(tables: &ir::Tables, node: usize) -> bool {
 
 /// Whether a literal node's reader is a host's declaration, an effect
 /// that runs when the literal does.
-pub fn host_reader(tables: &ir::Tables, node: usize) -> bool {
-    let ir::Kind::Literal {
+pub fn host_reader(tables: &hir::Tables, node: usize) -> bool {
+    let hir::Kind::Literal {
         reader: Some(reader),
         ..
     } = &tables.nodes[node].kind
@@ -178,7 +179,7 @@ pub fn host_reader(tables: &ir::Tables, node: usize) -> bool {
 
 /// Whether an operation node names a declaration of the prelude, by name
 /// or selected by a concrete meaning: native code, never the host's.
-pub fn prelude_operation(tables: &ir::Tables, node: usize) -> bool {
+pub fn prelude_operation(tables: &hir::Tables, node: usize) -> bool {
     let prelude = tables.prelude_namespace;
     prelude_declaration(tables, node).is_some_and(|index| {
         Some(tables.declarations[index].namespace) == prelude
@@ -187,25 +188,25 @@ pub fn prelude_operation(tables: &ir::Tables, node: usize) -> bool {
 
 /// The declaration an operation node names, by name or by the row a
 /// concrete meaning selects.
-fn prelude_declaration(tables: &ir::Tables, node: usize) -> Option<usize> {
+fn prelude_declaration(tables: &hir::Tables, node: usize) -> Option<usize> {
     match &tables.nodes[node].kind {
-        ir::Kind::Declared(index) => Some(*index),
-        ir::Kind::Dispatch {
-            receiver: ir::Receiver::Meaning(ty),
+        hir::Kind::Declared(index) => Some(*index),
+        hir::Kind::Dispatch {
+            receiver: hir::Receiver::Meaning(ty),
             member,
         } => {
             let ty = dispatch::fixed(tables, ty);
             if !dispatch::concrete(&ty) {
                 return None;
             }
-            let ir::Type::Function { parameter, .. } = &tables.nodes[node].ty
+            let hir::Type::Function { parameter, .. } = &tables.nodes[node].ty
             else {
                 return None;
             };
             let selected =
                 dispatch::select(tables, *member, &ty, Some(parameter))?;
             match tables.dispatch[*member].rows[selected.row].target {
-                ir::Implementation::Declared(index) => Some(index),
+                hir::Implementation::Declared(index) => Some(index),
                 _ => None,
             }
         }
@@ -216,10 +217,10 @@ fn prelude_declaration(tables: &ir::Tables, node: usize) -> Option<usize> {
 /// The value a reader prepares now: the prelude's reader, named or
 /// selected by a concrete meaning.
 fn prepared(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude_namespace: Option<usize>,
     reader: usize,
-    form: &ir::Form,
+    form: &hir::Form,
 ) -> Option<Value> {
     let declaration = prelude_declaration(tables, reader)?;
     if Some(tables.declarations[declaration].namespace) != prelude_namespace {
@@ -230,23 +231,23 @@ fn prepared(
 }
 
 /// The label of a declaration's result meaning, when it is the prelude's.
-fn result_label<'a>(ty: &ir::Type, tables: &'a ir::Tables) -> &'a str {
+fn result_label<'a>(ty: &hir::Type, tables: &'a hir::Tables) -> &'a str {
     let mut ty = ty;
-    while let ir::Type::Function { result, .. } = ty {
+    while let hir::Type::Function { result, .. } = ty {
         ty = result;
     }
     match ty {
-        ir::Type::Meaning { index, .. } => &tables.meanings[*index].label,
-        ir::Type::Unit => "()",
+        hir::Type::Meaning { index, .. } => &tables.meanings[*index].label,
+        hir::Type::Unit => "()",
         other => unreachable!("a prelude reader's result {other:?}"),
     }
 }
 
 /// A literal with no reader: a word, a path, the unit.
-fn plain(form: &ir::Form) -> Value {
+fn plain(form: &hir::Form) -> Value {
     match form {
-        ir::Form::Unit => Value::Unit,
-        ir::Form::Text(text) => Value::Text(Rc::new(text.clone())),
+        hir::Form::Unit => Value::Unit,
+        hir::Form::Text(text) => Value::Text(Rc::new(text.clone())),
         other => unreachable!("a {other:?} literal has a reader"),
     }
 }
@@ -255,27 +256,27 @@ fn plain(form: &ir::Form) -> Value {
 /// the nearest float is not finite, so the reader runs and Faults
 /// (`08-evaluation.md` §Arithmetic) until the compile phase reports
 /// it.
-fn prelude(form: &ir::Form, label: &str) -> Option<Value> {
+fn prelude(form: &hir::Form, label: &str) -> Option<Value> {
     Some(match (label, form) {
         (
             "Integer",
-            ir::Form::Whole {
+            hir::Form::Whole {
                 negative,
                 magnitude,
                 ..
             },
         ) => integer(*negative, magnitude),
-        ("F64", ir::Form::Whole { .. } | ir::Form::Fraction { .. }) => {
+        ("F64", hir::Form::Whole { .. } | hir::Form::Fraction { .. }) => {
             let value: f64 = decimal(form).parse().expect("a decimal spelling");
             Value::F64(value.is_finite().then_some(value)?)
         }
-        ("F32", ir::Form::Whole { .. } | ir::Form::Fraction { .. }) => {
+        ("F32", hir::Form::Whole { .. } | hir::Form::Fraction { .. }) => {
             let value: f32 = decimal(form).parse().expect("a decimal spelling");
             Value::F32(value.is_finite().then_some(value)?)
         }
-        ("String", ir::Form::Text(text)) => Value::Text(Rc::new(text.clone())),
-        (_, ir::Form::Bytes(bytes)) => Value::bytes(bytes),
-        (_, ir::Form::Unit) => Value::Unit,
+        ("String", hir::Form::Text(text)) => Value::Text(Rc::new(text.clone())),
+        (_, hir::Form::Bytes(bytes)) => Value::bytes(bytes),
+        (_, hir::Form::Unit) => Value::Unit,
         (label, form) => unreachable!("the prelude reads {form:?} as {label}"),
     })
 }
@@ -297,14 +298,14 @@ fn integer(negative: bool, magnitude: &Magnitude) -> Value {
 }
 
 /// The decimal spelling `core` parses with correct rounding.
-fn decimal(form: &ir::Form) -> String {
+fn decimal(form: &hir::Form) -> String {
     match form {
-        ir::Form::Whole {
+        hir::Form::Whole {
             negative,
             magnitude,
             ..
         } => format!("{}{magnitude}", if *negative { "-" } else { "" }),
-        ir::Form::Fraction {
+        hir::Form::Fraction {
             negative,
             digits,
             exponent_negative,
@@ -320,7 +321,11 @@ fn decimal(form: &ir::Form) -> String {
 
 /// The written form as the prelude's `Form` record, for a program's or a
 /// generic body's reader. Affixes are empty until L1.
-fn form_record(form: &ir::Form, meaning: usize, tables: &ir::Tables) -> Value {
+fn form_record(
+    form: &hir::Form,
+    meaning: usize,
+    tables: &hir::Tables,
+) -> Value {
     let constructor = |label: &str| {
         tables.meanings[meaning]
             .constructors
@@ -330,7 +335,7 @@ fn form_record(form: &ir::Form, meaning: usize, tables: &ir::Tables) -> Value {
     };
     let text = |text: &str| Value::Text(Rc::new(String::from(text)));
     let (constructor, fields) = match form {
-        ir::Form::Whole {
+        hir::Form::Whole {
             negative,
             magnitude,
             radix,
@@ -345,7 +350,7 @@ fn form_record(form: &ir::Form, meaning: usize, tables: &ir::Tables) -> Value {
                 text(""),
             ],
         ),
-        ir::Form::Fraction {
+        hir::Form::Fraction {
             negative,
             digits,
             exponent_negative,
@@ -359,15 +364,15 @@ fn form_record(form: &ir::Form, meaning: usize, tables: &ir::Tables) -> Value {
                 text(""),
             ],
         ),
-        ir::Form::Text(value) => (
+        hir::Form::Text(value) => (
             constructor("Text"),
             alloc::vec![text(value), text(""), text("")],
         ),
-        ir::Form::Bytes(bytes) => (
+        hir::Form::Bytes(bytes) => (
             constructor("Bytes"),
             alloc::vec![Value::bytes(bytes), text(""), text("")],
         ),
-        ir::Form::Unit => unreachable!("the unit has no reader"),
+        hir::Form::Unit => unreachable!("the unit has no reader"),
     };
     Value::Record(Rc::new(Record {
         meaning,

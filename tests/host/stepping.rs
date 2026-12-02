@@ -2,7 +2,7 @@
 //! with the same observation and charges as an unstepped run.
 use super::{observe, observe_stepped, program};
 use fipe::{
-    ir::Kind,
+    hir::Kind,
     value::{structural, Reason},
     vm::Stop,
 };

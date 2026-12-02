@@ -1655,7 +1655,7 @@ fn a_cast_value_enters_by_its_meaning_alone() {
         unit.tables()
             .nodes
             .iter()
-            .any(|node| matches!(node.kind, fipe::ir::Kind::Enter { .. })),
+            .any(|node| matches!(node.kind, fipe::hir::Kind::Enter { .. })),
         "the unit enters the cast argument"
     );
 }

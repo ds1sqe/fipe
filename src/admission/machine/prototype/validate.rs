@@ -1,5 +1,5 @@
 use crate::admission::machine::{
-    closure_context, inspect_typed, ir, Forest, ProofStep, Prototype,
+    closure_context, hir, inspect_typed, Forest, ProofStep, Prototype,
     PrototypeNamespace, Rc, Type,
 };
 use crate::value::typework::{copy_type, types_equal};
@@ -33,7 +33,7 @@ impl<'a> Prototype<'a> {
         &self,
         trial: &crate::types::Subst,
         facts: &[(&'a crate::value::Value, crate::types::SourceTypes)],
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         prelude: &crate::value::Prelude,
         work: &mut crate::types::TypeWork<'_>,
         schemas: &[(
@@ -112,7 +112,7 @@ impl<'a> Prototype<'a> {
     pub(in crate::admission::machine) fn consistent_values_step(
         &mut self,
         callbacks: alloc::vec::Vec<(&'a crate::value::Value, Forest)>,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         prelude: &crate::value::Prelude,
         schemas: &[(
             &'a crate::value::Value,

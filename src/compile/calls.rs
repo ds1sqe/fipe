@@ -4,7 +4,7 @@
 use super::{builder::Builder, thunks::argument_spot};
 use crate::typed::lowering::Derived;
 use crate::{
-    ir,
+    hir,
     mir::{Callee, Operand, Rvalue, Statement, Terminator},
 };
 use alloc::vec::Vec;
@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 /// What a callee node resolves to before its arguments are known.
 pub(super) enum Target {
     /// A callee fixed at compile time, with its witnesses.
-    Static(Callee, Vec<ir::Type>, Option<usize>),
+    Static(Callee, Vec<hir::Type>, Option<usize>),
     /// A constructor: `fields[spot]` is the physical field each spot fills.
     Construct {
         meaning: usize,
@@ -23,9 +23,9 @@ pub(super) enum Target {
     /// receiver is concrete, else at run time.
     Dispatch {
         member: usize,
-        receiver: ir::Receiver,
+        receiver: hir::Receiver,
         /// Full checked callable, in source argument order.
-        signature: crate::ir::owned::Forest,
+        signature: crate::hir::owned::Forest,
     },
     /// A function value.
     Value(Operand, Option<usize>),
@@ -37,12 +37,12 @@ impl Drop for Target {
         match self {
             Self::Static(callee, meanings, _) => {
                 super::admission::drain_callee(callee);
-                drop(crate::ir::owned::Forest(core::mem::take(meanings)));
+                drop(crate::hir::owned::Forest(core::mem::take(meanings)));
             }
             Self::Dispatch {
-                receiver: ir::Receiver::Meaning(ty),
+                receiver: hir::Receiver::Meaning(ty),
                 ..
-            } => crate::ir::owned::Forest::drain(ty),
+            } => crate::hir::owned::Forest::drain(ty),
             Self::Construct { .. }
             | Self::Dispatch { .. }
             | Self::Value(..)
@@ -56,7 +56,7 @@ impl Drop for Target {
 pub(super) struct Arguments {
     pub(super) args: Vec<Operand>,
     pub(super) receiver: Option<Operand>,
-    pub(super) argument: Option<crate::ir::owned::Forest>,
+    pub(super) argument: Option<crate::hir::owned::Forest>,
 }
 
 /// A call node's recorded parts.
@@ -64,7 +64,7 @@ pub(super) struct Site<'a> {
     pub(super) node: usize,
     pub(super) callee: usize,
     pub(super) slots: &'a [usize],
-    pub(super) supplies: &'a [ir::Supply],
+    pub(super) supplies: &'a [hir::Supply],
     pub(super) defaults: &'a [(usize, usize)],
     pub(super) open: &'a [usize],
 }
@@ -87,7 +87,7 @@ impl Site<'_> {
     fn receiver_spot(&self, target: &Target) -> Option<usize> {
         match target {
             Target::Dispatch {
-                receiver: ir::Receiver::Value(value),
+                receiver: hir::Receiver::Value(value),
                 ..
             } => Some(
                 self.supplies
@@ -108,7 +108,7 @@ impl Builder<'_, '_> {
         Ok({
             let tables = self.tables();
             match &tables.nodes[node].kind {
-                ir::Kind::Definition { index, meanings } => {
+                hir::Kind::Definition { index, meanings } => {
                     self.count(node)?;
                     if let Some(body) = self.lowering.function_body(*index)? {
                         Target::Static(
@@ -131,7 +131,7 @@ impl Builder<'_, '_> {
                         Target::Value(Operand::Global(*index), Some(node))
                     }
                 }
-                ir::Kind::Declared(index) => {
+                hir::Kind::Declared(index) => {
                     self.count(node)?;
                     Target::Static(
                         self.declared(*index)?,
@@ -139,7 +139,7 @@ impl Builder<'_, '_> {
                         Some(node),
                     )
                 }
-                ir::Kind::Derived { kind, ty } => {
+                hir::Kind::Derived { kind, ty } => {
                     self.count(node)?;
                     let mut ty = self.lowering.fixed(ty)?;
                     Target::Static(
@@ -148,7 +148,7 @@ impl Builder<'_, '_> {
                         None,
                     )
                 }
-                ir::Kind::Constructor {
+                hir::Kind::Constructor {
                     meaning,
                     constructor,
                     fields,
@@ -160,15 +160,15 @@ impl Builder<'_, '_> {
                         fields: fields.clone(),
                     }
                 }
-                ir::Kind::Dispatch { receiver, member } => {
+                hir::Kind::Dispatch { receiver, member } => {
                     self.count(node)?;
                     let signature =
                         self.lowering.copied_forest(&tables.nodes[node].ty)?;
                     let receiver = match receiver {
-                        ir::Receiver::Value(value) => {
-                            ir::Receiver::Value(*value)
+                        hir::Receiver::Value(value) => {
+                            hir::Receiver::Value(*value)
                         }
-                        ir::Receiver::Meaning(ty) => ir::Receiver::Meaning(
+                        hir::Receiver::Meaning(ty) => hir::Receiver::Meaning(
                             self.lowering.copied_type(ty)?,
                         ),
                     };
@@ -178,7 +178,7 @@ impl Builder<'_, '_> {
                         signature,
                     }
                 }
-                ir::Kind::Convert { .. } => {
+                hir::Kind::Convert { .. } => {
                     self.count(node)?;
                     Target::Convert(node)
                 }
@@ -210,7 +210,7 @@ impl Builder<'_, '_> {
     pub(super) fn derived(
         &mut self,
         kind: Derived,
-        ty: ir::Type,
+        ty: hir::Type,
     ) -> super::Lowered<Callee> {
         Ok({
             let member = match kind {
@@ -220,7 +220,7 @@ impl Builder<'_, '_> {
                 Derived::Default => "default",
             };
             if let Err(bound) = self.lowering.reach_members(&[member]) {
-                drop(crate::ir::owned::Forest(alloc::vec![ty]));
+                drop(crate::hir::owned::Forest(alloc::vec![ty]));
                 return Err(bound);
             }
             Callee::Derived { kind, ty }
@@ -361,7 +361,7 @@ impl Builder<'_, '_> {
     fn lower_supplies(
         &mut self,
         slots: &[usize],
-        supplies: &[ir::Supply],
+        supplies: &[hir::Supply],
         open: &[usize],
         target: &Target,
         node: usize,
@@ -423,7 +423,7 @@ impl Builder<'_, '_> {
         spot: usize,
         node: usize,
     ) -> super::Lowered<()> {
-        let tuple_ty = ir::Type::Tuple(alloc::vec![
+        let tuple_ty = hir::Type::Tuple(alloc::vec![
             self.lowering.copied_type(&self.locals[private].ty)?,
             self.lowering.copied_type(&self.locals[argument].ty)?
         ]);
@@ -486,8 +486,8 @@ impl Builder<'_, '_> {
             let ty = &self.tables().nodes[node].ty;
             let bound_member = matches!(
                 &self.tables().nodes[callee].kind,
-                ir::Kind::Dispatch {
-                    receiver: ir::Receiver::Value(value),
+                hir::Kind::Dispatch {
+                    receiver: hir::Receiver::Value(value),
                     ..
                 } if !supplies.iter().any(|supply| supply.value == *value)
             );
@@ -505,14 +505,14 @@ impl Builder<'_, '_> {
                 let (_, result) =
                     self.lowering.signature(ty, site.open.len())?;
                 let mut callable =
-                    crate::ir::owned::Forest(alloc::vec![result]);
+                    crate::hir::owned::Forest(alloc::vec![result]);
                 for slot in slots.iter().rev() {
                     self.lowering.charge(1, 2, 1)?;
                     let parameter = self
                         .lowering
                         .copied_type(&self.tables().slots[*slot].ty)?;
                     let result = callable.0.pop().expect("residual callable");
-                    callable.0.push(ir::Type::Function {
+                    callable.0.push(hir::Type::Function {
                         parameter: alloc::boxed::Box::new(parameter),
                         result: alloc::boxed::Box::new(result),
                     });

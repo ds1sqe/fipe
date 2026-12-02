@@ -82,7 +82,7 @@ fn meaning(catalog: &Catalog, label: &str) -> Option<usize> {
 fn fixed(catalog: &Catalog, slot: usize) -> Option<String> {
     let tables = catalog.tables.borrow();
     match tables.session_meanings.get(slot)? {
-        Some(crate::ir::Type::Meaning { index, .. }) => {
+        Some(crate::hir::Type::Meaning { index, .. }) => {
             Some(tables.meanings[*index].label.clone())
         }
         Some(other) => Some(format!("{other:?}")),

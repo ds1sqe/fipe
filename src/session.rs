@@ -9,7 +9,7 @@
 //! The checked path can still refuse some retained
 //! collection, repeated-call and generic written-member shapes.
 
-pub use crate::ir::Withdrawn;
+pub use crate::hir::Withdrawn;
 use crate::{
     ast::{syntax, Entry, ExprKind, Module},
     check::{local, timed_compile, within, Preparation},
@@ -25,7 +25,7 @@ use crate::{
 use alloc::{string::String, vec::Vec};
 
 type Lowered = (
-    crate::ir::Unit,
+    crate::hir::Unit,
     Vec<crate::check::Settled>,
     Option<crate::check::lower::Journal>,
 );
@@ -229,7 +229,7 @@ pub struct Report {
     /// Entries of this line the compile phase proved, with their values.
     pub settled: Vec<crate::check::Settled>,
     /// Indexed backend input, present only for a diagnostic-free line.
-    pub unit: Option<crate::ir::Unit>,
+    pub unit: Option<crate::hir::Unit>,
     /// Present when the line was accepted.
     pub accepted: Option<Accepted>,
 }
@@ -428,7 +428,7 @@ impl Session {
     /// checked diagnostic view must never expose this session's indexed alias.
     pub(crate) fn admission_tables(
         &self,
-    ) -> Option<core::cell::Ref<'_, crate::ir::Tables>> {
+    ) -> Option<core::cell::Ref<'_, crate::hir::Tables>> {
         self.index.as_ref().map(crate::check::lower::Index::tables)
     }
 
@@ -501,7 +501,7 @@ impl Session {
                 copier.tables(&index.tables()).map(TableCopy)
             }
             (None, _) => {
-                copier.tables(&crate::ir::Tables::default()).map(TableCopy)
+                copier.tables(&crate::hir::Tables::default()).map(TableCopy)
             }
         }
         .map_err(|bound| PrepareError::LimitExceeded { bound })?;
@@ -1035,7 +1035,7 @@ impl Session {
     /// decided to the line's typing; its check errors refuse the line.
     fn judge(
         &self,
-        unit: &mut crate::ir::Unit,
+        unit: &mut crate::hir::Unit,
         first: usize,
         (module, resolved): (&Module, &Resolved),
         typed: &mut Typed,

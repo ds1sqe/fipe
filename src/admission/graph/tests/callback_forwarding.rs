@@ -90,12 +90,12 @@ fn callback_result_growth(stored_collection: bool) {
     let Value::Function(wrapper) = &values[0] else {
         unreachable!()
     };
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Meaning {
             index: prelude.bool.unwrap(),
             arguments: Vec::new(),
         }),
-        result: Box::new(ir::Type::Meaning {
+        result: Box::new(hir::Type::Meaning {
             index: integer,
             arguments: Vec::new(),
         }),
@@ -303,19 +303,19 @@ fn recursive_forwarding_canonicalizes_callback_sources_without_merging_distinct_
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
     let integer = prelude.integer.unwrap();
-    let function = || ir::Type::Function {
-        parameter: Box::new(ir::Type::Meaning {
+    let function = || hir::Type::Function {
+        parameter: Box::new(hir::Type::Meaning {
             index: integer,
             arguments: Vec::new(),
         }),
-        result: Box::new(ir::Type::Meaning {
+        result: Box::new(hir::Type::Meaning {
             index: integer,
             arguments: Vec::new(),
         }),
     };
     let input =
         Value::Tuple(Rc::new(vec![values[0].clone(), values[1].clone()]));
-    let expected = ir::Type::Tuple(vec![function(), function()]);
+    let expected = hir::Type::Tuple(vec![function(), function()]);
     let mut roots = InputRoots::collect(
         &input,
         &expected,
@@ -437,12 +437,12 @@ fn mixed_borrowed_and_constructed_containers_keep_both_callback_routes() {
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
     let integer = prelude.integer.unwrap();
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Meaning {
             index: prelude.bool.unwrap(),
             arguments: Vec::new(),
         }),
-        result: Box::new(ir::Type::Meaning {
+        result: Box::new(hir::Type::Meaning {
             index: integer,
             arguments: Vec::new(),
         }),
@@ -530,12 +530,12 @@ fn all_neutral_branched_callees_forward_the_original_function_argument() {
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
     let integer = prelude.integer.unwrap();
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Meaning {
             index: prelude.bool.unwrap(),
             arguments: Vec::new(),
         }),
-        result: Box::new(ir::Type::Meaning {
+        result: Box::new(hir::Type::Meaning {
             index: integer,
             arguments: Vec::new(),
         }),

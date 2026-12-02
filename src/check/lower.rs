@@ -10,7 +10,7 @@ mod session;
 pub use session::Journal;
 
 use crate::{
-    ir,
+    hir,
     resolve::Origin,
     typed::Shape,
     types::{Type, TypeName},
@@ -68,7 +68,7 @@ pub struct Index {
 }
 
 type InstantiationEvidence =
-    (ir::InstantiationTarget, Rc<ir::InstantiationBindings>);
+    (hir::InstantiationTarget, Rc<hir::InstantiationBindings>);
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Parameter {
@@ -78,7 +78,7 @@ enum Parameter {
 
 impl Index {
     /// The session's tables, for reading.
-    pub fn tables(&self) -> core::cell::Ref<'_, ir::Tables> {
+    pub fn tables(&self) -> core::cell::Ref<'_, hir::Tables> {
         self.store.tables()
     }
 
@@ -116,7 +116,7 @@ impl Index {
             return *index;
         }
         let namespace = self.namespace(&name.origin);
-        let index = self.store.push_meaning(ir::Meaning {
+        let index = self.store.push_meaning(hir::Meaning {
             resource: false,
             parameter_kinds: Vec::new(),
             label: name.name.clone(),
@@ -136,11 +136,11 @@ impl Index {
             .or_insert(next)
     }
 
-    pub fn ty(&mut self, home: &Origin, ty: &Type) -> ir::Type {
+    pub fn ty(&mut self, home: &Origin, ty: &Type) -> hir::Type {
         self.type_in(home, home, ty)
     }
 
-    fn source_ty(&mut self, source: &Source<'_>, ty: &Type) -> ir::Type {
+    fn source_ty(&mut self, source: &Source<'_>, ty: &Type) -> hir::Type {
         self.type_in(&source.type_home, &source.parameters_home, ty)
     }
 
@@ -149,7 +149,7 @@ impl Index {
         home: &Origin,
         parameters_home: &Origin,
         ty: &Type,
-    ) -> ir::Type {
+    ) -> hir::Type {
         self.type_input(TypeInput {
             ty,
             home,
@@ -158,7 +158,7 @@ impl Index {
         })
     }
 
-    fn type_input(&mut self, input: TypeInput<'_>) -> ir::Type {
+    fn type_input(&mut self, input: TypeInput<'_>) -> hir::Type {
         self.type_input_with(input, None)
             .expect("unlimited source type lowering")
     }
@@ -175,9 +175,9 @@ impl Index {
         &mut self,
         input: TypeInput<'_>,
         meter: Option<&crate::meter::RunMeter>,
-    ) -> Result<ir::Type, crate::meter::RunBound> {
+    ) -> Result<hir::Type, crate::meter::RunBound> {
         use crate::{
-            ir::owned::Forest,
+            hir::owned::Forest,
             meter::{Charges, RunBound},
         };
         enum Shape {
@@ -278,7 +278,7 @@ impl Index {
                     }
                     let (shape, parts): (Shape, &[Type]) = match ty {
                         Type::Unit => {
-                            done.0.push(ir::Type::Unit);
+                            done.0.push(hir::Type::Unit);
                             continue;
                         }
                         Type::Number(number) => {
@@ -289,7 +289,7 @@ impl Index {
                                 u64::try_from(limbs)
                                     .map_err(|_| RunBound::Work)?,
                             )?;
-                            done.0.push(ir::Type::Number(number.clone()));
+                            done.0.push(hir::Type::Number(number.clone()));
                             continue;
                         }
                         Type::Var(var) => {
@@ -307,12 +307,12 @@ impl Index {
                                 })
                                 .map_or_else(
                                     || {
-                                        ir::Type::Parameter(self.parameter(
+                                        hir::Type::Parameter(self.parameter(
                                             parameters_home,
                                             Parameter::Variable(var.0),
                                         ))
                                     },
-                                    ir::Type::Session,
+                                    hir::Type::Session,
                                 );
                             done.0.push(ty);
                             continue;
@@ -324,7 +324,7 @@ impl Index {
                                 u64::try_from(name.len())
                                     .map_err(|_| RunBound::Work)?,
                             )?;
-                            done.0.push(ir::Type::Parameter(self.parameter(
+                            done.0.push(hir::Type::Parameter(self.parameter(
                                 parameters_home,
                                 Parameter::Rigid(name.clone()),
                             )));
@@ -383,14 +383,14 @@ impl Index {
                     )?;
                     let parts = done.0.split_off(done.0.len() - count);
                     let ty = match shape {
-                        Shape::Meaning(index) => ir::Type::Meaning {
+                        Shape::Meaning(index) => hir::Type::Meaning {
                             index,
                             arguments: parts,
                         },
-                        Shape::Tuple => ir::Type::Tuple(parts),
-                        Shape::Packed => ir::Type::Packed(parts),
-                        Shape::Sum => ir::Type::Sum(parts),
-                        Shape::All => ir::Type::All(parts),
+                        Shape::Tuple => hir::Type::Tuple(parts),
+                        Shape::Packed => hir::Type::Packed(parts),
+                        Shape::Sum => hir::Type::Sum(parts),
+                        Shape::All => hir::Type::All(parts),
                         Shape::Function | Shape::Array => {
                             let mut parts = parts.into_iter();
                             let first = alloc::boxed::Box::new(
@@ -400,18 +400,18 @@ impl Index {
                                 parts.next().expect("second child"),
                             );
                             if matches!(shape, Shape::Function) {
-                                ir::Type::Function {
+                                hir::Type::Function {
                                     parameter: first,
                                     result: second,
                                 }
                             } else {
-                                ir::Type::Array {
+                                hir::Type::Array {
                                     element: first,
                                     length: second,
                                 }
                             }
                         }
-                        Shape::Not => ir::Type::Not(alloc::boxed::Box::new(
+                        Shape::Not => hir::Type::Not(alloc::boxed::Box::new(
                             parts.into_iter().next().expect("one child"),
                         )),
                     };
@@ -432,7 +432,7 @@ impl Index {
     fn instantiation(
         &mut self,
         source: &Source<'_>,
-        target: ir::InstantiationTarget,
+        target: hir::InstantiationTarget,
         arguments: &[Type],
     ) -> Option<InstantiationEvidence> {
         let meter = self.instantiation_meter.as_ref().map(Rc::clone)?;
@@ -440,10 +440,10 @@ impl Index {
             let parameters = {
                 let tables = self.store.tables();
                 let parameters = match target {
-                    ir::InstantiationTarget::Definition(index) => {
+                    hir::InstantiationTarget::Definition(index) => {
                         &tables.definitions[index].parameters
                     }
-                    ir::InstantiationTarget::Slot(slot) => {
+                    hir::InstantiationTarget::Slot(slot) => {
                         &tables.slots[slot].parameters
                     }
                 };
@@ -463,9 +463,9 @@ impl Index {
                 )?;
                 parameters.clone()
             };
-            let mut bindings = ir::InstantiationBindings {
+            let mut bindings = hir::InstantiationBindings {
                 parameters,
-                arguments: crate::ir::owned::Forest::default(),
+                arguments: crate::hir::owned::Forest::default(),
             };
             for ty in arguments {
                 bindings.arguments.0.push(self.type_input_with(
@@ -510,7 +510,7 @@ impl Index {
                     return;
                 }
             }
-            self.store.push_instantiation(ir::Instantiation {
+            self.store.push_instantiation(hir::Instantiation {
                 node,
                 target,
                 row: None,
@@ -524,7 +524,7 @@ impl Index {
         source: &Source<'_>,
         span: crate::token::Span,
         ty: &Type,
-        kind: ir::Kind,
+        kind: hir::Kind,
         evidence: Option<InstantiationEvidence>,
     ) -> usize {
         let node = self.source_node(source, span, ty, kind);
@@ -581,7 +581,7 @@ impl Index {
             let parameters = arguments
                 .iter()
                 .map(|ty| {
-                    let ir::Type::Parameter(parameter) = self.ty(home, ty)
+                    let hir::Type::Parameter(parameter) = self.ty(home, ty)
                     else {
                         unreachable!("layout parameters are generic")
                     };
@@ -591,12 +591,12 @@ impl Index {
             let constructors = shape
                 .constructors
                 .iter()
-                .map(|constructor| ir::Constructor {
+                .map(|constructor| hir::Constructor {
                     label: constructor.name.clone(),
                     fields: constructor
                         .fields
                         .iter()
-                        .map(|field| ir::Field {
+                        .map(|field| hir::Field {
                             label: field.name.clone(),
                             ty: self.ty(home, &field.ty),
                         })
@@ -620,24 +620,24 @@ fn home_origin(home: &Origin, origin: &Origin) -> Origin {
     }
 }
 
-fn form(literal: &crate::ast::Literal) -> ir::Form {
+fn form(literal: &crate::ast::Literal) -> hir::Form {
     use crate::ast::Literal;
     match literal {
-        Literal::Unit => ir::Form::Unit,
+        Literal::Unit => hir::Form::Unit,
         Literal::Int {
             negative,
             magnitude,
             radix,
             digits,
-        } => ir::Form::Whole {
+        } => hir::Form::Whole {
             negative: *negative,
             magnitude: magnitude.clone(),
             radix: *radix,
             digits: *digits,
         },
         Literal::Float(text) => fraction(text),
-        Literal::Str { value, .. } => ir::Form::Text(value.clone()),
-        Literal::Affixed(value) => ir::Form::Bytes(
+        Literal::Str { value, .. } => hir::Form::Text(value.clone()),
+        Literal::Affixed(value) => hir::Form::Bytes(
             crate::resolve::bytes(value)
                 .expect("checked byte literal")
                 .to_vec(),
@@ -645,7 +645,7 @@ fn form(literal: &crate::ast::Literal) -> ir::Form {
     }
 }
 
-fn fraction(text: &str) -> ir::Form {
+fn fraction(text: &str) -> hir::Form {
     use crate::{token::Magnitude, typed::known::Integer};
     let (mantissa, exponent) =
         text.split_once(['e', 'E']).unwrap_or((text, "0"));
@@ -664,7 +664,7 @@ fn fraction(text: &str) -> ir::Form {
         true,
         Magnitude::from(u64::try_from(places).expect("source length fits u64")),
     ));
-    ir::Form::Fraction {
+    hir::Form::Fraction {
         negative,
         digits: Magnitude::parse(&digits, 10)
             .expect("checked fractional digits"),
@@ -787,7 +787,7 @@ impl Index {
         let parameters: Vec<_> = body_parameters
             .iter()
             .map(|ty| {
-                let ir::Type::Parameter(index) = self.source_ty(source, ty)
+                let hir::Type::Parameter(index) = self.source_ty(source, ty)
                 else {
                     unreachable!("generic body parameter")
                 };
@@ -796,7 +796,7 @@ impl Index {
             .collect();
         let hidden = hidden.iter().map(|index| parameters[*index]).collect();
         let namespace = self.namespace(&source.home);
-        self.store.push_slot(ir::Slot {
+        self.store.push_slot(hir::Slot {
             ty,
             parameters,
             hidden,
@@ -825,11 +825,11 @@ impl Index {
                 continue;
             };
             let ty = self.source_ty(source, ty);
-            let node = self.store.push_node(ir::Node {
+            let node = self.store.push_node(hir::Node {
                 namespace,
                 span: expression.span,
                 ty,
-                kind: ir::Kind::Block(Vec::new()),
+                kind: hir::Kind::Block(Vec::new()),
             });
             self.record_node_contracts(source, expression.span, node);
             nodes[index] = Some(node);
@@ -910,12 +910,12 @@ impl Index {
         source: &Source<'_>,
         span: crate::token::Span,
         ty: &Type,
-        kind: ir::Kind,
+        kind: hir::Kind,
     ) -> usize {
         let namespace = self.namespace(&source.home);
         self.store.capture_checked(&source.typed);
         let ty = self.source_ty(source, ty);
-        let node = self.store.push_node(ir::Node {
+        let node = self.store.push_node(hir::Node {
             namespace,
             span,
             ty,
@@ -962,7 +962,7 @@ impl Index {
             .iter()
             .map(|ty| self.source_ty(source, ty))
             .collect();
-        self.store.push_host_use(crate::ir::IndexedUse {
+        self.store.push_host_use(crate::hir::IndexedUse {
             node,
             origin: source.home.clone(),
             site,
@@ -1080,33 +1080,33 @@ fn owner<'a>(
     }
 }
 
-fn free_parameters(ty: &ir::Type, parameters: &mut Vec<usize>) {
+fn free_parameters(ty: &hir::Type, parameters: &mut Vec<usize>) {
     match ty {
-        ir::Type::Parameter(index) => {
+        hir::Type::Parameter(index) => {
             if !parameters.contains(index) {
                 parameters.push(*index);
             }
         }
-        ir::Type::Meaning {
+        hir::Type::Meaning {
             arguments: parts, ..
         }
-        | ir::Type::Tuple(parts)
-        | ir::Type::Packed(parts)
-        | ir::Type::All(parts)
-        | ir::Type::Sum(parts) => {
+        | hir::Type::Tuple(parts)
+        | hir::Type::Packed(parts)
+        | hir::Type::All(parts)
+        | hir::Type::Sum(parts) => {
             for ty in parts {
                 free_parameters(ty, parameters);
             }
         }
-        ir::Type::Function { parameter, result }
-        | ir::Type::Array {
+        hir::Type::Function { parameter, result }
+        | hir::Type::Array {
             element: parameter,
             length: result,
         } => {
             free_parameters(parameter, parameters);
             free_parameters(result, parameters);
         }
-        ir::Type::Not(inner) => free_parameters(inner, parameters),
+        hir::Type::Not(inner) => free_parameters(inner, parameters),
         _ => (),
     }
 }

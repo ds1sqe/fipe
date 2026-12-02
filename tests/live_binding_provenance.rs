@@ -4,7 +4,7 @@ use fipe::{
     compile,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
-    ir, mir,
+    hir, mir,
     resolve::Target,
     session::{Report, Session},
     token::Span,
@@ -64,11 +64,11 @@ fn route(report: &Report, name: &str) -> Route {
         .main
         .iter()
         .filter_map(|node| {
-            let ir::Kind::Bind { pattern, .. } = &tables.nodes[*node].kind
+            let hir::Kind::Bind { pattern, .. } = &tables.nodes[*node].kind
             else {
                 return None;
             };
-            let ir::PatternKind::Slot(slot) = pattern.kind else {
+            let hir::PatternKind::Slot(slot) = pattern.kind else {
                 return None;
             };
             let (namespace, span) = tables.slots[slot].name?;

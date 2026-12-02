@@ -22,30 +22,30 @@ fn copy_failure_source(
     body: usize,
     with_guards: bool,
 ) -> crate::value::Closure {
-    let mut predicate = ir::Predicate::Nonzero { when_integer: true };
+    let mut predicate = hir::Predicate::Nonzero { when_integer: true };
     for _ in 0..20_000 {
-        predicate = ir::Predicate::Not(Box::new(predicate));
+        predicate = hir::Predicate::Not(Box::new(predicate));
     }
     let guards = if with_guards {
         vec![
             crate::value::Guard {
                 spot: 0,
                 entry: 0,
-                predicate: ir::Predicate::Nonzero { when_integer: true },
+                predicate: hir::Predicate::Nonzero { when_integer: true },
                 witnesses: Rc::from([]),
             },
             crate::value::Guard {
                 spot: 1,
                 entry: 0,
-                predicate: ir::Predicate::All(vec![
-                    ir::Predicate::Nonzero { when_integer: true },
+                predicate: hir::Predicate::All(vec![
+                    hir::Predicate::Nonzero { when_integer: true },
                     predicate,
                 ]),
                 witnesses: Rc::from([]),
             },
         ]
     } else {
-        drop(crate::ir::owned::Predicates(vec![predicate]));
+        drop(crate::hir::owned::Predicates(vec![predicate]));
         Vec::new()
     };
     crate::value::Closure {
@@ -63,7 +63,7 @@ fn guarded_copy_late_budget_failure_drains_deep_owned_forests() {
         // Copy-engine metadata only: no parsing, prelude or executable body.
         let program = crate::mir::Program {
             host_contracts: None,
-            tables: Rc::new(core::cell::RefCell::new(ir::Tables::default())),
+            tables: Rc::new(core::cell::RefCell::new(hir::Tables::default())),
             bodies: vec![crate::mir::Body {
                 node: 0,
                 arity: 0,
@@ -148,7 +148,7 @@ fn resource_partial_builder_and_last_descriptor_drop_are_iterative() {
                 &input.0[0],
                 &[],
                 &[],
-                &ir::Tables::default(),
+                &hir::Tables::default(),
                 &work,
                 &mut Ok
             ),
@@ -172,27 +172,27 @@ fn resource_selection_guards_rejected_and_unselected_deep_bindings() {
     small_stack(|| {
         let input = Forest(vec![deep(5000)]);
         let work = Work::new(None);
-        let mut tables = ir::Tables::default();
-        tables.dispatch.push(ir::Dispatch {
+        let mut tables = hir::Tables::default();
+        tables.dispatch.push(hir::Dispatch {
             label: "member".into(),
             rows: vec![
-                ir::DispatchRow {
+                hir::DispatchRow {
                     input_contract: None,
                     ty: Type::Unit,
                     declared_arity: Some(0),
                     receiver: Type::Parameter(0),
                     receiver_spot: None,
                     argument: None,
-                    target: ir::Implementation::Declared(0),
+                    target: hir::Implementation::Declared(0),
                 },
-                ir::DispatchRow {
+                hir::DispatchRow {
                     input_contract: None,
                     ty: Type::Unit,
                     declared_arity: None,
                     receiver: Type::Parameter(1),
                     receiver_spot: None,
                     argument: None,
-                    target: ir::Implementation::Field(0),
+                    target: hir::Implementation::Field(0),
                 },
             ],
         });

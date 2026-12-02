@@ -48,7 +48,7 @@ struct Receipt {
 struct Fixture {
     session: Session,
     machine: Machine,
-    tables: Rc<core::cell::RefCell<crate::ir::Tables>>,
+    tables: Rc<core::cell::RefCell<crate::hir::Tables>>,
     original: Value,
     witness: ResourceType,
 }
@@ -62,7 +62,7 @@ struct Snapshot {
     frame: String,
     serial: u64,
     last: String,
-    tables: crate::ir::Tables,
+    tables: crate::hir::Tables,
     globals: Vec<(usize, Value)>,
     origins: BTreeSet<resolve::Origin>,
     expressions: CachedExpressions,
@@ -298,7 +298,7 @@ fn materialize(session: &mut Session, checked: &Checked) -> ResourceType {
     index.begin();
     index.shapes(&checked.origin, &checked.shapes);
     let ty = index.ty(&checked.origin, &checked.owner);
-    let crate::ir::Type::Meaning {
+    let crate::hir::Type::Meaning {
         index: meaning,
         arguments,
     } = ty

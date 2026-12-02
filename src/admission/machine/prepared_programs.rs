@@ -1,5 +1,5 @@
 use super::{
-    checked_native_table, checked_prelude, initial_body_context, ir, Forest,
+    checked_native_table, checked_prelude, hir, initial_body_context, Forest,
     Rc, RunBound, RunMeter, Space, Type,
 };
 use crate::vm::retained::RetainedCall;
@@ -664,7 +664,7 @@ pub fn begin_installed_with_input(
 pub fn input_spot<T>(
     program: &crate::mir::Program,
     meter: &RunMeter,
-    visit: impl FnOnce(&Type, &ir::Tables) -> Result<T, crate::admission::RunError>,
+    visit: impl FnOnce(&Type, &hir::Tables) -> Result<T, crate::admission::RunError>,
 ) -> Result<T, crate::admission::RunError> {
     meter.work(1)?;
     let tables = program.tables.borrow();

@@ -543,7 +543,7 @@ RunView::{tables, bodies, receiver_contexts, main}
 
 These read the machine as the `Machine` methods of the same names do;
 `set_budget` sets the VM fuel of the runs to come. `RunView` borrows the
-installed code: `tables()` is a shared `&ir::Tables`, never the code's shared
+installed code: `tables()` is a shared `&hir::Tables`, never the code's shared
 table cell, and the view cannot be held across a mutation of the machine. There
 is no `&mir::Program`.
 

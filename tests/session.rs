@@ -1318,7 +1318,7 @@ fn indexed_session_meanings_follow_accept_and_query() {
         .unwrap();
     assert_eq!(unit.tables().nodes.len(), next.tables().nodes.len());
     let tables = unit.tables();
-    let Some(fipe::ir::Type::Meaning { index, .. }) =
+    let Some(fipe::hir::Type::Meaning { index, .. }) =
         &tables.session_meanings[0]
     else {
         panic!("fixed meaning")
@@ -2308,8 +2308,8 @@ fn receiver_adapter_stored_callable_resolves_weak_session_result_on_later_call()
         let mut weak = Vec::new();
         while let Some(ty) = pending.pop() {
             match ty {
-                fipe::ir::Type::Session(slot) => weak.push(*slot),
-                fipe::ir::Type::Function { parameter, result } => {
+                fipe::hir::Type::Session(slot) => weak.push(*slot),
+                fipe::hir::Type::Function { parameter, result } => {
                     pending.push(parameter);
                     pending.push(result);
                 }
@@ -2331,7 +2331,7 @@ fn receiver_adapter_stored_callable_resolves_weak_session_result_on_later_call()
         let later = ok(&mut session, "x: Integer = f 3 4\nx");
         let program = compile::compile(later.unit.as_ref().unwrap());
         let tables = program.tables.borrow();
-        let Some(fipe::ir::Type::Meaning { index, arguments }) =
+        let Some(fipe::hir::Type::Meaning { index, arguments }) =
             &tables.session_meanings[slot]
         else {
             panic!("settled result")
@@ -2448,7 +2448,7 @@ fn expanded_callable_capture(
         let body = &joined.bodies[joined.definitions[definition].unwrap()];
         assert_eq!(body.arity, 2);
         assert!(
-            matches!(body.locals[0].ty, fipe::ir::Type::Parameter(_)),
+            matches!(body.locals[0].ty, fipe::hir::Type::Parameter(_)),
             "generic result stays variable in helper body"
         );
         assert!(body.blocks.iter().any(|block| matches!(&block.terminator, fipe::mir::Terminator::Call { callee: fipe::mir::Callee::Value(_), args, .. } if args.len() == 1)));
@@ -2467,13 +2467,13 @@ fn expanded_callable_capture(
     let mut deepest = 0;
     while let Some((ty, count)) = nodes.pop() {
         match ty {
-            fipe::ir::Type::Meaning { index, arguments } => {
+            fipe::hir::Type::Meaning { index, arguments } => {
                 let count =
                     count + usize::from(tables.meanings[*index].label == "Vec");
                 deepest = deepest.max(count);
                 nodes.extend(arguments.iter().map(|ty| (ty, count)));
             }
-            fipe::ir::Type::Function { parameter, result } => {
+            fipe::hir::Type::Function { parameter, result } => {
                 nodes.push((parameter, count));
                 nodes.push((result, count));
             }
@@ -2897,11 +2897,11 @@ fn default_replay_witnesses_survive_session_clone_and_withdrawal() {
 
 fn assert_unfixed_default_callable(
     function: &fipe::value::Closure,
-    calls: &[(fipe::ir::Type, Vec<fipe::ir::Type>)],
-    result_template: &fipe::ir::Type,
+    calls: &[(fipe::hir::Type, Vec<fipe::hir::Type>)],
+    result_template: &fipe::hir::Type,
     stored_program: &fipe::mir::Program,
 ) -> (usize, std::collections::BTreeSet<usize>) {
-    use fipe::ir::Type as IrType;
+    use fipe::hir::Type as IrType;
     let mut pending: Vec<_> = function.meanings.iter().collect();
     for (destination, meanings) in calls {
         pending.push(destination);
@@ -2942,12 +2942,12 @@ fn exercise_default_session_fix(
     branch: &mut Session,
     machine: &mut Machine,
     original_function: &fipe::value::Closure,
-    captured_meanings: &[fipe::ir::Type],
-    calls: &[(fipe::ir::Type, Vec<fipe::ir::Type>)],
+    captured_meanings: &[fipe::hir::Type],
+    calls: &[(fipe::hir::Type, Vec<fipe::hir::Type>)],
     slot: usize,
     healthy: bool,
 ) {
-    use fipe::ir::Type as IrType;
+    use fipe::hir::Type as IrType;
     let later = ok(branch, "x: Integer = f ()\nhost.after x");
     let program = compile::compile(later.unit.as_ref().unwrap());
     let tables = program.tables.borrow();
@@ -3239,7 +3239,7 @@ fn receiver_locator_keeps_live_bound_reads_and_discards_removed_rows_before_reus
             let matching = |index| {
                 joined.receiver_adapters.iter().filter(|adapter| matches!(
                 &tables.dispatch[adapter.member].rows[adapter.row].receiver,
-                fipe::ir::Type::Meaning { index: actual, .. } if *actual == index
+                fipe::hir::Type::Meaning { index: actual, .. } if *actual == index
             )).cloned().collect::<Vec<_>>()
             };
             (matching(m), matching(gone))
@@ -3310,10 +3310,10 @@ fn session_guard_line(
 }
 
 fn session_guard_test_arguments(
-    predicate: &fipe::ir::Predicate,
+    predicate: &fipe::hir::Predicate,
     test: usize,
-) -> Option<&[fipe::ir::Type]> {
-    use fipe::ir::Predicate;
+) -> Option<&[fipe::hir::Type]> {
+    use fipe::hir::Predicate;
     let mut pending = vec![predicate];
     while let Some(predicate) = pending.pop() {
         match predicate {
@@ -3356,11 +3356,11 @@ fn session_guard_source_test(program: &fipe::mir::Program) -> usize {
 }
 
 fn assert_session_guard_box(
-    ty: &fipe::ir::Type,
-    tables: &fipe::ir::Tables,
+    ty: &fipe::hir::Type,
+    tables: &fipe::hir::Tables,
     fixed: Option<usize>,
 ) -> usize {
-    use fipe::ir::Type as IrType;
+    use fipe::hir::Type as IrType;
     let IrType::Meaning { index, arguments } = ty else {
         panic!("actual captured Box meaning: {ty:?}")
     };
@@ -3397,7 +3397,7 @@ fn observe_session_guard_store(
     machine: &Machine,
     arguments: &[Value],
 ) -> SessionGuardSaved {
-    use fipe::{ir, vm::Frame};
+    use fipe::{hir, vm::Frame};
     let [Value::Function(function)] = arguments else {
         panic!("stage attachment: relay must receive actual Function")
     };
@@ -3448,7 +3448,7 @@ fn observe_session_guard_store(
     for template in
         session_guard_test_arguments(&guard.predicate, test).unwrap()
     {
-        let ir::Type::Parameter(parameter) = template else {
+        let hir::Type::Parameter(parameter) = template else {
             panic!(
                 "creator template must use its actual Parameter: {template:?}"
             )
@@ -3591,8 +3591,8 @@ fn create_session_guard(
     saved
 }
 
-fn assert_session_guard_fixed_slot(tables: &fipe::ir::Tables, slot: usize) {
-    let Some(fipe::ir::Type::Meaning { index, arguments }) =
+fn assert_session_guard_fixed_slot(tables: &fipe::hir::Tables, slot: usize) {
+    let Some(fipe::hir::Type::Meaning { index, arguments }) =
         &tables.session_meanings[slot]
     else {
         panic!("stage fix: actual captured Session slot resolves Integer")
@@ -3862,11 +3862,11 @@ fn exercise_session_guard_fix(
         Some("sample => host.relay keep<a>")
     );
     for (_, meaning) in saved.guard.witnesses.iter() {
-        let fipe::ir::Type::Meaning { arguments, .. } = meaning.as_type()
+        let fipe::hir::Type::Meaning { arguments, .. } = meaning.as_type()
         else {
             panic!("captured Box root")
         };
-        assert!(matches!(arguments.as_slice(), [fipe::ir::Type::Session(slot)] if *slot == saved.slot),
+        assert!(matches!(arguments.as_slice(), [fipe::hir::Type::Session(slot)] if *slot == saved.slot),
             "stored witness is immutable Session template, not eagerly rewritten");
     }
     drop(tables);
@@ -4000,7 +4000,7 @@ fn assert_session_empty_template(
     saved: &SessionEmptyGuardSaved,
     unresolved: bool,
 ) {
-    use fipe::ir::Type as IrType;
+    use fipe::hir::Type as IrType;
     assert!(
         saved.guard.witnesses.is_empty(),
         "empty association is real, not absence of semantic Guard"
@@ -4055,7 +4055,7 @@ fn assert_session_empty_partial(value: &Value, saved: &SessionEmptyGuardSaved) {
 }
 
 fn session_empty_helper(program: &fipe::mir::Program) -> (usize, usize) {
-    use fipe::{ir, mir};
+    use fipe::{hir, mir};
     let tables = program.tables.borrow();
     let definition = tables
         .definitions
@@ -4104,9 +4104,9 @@ fn session_empty_helper(program: &fipe::mir::Program) -> (usize, usize) {
         assert_eq!(args.len(), 1);
         assert!(matches!(
             program.bodies[body].locals[*dest].ty,
-            ir::Type::Function { .. }
+            hir::Type::Function { .. }
         ));
-        let ir::Kind::Call { open, .. } = &site.kind else {
+        let hir::Kind::Call { open, .. } = &site.kind else {
             panic!("actual fn x IR call")
         };
         assert!(open.is_empty());
@@ -4723,10 +4723,10 @@ struct OwnedSessionCopySaved {
 
 fn owned_session_root(
     joined: &fipe::mir::Program,
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
     function: &fipe::value::Closure,
 ) -> (usize, usize) {
-    use fipe::ir;
+    use fipe::hir;
     let body = &joined.bodies[function.body];
     let node = &tables.nodes[body.node];
     assert_eq!(tables.namespaces[node.namespace], "line 1");
@@ -4749,7 +4749,7 @@ fn owned_session_root(
     );
     assert_eq!(body.hidden.len(), function.meanings.len());
     let roots: Vec<_> = function.meanings.iter().enumerate().filter(|(_, ty)| matches!(ty,
-        ir::Type::Meaning { index, .. } if tables.namespaces[tables.meanings[*index].namespace] == "host"
+        hir::Type::Meaning { index, .. } if tables.namespaces[tables.meanings[*index].namespace] == "host"
             && tables.meanings[*index].label == "Box")).collect();
     assert_eq!(
         roots.len(),
@@ -4763,7 +4763,7 @@ fn owned_session_root(
 
 fn owned_session_test(
     joined: &fipe::mir::Program,
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
 ) -> usize {
     let tests: Vec<_> = tables
         .tests
@@ -4785,14 +4785,14 @@ fn owned_session_test(
 
 fn assert_owned_session_creator(
     machine: &Machine,
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
     function: &fipe::value::Closure,
     guard: &fipe::value::Guard,
     test: usize,
     position: usize,
     slot: usize,
 ) {
-    use fipe::{ir, vm::Frame};
+    use fipe::{hir, vm::Frame};
     let joined = machine.program().unwrap();
     let owned = &function.meanings[position];
     let keep_parameter = joined.bodies[function.body].hidden[position];
@@ -4818,7 +4818,7 @@ fn assert_owned_session_creator(
     let templates =
         session_guard_test_arguments(&guard.predicate, test).unwrap();
     assert_eq!(templates.len(), 1);
-    let ir::Type::Parameter(creator_parameter) = &templates[0] else {
+    let hir::Type::Parameter(creator_parameter) = &templates[0] else {
         panic!("creator-owned Test template parameter")
     };
     let creator_position = joined.bodies[creator]
@@ -4843,7 +4843,7 @@ fn assert_owned_session_creator(
 fn assert_owned_session_alias(
     retained: &std::rc::Rc<fipe::value::Closure>,
     original: &std::rc::Rc<fipe::value::Closure>,
-    original_meanings: &[fipe::ir::Type],
+    original_meanings: &[fipe::hir::Type],
     witnesses: &std::rc::Rc<[(usize, std::rc::Rc<fipe::value::Meaning>)]>,
 ) {
     assert_eq!(
@@ -4876,15 +4876,15 @@ fn assert_owned_session_alias(
 }
 
 fn assert_owned_session_store(
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
     retained: &fipe::value::Closure,
     definition: usize,
     offset: usize,
-    expected_raw_meaning: &fipe::ir::Type,
+    expected_raw_meaning: &fipe::hir::Type,
     slot: usize,
     test: usize,
 ) {
-    use fipe::ir;
+    use fipe::hir;
     let call = "make_guard boxes";
     let start = offset + SESSION_GUARD_STORE.find(call).unwrap();
     let store_entries: Vec<_> = tables
@@ -4896,7 +4896,7 @@ fn assert_owned_session_store(
                 && entry.span.start == start
                 && entry.span.end == start + call.len()
                 && entry.path.is_empty()
-                && matches!(&entry.predicate, ir::Predicate::Function { .. }))
+                && matches!(&entry.predicate, hir::Predicate::Function { .. }))
             .then_some(index)
         })
         .collect();
@@ -4924,7 +4924,7 @@ fn assert_owned_session_store(
 }
 
 fn owned_session_store_definition(
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
     offset: usize,
 ) -> usize {
     tables
@@ -4956,7 +4956,7 @@ fn owned_session_creation_guard(
     guard
 }
 
-fn assert_owned_session_relay(tables: &fipe::ir::Tables, declaration: usize) {
+fn assert_owned_session_relay(tables: &fipe::hir::Tables, declaration: usize) {
     let declared = &tables.declarations[declaration];
     assert_eq!(tables.namespaces[declared.namespace], "host");
     assert_eq!(declared.label, "relay");
@@ -5085,7 +5085,7 @@ fn owned_partial_raw_aliases(
     saved: &OwnedSessionCopySaved,
     fixed: bool,
 ) {
-    use fipe::ir::Type;
+    use fipe::hir::Type;
     let joined = machine.program().unwrap();
     let tables = joined.tables.borrow();
     let raw = &saved.original.meanings[saved.meaning_position];
@@ -5214,7 +5214,7 @@ fn owned_partial_metadata(
     offset: usize,
     test: usize,
 ) -> (usize, usize, usize, usize) {
-    use fipe::{ir, mir};
+    use fipe::{hir, mir};
     let tables = program.tables.borrow();
     let definition = tables
         .definitions
@@ -5290,14 +5290,14 @@ fn owned_partial_metadata(
         if site.span.start != start || site.span.end != start + "fn x".len() {
             continue;
         }
-        let ir::Kind::Call { open, .. } = &site.kind else {
+        let hir::Kind::Call { open, .. } = &site.kind else {
             panic!("source fn x IR")
         };
         assert!(open.is_empty());
         assert_eq!(args.len(), 1);
         assert!(matches!(
             program.bodies[helper].locals[*dest].ty,
-            ir::Type::Function { .. }
+            hir::Type::Function { .. }
         ));
         found.push((*dest, *target, *node));
     }

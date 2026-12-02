@@ -7,7 +7,7 @@ use super::{
     Timing, Value,
 };
 use crate::io::{Budget, Caller, Kind};
-use fipe::{embed::Request, ir::Type, vm::Stop};
+use fipe::{embed::Request, hir::Type, vm::Stop};
 #[cfg(feature = "native-io")]
 mod native_io;
 use super::Observer;

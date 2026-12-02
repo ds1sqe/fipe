@@ -1,7 +1,7 @@
 //! Standalone resource pricing uses checked source contracts. The header fact
 //! still governs a session, whose saved values can come from earlier lines.
 use crate::{
-    ir::{self, Assessment, Ingress},
+    hir::{self, Assessment, Ingress},
     meter::{RunBound, RunLimits, RunMeter},
     resolve::Origin,
     token::Span,
@@ -28,11 +28,11 @@ fn primitive(name: &str) -> bool {
 /// Each visit checks a value position. Function arrows for the provider's
 /// formal parameters are peeled by the caller, not accepted as value types.
 fn layout(
-    root: &ir::Type,
-    tables: &ir::Tables,
+    root: &hir::Type,
+    tables: &hir::Tables,
     meter: &RunMeter,
 ) -> Result<Ingress, RunBound> {
-    use ir::Type as T;
+    use hir::Type as T;
     let mut mode = Ingress::Ordinary;
     meter.edges(tables.meanings.len())?;
     let mut visited = vec![false; tables.meanings.len()];
@@ -133,8 +133,8 @@ fn open_source(root: &Type, meter: &RunMeter) -> Result<bool, RunBound> {
 
 fn contract(
     source: &SourceContract,
-    mut actual: &ir::Type,
-    tables: &ir::Tables,
+    mut actual: &hir::Type,
+    tables: &hir::Tables,
     meter: &RunMeter,
 ) -> Result<Ingress, RunBound> {
     let mut original = &source.scheme.ty;
@@ -143,7 +143,7 @@ fn contract(
         meter.work(1)?;
         let (
             Type::Function { parameter, result },
-            ir::Type::Function {
+            hir::Type::Function {
                 parameter: spot,
                 result: next,
             },
@@ -165,20 +165,20 @@ fn contract(
 }
 
 pub fn assess_unit(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     meter: &RunMeter,
 ) -> Result<Assessment, RunBound> {
     let tables = unit.tables();
     let node = unit.main.last().and_then(|index| tables.nodes.get(*index));
     let (ty, location) = node.map_or_else(
-        || (&ir::Type::Unit, (0, Span::default())),
+        || (&hir::Type::Unit, (0, Span::default())),
         |node| (&node.ty, (node.namespace, node.span)),
     );
     let (mut result, carried) = assess(&tables, ty, location, meter)?;
     if result.ingress != Ingress::Unknown && !tables.declarations.is_empty() {
         for node in &tables.nodes {
             meter.work(1)?;
-            if let ir::Kind::With { value, .. } = node.kind {
+            if let hir::Kind::With { value, .. } = node.kind {
                 let mode = layout(&tables.nodes[value].ty, &tables, meter)?;
                 if mode > result.ingress {
                     result.ingress = mode;
@@ -196,8 +196,8 @@ pub fn assess_unit(
 /// The flag reports a resource meaning in the tables. Such a program keeps
 /// its main location whatever raises its ingress, as before Carried existed.
 fn assess(
-    tables: &ir::Tables,
-    main: &ir::Type,
+    tables: &hir::Tables,
+    main: &hir::Type,
     location: (usize, Span),
     meter: &RunMeter,
 ) -> Result<(Assessment, bool), RunBound> {
@@ -221,13 +221,13 @@ fn assess(
         Ingress::Ordinary
     };
     result.ingress = match main {
-        ir::Type::Function { parameter, .. } => {
+        hir::Type::Function { parameter, .. } => {
             match layout(parameter, tables, meter)? {
                 Ingress::Ordinary => Ingress::Ordinary,
                 _ => Ingress::Unknown,
             }
         }
-        ir::Type::Parameter(_) | ir::Type::Session(_) => Ingress::Unknown,
+        hir::Type::Parameter(_) | hir::Type::Session(_) => Ingress::Unknown,
         _ => Ingress::Ordinary,
     }
     .max(base);
@@ -261,7 +261,7 @@ fn assess(
     let mut covered = vec![false; tables.declarations.len()];
     for target in &tables.host_targets {
         meter.work(1)?;
-        let ir::Implementation::Declared(index) = target.target else {
+        let hir::Implementation::Declared(index) = target.target else {
             continue;
         };
         let Some(decl) = tables.declarations.get(index) else {
@@ -296,14 +296,14 @@ fn assess(
 /// A resource with an impl row can stand behind a packed trait value, which
 /// this classification does not follow, so it stays open.
 fn resource_rows(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: &RunMeter,
 ) -> Result<bool, RunBound> {
     meter.work(width(tables.dispatch.len()))?;
     for dispatch in &tables.dispatch {
         meter.work(width(dispatch.rows.len()))?;
         if dispatch.rows.iter().any(|row| {
-            matches!(&row.receiver, ir::Type::Meaning { index, .. }
+            matches!(&row.receiver, hir::Type::Meaning { index, .. }
                 if tables.meanings.get(*index).is_some_and(|m| m.resource))
         }) {
             return Ok(true);
@@ -331,7 +331,7 @@ pub fn local_meter() -> RunMeter {
 
 /// Whether every non-Prelude declaration of `tables` is one of `members`
 /// (`namespace.label` keys), on a local work bound; false past it.
-pub fn data_members(tables: &ir::Tables, members: &[&str]) -> bool {
+pub fn data_members(tables: &hir::Tables, members: &[&str]) -> bool {
     let meter = local_meter();
     tables.declarations.iter().all(|decl| {
         if meter.work(1).is_err() {

@@ -103,11 +103,11 @@ fn actual_generic_captured_shadowed_with_projects_original_types_while_suspended
             assert_eq!(key,environment[visited].0);
             assert_eq!(value,&environment[visited].1);
             let tables=program.tables.borrow();
-            let named=|ty:&ir::Type,label:&str| matches!(ty,ir::Type::Meaning {index,arguments} if arguments.is_empty() && tables.meanings[*index].label==label);
+            let named=|ty:&hir::Type,label:&str| matches!(ty,hir::Type::Meaning {index,arguments} if arguments.is_empty() && tables.meanings[*index].label==label);
             match visited {
                 0=>assert!(named(&ty.0[0],"String")),
                 1=>assert!(named(&ty.0[0],scalar),"expected {scalar}, projected {:?}; frames {:?}",ty.0,machine.frames().iter().filter_map(|frame|if let Frame::Body(frame)=frame {Some((frame.body,program.bodies[frame.body].hidden.as_slice(),frame.meanings.as_slice()))}else{None}).collect::<Vec<_>>()),
-                2=>assert!(matches!(&ty.0[0],ir::Type::Tuple(parts) if parts.len()==2 && named(&parts[0],scalar) && named(&parts[1],"String"))),
+                2=>assert!(matches!(&ty.0[0],hir::Type::Tuple(parts) if parts.len()==2 && named(&parts[0],scalar) && named(&parts[1],"String"))),
                 _=>panic!("one root per original With"),
             }
             visited+=1;

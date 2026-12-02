@@ -1,5 +1,5 @@
 use super::{
-    checked_native, ir, native_default, record_field_types, supplied_context,
+    checked_native, hir, native_default, record_field_types, supplied_context,
     DefaultLeaf, Forest, GenerationReferences, PreparedProgram, Rc,
     ReferenceOrigins, References, RunMeter, Space, Type,
 };
@@ -62,7 +62,7 @@ pub(super) fn selected_row_references(
         scan.predicate(site.0, &entry.predicate, &tables)?;
     }
     match &row.target {
-        ir::Implementation::Definition { index, meanings } => {
+        hir::Implementation::Definition { index, meanings } => {
             scan.check(site.0, Space::Definition, *index)?;
             if tables.definitions.get(*index).is_none() {
                 return Err(References::invalid());
@@ -72,16 +72,16 @@ pub(super) fn selected_row_references(
                 scan.ty(site.0, ty, &tables)?;
             }
         }
-        ir::Implementation::Declared(index) => {
+        hir::Implementation::Declared(index) => {
             scan.check(site.0, Space::Declaration, *index)?;
             if tables.declarations.get(*index).is_none() {
                 return Err(References::invalid());
             }
         }
-        ir::Implementation::Derived { ty, .. } => {
+        hir::Implementation::Derived { ty, .. } => {
             scan.ty(site.0, ty, &tables)?;
         }
-        ir::Implementation::Field(_) => (),
+        hir::Implementation::Field(_) => (),
     }
     Ok(())
 }
@@ -406,7 +406,7 @@ pub fn default_output_type(
         let Some(crate::mir::Terminator::Call {
             callee:
                 crate::mir::Callee::Derived {
-                    kind: ir::Derived::Default,
+                    kind: hir::Derived::Default,
                     ty,
                 },
             args,
@@ -521,7 +521,7 @@ pub(super) fn row_target(
             .and_then(|member| member.rows.get(selection.row))
             .ok_or_else(invalid)?;
         match &row.target {
-            ir::Implementation::Definition { index, meanings } => {
+            hir::Implementation::Definition { index, meanings } => {
                 let definition_index = *index;
                 let invocation = InvocationShape::row(
                     (*member, selection.row),
@@ -605,7 +605,7 @@ pub(super) fn row_target(
                     }
                 }))
             }
-            ir::Implementation::Declared(declaration) => {
+            hir::Implementation::Declared(declaration) => {
                 let mut actual = typework::materialize(
                     result,
                     &[],

@@ -7,7 +7,7 @@ use fipe::{
         Transport,
     },
     embed::{Reply, Request},
-    ir::{self, Tables},
+    hir::{self, Tables},
     resolve::Origin,
     token::Span,
     value::{Prelude, Record, Value},
@@ -549,14 +549,14 @@ pub fn constructor(
 }
 
 /// The label of the `Ok` side of a `String -> Result<T, _>` reader.
-fn read_target<'t>(tables: &'t Tables, ty: &ir::Type) -> Option<&'t str> {
-    let ir::Type::Function { result, .. } = ty else {
+fn read_target<'t>(tables: &'t Tables, ty: &hir::Type) -> Option<&'t str> {
+    let hir::Type::Function { result, .. } = ty else {
         return None;
     };
-    let ir::Type::Meaning { arguments, .. } = result.as_ref() else {
+    let hir::Type::Meaning { arguments, .. } = result.as_ref() else {
         return None;
     };
-    let Some(ir::Type::Meaning { index, .. }) = arguments.first() else {
+    let Some(hir::Type::Meaning { index, .. }) = arguments.first() else {
         return None;
     };
     Some(tables.meanings[*index].label.as_str())

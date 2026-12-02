@@ -54,7 +54,7 @@ fn current_type_is_the_vm_current_at_its_price() {
     let price = reference.spent();
     assert!(price > 0);
     let (copied, spent) = witness.current_type(&tables, None);
-    let equal = crate::ir::owned::type_equal;
+    let equal = crate::hir::owned::type_equal;
     assert!(equal(&copied.unwrap(), &expected.0[0]));
     assert!(equal(&expected.0[0], &ty));
     assert_eq!(spent, price);
@@ -84,7 +84,7 @@ fn pack_current_is_the_vm_pack_at_its_price() {
         )
         .unwrap()
     };
-    let equal = crate::ir::owned::type_equal;
+    let equal = crate::hir::owned::type_equal;
     let unit = check();
     let tables = unit.tables();
     let handle = ResourceType::registered(&tables, "io", "Handle").unwrap();
@@ -255,9 +255,9 @@ fn resource_predicate_resume_pays_nonzero_owed_before_checked_test_body() {
             crate::vm::Machine::new(if finite { Some(0) } else { None });
         let joined = machine.open(&program);
         let run = crate::vm::predicates::Run::owned(
-            crate::ir::owned::Predicates(vec![ir::Predicate::All(vec![
-                ir::Predicate::Nonzero { when_integer: true },
-                ir::Predicate::Test {
+            crate::hir::owned::Predicates(vec![hir::Predicate::All(vec![
+                hir::Predicate::Nonzero { when_integer: true },
+                hir::Predicate::Test {
                     index: test,
                     meanings: vec![],
                 },

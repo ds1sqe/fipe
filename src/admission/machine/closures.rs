@@ -1,5 +1,5 @@
 use super::{
-    callable_expectation, context_witnesses, input_application, ir,
+    callable_expectation, context_witnesses, hir, input_application,
     predicate_references, type_references, Forest, Rc, RunMeter, Type,
 };
 use crate::value::typework;
@@ -36,7 +36,7 @@ pub fn closure_context(
 /// Materialize the actual callable expectation for borrowed Value-edge matching.
 pub fn invocation_callable(
     invocation: &InvocationShape,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: &Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
     use crate::{

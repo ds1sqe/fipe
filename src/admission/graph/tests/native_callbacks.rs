@@ -447,8 +447,8 @@ fn sort_written_key_comparison_enters_the_actual_cmp_row() {
             let tables = program.tables.borrow();
             let member = tables.dispatch.iter().position(|member| member.label == "cmp").unwrap();
             let row = tables.dispatch[member].rows.iter().position(|row|
-                matches!(row.receiver, ir::Type::Meaning {index, ..} if tables.meanings[index].label == "K")).unwrap();
-            let ir::Implementation::Definition {index, ..} = tables.dispatch[member].rows[row].target else {
+                matches!(row.receiver, hir::Type::Meaning {index, ..} if tables.meanings[index].label == "K")).unwrap();
+            let hir::Implementation::Definition {index, ..} = tables.dispatch[member].rows[row].target else {
                 panic!("the key's written comparison row");
             };
             let written = program.definitions[index].unwrap();
@@ -498,8 +498,8 @@ fn written_cmp_body(
         .position(|member| member.label == "cmp")
         .unwrap();
     let row = tables.dispatch[member].rows.iter().position(|row|
-        matches!(row.receiver, ir::Type::Meaning {index, ..} if tables.meanings[index].label == label)).unwrap();
-    let ir::Implementation::Definition { index, .. } =
+        matches!(row.receiver, hir::Type::Meaning {index, ..} if tables.meanings[index].label == label)).unwrap();
+    let hir::Implementation::Definition { index, .. } =
         tables.dispatch[member].rows[row].target
     else {
         panic!("the written comparison row");
@@ -893,7 +893,7 @@ fn walked_comparison_written_criterion_matches_installed_natives() {
         .filter(|member| member.label == "cmp")
     {
         for row in &member.rows {
-            let ir::Implementation::Declared(declaration) = row.target else {
+            let hir::Implementation::Declared(declaration) = row.target else {
                 continue;
             };
             let prelude = Some(tables.declarations[declaration].namespace)

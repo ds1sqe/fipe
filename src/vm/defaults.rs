@@ -3,7 +3,7 @@
 use super::natives::{Ctx, Step};
 use super::walk::{Build, Shape};
 use crate::{
-    ir,
+    hir,
     value::{structural, typework, Reason, Record, Value},
 };
 use alloc::{rc::Rc, string::String, vec::Vec};
@@ -45,10 +45,10 @@ fn assemble(mut completed: Build, ctx: &Ctx<'_>) -> Result<Value, Reason> {
 }
 
 pub fn selection(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &crate::value::Prelude,
     member: Option<usize>,
-    ty: &ir::Type,
+    ty: &hir::Type,
     work: &typework::Work,
 ) -> Result<Option<(usize, super::resource::Selection)>, Reason> {
     let Some(member) = member else {
@@ -61,7 +61,7 @@ pub fn selection(
 /// The written `default` row of a meaning: its definition and meanings.
 fn written(
     ctx: &Ctx<'_>,
-    ty: &ir::Type,
+    ty: &hir::Type,
 ) -> Result<Option<super::calls::Invoke>, Reason> {
     let Some((member, selected)) = selection(
         ctx.tables,
@@ -83,21 +83,21 @@ fn written(
     )
 }
 
-pub fn array_length(length: &ir::Type) -> Option<usize> {
-    let ir::Type::Number(length) = length else {
+pub fn array_length(length: &hir::Type) -> Option<usize> {
+    let hir::Type::Number(length) = length else {
         return None;
     };
     Some(usize::try_from(length.to_u64().unwrap_or(0)).unwrap_or(0))
 }
 
 pub fn parts<'a>(
-    parts: impl Iterator<Item = &'a ir::Type>,
+    parts: impl Iterator<Item = &'a hir::Type>,
     parameters: &[usize],
-    arguments: &[ir::Type],
-    tables: &ir::Tables,
+    arguments: &[hir::Type],
+    tables: &hir::Tables,
     work: &typework::Work,
-) -> Result<crate::ir::owned::Forest, Reason> {
-    let mut copied = crate::ir::owned::Forest::default();
+) -> Result<crate::hir::owned::Forest, Reason> {
+    let mut copied = crate::hir::owned::Forest::default();
     for ty in parts {
         work.edges(1)?;
         let ordinary = work.independent();
@@ -115,11 +115,11 @@ pub fn parts<'a>(
 }
 
 fn copy_parts<'a>(
-    values: impl Iterator<Item = &'a ir::Type>,
+    values: impl Iterator<Item = &'a hir::Type>,
     parameters: &[usize],
-    arguments: &[ir::Type],
+    arguments: &[hir::Type],
     ctx: &Ctx<'_>,
-) -> Result<Vec<ir::Type>, Reason> {
+) -> Result<Vec<hir::Type>, Reason> {
     let mut copied =
         parts(values, parameters, arguments, ctx.tables, ctx.work)?;
     Ok(core::mem::take(&mut copied.0))
@@ -128,9 +128,9 @@ fn copy_parts<'a>(
 fn meaning_default(
     work: &mut Vec<Build>,
     ctx: &Ctx<'_>,
-    ty: &ir::Type,
+    ty: &hir::Type,
 ) -> Option<Step> {
-    let ir::Type::Meaning { index, arguments } = ty else {
+    let hir::Type::Meaning { index, arguments } = ty else {
         unreachable!("nominal default")
     };
     let meaning = &ctx.tables.meanings[*index];
@@ -262,7 +262,7 @@ pub(super) fn default_step(
         };
         let ty = &copied.0[0];
         match ty {
-            ir::Type::Tuple(parts) => {
+            hir::Type::Tuple(parts) => {
                 if let Err(reason) = ctx.work.allocation(2, 1, 1) {
                     return Step::Fault(reason);
                 }
@@ -275,7 +275,7 @@ pub(super) fn default_step(
                     built: Vec::new(),
                 });
             }
-            ir::Type::Array { element, length } => {
+            hir::Type::Array { element, length } => {
                 let Some(length) = array_length(length) else {
                     return Step::Fault(Reason::Message(String::from(
                         "an array length is a number",
@@ -298,7 +298,7 @@ pub(super) fn default_step(
                     built: Vec::new(),
                 });
             }
-            ir::Type::Meaning { .. } => {
+            hir::Type::Meaning { .. } => {
                 if let Some(step) = meaning_default(work, ctx, ty) {
                     return step;
                 }

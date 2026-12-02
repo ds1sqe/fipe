@@ -70,19 +70,19 @@ fn constructed_callback_receiver(known: bool) {
     let program = machine.program().unwrap();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let integer = ir::Type::Meaning {
+    let integer = hir::Type::Meaning {
         index: prelude.integer.unwrap(),
         arguments: Vec::new(),
     };
     let parameter = if known {
-        ir::Type::Unit
+        hir::Type::Unit
     } else {
-        ir::Type::Function {
+        hir::Type::Function {
             parameter: Box::new(integer.clone()),
             result: Box::new(integer.clone()),
         }
     };
-    let expected = ir::Type::Function {
+    let expected = hir::Type::Function {
         parameter: Box::new(parameter),
         result: Box::new(integer),
     };
@@ -252,7 +252,7 @@ fn constructed_callback_receiver(known: bool) {
         trace.calls.len(),
     );
     if !known {
-        let ir::Type::Function { parameter, .. } = &expected else {
+        let hir::Type::Function { parameter, .. } = &expected else {
             unreachable!()
         };
         let mut admitted = InputRoots::typed(
@@ -461,9 +461,9 @@ fn nonprefix_binding_chain(depth: usize, full_quotas: bool) {
                 && tables.namespaces[meaning.namespace] == "methods"
         })
         .unwrap();
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Unit),
-        result: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Unit),
+        result: Box::new(hir::Type::Meaning {
             index: prelude.integer.unwrap(),
             arguments: Vec::new(),
         }),

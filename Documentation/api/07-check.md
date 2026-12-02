@@ -4,7 +4,7 @@
 
 ~~~text
 check::check(module, declarations, files, options)
-    -> Result<ir::Unit, Vec<check::Error>>
+    -> Result<hir::Unit, Vec<check::Error>>
 check::Options { strict: bool, compile_budget: u64 }
 check::COMPILE_BUDGET: u64
 check::Error::Compile { origin: resolve::Origin, span,
@@ -162,7 +162,7 @@ units ([MIR](08-mir.md) §Running), and part of the checked unit.
      supplies or a part a destructuring line stores is not evaluated
      alone; its entry stays open with its reason.
 
-A value with no closure and no witness becomes `ir::Constant` data in
+A value with no closure and no witness becomes `hir::Constant` data in
 `Tables.prepared`, by node index; the compiler lowers a prepared node as
 that constant. Strict mode refuses only the entries the phase leaves
 open. Purity was checked before, so an evaluation that reaches a host
@@ -173,7 +173,7 @@ declaration is a crate defect and panics.
 A unit contains indexed tables of meanings, definitions, limit tests and
 used modules, its main lines and its plan of open entries. Modules run in
 dependency order, following the order of their first `use`. Every expression
-keeps its source span and `ir::Type`; meanings are indices, never names to
+keeps its source span and `hir::Type`; meanings are indices, never names to
 resolve. A backend needs neither syntax, resolved names nor the typed tree.
 
 The unit declares the main's free meaning parameters, such as the element

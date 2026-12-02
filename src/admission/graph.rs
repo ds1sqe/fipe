@@ -7,7 +7,7 @@ mod source_run;
 use super::machine;
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::{
-    ir::{self, owned::Forest},
+    hir::{self, owned::Forest, Type},
     value::{typework, Prelude, Value},
 };
 use alloc::{rc::Rc, vec::Vec};
@@ -23,7 +23,7 @@ pub(super) struct Call {
     results: Vec<CallResult>,
     pub(super) complete: bool,
 }
-type Witnesses = Rc<[(usize, Rc<crate::ir::owned::Meaning>)]>;
+type Witnesses = Rc<[(usize, Rc<crate::hir::owned::Meaning>)]>;
 /// A context's body, meanings and argument sources, before insertion.
 type ContextEntry<'a> = (usize, Rc<Forest>, Vec<Option<ArgumentSource<'a>>>);
 
@@ -66,7 +66,7 @@ type PreparedEntry<'a> = (
 impl<'a> InputRoots<'a> {
     pub(super) fn retained(
         value: &'a Value,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         meter: &Rc<RunMeter>,
     ) -> Result<Self, RunError> {
         let mut roots = Self {
@@ -89,8 +89,8 @@ impl<'a> InputRoots<'a> {
     }
     pub(super) fn collect(
         value: &'a Value,
-        expected: &ir::Type,
-        tables: &ir::Tables,
+        expected: &hir::Type,
+        tables: &hir::Tables,
         prelude: &Prelude,
         meter: &Rc<RunMeter>,
     ) -> Result<Self, RunError> {
@@ -120,8 +120,8 @@ impl<'a> InputRoots<'a> {
     }
     fn typed(
         value: &'a Value,
-        expected: &ir::Type,
-        tables: &ir::Tables,
+        expected: &hir::Type,
+        tables: &hir::Tables,
         prelude: &Prelude,
         meter: &Rc<RunMeter>,
     ) -> Result<Self, RunError> {
@@ -135,8 +135,7 @@ impl<'a> InputRoots<'a> {
             prelude,
             meter,
             |value, expected| {
-                if matches!(expected.0.first(), Some(ir::Type::Function { .. }))
-                {
+                if matches!(expected.0.first(), Some(Type::Function { .. })) {
                     meter.nodes(1)?;
                     meter.edges(1)?;
                     roots.callables.push(CallableRoot {
@@ -222,7 +221,7 @@ impl<'a> InputRoots<'a> {
                         |value, expected| {
                             if !matches!(
                                 expected.0.first(),
-                                Some(ir::Type::Function { .. })
+                                Some(hir::Type::Function { .. })
                             ) {
                                 return Ok(());
                             }
@@ -1259,8 +1258,8 @@ const fn collection_parameter(callback: machine::NativeCallback) -> usize {
 /// Whether `ty` is a meaning without constructors outside the prelude: a
 /// Host value whose tag, whatever the Host built, decides what a walk over
 /// it meets, not this type.
-fn host_opaque(program: &crate::mir::Program, ty: &ir::Type) -> bool {
-    let ir::Type::Meaning { index, .. } = ty else {
+fn host_opaque(program: &crate::mir::Program, ty: &hir::Type) -> bool {
+    let hir::Type::Meaning { index, .. } = ty else {
         return false;
     };
     let tables = program.tables.borrow();
@@ -1270,9 +1269,9 @@ fn host_opaque(program: &crate::mir::Program, ty: &ir::Type) -> bool {
     })
 }
 
-fn primitive_type(ty: &ir::Type, prelude: &Prelude) -> bool {
-    matches!(ty, ir::Type::Unit)
-        || matches!(ty, ir::Type::Meaning {index, arguments} if arguments.is_empty()
+fn primitive_type(ty: &hir::Type, prelude: &Prelude) -> bool {
+    matches!(ty, hir::Type::Unit)
+        || matches!(ty, hir::Type::Meaning {index, arguments} if arguments.is_empty()
             && [prelude.bool, prelude.integer, prelude.f32, prelude.f64, prelude.string].contains(&Some(*index)))
 }
 
@@ -1648,7 +1647,7 @@ impl Feasible {
     fn build(
         program: &crate::mir::Program,
         shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
-        meanings: &[ir::Type],
+        meanings: &[hir::Type],
         index: usize,
         retained: Option<&EntryFacts>,
         meter: &Rc<RunMeter>,
@@ -2988,7 +2987,7 @@ impl<'a> Trace<'a> {
         // call (`Machine::apply_input`); those test bodies run here.
         if let Some(entry) = program.input {
             let tables = program.tables.borrow();
-            let Some(ir::Predicate::Function { parameter, .. }) =
+            let Some(hir::Predicate::Function { parameter, .. }) =
                 tables.entries.get(entry).map(|entry| &entry.predicate)
             else {
                 return Err(RunError::InvalidReference {
@@ -3145,7 +3144,7 @@ impl<'a> Trace<'a> {
         &self,
         source: DefaultSource,
         meter: &RunMeter,
-    ) -> Result<(&ir::Type, bool), RunError> {
+    ) -> Result<(&hir::Type, bool), RunError> {
         meter.work(1)?;
         let invalid = || RunError::InvalidReference {
             at: Locator::default(),
@@ -3396,7 +3395,7 @@ impl<'a> Trace<'a> {
         (block, before): (usize, usize),
         (entry, predicate, value): (
             Option<usize>,
-            &ir::Predicate,
+            &hir::Predicate,
             Option<crate::mir::Operand>,
         ),
         meter: &Rc<RunMeter>,
@@ -3628,7 +3627,7 @@ impl<'a> Trace<'a> {
         &self,
         source: ValueSource<'a>,
         layout: MapLayout,
-        input: &ir::Type,
+        input: &hir::Type,
         program: &'a crate::mir::Program,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
@@ -3744,7 +3743,7 @@ impl<'a> Trace<'a> {
         }
         if matches!(layout, MapLayout::SequenceSelection(_)) {
             meter.work(1)?;
-            if !matches!(owner.shape.result(), ir::Type::Meaning {index, arguments}
+            if !matches!(owner.shape.result(), hir::Type::Meaning {index, arguments}
                 if [self.prelude.vec, self.prelude.deque].contains(&Some(*index)) && arguments.len() == 1)
             {
                 return Err(invalid());
@@ -3946,7 +3945,7 @@ impl<'a> Trace<'a> {
         &self,
         source: ValueSource<'a>,
         input_extent: u64,
-        input: &ir::Type,
+        input: &hir::Type,
         program: &'a crate::mir::Program,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
@@ -4111,8 +4110,8 @@ impl<'a> Trace<'a> {
     fn check_record_output(
         &self,
         source: ValueSource<'a>,
-        input: &ir::Type,
-        result: &ir::Type,
+        input: &hir::Type,
+        result: &hir::Type,
         program: &'a crate::mir::Program,
         meter: &Rc<RunMeter>,
     ) -> Result<(), RunError> {
@@ -4480,9 +4479,9 @@ impl<'a> Trace<'a> {
     fn guard_predicate<'b>(
         root: GuardRoot<'a>,
         path: &[bool],
-        tables: &'b ir::Tables,
+        tables: &'b hir::Tables,
         meter: &Rc<RunMeter>,
-    ) -> Result<&'b ir::Predicate, RunError>
+    ) -> Result<&'b hir::Predicate, RunError>
     where
         'a: 'b,
     {
@@ -4502,7 +4501,7 @@ impl<'a> Trace<'a> {
         };
         for result in path {
             meter.work(1)?;
-            let ir::Predicate::Function {
+            let hir::Predicate::Function {
                 parameter,
                 result: tail,
             } = predicate
@@ -4546,9 +4545,9 @@ impl<'a> Trace<'a> {
         let mut predicate = Self::guard_predicate(root, path, &tables, meter)?;
         let mut depth = 0usize;
         let mut spot = view.supplied;
-        while let ir::Predicate::Function { parameter, result } = predicate {
+        while let hir::Predicate::Function { parameter, result } = predicate {
             meter.work(1)?;
-            if !matches!(&**parameter,ir::Predicate::All(parts) if parts.is_empty())
+            if !matches!(&**parameter,hir::Predicate::All(parts) if parts.is_empty())
             {
                 let extent = path
                     .len()
@@ -4900,7 +4899,7 @@ impl<'a> Trace<'a> {
             meter,
         )?;
         let prelude = Rc::clone(&self.prelude);
-        let primitive = |ty: Option<&ir::Type>| {
+        let primitive = |ty: Option<&hir::Type>| {
             ty.is_some_and(|ty| primitive_type(ty, &prelude))
         };
         let mut complete = ready;
@@ -5393,7 +5392,7 @@ impl<'a> Trace<'a> {
         let predicate =
             Self::guard_predicate(job.root, &job.path, &tables, meter)?;
         let mut ready = true;
-        if matches!(predicate, ir::Predicate::Function { .. }) {
+        if matches!(predicate, hir::Predicate::Function { .. }) {
             if let Some(value) = source.take() {
                 let (sources, complete) = match value {
                     ArgumentSource::Sources(sources) => (sources, true),
@@ -5512,7 +5511,7 @@ impl<'a> Trace<'a> {
     fn retain_stored_roots(
         &mut self,
         value: &'a Value,
-        expected: &ir::Type,
+        expected: &hir::Type,
         meter: &Rc<RunMeter>,
     ) -> Result<(), RunError> {
         meter.work(1)?;
@@ -7453,7 +7452,7 @@ impl<'a> Trace<'a> {
         while let Some((ty, fields, anchor)) = pending.pop() {
             meter.work(1)?;
             match &ty.0[0] {
-                ir::Type::Tuple(parts) => {
+                hir::Type::Tuple(parts) => {
                     for (field, ty) in parts.iter().enumerate() {
                         let length = fields
                             .len()
@@ -7842,7 +7841,7 @@ impl<'a> Trace<'a> {
                             )?;
                             continue;
                         }
-                        if matches!(expected, ir::Type::Function { .. }) {
+                        if matches!(expected, hir::Type::Function { .. }) {
                             let shape =
                                 crate::admission::machine::callable_expectation(
                                     expected, meter,
@@ -7988,7 +7987,7 @@ impl<'a> Trace<'a> {
     fn packed_payload_link(
         &self,
         program: &crate::mir::Program,
-        source: &ir::Type,
+        source: &hir::Type,
         payload: ValueSource<'_>,
         identity_layer: bool,
         meter: &Rc<RunMeter>,
@@ -8443,8 +8442,8 @@ impl<'a> Trace<'a> {
             // A sequence or text extent is read without a member.
             NativeMembers::Member(WalkedMember::Len)
                 if parameters.first().is_some_and(|ty| {
-                    matches!(ty, ir::Type::Array { .. })
-                        || matches!(ty, ir::Type::Meaning { index, .. }
+                    matches!(ty, hir::Type::Array { .. })
+                        || matches!(ty, hir::Type::Meaning { index, .. }
                             if [self.prelude.vec, self.prelude.string].contains(&Some(*index)))
                 }) =>
             {
@@ -8457,7 +8456,7 @@ impl<'a> Trace<'a> {
             // calls it with the text, a primitive needing no source.
             NativeMembers::Read(target) => {
                 use machine::{WalkedComparison, WalkedMember};
-                let ir::Type::Meaning { index, .. } = target else {
+                let hir::Type::Meaning { index, .. } = target else {
                     return Ok((Vec::new(), false));
                 };
                 let Some(written) =
@@ -8517,7 +8516,7 @@ impl<'a> Trace<'a> {
             return Ok((Vec::new(), false));
         };
         let receiver = parameters.get(member.arity() - 1).filter(|ty| {
-            matches!(ty, ir::Type::Meaning { index, arguments }
+            matches!(ty, hir::Type::Meaning { index, arguments }
                 if arguments.is_empty() && written.contains(index))
         });
         let Some(receiver) = receiver else {
@@ -8574,7 +8573,7 @@ impl<'a> Trace<'a> {
         else {
             return Ok((Vec::new(), false));
         };
-        if !matches!(result, ir::Type::Meaning { index, .. } if written.contains(index))
+        if !matches!(result, hir::Type::Meaning { index, .. } if written.contains(index))
         {
             return Ok((
                 Vec::new(),
@@ -8586,7 +8585,7 @@ impl<'a> Trace<'a> {
                 )?,
             ));
         }
-        if !matches!(result, ir::Type::Meaning { arguments, .. } if arguments.is_empty())
+        if !matches!(result, hir::Type::Meaning { arguments, .. } if arguments.is_empty())
             || !self.data_only(program, result, meter)?
             || machine::opaque_meaning(program, result)
             || !Self::prelude_arguments(program, shape.parameters(), meter)?
@@ -8700,16 +8699,16 @@ impl<'a> Trace<'a> {
             }
             for row in &member.rows {
                 meter.work(1)?;
-                let prelude_native = matches!(row.target, ir::Implementation::Declared(index)
+                let prelude_native = matches!(row.target, hir::Implementation::Declared(index)
                     if tables.declarations.get(index).is_some_and(|declared|
                         Some(declared.namespace) == tables.prelude_namespace));
                 if prelude_native
-                    || matches!(row.target, ir::Implementation::Derived { .. })
+                    || matches!(row.target, hir::Implementation::Derived { .. })
                 {
                     continue;
                 }
                 match row.receiver {
-                    ir::Type::Meaning { index, .. } => {
+                    hir::Type::Meaning { index, .. } => {
                         meter.edges(1)?;
                         written.push(index);
                     }
@@ -8727,7 +8726,7 @@ impl<'a> Trace<'a> {
         &self,
         program: &crate::mir::Program,
         labels: &[&str],
-        parameters: &[ir::Type],
+        parameters: &[hir::Type],
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
         // ponytail: a fixed visit cap stands in for a finite-shape proof of
@@ -8741,7 +8740,7 @@ impl<'a> Trace<'a> {
             return Ok(false);
         };
         let tables = program.tables.borrow();
-        let mut seen: Vec<ir::Type> = Vec::new();
+        let mut seen: Vec<hir::Type> = Vec::new();
         let mut pending = Vec::new();
         for ty in parameters {
             pending.append(&mut typework::copy_type(ty, meter)?.0);
@@ -8752,7 +8751,7 @@ impl<'a> Trace<'a> {
                     .map_err(|_| meter.refuse(RunBound::Work))?,
             )?;
             if primitive_type(&ty, &self.prelude)
-                || matches!(ty, ir::Type::Number(_))
+                || matches!(ty, hir::Type::Number(_))
                 || seen.contains(&ty)
             {
                 continue;
@@ -8762,23 +8761,22 @@ impl<'a> Trace<'a> {
             }
             meter.nodes(1)?;
             seen.push(ty.clone());
-            let mut push = |ty: &ir::Type,
-                            parameters: &[usize],
-                            arguments: &[ir::Type]| {
-                let mut ty = typework::project_type(
-                    ty, parameters, arguments, &tables, meter,
-                )?;
-                pending.append(&mut ty.0);
-                Ok::<_, RunError>(())
-            };
+            let mut push =
+                |ty: &Type, parameters: &[usize], arguments: &[Type]| {
+                    let mut ty = typework::project_type(
+                        ty, parameters, arguments, &tables, meter,
+                    )?;
+                    pending.append(&mut ty.0);
+                    Ok::<_, RunError>(())
+                };
             match &ty {
-                ir::Type::Tuple(parts) => {
+                hir::Type::Tuple(parts) => {
                     for part in parts {
                         push(part, &[], &[])?;
                     }
                 }
-                ir::Type::Array { element, .. } => push(element, &[], &[])?,
-                ir::Type::Meaning { index, arguments } => {
+                hir::Type::Array { element, .. } => push(element, &[], &[])?,
+                hir::Type::Meaning { index, arguments } => {
                     if written.contains(index) || host_opaque(program, &ty) {
                         return Ok(false);
                     }
@@ -8828,7 +8826,7 @@ impl<'a> Trace<'a> {
         program: &crate::mir::Program,
         live: bool,
         labels: &[&str],
-        parameters: &[ir::Type],
+        parameters: &[hir::Type],
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, bool), RunError> {
         use machine::{WalkedComparison, WalkedMember};
@@ -8853,7 +8851,7 @@ impl<'a> Trace<'a> {
         };
         let result = member.result(&self.prelude).ok_or_else(invalid)?;
         let mut targets = Vec::new();
-        let mut seen: Vec<ir::Type> = Vec::new();
+        let mut seen: Vec<hir::Type> = Vec::new();
         let mut pending = Vec::new();
         for ty in parameters {
             pending.append(&mut typework::copy_type(ty, meter)?.0);
@@ -8864,7 +8862,7 @@ impl<'a> Trace<'a> {
                     .map_err(|_| meter.refuse(RunBound::Work))?,
             )?;
             if primitive_type(&ty, &self.prelude)
-                || matches!(ty, ir::Type::Number(_))
+                || matches!(ty, hir::Type::Number(_))
                 || seen.contains(&ty)
             {
                 continue;
@@ -8877,7 +8875,7 @@ impl<'a> Trace<'a> {
             if host_opaque(program, &ty) {
                 return Ok((targets, false));
             }
-            if let ir::Type::Meaning { index, arguments } = &ty {
+            if let hir::Type::Meaning { index, arguments } = &ty {
                 if written.contains(index) {
                     // Without a static type the walk selects by the tag
                     // alone, which names an instance only when it has no
@@ -8914,23 +8912,22 @@ impl<'a> Trace<'a> {
                 }
             }
             let tables = program.tables.borrow();
-            let mut push = |ty: &ir::Type,
-                            parameters: &[usize],
-                            arguments: &[ir::Type]| {
-                let mut ty = typework::project_type(
-                    ty, parameters, arguments, &tables, meter,
-                )?;
-                pending.append(&mut ty.0);
-                Ok::<_, RunError>(())
-            };
+            let mut push =
+                |ty: &Type, parameters: &[usize], arguments: &[Type]| {
+                    let mut ty = typework::project_type(
+                        ty, parameters, arguments, &tables, meter,
+                    )?;
+                    pending.append(&mut ty.0);
+                    Ok::<_, RunError>(())
+                };
             match &ty {
-                ir::Type::Tuple(parts) => {
+                hir::Type::Tuple(parts) => {
                     for part in parts {
                         push(part, &[], &[])?;
                     }
                 }
-                ir::Type::Array { element, .. } => push(element, &[], &[])?,
-                ir::Type::Meaning { index, arguments } => {
+                hir::Type::Array { element, .. } => push(element, &[], &[])?,
+                hir::Type::Meaning { index, arguments } => {
                     let meaning =
                         tables.meanings.get(*index).ok_or_else(invalid)?;
                     if Some(*index) == self.prelude.vec
@@ -8958,7 +8955,7 @@ impl<'a> Trace<'a> {
     fn projected_primitive(
         &self,
         program: &crate::mir::Program,
-        ty: &ir::Type,
+        ty: &hir::Type,
         fields: &[usize],
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
@@ -8975,13 +8972,13 @@ impl<'a> Trace<'a> {
     /// meaning through its `Items` implementation.
     fn prelude_arguments(
         program: &crate::mir::Program,
-        types: &[ir::Type],
+        types: &[hir::Type],
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
         let tables = program.tables.borrow();
         for ty in types {
             meter.work(1)?;
-            if let ir::Type::Meaning { index, .. } = ty {
+            if let hir::Type::Meaning { index, .. } = ty {
                 let meaning = tables.meanings.get(*index).ok_or_else(|| {
                     RunError::InvalidReference {
                         at: Locator::default(),
@@ -9028,7 +9025,7 @@ impl<'a> Trace<'a> {
         &self,
         program: &crate::mir::Program,
         place: (usize, usize),
-        meanings: &[ir::Type],
+        meanings: &[hir::Type],
         fields: &[usize],
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
@@ -9052,7 +9049,7 @@ impl<'a> Trace<'a> {
     fn projected_data_only(
         &self,
         program: &crate::mir::Program,
-        ty: &ir::Type,
+        ty: &hir::Type,
         fields: &[usize],
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
@@ -9077,13 +9074,13 @@ impl<'a> Trace<'a> {
     fn reply_gated(
         &self,
         program: &crate::mir::Program,
-        ty: &ir::Type,
+        ty: &hir::Type,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
         meter.work(1)?;
         match ty {
-            ir::Type::Function { .. } => Ok(true),
-            ir::Type::Tuple(parts) => {
+            hir::Type::Function { .. } => Ok(true),
+            hir::Type::Tuple(parts) => {
                 for part in parts {
                     if !self.reply_gated(program, part, meter)? {
                         return Ok(false);
@@ -9100,7 +9097,7 @@ impl<'a> Trace<'a> {
     fn reply_part_gated(
         &self,
         program: &crate::mir::Program,
-        ty: &ir::Type,
+        ty: &hir::Type,
         fields: &[usize],
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
@@ -9132,7 +9129,7 @@ impl<'a> Trace<'a> {
     fn data_only(
         &self,
         program: &crate::mir::Program,
-        ty: &ir::Type,
+        ty: &hir::Type,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunError> {
         // ponytail: the same visit cap as `walk_modeled` stands in for a
@@ -9142,7 +9139,7 @@ impl<'a> Trace<'a> {
             at: Locator::default(),
         };
         let tables = program.tables.borrow();
-        let mut seen: Vec<ir::Type> = Vec::new();
+        let mut seen: Vec<hir::Type> = Vec::new();
         let mut pending =
             core::mem::take(&mut typework::copy_type(ty, meter)?.0);
         while let Some(ty) = pending.pop() {
@@ -9151,7 +9148,7 @@ impl<'a> Trace<'a> {
                     .map_err(|_| meter.refuse(RunBound::Work))?,
             )?;
             if primitive_type(&ty, &self.prelude)
-                || matches!(ty, ir::Type::Number(_))
+                || matches!(ty, hir::Type::Number(_))
                 || seen.contains(&ty)
             {
                 continue;
@@ -9161,23 +9158,22 @@ impl<'a> Trace<'a> {
             }
             meter.nodes(1)?;
             seen.push(ty.clone());
-            let mut push = |ty: &ir::Type,
-                            parameters: &[usize],
-                            arguments: &[ir::Type]| {
-                let mut ty = typework::project_type(
-                    ty, parameters, arguments, &tables, meter,
-                )?;
-                pending.append(&mut ty.0);
-                Ok::<_, RunError>(())
-            };
+            let mut push =
+                |ty: &Type, parameters: &[usize], arguments: &[Type]| {
+                    let mut ty = typework::project_type(
+                        ty, parameters, arguments, &tables, meter,
+                    )?;
+                    pending.append(&mut ty.0);
+                    Ok::<_, RunError>(())
+                };
             match &ty {
-                ir::Type::Tuple(parts) => {
+                hir::Type::Tuple(parts) => {
                     for part in parts {
                         push(part, &[], &[])?;
                     }
                 }
-                ir::Type::Array { element, .. } => push(element, &[], &[])?,
-                ir::Type::Meaning { index, arguments } => {
+                hir::Type::Array { element, .. } => push(element, &[], &[])?,
+                hir::Type::Meaning { index, arguments } => {
                     let meaning =
                         tables.meanings.get(*index).ok_or_else(invalid)?;
                     if meaning.resource {
@@ -9215,10 +9211,10 @@ impl<'a> Trace<'a> {
     fn projected(
         &self,
         program: &crate::mir::Program,
-        ty: &ir::Type,
+        ty: &hir::Type,
         fields: &[usize],
         meter: &Rc<RunMeter>,
-    ) -> Result<Option<Vec<ir::Type>>, RunError> {
+    ) -> Result<Option<Vec<hir::Type>>, RunError> {
         let invalid = || RunError::InvalidReference {
             at: Locator::default(),
         };
@@ -9230,9 +9226,9 @@ impl<'a> Trace<'a> {
             for ty in &current {
                 meter.work(1)?;
                 let mut projected =
-                    |ty: &ir::Type,
+                    |ty: &hir::Type,
                      parameters: &[usize],
-                     arguments: &[ir::Type]| {
+                     arguments: &[hir::Type]| {
                         let mut ty = typework::project_type(
                             ty, parameters, arguments, &tables, meter,
                         )?;
@@ -9240,14 +9236,14 @@ impl<'a> Trace<'a> {
                         Ok::<_, RunError>(())
                     };
                 match ty {
-                    ir::Type::Tuple(parts) => match parts.get(*field) {
+                    hir::Type::Tuple(parts) => match parts.get(*field) {
                         Some(part) => projected(part, &[], &[])?,
                         None => return Ok(None),
                     },
-                    ir::Type::Array { element, .. } => {
+                    hir::Type::Array { element, .. } => {
                         projected(element, &[], &[])?;
                     }
-                    ir::Type::Meaning { index, arguments }
+                    hir::Type::Meaning { index, arguments }
                         if Some(*index) == self.prelude.vec
                             || Some(*index) == self.prelude.deque =>
                     {
@@ -9257,7 +9253,7 @@ impl<'a> Trace<'a> {
                             &[],
                         )?;
                     }
-                    ir::Type::Meaning { index, arguments } => {
+                    hir::Type::Meaning { index, arguments } => {
                         let meaning =
                             tables.meanings.get(*index).ok_or_else(invalid)?;
                         for constructor in &meaning.constructors {

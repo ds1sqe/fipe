@@ -1,7 +1,7 @@
 //! Frames: a body with its locals, or a native in progress.
 use super::{pending::Pending, Return};
 use crate::value::typework;
-use crate::{ir, mir, value::Value};
+use crate::{hir, mir, value::Value};
 use alloc::vec::Vec;
 
 /// A frame of the run: a body being stepped, or a native that is
@@ -27,7 +27,7 @@ pub struct BodyFrame {
     /// What a closure of the body captured, read by `Operand::Capture`.
     pub captures: Vec<Value>,
     /// The witnesses of the body's hidden parameters, in its order.
-    pub meanings: Vec<ir::Type>,
+    pub meanings: Vec<hir::Type>,
     /// Where the body's result goes.
     pub(super) back: Return,
     /// The position a stepped run last stopped before, so a step that
@@ -107,7 +107,7 @@ impl NativeFrame {
 impl BodyFrame {
     /// Drop the frame, its values and witnesses without recursive drops.
     pub(super) fn release(self) {
-        drop(crate::ir::owned::Forest(self.meanings));
+        drop(crate::hir::owned::Forest(self.meanings));
         drop(crate::value::resource::Values(self.locals));
         drop(crate::value::resource::Values(self.captures));
     }
@@ -151,7 +151,7 @@ impl BodyFrame {
         body: usize,
         args: Vec<Value>,
         captures: Vec<Value>,
-        meanings: Vec<ir::Type>,
+        meanings: Vec<hir::Type>,
         back: Return,
     ) -> Self {
         let shape = &program.bodies[body];

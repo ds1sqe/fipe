@@ -7,11 +7,11 @@ fn original_ir_pattern_and_source_type_copy_limits() {
     let copier = Copier {
         meter: Rc::new(RunMeter::new(ProducerLimits::default())),
     };
-    let root = ir::Pattern {
+    let root = hir::Pattern {
         span: crate::token::Span::default(),
-        kind: ir::PatternKind::Tuple(alloc::vec![ir::Pattern {
+        kind: hir::PatternKind::Tuple(alloc::vec![hir::Pattern {
             span: crate::token::Span::default(),
-            kind: ir::PatternKind::Slot(1)
+            kind: hir::PatternKind::Slot(1)
         }]),
     };
     assert_eq!(copier.pattern(&root).unwrap(), root);

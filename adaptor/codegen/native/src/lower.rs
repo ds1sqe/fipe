@@ -15,7 +15,7 @@ use crate::{
     x64::{self, Cond, Function, Inst, Label, Reg},
 };
 use fipe::{
-    ir,
+    hir,
     mir::{self, Callee, Operand, Program, Rvalue, Statement, Terminator},
 };
 use std::fmt::Write;
@@ -509,7 +509,7 @@ impl<'a> Lowering<'a> {
         block: usize,
         callee: &Callee,
         args: &[Operand],
-        meanings: &[ir::Type],
+        meanings: &[hir::Type],
         dest: usize,
     ) {
         let (out, scratch) = (self.slot(dest), self.scratch(0));

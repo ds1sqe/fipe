@@ -1,7 +1,7 @@
 use super::{
-    constructed_fields, ir, record_field_types, record_parts, sequence_element,
-    unchanged_record_fields, DefaultLeaf, Forest, NativeCallback, Rc, RunMeter,
-    Type,
+    constructed_fields, hir, record_field_types, record_parts,
+    sequence_element, unchanged_record_fields, DefaultLeaf, Forest,
+    NativeCallback, Rc, RunMeter, Type,
 };
 use crate::value::typework;
 use crate::vm::shape::{normalize_projected, project_context, InvocationShape};
@@ -14,7 +14,7 @@ pub fn mapped_output_fields(
     record: Option<(usize, usize)>,
     length: u64,
     prelude: &crate::value::Prelude,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: &Rc<RunMeter>,
 ) -> Result<Option<Forest>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
@@ -124,7 +124,7 @@ pub fn filtered_output_element(
     callback: NativeCallback,
     input_extent: u64,
     prelude: &crate::value::Prelude,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: &Rc<RunMeter>,
 ) -> Result<Option<Forest>, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
@@ -192,7 +192,7 @@ pub fn native_record_output_leaf(
     leaf: DefaultLeaf,
     input: &Type,
     result: &Type,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: &Rc<RunMeter>,
 ) -> Result<(), crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
@@ -249,7 +249,7 @@ pub fn native_record_output_value(
     value: &crate::value::Value,
     input: &Type,
     result: &Type,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: &Rc<RunMeter>,
 ) -> Result<(), crate::admission::RunError> {
     use crate::admission::{Locator, RunError};
@@ -668,7 +668,7 @@ pub fn reads_global(
 pub fn remaining_invocation(
     shape: &InvocationShape,
     applied: usize,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: &Rc<RunMeter>,
 ) -> Result<InvocationShape, crate::admission::RunError> {
     shape

@@ -2,7 +2,7 @@
 //! `NotExact`, a reader's result unwrapped, text to bytes, and the rows
 //! that pass the value.
 use fipe::{
-    ir,
+    hir,
     token::Magnitude,
     value::{arith, float, Prelude, Reason, Value},
 };
@@ -12,14 +12,14 @@ use fipe::{
 /// # Errors
 /// `NotExact` on the number row, naming the value and the target, `Cast` on a reader's `Err`.
 pub(super) fn cast(
-    row: ir::CastRow,
-    to: &ir::Type,
+    row: hir::CastRow,
+    to: &hir::Type,
     value: Value,
     prelude: &Prelude,
 ) -> Result<Value, Reason> {
     match row {
-        ir::CastRow::Number => number(to, value, prelude),
-        ir::CastRow::Read => match &value {
+        hir::CastRow::Number => number(to, value, prelude),
+        hir::CastRow::Read => match &value {
             Value::Record(record) if record.constructor == 0 => {
                 Ok(record.fields[0].clone())
             }
@@ -27,16 +27,16 @@ pub(super) fn cast(
         },
         // A shown or encoded value is text by now: at `Vec<U8>` it
         // enters as its bytes, as text does.
-        ir::CastRow::Bytes | ir::CastRow::Show | ir::CastRow::Codec => {
+        hir::CastRow::Bytes | hir::CastRow::Show | hir::CastRow::Codec => {
             Ok(bytes_at(to, value, prelude))
         }
     }
 }
 
 /// Text at a `Vec<U8>` place becomes its bytes; anything else passes.
-fn bytes_at(to: &ir::Type, value: Value, prelude: &Prelude) -> Value {
+fn bytes_at(to: &hir::Type, value: Value, prelude: &Prelude) -> Value {
     match (&value, to) {
-        (Value::Text(_), ir::Type::Meaning { index, .. })
+        (Value::Text(_), hir::Type::Meaning { index, .. })
             if Some(*index) == prelude.vec =>
         {
             fipe::value::text::bytes(&value)
@@ -47,11 +47,11 @@ fn bytes_at(to: &ir::Type, value: Value, prelude: &Prelude) -> Value {
 
 /// The number row: exact, or `NotExact`.
 fn number(
-    to: &ir::Type,
+    to: &hir::Type,
     value: Value,
     prelude: &Prelude,
 ) -> Result<Value, Reason> {
-    let ir::Type::Meaning { index, .. } = to else {
+    let hir::Type::Meaning { index, .. } = to else {
         unreachable!("a number meaning")
     };
     let index = Some(*index);

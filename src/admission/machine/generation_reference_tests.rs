@@ -238,7 +238,7 @@ fn original_weak_slot_completion_uses_latest_type_origin_and_reuse_refuses() {
         .expect("actual written Default selection");
         assert!(matches!(
             tables.dispatch[member].rows[selected.row].target,
-            ir::Implementation::Definition { .. }
+            hir::Implementation::Definition { .. }
         ));
         (member, selected.row)
     };

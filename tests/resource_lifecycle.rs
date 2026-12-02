@@ -3,7 +3,7 @@ use fipe::{
     compile,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
-    ir,
+    hir,
     session::{Accepted, Session},
     value::{
         resource::{ResourceDomain, ResourceType},
@@ -328,7 +328,7 @@ impl Owner {
     fn answer(
         &mut self,
         request: &Request,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Option<Reply> {
         let Request::Call {
             declaration,

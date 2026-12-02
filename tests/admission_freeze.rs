@@ -448,7 +448,7 @@ type ForgedRun = Result<
 /// An input closure at the receiver adapter of `m.op x`, with the hidden
 /// witnesses `meanings` (receiver, then callable), applied after a `good`
 /// call. The Host calls and the result, or the refusal.
-fn forged_adapter(meanings: Vec<fipe::ir::Type>) -> ForgedRun {
+fn forged_adapter(meanings: Vec<fipe::hir::Type>) -> ForgedRun {
     use fipe::admission::{
         CheckedMachine, CheckedSession, ProducerLimits, RunLimits,
     };
@@ -519,7 +519,7 @@ fn forged_adapter(meanings: Vec<fipe::ir::Type>) -> ForgedRun {
 /// unresolved, anywhere in it, is refused before the `good` call.
 #[test]
 fn adapter_input_with_an_unresolved_receiver_is_refused_before_effect() {
-    use fipe::{embed::Outcome, ir::Type, value::Value};
+    use fipe::{embed::Outcome, hir::Type, value::Value};
     // Integer and M are meanings 0 and 1.
     let integer = Type::Meaning {
         index: 0,

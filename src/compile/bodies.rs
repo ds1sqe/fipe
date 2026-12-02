@@ -1,7 +1,7 @@
 //! The expression walk: one IR node to statements and blocks.
 use super::{builder::Builder, patterns::build_function};
 use crate::{
-    ir,
+    hir,
     mir::{self, Operand, Rvalue, Statement, Terminator},
 };
 use alloc::vec::Vec;
@@ -26,11 +26,11 @@ impl<'a> Builder<'_, 'a> {
         }
         let kind = &self.tables().nodes[node].kind;
         match kind {
-            ir::Kind::Timing { value, .. } => {
+            hir::Kind::Timing { value, .. } => {
                 self.count(node)?;
                 self.lower_to(*value, dest)
             }
-            ir::Kind::Call {
+            hir::Kind::Call {
                 callee,
                 slots,
                 supplies,
@@ -47,20 +47,20 @@ impl<'a> Builder<'_, 'a> {
                 };
                 self.call(&site, dest)
             }
-            ir::Kind::Literal { .. }
-            | ir::Kind::Local { .. }
-            | ir::Kind::Capture { .. }
-            | ir::Kind::Definition { .. }
-            | ir::Kind::Dispatch { .. }
-            | ir::Kind::Declared(_)
-            | ir::Kind::Constructor { .. }
-            | ir::Kind::Derived { .. }
-            | ir::Kind::Construct { .. }
-            | ir::Kind::Field { .. }
-            | ir::Kind::Tuple(_)
-            | ir::Kind::Array(_)
-            | ir::Kind::Repeat { .. }
-            | ir::Kind::Function { .. } => self.lower_leaf(node, dest),
+            hir::Kind::Literal { .. }
+            | hir::Kind::Local { .. }
+            | hir::Kind::Capture { .. }
+            | hir::Kind::Definition { .. }
+            | hir::Kind::Dispatch { .. }
+            | hir::Kind::Declared(_)
+            | hir::Kind::Constructor { .. }
+            | hir::Kind::Derived { .. }
+            | hir::Kind::Construct { .. }
+            | hir::Kind::Field { .. }
+            | hir::Kind::Tuple(_)
+            | hir::Kind::Array(_)
+            | hir::Kind::Repeat { .. }
+            | hir::Kind::Function { .. } => self.lower_leaf(node, dest),
             _ => self.control(node, kind, dest),
         }
     }
@@ -103,39 +103,39 @@ impl<'a> Builder<'_, 'a> {
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         let tables = self.tables();
-        let ir::Node { ty, kind, .. } = &tables.nodes[node];
+        let hir::Node { ty, kind, .. } = &tables.nodes[node];
         Ok({
             match kind {
-                ir::Kind::Literal { form, reader } => {
+                hir::Kind::Literal { form, reader } => {
                     self.count(node)?;
                     self.literal(node, form, *reader, dest)?
                 }
                 // A generic local lambda is re-created at each use with the
                 // use's witnesses after the frame's own.
-                ir::Kind::Local { slot, meanings }
-                | ir::Kind::Capture { slot, meanings }
+                hir::Kind::Local { slot, meanings }
+                | hir::Kind::Capture { slot, meanings }
                     if !meanings.is_empty()
                         && self.lowering.local_functions.contains_key(slot) =>
                 {
                     self.generic_local(*slot, meanings, ty, node, dest)?
                 }
-                ir::Kind::Local { slot, .. }
-                | ir::Kind::Capture { slot, .. } => {
+                hir::Kind::Local { slot, .. }
+                | hir::Kind::Capture { slot, .. } => {
                     self.count(node)?;
                     let operand = self.operand_of_slot(*slot);
                     self.place(operand, dest, node)?
                 }
-                ir::Kind::Definition { index, meanings } => {
+                hir::Kind::Definition { index, meanings } => {
                     self.definition(*index, meanings, ty, node, dest)?
                 }
-                ir::Kind::Dispatch {
-                    receiver: ir::Receiver::Value(value),
+                hir::Kind::Dispatch {
+                    receiver: hir::Receiver::Value(value),
                     member,
                 } => self.member(node, *member, *value, dest)?,
-                ir::Kind::Declared(_)
-                | ir::Kind::Constructor { .. }
-                | ir::Kind::Derived { .. }
-                | ir::Kind::Dispatch { .. } => {
+                hir::Kind::Declared(_)
+                | hir::Kind::Constructor { .. }
+                | hir::Kind::Derived { .. }
+                | hir::Kind::Dispatch { .. } => {
                     self.count(node)?;
                     if let Some(value) = self.nullary(node, dest)? {
                         return Ok(value);
@@ -143,16 +143,16 @@ impl<'a> Builder<'_, 'a> {
                     let closure = self.thunk_of(node)?;
                     self.materialize(closure, dest, ty, node)?
                 }
-                ir::Kind::Construct { .. }
-                | ir::Kind::Field { .. }
-                | ir::Kind::Tuple(_)
-                | ir::Kind::Array(_)
-                | ir::Kind::Repeat { .. } => {
+                hir::Kind::Construct { .. }
+                | hir::Kind::Field { .. }
+                | hir::Kind::Tuple(_)
+                | hir::Kind::Array(_)
+                | hir::Kind::Repeat { .. } => {
                     let rvalue = self.container(kind)?;
                     self.count(node)?;
                     self.materialize(rvalue, dest, ty, node)?
                 }
-                ir::Kind::Function {
+                hir::Kind::Function {
                     hidden,
                     captures,
                     arms,
@@ -173,30 +173,30 @@ impl<'a> Builder<'_, 'a> {
     fn control(
         &mut self,
         node: usize,
-        kind: &'a ir::Kind,
+        kind: &'a hir::Kind,
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
         Ok({
             match kind {
-                ir::Kind::If {
+                hir::Kind::If {
                     condition,
                     then_body,
                     else_body,
                 } => self.conditional(
                     node, *condition, *then_body, *else_body, dest,
                 )?,
-                ir::Kind::Block(parts) => {
+                hir::Kind::Block(parts) => {
                     self.count(node)?;
                     self.sequence(node, parts, dest)?
                 }
-                ir::Kind::Bind { pattern, value } => {
+                hir::Kind::Bind { pattern, value } => {
                     self.bind(node, pattern, *value)?;
                     self.count(node)?;
                     let unit =
                         self.lowering.constant(crate::value::Value::Unit)?;
                     self.place(Operand::Const(unit), dest, node)?
                 }
-                ir::Kind::With { key, value, body } => {
+                hir::Kind::With { key, value, body } => {
                     let value = self.lower(*value)?;
                     self.count(node)?;
                     self.emit(Statement::Push { key: *key, value }, node)?;
@@ -204,29 +204,31 @@ impl<'a> Builder<'_, 'a> {
                     self.emit(Statement::Pop, node)?;
                     result
                 }
-                ir::Kind::Pipe { stage, .. } => {
+                hir::Kind::Pipe { stage, .. } => {
                     self.count(node)?;
                     self.lower_to(*stage, dest)?
                 }
-                ir::Kind::Ordering { .. }
-                | ir::Kind::Lift { .. }
-                | ir::Kind::Marked { .. }
-                | ir::Kind::Or { .. }
-                | ir::Kind::And { .. }
-                | ir::Kind::Cast { .. }
-                | ir::Kind::Pack { .. }
-                | ir::Kind::Enter { .. }
-                | ir::Kind::Convert { .. } => self.outcome(node, kind, dest)?,
+                hir::Kind::Ordering { .. }
+                | hir::Kind::Lift { .. }
+                | hir::Kind::Marked { .. }
+                | hir::Kind::Or { .. }
+                | hir::Kind::And { .. }
+                | hir::Kind::Cast { .. }
+                | hir::Kind::Pack { .. }
+                | hir::Kind::Enter { .. }
+                | hir::Kind::Convert { .. } => {
+                    self.outcome(node, kind, dest)?
+                }
                 other => unreachable!("a value of {other:?}"),
             }
         })
     }
 
     /// A value built from parts: its parts in order, then the rvalue.
-    fn container(&mut self, kind: &ir::Kind) -> super::Lowered<Rvalue> {
+    fn container(&mut self, kind: &hir::Kind) -> super::Lowered<Rvalue> {
         Ok({
             match kind {
-                ir::Kind::Construct {
+                hir::Kind::Construct {
                     meaning,
                     constructor,
                     fields,
@@ -238,27 +240,27 @@ impl<'a> Builder<'_, 'a> {
                         .map(|field| self.lower(*field))
                         .collect::<super::Lowered<Vec<_>>>()?,
                 },
-                ir::Kind::Field { value, index } => {
+                hir::Kind::Field { value, index } => {
                     Rvalue::Field(self.lower(*value)?, *index)
                 }
-                ir::Kind::Tuple(parts) => Rvalue::Tuple(
+                hir::Kind::Tuple(parts) => Rvalue::Tuple(
                     parts
                         .iter()
                         .map(|part| self.lower(*part))
                         .collect::<super::Lowered<Vec<_>>>()?,
                 ),
-                ir::Kind::Array(parts) => Rvalue::Array(
+                hir::Kind::Array(parts) => Rvalue::Array(
                     parts
                         .iter()
                         .map(|part| self.lower(*part))
                         .collect::<super::Lowered<Vec<_>>>()?,
                 ),
-                ir::Kind::Repeat { value, length } => {
+                hir::Kind::Repeat { value, length } => {
                     let length = match length {
-                        ir::Type::Number(number) => mir::Length::Fixed(
+                        hir::Type::Number(number) => mir::Length::Fixed(
                             number.to_u64().expect("checked array length"),
                         ),
-                        ir::Type::Parameter(parameter) => mir::Length::Hidden(
+                        hir::Type::Parameter(parameter) => mir::Length::Hidden(
                             self.hidden_position(*parameter),
                         ),
                         other => unreachable!("array length {other:?}"),
@@ -278,8 +280,8 @@ impl<'a> Builder<'_, 'a> {
     fn generic_local(
         &mut self,
         slot: usize,
-        meanings: &[ir::Type],
-        ty: &ir::Type,
+        meanings: &[hir::Type],
+        ty: &hir::Type,
         node: usize,
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
@@ -288,7 +290,7 @@ impl<'a> Builder<'_, 'a> {
             let (body, captured) = self.lowering.local_functions[&slot].clone();
             let source =
                 &self.tables().nodes[self.lowering.bodies[body].node].kind;
-            if matches!(source, ir::Kind::Function { hidden, captures, .. }
+            if matches!(source, hir::Kind::Function { hidden, captures, .. }
             if captures.contains(&slot) && hidden.iter().all(|parameter| self.hidden.contains(parameter)))
             {
                 // Self and its nested helpers already carry the current witnesses.
@@ -316,11 +318,11 @@ impl<'a> Builder<'_, 'a> {
             return;
         }
         let mut node = value;
-        while let ir::Kind::Block(parts) = &tables.nodes[node].kind {
+        while let hir::Kind::Block(parts) = &tables.nodes[node].kind {
             let [part] = parts.as_slice() else { break };
             node = *part;
         }
-        let ir::Kind::Function {
+        let hir::Kind::Function {
             hidden, captures, ..
         } = &tables.nodes[node].kind
         else {
@@ -347,7 +349,7 @@ impl<'a> Builder<'_, 'a> {
         node: usize,
         hidden: &[usize],
         captures: &[usize],
-        arms: &'a [ir::Arm],
+        arms: &'a [hir::Arm],
         binding: Option<usize>,
     ) -> super::Lowered<Rvalue> {
         Ok({
@@ -378,7 +380,7 @@ impl<'a> Builder<'_, 'a> {
                 recursive,
             )?;
             let mut meanings = self.inherited();
-            meanings.extend(hidden.iter().copied().map(ir::Type::Parameter));
+            meanings.extend(hidden.iter().copied().map(hir::Type::Parameter));
             Rvalue::Closure {
                 body,
                 captures: captures
@@ -395,8 +397,8 @@ impl<'a> Builder<'_, 'a> {
     fn definition(
         &mut self,
         index: usize,
-        meanings: &[ir::Type],
-        ty: &ir::Type,
+        meanings: &[hir::Type],
+        ty: &hir::Type,
         node: usize,
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
@@ -423,8 +425,8 @@ impl<'a> Builder<'_, 'a> {
     pub(super) fn generic_value(
         &mut self,
         index: usize,
-        meanings: &[ir::Type],
-        ty: &ir::Type,
+        meanings: &[hir::Type],
+        ty: &hir::Type,
         node: usize,
         dest: Option<usize>,
     ) -> super::Lowered<Operand> {
@@ -460,7 +462,7 @@ impl<'a> Builder<'_, 'a> {
     ) -> super::Lowered<Operand> {
         Ok({
             let tables = self.tables();
-            let ir::Type::Meaning { index: bool, .. } =
+            let hir::Type::Meaning { index: bool, .. } =
                 &tables.nodes[condition].ty
             else {
                 unreachable!("a condition is a Bool")
@@ -522,15 +524,15 @@ impl<'a> Builder<'_, 'a> {
     fn bind(
         &mut self,
         node: usize,
-        pattern: &'a ir::Pattern,
+        pattern: &'a hir::Pattern,
         value: usize,
     ) -> super::Lowered<()> {
         let _: () = {
             match &pattern.kind {
-                ir::PatternKind::Any => {
+                hir::PatternKind::Any => {
                     self.lower(value)?;
                 }
-                ir::PatternKind::Slot(slot) => {
+                hir::PatternKind::Slot(slot) => {
                     if let Some(definition) =
                         self.tables().slots[*slot].definition
                     {

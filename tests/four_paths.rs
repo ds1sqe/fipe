@@ -51,7 +51,7 @@ fn header() -> Declarations {
 /// shows its integer after an `n`, `len` gives a text's length, and every
 /// other member answers with its argument.
 fn answer(
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
     declaration: usize,
     arguments: &[Value],
 ) -> Reply {
@@ -523,7 +523,7 @@ fn the_access_of_a_member_enters_nothing() {
     let start = text.find("a.map").unwrap();
     let access = (start, start + "a.map".len());
     for node in &tables.nodes {
-        if let fipe::ir::Kind::Enter { value, .. } = node.kind {
+        if let fipe::hir::Kind::Enter { value, .. } = node.kind {
             let span = tables.nodes[value].span;
             assert_ne!((span.start, span.end), access, "{node:?}");
         }
@@ -2701,7 +2701,7 @@ fn session_field_access_does_not_add_unrequested_default_receivers() {
             .find(|member| member.label == "default")
             .unwrap();
         assert_eq!(member.rows.len(), 1, "{:?}", member.rows);
-        let fipe::ir::Type::Meaning { index, .. } = &member.rows[0].receiver
+        let fipe::hir::Type::Meaning { index, .. } = &member.rows[0].receiver
         else {
             panic!("Bool receiver")
         };

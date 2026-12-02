@@ -8,7 +8,7 @@
 //! own.
 use fipe::{
     embed::Request,
-    ir::{self, Tables},
+    hir::{self, Tables},
     value::{Prelude, Record, Value},
 };
 use std::rc::Rc;
@@ -128,10 +128,10 @@ fn listing(tables: &Tables, dir: &str) -> Value {
 }
 
 /// The label of the `Ok` side of a `String -> Result<T, _>` reader.
-fn read_target(tables: &Tables, ty: &ir::Type) -> String {
-    if let ir::Type::Function { result, .. } = ty {
-        if let ir::Type::Meaning { arguments, .. } = result.as_ref() {
-            if let Some(ir::Type::Meaning { index, .. }) = arguments.first() {
+fn read_target(tables: &Tables, ty: &hir::Type) -> String {
+    if let hir::Type::Function { result, .. } = ty {
+        if let hir::Type::Meaning { arguments, .. } = result.as_ref() {
+            if let Some(hir::Type::Meaning { index, .. }) = arguments.first() {
                 return tables.meanings[*index].label.clone();
             }
         }

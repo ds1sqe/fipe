@@ -9,7 +9,7 @@ use super::{
     walk::Walk,
 };
 use crate::{
-    ir,
+    hir,
     value::{arith, float, typework, Reason, Value},
 };
 use alloc::{rc::Rc, vec::Vec};
@@ -189,7 +189,7 @@ impl Arguments {
                 ));
             };
             let function =
-                matches!(&guard.predicate, ir::Predicate::Function { .. })
+                matches!(&guard.predicate, hir::Predicate::Function { .. })
                     && matches!(value, Value::Function(_));
             self.waiting = Some((spot, function));
             return Step::AdmitArgument {
@@ -371,7 +371,7 @@ impl Drop for Pending {
                         }
                         Invoke::Body { args, meanings, .. } => {
                             drop(crate::value::resource::Values(args));
-                            drop(crate::ir::owned::Forest(meanings));
+                            drop(crate::hir::owned::Forest(meanings));
                         }
                         Invoke::Declared { args, .. } => {
                             drop(crate::value::resource::Values(args));
@@ -682,7 +682,7 @@ impl Sum {
                 Some(Of::F64) => Step::Done(Value::F64(0.0)),
                 Some(Of::Integer) | None => Step::Done(arith::zero()),
                 Some(_) => {
-                    let Some(ir::Type::Meaning { index, .. }) = &ctx.result
+                    let Some(hir::Type::Meaning { index, .. }) = &ctx.result
                     else {
                         unreachable!()
                     };
@@ -745,7 +745,7 @@ fn zero_of(meaning: usize, ctx: &Ctx<'_>) -> Step {
     let Some(member) = ctx.natives.members.zero else {
         return Step::Fault(Reason::Message("no zero".into()));
     };
-    let fallback = ir::Type::Meaning {
+    let fallback = hir::Type::Meaning {
         index: meaning,
         arguments: Vec::new(),
     };
@@ -785,7 +785,7 @@ pub(super) fn member_call(
     member: Option<usize>,
     receiver: &Value,
     others: Vec<Value>,
-    ty: Option<&ir::Type>,
+    ty: Option<&hir::Type>,
 ) -> Step {
     invoke_step(member_invoke(ctx, member, receiver, others, (None, ty)))
 }
@@ -808,7 +808,7 @@ fn select_member(
     ctx: &Ctx<'_>,
     member: usize,
     receiver: &Value,
-    (shared, checked): (Option<&ir::Type>, Option<&ir::Type>),
+    (shared, checked): (Option<&hir::Type>, Option<&hir::Type>),
 ) -> Result<Option<super::resource::Selection>, Reason> {
     let select = |ty, work| {
         super::dispatch::select_for(
@@ -832,7 +832,7 @@ fn member_invoke(
     member: Option<usize>,
     receiver: &Value,
     args: Vec<Value>,
-    ty: (Option<&ir::Type>, Option<&ir::Type>),
+    ty: (Option<&hir::Type>, Option<&hir::Type>),
 ) -> Result<Option<Invoke>, Reason> {
     let mut args = crate::value::resource::Values(args);
     let Some(member) = member else {
@@ -879,7 +879,7 @@ fn member_invoke(
             })
         })
         .transpose()?;
-    let fixed = ir::Type::Meaning {
+    let fixed = hir::Type::Meaning {
         index: scalar.unwrap_or(0),
         arguments: Vec::new(),
     };
@@ -899,9 +899,9 @@ fn member_invoke(
 }
 
 /// Builtin declarations retain intrinsic fallbacks, never recursive interception.
-fn supplied(target: &ir::Implementation, ctx: &Ctx<'_>) -> bool {
-    matches!(target, ir::Implementation::Definition { .. })
-        || matches!(target,ir::Implementation::Declared(op) if ctx.natives.get(*op).is_none())
+fn supplied(target: &hir::Implementation, ctx: &Ctx<'_>) -> bool {
+    matches!(target, hir::Implementation::Definition { .. })
+        || matches!(target,hir::Implementation::Declared(op) if ctx.natives.get(*op).is_none())
 }
 /// Whether `member` has a written row for `receiver`; `ty` as in
 /// [`member_call`].
@@ -909,7 +909,7 @@ pub(super) fn written_presence(
     ctx: &Ctx<'_>,
     member: Option<usize>,
     receiver: &Value,
-    ty: Option<&ir::Type>,
+    ty: Option<&hir::Type>,
 ) -> Result<Option<()>, Reason> {
     let Some(member) = member else {
         return Ok(None);
@@ -933,12 +933,12 @@ pub enum SuppliedRoute {
 }
 
 pub fn supplied_route(
-    target: &ir::Implementation,
+    target: &hir::Implementation,
     mut native: impl FnMut(usize) -> Result<bool, Reason>,
 ) -> Result<SuppliedRoute, Reason> {
     Ok(match target {
-        ir::Implementation::Definition { .. } => SuppliedRoute::Definition,
-        ir::Implementation::Declared(op) if !native(*op)? => {
+        hir::Implementation::Definition { .. } => SuppliedRoute::Definition,
+        hir::Implementation::Declared(op) if !native(*op)? => {
             SuppliedRoute::Declared
         }
         _ => SuppliedRoute::Structural,
@@ -947,17 +947,17 @@ pub fn supplied_route(
 
 pub(super) fn supplied_target(
     ctx: &Ctx<'_>,
-    row: &ir::DispatchRow,
-    bindings: &[(usize, ir::Type)],
+    row: &hir::DispatchRow,
+    bindings: &[(usize, hir::Type)],
     args: Vec<Value>,
-    result: Option<&ir::Type>,
+    result: Option<&hir::Type>,
     location: (usize, usize),
 ) -> Result<Option<Invoke>, Reason> {
     let mut args = crate::value::resource::Values(args);
     let route =
         supplied_route(&row.target, |op| Ok(ctx.natives.get(op).is_some()))?;
     match &row.target {
-        ir::Implementation::Definition { index, meanings } => {
+        hir::Implementation::Definition { index, meanings } => {
             let shape = super::shape::InvocationShape::row(
                 location,
                 (row, bindings),
@@ -967,7 +967,7 @@ pub(super) fn supplied_target(
                 ctx.tables,
                 ctx.work,
             )?;
-            let mut copied = crate::ir::owned::Forest::default();
+            let mut copied = crate::hir::owned::Forest::default();
             for ty in meanings {
                 ctx.work.edges(1)?;
                 copied.0.push(typework::substitute_bindings(
@@ -985,7 +985,7 @@ pub(super) fn supplied_target(
                 .with_shape(shape),
             ))
         }
-        ir::Implementation::Declared(op)
+        hir::Implementation::Declared(op)
             if route == SuppliedRoute::Declared =>
         {
             let result = result.ok_or_else(|| {

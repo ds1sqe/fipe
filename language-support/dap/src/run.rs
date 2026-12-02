@@ -109,7 +109,7 @@ pub trait Answers: 'static + Sized {
         let (call, reply) = machine.dispatch(self, limits)?.into_parts();
         Ok((call, Some(reply)))
     }
-    fn poll(&mut self, _tables: &fipe::ir::Tables) -> Option<Reply> {
+    fn poll(&mut self, _tables: &fipe::hir::Tables) -> Option<Reply> {
         None
     }
     fn park_timeout(&self) -> Option<Duration> {
@@ -130,7 +130,7 @@ impl Answers for fipe_host::Host {
     ) -> Result<(CallId, Option<Reply>), RunError> {
         Self::dispatch(self, machine, limits)
     }
-    fn poll(&mut self, tables: &fipe::ir::Tables) -> Option<Reply> {
+    fn poll(&mut self, tables: &fipe::hir::Tables) -> Option<Reply> {
         Self::poll(self, tables)
     }
     fn park_timeout(&self) -> Option<Duration> {

@@ -215,7 +215,7 @@ fn bound_member_calls_preserve_each_written_receiver_position() {
         );
         let program = super::run::program(&source);
         let tables = program.tables.borrow();
-        assert!(tables.dispatch.iter().filter(|dispatch| dispatch.label == "cmp").flat_map(|dispatch| &dispatch.rows).any(|row| matches!(&row.receiver, fipe::ir::Type::Meaning {index, ..} if tables.meanings[*index].label == "P") && row.receiver_spot == Some(receiver_spot)));
+        assert!(tables.dispatch.iter().filter(|dispatch| dispatch.label == "cmp").flat_map(|dispatch| &dispatch.rows).any(|row| matches!(&row.receiver, fipe::hir::Type::Meaning {index, ..} if tables.meanings[*index].label == "P") && row.receiver_spot == Some(receiver_spot)));
         assert_eq!(shown(&source), "Less", "receiver parameters {parameters}");
     }
 }
@@ -347,7 +347,7 @@ fn pack_hidden_programs(
 fn pack_hidden_observe(programs: &[fipe::mir::Program], reverse: bool) {
     use fipe::{
         embed::{Outcome, Reply, Request},
-        ir, mir,
+        hir, mir,
         value::Value,
         vm::{Frame, Machine, Stop},
     };
@@ -370,14 +370,14 @@ fn pack_hidden_observe(programs: &[fipe::mir::Program], reverse: bool) {
                 let Some(mir::Statement::Assign(
                     _,
                     mir::Rvalue::Pack {
-                        tag: ir::Type::Meaning { arguments, .. },
+                        tag: hir::Type::Meaning { arguments, .. },
                         ..
                     },
                 )) = body.blocks[frame.block].statements.get(frame.statement)
                 else {
                     continue;
                 };
-                let [ir::Type::Parameter(parameter)] = arguments.as_slice()
+                let [hir::Type::Parameter(parameter)] = arguments.as_slice()
                 else {
                     panic!("actual generic Pack: {arguments:?}")
                 };
@@ -386,7 +386,7 @@ fn pack_hidden_observe(programs: &[fipe::mir::Program], reverse: bool) {
                         "Pack tag parameter must have a runtime witness",
                     );
                 let witness = &frame.meanings[position];
-                let ir::Type::Meaning { index, arguments } = witness else {
+                let hir::Type::Meaning { index, arguments } = witness else {
                     panic!("concrete witness {witness:?}")
                 };
                 assert!(arguments.is_empty());
@@ -447,7 +447,7 @@ fn written_packed_wrapper_shown(
     use super::{check, lex, parse, Declarations, Machine, Outcome};
     use fipe::{
         compile,
-        ir::{Implementation, Type},
+        hir::{Implementation, Type},
         value::structural,
     };
     let mut declarations = Declarations::new();
@@ -487,7 +487,7 @@ fn packed_written_wrapper_ord_precedes_payload_order() {
 #[test]
 fn packed_nested_widening_keeps_each_actual_layer_and_member() {
     use super::{Machine, Outcome, Value};
-    use fipe::ir::Type;
+    use fipe::hir::Type;
     let source = "type Shape where self.area: Integer\ntype Child: Shape & Show\ntype P: Child { n: Integer }\nimpl P: Shape { area = self => self.n }\nimpl P: Show { show = self => self.n.show }\nx: Child = P 7\ny: Shape = x\n(x, y, y.area)";
     let program = super::run::program(source);
     let mut machine = Machine::new(Some(super::run::BUDGET));
@@ -1035,7 +1035,7 @@ fn bound_member_owner_witness_reaches_host_before_later_effects() {
             .find(|definition| definition.label == "op")
             .unwrap()
             .body;
-        assert!(machine.frames().iter().any(|frame|matches!(frame,Frame::Body(frame) if active.bodies[frame.body].node==raw && frame.meanings==[fipe::ir::Type::Meaning{index:integer,arguments:vec![]}])));
+        assert!(machine.frames().iter().any(|frame|matches!(frame,Frame::Body(frame) if active.bodies[frame.body].node==raw && frame.meanings==[fipe::hir::Type::Meaning{index:integer,arguments:vec![]}])));
         let outcome = machine.reply(
             &program,
             Reply::Value(Ok(if wrong {
@@ -2612,14 +2612,14 @@ fn observe_inherited_witness_frames(
     visited: &mut Vec<usize>,
     own_seen: &mut bool,
 ) {
-    use fipe::{ir, vm::Frame};
+    use fipe::{hir, vm::Frame};
     let joined = machine.program().expect("joined runtime tests");
     for frame in machine.frames() {
         let Frame::Body(frame) = frame else { continue };
         if own.is_some_and(|test| joined.tests[test] == Some(frame.body)) {
             assert_eq!(
                 frame.meanings,
-                [ir::Type::Meaning {
+                [hir::Type::Meaning {
                     index: local_box,
                     arguments: vec![]
                 }],
@@ -2631,7 +2631,7 @@ fn observe_inherited_witness_frames(
             if joined.tests[test] == Some(frame.body) {
                 assert_eq!(
                     frame.meanings,
-                    [ir::Type::Meaning {
+                    [hir::Type::Meaning {
                         index: local_box,
                         arguments: vec![]
                     }]
@@ -3478,7 +3478,7 @@ fn raw_file_formal_sites(
 #[test]
 fn raw_file_formal_aliases_reuse_owned_slots_and_keep_replay_arguments() {
     use fipe::{
-        check, compile, decl::Declarations, embed::Outcome, ir, lex::lex,
+        check, compile, decl::Declarations, embed::Outcome, hir, lex::lex,
         parse::parse, value::Value, vm::Machine,
     };
     // Keep the original nested File fixture byte-for-byte; this is a companion identity oracle.
@@ -3512,34 +3512,34 @@ fn raw_file_formal_aliases_reuse_owned_slots_and_keep_replay_arguments() {
             })
             .expect("canonical raw g definition");
         let mut node = definition.body;
-        while let ir::Kind::Block(parts) = &tables.nodes[node].kind {
+        while let hir::Kind::Block(parts) = &tables.nodes[node].kind {
             let [part] = parts.as_slice() else {
                 panic!("single raw g body")
             };
             node = *part;
         }
-        let ir::Kind::Function { arms, .. } = &tables.nodes[node].kind else {
+        let hir::Kind::Function { arms, .. } = &tables.nodes[node].kind else {
             panic!("raw g function")
         };
-        let ir::PatternKind::Slot(seed_slot) = arms[0].patterns[0].kind else {
+        let hir::PatternKind::Slot(seed_slot) = arms[0].patterns[0].kind else {
             panic!("actual first formal slot")
         };
         assert_eq!(tables.slots[seed_slot].name, Some((namespace, seed_site)));
         assert_eq!(tables.slots.iter().filter(|slot| slot.name == Some((namespace, seed_site))).count(), 1, "auxiliary snapshots cannot allocate/publish a duplicate raw formal");
         assert!(
-            matches!(&tables.slots[seed_slot].ty, ir::Type::Meaning { arguments, .. } if arguments == &definition.parameters.iter().copied().map(ir::Type::Parameter).collect::<Vec<_>>())
+            matches!(&tables.slots[seed_slot].ty, hir::Type::Meaning { arguments, .. } if arguments == &definition.parameters.iter().copied().map(hir::Type::Parameter).collect::<Vec<_>>())
         );
         let mut replay_reads = 0;
         for node in &tables.nodes {
             if node.namespace != namespace || node.span != seed_read_site {
                 continue;
             }
-            if let ir::Kind::Local { slot, .. }
-            | ir::Kind::Capture { slot, .. } = &node.kind
+            if let hir::Kind::Local { slot, .. }
+            | hir::Kind::Capture { slot, .. } = &node.kind
             {
                 assert_eq!(tables.slots[*slot].ty, node.ty, "default seed reads use the correctly typed supplied earlier-call slot");
                 if *slot != seed_slot {
-                    assert!(tables.nodes.iter().any(|call| matches!(&call.kind, ir::Kind::Call { slots, .. } if slots.first() == Some(slot))), "replay override is the actual first earlier-call argument slot");
+                    assert!(tables.nodes.iter().any(|call| matches!(&call.kind, hir::Kind::Call { slots, .. } if slots.first() == Some(slot))), "replay override is the actual first earlier-call argument slot");
                 }
                 replay_reads += 1;
             }
@@ -3564,11 +3564,11 @@ fn raw_file_formal_aliases_reuse_owned_slots_and_keep_replay_arguments() {
 }
 
 fn local_inherited_test_identities(
-    unit: &fipe::ir::Unit,
+    unit: &fipe::hir::Unit,
     program: &fipe::mir::Program,
     source: &str,
-) -> (usize, usize, usize, Vec<fipe::ir::Type>) {
-    use fipe::ir;
+) -> (usize, usize, usize, Vec<fipe::hir::Type>) {
+    use fipe::hir;
     let tables = program.tables.borrow();
     let host = tables
         .namespaces
@@ -3603,7 +3603,7 @@ fn local_inherited_test_identities(
     };
     let base = test("self.len > 0");
     let derived = test("self.len < 3");
-    let expected = vec![ir::Type::Meaning {
+    let expected = vec![hir::Type::Meaning {
         index: host_box,
         arguments: vec![],
     }];
@@ -3612,11 +3612,11 @@ fn local_inherited_test_identities(
         let mut pending = vec![&entry.predicate];
         while let Some(predicate) = pending.pop() {
             match predicate {
-                ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                     pending.extend(parts);
                 }
-                ir::Predicate::Not(inner) => pending.push(inner),
-                ir::Predicate::Test { index, meanings }
+                hir::Predicate::Not(inner) => pending.push(inner),
+                hir::Predicate::Test { index, meanings }
                     if [base, derived].contains(index) =>
                 {
                     assert_eq!(meanings, &expected, "every local inherited/own leaf uses Host Box, never shadow main Box or prelude.T");
@@ -3634,7 +3634,7 @@ fn local_inherited_test_identities(
 fn observe_host_nominal_tests(
     machine: &fipe::vm::Machine,
     tests: [usize; 2],
-    expected: &[fipe::ir::Type],
+    expected: &[fipe::hir::Type],
     visited: &mut Vec<usize>,
 ) {
     use fipe::vm::Frame;
@@ -3989,7 +3989,7 @@ fn host41_packed_rows(
         .flat_map(|dispatch| &dispatch.rows)
         .filter(|row| {
             matches!(&row.receiver,
-                fipe::ir::Type::Meaning { index, .. } if *index == meaning)
+                fipe::hir::Type::Meaning { index, .. } if *index == meaning)
         })
         .map(|row| &row.target)
         .collect();
@@ -4000,7 +4000,7 @@ fn host41_packed_rows(
     for target in targets {
         assert!(
             matches!(target,
-                fipe::ir::Implementation::Definition { index, .. }
+                fipe::hir::Implementation::Definition { index, .. }
                     if *index == definition),
             "{origin:?}/{route:?}: row -> inspect definition: {target:?}"
         );
@@ -4541,7 +4541,7 @@ fn lexical_reentry_default_ir(
     inner_site: fipe::token::Span,
     f: usize,
 ) {
-    use fipe::ir::Kind;
+    use fipe::hir::Kind;
     let tables = program.tables.borrow();
     let mut defaults = Vec::new();
     for node in &tables.nodes {

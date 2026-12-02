@@ -1,7 +1,7 @@
 use super::{
-    free_parameters, ir, lines, owner, Body, Contribution, DefinitionInput,
-    Index, Origin, Prepared, Rc, Readiness, Scope, Source, String, Type,
-    TypeName, Vec,
+    free_parameters, hir, hir::Unit, lines, owner, Body, Contribution,
+    DefinitionInput, Index, Origin, Prepared, Rc, Readiness, Scope, Source,
+    String, Type, TypeName, Vec,
 };
 
 impl Index {
@@ -235,7 +235,7 @@ impl Index {
         declarations: &crate::decl::Declarations,
         files: &[(String, crate::ast::Module)],
         cache: &crate::typed::files::FileCache,
-    ) -> ir::Unit {
+    ) -> hir::Unit {
         let prepared = self
             .prepare(
                 (module, self.home.clone().unwrap_or(Origin::This)),
@@ -607,7 +607,7 @@ impl Index {
         scopes
     }
 
-    pub(crate) fn emit_prepared(&mut self, prepared: Prepared<'_>) -> ir::Unit {
+    pub(crate) fn emit_prepared(&mut self, prepared: Prepared<'_>) -> Unit {
         let Prepared {
             sources,
             definitions,
@@ -630,7 +630,7 @@ impl Index {
             for dispatch in &source.typed.dispatch {
                 let key = (dispatch.name.clone(), dispatch.receiverless);
                 if !self.dispatch.contains_key(&key) {
-                    let index = self.store.push_dispatch(ir::Dispatch {
+                    let index = self.store.push_dispatch(hir::Dispatch {
                         label: dispatch.name.clone(),
                         rows: Vec::new(),
                     });
@@ -655,7 +655,7 @@ impl Index {
         let main_kind =
             self.sequence(&sources[0], &scopes[0], &sources[0].roots);
         let main = match main_kind {
-            ir::Kind::Block(lines) => lines,
+            hir::Kind::Block(lines) => lines,
             kind => {
                 let ty = sources[0].typed.main.as_ref().expect("main type");
                 alloc::vec![self.source_node(
@@ -699,7 +699,7 @@ impl Index {
             self.undeclared(sources[0].declarations)
         );
         let plan = self.store.tables().entries[entry_start..].to_vec();
-        ir::Unit {
+        hir::Unit {
             assessment: None,
             tables: self.store.unit(),
             written_members: None,
@@ -781,10 +781,10 @@ impl Index {
                     unreachable!("file initializer has a File origin")
                 };
                 let kind = self.sequence(source, scope, &source.roots);
-                let ir::Kind::Block(lines) = kind else {
+                let hir::Kind::Block(lines) = kind else {
                     unreachable!("module sequence")
                 };
-                self.store.push_module(ir::Module {
+                self.store.push_module(hir::Module {
                     label: label.clone(),
                     lines,
                 });
@@ -798,18 +798,18 @@ impl Index {
         index: usize,
         cast: &crate::typed::Cast,
         value: usize,
-    ) -> (ir::Type, ir::Kind) {
+    ) -> (hir::Type, hir::Kind) {
         let from = self.source_ty(source, &cast.from);
         let to = self.source_ty(source, &cast.to);
         let kind = if cast.row == crate::typed::CastRow::Pack {
-            ir::Kind::Pack { tag: from, value }
+            hir::Kind::Pack { tag: from, value }
         } else {
             let row = match cast.row {
-                crate::typed::CastRow::Number => ir::CastRow::Number,
-                crate::typed::CastRow::Read => ir::CastRow::Read,
-                crate::typed::CastRow::Show => ir::CastRow::Show,
-                crate::typed::CastRow::Codec => ir::CastRow::Codec,
-                crate::typed::CastRow::Bytes => ir::CastRow::Bytes,
+                crate::typed::CastRow::Number => hir::CastRow::Number,
+                crate::typed::CastRow::Read => hir::CastRow::Read,
+                crate::typed::CastRow::Show => hir::CastRow::Show,
+                crate::typed::CastRow::Codec => hir::CastRow::Codec,
+                crate::typed::CastRow::Bytes => hir::CastRow::Bytes,
                 crate::typed::CastRow::Pack => unreachable!(),
             };
             let operation = cast.operation.as_ref().map(|operation| {
@@ -822,7 +822,7 @@ impl Index {
                     Some(value),
                 )
             });
-            ir::Kind::Cast {
+            hir::Kind::Cast {
                 operation,
                 row,
                 from,
@@ -873,7 +873,7 @@ impl Index {
             let mut body = definition.body;
             loop {
                 let next = match &self.store.tables().nodes[body].kind {
-                    ir::Kind::Block(parts) if parts.len() == 1 => {
+                    hir::Kind::Block(parts) if parts.len() == 1 => {
                         Some(parts[0])
                     }
                     _ => None,
@@ -881,7 +881,7 @@ impl Index {
                 let Some(next) = next else { break };
                 body = next;
             }
-            if let ir::Kind::Function {
+            if let hir::Kind::Function {
                 parameters, hidden, ..
             } = &mut self.store.node_mut(body).kind
             {
@@ -899,11 +899,11 @@ impl Index {
         let tables = self.store.tables();
         let mut generic = Vec::new();
         for node in scope.nodes.iter().flatten().copied() {
-            let ir::Kind::Bind { pattern, value } = &tables.nodes[node].kind
+            let hir::Kind::Bind { pattern, value } = &tables.nodes[node].kind
             else {
                 continue;
             };
-            let ir::PatternKind::Slot(slot) = pattern.kind else {
+            let hir::PatternKind::Slot(slot) = pattern.kind else {
                 continue;
             };
             let signature = &tables.slots[slot];
@@ -911,11 +911,11 @@ impl Index {
                 continue;
             }
             let mut body = *value;
-            while let ir::Kind::Block(parts) = &tables.nodes[body].kind {
+            while let hir::Kind::Block(parts) = &tables.nodes[body].kind {
                 let [part] = parts.as_slice() else { break };
                 body = *part;
             }
-            if matches!(tables.nodes[body].kind, ir::Kind::Function { .. }) {
+            if matches!(tables.nodes[body].kind, hir::Kind::Function { .. }) {
                 generic.push((
                     body,
                     signature.parameters.clone(),
@@ -925,7 +925,7 @@ impl Index {
         }
         drop(tables);
         for (body, parameters, hidden) in generic {
-            if let ir::Kind::Function {
+            if let hir::Kind::Function {
                 parameters: stored,
                 hidden: stored_hidden,
                 ..
@@ -945,7 +945,7 @@ impl Index {
     )]
     fn lambda_captures(
         scope: &Scope,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         functions: &[usize],
         sites: &alloc::collections::BTreeMap<usize, crate::token::Span>,
         captures: &mut alloc::collections::BTreeMap<usize, Vec<usize>>,
@@ -956,12 +956,12 @@ impl Index {
             .iter()
             .flatten()
             .filter_map(|node| match &tables.nodes[*node].kind {
-                ir::Kind::Bind { pattern, value } => match pattern.kind {
-                    ir::PatternKind::Slot(slot)
+                hir::Kind::Bind { pattern, value } => match pattern.kind {
+                    hir::PatternKind::Slot(slot)
                         if !tables.slots[slot].hidden.is_empty() =>
                     {
                         let mut body = *value;
-                        while let ir::Kind::Block(parts) =
+                        while let hir::Kind::Block(parts) =
                             &tables.nodes[body].kind
                         {
                             let [part] = parts.as_slice() else { break };
@@ -1014,7 +1014,7 @@ impl Index {
             .flatten()
             .copied()
             .filter(|index| {
-                matches!(tables.nodes[*index].kind, ir::Kind::Function { .. })
+                matches!(tables.nodes[*index].kind, hir::Kind::Function { .. })
             })
             .collect();
         let Some(first) = functions.first() else {
@@ -1040,7 +1040,7 @@ impl Index {
                 (node.namespace == namespace
                     && matches!(
                         node.kind,
-                        ir::Kind::Local { .. } | ir::Kind::Capture { .. }
+                        hir::Kind::Local { .. } | hir::Kind::Capture { .. }
                     ))
                 .then_some((index, false))
             },
@@ -1065,8 +1065,8 @@ impl Index {
                 enclosing.push(index);
                 continue;
             }
-            let (ir::Kind::Local { slot, meanings }
-            | ir::Kind::Capture { slot, meanings }) =
+            let (hir::Kind::Local { slot, meanings }
+            | hir::Kind::Capture { slot, meanings }) =
                 tables.nodes[index].kind.clone()
             else {
                 unreachable!()
@@ -1086,7 +1086,7 @@ impl Index {
                 }
             }
             if outside {
-                external.push((index, ir::Kind::Capture { slot, meanings }));
+                external.push((index, hir::Kind::Capture { slot, meanings }));
             }
         }
         Self::lambda_captures(
@@ -1101,7 +1101,7 @@ impl Index {
             self.store.node_mut(index).kind = kind;
         }
         for function in functions {
-            if let ir::Kind::Function {
+            if let hir::Kind::Function {
                 captures: stored, ..
             } = &mut self.store.node_mut(function).kind
             {
@@ -1226,7 +1226,7 @@ impl Index {
                         source,
                         input.body_span,
                         &scheme.ty,
-                        ir::Kind::Block(Vec::new()),
+                        hir::Kind::Block(Vec::new()),
                     )
                 },
                 |value| scope.expression(value),
@@ -1259,7 +1259,7 @@ impl Index {
         let slot = scope.slots[&site];
         let signature = self.store.tables().slots[slot].clone();
         let namespace = self.namespace(&source.home);
-        let index = self.store.push_definition(ir::Definition {
+        let index = self.store.push_definition(hir::Definition {
             derived_default: false,
             namespace,
             label,
@@ -1281,7 +1281,7 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         lines: &[crate::ast::ExprId],
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         let mut parts = Vec::new();
         for (index, id) in lines.iter().enumerate() {
             if let crate::ast::ExprKind::Bind { pattern, value, .. } =
@@ -1292,17 +1292,17 @@ impl Index {
                 if let Some(rebuild) = source.typed.rebuilds.get(&site) {
                     let remainder =
                         self.sequence(source, scope, &lines[index + 1..]);
-                    let ir::Kind::Block(tail) = &remainder else {
+                    let hir::Kind::Block(tail) = &remainder else {
                         unreachable!("sequence is a block")
                     };
-                    let ty = tail.last().map_or(ir::Type::Unit, |node| {
+                    let ty = tail.last().map_or(hir::Type::Unit, |node| {
                         self.store.tables().nodes[*node].ty.clone()
                     });
                     let body =
                         self.source_node(source, span, &Type::Unit, remainder);
                     self.store.node_mut(body).ty = ty;
                     let pattern = self.pattern(source, scope, pattern);
-                    let kind = ir::Kind::Lift {
+                    let kind = hir::Kind::Lift {
                         pattern,
                         value: scope.expression(value),
                         body,
@@ -1315,7 +1315,7 @@ impl Index {
             }
             parts.push(scope.expression(*id));
         }
-        ir::Kind::Block(parts)
+        hir::Kind::Block(parts)
     }
 }
 

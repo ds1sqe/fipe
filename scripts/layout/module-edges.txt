@@ -6,8 +6,8 @@ admission compile
 admission decl
 admission documentation
 admission embed
+admission hir
 admission infer
-admission ir
 admission lex
 admission library
 admission meter
@@ -34,7 +34,7 @@ ast codec
 ast token
 capture ast
 capture codec
-capture ir
+capture hir
 capture meter
 capture resolve
 capture token
@@ -47,8 +47,8 @@ check compile
 check decl
 check embed
 check frame
+check hir
 check infer
-check ir
 check limits
 check meter
 check mir
@@ -62,7 +62,7 @@ codec meter
 codec token
 compile capture
 compile codec
-compile ir
+compile hir
 compile meter
 compile mir
 compile resolve
@@ -90,6 +90,11 @@ frame resolve
 frame token
 frame typed
 frame types
+hir codec
+hir meter
+hir resolve
+hir token
+hir typed
 infer ast
 infer codec
 infer decl
@@ -103,11 +108,6 @@ infer resolve
 infer token
 infer typed
 infer types
-ir codec
-ir meter
-ir resolve
-ir token
-ir typed
 lex documentation
 lex token
 library ast
@@ -128,7 +128,7 @@ limits types
 meter token
 mir capture
 mir codec
-mir ir
+mir hir
 mir typed
 mir value
 parse ast
@@ -149,8 +149,8 @@ session decl
 session documentation
 session embed
 session frame
+session hir
 session infer
-session ir
 session lex
 session library
 session meter
@@ -171,13 +171,13 @@ types codec
 types parse
 types resolve
 types token
-value ir
+value hir
 value meter
 value token
 vm capture
 vm compile
 vm embed
-vm ir
+vm hir
 vm meter
 vm mir
 vm token

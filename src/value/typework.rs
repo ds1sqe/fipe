@@ -1,5 +1,5 @@
 use crate::{
-    ir::{self, owned::Forest, Type},
+    hir::{self, owned::Forest, Type},
     meter::{RunBound, RunMeter},
     value::Reason,
 };
@@ -39,13 +39,13 @@ impl Work {
         self.ordinary_resources = ordinary;
         self
     }
-    pub const fn charges_resources(&self, tables: &ir::Tables) -> bool {
+    pub const fn charges_resources(&self, tables: &hir::Tables) -> bool {
         tables.has_resources && !self.ordinary_resources
     }
     pub fn render(
         &self,
         value: &crate::value::Value,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Result<alloc::string::String, Reason> {
         if !self.is_bounded() {
             return Ok(crate::value::structural::show(value, tables));
@@ -248,7 +248,7 @@ pub fn materialize(
     ty: &Type,
     parameters: &[usize],
     arguments: &[Type],
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
     map: &mut impl FnMut(usize) -> Result<usize, Reason>,
 ) -> Result<Forest, Reason> {
@@ -262,7 +262,7 @@ pub fn materialize(
 pub fn materialize_bound<'a>(
     ty: &'a Type,
     bindings: &[(usize, &'a Type)],
-    tables: &'a ir::Tables,
+    tables: &'a hir::Tables,
     work: &Work,
     sessions: bool,
     map: &mut impl FnMut(usize) -> Result<usize, Reason>,
@@ -296,7 +296,7 @@ pub fn materialize_bound<'a>(
 
 fn fixed_session<'a>(
     ty: &'a Type,
-    tables: &'a ir::Tables,
+    tables: &'a hir::Tables,
     work: &Work,
 ) -> Result<&'a Type, Reason> {
     let mut next = ty;
@@ -324,7 +324,7 @@ fn fixed_session<'a>(
 fn read_type<'a>(
     ty: &'a Type,
     substitute: bool,
-    environment: (&[(usize, &'a Type)], &'a ir::Tables),
+    environment: (&[(usize, &'a Type)], &'a hir::Tables),
     sessions: bool,
     work: &Work,
     map: &mut impl FnMut(usize) -> Result<usize, Reason>,
@@ -571,7 +571,7 @@ pub fn equal_current(a: &Type, b: &Type, work: &Work) -> Result<bool, Reason> {
 pub fn substitute_bindings(
     ty: &Type,
     bindings: &[(usize, Type)],
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<Type, Reason> {
     let ordinary = work.independent();
@@ -593,7 +593,7 @@ pub fn substitute_bindings(
 }
 
 pub mod predicate {
-    use super::{ir, materialize_bound, Box, Forest, Reason, Work};
+    use super::{hir, materialize_bound, Box, Forest, Reason, Work};
     use alloc::vec;
 
     #[derive(Clone, Copy)]
@@ -604,7 +604,7 @@ pub mod predicate {
         Not,
     }
     enum PredicateCopy<'a> {
-        Read(&'a ir::Predicate),
+        Read(&'a hir::Predicate),
         Finish(PredicateShape, usize),
     }
 
@@ -614,11 +614,11 @@ pub mod predicate {
         reason = "one worklist copy with an arm per predicate variant"
     )]
     pub fn copy_predicate(
-        predicate: &ir::Predicate,
-        tables: &ir::Tables,
+        predicate: &hir::Predicate,
+        tables: &hir::Tables,
         work: &Work,
-    ) -> Result<crate::ir::owned::Predicates, Reason> {
-        use crate::ir::owned::Predicates;
+    ) -> Result<crate::hir::owned::Predicates, Reason> {
+        use crate::hir::owned::Predicates;
         work.pay(1)?;
         work.edges(1)?;
         let mut jobs = vec![PredicateCopy::Read(predicate)];
@@ -633,17 +633,19 @@ pub mod predicate {
                 PredicateCopy::Read(predicate) => {
                     work.nodes(1)?;
                     match predicate {
-                        ir::Predicate::All(parts)
-                        | ir::Predicate::Any(parts) => {
+                        hir::Predicate::All(parts)
+                        | hir::Predicate::Any(parts) => {
                             work.pay(
                                 u64::try_from(parts.len()).unwrap_or(u64::MAX),
                             )?;
-                            let shape =
-                                if matches!(predicate, ir::Predicate::All(_)) {
-                                    PredicateShape::All
-                                } else {
-                                    PredicateShape::Any
-                                };
+                            let shape = if matches!(
+                                predicate,
+                                hir::Predicate::All(_)
+                            ) {
+                                PredicateShape::All
+                            } else {
+                                PredicateShape::Any
+                            };
                             work.edges(
                                 parts
                                     .len()
@@ -658,7 +660,7 @@ pub mod predicate {
                                 parts.iter().rev().map(PredicateCopy::Read),
                             );
                         }
-                        ir::Predicate::Function { parameter, result } => {
+                        hir::Predicate::Function { parameter, result } => {
                             work.edges(3)?;
                             work.pay(2)?;
                             jobs.push(PredicateCopy::Finish(
@@ -668,7 +670,7 @@ pub mod predicate {
                             jobs.push(PredicateCopy::Read(result));
                             jobs.push(PredicateCopy::Read(parameter));
                         }
-                        ir::Predicate::Not(inner) => {
+                        hir::Predicate::Not(inner) => {
                             work.pay(1)?;
                             work.edges(2)?;
                             jobs.push(PredicateCopy::Finish(
@@ -677,13 +679,13 @@ pub mod predicate {
                             ));
                             jobs.push(PredicateCopy::Read(inner));
                         }
-                        ir::Predicate::Nonzero { when_integer } => {
+                        hir::Predicate::Nonzero { when_integer } => {
                             work.pay(1)?;
-                            done.0.push(ir::Predicate::Nonzero {
+                            done.0.push(hir::Predicate::Nonzero {
                                 when_integer: *when_integer,
                             });
                         }
-                        ir::Predicate::Test { index, meanings } => {
+                        hir::Predicate::Test { index, meanings } => {
                             work.pay(
                                 u64::try_from(meanings.len())
                                     .unwrap_or(u64::MAX),
@@ -703,7 +705,7 @@ pub mod predicate {
                                 );
                             }
                             work.pay(1)?;
-                            done.0.push(ir::Predicate::Test {
+                            done.0.push(hir::Predicate::Test {
                                 index: *index,
                                 meanings: core::mem::take(&mut copied.0),
                             });
@@ -713,18 +715,18 @@ pub mod predicate {
                 PredicateCopy::Finish(shape, count) => {
                     let mut parts = done.0.split_off(done.0.len() - count);
                     let copied = match shape {
-                        PredicateShape::All => ir::Predicate::All(parts),
-                        PredicateShape::Any => ir::Predicate::Any(parts),
+                        PredicateShape::All => hir::Predicate::All(parts),
+                        PredicateShape::Any => hir::Predicate::Any(parts),
                         PredicateShape::Function => {
                             let result = parts.pop().expect("predicate result");
                             let parameter =
                                 parts.pop().expect("predicate parameter");
-                            ir::Predicate::Function {
+                            hir::Predicate::Function {
                                 parameter: Box::new(parameter),
                                 result: Box::new(result),
                             }
                         }
-                        PredicateShape::Not => ir::Predicate::Not(Box::new(
+                        PredicateShape::Not => hir::Predicate::Not(Box::new(
                             parts.pop().expect("predicate part"),
                         )),
                     };
@@ -749,7 +751,7 @@ pub fn types_equal(
 /// to the event's immutable catalog, not to a producer snapshot copy.
 pub fn copy_type(ty: &Type, meter: &Rc<RunMeter>) -> Result<Forest, RunBound> {
     let work = Work::bounded(Rc::clone(meter));
-    materialize(ty, &[], &[], &ir::Tables::default(), &work, &mut Ok)
+    materialize(ty, &[], &[], &hir::Tables::default(), &work, &mut Ok)
         .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
 
@@ -757,7 +759,7 @@ pub fn project_type(
     ty: &Type,
     parameters: &[usize],
     arguments: &[Type],
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: &Rc<RunMeter>,
 ) -> Result<Forest, RunBound> {
     let work = Work::bounded(Rc::clone(meter));
@@ -773,18 +775,18 @@ pub fn bound_type(
     substitute_bindings(
         ty,
         bindings,
-        &ir::Tables::default(),
+        &hir::Tables::default(),
         &Work::bounded(Rc::clone(meter)),
     )
     .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
 
 pub fn predicates_equal(
-    a: &ir::Predicate,
-    b: &ir::Predicate,
+    a: &hir::Predicate,
+    b: &hir::Predicate,
     meter: &Rc<RunMeter>,
 ) -> Result<bool, RunBound> {
-    use ir::Predicate as P;
+    use hir::Predicate as P;
     let work = Work::bounded(Rc::clone(meter));
     let result = (|| {
         work.edges(1)?;
@@ -852,11 +854,11 @@ pub fn predicates_equal(
 }
 
 pub fn copy_predicate(
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     meter: &Rc<RunMeter>,
-) -> Result<crate::ir::owned::Predicates, RunBound> {
+) -> Result<crate::hir::owned::Predicates, RunBound> {
     let work = Work::bounded(Rc::clone(meter));
-    predicate::copy_predicate(predicate, &ir::Tables::default(), &work)
+    predicate::copy_predicate(predicate, &hir::Tables::default(), &work)
         .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
 }
 

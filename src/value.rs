@@ -14,7 +14,7 @@ pub mod structural;
 pub mod text;
 pub(crate) mod typework;
 
-use crate::{ir, token::Magnitude};
+use crate::{hir, token::Magnitude};
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::fmt;
 
@@ -84,7 +84,7 @@ impl Value {
     }
 }
 
-pub use crate::ir::owned::Meaning;
+pub use crate::hir::owned::Meaning;
 
 /// An immutable packed payload. Its types describe the captured source context;
 /// they are not current-table identities or permission to use a resource.
@@ -122,8 +122,8 @@ impl Packed {
     /// closure captures and filled spots. The borrowed payload stays with its owner.
     #[must_use]
     pub fn from_data(
-        source: ir::Type,
-        target: ir::Type,
+        source: hir::Type,
+        target: hir::Type,
         value: &Value,
     ) -> Option<Self> {
         Self::data_roots(
@@ -163,12 +163,12 @@ impl Packed {
     /// The original payload type, using indices of its captured source context.
     /// This description alone is not a current-table identity or resource proof.
     #[must_use]
-    pub fn source_type(&self) -> &ir::Type {
+    pub fn source_type(&self) -> &hir::Type {
         self.source.as_type()
     }
     /// The packed contract, in the same captured index context as the source.
     #[must_use]
-    pub fn target_type(&self) -> &ir::Type {
+    pub fn target_type(&self) -> &hir::Type {
         self.target.as_type()
     }
     /// Borrow the exact immutable payload; no mutable view can alter its association.
@@ -183,8 +183,8 @@ impl Packed {
         self.association.as_deref()
     }
     pub(crate) fn checked(
-        source: ir::Type,
-        target: ir::Type,
+        source: hir::Type,
+        target: hir::Type,
         value: Value,
         bindings: Vec<(usize, Rc<()>)>,
     ) -> Self {
@@ -198,7 +198,7 @@ impl Packed {
 }
 impl PartialEq for Packed {
     fn eq(&self, other: &Self) -> bool {
-        ir::owned::type_equal(self.source_type(), other.source_type())
+        hir::owned::type_equal(self.source_type(), other.source_type())
             && self.value == other.value
     }
 }
@@ -228,7 +228,7 @@ pub struct Record {
 pub struct Closure {
     pub body: usize,
     pub captures: Vec<Value>,
-    pub meanings: Vec<ir::Type>,
+    pub meanings: Vec<hir::Type>,
     pub filled: Vec<Value>,
     /// The tests its calls run on their arguments before the body: an
     /// open function entry's parameter limits.
@@ -237,7 +237,7 @@ pub struct Closure {
 
 impl Drop for Closure {
     fn drop(&mut self) {
-        drop(ir::owned::Forest(core::mem::take(&mut self.meanings)));
+        drop(hir::owned::Forest(core::mem::take(&mut self.meanings)));
         drop(resource::Values(core::mem::take(&mut self.captures)));
         drop(resource::Values(core::mem::take(&mut self.filled)));
     }
@@ -256,7 +256,7 @@ impl Drop for Closure {
 pub struct Guard {
     pub spot: usize,
     pub entry: usize,
-    pub predicate: ir::Predicate,
+    pub predicate: hir::Predicate,
     /// Creator-owned witnesses used when a guard reaches a limit test.
     pub witnesses: Rc<[(usize, Rc<Meaning>)]>,
 }
@@ -265,9 +265,9 @@ impl Drop for Guard {
     fn drop(&mut self) {
         let predicate = core::mem::replace(
             &mut self.predicate,
-            ir::Predicate::All(Vec::new()),
+            hir::Predicate::All(Vec::new()),
         );
-        drop(ir::owned::Predicates(alloc::vec![predicate]));
+        drop(hir::owned::Predicates(alloc::vec![predicate]));
     }
 }
 
@@ -349,7 +349,7 @@ pub struct Prelude {
 
 impl Prelude {
     #[must_use]
-    pub fn new(tables: &ir::Tables) -> Self {
+    pub fn new(tables: &hir::Tables) -> Self {
         let prelude = tables.prelude_namespace;
         let find = |label: &str| {
             tables.meanings.iter().position(|meaning| {

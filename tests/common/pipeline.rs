@@ -2,7 +2,7 @@ use fipe::{
     ast::Module,
     check, compile,
     decl::Declarations,
-    ir,
+    hir,
     lex::lex,
     mir::{self, Body, Program},
     parse::parse,
@@ -14,7 +14,7 @@ pub fn module(text: &str) -> Module {
 }
 
 /// From `tests/mir.rs`.
-pub fn checked(source: &str) -> ir::Unit {
+pub fn checked(source: &str) -> hir::Unit {
     let module = parse(lex(source)).unwrap();
     check::check(
         &module,
@@ -26,7 +26,7 @@ pub fn checked(source: &str) -> ir::Unit {
 }
 
 /// From `tests/mir.rs`.
-pub fn program(source: &str) -> (ir::Unit, mir::Program) {
+pub fn program(source: &str) -> (hir::Unit, mir::Program) {
     let unit = checked(source);
     let program = compile::compile(&unit);
     (unit, program)

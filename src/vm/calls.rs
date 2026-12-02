@@ -10,23 +10,23 @@ use super::{
 use crate::typed::lowering::Derived;
 use crate::{
     compile::dispatch::Selected,
-    ir, mir,
+    hir, mir,
     mir::Callee,
     value::{typework, Closure, Reason, Value},
 };
 use alloc::{format, rc::Rc, vec::Vec};
 
-pub const fn receiver_row(receiver: ir::Type) -> ir::DispatchRow {
-    ir::DispatchRow {
+pub const fn receiver_row(receiver: hir::Type) -> hir::DispatchRow {
+    hir::DispatchRow {
         input_contract: None,
-        ty: ir::Type::Unit,
+        ty: hir::Type::Unit,
         declared_arity: None,
         receiver,
         receiver_spot: Some(0),
         argument: None,
-        target: ir::Implementation::Derived {
+        target: hir::Implementation::Derived {
             kind: Derived::Default,
-            ty: ir::Type::Unit,
+            ty: hir::Type::Unit,
         },
     }
 }
@@ -36,11 +36,11 @@ pub const fn receiver_row(receiver: ir::Type) -> ir::DispatchRow {
 pub fn adapter_prefix(
     program: &mir::Program,
     adapter: &mir::ReceiverAdapter,
-    row: &ir::DispatchRow,
-    bindings: &[(usize, ir::Type)],
+    row: &hir::DispatchRow,
+    bindings: &[(usize, hir::Type)],
     work: &typework::Work,
-) -> Result<crate::ir::owned::Forest, Reason> {
-    use crate::ir::owned::Forest;
+) -> Result<crate::hir::owned::Forest, Reason> {
+    use crate::hir::owned::Forest;
     let tables = program.tables.borrow();
     let invalid = || Reason::Host("invalid selected receiver adapter".into());
     let body = program.bodies.get(adapter.body).ok_or_else(invalid)?;
@@ -56,7 +56,7 @@ pub fn adapter_prefix(
         typework::substitute_bindings(&row.receiver, bindings, &tables, work)?;
     types.0.push(receiver);
     let mut operation = Forest::default();
-    if let ir::Implementation::Definition { meanings, .. } = &row.target {
+    if let hir::Implementation::Definition { meanings, .. } = &row.target {
         work.nodes(1)?;
         work.edges(meanings.len())?;
         for ty in meanings {
@@ -81,7 +81,7 @@ pub fn adapter_prefix(
         work.edges(hidden.len())?;
         for id in hidden {
             let ty = typework::substitute_bindings(
-                &ir::Type::Parameter(*id),
+                &hir::Type::Parameter(*id),
                 bindings,
                 &tables,
                 work,
@@ -103,7 +103,7 @@ pub enum Invoke {
     Body {
         body: usize,
         args: Vec<Value>,
-        meanings: Vec<ir::Type>,
+        meanings: Vec<hir::Type>,
         shape: Option<super::shape::InvocationShape>,
     },
     /// An unset monomorphic value member, computed into its global slot.
@@ -151,14 +151,14 @@ impl Machine {
         callee: &Callee,
         receiver_spot: Option<usize>,
         args: Vec<Value>,
-        meanings: Vec<ir::Type>,
-        result: ir::Type,
+        meanings: Vec<hir::Type>,
+        result: hir::Type,
         shape: Option<super::shape::InvocationShape>,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        let mut result = crate::ir::owned::Forest(alloc::vec![result]);
-        let mut meanings = crate::ir::owned::Forest(meanings);
+        let mut result = crate::hir::owned::Forest(alloc::vec![result]);
+        let mut meanings = crate::hir::owned::Forest(meanings);
         let fault = |reason| Self::fault(program, node, reason);
         match callee {
             Callee::Body(body) => {
@@ -215,7 +215,7 @@ impl Machine {
             Callee::Derived { kind, ty } => {
                 let ty = { self.substitute(program, ty).map_err(&fault)? };
                 let checked = self.has_checked_context();
-                let mut owned = crate::ir::owned::Forest(alloc::vec![ty]);
+                let mut owned = crate::hir::owned::Forest(alloc::vec![ty]);
                 let projected = if checked && !matches!(kind, Derived::Default)
                 {
                     let work = self.resource_work().independent();
@@ -247,7 +247,7 @@ impl Machine {
                 self.start(program, Pending::Walk(walk), start)
             }
             Callee::Dispatch { member, witness } => {
-                let mut types = crate::ir::owned::Forest::default();
+                let mut types = crate::hir::owned::Forest::default();
                 let receiver = match witness {
                     mir::Witness::Value(operand) => {
                         let value =
@@ -315,7 +315,7 @@ impl Machine {
     fn align_receiver(
         args: &mut [Value],
         source: Option<usize>,
-        row: &crate::ir::DispatchRow,
+        row: &crate::hir::DispatchRow,
     ) {
         if let Some(from) = source {
             let to = row.receiver_spot.expect("a value row has a receiver");
@@ -333,7 +333,7 @@ impl Machine {
         program: &mir::Program,
         op: usize,
         args: Vec<Value>,
-        result: Option<ir::Type>,
+        result: Option<hir::Type>,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
@@ -427,12 +427,12 @@ impl Machine {
         selected: &Selected,
         source_receiver: Option<usize>,
         mut args: Vec<Value>,
-        result: ir::Type,
-        mut callable: crate::ir::owned::Forest,
+        result: hir::Type,
+        mut callable: crate::hir::owned::Forest,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
-        let mut result = crate::ir::owned::Forest(alloc::vec![result]);
+        let mut result = crate::hir::owned::Forest(alloc::vec![result]);
         let eq = self.natives().members.eq == Some(member);
         let cmp = self.natives().members.cmp == Some(member);
         let tables = program.tables.borrow();
@@ -481,7 +481,7 @@ impl Machine {
             return self.deliver(program, self.prelude().bool(false), back);
         }
         match &row.target {
-            ir::Implementation::Field(index) => {
+            hir::Implementation::Field(index) => {
                 let mut args = crate::value::resource::Values(args);
                 let shape = super::shape::InvocationShape::row(
                     (member, selected.row),
@@ -502,7 +502,7 @@ impl Machine {
                     node,
                 )
             }
-            ir::Implementation::Declared(declaration) => {
+            hir::Implementation::Declared(declaration) => {
                 if self.has_checked_context() {
                     let work = self.resource_work().independent();
                     let shape = super::shape::InvocationShape::selected(
@@ -534,7 +534,7 @@ impl Machine {
                     )
                 }
             }
-            ir::Implementation::Derived { kind, ty } => {
+            hir::Implementation::Derived { kind, ty } => {
                 let ty = self
                     .bound_types(
                         program,
@@ -545,7 +545,7 @@ impl Machine {
                     .pop()
                     .expect("derived type");
                 let checked = self.has_checked_context();
-                let mut owned = crate::ir::owned::Forest(alloc::vec![ty]);
+                let mut owned = crate::hir::owned::Forest(alloc::vec![ty]);
                 let projected = if checked && !matches!(kind, Derived::Default)
                 {
                     let work = self.resource_work().independent();
@@ -576,7 +576,7 @@ impl Machine {
                 );
                 self.start(program, Pending::Walk(walk), start)
             }
-            ir::Implementation::Definition { index, meanings } => {
+            hir::Implementation::Definition { index, meanings } => {
                 let mut args = crate::value::resource::Values(args);
                 let shape = super::shape::InvocationShape::row(
                     (member, selected.row),
@@ -607,7 +607,7 @@ impl Machine {
     fn unpack_selected_row(
         &mut self,
         program: &mir::Program,
-        row: &ir::DispatchRow,
+        row: &hir::DispatchRow,
         selected: &Selected,
         args: &mut [Value],
         comparisons: (bool, bool),
@@ -671,11 +671,11 @@ impl Machine {
     fn bound_types(
         &mut self,
         program: &mir::Program,
-        types: &[ir::Type],
-        bindings: &[(usize, ir::Type)],
-    ) -> Result<Vec<ir::Type>, Reason> {
+        types: &[hir::Type],
+        bindings: &[(usize, hir::Type)],
+    ) -> Result<Vec<hir::Type>, Reason> {
         let work = self.resource_work();
-        let mut copied = crate::ir::owned::Forest::default();
+        let mut copied = crate::hir::owned::Forest::default();
         let result = (|| {
             let tables = program.tables.borrow();
             for ty in types {
@@ -694,7 +694,7 @@ impl Machine {
     /// Peel only at full invocation; retain every temporary on failure.
     fn project_protocol_result(
         &mut self,
-        meanings: &mut crate::ir::owned::Forest,
+        meanings: &mut crate::hir::owned::Forest,
         result: &mir::ReceiverResult,
     ) -> Result<(), Reason> {
         let work = self.resource_work();
@@ -709,11 +709,11 @@ impl Machine {
         &mut self,
         program: &mir::Program,
         adapter: &mir::ReceiverAdapter,
-        row: &ir::DispatchRow,
+        row: &hir::DispatchRow,
         selected: &Selected,
-        callable: &mut crate::ir::owned::Forest,
+        callable: &mut crate::hir::owned::Forest,
         node: usize,
-    ) -> Result<crate::ir::owned::Forest, Fault> {
+    ) -> Result<crate::hir::owned::Forest, Fault> {
         let work = self.resource_work();
         let result =
             adapter_prefix(program, adapter, row, &selected.bindings, &work);
@@ -744,14 +744,14 @@ impl Machine {
         closure: &Closure,
         node: usize,
         guarded_partial: bool,
-    ) -> Result<crate::ir::owned::Forest, Fault> {
+    ) -> Result<crate::hir::owned::Forest, Fault> {
         let callable = program
             .receiver_contexts
             .get(closure.body)
             .and_then(Option::as_ref)
             .and_then(|context| context.protocol_result.as_ref())
             .map(|result| result.meaning);
-        let mut meanings = crate::ir::owned::Forest::default();
+        let mut meanings = crate::hir::owned::Forest::default();
         let prefix = program.bodies[closure.body].hidden.len();
         for (position, ty) in closure.meanings.iter().enumerate() {
             if position >= prefix && !self.admission_shapes.is_empty() {
@@ -791,11 +791,11 @@ impl Machine {
         &mut self,
         program: &mir::Program,
         context: &mir::ReceiverContext,
-        meanings: &[ir::Type],
+        meanings: &[hir::Type],
         spots: &mut [Value],
         node: usize,
     ) -> Result<bool, Fault> {
-        let mut expected = crate::ir::owned::Forest(
+        let mut expected = crate::hir::owned::Forest(
             self.bound_types(
                 program,
                 core::slice::from_ref(&meanings[context.receiver_meaning]),
@@ -819,7 +819,7 @@ impl Machine {
         );
         expected
             .0
-            .push(core::mem::replace(&mut row.receiver, ir::Type::Unit));
+            .push(core::mem::replace(&mut row.receiver, hir::Type::Unit));
         self.pay(work.spent())
             .map_err(|reason| Self::fault(program, node, reason))?;
         admitted.map_err(|reason| Self::fault(program, node, reason))
@@ -829,7 +829,7 @@ impl Machine {
         &mut self,
         program: &mir::Program,
         context: &mir::ReceiverContext,
-        meanings: &mut crate::ir::owned::Forest,
+        meanings: &mut crate::hir::owned::Forest,
         spots: &mut [Value],
         back: Return,
         node: usize,
@@ -880,7 +880,7 @@ impl Machine {
         program: &mir::Program,
         closure: &Rc<Closure>,
         args: Vec<Value>,
-        mut meanings: crate::ir::owned::Forest,
+        mut meanings: crate::hir::owned::Forest,
         back: Return,
         node: usize,
     ) -> Result<Flow, Fault> {
@@ -1155,9 +1155,9 @@ pub(super) fn definition_invoke(
     globals: &[Option<Value>],
     index: usize,
     args: Vec<Value>,
-    meanings: Vec<ir::Type>,
+    meanings: Vec<hir::Type>,
 ) -> Invoke {
-    let mut meanings = crate::ir::owned::Forest(meanings);
+    let mut meanings = crate::hir::owned::Forest(meanings);
     if let Some(body) = program.definitions[index] {
         if args.len() != program.bodies[body].arity {
             return Invoke::Function(
@@ -1216,25 +1216,25 @@ pub(super) fn definition_invoke(
 /// Move the stored caller callable to its protocol result without publishing it.
 /// The runtime pays before installing the returned root; graph callers use scratch.
 pub fn peel_protocol_result(
-    meanings: &mut crate::ir::owned::Forest,
+    meanings: &mut crate::hir::owned::Forest,
     result: &mir::ReceiverResult,
     work: &typework::Work,
-) -> Result<crate::ir::owned::Forest, Reason> {
+) -> Result<crate::hir::owned::Forest, Reason> {
     work.allocation(2, 1, 0)?;
     let source = meanings
         .0
         .get_mut(result.meaning)
         .ok_or_else(|| Reason::Host("missing method callable".into()))?;
-    let mut tail = crate::ir::owned::Forest(alloc::vec![core::mem::replace(
+    let mut tail = crate::hir::owned::Forest(alloc::vec![core::mem::replace(
         source,
-        ir::Type::Unit
+        hir::Type::Unit
     )]);
-    let mut discarded = crate::ir::owned::Forest::default();
+    let mut discarded = crate::hir::owned::Forest::default();
     for _ in 0..result.arity {
         work.pay(2)?;
         work.edges(1)?;
-        match core::mem::replace(&mut tail.0[0], ir::Type::Unit) {
-            ir::Type::Function { parameter, result } => {
+        match core::mem::replace(&mut tail.0[0], hir::Type::Unit) {
+            hir::Type::Function { parameter, result } => {
                 discarded.0.push(*parameter);
                 tail.0[0] = *result;
             }

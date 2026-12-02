@@ -66,7 +66,7 @@ fn data_roots(value: &Value) -> Vec<Value> {
         })),
         // Descriptive data only, matching existing packed wire fixtures.
         Value::Packed(Rc::new(
-            Packed::from_data(ir::Type::Unit, ir::Type::Parameter(3), value)
+            Packed::from_data(hir::Type::Unit, hir::Type::Parameter(3), value)
                 .unwrap(),
         )),
         Value::Tuple(Rc::new(vec![shared.clone(), shared])),

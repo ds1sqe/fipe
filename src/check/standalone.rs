@@ -4,7 +4,7 @@ use crate::{
     check,
     decl::Declarations,
     embed::{Outcome, Reply},
-    ir::{Assessment, Ingress},
+    hir::{Assessment, Ingress},
     mir::Program,
     token::Span,
     value::Value,
@@ -76,7 +76,7 @@ impl Standalone {
         Ok(Self::compiled(&unit))
     }
 
-    fn compiled(unit: &crate::ir::Unit) -> Self {
+    fn compiled(unit: &crate::hir::Unit) -> Self {
         Self {
             marked: unit.tables().has_resources,
             native_route: Cell::new(None),

@@ -5,7 +5,7 @@
 //! order; then the success and error output, each as one quoted line.
 use fipe::{
     embed::{Reply, Request},
-    ir::Tables,
+    hir::Tables,
     token::Source,
     value::structural::show,
     vm::{Fault, Observation},

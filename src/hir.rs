@@ -1,8 +1,23 @@
 //! Checked, indexed input to a backend. Names here are display labels;
 //! every executable reference is a table index or a value slot.
+//!
+//! ```
+//! use fipe::{check, decl::Declarations, hir, lex::lex, parse::parse};
+//!
+//! let module = parse(lex("1")).unwrap();
+//! let unit: hir::Unit = check::check(
+//!     &module,
+//!     &Declarations::new(),
+//!     &[],
+//!     check::Options::default(),
+//! ).unwrap();
+//! let root = &unit.tables().nodes[unit.main[0]];
+//! assert!(matches!(root.kind, hir::Kind::Literal { .. }));
+//! ```
 mod codec;
 pub(crate) mod owned;
 pub(crate) mod resource_cache;
+mod tree;
 use crate::token::{Magnitude, Span};
 pub use crate::typed::lowering::{
     ConversionMode, Derived, Mode, Projection, Rebuild,
@@ -11,6 +26,7 @@ use alloc::{
     boxed::Box, collections::BTreeMap, rc::Rc, string::String, vec::Vec,
 };
 use core::cell::{Ref, RefCell};
+pub use tree::{Arm, Form, Kind, Node, Pattern, PatternKind, Supply};
 
 /// A closed transport can supply data at an opaque nominal position. An
 /// arbitrary Value provider can also return a packed value there. Carried
@@ -75,7 +91,7 @@ pub struct Tables {
     pub(crate) host_uses: Vec<IndexedUse>,
     pub(crate) host_rows: Vec<IndexedRow>,
     pub(crate) host_checked: Vec<crate::typed::DeclaredExpression>,
-    pub(crate) resource_cache: crate::ir::resource_cache::ResourceCache,
+    pub(crate) resource_cache: crate::hir::resource_cache::ResourceCache,
     /// Any marked Host declaration, including private and unused types.
     pub has_resources: bool,
     /// Display labels; native authority comes from `prelude_namespace`.
@@ -118,7 +134,7 @@ pub(crate) enum InstantiationTarget {
 #[derive(Default)]
 pub(crate) struct InstantiationBindings {
     pub(crate) parameters: Vec<usize>,
-    pub(crate) arguments: crate::ir::owned::Forest,
+    pub(crate) arguments: crate::hir::owned::Forest,
 }
 impl core::fmt::Debug for InstantiationBindings {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -137,7 +153,7 @@ impl PartialEq for InstantiationBindings {
                 .0
                 .iter()
                 .zip(&other.arguments.0)
-                .all(|(a, b)| crate::ir::owned::type_equal(a, b))
+                .all(|(a, b)| crate::hir::owned::type_equal(a, b))
     }
 }
 impl Eq for InstantiationBindings {}
@@ -165,8 +181,8 @@ pub enum Constant {
     },
     /// Resource-free packed data; no checked membership evidence is retained.
     Packed {
-        source: Rc<crate::ir::owned::Meaning>,
-        target: Rc<crate::ir::owned::Meaning>,
+        source: Rc<crate::hir::owned::Meaning>,
+        target: Rc<crate::hir::owned::Meaning>,
         value: Box<Self>,
     },
 }
@@ -357,219 +373,6 @@ impl core::fmt::Display for Reason {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Node {
-    pub namespace: usize,
-    pub span: Span,
-    pub ty: Type,
-    pub kind: Kind,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Timing {
-        phase: Phase,
-        value: usize,
-    },
-    /// Callable adapter for a statically selected explicit conversion.
-    Convert {
-        callee: Option<usize>,
-        mode: crate::typed::lowering::ConversionMode,
-        from: Type,
-        to: Type,
-        parameter: Predicate,
-        target: Predicate,
-    },
-    Literal {
-        form: Form,
-        reader: Option<usize>,
-    },
-    Local {
-        slot: usize,
-        meanings: Vec<Type>,
-    },
-    Capture {
-        slot: usize,
-        meanings: Vec<Type>,
-    },
-    Definition {
-        index: usize,
-        meanings: Vec<Type>,
-    },
-    Declared(usize),
-    Derived {
-        kind: crate::typed::lowering::Derived,
-        ty: Type,
-    },
-    Construct {
-        meaning: usize,
-        constructor: usize,
-        fields: Vec<usize>,
-    },
-    Constructor {
-        meaning: usize,
-        constructor: usize,
-        /// Physical field index for each callable spot.
-        fields: Vec<usize>,
-    },
-    Ordering {
-        value: usize,
-        accepted: Vec<usize>,
-    },
-    Field {
-        value: usize,
-        index: usize,
-    },
-    Tuple(Vec<usize>),
-    Array(Vec<usize>),
-    Repeat {
-        value: usize,
-        length: Type,
-    },
-    Dispatch {
-        receiver: Receiver,
-        member: usize,
-    },
-    Call {
-        callee: usize,
-        slots: Vec<usize>,
-        supplies: Vec<Supply>,
-        defaults: Vec<(usize, usize)>,
-        open: Vec<usize>,
-    },
-    Function {
-        parameters: Vec<usize>,
-        hidden: Vec<usize>,
-        captures: Vec<usize>,
-        arms: Vec<Arm>,
-    },
-    If {
-        condition: usize,
-        then_body: usize,
-        else_body: usize,
-    },
-    Block(Vec<usize>),
-    Bind {
-        pattern: Pattern,
-        value: usize,
-    },
-    With {
-        key: usize,
-        value: usize,
-        body: usize,
-    },
-    Lift {
-        pattern: Pattern,
-        value: usize,
-        body: usize,
-        rebuild: crate::typed::lowering::Rebuild,
-    },
-    Pipe {
-        left: usize,
-        stage: usize,
-    },
-    Marked {
-        good: bool,
-        left: usize,
-        stage: usize,
-        rebuild: crate::typed::lowering::Rebuild,
-    },
-    Or {
-        mode: crate::typed::lowering::Mode,
-        left: usize,
-        right: usize,
-    },
-    And {
-        mode: crate::typed::lowering::Mode,
-        rebuild: Option<crate::typed::lowering::Rebuild>,
-        left: usize,
-        right: usize,
-    },
-    Cast {
-        operation: Option<usize>,
-        row: CastRow,
-        from: Type,
-        to: Type,
-        value: usize,
-    },
-    Pack {
-        tag: Type,
-        value: usize,
-    },
-    Enter {
-        entry: usize,
-        value: usize,
-    },
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Supply {
-    pub spot: usize,
-    pub value: usize,
-    pub element: bool,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Arm {
-    pub span: Span,
-    pub patterns: Vec<Pattern>,
-    pub guard: Option<usize>,
-    pub body: usize,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pattern {
-    pub span: Span,
-    pub kind: PatternKind,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PatternKind {
-    Any,
-    Slot(usize),
-    Literal {
-        value: usize,
-        equality: usize,
-        self_spot: usize,
-    },
-    Constructor {
-        meaning: usize,
-        constructor: usize,
-        parts: Vec<Pattern>,
-    },
-    Record {
-        meaning: usize,
-        constructor: usize,
-        fields: Vec<(usize, Pattern)>,
-    },
-    Side {
-        good: bool,
-        payload: Option<Box<Pattern>>,
-    },
-    Gate {
-        predicate: Predicate,
-        payload: Box<Pattern>,
-    },
-    Tag {
-        meaning: usize,
-        payload: Box<Pattern>,
-    },
-    List(Vec<Pattern>),
-    Tuple(Vec<Pattern>),
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Form {
-    Unit,
-    Whole {
-        negative: bool,
-        magnitude: Magnitude,
-        radix: u8,
-        digits: usize,
-    },
-    Fraction {
-        negative: bool,
-        digits: Magnitude,
-        exponent_negative: bool,
-        exponent: Magnitude,
-    },
-    Text(String),
-    Bytes(Vec<u8>),
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CastRow {
     Number,

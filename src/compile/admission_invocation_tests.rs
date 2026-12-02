@@ -39,8 +39,8 @@ fn original_generic_calls_retain_each_actual_formal_type() {
             }
         }
     }
-    let named = |ty: &ir::Type| match ty {
-        ir::Type::Meaning { index, .. } => {
+    let named = |ty: &hir::Type| match ty {
+        hir::Type::Meaning { index, .. } => {
             tables.meanings[*index].label.as_str()
         }
         _ => panic!("concrete source formal: {ty:?}"),
@@ -52,7 +52,7 @@ fn original_generic_calls_retain_each_actual_formal_type() {
     let arguments: Vec<_> = accepted
         .iter()
         .map(|ty| match ty {
-            ir::Type::Meaning { arguments, .. } => named(&arguments[0]),
+            hir::Type::Meaning { arguments, .. } => named(&arguments[0]),
             _ => panic!("source phantom formal"),
         })
         .collect();

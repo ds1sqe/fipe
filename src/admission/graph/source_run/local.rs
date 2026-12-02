@@ -5,7 +5,7 @@ use super::{
     ValueSource,
 };
 use crate::{
-    ir,
+    hir,
     mir::{self, Operand, Rvalue, Statement, Terminator},
 };
 use alloc::{rc::Rc, vec::Vec};
@@ -326,7 +326,7 @@ impl<'a> Trace<'a> {
                             .entries
                             .get(*entry)
                             .map(|entry| &entry.predicate),
-                        Some(ir::Predicate::Function { .. }) | None
+                        Some(hir::Predicate::Function { .. }) | None
                     );
                     if !contract
                         && self.data_only(
@@ -710,7 +710,7 @@ impl<'a> Trace<'a> {
     ) -> Result<(), RunError> {
         let tables = program.tables.borrow();
         let entry_value = tables.entries.get(entry).ok_or_else(invalid)?;
-        if matches!(entry_value.predicate, ir::Predicate::Function { .. }) {
+        if matches!(entry_value.predicate, hir::Predicate::Function { .. }) {
             meter.nodes(2)?;
             meter.edges(1)?;
             let sources = results.len();

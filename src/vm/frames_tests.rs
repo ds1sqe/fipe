@@ -4,10 +4,10 @@ use alloc::{boxed::Box, rc::Rc};
 
 fn deep_frame() -> BodyFrame {
     let mut value = Value::Unit;
-    let mut ty = ir::Type::Unit;
+    let mut ty = hir::Type::Unit;
     for _ in 0..20_000 {
         value = Value::Tuple(Rc::new(alloc::vec![value]));
-        ty = ir::Type::Not(Box::new(ty));
+        ty = hir::Type::Not(Box::new(ty));
     }
     BodyFrame {
         body: 0,

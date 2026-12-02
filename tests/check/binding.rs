@@ -765,9 +765,9 @@ fn hidden_meanings_follow_actual_runtime_callable_reads() {
     let body = &program.bodies
         [program.definitions[definition].expect("show body is emitted")];
     assert_eq!(body.hidden, value.parameters);
-    let expected = fipe::ir::Type::Function {
-        parameter: Box::new(fipe::ir::Type::Parameter(*receiver)),
-        result: Box::new(fipe::ir::Type::Parameter(*result)),
+    let expected = fipe::hir::Type::Function {
+        parameter: Box::new(fipe::hir::Type::Parameter(*receiver)),
+        result: Box::new(fipe::hir::Type::Parameter(*result)),
     };
     let mut found = 0;
     for block in &body.blocks {
@@ -795,7 +795,7 @@ fn hidden_meanings_follow_actual_runtime_callable_reads() {
             );
             assert_eq!(
                 body.locals[*dest].ty,
-                fipe::ir::Type::Parameter(*result)
+                fipe::hir::Type::Parameter(*result)
             );
             found += 1;
         }
@@ -1134,7 +1134,7 @@ fn owner_invalid_declared_body_reports_diagnostics_without_completion_panic() {
     assert!(errors.iter().any(|e|matches!(&e.reason,fipe::infer::Reason::DeclarationValue{name,..}if name=="bad")),"{errors:?}");
 }
 
-fn callable_main_namespace(tables: &fipe::ir::Tables) -> usize {
+fn callable_main_namespace(tables: &fipe::hir::Tables) -> usize {
     tables
         .namespaces
         .iter()

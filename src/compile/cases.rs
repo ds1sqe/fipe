@@ -6,14 +6,14 @@ use super::{
     patterns::{replace, Cases, Decision, Match, Row},
 };
 use crate::{
-    ir::{Pattern, PatternKind, Type},
+    hir::{Pattern, PatternKind, Type},
     mir::{Operand, Rvalue, Terminator},
 };
 use alloc::vec::Vec;
 
 pub(super) struct Branches<'a> {
     place: Operand,
-    ty: crate::ir::owned::Forest,
+    ty: crate::hir::owned::Forest,
     keys: alloc::vec::IntoIter<usize>,
     blocks: alloc::vec::IntoIter<usize>,
     rows: Vec<Row<'a>>,

@@ -105,7 +105,7 @@ fn prepared_result_callback(layout: usize) {
     }
     if layout == 6 {
         assert!(matches!(&values[0], Value::Packed(packed)
-            if matches!(packed.source_type(), ir::Type::Function {..})
+            if matches!(packed.source_type(), hir::Type::Function {..})
                 && matches!(packed.value(), Value::Function(_))),
             "original immutable Packed schema describes its actual callable payload");
     }
@@ -150,26 +150,26 @@ fn prepared_result_callback(layout: usize) {
         "original returned structure actually contains this callback body"
     );
     assert!(matches!(&program.bodies[program.main].locals[0].ty,
-        ir::Type::Tuple(parts) if parts.len() == (if layout == 2 {3} else {2})
-            && matches!(parts.last(), Some(ir::Type::Unit))));
+        hir::Type::Tuple(parts) if parts.len() == (if layout == 2 {3} else {2})
+            && matches!(parts.last(), Some(hir::Type::Unit))));
     if layout == 1 {
         assert!(
             matches!(&program.bodies[program.main].locals[0].ty,
-            ir::Type::Tuple(parts) if matches!(&parts[0], ir::Type::Meaning {arguments, ..}
-                if matches!(arguments.as_slice(), [ir::Type::Function {..}]))),
+            hir::Type::Tuple(parts) if matches!(&parts[0], hir::Type::Meaning {arguments, ..}
+                if matches!(arguments.as_slice(), [hir::Type::Function {..}]))),
             "generic type argument is not itself a runtime field"
         );
     }
     if layout == 4 {
         assert!(matches!(&program.bodies[program.main].locals[0].ty,
-            ir::Type::Tuple(parts) if matches!(&parts[0], ir::Type::Array {element, ..}
-                if matches!(&**element, ir::Type::Function {..}))));
+            hir::Type::Tuple(parts) if matches!(&parts[0], hir::Type::Array {element, ..}
+                if matches!(&**element, hir::Type::Function {..}))));
     }
     if layout == 5 {
         assert!(
             matches!(&program.bodies[program.main].locals[0].ty,
-            ir::Type::Tuple(parts) if matches!(&parts[0], ir::Type::Meaning {index, arguments}
-                if Some(*index) == prepared.prelude().vec && matches!(arguments.as_slice(), [ir::Type::Function {..}]))),
+            hir::Type::Tuple(parts) if matches!(&parts[0], hir::Type::Meaning {index, arguments}
+                if Some(*index) == prepared.prelude().vec && matches!(arguments.as_slice(), [hir::Type::Function {..}]))),
             "vector type gives an element schema, not an instance count"
         );
     }
@@ -470,7 +470,7 @@ fn emitted_pack_switch_keys_keep_unresolved_creator_tags_pending() {
                         crate::mir::Statement::Assign(
                             _,
                             crate::mir::Rvalue::Pack {
-                                tag: ir::Type::Parameter(_),
+                                tag: hir::Type::Parameter(_),
                                 ..
                             }
                         )

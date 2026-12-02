@@ -2,7 +2,7 @@
 //! operations, chosen once per tables by label and, where a label is
 //! shared, by the declared type; and the dispatch members a walk by tag
 //! consults.
-use fipe::ir;
+use fipe::hir;
 
 /// The meaning a shared label is declared for, where the value alone
 /// cannot tell.
@@ -112,7 +112,7 @@ impl Natives {
     /// # Panics
     ///
     /// On a prelude declaration no native answers, a crate defect.
-    pub fn new(tables: &ir::Tables) -> Self {
+    pub fn new(tables: &hir::Tables) -> Self {
         let prelude = tables.prelude_namespace;
         let table = tables
             .declarations
@@ -151,16 +151,16 @@ impl Natives {
 }
 
 /// The meaning of the last result of a declared type, by label.
-fn result_of(ty: &ir::Type, tables: &ir::Tables) -> Of {
+fn result_of(ty: &hir::Type, tables: &hir::Tables) -> Of {
     let mut ty = ty;
-    while let ir::Type::Function { result, .. } = ty {
+    while let hir::Type::Function { result, .. } = ty {
         ty = result;
     }
     of_type(ty, tables)
 }
 
-pub fn of_type(ty: &ir::Type, tables: &ir::Tables) -> Of {
-    let ir::Type::Meaning { index, arguments } = ty else {
+pub fn of_type(ty: &hir::Type, tables: &hir::Tables) -> Of {
+    let hir::Type::Meaning { index, arguments } = ty else {
         return Of::Other;
     };
     match tables.meanings[*index].label.as_str() {
@@ -171,7 +171,7 @@ pub fn of_type(ty: &ir::Type, tables: &ir::Tables) -> Of {
         "Maybe" => Of::Maybe,
         "Result" => Of::Result,
         "Vec" | "Deque"
-            if matches!(arguments.as_slice(), [ir::Type::Meaning { index, .. }]
+            if matches!(arguments.as_slice(), [hir::Type::Meaning { index, .. }]
                 if tables.meanings[*index].label == "U8") =>
         {
             Of::Bytes
@@ -182,7 +182,7 @@ pub fn of_type(ty: &ir::Type, tables: &ir::Tables) -> Of {
 }
 
 /// The native of a prelude declaration.
-fn choose(declaration: &ir::Declaration, tables: &ir::Tables) -> Native {
+fn choose(declaration: &hir::Declaration, tables: &hir::Tables) -> Native {
     let of = result_of(&declaration.ty, tables);
     by_label(&declaration.label, of).unwrap_or_else(|| {
         unreachable!("no native for the prelude's {}", declaration.label)

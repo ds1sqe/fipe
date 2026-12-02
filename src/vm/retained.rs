@@ -161,7 +161,7 @@ pub fn visit_environment<'a>(
     mut visit: impl FnMut(
         usize,
         &'a crate::value::Value,
-        crate::ir::owned::Forest,
+        crate::hir::owned::Forest,
     ) -> Result<(), crate::meter::RunError>,
 ) -> Result<(), crate::meter::RunError> {
     use crate::meter::{Locator, RunError};
@@ -188,7 +188,7 @@ pub fn visit_environment<'a>(
         let body = program.bodies.get(body_index).ok_or_else(invalid)?;
         let tables = program.tables.borrow();
         let node = tables.nodes.get(node_index).ok_or_else(invalid)?;
-        let crate::ir::Kind::With { key, value, .. } = &node.kind else {
+        let crate::hir::Kind::With { key, value, .. } = &node.kind else {
             return Err(invalid());
         };
         if *key != entry.key || tables.keys.get(*key).is_none() {

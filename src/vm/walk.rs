@@ -8,8 +8,8 @@ use super::{
 };
 use crate::typed::lowering::Derived;
 use crate::{
-    ir,
-    ir::owned::Forest,
+    hir,
+    hir::owned::Forest,
     value::{current, structural, typework, Reason, Value},
 };
 use alloc::{string::String, vec::Vec};
@@ -50,13 +50,13 @@ pub enum Piece {
 #[derive(Debug)]
 pub struct Build {
     pub(super) shape: Shape,
-    pub(super) parts: Vec<ir::Type>,
+    pub(super) parts: Vec<hir::Type>,
     pub(super) built: Vec<Value>,
 }
 
 impl Drop for Build {
     fn drop(&mut self) {
-        drop(crate::ir::owned::Forest(core::mem::take(&mut self.parts)));
+        drop(crate::hir::owned::Forest(core::mem::take(&mut self.parts)));
         drop(crate::value::resource::Values(core::mem::take(
             &mut self.built,
         )));
@@ -144,7 +144,7 @@ impl Walk {
         self
     }
 
-    pub(super) fn default(ty: ir::Type) -> Self {
+    pub(super) fn default(ty: hir::Type) -> Self {
         Self::Default {
             work: alloc::vec![Build {
                 shape: Shape::Top,
@@ -159,7 +159,7 @@ impl Walk {
     pub(super) fn derived(
         kind: Derived,
         mut args: Vec<Value>,
-        ty: ir::Type,
+        ty: hir::Type,
     ) -> Self {
         let mut arg =
             |index: usize| core::mem::replace(&mut args[index], Value::Unit);
@@ -226,7 +226,7 @@ fn children<'a>(
                 let b = current::packed_type(b, false, ctx.tables, &work)?;
                 typework::equal_current(&a.0[0], &b.0[0], &work)?
             } else {
-                crate::ir::owned::type_equal(a.source_type(), b.source_type())
+                crate::hir::owned::type_equal(a.source_type(), b.source_type())
             };
             equal.then_some((
                 core::slice::from_ref(a.value()),
@@ -331,7 +331,7 @@ fn ordered_children(
     b: &[Value],
     after: Ordering,
     parent: &Value,
-    ty: Option<&ir::Type>,
+    ty: Option<&hir::Type>,
     work: &mut Vec<Order>,
     ctx: &Ctx<'_>,
 ) -> Result<(), Reason> {
@@ -491,8 +491,8 @@ fn cmp_step(
                 let ordered = if ctx.work.is_bounded() {
                     match (x.source_type(), y.source_type()) {
                         (
-                            ir::Type::Meaning { index: a, .. },
-                            ir::Type::Meaning { index: b, .. },
+                            hir::Type::Meaning { index: a, .. },
+                            hir::Type::Meaning { index: b, .. },
                         ) => Some(a.cmp(b)),
                         (a, b) => match typework::equal_current(
                             a,
@@ -566,7 +566,7 @@ fn record_pieces(
     work: &mut Vec<Piece>,
     record: &crate::value::Record,
     is_argument: bool,
-    ty: Option<&ir::Type>,
+    ty: Option<&hir::Type>,
     ctx: &Ctx<'_>,
 ) -> Result<(), Reason> {
     reserve(
@@ -801,14 +801,14 @@ fn missing() -> Reason {
 }
 fn record_field(
     ctx: &Ctx<'_>,
-    ty: Option<&ir::Type>,
+    ty: Option<&hir::Type>,
     record: &crate::value::Record,
     field: usize,
 ) -> Result<Option<Forest>, Reason> {
     if !ctx.has_checked_context() {
         return Ok(None);
     }
-    let Some(ir::Type::Meaning { index, arguments }) = ty else {
+    let Some(hir::Type::Meaning { index, arguments }) = ty else {
         return Err(missing());
     };
     if *index != record.meaning {
@@ -833,7 +833,7 @@ fn record_field(
 }
 fn child(
     ctx: &Ctx<'_>,
-    ty: Option<&ir::Type>,
+    ty: Option<&hir::Type>,
     value: &Value,
     index: usize,
 ) -> Result<Option<Forest>, Reason> {
@@ -853,9 +853,9 @@ fn child(
         .map(Some);
     }
     let original = match ty {
-        Some(ir::Type::Tuple(parts)) => parts.get(index),
-        Some(ir::Type::Array { element, .. }) => Some(element.as_ref()),
-        Some(ir::Type::Meaning { index, arguments })
+        Some(hir::Type::Tuple(parts)) => parts.get(index),
+        Some(hir::Type::Array { element, .. }) => Some(element.as_ref()),
+        Some(hir::Type::Meaning { index, arguments })
             if Some(*index) == ctx.prelude.vec
                 || Some(*index) == ctx.prelude.deque =>
         {

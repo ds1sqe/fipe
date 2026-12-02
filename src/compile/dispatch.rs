@@ -6,7 +6,7 @@ use super::{builder::Builder, calls::Arguments};
 use crate::meter::{RunBound, RunMeter};
 use crate::value::typework;
 use crate::{
-    ir::{self, Type},
+    hir::{self, Type},
     mir::{self, Callee, Operand, Rvalue},
 };
 use alloc::{rc::Rc, vec::Vec};
@@ -20,7 +20,7 @@ pub struct Selected {
 impl Drop for Selected {
     fn drop(&mut self) {
         for (_, ty) in self.bindings.drain(..) {
-            drop(crate::ir::owned::Forest(alloc::vec![ty]));
+            drop(crate::hir::owned::Forest(alloc::vec![ty]));
         }
     }
 }
@@ -54,7 +54,7 @@ impl Selected {
 /// matched by head meaning, then by the argument's meaning; a field row
 /// wins over a member row. Written members precede derived fallbacks.
 pub fn select(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     member: usize,
     receiver: &Type,
     argument: Option<&Type>,
@@ -63,7 +63,7 @@ pub fn select(
         .expect("ordinary selector has no admission quota")
 }
 pub(super) fn select_with_meter(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     member: usize,
     receiver: &Type,
     argument: Option<&Type>,
@@ -84,7 +84,7 @@ pub(super) fn select_with_meter(
                 continue;
             }
         }
-        if matches!(row.target, ir::Implementation::Field(_)) {
+        if matches!(row.target, hir::Implementation::Field(_)) {
             return Ok(Some(selected));
         }
         if found.as_ref().is_none_or(|earlier| {
@@ -231,7 +231,7 @@ fn unify(
 /// the row's parameters stay unbound.
 #[must_use]
 pub fn select_by_head(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     member: usize,
     meaning: usize,
 ) -> Option<Selected> {
@@ -243,7 +243,7 @@ pub fn select_by_head(
 
 /// The same tag selector with a reservation before each candidate inspection.
 pub fn select_by_head_with_work<E>(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     member: usize,
     meaning: usize,
     work: &mut impl FnMut() -> Result<(), E>,
@@ -262,7 +262,7 @@ pub fn select_by_head_with_work<E>(
             row: index,
             bindings: Vec::new(),
         };
-        if matches!(row.target, ir::Implementation::Field(_)) {
+        if matches!(row.target, hir::Implementation::Field(_)) {
             return Ok(Some(selected));
         }
         if found.as_ref().is_none_or(|earlier| {
@@ -363,7 +363,7 @@ pub fn substitute(ty: &Type, bindings: &[(usize, Type)]) -> Type {
 }
 
 /// A type with every fixed session meaning substituted.
-pub fn fixed(tables: &ir::Tables, ty: &Type) -> Type {
+pub fn fixed(tables: &hir::Tables, ty: &Type) -> Type {
     map(ty, &|ty| match ty {
         Type::Session(index) => tables.session_meanings[*index]
             .as_ref()
@@ -412,8 +412,8 @@ impl Builder<'_, '_> {
         &mut self,
         member: usize,
         selected: &Selected,
-        callable: &mut crate::ir::owned::Forest,
-        operands: (&mut Arguments, &mut crate::ir::owned::Forest),
+        callable: &mut crate::hir::owned::Forest,
+        operands: (&mut Arguments, &mut crate::hir::owned::Forest),
         from: usize,
         node: usize,
     ) -> super::Lowered<Option<Callee>> {
@@ -428,7 +428,8 @@ impl Builder<'_, '_> {
             let mut witnesses = alloc::vec![self
                 .lowering
                 .bound_type(&row.receiver, &selected.bindings)?];
-            if let ir::Implementation::Definition { meanings, .. } = &row.target
+            if let hir::Implementation::Definition { meanings, .. } =
+                &row.target
             {
                 witnesses.extend(
                     meanings
@@ -475,7 +476,7 @@ impl Builder<'_, '_> {
             let function_type = self.lowering.copied_type(
                 callable.0.first().expect("checked caller callable"),
             )?;
-            if matches!(row.target, ir::Implementation::Declared(_)) {
+            if matches!(row.target, hir::Implementation::Declared(_)) {
                 witnesses.push(
                     callable
                         .0
@@ -509,17 +510,17 @@ impl Builder<'_, '_> {
 
     fn selected_target(
         &mut self,
-        row: &ir::DispatchRow,
+        row: &hir::DispatchRow,
         bindings: &[(usize, Type)],
         witness: &Type,
-        operands: (&mut Arguments, &mut crate::ir::owned::Forest),
+        operands: (&mut Arguments, &mut crate::hir::owned::Forest),
         dest: usize,
         node: usize,
-    ) -> super::Lowered<Option<(Callee, Vec<ir::Type>)>> {
+    ) -> super::Lowered<Option<(Callee, Vec<hir::Type>)>> {
         let (arguments, parameters) = operands;
         Ok({
             Some(match &row.target {
-                ir::Implementation::Field(index) => {
+                hir::Implementation::Field(index) => {
                     let receiver = row.receiver_spot.unwrap_or(0);
                     let value = arguments.args.remove(receiver);
                     if !parameters.0.is_empty() {
@@ -529,15 +530,15 @@ impl Builder<'_, '_> {
                             u64::try_from(parameters.0.len() - receiver)
                                 .map_err(|_| RunBound::Work)?,
                         )?;
-                        drop(crate::ir::owned::Forest(alloc::vec![parameters
-                            .0
-                            .remove(receiver)]));
+                        drop(crate::hir::owned::Forest(alloc::vec![
+                            parameters.0.remove(receiver)
+                        ]));
                     }
                     if arguments.args.is_empty() {
                         self.assign(dest, Rvalue::Field(value, *index), node)?;
                         return Ok(None);
                     }
-                    let ir::Type::Meaning { index: meaning, .. } = witness
+                    let hir::Type::Meaning { index: meaning, .. } = witness
                     else {
                         unreachable!("a field dispatch receiver is a record")
                     };
@@ -548,7 +549,7 @@ impl Builder<'_, '_> {
                     self.assign(local, Rvalue::Field(value, *index), node)?;
                     (Callee::Value(Operand::Local(local)), Vec::new())
                 }
-                ir::Implementation::Definition { index, meanings } => {
+                hir::Implementation::Definition { index, meanings } => {
                     let meanings = meanings
                         .iter()
                         .map(|ty| self.lowering.bound_type(ty, bindings))
@@ -558,10 +559,10 @@ impl Builder<'_, '_> {
                         |body| (Callee::Body(body), meanings),
                     )
                 }
-                ir::Implementation::Declared(index) => {
+                hir::Implementation::Declared(index) => {
                     (self.declared(*index)?, Vec::new())
                 }
-                ir::Implementation::Derived { kind, ty } => {
+                hir::Implementation::Derived { kind, ty } => {
                     let ty = self.lowering.bound_type(ty, bindings)?;
                     (self.derived(*kind, ty)?, Vec::new())
                 }
@@ -579,12 +580,12 @@ impl Builder<'_, '_> {
     pub(super) fn dispatched(
         &mut self,
         member: usize,
-        by: &ir::Receiver,
-        mut signature: crate::ir::owned::Forest,
+        by: &hir::Receiver,
+        mut signature: crate::hir::owned::Forest,
         arguments: &mut Arguments,
         dest: usize,
         node: usize,
-    ) -> super::Lowered<Option<(Callee, Vec<ir::Type>)>> {
+    ) -> super::Lowered<Option<(Callee, Vec<hir::Type>)>> {
         Ok({
             let meter = self.lowering.admission_meter.as_ref().map(Rc::clone);
             let mut parameters = if let Some(meter) = &meter {
@@ -594,9 +595,9 @@ impl Builder<'_, '_> {
                     meter,
                 )?
             } else {
-                crate::ir::owned::Forest::default()
+                crate::hir::owned::Forest::default()
             };
-            let source_receiver = if matches!(by, ir::Receiver::Value(_)) {
+            let source_receiver = if matches!(by, hir::Receiver::Value(_)) {
                 arguments.receiver.map(|receiver| {
                     let mut positions =
                         arguments.args.iter().enumerate().filter_map(
@@ -615,7 +616,7 @@ impl Builder<'_, '_> {
             } else {
                 None
             };
-            let mut callable = crate::ir::owned::Forest::default();
+            let mut callable = crate::hir::owned::Forest::default();
             if let Some(from) = source_receiver {
                 callable.0.push(canonical_callable(
                     signature.0.pop().expect("checked signature"),
@@ -626,8 +627,8 @@ impl Builder<'_, '_> {
             let tables = self.tables();
             let argument = arguments.argument.as_ref().map(|types| &types.0[0]);
             let mut witness = match by {
-                ir::Receiver::Meaning(ty) => self.lowering.fixed(ty)?,
-                ir::Receiver::Value(value) => {
+                hir::Receiver::Meaning(ty) => self.lowering.fixed(ty)?,
+                hir::Receiver::Value(value) => {
                     self.lowering.fixed(&tables.nodes[*value].ty)?
                 }
             };
@@ -660,14 +661,14 @@ impl Builder<'_, '_> {
                     tables.dispatch[member].rows.iter().enumerate()
                 {
                     self.lowering.receiver_adapter(member, index, node)?;
-                    if let ir::Implementation::Definition { index, .. } =
+                    if let hir::Implementation::Definition { index, .. } =
                         row.target
                     {
                         self.lowering.function_body(index)?;
                     }
                 }
                 let witness = match by {
-                    ir::Receiver::Value(_) => {
+                    hir::Receiver::Value(_) => {
                         let receiver = arguments
                             .receiver
                             .expect("a value receiver is supplied");
@@ -688,7 +689,7 @@ impl Builder<'_, '_> {
                         arguments.receiver = Some(receiver);
                         mir::Witness::Value(receiver)
                     }
-                    ir::Receiver::Meaning(_) => {
+                    hir::Receiver::Meaning(_) => {
                         if let Some(parameter) = unbound(
                             &witness.0[0],
                             &self.hidden,
@@ -781,7 +782,7 @@ impl Builder<'_, '_> {
 }
 
 fn selected_input_witnesses_bound(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     member: usize,
     selected: &Selected,
     meter: Option<&Rc<RunMeter>>,
@@ -813,8 +814,8 @@ fn canonical_callable(
     supplied: usize,
     receiver: usize,
 ) -> Type {
-    let mut tail = crate::ir::owned::Forest(alloc::vec![signature]);
-    let mut parameters = crate::ir::owned::Forest::default();
+    let mut tail = crate::hir::owned::Forest(alloc::vec![signature]);
+    let mut parameters = crate::hir::owned::Forest::default();
     for _ in 0..supplied {
         match tail.0.pop().expect("callable tail") {
             Type::Function { parameter, result } => {

@@ -1,4 +1,4 @@
-use super::{ir, Forest, Rc, RunBound, RunMeter, Type};
+use super::{hir, Forest, Rc, RunBound, RunMeter, Type};
 use crate::value::{current, typework};
 
 /// The original domain matcher transfers owned, projected expectations. This
@@ -6,7 +6,7 @@ use crate::value::{current, typework};
 pub fn visit_typed<'a>(
     value: &'a crate::value::Value,
     ty: &Type,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &crate::value::Prelude,
     meter: &Rc<RunMeter>,
     visit: impl FnMut(&'a crate::value::Value, Forest) -> Result<(), RunBound>,
@@ -18,7 +18,7 @@ pub fn visit_typed<'a>(
 pub fn inspect_typed<'a>(
     value: &'a crate::value::Value,
     ty: &Type,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     prelude: &crate::value::Prelude,
     meter: &Rc<RunMeter>,
     mut visit: impl FnMut(&'a crate::value::Value, Forest) -> Result<(), RunBound>,
@@ -71,15 +71,15 @@ pub fn inspect_typed<'a>(
 
 pub(super) fn type_references(
     root: &Type,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &typework::Work,
 ) -> Result<(), crate::value::Reason> {
     type_references_using(root, tables, tables, work, &mut |_, _, _| Ok(()))
 }
 pub(super) fn type_references_using(
     root: &Type,
-    tables: &ir::Tables,
-    resolved: &ir::Tables,
+    tables: &hir::Tables,
+    resolved: &hir::Tables,
     work: &typework::Work,
     check: &mut impl FnMut(
         crate::admission::producer::Space,
@@ -174,16 +174,16 @@ pub enum TestReach {
 }
 
 pub(super) fn predicate_references(
-    predicate: &ir::Predicate,
-    tables: &ir::Tables,
+    predicate: &hir::Predicate,
+    tables: &hir::Tables,
     work: &typework::Work,
 ) -> Result<(), crate::value::Reason> {
     visit_predicate_tests(predicate, tables, work, &mut |_, _, _| Ok(()))
 }
 
 fn visit_predicate_tests(
-    predicate: &ir::Predicate,
-    tables: &ir::Tables,
+    predicate: &hir::Predicate,
+    tables: &hir::Tables,
     work: &typework::Work,
     visit: &mut impl FnMut(usize, &[Type], bool) -> Result<(), crate::value::Reason>,
 ) -> Result<(), crate::value::Reason> {
@@ -197,9 +197,9 @@ fn visit_predicate_tests(
     )
 }
 pub(super) fn visit_predicate_tests_using(
-    predicate: &ir::Predicate,
-    tables: &ir::Tables,
-    resolved: &ir::Tables,
+    predicate: &hir::Predicate,
+    tables: &hir::Tables,
+    resolved: &hir::Tables,
     work: &typework::Work,
     visit: &mut impl FnMut(usize, &[Type], bool) -> Result<(), crate::value::Reason>,
     check: &mut impl FnMut(
@@ -215,7 +215,7 @@ pub(super) fn visit_predicate_tests_using(
         work.nodes(1)?;
         work.proof(1)?;
         match predicate {
-            ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+            hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                 work.edges(parts.len())?;
                 work.proof(
                     u64::try_from(parts.len()).map_err(|_| work.overflow())?,
@@ -223,17 +223,17 @@ pub(super) fn visit_predicate_tests_using(
                 pending
                     .extend(parts.iter().map(|predicate| (predicate, direct)));
             }
-            ir::Predicate::Function { parameter, result } => {
+            hir::Predicate::Function { parameter, result } => {
                 work.edges(2)?;
                 work.proof(2)?;
                 pending.push((parameter, false));
                 pending.push((result, false));
             }
-            ir::Predicate::Not(inner) => {
+            hir::Predicate::Not(inner) => {
                 work.edges(1)?;
                 pending.push((inner, direct));
             }
-            ir::Predicate::Test { index, meanings } => {
+            hir::Predicate::Test { index, meanings } => {
                 check(crate::admission::producer::Space::Test, *index, false)?;
                 let test = tables
                     .tests
@@ -247,7 +247,7 @@ pub(super) fn visit_predicate_tests_using(
                 }
                 visit(*index, meanings, direct)?;
             }
-            ir::Predicate::Nonzero { .. } => (),
+            hir::Predicate::Nonzero { .. } => (),
         }
     }
     Ok(())
@@ -276,7 +276,7 @@ pub fn guard_test_contexts(
 pub fn test_contexts(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
-    test: (usize, &ir::Predicate, &super::resource::Witnesses),
+    test: (usize, &hir::Predicate, &super::resource::Witnesses),
     reach: TestReach,
     meter: &Rc<RunMeter>,
     visit: impl FnMut(usize, Forest, bool) -> Result<(), RunBound>,
@@ -297,7 +297,7 @@ pub fn test_contexts(
 pub fn predicate_test_contexts(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
-    test: (Option<usize>, &ir::Predicate, &super::resource::Witnesses),
+    test: (Option<usize>, &hir::Predicate, &super::resource::Witnesses),
     reach: TestReach,
     meter: &Rc<RunMeter>,
     mut visit: impl FnMut(usize, Forest, bool) -> Result<(), RunBound>,
@@ -380,7 +380,7 @@ pub fn entry_witnesses(
     program: &crate::mir::Program,
     body_index: usize,
     meanings: &[Type],
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     meter: &Rc<RunMeter>,
 ) -> Result<super::resource::Witnesses, crate::admission::RunError> {
     captured_witnesses(program, body_index, meanings, predicate, true, meter)
@@ -393,7 +393,7 @@ pub fn site_witnesses(
     program: &crate::mir::Program,
     body_index: usize,
     meanings: &[Type],
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     meter: &Rc<RunMeter>,
 ) -> Result<super::resource::Witnesses, crate::admission::RunError> {
     captured_witnesses(program, body_index, meanings, predicate, false, meter)
@@ -403,7 +403,7 @@ fn captured_witnesses(
     program: &crate::mir::Program,
     body_index: usize,
     meanings: &[Type],
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     entry: bool,
     meter: &Rc<RunMeter>,
 ) -> Result<super::resource::Witnesses, crate::admission::RunError> {
@@ -435,7 +435,7 @@ fn captured_witnesses(
 /// Body references and closure-owned place types are checked by the callable queue.
 pub fn value_references(
     value: &crate::value::Value,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: &Rc<RunMeter>,
 ) -> Result<(), crate::admission::RunError> {
     use crate::{
@@ -456,7 +456,7 @@ pub fn value_references(
 
 pub(super) fn value_reference(
     value: &crate::value::Value,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &typework::Work,
 ) -> Result<(), crate::value::Reason> {
     use crate::value::{Reason, Value};

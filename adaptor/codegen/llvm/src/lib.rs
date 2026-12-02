@@ -14,7 +14,7 @@
 #![forbid(unsafe_code)]
 
 use fipe::{
-    ir,
+    hir,
     mir::{self, Callee, Operand, Program, Rvalue, Statement, Terminator},
 };
 use std::{fmt, fmt::Write as _, io, path::Path, process::Command};
@@ -419,7 +419,7 @@ impl<'a> Body<'a> {
         block: usize,
         callee: &Callee,
         args: &[Operand],
-        meanings: &[ir::Type],
+        meanings: &[hir::Type],
         dest: usize,
     ) {
         // The runtime substitutes a priced call's result type.

@@ -2,32 +2,32 @@ use super::*;
 
 #[test]
 fn every_type_form_round_trips_without_tables_or_evidence() {
-    let source = ir::Type::Tuple(vec![
-        ir::Type::Unit,
-        ir::Type::Parameter(3),
-        ir::Type::Session(4),
-        ir::Type::Number(Magnitude::parse("19", 10).unwrap()),
-        ir::Type::Meaning {
+    let source = hir::Type::Tuple(vec![
+        hir::Type::Unit,
+        hir::Type::Parameter(3),
+        hir::Type::Session(4),
+        hir::Type::Number(Magnitude::parse("19", 10).unwrap()),
+        hir::Type::Meaning {
             index: 5,
-            arguments: vec![ir::Type::Unit],
+            arguments: vec![hir::Type::Unit],
         },
-        ir::Type::Array {
-            element: Box::new(ir::Type::Parameter(2)),
-            length: Box::new(ir::Type::Number(
+        hir::Type::Array {
+            element: Box::new(hir::Type::Parameter(2)),
+            length: Box::new(hir::Type::Number(
                 Magnitude::parse("0", 10).unwrap(),
             )),
         },
-        ir::Type::Function {
-            parameter: Box::new(ir::Type::Unit),
-            result: Box::new(ir::Type::Session(1)),
+        hir::Type::Function {
+            parameter: Box::new(hir::Type::Unit),
+            result: Box::new(hir::Type::Session(1)),
         },
-        ir::Type::Packed(vec![ir::Type::Unit]),
-        ir::Type::All(vec![ir::Type::Unit]),
-        ir::Type::Not(Box::new(ir::Type::Unit)),
-        ir::Type::Sum(vec![ir::Type::Unit]),
+        hir::Type::Packed(vec![hir::Type::Unit]),
+        hir::Type::All(vec![hir::Type::Unit]),
+        hir::Type::Not(Box::new(hir::Type::Unit)),
+        hir::Type::Sum(vec![hir::Type::Unit]),
     ]);
     let value = Value::Packed(Rc::new(
-        Packed::from_data(source, ir::Type::Parameter(9), &Value::Int(7))
+        Packed::from_data(source, hir::Type::Parameter(9), &Value::Int(7))
             .unwrap(),
     ));
     let mut encoded = Vec::new();
@@ -81,7 +81,9 @@ fn nested_wide_headers_cannot_reuse_their_siblings_byte_quota() {
         number(&mut valid, 0);
     }
     let root = fipe::value::Meaning::new(Reader(&valid).type_root().unwrap());
-    assert!(matches!(root.as_type(),ir::Type::Tuple(parts) if parts.len()==64));
+    assert!(
+        matches!(root.as_type(),hir::Type::Tuple(parts) if parts.len()==64)
+    );
 }
 
 #[test]
@@ -89,9 +91,9 @@ fn deep_complete_and_partial_type_roots_drop_iteratively() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
-            let mut root = ir::Type::Unit;
+            let mut root = hir::Type::Unit;
             for _ in 0..4096 {
-                root = ir::Type::Not(Box::new(root));
+                root = hir::Type::Not(Box::new(root));
             }
             let root = fipe::value::Meaning::new(root);
             let mut encoded = Vec::new();
@@ -103,7 +105,7 @@ fn deep_complete_and_partial_type_roots_drop_iteratively() {
             let mut nodes = 0;
             while let Some(ty) = work.pop() {
                 nodes += 1;
-                if let ir::Type::Not(inner) = ty {
+                if let hir::Type::Not(inner) = ty {
                     work.push(inner);
                 }
             }

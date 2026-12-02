@@ -1,5 +1,5 @@
 use crate::{
-    ir::{self, owned::Forest, Type},
+    hir::{self, owned::Forest, Type},
     value::{
         resource::ResourceType,
         typework::{equal, equal_current, materialize, Work},
@@ -126,7 +126,7 @@ pub fn allocation(value: &Value) -> Option<(u8, usize)> {
 
 pub fn current(
     ty: &ResourceType,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<Forest, Reason> {
     materialize(&ty.0.root.0[0], &[], &[], tables, work, &mut |index| {
@@ -156,7 +156,7 @@ impl ResourceType {
     /// Never: a copy of one type has one root.
     pub fn current_type(
         &self,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         left: Option<u64>,
     ) -> (Result<Type, Reason>, u64) {
         let work = Work::new(left);
@@ -169,7 +169,7 @@ impl ResourceType {
 /// Capture raw-context syntax bindings without expanding layouts or demanding free slots.
 pub fn capture_bindings(
     roots: &[&Type],
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<Vec<(usize, Rc<()>)>, Reason> {
     work.pay(u64::try_from(roots.len()).unwrap_or(u64::MAX))?;
@@ -223,7 +223,7 @@ pub fn equal_bindings(
 pub fn packed_type(
     packed: &crate::value::Packed,
     target: bool,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<Forest, Reason> {
     let ty = if target {
@@ -236,7 +236,7 @@ pub fn packed_type(
     } else {
         packed.association()
     };
-    materialize(ty, &[], &[], &ir::Tables::default(), work, &mut |index| {
+    materialize(ty, &[], &[], &hir::Tables::default(), work, &mut |index| {
         let current = if let Some(proof) = proof {
             work.pay(
                 u64::try_from(proof.bindings.len())
@@ -290,7 +290,7 @@ pub fn packed_link(
 pub fn pack(
     mut roots: Forest,
     value: Value,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<crate::value::Packed, Reason> {
     let bindings = capture_bindings(&[&roots.0[0], &roots.0[1]], tables, work)?;
@@ -325,7 +325,7 @@ impl crate::value::Packed {
         source: Type,
         target: Type,
         value: Value,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         left: Option<u64>,
     ) -> (Result<Self, Reason>, u64) {
         let work = Work::new(left);
@@ -345,7 +345,7 @@ impl crate::value::Packed {
     pub fn current_type(
         &self,
         target: bool,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         left: Option<u64>,
     ) -> (Result<Type, Reason>, u64) {
         let work = Work::new(left);
@@ -370,7 +370,7 @@ impl crate::value::Packed {
 
 pub fn validate_current(
     value: &Value,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<(), Reason> {
     if data_only(value, work)? {

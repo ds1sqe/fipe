@@ -13,7 +13,7 @@ use super::{Error, Evaluated, Preparation};
 use crate::{
     compile::{self, Unavailable},
     embed::{Outcome, Request},
-    ir, mir,
+    hir, mir,
     resolve::Origin,
     token::Span,
     typed::known::Known,
@@ -26,7 +26,7 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 /// language's spelling.
 #[derive(Clone, Debug)]
 pub struct Proved {
-    pub entry: ir::Entry,
+    pub entry: hir::Entry,
     pub value: String,
 }
 
@@ -35,7 +35,7 @@ pub struct Proved {
 pub struct Phase {
     pub proved: Vec<Proved>,
     /// Entries left open because the budget ran out.
-    pub exhausted: Vec<ir::Entry>,
+    pub exhausted: Vec<hir::Entry>,
     /// Values the phase could not evaluate alone, by the span of the
     /// node: what they read from outside themselves.
     pub unavailable: Vec<(Span, Unavailable)>,
@@ -61,7 +61,7 @@ enum Evaluation {
 /// A refuted entry, a test that Faults, or an evaluation that reaches a
 /// host declaration, as [`Error::Compile`].
 pub fn run(
-    unit: &mut ir::Unit,
+    unit: &mut hir::Unit,
     first: usize,
     budget: u64,
     demands: &[Span],
@@ -79,7 +79,7 @@ pub struct Checked<'a> {
 }
 
 pub fn run_checked(
-    unit: &mut ir::Unit,
+    unit: &mut hir::Unit,
     first: usize,
     budget: u64,
     demands: &[Span],
@@ -100,7 +100,7 @@ pub fn run_checked(
 }
 
 fn run_with_context(
-    unit: &mut ir::Unit,
+    unit: &mut hir::Unit,
     first: usize,
     budget: u64,
     demands: &[Span],
@@ -128,7 +128,7 @@ fn run_with_context(
 /// The literals whose reader runs, and the read casts of written
 /// literals, as constants.
 fn literals(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     first: usize,
     budget: u64,
     phase: &mut Phase,
@@ -178,7 +178,7 @@ fn literals(
 /// Each bracket of exact elements handed to a program's `sequence`, as
 /// a constant (`05-containers.md`): a Fault there is a check error.
 fn sequences(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     first: usize,
     budget: u64,
     phase: &mut Phase,
@@ -224,33 +224,33 @@ fn sequences(
 
 /// The array a bracket hands to a program's `sequence`: a call of one
 /// spot whose supply is an array written where the call stands.
-fn written_sequence(tables: &ir::Tables, node: usize) -> Option<usize> {
-    let ir::Kind::Call { supplies, .. } = &tables.nodes[node].kind else {
+fn written_sequence(tables: &hir::Tables, node: usize) -> Option<usize> {
+    let hir::Kind::Call { supplies, .. } = &tables.nodes[node].kind else {
         return None;
     };
     let [supply] = supplies.as_slice() else {
         return None;
     };
-    (matches!(tables.nodes[supply.value].kind, ir::Kind::Array(_))
+    (matches!(tables.nodes[supply.value].kind, hir::Kind::Array(_))
         && tables.nodes[supply.value].span == tables.nodes[node].span)
         .then_some(supply.value)
 }
 
 /// Whether a node is an exact value by its form: a literal the
 /// compiler prepares, a prepared node, or a construction of exact parts.
-fn exact(tables: &ir::Tables, node: usize) -> bool {
+fn exact(tables: &hir::Tables, node: usize) -> bool {
     if tables.prepared.contains_key(&node) {
         return true;
     }
     match &tables.nodes[node].kind {
-        ir::Kind::Literal { .. } => !compile::runs_reader(tables, node),
-        ir::Kind::Array(parts) | ir::Kind::Tuple(parts) => {
+        hir::Kind::Literal { .. } => !compile::runs_reader(tables, node),
+        hir::Kind::Array(parts) | hir::Kind::Tuple(parts) => {
             parts.iter().all(|part| exact(tables, *part))
         }
-        ir::Kind::Construct { fields, .. } => {
+        hir::Kind::Construct { fields, .. } => {
             fields.iter().all(|field| exact(tables, *field))
         }
-        ir::Kind::Enter { value, .. } => exact(tables, *value),
+        hir::Kind::Enter { value, .. } => exact(tables, *value),
         _ => false,
     }
 }
@@ -258,9 +258,9 @@ fn exact(tables: &ir::Tables, node: usize) -> bool {
 /// A cast that may Fault, of a literal, by the prelude's own reader: its
 /// verdict is known now. A host's reader is an effect and runs when the
 /// cast does.
-fn literal_cast(tables: &ir::Tables, node: usize) -> bool {
-    let ir::Kind::Cast {
-        row: ir::CastRow::Read | ir::CastRow::Number,
+fn literal_cast(tables: &hir::Tables, node: usize) -> bool {
+    let hir::Kind::Cast {
+        row: hir::CastRow::Read | hir::CastRow::Number,
         value,
         operation,
         ..
@@ -268,17 +268,17 @@ fn literal_cast(tables: &ir::Tables, node: usize) -> bool {
     else {
         return false;
     };
-    matches!(tables.nodes[value].kind, ir::Kind::Literal { .. })
+    matches!(tables.nodes[value].kind, hir::Kind::Literal { .. })
         && operation.is_none_or(|operation| {
             compile::prelude_operation(tables, operation)
         })
 }
 
 /// The label of a node's meaning, or the type's words when it has none.
-fn meaning_label(unit: &ir::Unit, node: usize) -> String {
+fn meaning_label(unit: &hir::Unit, node: usize) -> String {
     let tables = unit.tables();
     match &tables.nodes[node].ty {
-        ir::Type::Meaning { index, .. } => {
+        hir::Type::Meaning { index, .. } => {
             tables.meanings[*index].label.clone()
         }
         _ => String::from("its place"),
@@ -289,7 +289,7 @@ fn meaning_label(unit: &ir::Unit, node: usize) -> String {
 fn prepared_constant(
     value: &Value,
     checked: Option<Checked<'_>>,
-) -> Option<ir::Constant> {
+) -> Option<hir::Constant> {
     match constant_with_meter(
         value,
         checked.map(|checked| checked.context.meter()),
@@ -305,7 +305,7 @@ fn prepared_constant(
     }
 }
 fn prepare(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     node: usize,
     value: &Value,
     phase: &mut Phase,
@@ -321,7 +321,7 @@ fn prepare(
 /// Each `Compile (value)` and each value a binding's place demands at
 /// compile time, prepared.
 fn demanded(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     first: usize,
     budget: u64,
     demands: &[Span],
@@ -335,8 +335,8 @@ fn demanded(
             .filter(|node| {
                 matches!(
                     tables.nodes[*node].kind,
-                    ir::Kind::Timing {
-                        phase: ir::Phase::Compile,
+                    hir::Kind::Timing {
+                        phase: hir::Phase::Compile,
                         value,
                     } if !exact(&tables, value)
                 )
@@ -349,7 +349,7 @@ fn demanded(
             }) else {
                 continue;
             };
-            while let ir::Kind::Enter { value, .. } = tables.nodes[node].kind {
+            while let hir::Kind::Enter { value, .. } = tables.nodes[node].kind {
                 node = value;
             }
             if !exact(&tables, node) && !nodes.contains(&node) {
@@ -410,7 +410,7 @@ fn demanded(
 /// limit, a refuted divisor as a division by zero, each at its own place
 /// when that lies inside `span`.
 fn failure(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     fault: Fault,
     (namespace, span): (usize, Span),
     what: Evaluated,
@@ -440,7 +440,7 @@ fn failure(
     };
     let tables = unit.tables();
     let entry = &tables.entries[*entry];
-    if matches!(entry.predicate, ir::Predicate::Nonzero { .. }) {
+    if matches!(entry.predicate, hir::Predicate::Nonzero { .. }) {
         return Error::Compile {
             origin,
             span: at,
@@ -461,7 +461,7 @@ fn failure(
 
 fn rendered(
     value: &Value,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: Option<&crate::meter::RunMeter>,
 ) -> Result<String, crate::meter::PrepareError> {
     let Some(meter) = meter else {
@@ -481,7 +481,7 @@ fn rendered(
 }
 fn shown(
     value: &Value,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     checked: Option<Checked<'_>>,
 ) -> String {
     match rendered(
@@ -504,7 +504,7 @@ fn shown(
 /// `Bool`, else the value in the language's spelling.
 fn known(
     value: &Value,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: Option<&crate::meter::RunMeter>,
 ) -> Result<Known, crate::meter::PrepareError> {
     use crate::typed::known::{Integer, Range};
@@ -572,7 +572,7 @@ fn known(
 
 /// Settle each plan entry of the unit on an exact value.
 fn entries(
-    unit: &mut ir::Unit,
+    unit: &mut hir::Unit,
     first: usize,
     budget: u64,
     phase: &mut Phase,
@@ -586,7 +586,7 @@ fn entries(
         core::mem::take(&mut unit.plan).into_iter().enumerate()
     {
         let index = entry_start + position;
-        if entry.reason != ir::Reason::CompileTimeEvaluation {
+        if entry.reason != hir::Reason::CompileTimeEvaluation {
             plan.push(entry);
             continue;
         }
@@ -606,7 +606,7 @@ fn entries(
             Settled::Proved(shown) => {
                 // The entry leaves the node; its value stays the one child.
                 unit.tables.borrow_mut().nodes[node].kind =
-                    ir::Kind::Block(alloc::vec![value]);
+                    hir::Kind::Block(alloc::vec![value]);
                 phase.proved.push(Proved {
                     entry,
                     value: shown,
@@ -614,9 +614,9 @@ fn entries(
             }
             Settled::Exhausted => {
                 unit.tables.borrow_mut().entries[index].reason =
-                    ir::Reason::CompileBudget;
-                let entry = ir::Entry {
-                    reason: ir::Reason::CompileBudget,
+                    hir::Reason::CompileBudget;
+                let entry = hir::Entry {
+                    reason: hir::Reason::CompileBudget,
                     ..entry
                 };
                 phase.exhausted.push(entry.clone());
@@ -653,9 +653,9 @@ enum Settled {
 /// Evaluate an entry's value, prepare it when it is a constant, then
 /// run the entry's test on it.
 fn settle(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     (node, value): (usize, usize),
-    (index, entry): (usize, &ir::Entry),
+    (index, entry): (usize, &hir::Entry),
     budget: u64,
     origins: &[Origin],
     checked: Option<Checked<'_>>,
@@ -689,7 +689,7 @@ fn settle(
             Evaluation::Unavailable(what) => return Settled::Unavailable(what),
         };
     let shown = shown(&computed, &unit.tables(), checked);
-    let original_left = contexts.iter().any(|context| matches!(unit.tables().nodes[*context].kind, ir::Kind::Marked { left, .. } if left == value));
+    let original_left = contexts.iter().any(|context| matches!(unit.tables().nodes[*context].kind, hir::Kind::Marked { left, .. } if left == value));
     if !original_left {
         if let Some(constant) = prepared_constant(&computed, checked) {
             unit.tables.borrow_mut().prepared.insert(value, constant);
@@ -739,7 +739,7 @@ fn settle(
 /// The `Enter` node of a plan entry among the unit's own nodes, with the
 /// node of the value it enters.
 fn enter_node(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     first: usize,
     entry: usize,
 ) -> Option<(usize, usize)> {
@@ -748,7 +748,7 @@ fn enter_node(
         .iter()
         .enumerate()
         .find_map(|(offset, node)| match node.kind {
-            ir::Kind::Enter { entry: e, value } if e == entry => {
+            hir::Kind::Enter { entry: e, value } if e == entry => {
                 Some((first + offset, value))
             }
             _ => None,
@@ -758,7 +758,7 @@ fn enter_node(
 /// Run one node of the unit alone, on a fresh machine with the full
 /// budget.
 fn evaluate(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     node: usize,
     budget: u64,
     checked: Option<Checked<'_>>,
@@ -775,7 +775,7 @@ fn evaluate(
     reason = "one prepare, run and settle sequence over a single machine"
 )]
 fn evaluate_context(
-    unit: &ir::Unit,
+    unit: &hir::Unit,
     node: usize,
     budget: u64,
     contexts: &[usize],
@@ -829,7 +829,7 @@ fn evaluate_context(
     };
     let mut machine = Machine::new(Some(budget));
     machine.ordinary_resources = unit.assessment.is_some_and(|proof| {
-        use crate::ir::Ingress;
+        use crate::hir::Ingress;
         matches!(proof.ingress, Ingress::Ordinary | Ingress::Data)
     });
     let outcome = if let Some(checked) = checked {
@@ -916,7 +916,7 @@ fn host_reached(program: &mir::Program, request: &Request) -> String {
 /// A value as a constant of the unit; `None` when it holds a closure or
 /// a witness, which stay code.
 #[cfg(test)]
-fn constant(value: &Value) -> Option<ir::Constant> {
+fn constant(value: &Value) -> Option<hir::Constant> {
     constant_with_meter(value, None)
         .expect("ordinary constant conversion is unbounded")
 }
@@ -928,7 +928,7 @@ fn constant(value: &Value) -> Option<ir::Constant> {
 fn constant_with_meter(
     value: &Value,
     meter: Option<&crate::meter::RunMeter>,
-) -> Result<Option<ir::Constant>, crate::meter::RunBound> {
+) -> Result<Option<hir::Constant>, crate::meter::RunBound> {
     use crate::{capture::copier::tables::Constants, meter::RunBound};
     enum Job<'a> {
         Read(&'a Value),
@@ -951,8 +951,8 @@ fn constant_with_meter(
             Job::Read(value) => {
                 pay(1, 1, 0)?;
                 let constant = match value {
-                    Value::Unit => ir::Constant::Unit,
-                    Value::Int(n) => ir::Constant::Integer {
+                    Value::Unit => hir::Constant::Unit,
+                    Value::Int(n) => hir::Constant::Integer {
                         negative: *n < 0,
                         magnitude: crate::token::Magnitude::from(
                             n.unsigned_abs(),
@@ -967,13 +967,13 @@ fn constant_with_meter(
                             )
                             .map_err(|_| RunBound::Work)?,
                         )?;
-                        ir::Constant::Integer {
+                        hir::Constant::Integer {
                             negative: big.negative,
                             magnitude: big.magnitude.clone(),
                         }
                     }
-                    Value::F32(n) => ir::Constant::F32(n.to_bits()),
-                    Value::F64(n) => ir::Constant::F64(n.to_bits()),
+                    Value::F32(n) => hir::Constant::F32(n.to_bits()),
+                    Value::F64(n) => hir::Constant::F64(n.to_bits()),
                     Value::Text(text) => {
                         pay(
                             0,
@@ -981,7 +981,7 @@ fn constant_with_meter(
                             u64::try_from(text.len())
                                 .map_err(|_| RunBound::Work)?,
                         )?;
-                        ir::Constant::Text(String::clone(text))
+                        hir::Constant::Text(String::clone(text))
                     }
                     Value::Seq(parts) | Value::Tuple(parts) => {
                         pay(
@@ -1028,19 +1028,19 @@ fn constant_with_meter(
                     Constants(done.0.split_off(done.0.len() - count));
                 let constant = match value {
                     Value::Seq(_) => {
-                        ir::Constant::Sequence(core::mem::take(&mut parts.0))
+                        hir::Constant::Sequence(core::mem::take(&mut parts.0))
                     }
                     Value::Tuple(_) => {
-                        ir::Constant::Tuple(core::mem::take(&mut parts.0))
+                        hir::Constant::Tuple(core::mem::take(&mut parts.0))
                     }
-                    Value::Record(record) => ir::Constant::Record {
+                    Value::Record(record) => hir::Constant::Record {
                         meaning: record.meaning,
                         constructor: record.constructor,
                         fields: core::mem::take(&mut parts.0),
                     },
                     Value::Packed(packed) => {
                         let (source, target) = packed.roots();
-                        ir::Constant::Packed {
+                        hir::Constant::Packed {
                             source,
                             target,
                             value: Box::new(

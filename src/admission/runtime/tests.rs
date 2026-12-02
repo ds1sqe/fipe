@@ -483,7 +483,7 @@ fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
         writer.1.as_ref().unwrap(),
         latest.1.as_ref().unwrap()
     ));
-    let unit = crate::ir::Unit {
+    let unit = crate::hir::Unit {
         assessment: None,
         tables: Rc::clone(&control.0.catalog.tables),
         written_members: writer.1.clone(),
@@ -503,7 +503,7 @@ fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
     );
     // Isolate compilation from the existing catalog/generation checks.
     // The retarget path's compilation cost is its total minus that prefix.
-    let empty = crate::ir::Unit {
+    let empty = crate::hir::Unit {
         written_members: None,
         ..unit
     };

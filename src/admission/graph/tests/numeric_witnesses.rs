@@ -27,14 +27,14 @@ fn retained_numeric_callback_preserves_original_sum_specialization() {
     )
     .unwrap();
     assert!(
-        matches!(required,ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Sum(parts) if parts.iter().any(|ty|matches!(ty,ir::Type::Parameter(_)))&&parts.iter().any(|ty|matches!(ty,ir::Type::Number(n) if n.to_u64()==Some(1))))))
+        matches!(required,hir::Type::Function {result,..} if matches!(&**result,hir::Type::Array {length,..} if matches!(&**length,hir::Type::Sum(parts) if parts.iter().any(|ty|matches!(ty,hir::Type::Parameter(_)))&&parts.iter().any(|ty|matches!(ty,hir::Type::Number(n) if n.to_u64()==Some(1))))))
     );
     assert!(
-        matches!(&actual.0[0],ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(2))))
+        matches!(&actual.0[0],hir::Type::Function {result,..} if matches!(&**result,hir::Type::Array {length,..} if matches!(&**length,hir::Type::Number(n) if n.to_u64()==Some(2))))
     );
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let expected = ir::Type::Parameter(usize::MAX);
+    let expected = hir::Type::Parameter(usize::MAX);
     let mut roots = InputRoots::collect(
         &values[0],
         &expected,
@@ -92,19 +92,19 @@ fn nested_numeric_callbacks_resolve_delayed_sibling_lengths() {
             let mut pending = vec![&ty.0[0]];
             while let Some(ty) = pending.pop() {
                 match ty {
-                    ir::Type::Sum(parts) => {
+                    hir::Type::Sum(parts) => {
                         delayed |= parts.len() == 2
                             && parts.iter().all(|part| {
-                                matches!(part, ir::Type::Parameter(_))
+                                matches!(part, hir::Type::Parameter(_))
                             });
                         pending.extend(parts);
                     }
-                    ir::Type::Function { parameter, result }
-                    | ir::Type::Array {
+                    hir::Type::Function { parameter, result }
+                    | hir::Type::Array {
                         element: parameter,
                         length: result,
                     } => pending.extend([&**parameter, &**result]),
-                    ir::Type::Tuple(parts) => pending.extend(parts),
+                    hir::Type::Tuple(parts) => pending.extend(parts),
                     _ => (),
                 }
             }
@@ -118,7 +118,7 @@ fn nested_numeric_callbacks_resolve_delayed_sibling_lengths() {
     );
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let opaque = ir::Type::Parameter(usize::MAX);
+    let opaque = hir::Type::Parameter(usize::MAX);
     let mut roots = InputRoots::collect(
         &values[0],
         &opaque,
@@ -283,7 +283,7 @@ fn original_creator_arguments_preserve_a_valid_retained_numeric_sum() {
     let prelude = Prelude::new(&tables);
     let mut roots = InputRoots::collect(
         &values[0],
-        &ir::Type::Parameter(usize::MAX),
+        &hir::Type::Parameter(usize::MAX),
         &tables,
         &prelude,
         &meter,
@@ -318,25 +318,28 @@ fn checked_creator_arguments_keep_the_original_numeric_witnesses() {
         .iter()
         .find(|definition| definition.label == "make")
         .unwrap();
-    let ir::Type::Function {
+    let hir::Type::Function {
         parameter: left,
         result,
     } = &make.ty
     else {
         panic!("original make signature")
     };
-    let ir::Type::Function {
+    let hir::Type::Function {
         parameter: right, ..
     } = &**result
     else {
         panic!("original second parameter")
     };
-    let (ir::Type::Array { length: n, .. }, ir::Type::Array { length: m, .. }) =
-        (&**left, &**right)
+    let (
+        hir::Type::Array { length: n, .. },
+        hir::Type::Array { length: m, .. },
+    ) = (&**left, &**right)
     else {
         panic!("original numeric argument places")
     };
-    let (ir::Type::Parameter(n), ir::Type::Parameter(m)) = (&**n, &**m) else {
+    let (hir::Type::Parameter(n), hir::Type::Parameter(m)) = (&**n, &**m)
+    else {
         panic!("original number binder IDs")
     };
     assert_ne!(n, m);
@@ -349,7 +352,7 @@ fn checked_creator_arguments_keep_the_original_numeric_witnesses() {
             .chain(&shape.parameters)
             .position(|known| *known == id)
             .expect("original retained number binder");
-        assert!(matches!(&parent.meanings[position],ir::Type::Number(value) if value.to_u64()==Some(expected)),"actual creator numeric binding preserves original ID, not vector order");
+        assert!(matches!(&parent.meanings[position],hir::Type::Number(value) if value.to_u64()==Some(expected)),"actual creator numeric binding preserves original ID, not vector order");
     }
     drop(tables);
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
@@ -358,13 +361,13 @@ fn checked_creator_arguments_keep_the_original_numeric_witnesses() {
     )
     .unwrap();
     let mut exact = false;
-    crate::admission::machine::visit_closure_parts(program,&shapes,parent,&meanings.0,&meter,|_,ty|{exact=matches!(&ty.0[0],ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(5))));Ok(())}).unwrap();
+    crate::admission::machine::visit_closure_parts(program,&shapes,parent,&meanings.0,&meter,|_,ty|{exact=matches!(&ty.0[0],hir::Type::Function {result,..} if matches!(&**result,hir::Type::Array {length,..} if matches!(&**length,hir::Type::Number(n) if n.to_u64()==Some(5))));Ok(())}).unwrap();
     assert!(exact);
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
     let mut roots = InputRoots::collect(
         &values[0],
-        &ir::Type::Parameter(usize::MAX),
+        &hir::Type::Parameter(usize::MAX),
         &tables,
         &prelude,
         &meter,
@@ -377,16 +380,16 @@ fn checked_creator_arguments_keep_the_original_numeric_witnesses() {
         .closure_parts(program, &shapes, &prelude, &meter)
         .unwrap();
     assert_eq!(machine.charged(), fuel);
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Unit),
-        result: Box::new(ir::Type::Array {
-            element: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Unit),
+        result: Box::new(hir::Type::Array {
+            element: Box::new(hir::Type::Meaning {
                 index: integer,
                 arguments: Vec::new(),
             }),
-            length: Box::new(ir::Type::Sum(vec![
-                ir::Type::Number(2.into()),
-                ir::Type::Number(3.into()),
+            length: Box::new(hir::Type::Sum(vec![
+                hir::Type::Number(2.into()),
+                hir::Type::Number(3.into()),
             ])),
         }),
     };
@@ -404,7 +407,7 @@ fn checked_creator_arguments_keep_the_original_numeric_witnesses() {
     let mut wrong = parent.as_ref().clone();
     wrong.captures[0] = values[2].clone();
     let wrong = Value::Function(Rc::new(wrong));
-    for expected in [ir::Type::Parameter(usize::MAX), expected] {
+    for expected in [hir::Type::Parameter(usize::MAX), expected] {
         let mut invalid = InputRoots::collect(
             &wrong,
             &expected,
@@ -448,14 +451,14 @@ fn checked_retained_array_validation_uses_its_normalized_numeric_length() {
     )
     .unwrap();
     let mut normalized = false;
-    crate::admission::machine::visit_closure_parts(program,&shapes,parent,&meanings.0,&meter,|_,ty|{normalized=matches!(&ty.0[0],ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(5)));Ok(())}).unwrap();
+    crate::admission::machine::visit_closure_parts(program,&shapes,parent,&meanings.0,&meter,|_,ty|{normalized=matches!(&ty.0[0],hir::Type::Array {length,..} if matches!(&**length,hir::Type::Number(n) if n.to_u64()==Some(5)));Ok(())}).unwrap();
     assert!(normalized);
     let mut wrong = parent.as_ref().clone();
     wrong.captures[0] = values[2].clone();
     let wrong = Value::Function(Rc::new(wrong));
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let expected = ir::Type::Parameter(usize::MAX);
+    let expected = hir::Type::Parameter(usize::MAX);
     let mut valid =
         InputRoots::collect(&values[0], &expected, &tables, &prelude, &meter)
             .unwrap();
@@ -497,7 +500,7 @@ fn original_parent_array_lengths_share_one_numeric_constraint() {
     let program = machine.program().unwrap();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let expected = ir::Type::Parameter(usize::MAX);
+    let expected = hir::Type::Parameter(usize::MAX);
     let mut valid = InputRoots::collect(
         &values[0],
         &expected,
@@ -570,7 +573,7 @@ fn original_parent_arrays_and_callback_join_one_retained_sum_proof() {
     let program = machine.program().unwrap();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let expected = ir::Type::Parameter(usize::MAX);
+    let expected = hir::Type::Parameter(usize::MAX);
     let mut valid = InputRoots::collect(
         &values[0],
         &expected,

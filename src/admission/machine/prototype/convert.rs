@@ -1,5 +1,5 @@
 use crate::admission::machine::{
-    ir, ProofStep, Prototype, PrototypeNamespace, Rc, Type,
+    hir, ProofStep, Prototype, PrototypeNamespace, Rc, Type,
 };
 
 impl<'a> Prototype<'a> {
@@ -16,7 +16,7 @@ impl<'a> Prototype<'a> {
         root: &Type,
         namespace: PrototypeNamespace,
         number: bool,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Result<crate::types::SourceTypes, crate::admission::RunError> {
         use crate::types::{SourceTypes, Type as S};
         enum Job<'a> {
@@ -237,7 +237,7 @@ impl<'a> Prototype<'a> {
         &mut self,
         root: &Type,
         scope: usize,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Result<crate::types::SourceTypes, crate::admission::RunError> {
         self.convert(root, PrototypeNamespace::Image(scope), false, tables)
     }

@@ -621,11 +621,11 @@ fn every_value_crosses_the_pipe_a_function_only_where_shown() {
         Value::Tuple(Rc::new(vec![Value::bytes(b"ab"), Value::seq(vec![])])),
         Value::Packed(Rc::new(
             Packed::from_data(
-                fipe::ir::Type::Meaning {
+                fipe::hir::Type::Meaning {
                     index: 9,
-                    arguments: vec![fipe::ir::Type::Unit],
+                    arguments: vec![fipe::hir::Type::Unit],
                 },
-                fipe::ir::Type::Meaning {
+                fipe::hir::Type::Meaning {
                     index: 10,
                     arguments: vec![],
                 },
@@ -692,7 +692,7 @@ fn every_value_crosses_the_pipe_a_function_only_where_shown() {
     forged[8] = 10;
     assert_eq!(codec::decode_reply(&forged), Err(codec::Error::Tag(10)));
     let witness = Value::Meaning(Rc::new(fipe::value::Meaning::new(
-        fipe::ir::Type::Unit,
+        fipe::hir::Type::Unit,
     )));
     let opaque = codec::encode_reply(&Ok(witness));
     assert_eq!(opaque, Err(codec::Error::Opaque));
@@ -847,8 +847,8 @@ fn resource_value_boundary_refuses_every_root_and_hidden_function_slot() {
     use std::rc::Rc;
     let (resource, packed) = resource_value_boundary_fixture();
     assert!(Packed::from_data(
-        fipe::ir::Type::Unit,
-        fipe::ir::Type::Unit,
+        fipe::hir::Type::Unit,
+        fipe::hir::Type::Unit,
         &resource
     )
     .is_none());
@@ -921,7 +921,7 @@ fn packed_written_wrapper_ord_and_nested_layers_match_the_vm() {
             panic!("both actual wrappers")
         };
         let tables = program.tables.borrow();
-        let named = |label: &str| fipe::ir::Type::Meaning {
+        let named = |label: &str| fipe::hir::Type::Meaning {
             index: tables
                 .meanings
                 .iter()
@@ -953,8 +953,8 @@ fn packed_written_wrapper_ord_and_nested_layers_match_the_vm() {
             let tables = program.tables.borrow();
             let key = tables.meanings.iter().position(|meaning| meaning.label == "Key" && tables.namespaces[meaning.namespace] == "probe").unwrap();
             assert!(tables.dispatch.iter().filter(|dispatch| dispatch.label == member).flat_map(|dispatch| &dispatch.rows).any(|row| {
-                matches!(row.receiver, fipe::ir::Type::Meaning { index, .. } if index == key)
-                    && matches!(row.target, fipe::ir::Implementation::Definition { index, .. } if program.definitions[index].is_some())
+                matches!(row.receiver, fipe::hir::Type::Meaning { index, .. } if index == key)
+                    && matches!(row.target, fipe::hir::Implementation::Definition { index, .. } if program.definitions[index].is_some())
             }), "the actual wrapper owns a reached written body");
         }
         let (observed, _, code) = equal_prepared(name, source, &unit, &program);
@@ -1166,8 +1166,8 @@ fn bodyless_ordinary_wrapper_eq_keeps_its_host_callback() {
             .position(|meaning| meaning.label == "Key")
             .unwrap();
         let declaration = tables.dispatch.iter().filter(|member| member.label == "eq").flat_map(|member| &member.rows).find_map(|row| {
-            if matches!(row.receiver, fipe::ir::Type::Meaning { index, .. } if index == key) {
-                if let fipe::ir::Implementation::Declared(declaration) = row.target { return Some(declaration); }
+            if matches!(row.receiver, fipe::hir::Type::Meaning { index, .. } if index == key) {
+                if let fipe::hir::Implementation::Declared(declaration) = row.target { return Some(declaration); }
             }
             None
         }).expect("actual Key-owned bodyless Host eq row");
@@ -1376,9 +1376,9 @@ fn assert_supplied_host_rows(
         .unwrap();
     for label in expected {
         if *label == "default" && expression == "probe.Key.default" {
-            let actual = fipe::ir::Type::Meaning {
+            let actual = fipe::hir::Type::Meaning {
                 index: key,
-                arguments: vec![fipe::ir::Type::Meaning {
+                arguments: vec![fipe::hir::Type::Meaning {
                     index: prelude.integer.expect("actual Integer meaning"),
                     arguments: Vec::new(),
                 }],
@@ -1392,7 +1392,7 @@ fn assert_supplied_host_rows(
                 .nodes
                 .iter()
                 .filter_map(|node| {
-                    let fipe::ir::Kind::Declared(index) = node.kind else {
+                    let fipe::hir::Kind::Declared(index) = node.kind else {
                         return None;
                     };
                     let declaration = &tables.declarations[index];
@@ -1412,17 +1412,17 @@ fn assert_supplied_host_rows(
                     if declarations.contains(index) && body.locals[*dest].ty == actual)
             })), "actual direct Host MIR destination retains full Key<Integer> result");
         } else {
-            assert!(tables.dispatch.iter().filter(|member| member.label == *label).flat_map(|member| &member.rows).any(|row| matches!(row.receiver, fipe::ir::Type::Meaning { index, .. } if index == key) && matches!(row.target, fipe::ir::Implementation::Declared(_))), "actual Key-owned {label} row");
+            assert!(tables.dispatch.iter().filter(|member| member.label == *label).flat_map(|member| &member.rows).any(|row| matches!(row.receiver, fipe::hir::Type::Meaning { index, .. } if index == key) && matches!(row.target, fipe::hir::Implementation::Declared(_))), "actual Key-owned {label} row");
         }
     }
     if expression == "Holder.default" {
-        assert!(tables.nodes.iter().any(|node| matches!(node.kind, fipe::ir::Kind::Declared(index) if tables.declarations[index].label == "default")), "enclosing default retains its supplied child declaration");
-        assert!(tables.nodes.iter().any(|node| matches!(node.kind, fipe::ir::Kind::Call { callee, .. } if matches!(tables.nodes[callee].kind, fipe::ir::Kind::Constructor { meaning, .. } if tables.meanings[meaning].label == "Holder"))), "public enclosing default constructs Holder");
+        assert!(tables.nodes.iter().any(|node| matches!(node.kind, fipe::hir::Kind::Declared(index) if tables.declarations[index].label == "default")), "enclosing default retains its supplied child declaration");
+        assert!(tables.nodes.iter().any(|node| matches!(node.kind, fipe::hir::Kind::Call { callee, .. } if matches!(tables.nodes[callee].kind, fipe::hir::Kind::Constructor { meaning, .. } if tables.meanings[meaning].label == "Holder"))), "public enclosing default constructs Holder");
     }
 }
 
 fn supplied_host_reply(
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
     request: &Request,
     saved: &mut (Option<Value>, Option<Value>),
     wrong: bool,
@@ -1694,7 +1694,7 @@ fn admission_answer(
             let [Value::Packed(packed)] = arguments else {
                 panic!("actual runtime Pack")
             };
-            let fipe::ir::Type::Meaning { index, .. } = packed.target_type()
+            let fipe::hir::Type::Meaning { index, .. } = packed.target_type()
             else {
                 panic!("nominal Key")
             };
@@ -1980,7 +1980,7 @@ fn operation_witness_fixture(name: &str, declared: bool) {
                     "operation witness is nonzero before the result carrier"
                 );
                 assert_eq!(context.protocol_result.is_some(), declared);
-                if let fipe::ir::Implementation::Definition {
+                if let fipe::hir::Implementation::Definition {
                     index,
                     meanings,
                 } = &row.target
@@ -1995,7 +1995,7 @@ fn operation_witness_fixture(name: &str, declared: bool) {
                 } else {
                     assert!(matches!(
                         row.target,
-                        fipe::ir::Implementation::Declared(_)
+                        fipe::hir::Implementation::Declared(_)
                     ));
                 }
                 assert!(program.bodies.iter().any(|caller| caller.blocks.iter().any(|block| {
@@ -2058,7 +2058,7 @@ fn observe_invoked_declared_operation(program: &Program) {
             assert_eq!(tables.dispatch[adapter.member].label, "lookup");
             assert_eq!(
                 row.target,
-                fipe::ir::Implementation::Declared(declaration)
+                fipe::hir::Implementation::Declared(declaration)
             );
             assert_eq!(row.receiver_spot, Some(0));
             assert_eq!(adapter.receiver_spot, 0);
@@ -2076,7 +2076,7 @@ fn observe_invoked_declared_operation(program: &Program) {
                 "ACTUALLY INVOKED adapter has nonzero operation witnesses"
             );
             assert_eq!(frame.meanings.len(), body.hidden.len());
-            let integer = fipe::ir::Type::Meaning {
+            let integer = fipe::hir::Type::Meaning {
                 index: fipe::value::Prelude::new(&tables).integer.unwrap(),
                 arguments: Vec::new(),
             };
@@ -2272,7 +2272,7 @@ fn opaque_shared_data_echo_keeps_native_aliases_and_all_budget_observations() {
         .unwrap()
         .ty
         .clone();
-    let fipe::ir::Type::Function { parameter, result } = echo else {
+    let fipe::hir::Type::Function { parameter, result } = echo else {
         panic!("echo schema")
     };
     assert_eq!(parameter, result);
@@ -2382,7 +2382,7 @@ fn a_script_record_packed_to_a_prelude_claim_is_no_host_opaque_reply() {
     let executable = common::executable("packed-launder", &unit, &program);
     let tables = program.tables.borrow();
     let prelude = fipe::value::Prelude::new(&tables);
-    let named = |label: &str| fipe::ir::Type::Meaning {
+    let named = |label: &str| fipe::hir::Type::Meaning {
         index: tables
             .meanings
             .iter()
@@ -2447,7 +2447,7 @@ fn shared_size_source(depth: usize) -> String {
 
 fn assert_shared_size_dag(
     value: &Value,
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
     depth: usize,
 ) -> (usize, usize) {
     let mut value = value;
@@ -2711,15 +2711,15 @@ fn native_sorted_failed_at(program: &Program, fault: &Fault, test: usize) {
     let mut found = false;
     while let Some(predicate) = predicates.pop() {
         match predicate {
-            fipe::ir::Predicate::All(parts)
-            | fipe::ir::Predicate::Any(parts) => predicates.extend(parts),
-            fipe::ir::Predicate::Not(inner) => predicates.push(inner),
-            fipe::ir::Predicate::Function { parameter, result } => {
+            fipe::hir::Predicate::All(parts)
+            | fipe::hir::Predicate::Any(parts) => predicates.extend(parts),
+            fipe::hir::Predicate::Not(inner) => predicates.push(inner),
+            fipe::hir::Predicate::Function { parameter, result } => {
                 predicates.push(result);
                 predicates.push(parameter);
             }
-            fipe::ir::Predicate::Test { index, .. } => found |= *index == test,
-            fipe::ir::Predicate::Nonzero { .. } => {}
+            fipe::hir::Predicate::Test { index, .. } => found |= *index == test,
+            fipe::hir::Predicate::Nonzero { .. } => {}
         }
     }
     assert!(found, "failed entry is the same semantic Sorted test");
@@ -2782,7 +2782,7 @@ fn native_sorted_observe_integer(
                 );
                 assert_eq!(body.hidden.len(), frame.meanings.len());
                 for meaning in &frame.meanings {
-                    let fipe::ir::Type::Meaning { index, arguments } = meaning
+                    let fipe::hir::Type::Meaning { index, arguments } = meaning
                     else {
                         panic!("actual predicate receives Integer, not template {meaning:?}");
                     };
@@ -3010,17 +3010,17 @@ fn raw_host_helper_case(
         let mut same_test = false;
         while let Some(predicate) = predicates.pop() {
             match predicate {
-                fipe::ir::Predicate::All(parts)
-                | fipe::ir::Predicate::Any(parts) => predicates.extend(parts),
-                fipe::ir::Predicate::Not(inner) => predicates.push(inner),
-                fipe::ir::Predicate::Function { parameter, result } => {
+                fipe::hir::Predicate::All(parts)
+                | fipe::hir::Predicate::Any(parts) => predicates.extend(parts),
+                fipe::hir::Predicate::Not(inner) => predicates.push(inner),
+                fipe::hir::Predicate::Function { parameter, result } => {
                     predicates.push(result);
                     predicates.push(parameter);
                 }
-                fipe::ir::Predicate::Test { index, .. } => {
+                fipe::hir::Predicate::Test { index, .. } => {
                     same_test |= *index == test;
                 }
-                fipe::ir::Predicate::Nonzero { .. } => {}
+                fipe::hir::Predicate::Nonzero { .. } => {}
             }
         }
         assert!(
@@ -3259,17 +3259,17 @@ fn retained_dynamic_u64_case(
         let mut own = false;
         while let Some(predicate) = pending.pop() {
             match predicate {
-                fipe::ir::Predicate::All(parts)
-                | fipe::ir::Predicate::Any(parts) => pending.extend(parts),
-                fipe::ir::Predicate::Not(inner) => pending.push(inner),
-                fipe::ir::Predicate::Function { parameter, result } => {
+                fipe::hir::Predicate::All(parts)
+                | fipe::hir::Predicate::Any(parts) => pending.extend(parts),
+                fipe::hir::Predicate::Not(inner) => pending.push(inner),
+                fipe::hir::Predicate::Function { parameter, result } => {
                     pending.push(parameter);
                     pending.push(result);
                 }
-                fipe::ir::Predicate::Test { index, .. } => {
+                fipe::hir::Predicate::Test { index, .. } => {
                     own |= *index == joined_test;
                 }
-                fipe::ir::Predicate::Nonzero { .. } => {}
+                fipe::hir::Predicate::Nonzero { .. } => {}
             }
         }
         assert!(
@@ -3405,7 +3405,7 @@ fn default_check_reports_preserve_strict_and_compile_decisions() {
         exhausted
             .plan
             .iter()
-            .any(|entry| entry.reason == fipe::ir::Reason::CompileBudget),
+            .any(|entry| entry.reason == fipe::hir::Reason::CompileBudget),
         "the actual exhausted default entry stays open"
     );
     strict(
@@ -4085,7 +4085,7 @@ fn native_bound_selected(machine: &Machine) -> (usize, usize) {
         panic!("actual joined adapter")
     };
     let row = &tables.dispatch[adapter.member].rows[adapter.row];
-    let fipe::ir::Implementation::Declared(declaration) = &row.target else {
+    let fipe::hir::Implementation::Declared(declaration) = &row.target else {
         panic!("selected bodyless declaration")
     };
     let declaration = &tables.declarations[*declaration];
@@ -4367,7 +4367,7 @@ fn assert_generic_written_default_producer(program: &Program) {
             [
                 fipe::typed::Access {
                     selected: fipe::typed::Selected::Derived {
-                        kind: fipe::ir::Derived::Default,
+                        kind: fipe::hir::Derived::Default,
                         ty: fipe::types::Type::Named { .. }
                     },
                     ..
@@ -4389,16 +4389,16 @@ fn assert_generic_written_default_producer(program: &Program) {
     assert_written_default_dependency(program, &tables, &actual, site);
 }
 
-fn assert_written_default_rows(tables: &fipe::ir::Tables) -> fipe::ir::Type {
+fn assert_written_default_rows(tables: &fipe::hir::Tables) -> fipe::hir::Type {
     let prelude = fipe::value::Prelude::new(tables);
     let key = tables
         .meanings
         .iter()
         .position(|meaning| meaning.label == "Key")
         .unwrap();
-    let actual = fipe::ir::Type::Meaning {
+    let actual = fipe::hir::Type::Meaning {
         index: key,
-        arguments: vec![fipe::ir::Type::Meaning {
+        arguments: vec![fipe::hir::Type::Meaning {
             index: prelude.integer.unwrap(),
             arguments: Vec::new(),
         }],
@@ -4407,15 +4407,15 @@ fn assert_written_default_rows(tables: &fipe::ir::Tables) -> fipe::ir::Type {
         .filter(|member| member.label == "default")
         .flat_map(|member| &member.rows)
         .filter(|row| matches!(&row.receiver,
-            fipe::ir::Type::Meaning { index, .. } if *index == key))
-        .filter(|row| matches!(row.target, fipe::ir::Implementation::Declared(index)
+            fipe::hir::Type::Meaning { index, .. } if *index == key))
+        .filter(|row| matches!(row.target, fipe::hir::Implementation::Declared(index)
             if tables.declarations[index].label == "default"
             && tables.namespaces[tables.declarations[index].namespace] == "probe"))
         .collect();
     let [generic, instantiated] = rows.as_slice() else {
         panic!("exact generic and instantiated Key-owned default rows")
     };
-    let fipe::ir::Implementation::Declared(target) = generic.target else {
+    let fipe::hir::Implementation::Declared(target) = generic.target else {
         unreachable!()
     };
     assert_eq!(
@@ -4432,13 +4432,13 @@ fn assert_written_default_rows(tables: &fipe::ir::Tables) -> fipe::ir::Type {
         instantiated.receiver, actual,
         "second row is the actual script-issued Key<Integer> shape"
     );
-    let fipe::ir::Type::Meaning { arguments, .. } = &generic.receiver else {
+    let fipe::hir::Type::Meaning { arguments, .. } = &generic.receiver else {
         unreachable!()
     };
-    let [fipe::ir::Type::Parameter(parameter)] = arguments.as_slice() else {
+    let [fipe::hir::Type::Parameter(parameter)] = arguments.as_slice() else {
         panic!("the generic Key row retains exactly its own binder")
     };
-    let integer = fipe::ir::Type::Meaning {
+    let integer = fipe::hir::Type::Meaning {
         index: prelude.integer.unwrap(),
         arguments: Vec::new(),
     };
@@ -4452,8 +4452,8 @@ fn assert_written_default_rows(tables: &fipe::ir::Tables) -> fipe::ir::Type {
 
 fn assert_written_default_dependency(
     program: &Program,
-    tables: &fipe::ir::Tables,
-    actual: &fipe::ir::Type,
+    tables: &fipe::hir::Tables,
+    actual: &fipe::hir::Type,
     site: (usize, usize),
 ) {
     let start = site.0;
@@ -4462,14 +4462,14 @@ fn assert_written_default_dependency(
             if node.span.start != start || node.span.end != site.1 {
                 return false;
             }
-            let fipe::ir::Kind::Field { value, index: 0 } = node.kind else {
+            let fipe::hir::Kind::Field { value, index: 0 } = node.kind else {
                 return false;
             };
             let call = &tables.nodes[value];
             if call.span != node.span || call.ty != *actual {
                 return false;
             }
-            let fipe::ir::Kind::Call {
+            let fipe::hir::Kind::Call {
                 callee,
                 slots,
                 supplies,
@@ -4486,14 +4486,14 @@ fn assert_written_default_dependency(
                 && open.is_empty()
                 && derived.span == node.span
                 && derived.ty == *actual
-                && matches!(&derived.kind, fipe::ir::Kind::Derived {
-                kind: fipe::ir::Derived::Default, ty } if ty == actual)
+                && matches!(&derived.kind, fipe::hir::Kind::Derived {
+                kind: fipe::hir::Derived::Default, ty } if ty == actual)
         }),
         "actual field reads its exact zero-argument derived-default call"
     );
     assert!(program.bodies.iter().any(|body| body.blocks.iter().any(|block| {
         let fipe::mir::Terminator::Call { callee: fipe::mir::Callee::Derived {
-            kind: fipe::ir::Derived::Default, ty }, dest, .. } = &block.terminator
+            kind: fipe::hir::Derived::Default, ty }, dest, .. } = &block.terminator
         else { return false };
         ty == actual && body.blocks.iter().flat_map(|next| &next.statements).any(|statement|
             matches!(statement, fipe::mir::Statement::Assign(_, fipe::mir::Rvalue::Field(
@@ -4503,7 +4503,7 @@ fn assert_written_default_dependency(
 
 #[test]
 fn written_default_retains_its_binder_across_concrete_call_orders() {
-    use fipe::ir::{Implementation, Type};
+    use fipe::hir::{Implementation, Type};
 
     for reads in [
         "num.default.n, txt.default.n",
@@ -4916,18 +4916,18 @@ fn assert_float_reply_width(program: &Program, width: &str) {
             })
             .unwrap()
     };
-    let fipe::ir::Type::Function { parameter, result } =
+    let fipe::hir::Type::Function { parameter, result } =
         &declaration("value").ty
     else {
         panic!("the actual value declaration is a function");
     };
-    assert_eq!(**parameter, fipe::ir::Type::Unit);
-    let fipe::ir::Type::Meaning { index, arguments } = &**result else {
+    assert_eq!(**parameter, fipe::hir::Type::Unit);
+    let fipe::hir::Type::Meaning { index, arguments } = &**result else {
         panic!("the checked float result is nominal");
     };
     assert!(arguments.is_empty());
     assert_eq!(tables.meanings[*index].label, width);
-    let fipe::ir::Type::Function { parameter, .. } = &declaration("after").ty
+    let fipe::hir::Type::Function { parameter, .. } = &declaration("after").ty
     else {
         panic!("the actual later declaration is a function");
     };
@@ -5104,7 +5104,8 @@ impl ResourceContractOwner {
         assert_eq!(fields[0].label, "label");
         assert_eq!(fields[1].label, "length");
         for (field, label) in fields.iter().zip(["String", "Integer"]) {
-            let fipe::ir::Type::Meaning { index, arguments } = &field.ty else {
+            let fipe::hir::Type::Meaning { index, arguments } = &field.ty
+            else {
                 panic!("concrete checked Info field");
             };
             assert!(arguments.is_empty());
@@ -5258,10 +5259,10 @@ fn resource_contract_site(
             if node.span != *span {
                 return false;
             }
-            let fipe::ir::Kind::Call { callee, .. } = node.kind else {
+            let fipe::hir::Kind::Call { callee, .. } = node.kind else {
                 return false;
             };
-            let fipe::ir::Kind::Declared(index) = tables.nodes[callee].kind
+            let fipe::hir::Kind::Declared(index) = tables.nodes[callee].kind
             else {
                 return false;
             };
@@ -5442,8 +5443,8 @@ fn resource_contract_persistence(
     .unwrap();
     assert!(unit.tables().nodes.iter().any(|node| matches!(
         node.kind,
-        fipe::ir::Kind::Cast {
-            row: fipe::ir::CastRow::Codec,
+        fipe::hir::Kind::Cast {
+            row: fipe::hir::CastRow::Codec,
             ..
         }
     )));
@@ -5512,7 +5513,7 @@ fn resource_contract_bindings(
                 assert_eq!(body.captures, closure.captures.len());
                 assert_eq!(body.captures, 1);
                 let node = &tables.nodes[body.node];
-                assert!(matches!(node.kind, fipe::ir::Kind::Function { .. }));
+                assert!(matches!(node.kind, fipe::hir::Kind::Function { .. }));
                 assert!(resource_contract_expressions(
                     report.module.as_ref().unwrap()
                 )

@@ -6,7 +6,7 @@ use super::{
     patterns::{replace, Match, Row},
 };
 use crate::{
-    ir::{self, Pattern, PatternKind, Type},
+    hir::{self, Pattern, PatternKind, Type},
     mir::{Operand, Terminator},
 };
 use alloc::vec::Vec;
@@ -35,7 +35,7 @@ impl<'a> Builder<'_, 'a> {
         let form = |pattern: &Pattern| match &pattern.kind {
             PatternKind::Literal { value, .. } => {
                 match &tables.nodes[*value].kind {
-                    ir::Kind::Literal { form, .. } => Some(form),
+                    hir::Kind::Literal { form, .. } => Some(form),
                     _ => None,
                 }
             }

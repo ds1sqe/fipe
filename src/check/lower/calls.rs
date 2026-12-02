@@ -1,5 +1,5 @@
 use super::{
-    home_origin, ir, owner, Index, Origin, Scope, Source, String, Type,
+    hir, home_origin, owner, Index, Origin, Scope, Source, String, Type,
     TypeName, Vec,
 };
 use alloc::string::ToString;
@@ -13,14 +13,14 @@ impl Index {
         callee: usize,
         bound: &crate::typed::Bound,
         receiver: Option<usize>,
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         let callee = self.constructor_call(source, span, callee, bound);
         let slots: Vec<_> = bound
             .spots
             .iter()
             .map(|(_, ty)| {
                 let ty = self.source_ty(source, ty);
-                self.store.push_slot(ir::Slot {
+                self.store.push_slot(hir::Slot {
                     ty,
                     parameters: Vec::new(),
                     hidden: Vec::new(),
@@ -63,7 +63,7 @@ impl Index {
                             source,
                             *site,
                             &Type::named(Origin::Prelude, "Bool", Vec::new()),
-                            ir::Kind::Construct {
+                            hir::Kind::Construct {
                                 meaning,
                                 constructor,
                                 fields: Vec::new(),
@@ -71,7 +71,7 @@ impl Index {
                         )
                     }
                 };
-                ir::Supply {
+                hir::Supply {
                     spot: *spot,
                     value,
                     element: matches!(supply, crate::typed::Supply::Element(_)),
@@ -79,7 +79,7 @@ impl Index {
             })
             .collect();
         let defaults = self.defaults(source, bound, &slots, span);
-        let call = ir::Kind::Call {
+        let call = hir::Kind::Call {
             callee,
             slots,
             supplies,
@@ -132,7 +132,7 @@ impl Index {
             let cast = source.typed.casts[id].as_ref().expect("payload cast");
             let (ty, kind) = self.cast_adapter(source, id, cast, value);
             let namespace = self.namespace(&source.home);
-            self.store.push_node(ir::Node {
+            self.store.push_node(hir::Node {
                 namespace,
                 span: site,
                 ty,
@@ -151,10 +151,10 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         span: crate::token::Span,
-        call: ir::Kind,
+        call: hir::Kind,
         applied: &[(Type, crate::ast::ExprId)],
         operator_result: Option<&Type>,
-    ) -> ir::Kind {
+    ) -> hir::Kind {
         let function = operator_result.cloned().unwrap_or_else(|| {
             let id = source
                 .module
@@ -177,7 +177,7 @@ impl Index {
             .iter()
             .map(|(ty, _)| {
                 let ty = self.source_ty(source, ty);
-                self.store.push_slot(ir::Slot {
+                self.store.push_slot(hir::Slot {
                     ty,
                     parameters: Vec::new(),
                     hidden: Vec::new(),
@@ -189,13 +189,13 @@ impl Index {
         let supplies = applied
             .iter()
             .enumerate()
-            .map(|(spot, (_, id))| ir::Supply {
+            .map(|(spot, (_, id))| hir::Supply {
                 spot,
                 value: scope.expression(*id),
                 element: false,
             })
             .collect();
-        ir::Kind::Call {
+        hir::Kind::Call {
             callee,
             slots,
             supplies,
@@ -217,7 +217,7 @@ impl Index {
             return callee;
         };
         let original = self.store.tables().nodes[callee].clone();
-        let ir::Kind::Constructor {
+        let hir::Kind::Constructor {
             meaning,
             constructor,
             ..
@@ -226,7 +226,7 @@ impl Index {
             return callee;
         };
         let mut result = original.ty;
-        while let ir::Type::Function { result: next, .. } = result {
+        while let hir::Type::Function { result: next, .. } = result {
             result = *next;
         }
         let signature =
@@ -234,7 +234,7 @@ impl Index {
                 .spots
                 .iter()
                 .rev()
-                .fold(result, |result, (_, parameter)| ir::Type::Function {
+                .fold(result, |result, (_, parameter)| hir::Type::Function {
                     parameter: alloc::boxed::Box::new(
                         self.source_ty(source, parameter),
                     ),
@@ -242,9 +242,9 @@ impl Index {
                 });
         // The callee node is this call's own: it takes the fields in
         // place rather than leaving an unused copy beside it.
-        *self.store.node_mut(callee) = ir::Node {
+        *self.store.node_mut(callee) = hir::Node {
             ty: signature,
-            kind: ir::Kind::Constructor {
+            kind: hir::Kind::Constructor {
                 meaning,
                 constructor,
                 fields: fields.clone(),
@@ -280,17 +280,17 @@ impl Index {
         arguments: &[Type],
         ty: &Type,
         receiver: Option<usize>,
-    ) -> (ir::Kind, Option<super::InstantiationEvidence>) {
+    ) -> (hir::Kind, Option<super::InstantiationEvidence>) {
         use crate::typed::Selected;
         let mut evidence = None;
         let kind = match selected {
             Selected::Value { origin, site } => {
                 let origin = home_origin(&source.home, origin);
                 let index = self.definitions[&(origin.clone(), *site)];
-                self.store.capture_host_target(crate::ir::IndexedTarget {
+                self.store.capture_host_target(crate::hir::IndexedTarget {
                     origin,
                     site: *site,
-                    target: ir::Implementation::Definition {
+                    target: hir::Implementation::Definition {
                         index,
                         meanings: Vec::new(),
                     },
@@ -315,10 +315,10 @@ impl Index {
                     .collect();
                 evidence = self.instantiation(
                     source,
-                    ir::InstantiationTarget::Definition(index),
+                    hir::InstantiationTarget::Definition(index),
                     arguments,
                 );
-                ir::Kind::Definition { index, meanings }
+                hir::Kind::Definition { index, meanings }
             }
             Selected::Declared { origin, site } => {
                 let origin = home_origin(&source.home, origin);
@@ -331,7 +331,7 @@ impl Index {
                     let reply =
                         self.reply_entry(source, &origin, *site, ty, namespace);
                     let ty = self.source_ty(source, ty);
-                    let index = self.store.push_declaration(ir::Declaration {
+                    let index = self.store.push_declaration(hir::Declaration {
                         namespace,
                         index: ordinal,
                         label,
@@ -341,14 +341,14 @@ impl Index {
                     self.declarations.insert(key, index);
                     index
                 };
-                self.store.capture_host_target(crate::ir::IndexedTarget {
+                self.store.capture_host_target(crate::hir::IndexedTarget {
                     origin,
                     site: *site,
-                    target: ir::Implementation::Declared(index),
+                    target: hir::Implementation::Declared(index),
                 });
-                ir::Kind::Declared(index)
+                hir::Kind::Declared(index)
             }
-            Selected::Derived { ty, kind } => ir::Kind::Derived {
+            Selected::Derived { ty, kind } => hir::Kind::Derived {
                 kind: *kind,
                 ty: self.source_ty(source, ty),
             },
@@ -357,7 +357,7 @@ impl Index {
                 while let Type::Function { result: next, .. } = result {
                     result = next;
                 }
-                let ir::Type::Meaning { index: meaning, .. } =
+                let hir::Type::Meaning { index: meaning, .. } =
                     self.source_ty(source, result)
                 else {
                     unreachable!("constructor result is nominal")
@@ -367,24 +367,24 @@ impl Index {
                     [constructor]
                     .fields
                     .len();
-                ir::Kind::Constructor {
+                hir::Kind::Constructor {
                     meaning,
                     constructor,
                     fields: (0..count).collect(),
                 }
             }
-            Selected::Field { index, .. } => ir::Kind::Field {
+            Selected::Field { index, .. } => hir::Kind::Field {
                 value: receiver.expect("field has a receiver"),
                 index: *index,
             },
-            Selected::Member { name, .. } => ir::Kind::Dispatch {
-                receiver: ir::Receiver::Value(
+            Selected::Member { name, .. } => hir::Kind::Dispatch {
+                receiver: hir::Receiver::Value(
                     receiver.expect("member has a receiver"),
                 ),
                 member: self.dispatch[&(name.clone(), false)],
             },
-            Selected::Static { head, name } => ir::Kind::Dispatch {
-                receiver: ir::Receiver::Meaning(self.source_ty(source, head)),
+            Selected::Static { head, name } => hir::Kind::Dispatch {
+                receiver: hir::Receiver::Meaning(self.source_ty(source, head)),
                 member: self.dispatch[&(name.clone(), true)],
             },
         };
@@ -406,16 +406,16 @@ impl Index {
                     if let crate::typed::Selected::Field { index, .. } =
                         row.selected
                     {
-                        ir::Implementation::Field(index)
+                        hir::Implementation::Field(index)
                     } else if let Some(value) = &row.default {
                         let index =
                             self.derived_default(source, value, &row.ty);
                         let meanings = self.store.tables().definitions[index]
                             .hidden
                             .iter()
-                            .map(|parameter| ir::Type::Parameter(*parameter))
+                            .map(|parameter| hir::Type::Parameter(*parameter))
                             .collect();
-                        ir::Implementation::Definition { index, meanings }
+                        hir::Implementation::Definition { index, meanings }
                     } else {
                         let node = self.selected(
                             source,
@@ -427,17 +427,17 @@ impl Index {
                         );
                         instantiation_node = Some(node);
                         match self.store.tables().nodes[node].kind.clone() {
-                            ir::Kind::Definition { index, meanings } => {
-                                ir::Implementation::Definition {
+                            hir::Kind::Definition { index, meanings } => {
+                                hir::Implementation::Definition {
                                     index,
                                     meanings,
                                 }
                             }
-                            ir::Kind::Declared(index) => {
-                                ir::Implementation::Declared(index)
+                            hir::Kind::Declared(index) => {
+                                hir::Implementation::Declared(index)
                             }
-                            ir::Kind::Derived { kind, ty } => {
-                                ir::Implementation::Derived { kind, ty }
+                            hir::Kind::Derived { kind, ty } => {
+                                hir::Implementation::Derived { kind, ty }
                             }
                             _ => unreachable!(
                                 "dispatch rows have direct targets"
@@ -445,7 +445,7 @@ impl Index {
                         }
                     };
                 let declared_arity =
-                    if matches!(target, ir::Implementation::Declared(_)) {
+                    if matches!(target, hir::Implementation::Declared(_)) {
                         let crate::typed::Selected::Declared { origin, site } =
                             &row.selected
                         else {
@@ -458,7 +458,7 @@ impl Index {
                 let input_contract = declared_arity.and_then(|arity| {
                     self.declared_row_input_contract(source, row, arity)
                 });
-                let row = ir::DispatchRow {
+                let row = hir::DispatchRow {
                     input_contract,
                     ty: self.source_ty(source, &row.ty),
                     declared_arity,
@@ -499,7 +499,7 @@ impl Index {
                         .iter()
                         .map(|ty| self.source_ty(source, ty))
                         .collect();
-                    self.store.push_host_row(crate::ir::IndexedRow {
+                    self.store.push_host_row(crate::hir::IndexedRow {
                         dispatch: index,
                         row: row_index,
                         usage,
@@ -570,32 +570,32 @@ impl Index {
                 self.source_predicate(source, parameter, &mut Vec::new());
             let mut pending = alloc::vec![(
                 &predicate,
-                matches!(&predicate, ir::Predicate::Function { .. })
+                matches!(&predicate, hir::Predicate::Function { .. })
             )];
             let mut active = false;
             while let Some((part, entry)) = pending.pop() {
                 if entry {
-                    if let ir::Predicate::Function { parameter, result } = part
+                    if let hir::Predicate::Function { parameter, result } = part
                     {
                         pending.push((result, true));
                         pending.push((
                             parameter,
                             matches!(
                                 parameter.as_ref(),
-                                ir::Predicate::Function { .. }
+                                hir::Predicate::Function { .. }
                             ),
                         ));
                     }
                     continue;
                 }
                 match part {
-                    ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                    hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                         pending.extend(parts.iter().map(|part| (part, false)));
                     }
-                    ir::Predicate::Not(inner) => pending.push((inner, false)),
-                    ir::Predicate::Test { .. }
-                    | ir::Predicate::Nonzero { .. } => active = true,
-                    ir::Predicate::Function { .. } => (),
+                    hir::Predicate::Not(inner) => pending.push((inner, false)),
+                    hir::Predicate::Test { .. }
+                    | hir::Predicate::Nonzero { .. } => active = true,
+                    hir::Predicate::Function { .. } => (),
                 }
             }
             if active {
@@ -612,14 +612,14 @@ impl Index {
         }
         let receiver_predicate = parameters.remove(receiver);
         parameters.insert(0, receiver_predicate);
-        let mut predicate = ir::Predicate::All(Vec::new());
+        let mut predicate = hir::Predicate::All(Vec::new());
         for parameter in parameters.into_iter().rev() {
-            predicate = ir::Predicate::Function {
+            predicate = hir::Predicate::Function {
                 parameter: alloc::boxed::Box::new(parameter),
                 result: alloc::boxed::Box::new(predicate),
             };
         }
-        let entry = ir::Entry {
+        let entry = hir::Entry {
             path: Vec::new(),
             span: *site,
             namespace: self.namespace(&home_origin(&source.home, origin)),
@@ -629,9 +629,9 @@ impl Index {
                 row.ty.to_string()
             },
             predicate,
-            phase: ir::Phase::Eval,
-            frequency: ir::Frequency::PerCall,
-            reason: ir::Reason::UnknownInput,
+            phase: hir::Phase::Eval,
+            frequency: hir::Frequency::PerCall,
+            reason: hir::Reason::UnknownInput,
         };
         // Equivalent source rows must share the same entry identity before row dedup.
         let existing = self
@@ -646,7 +646,7 @@ impl Index {
     pub(super) fn constant_default(&mut self, node: usize) -> usize {
         let tables = self.store.tables();
         let value = &tables.nodes[node];
-        if matches!(value.ty, ir::Type::Function { .. }) {
+        if matches!(value.ty, hir::Type::Function { .. }) {
             return node;
         }
         let same = |index: &usize| {
@@ -656,11 +656,11 @@ impl Index {
             }
             match (&previous.kind, &value.kind) {
                 (
-                    ir::Kind::Literal {
+                    hir::Kind::Literal {
                         form: a,
                         reader: ar,
                     },
-                    ir::Kind::Literal {
+                    hir::Kind::Literal {
                         form: b,
                         reader: br,
                     },
@@ -676,8 +676,11 @@ impl Index {
                             _ => false,
                         }
                 }
-                (ir::Kind::Definition { .. }, ir::Kind::Definition { .. })
-                | (ir::Kind::Declared(_), ir::Kind::Declared(_)) => {
+                (
+                    hir::Kind::Definition { .. },
+                    hir::Kind::Definition { .. },
+                )
+                | (hir::Kind::Declared(_), hir::Kind::Declared(_)) => {
                     previous.kind == value.kind
                 }
                 _ => false,
@@ -690,9 +693,9 @@ impl Index {
         }
         if matches!(
             value.kind,
-            ir::Kind::Literal { .. }
-                | ir::Kind::Definition { .. }
-                | ir::Kind::Declared(_)
+            hir::Kind::Literal { .. }
+                | hir::Kind::Definition { .. }
+                | hir::Kind::Declared(_)
         ) {
             self.constant_defaults.push(node);
         }

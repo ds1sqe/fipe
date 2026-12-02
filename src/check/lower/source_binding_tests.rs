@@ -51,9 +51,12 @@ fn execution_binders_and_weak_slots_do_not_change_nominal_home() {
     index.session_variables.insert((caller.clone(), 2), 9);
     assert_eq!(
         index.type_in(&host, &caller, &variable),
-        ir::Type::Session(9)
+        hir::Type::Session(9)
     );
-    assert!(matches!(index.ty(&host, &variable), ir::Type::Parameter(_)));
+    assert!(matches!(
+        index.ty(&host, &variable),
+        hir::Type::Parameter(_)
+    ));
     let nominal = Type::Named {
         name: TypeName {
             origin: Origin::This,
@@ -61,14 +64,14 @@ fn execution_binders_and_weak_slots_do_not_change_nominal_home() {
         },
         arguments: alloc::vec![variable],
     };
-    let ir::Type::Meaning {
+    let hir::Type::Meaning {
         index: meaning,
         arguments,
     } = index.type_in(&host, &caller, &nominal)
     else {
         panic!("nominal")
     };
-    assert_eq!(arguments, [ir::Type::Session(9)]);
+    assert_eq!(arguments, [hir::Type::Session(9)]);
     assert_eq!(
         index.store.tables().namespaces
             [index.store.tables().meanings[meaning].namespace],

@@ -146,11 +146,13 @@ fn native_only_callback_arguments_retain_their_actual_host_binding() {
         .integer
         .unwrap();
     assert!(
-        matches!(parameters, [crate::ir::Type::Meaning {index, arguments}]
+        matches!(parameters, [crate::hir::Type::Meaning {index, arguments}]
         if *index == integer && arguments.is_empty())
     );
-    assert!(matches!(result, crate::ir::Type::Meaning {index, arguments}
-        if *index == integer && arguments.is_empty()));
+    assert!(
+        matches!(result, crate::hir::Type::Meaning {index, arguments}
+        if *index == integer && arguments.is_empty())
+    );
     assert!(
         matches!(owner.machine.reply(&program, crate::embed::Reply::Value(Ok(Value::Int(7)))),
         Outcome::Done(Ok(Value::Seq(values))) if values.as_slice() == [Value::Int(7)])

@@ -10,7 +10,7 @@ use super::shape::{
 use super::{Fault, Frame, Input, InputError, Machine, Stop};
 use crate::{
     embed::{Outcome, Reply},
-    ir::{self, owned::Forest, Type},
+    hir::{self, owned::Forest, Type},
     mir,
     mir::Statement,
     value::{typework, Value},
@@ -214,7 +214,7 @@ impl Machine {
             &self.resource_work().independent(),
         )
         .map_err(fault)?;
-        let mut meanings = crate::ir::owned::Forest::default();
+        let mut meanings = crate::hir::owned::Forest::default();
         self.checked_meanings(program, body, &mut meanings, None, 0, None)
             .map_err(fault)?;
         let frame = super::BodyFrame::new(
@@ -240,7 +240,7 @@ impl super::Machine {
         meanings: &mut Forest,
         invocation: Option<&InvocationShape>,
         filled: usize,
-        explicit: Option<&ir::Instantiation>,
+        explicit: Option<&hir::Instantiation>,
     ) -> Result<(), crate::value::Reason> {
         use crate::value::Reason;
         if self.admission_shapes.is_empty() {
@@ -330,8 +330,8 @@ pub fn apply_instantiation(
     body: &crate::mir::Body,
     shape: &crate::compile::admission::BodyShape,
     meanings: &mut Forest,
-    explicit: &ir::Instantiation,
-    tables: &ir::Tables,
+    explicit: &hir::Instantiation,
+    tables: &hir::Tables,
     work: &typework::Work,
 ) -> Result<(), crate::value::Reason> {
     use crate::value::Reason;
@@ -410,7 +410,7 @@ pub fn specialize_meanings(
     meanings: &mut Forest,
     actual: &Type,
     filled: usize,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     from: usize,
     work: &typework::Work,
 ) -> Result<(), SpecializationError> {

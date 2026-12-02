@@ -1,7 +1,7 @@
 #[cfg(test)]
 use crate::admission::machine::closure_context;
 use crate::admission::machine::{
-    ir, Forest, Prototype, PrototypeNamespace, Rc, Type,
+    hir, Forest, Prototype, PrototypeNamespace, Rc, Type,
 };
 use crate::value::{current, typework};
 use crate::vm::shape::project_context;
@@ -22,7 +22,7 @@ impl<'a> Prototype<'a> {
         shape: &crate::compile::admission::BodyShape,
         meanings: &[Type],
         scope: usize,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Result<(), crate::admission::RunError> {
         let mut retained = None;
         for &(prior, index) in &self.retained {
@@ -43,7 +43,7 @@ impl<'a> Prototype<'a> {
             index
         };
         let (own, local_hidden) = match shape.owner {
-            Some(ir::InstantiationTarget::Definition(index)) => (
+            Some(hir::InstantiationTarget::Definition(index)) => (
                 tables
                     .definitions
                     .get(index)
@@ -52,7 +52,7 @@ impl<'a> Prototype<'a> {
                     .as_slice(),
                 &[][..],
             ),
-            Some(ir::InstantiationTarget::Slot(slot)) => (
+            Some(hir::InstantiationTarget::Slot(slot)) => (
                 tables
                     .slots
                     .get(slot)
@@ -67,7 +67,7 @@ impl<'a> Prototype<'a> {
                 .ok_or_else(Self::invalid)?
                 .kind
             {
-                ir::Kind::Function {
+                hir::Kind::Function {
                     parameters, hidden, ..
                 } => (parameters.as_slice(), hidden.as_slice()),
                 _ => (&[][..], &[][..]),
@@ -89,7 +89,7 @@ impl<'a> Prototype<'a> {
                 continue;
             }
             let mut quantified = false;
-            if let ir::Kind::Function { captures, .. } =
+            if let hir::Kind::Function { captures, .. } =
                 &tables.nodes[shape.source_node].kind
             {
                 for slot in captures {
@@ -459,7 +459,7 @@ impl<'a> Prototype<'a> {
         &mut self,
         value: &'a crate::value::Value,
         ty: &Type,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Result<(), crate::admission::RunError> {
         self.meter.edges(1)?;
         let ty =

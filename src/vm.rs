@@ -35,7 +35,7 @@ mod walk;
 
 use crate::{
     embed::{Outcome, Reply, Request},
-    ir::{self, Withdrawn},
+    hir::{self, Withdrawn},
     mir,
     token::Span,
     value::{resource::ResourceError, typework, Prelude, Reason, Value},
@@ -108,27 +108,27 @@ pub struct InputError {
 /// # Errors
 /// [`InputError`] with the line's open spots when it has another
 /// number of them.
-pub fn input_spot(program: &mir::Program) -> Result<ir::Type, InputError> {
+pub fn input_spot(program: &mir::Program) -> Result<hir::Type, InputError> {
     let tables = program.tables.borrow();
     borrowed_input_spot(program, &tables).cloned()
 }
 
 pub(crate) fn borrowed_input_spot<'a>(
     program: &'a mir::Program,
-    tables: &'a ir::Tables,
-) -> Result<&'a ir::Type, InputError> {
+    tables: &'a hir::Tables,
+) -> Result<&'a hir::Type, InputError> {
     let mut ty = &program.bodies[program.main].locals[0].ty;
     let mut spots = 0;
     let mut spot = None;
     loop {
         match ty {
-            ir::Type::Session(index) => {
+            hir::Type::Session(index) => {
                 match tables.session_meanings.get(*index) {
                     Some(Some(fixed)) => ty = fixed,
                     _ => break,
                 }
             }
-            ir::Type::Function { parameter, result } => {
+            hir::Type::Function { parameter, result } => {
                 spots += 1;
                 spot.get_or_insert(parameter);
                 ty = result;
@@ -955,17 +955,17 @@ impl Machine {
     pub(crate) fn substitute(
         &mut self,
         program: &mir::Program,
-        ty: &ir::Type,
-    ) -> Result<ir::Type, Reason> {
+        ty: &hir::Type,
+    ) -> Result<hir::Type, Reason> {
         self.substitute_charged(program, ty, false)
     }
 
     pub(super) fn substitute_charged(
         &mut self,
         program: &mir::Program,
-        ty: &ir::Type,
+        ty: &hir::Type,
         callable: bool,
-    ) -> Result<ir::Type, Reason> {
+    ) -> Result<hir::Type, Reason> {
         let budgeted = callable
             || (!self.ordinary_resources
                 && program.tables.borrow().has_resources);

@@ -5,7 +5,7 @@ use crate::embed::{Outcome, Reply, Request};
 use crate::infer::catalog::Interface;
 use crate::meter::{transfer::TransferMeter, RunBound, RunMeter};
 use crate::session::{self, Session};
-use crate::{ir, resolve::sources::SourceContext};
+use crate::{hir, resolve::sources::SourceContext};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::cell::{OnceCell, RefCell};
@@ -60,7 +60,7 @@ impl Generations {
 
     fn transfer_valid(
         &self,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         meter: &mut TransferMeter,
     ) -> Result<bool, super::TransferError> {
         let lengths = [
@@ -126,7 +126,7 @@ impl Generations {
     }
 
     fn extend(
-        original: &ir::Tables,
+        original: &hir::Tables,
         before: Option<&Self>,
         next: &mut u64,
         meter: &RunMeter,
@@ -192,7 +192,7 @@ impl Generations {
 /// The only owner that can release a private executable table allocation.
 /// Every checked program retains this owner alongside its private raw Rc.
 pub struct Catalog {
-    pub(crate) tables: Rc<RefCell<ir::Tables>>,
+    pub(crate) tables: Rc<RefCell<hir::Tables>>,
     pub(crate) interface: Rc<Interface>,
     pub(crate) prelude_selectors: Vec<Option<usize>>,
     pub(crate) generations: Generations,
@@ -203,7 +203,7 @@ impl Catalog {
     /// Only sealed transfer reconstruction supplies these owned checked fields.
     /// The packet remains private; this is not a public Program admission API.
     pub(crate) fn transfer_reconstruct(
-        tables: Rc<core::cell::RefCell<ir::Tables>>,
+        tables: Rc<core::cell::RefCell<hir::Tables>>,
         interface: Rc<Interface>,
         prelude_selectors: Vec<Option<usize>>,
         generations: Generations,
@@ -540,7 +540,7 @@ impl Producer {
     fn publish(
         self: &Rc<Self>,
         (catalog, compiled, roots, next_generation): Prepared,
-        unit: Option<&ir::Unit>,
+        unit: Option<&hir::Unit>,
         meter: &RunMeter,
     ) -> Option<Executable> {
         let executable = compiled.map(|mut compiled| {
@@ -625,7 +625,7 @@ pub struct Executable(
     /// Source-only lowering input; transfer snapshots can hold only Code.
     pub(crate) Option<Rc<Vec<usize>>>,
     /// Fresh script evidence. Retained and reconstructed code has none.
-    pub(super) Option<ir::Assessment>,
+    pub(super) Option<hir::Assessment>,
     /// Whether the program declares resources, read from its tables
     /// before any engine could reach them. Admission reads this, never
     /// the catalog's shared tables, which an external engine can write.
@@ -663,7 +663,7 @@ impl Executable {
         members: &'static [&'static str],
         emit: impl FnOnce(&crate::mir::Program) -> T,
     ) -> Result<T, (usize, crate::token::Span)> {
-        use crate::{compile::resources::data_members, ir::Ingress};
+        use crate::{compile::resources::data_members, hir::Ingress};
         let main = || {
             let program = &self.0.program;
             let tables = program.tables.borrow();
@@ -788,7 +788,7 @@ impl Executable {
         .scalars(&self.0.roots)?;
         meter.nodes(1)?;
         meter.edges(3)?;
-        let mut unit = ir::Unit {
+        let mut unit = hir::Unit {
             assessment: None,
             tables: Rc::clone(&latest.tables),
             written_members: self.1.clone(),
@@ -2029,9 +2029,9 @@ fn prepare(
     owner: &Producer,
     declarations: &crate::decl::Declarations,
     sources: SourceContext<'_>,
-    tables: Option<&ir::Tables>,
+    tables: Option<&hir::Tables>,
     source: &str,
-    unit: Option<&ir::Unit>,
+    unit: Option<&hir::Unit>,
     context: &CompileContext,
 ) -> Result<Prepared, super::PrepareError> {
     let meter = Rc::clone(&context.meter);
@@ -2057,7 +2057,7 @@ fn prepare(
                     Copier {
                         meter: Rc::clone(&meter),
                     }
-                    .tables(&ir::Tables::default())
+                    .tables(&hir::Tables::default())
                 },
                 |tables| {
                     Copier {
@@ -2233,7 +2233,7 @@ impl CompileContext {
     }
     fn prelude(
         &self,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Result<Rc<crate::value::Prelude>, super::PrepareError> {
         if let Some(prelude) = self.prelude.get() {
             return Ok(Rc::clone(prelude));
@@ -2247,7 +2247,7 @@ impl CompileContext {
         &self,
         declarations: &crate::decl::Declarations,
         interface: &Interface,
-        declaration: &ir::Declaration,
+        declaration: &hir::Declaration,
     ) -> Result<usize, super::PrepareError> {
         charge_prelude_declarations(declarations, &self.meter)?;
         let original = crate::check::lower::declaration_names(
@@ -2267,7 +2267,7 @@ impl CompileContext {
         &self,
         declarations: &crate::decl::Declarations,
         interface: &Interface,
-        declaration: &ir::Declaration,
+        declaration: &hir::Declaration,
     ) -> Result<bool, super::PrepareError> {
         if let Some(known) = self.known(interface, |compared| {
             compared.declarations.get(&declaration.index).copied()
@@ -2285,7 +2285,7 @@ impl CompileContext {
         &self,
         declarations: &crate::decl::Declarations,
         interface: &Interface,
-        declaration: &ir::Declaration,
+        declaration: &hir::Declaration,
     ) -> Result<bool, super::PrepareError> {
         let selected =
             self.source_selector(declarations, interface, declaration)?;
@@ -2309,7 +2309,7 @@ impl CompileContext {
 impl Preparation for CompileContext {
     fn representations(
         &self,
-        unit: &ir::Unit,
+        unit: &hir::Unit,
         declarations: &crate::decl::Declarations,
         sources: SourceContext<'_>,
     ) -> Result<(), super::PrepareError> {
@@ -2354,12 +2354,12 @@ impl Preparation for CompileContext {
             self.meter.work(1).map_err(|bound| {
                 super::PrepareError::LimitExceeded { bound }
             })?;
-            if let ir::Kind::Literal {
+            if let hir::Kind::Literal {
                 reader: Some(reader),
                 ..
             } = &node.kind
             {
-                if let ir::Kind::Declared(index) = tables.nodes[*reader].kind {
+                if let hir::Kind::Declared(index) = tables.nodes[*reader].kind {
                     let declaration = &tables.declarations[index];
                     if Some(declaration.namespace) == tables.prelude_namespace
                         && !self.compatible_declaration(

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::start;
 use fipe::{
-    ir,
+    hir,
     mir::{self, Rvalue, Statement},
     value::{Closure, Packed, Reason, Record, Value},
 };
@@ -126,7 +126,7 @@ pub fn assign(
 fn pack(
     ctx: &Ctx,
     frame: &Frame,
-    (tag, dest): (&ir::Type, usize),
+    (tag, dest): (&hir::Type, usize),
     value: Value,
     node: usize,
 ) -> Result<Value, Faulted> {
@@ -150,7 +150,7 @@ fn closure_meanings(
     ctx: &Ctx,
     frame: &Frame,
     body: usize,
-    meanings: &[ir::Type],
+    meanings: &[hir::Type],
     node: usize,
 ) -> Result<dispatch::Types, Faulted> {
     let mut copied = dispatch::Types::default();
@@ -176,7 +176,9 @@ fn repeat(frame: &Frame, value: Value, length: mir::Length) -> Value {
     let length = match length {
         mir::Length::Fixed(length) => length,
         mir::Length::Hidden(index) => match frame.meanings[index].as_type() {
-            ir::Type::Number(number) => number.to_u64().expect("a length fits"),
+            hir::Type::Number(number) => {
+                number.to_u64().expect("a length fits")
+            }
             other => unreachable!("a length, not {other:?}"),
         },
     };
@@ -190,39 +192,39 @@ fn convert(
     ctx: &Ctx,
     frame: &Frame,
     dest: usize,
-    mode: ir::ConversionMode,
-    predicate: &ir::Predicate,
+    mode: hir::ConversionMode,
+    predicate: &hir::Predicate,
     value: Value,
     node: usize,
 ) -> Result<Value, Faulted> {
     let prelude = &ctx.prelude;
     Ok(match mode {
-        ir::ConversionMode::Direct => value,
-        ir::ConversionMode::Wrap => {
+        hir::ConversionMode::Direct => value,
+        hir::ConversionMode::Wrap => {
             let ty =
                 dispatch::Types(
                     vec![frame.local_type_priced(ctx, dest, node)?],
                 );
-            if matches!(&ty.0[0],ir::Type::Meaning{index,..} if Some(*index)==prelude.maybe)
+            if matches!(&ty.0[0],hir::Type::Meaning{index,..} if Some(*index)==prelude.maybe)
             {
                 prelude.just(value)
             } else {
                 prelude.ok(value)
             }
         }
-        ir::ConversionMode::Unwrap => match &value {
+        hir::ConversionMode::Unwrap => match &value {
             Value::Record(record) if record.constructor == 0 => {
                 record.fields[0].clone()
             }
             _ => return Err(fail(node, Reason::Cast)),
         },
-        ir::ConversionMode::Check | ir::ConversionMode::TryCheck => {
+        hir::ConversionMode::Check | hir::ConversionMode::TryCheck => {
             let passed = predicates::holds_in_frame(
                 ctx, frame, predicate, &value, node,
             )?;
             match (mode, passed) {
-                (ir::ConversionMode::TryCheck, true) => prelude.ok(value),
-                (ir::ConversionMode::TryCheck, false) => prelude.limit_error(),
+                (hir::ConversionMode::TryCheck, true) => prelude.ok(value),
+                (hir::ConversionMode::TryCheck, false) => prelude.limit_error(),
                 (_, true) => value,
                 (_, false) => return Err(fail(node, Reason::Cast)),
             }
@@ -318,7 +320,7 @@ pub fn switch_key(value: &Value) -> u64 {
     let key = match value {
         Value::Record(record) => record.constructor,
         Value::Packed(packed) => match packed.source_type() {
-            ir::Type::Meaning { index, .. } => *index,
+            hir::Type::Meaning { index, .. } => *index,
             _ => unreachable!("a nominal constructor switch"),
         },
         Value::Int(number) => usize::try_from(*number).unwrap_or(usize::MAX),

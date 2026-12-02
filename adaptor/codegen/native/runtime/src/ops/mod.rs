@@ -30,7 +30,7 @@ pub use slots::{assign, field, field_priced, global, switch_key};
 
 use crate::{host::Host, start};
 use fipe::{
-    ir,
+    hir,
     mir::{self, Program, Statement},
     value::{Prelude, Reason, Value},
     vm::Fault,
@@ -221,7 +221,7 @@ impl Ctx {
         })
     }
 
-    fn tables(&self) -> Ref<'_, ir::Tables> {
+    fn tables(&self) -> Ref<'_, hir::Tables> {
         self.program.tables.borrow()
     }
 
@@ -251,7 +251,7 @@ impl Frame {
 
     /// A type with the frame's witnesses in place of its parameters
     /// (`Machine::substitute`).
-    fn substitute(&self, ctx: &Ctx, ty: &ir::Type) -> ir::Type {
+    fn substitute(&self, ctx: &Ctx, ty: &hir::Type) -> hir::Type {
         let body = &ctx.program.bodies[self.body];
         dispatch::frame_type(&ctx.tables(), ty, &body.hidden, &self.meanings)
     }
@@ -260,9 +260,9 @@ impl Frame {
     fn substitute_priced(
         &self,
         ctx: &Ctx,
-        ty: &ir::Type,
+        ty: &hir::Type,
         node: usize,
-    ) -> Result<ir::Type, Faulted> {
+    ) -> Result<hir::Type, Faulted> {
         if ctx.charges {
             calls::copied_callable(ctx, Some(self), ty, true, node)
         } else {
@@ -287,7 +287,7 @@ impl Frame {
         ctx: &Ctx,
         local: usize,
         node: usize,
-    ) -> Result<ir::Type, Faulted> {
+    ) -> Result<hir::Type, Faulted> {
         let ty = &ctx.program.bodies[self.body].locals[local].ty;
         self.substitute_priced(ctx, ty, node)
     }
@@ -326,7 +326,7 @@ pub fn apply(
 }
 
 /// The name of `ty` when `value` has not its shape.
-pub fn misfit(value: &Value, ty: &ir::Type) -> Result<Option<String>, Reason> {
+pub fn misfit(value: &Value, ty: &hir::Type) -> Result<Option<String>, Reason> {
     let ctx = Ctx::get();
     if ctx.charges {
         // `Machine::admit_input` at the full price; a Fault is at the

@@ -2,7 +2,7 @@ use crate::common::pipeline::main_body;
 use fipe::{
     decl::Declarations,
     embed::Outcome,
-    ir,
+    hir,
     mir::{Body, Callee, Operand, Program, Rvalue, Statement, Terminator},
     session::Session,
 };
@@ -126,7 +126,7 @@ fn a_generic_body_dispatches_at_run_time() {
     assert!(
         witnesses.iter().any(|witness| matches!(
             witness,
-            fipe::mir::Witness::Meaning(ir::Type::Parameter(_))
+            fipe::mir::Witness::Meaning(hir::Type::Parameter(_))
         )),
         "the literal reads by the meaning witness: {witnesses:?}"
     );
@@ -229,17 +229,17 @@ fn a_gate_tests_and_reaches_its_limit_tests() {
     }
 }
 
-fn mentions_a_test(predicate: &ir::Predicate) -> bool {
+fn mentions_a_test(predicate: &hir::Predicate) -> bool {
     match predicate {
-        ir::Predicate::Nonzero { .. } => false,
-        ir::Predicate::Function { parameter, result } => {
+        hir::Predicate::Nonzero { .. } => false,
+        hir::Predicate::Function { parameter, result } => {
             mentions_a_test(parameter) || mentions_a_test(result)
         }
-        ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+        hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
             parts.iter().any(mentions_a_test)
         }
-        ir::Predicate::Not(inner) => mentions_a_test(inner),
-        ir::Predicate::Test { .. } => true,
+        hir::Predicate::Not(inner) => mentions_a_test(inner),
+        hir::Predicate::Test { .. } => true,
     }
 }
 
@@ -301,7 +301,7 @@ fn a_derived_member_is_a_derived_callee() {
             _ => None,
         })
         .collect();
-    assert_eq!(derived, [ir::Derived::Show]);
+    assert_eq!(derived, [hir::Derived::Show]);
 }
 
 #[test]
@@ -322,7 +322,7 @@ fn a_field_member_in_a_generic_body_keeps_its_rows() {
     assert!(tables.dispatch[members[0]]
         .rows
         .iter()
-        .any(|row| matches!(row.target, ir::Implementation::Field(0))));
+        .any(|row| matches!(row.target, hir::Implementation::Field(0))));
 }
 
 #[test]

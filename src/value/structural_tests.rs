@@ -3,7 +3,7 @@ use crate::admission::RunLimits;
 use crate::meter::RunMeter;
 fn render(
     value: &Value,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     meter: &RunMeter,
 ) -> Result<String, Reason> {
     show_with(value, tables, &mut |amount| {
@@ -12,7 +12,7 @@ fn render(
 }
 #[test]
 fn metered_spelling_matches_ordinary_and_refuses_before_expansion() {
-    let tables = ir::Tables::default();
+    let tables = hir::Tables::default();
     let value = Value::Tuple(Rc::new(alloc::vec![
         Value::text("a\n\"\u{7f}"),
         Value::Int(-17),

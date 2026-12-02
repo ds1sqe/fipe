@@ -66,7 +66,7 @@ fn an_init_entry_is_refuted_when_the_module_runs() {
     };
     assert_eq!(value, "300");
     let tables = program.tables.borrow();
-    assert_eq!(tables.entries[*entry].phase, fipe::ir::Phase::Init);
+    assert_eq!(tables.entries[*entry].phase, fipe::hir::Phase::Init);
     assert_eq!(tables.entries[*entry].label, "U8");
 }
 
@@ -138,7 +138,7 @@ fn refuted_at_init(source: &str, port: i64) -> (String, String) {
         panic!("{fault:?}")
     };
     let tables = program.tables.borrow();
-    assert_eq!(tables.entries[entry].phase, fipe::ir::Phase::Init);
+    assert_eq!(tables.entries[entry].phase, fipe::hir::Phase::Init);
     (tables.entries[entry].label.clone(), value)
 }
 
@@ -313,7 +313,7 @@ fn observe_sorted_integer_witnesses(
     sorted_body: usize,
     tested: &mut std::collections::BTreeSet<usize>,
 ) {
-    use fipe::{ir, vm::Frame};
+    use fipe::{hir, vm::Frame};
     if let Some(Frame::Body(frame)) = machine.frames().last() {
         let joined = machine.program().expect("active joined program");
         let tables = joined.tables.borrow();
@@ -325,7 +325,7 @@ fn observe_sorted_integer_witnesses(
             );
             assert_eq!(body.hidden.len(), frame.meanings.len());
             for meaning in &frame.meanings {
-                let ir::Type::Meaning { index, arguments } = meaning else {
+                let hir::Type::Meaning { index, arguments } = meaning else {
                     panic!("Sorted test received a template instead of Integer: {meaning:?}");
                 };
                 assert_eq!(tables.meanings[*index].label, "Integer");
@@ -341,7 +341,7 @@ fn assert_sorted_runtime_failure(
     fault: &fipe::vm::Fault,
     sorted_test: usize,
 ) {
-    use fipe::ir;
+    use fipe::hir;
     let Reason::Failed { entry, .. } = &fault.reason else {
         panic!("{fault:?}")
     };
@@ -350,18 +350,18 @@ fn assert_sorted_runtime_failure(
     let mut names_sorted = false;
     while let Some(predicate) = predicates.pop() {
         match predicate {
-            ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+            hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                 predicates.extend(parts);
             }
-            ir::Predicate::Not(inner) => predicates.push(inner),
-            ir::Predicate::Function { parameter, result } => {
+            hir::Predicate::Not(inner) => predicates.push(inner),
+            hir::Predicate::Function { parameter, result } => {
                 predicates.push(result);
                 predicates.push(parameter);
             }
-            ir::Predicate::Test { index, .. } => {
+            hir::Predicate::Test { index, .. } => {
                 names_sorted |= *index == sorted_test;
             }
-            ir::Predicate::Nonzero { .. } => {}
+            hir::Predicate::Nonzero { .. } => {}
         }
     }
     assert!(
@@ -471,7 +471,7 @@ fn concrete_unsorted_entry_refuses_before_after() {
 fn raw_host_helper_local_predicate_refuses_before_after() {
     use fipe::{
         embed::{Reply, Request},
-        ir,
+        hir,
         value::Value,
     };
     const HOST: &str = "pub type Nonempty<T>: Vec<T> where self.len > 0\npub helper: Vec<Integer> -> Integer = xs => {\n checked: Nonempty<Integer> = xs\n 0\n}\npub after: Integer -> Integer\n";
@@ -516,18 +516,18 @@ fn raw_host_helper_local_predicate_refuses_before_after() {
             let mut same_test = false;
             while let Some(predicate) = predicates.pop() {
                 match predicate {
-                    ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                    hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                         predicates.extend(parts);
                     }
-                    ir::Predicate::Not(inner) => predicates.push(inner),
-                    ir::Predicate::Function { parameter, result } => {
+                    hir::Predicate::Not(inner) => predicates.push(inner),
+                    hir::Predicate::Function { parameter, result } => {
                         predicates.push(result);
                         predicates.push(parameter);
                     }
-                    ir::Predicate::Test { index, .. } => {
+                    hir::Predicate::Test { index, .. } => {
                         same_test |= *index == tests[0];
                     }
-                    ir::Predicate::Nonzero { .. } => {}
+                    hir::Predicate::Nonzero { .. } => {}
                 }
             }
             assert!(
@@ -561,7 +561,7 @@ fn raw_host_helper_local_predicate_refuses_before_after() {
 fn raw_host_generic_helper_predicate_stays_inside_its_body() {
     use fipe::{
         embed::{Reply, Request},
-        ir,
+        hir,
         value::Value,
     };
     const HOST: &str = "pub type Nonempty<T>: Vec<T> where self.len > 0\npub helper: Vec<a> -> Integer = xs => {\n checked: Nonempty<a> = xs\n 0\n}\npub after: Integer -> Integer\n";
@@ -615,18 +615,18 @@ fn raw_host_generic_helper_predicate_stays_inside_its_body() {
             let mut same_test = false;
             while let Some(predicate) = predicates.pop() {
                 match predicate {
-                    ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                    hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                         predicates.extend(parts);
                     }
-                    ir::Predicate::Not(inner) => predicates.push(inner),
-                    ir::Predicate::Function { parameter, result } => {
+                    hir::Predicate::Not(inner) => predicates.push(inner),
+                    hir::Predicate::Function { parameter, result } => {
                         predicates.push(result);
                         predicates.push(parameter);
                     }
-                    ir::Predicate::Test { index, .. } => {
+                    hir::Predicate::Test { index, .. } => {
                         same_test |= *index == tests[0];
                     }
-                    ir::Predicate::Nonzero { .. } => {}
+                    hir::Predicate::Nonzero { .. } => {}
                 }
             }
             assert!(
@@ -937,10 +937,10 @@ const FULLY_APPLIED_PARTIAL_HOST: &str = "pub items: () -> Vec<Integer>\npub aft
 const FULLY_APPLIED_PARTIAL_SOURCE: &str = "use host\nstep = { (b, Nothing) x => (b, Just x), (b, Just p) x => (if p <= x { b } else { False }, Just x) }\nis_sorted: Ord a => Vec<a> -> Bool = xs => { (b, _) = xs | fold (True, Nothing) step\n b }\ntype Sorted<T: Ord>: Vec<T> where is_sorted self\nkeep: Ord a => Integer -> Sorted<a> -> Integer = n xs => host.after ()\napply_one = fn x y => {\n partial = fn x\n next = host.relay partial\n next y\n}\ngo = xs => apply_one keep 7 xs\ngo (host.items ())\n";
 
 fn fully_applied_partial_test_parameters(
-    predicate: &fipe::ir::Predicate,
+    predicate: &fipe::hir::Predicate,
     test: usize,
 ) -> Option<Vec<usize>> {
-    use fipe::ir::{Predicate, Type};
+    use fipe::hir::{Predicate, Type};
     let mut pending = vec![predicate];
     while let Some(predicate) = pending.pop() {
         match predicate {
@@ -969,7 +969,7 @@ fn fully_applied_partial_test_parameters(
 fn fully_applied_partial_bodies(
     program: &fipe::mir::Program,
 ) -> (usize, usize, usize) {
-    use fipe::{ir, mir};
+    use fipe::{hir, mir};
     let tables = program.tables.borrow();
     let main = tables
         .namespaces
@@ -1025,12 +1025,12 @@ fn fully_applied_partial_bodies(
         assert!(
             matches!(
                 program.bodies[apply].locals[*dest].ty,
-                ir::Type::Function { .. }
+                hir::Type::Function { .. }
             ),
             "later next y constrains the final destination to Function: {:?}",
             program.bodies[apply].locals[*dest].ty
         );
-        let ir::Kind::Call { open, .. } = &site.kind else {
+        let hir::Kind::Call { open, .. } = &site.kind else {
             panic!("actual closed IR call behind exact fn x")
         };
         assert!(
@@ -1050,7 +1050,7 @@ fn observe_fully_applied_partial_operand(
     test: usize,
     partial_node: usize,
 ) -> Option<(usize, fipe::value::Guard)> {
-    use fipe::{ir, mir, value::Value, vm::Frame};
+    use fipe::{hir, mir, value::Value, vm::Frame};
     let Some(Frame::Body(frame)) = machine.frames().last() else {
         return None;
     };
@@ -1110,7 +1110,7 @@ fn observe_fully_applied_partial_operand(
             .iter()
             .find(|(id, _)| *id == parameter)
             .unwrap();
-        let ir::Type::Meaning { index, arguments } = meaning.as_type() else {
+        let hir::Type::Meaning { index, arguments } = meaning.as_type() else {
             panic!("actual creator Integer witness: {meaning:?}")
         };
         assert_eq!(tables.meanings[*index].label, "Integer");
@@ -1300,7 +1300,7 @@ const BEYOND_RETURN_HOST: &str = "pub items: () -> Vec<Integer>\npub after: () -
 const BEYOND_RETURN_SOURCE: &str = "use host\nstep = { (b, Nothing) x => (b, Just x), (b, Just p) x => (if p <= x { b } else { False }, Just x) }\nis_sorted: Ord a => Vec<a> -> Bool = xs => { (b, _) = xs | fold (True, Nothing) step\n b }\ntype Sorted<T: Ord>: Vec<T> where is_sorted self\nfactory: Ord a => () -> Sorted<a> -> Integer = _ => {\n host.made ()\n result = xs => host.after ()\n result\n}\napply_return = fn x y => {\n returned = fn x\n next = host.relay returned\n next y\n}\ngo = xs => apply_return factory () xs\ngo (host.items ())\n";
 
 fn beyond_return_bodies(program: &fipe::mir::Program) -> (usize, usize, usize) {
-    use fipe::{ir, mir};
+    use fipe::{hir, mir};
     let tables = program.tables.borrow();
     let main = tables
         .namespaces
@@ -1356,12 +1356,12 @@ fn beyond_return_bodies(program: &fipe::mir::Program) -> (usize, usize, usize) {
         assert!(
             matches!(
                 program.bodies[apply].locals[*dest].ty,
-                ir::Type::Function { .. }
+                hir::Type::Function { .. }
             ),
             "later next y constrains the final destination to Function: {:?}",
             program.bodies[apply].locals[*dest].ty
         );
-        let ir::Kind::Call { open, .. } = &site.kind else {
+        let hir::Kind::Call { open, .. } = &site.kind else {
             panic!("actual closed IR call behind exact fn x")
         };
         assert!(
@@ -1385,7 +1385,7 @@ fn observe_beyond_return_operand(
     test: usize,
     partial_node: usize,
 ) -> Option<(usize, fipe::value::Guard)> {
-    use fipe::{ir, mir, value::Value, vm::Frame};
+    use fipe::{hir, mir, value::Value, vm::Frame};
     let Some(Frame::Body(frame)) = machine.frames().last() else {
         return None;
     };
@@ -1445,7 +1445,7 @@ fn observe_beyond_return_operand(
             .iter()
             .find(|(id, _)| *id == parameter)
             .unwrap();
-        let ir::Type::Meaning { index, arguments } = meaning.as_type() else {
+        let hir::Type::Meaning { index, arguments } = meaning.as_type() else {
             panic!("actual creator Integer witness: {meaning:?}")
         };
         assert_eq!(tables.meanings[*index].label, "Integer");
@@ -1800,7 +1800,7 @@ fn assert_guard_budget_attachment(
             .iter()
             .find(|(id, _)| *id == parameter)
             .unwrap();
-        let fipe::ir::Type::Meaning { index, arguments } = meaning.as_type()
+        let fipe::hir::Type::Meaning { index, arguments } = meaning.as_type()
         else {
             panic!("actual captured Integer")
         };
@@ -2131,7 +2131,7 @@ fn captured_guard_budget_boundaries_precede_effects_and_allow_healthy_retry() {
     assert_eq!(complete.total, calibration.total);
 }
 fn empty_capture_bodies(program: &fipe::mir::Program) -> (usize, usize, usize) {
-    use fipe::{ir, mir};
+    use fipe::{hir, mir};
     let tables = program.tables.borrow();
     let main = tables
         .namespaces
@@ -2187,12 +2187,12 @@ fn empty_capture_bodies(program: &fipe::mir::Program) -> (usize, usize, usize) {
         assert!(
             matches!(
                 program.bodies[apply].locals[*dest].ty,
-                ir::Type::Function { .. }
+                hir::Type::Function { .. }
             ),
             "later next y constrains the final destination to Function: {:?}",
             program.bodies[apply].locals[*dest].ty
         );
-        let ir::Kind::Call { open, .. } = &site.kind else {
+        let hir::Kind::Call { open, .. } = &site.kind else {
             panic!("actual closed IR call behind exact fn x")
         };
         assert!(
@@ -2206,10 +2206,10 @@ fn empty_capture_bodies(program: &fipe::mir::Program) -> (usize, usize, usize) {
 }
 
 fn empty_capture_test_meanings(
-    predicate: &fipe::ir::Predicate,
+    predicate: &fipe::hir::Predicate,
     test: usize,
-) -> Option<&[fipe::ir::Type]> {
-    use fipe::ir::Predicate;
+) -> Option<&[fipe::hir::Type]> {
+    use fipe::hir::Predicate;
     let mut pending = vec![predicate];
     while let Some(predicate) = pending.pop() {
         match predicate {
@@ -2236,7 +2236,7 @@ fn observe_empty_capture_operand(
     call_node: usize,
     test: usize,
 ) -> Option<(usize, fipe::value::Guard)> {
-    use fipe::{ir, mir, value::Value, vm::Frame};
+    use fipe::{hir, mir, value::Value, vm::Frame};
     let Some(Frame::Body(frame)) = machine.frames().last() else {
         return None;
     };
@@ -2285,7 +2285,7 @@ fn observe_empty_capture_operand(
     );
     let tables = program.tables.borrow();
     for meaning in meanings {
-        let ir::Type::Meaning { index, arguments } = meaning else {
+        let hir::Type::Meaning { index, arguments } = meaning else {
             panic!("concrete Integer, not a captured Parameter: {meaning:?}")
         };
         assert_eq!(tables.meanings[*index].label, "Integer");
@@ -2491,7 +2491,7 @@ fn observe_projected_component_entry(
     test: usize,
     case: ProjectedComponentCase,
 ) -> Option<(usize, usize, usize, u64)> {
-    use fipe::{ir, mir, vm::Frame};
+    use fipe::{hir, mir, vm::Frame};
     let Some(Frame::Body(frame)) = machine.frames().last() else {
         return None;
     };
@@ -2514,10 +2514,10 @@ fn observe_projected_component_entry(
         fully_applied_partial_test_parameters(&entry.predicate, test)?;
     assert_eq!(
         entry.path,
-        [ir::Projection::Element],
+        [hir::Projection::Element],
         "actual ordinary entry projection, not a whole-vector guard"
     );
-    assert!(!matches!(entry.predicate, ir::Predicate::Function { .. }));
+    assert!(!matches!(entry.predicate, hir::Predicate::Function { .. }));
     let fipe::value::Value::Seq(outer) = &frame.locals[*local] else {
         panic!("actual ordinary outer vector, not a Function")
     };
@@ -2537,7 +2537,7 @@ fn observe_projected_component_entry(
             .iter()
             .position(|id| *id == parameter)
             .expect("actual go owns each demanded Test parameter");
-        let ir::Type::Meaning { index, arguments } = &frame.meanings[position]
+        let hir::Type::Meaning { index, arguments } = &frame.meanings[position]
         else {
             panic!("actual creator Integer")
         };
@@ -2548,17 +2548,17 @@ fn observe_projected_component_entry(
         );
         assert!(arguments.is_empty());
     }
-    let ir::Predicate::All(parts) = &entry.predicate else {
+    let hir::Predicate::All(parts) = &entry.predicate else {
         panic!("the actual projected Sorted entry")
     };
-    let [ir::Predicate::All(base), ir::Predicate::Test { index, meanings }] =
+    let [hir::Predicate::All(base), hir::Predicate::Test { index, meanings }] =
         parts.as_slice()
     else {
         panic!("the empty base and one actual Sorted Test")
     };
     assert!(base.is_empty());
     assert_eq!(*index, test);
-    assert!(matches!(meanings.as_slice(), [ir::Type::Parameter(_)]));
+    assert!(matches!(meanings.as_slice(), [hir::Type::Parameter(_)]));
     // Snapshot syntax: outer All Read/2edges/Finish; empty All Read/Finish;
     // Test Read/meaning-slot/raw Parameter Read/Finish. No capture or run.
     let snapshot_work = (1_u64 + 2 + 1) + (1 + 1) + (1 + 1 + 1 + 1);
@@ -3065,14 +3065,14 @@ fn run_external_provider_case(
                     let mut prelude_test = false;
                     while let Some(predicate) = pending.pop() {
                         match predicate {
-                            fipe::ir::Predicate::All(parts)
-                            | fipe::ir::Predicate::Any(parts) => {
+                            fipe::hir::Predicate::All(parts)
+                            | fipe::hir::Predicate::Any(parts) => {
                                 pending.extend(parts);
                             }
-                            fipe::ir::Predicate::Not(inner) => {
+                            fipe::hir::Predicate::Not(inner) => {
                                 pending.push(inner);
                             }
-                            fipe::ir::Predicate::Test { index, .. } => {
+                            fipe::hir::Predicate::Test { index, .. } => {
                                 prelude_test |= tables.namespaces
                                     [tables.tests[*index].namespace]
                                     == "prelude";
@@ -3199,8 +3199,8 @@ struct PublicDeepGuard {
     keep_body: usize,
 }
 
-fn public_deep_type(ty: &fipe::ir::Type, tables: &fipe::ir::Tables) {
-    use fipe::ir::Type;
+fn public_deep_type(ty: &fipe::hir::Type, tables: &fipe::hir::Tables) {
+    use fipe::hir::Type;
     let Type::Meaning { index, arguments } = ty else {
         panic!("captured root must be nominal Box")
     };
@@ -3440,7 +3440,7 @@ fn public_deep_setup(
 ) -> (
     fipe::ast::Module,
     Declarations,
-    fipe::ir::Unit,
+    fipe::hir::Unit,
     fipe::mir::Program,
 ) {
     let mut declarations = Declarations::new();
@@ -3801,7 +3801,7 @@ fn assert_bodyless_dispatch_identity(
         .iter()
         .flat_map(|dispatch| &dispatch.rows)
         .filter_map(|row| {
-            let fipe::ir::Implementation::Declared(index) = &row.target else {
+            let fipe::hir::Implementation::Declared(index) = &row.target else {
                 return None;
             };
             let declaration = &tables.declarations[*index];
@@ -3815,7 +3815,7 @@ fn assert_bodyless_dispatch_identity(
     assert_eq!(row.receiver_spot, Some(1));
     let mut ty = &declaration.ty;
     let mut parameters = 0;
-    while let fipe::ir::Type::Function { result, .. } = ty {
+    while let fipe::hir::Type::Function { result, .. } = ty {
         parameters += 1;
         ty = result;
     }
@@ -3823,7 +3823,7 @@ fn assert_bodyless_dispatch_identity(
         parameters, 2,
         "bodyless callback has two declared parameters"
     );
-    assert!(!matches!(ty, fipe::ir::Type::Function { .. }));
+    assert!(!matches!(ty, fipe::hir::Type::Function { .. }));
 }
 
 #[test]
@@ -4049,7 +4049,7 @@ fn declared_sorted_witness(
         .iter()
         .position(|id| *id == parameter)
         .unwrap();
-    let fipe::ir::Type::Meaning { index, arguments } =
+    let fipe::hir::Type::Meaning { index, arguments } =
         &frame.meanings[position]
     else {
         panic!("real predicate type witness")
@@ -4238,19 +4238,19 @@ fn declared_row_sorted_case(
 }
 
 fn sorted_predicate_contains_test(
-    predicate: &fipe::ir::Predicate,
+    predicate: &fipe::hir::Predicate,
     test: usize,
 ) -> bool {
     let mut pending = vec![predicate];
     while let Some(predicate) = pending.pop() {
         match predicate {
-            fipe::ir::Predicate::All(parts)
-            | fipe::ir::Predicate::Any(parts) => pending.extend(parts),
-            fipe::ir::Predicate::Not(inner) => pending.push(inner),
-            fipe::ir::Predicate::Function { parameter, result } => {
+            fipe::hir::Predicate::All(parts)
+            | fipe::hir::Predicate::Any(parts) => pending.extend(parts),
+            fipe::hir::Predicate::Not(inner) => pending.push(inner),
+            fipe::hir::Predicate::Function { parameter, result } => {
                 pending.extend([parameter.as_ref(), result.as_ref()]);
             }
-            fipe::ir::Predicate::Test { index, .. } if *index == test => {
+            fipe::hir::Predicate::Test { index, .. } if *index == test => {
                 return true
             }
             _ => {}
@@ -4879,7 +4879,7 @@ fn bound_order_metadata(
         .iter()
         .enumerate()
         .filter_map(|(index, node)| {
-            let fipe::ir::Kind::Call {
+            let fipe::hir::Kind::Call {
                 callee,
                 slots,
                 supplies,
@@ -4940,7 +4940,7 @@ fn bound_order_selected_entry(machine: &Machine) -> usize {
         panic!("actual f identifies one joined adapter")
     };
     let row = &tables.dispatch[adapter.member].rows[adapter.row];
-    let fipe::ir::Implementation::Declared(declaration) = &row.target else {
+    let fipe::hir::Implementation::Declared(declaration) = &row.target else {
         panic!("actual selected bodyless row")
     };
     let declaration = &tables.declarations[*declaration];
@@ -4961,8 +4961,8 @@ fn bound_order_selected_entry(machine: &Machine) -> usize {
     entry
 }
 
-fn bound_order_test_ids(predicate: &fipe::ir::Predicate) -> Vec<usize> {
-    use fipe::ir::Predicate;
+fn bound_order_test_ids(predicate: &fipe::hir::Predicate) -> Vec<usize> {
+    use fipe::hir::Predicate;
     let mut pending = vec![predicate];
     let mut tests = Vec::new();
     while let Some(predicate) = pending.pop() {
@@ -5697,7 +5697,7 @@ fn assert_saturated_receiver_adapter(
     program: &fipe::mir::Program,
     start: usize,
 ) {
-    use fipe::ir::Implementation;
+    use fipe::hir::Implementation;
     {
         let tables = program.tables.borrow();
         let found: Vec<_> = tables
@@ -5845,7 +5845,7 @@ fn nested_row_metadata(
         .filter(|(_, dispatch)| dispatch.label == "op")
     {
         for (row_index, row) in dispatch.rows.iter().enumerate() {
-            let fipe::ir::Implementation::Declared(declaration) = &row.target
+            let fipe::hir::Implementation::Declared(declaration) = &row.target
             else {
                 continue;
             };
@@ -5876,7 +5876,7 @@ fn nested_row_metadata(
 }
 
 fn nested_row_selected(machine: &Machine, meaning: &str, requested: usize) {
-    use fipe::{ir::Type, value::Value, vm::Frame};
+    use fipe::{hir::Type, value::Value, vm::Frame};
     let joined = machine.program().unwrap();
     let tables = joined.tables.borrow();
     for (index, value) in machine.globals() {
@@ -5917,7 +5917,7 @@ fn nested_row_selected(machine: &Machine, meaning: &str, requested: usize) {
             .filter(|adapter| adapter.body == frame.body)
         {
             let row = &tables.dispatch[adapter.member].rows[adapter.row];
-            if matches!(&row.target, fipe::ir::Implementation::Declared(declaration) if *declaration == requested)
+            if matches!(&row.target, fipe::hir::Implementation::Declared(declaration) if *declaration == requested)
             {
                 observed.push((adapter, frame.meanings.as_slice()));
             }
@@ -5928,7 +5928,7 @@ fn nested_row_selected(machine: &Machine, meaning: &str, requested: usize) {
     }
     for (adapter, meanings) in observed {
         let row = &tables.dispatch[adapter.member].rows[adapter.row];
-        let fipe::ir::Implementation::Declared(declaration) = &row.target
+        let fipe::hir::Implementation::Declared(declaration) = &row.target
         else {
             panic!("actual declared row")
         };
@@ -5995,7 +5995,7 @@ fn observe_nested_row_test(
             .iter()
             .position(|known| known == parameter)
             .expect("actual Test binder in body hidden");
-        let fipe::ir::Type::Meaning { index, arguments } =
+        let fipe::hir::Type::Meaning { index, arguments } =
             &frame.meanings[position]
         else {
             panic!("concrete Test witness")
@@ -6333,13 +6333,13 @@ fn owned_guard_operand(
 }
 
 fn owned_guard_creator_associations(
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
     guard: &fipe::value::Guard,
     demanded: &[usize],
     meaning: &str,
     observed: &mut OwnedGuardObservation,
 ) -> bool {
-    use fipe::ir::Type;
+    use fipe::hir::Type;
     let mut valid = true;
     for &id in demanded {
         let matches: Vec<_> = guard
@@ -6395,7 +6395,7 @@ fn owned_guard_association(
     leading_function: bool,
     observed: &mut OwnedGuardObservation,
 ) -> bool {
-    use fipe::ir::{Predicate, Type};
+    use fipe::hir::{Predicate, Type};
     let joined = machine.program().unwrap();
     let tables = joined.tables.borrow();
     let guards: Vec<_> = function
@@ -6483,7 +6483,7 @@ fn observe_owned_test(
                 .position(|parameter| parameter == id)
                 .and_then(|position| frame.meanings.get(position));
             match actual {
-                Some(fipe::ir::Type::Meaning { index, arguments }) if arguments.is_empty() && tables.namespaces[tables.meanings[*index].namespace] == "prelude" && tables.meanings[*index].label == meaning => (),
+                Some(fipe::hir::Type::Meaning { index, arguments }) if arguments.is_empty() && tables.namespaces[tables.meanings[*index].namespace] == "prelude" && tables.meanings[*index].label == meaning => (),
                 _ => observed.errors.push(format!("actual Test parameter ID{id} expected {meaning}, got {actual:?}")),
             }
         }
@@ -6695,7 +6695,7 @@ fn snapshot_owned_creators(
     meaning: &str,
     observed: &mut OwnedGuardObservation,
 ) {
-    use fipe::{ir::Type, vm::Frame};
+    use fipe::{hir::Type, vm::Frame};
     let joined = machine.program().unwrap();
     let tables = joined.tables.borrow();
     for frame in machine.frames() {
@@ -6923,9 +6923,9 @@ fn owned_guard_origin(
         let joined = machine.program().unwrap();
         let tables = joined.tables.borrow();
         let entries: std::collections::BTreeSet<_> = tables.nodes.iter().filter_map(|node| {
-            let fipe::ir::Kind::Enter { entry, value } = &node.kind else { return None };
+            let fipe::hir::Kind::Enter { entry, value } = &node.kind else { return None };
             let value = &tables.nodes[*value];
-            let nested = matches!(&tables.entries[*entry].predicate, fipe::ir::Predicate::Function { parameter, .. } if matches!(parameter.as_ref(), fipe::ir::Predicate::Function { .. }));
+            let nested = matches!(&tables.entries[*entry].predicate, fipe::hir::Predicate::Function { parameter, .. } if matches!(parameter.as_ref(), fipe::hir::Predicate::Function { .. }));
             (tables.namespaces[value.namespace] == "main" && value.span == argument_span && nested
                 && test.is_some_and(|test| bound_order_test_ids(&tables.entries[*entry].predicate).contains(&test))).then_some(*entry)
         }).collect::<std::collections::BTreeSet<_>>();
@@ -7150,11 +7150,11 @@ struct DeclaredDepth2Observation {
 
 fn declared_depth2_witness(
     guard: &fipe::value::Guard,
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
     test: usize,
     meaning: &str,
 ) -> Result<Vec<usize>, String> {
-    use fipe::ir::{Predicate, Type};
+    use fipe::hir::{Predicate, Type};
     let mut pending = vec![&guard.predicate];
     let mut parameters = Vec::new();
     let mut matched = false;
@@ -7220,7 +7220,7 @@ fn declared_depth2_outer(
     meaning: &str,
     observed: &mut DeclaredDepth2Observation,
 ) {
-    use fipe::{ir, value::Value};
+    use fipe::{hir, value::Value};
     let joined = machine.program().unwrap();
     let tables = joined.tables.borrow();
     let [Value::Function(function), Value::Record(receiver)] = arguments else {
@@ -7230,8 +7230,8 @@ fn declared_depth2_outer(
         return;
     };
     let candidates: Vec<_> = tables.dispatch.iter().enumerate().flat_map(|(member, dispatch)| dispatch.rows.iter().enumerate().map(move |(row, value)| (member, row, value)))
-        .filter(|(_, _, row)| matches!(&row.target, ir::Implementation::Declared(index) if *index == declaration)
-            && matches!(&row.receiver, ir::Type::Meaning { index, .. } if *index == receiver.meaning)).collect();
+        .filter(|(_, _, row)| matches!(&row.target, hir::Implementation::Declared(index) if *index == declaration)
+            && matches!(&row.receiver, hir::Type::Meaning { index, .. } if *index == receiver.meaning)).collect();
     println!(
         "DEPTH2_ROW_CANDIDATES {:?} received_body={} guards={:?}",
         candidates, function.body, function.guards
@@ -7244,7 +7244,7 @@ fn declared_depth2_outer(
     };
     let found = function.guards.iter().find_map(|guard| {
         if guard.spot != function.filled.len()
-            || !matches!(&guard.predicate, ir::Predicate::Function { .. })
+            || !matches!(&guard.predicate, hir::Predicate::Function { .. })
             || !bound_order_test_ids(&guard.predicate).contains(&test)
         {
             return None;
@@ -7264,13 +7264,13 @@ fn declared_depth2_outer(
     println!("DEPTH2_ROW_OUTER member={member} row={row_index} entry={} receiver={:?} witness={:?}", guard.entry, row.receiver, guard.witnesses);
     match declared_depth2_witness(guard, &tables, test, meaning) {
         Ok(parameters) => {
-            let ir::Type::Meaning { arguments, .. } = &row.receiver else {
+            let hir::Type::Meaning { arguments, .. } = &row.receiver else {
                 unreachable!()
             };
             let receiver_parameters: Vec<_> = arguments
                 .iter()
                 .filter_map(|ty| {
-                    if let ir::Type::Parameter(id) = ty {
+                    if let hir::Type::Parameter(id) = ty {
                         Some(*id)
                     } else {
                         None
@@ -7318,13 +7318,13 @@ fn observe_depth2_original_inner(
 }
 
 fn observe_depth2_inner_guard(
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
     function: &std::rc::Rc<fipe::value::Closure>,
     test: Option<usize>,
     meaning: &str,
     observed: &mut DeclaredDepth2Observation,
 ) {
-    use fipe::value::Value;
+    use fipe::{hir::Predicate, value::Value};
     println!(
         "DEPTH2_ROW_INNER body={} guards={:?}",
         function.body, function.guards
@@ -7357,7 +7357,7 @@ fn observe_depth2_inner_guard(
     let found = function.guards.iter().find(|guard| {
         guard.entry == entry
             && guard.spot == function.filled.len()
-            && !matches!(&guard.predicate, fipe::ir::Predicate::Function { .. })
+            && !matches!(&guard.predicate, Predicate::Function { .. })
             && bound_order_test_ids(&guard.predicate).contains(&test)
     });
     let Some(guard) = found else {
@@ -7454,15 +7454,15 @@ fn declared_depth2_before_call(
 
 fn check_depth2_selected_adapter(
     joined: &fipe::mir::Program,
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
     adapter: &fipe::mir::ReceiverAdapter,
-    meanings: &[fipe::ir::Type],
+    meanings: &[fipe::hir::Type],
     requested: usize,
     meaning: &str,
 ) -> Result<(), String> {
-    use fipe::ir::Type;
+    use fipe::hir::Type;
     let row = &tables.dispatch[adapter.member].rows[adapter.row];
-    if !matches!(&row.target, fipe::ir::Implementation::Declared(index) if *index == requested)
+    if !matches!(&row.target, fipe::hir::Implementation::Declared(index) if *index == requested)
         || row.receiver_spot != Some(1)
         || joined.bodies[adapter.body].arity != 2
     {
@@ -7553,7 +7553,7 @@ fn declared_depth2_selected(
             .filter(|adapter| adapter.body == frame.body)
         {
             let row = &tables.dispatch[adapter.member].rows[adapter.row];
-            if matches!(&row.target, fipe::ir::Implementation::Declared(index) if *index == requested)
+            if matches!(&row.target, fipe::hir::Implementation::Declared(index) if *index == requested)
             {
                 selected.push((adapter, frame.meanings.as_slice()));
             }
@@ -7715,7 +7715,7 @@ fn observe_depth2_execution(
                             .position(|id| id == parameter)
                             .and_then(|position| frame.meanings.get(position));
                         match actual {
-                            Some(fipe::ir::Type::Meaning { index, arguments })
+                            Some(fipe::hir::Type::Meaning { index, arguments })
                                 if arguments.is_empty() && tables.namespaces[tables.meanings[*index].namespace] == "prelude"
                                     && tables.meanings[*index].label == meaning => {}
                             _ => observed.errors.push(format!("actual Test binder {parameter} has wrong/missing witness {actual:?}")),
@@ -7983,7 +7983,7 @@ fn guard_growth_guard(
     test: usize,
     program: &fipe::mir::Program,
 ) -> (usize, usize) {
-    use fipe::ir::{Predicate, Type};
+    use fipe::hir::{Predicate, Type};
     assert_eq!(guard.spot, 0);
     let tables = program.tables.borrow();
     assert!(guard.entry < tables.entries.len());
@@ -8175,8 +8175,8 @@ fn guard_growth_after(
 }
 
 fn guard_growth_operation(
-    tables: &fipe::ir::Tables,
-    declaration: &fipe::ir::Declaration,
+    tables: &fipe::hir::Tables,
+    declaration: &fipe::hir::Declaration,
     arguments: &[super::Value],
     published: &mut Option<std::rc::Rc<fipe::value::Closure>>,
     operations: &mut usize,
@@ -8478,7 +8478,7 @@ fn same_spot_received(
     arguments: &[super::Value],
     observed: &mut SameSpotObservation,
 ) -> super::Value {
-    use fipe::{ir::Implementation, value::Value};
+    use fipe::{hir::Implementation, value::Value};
     let joined = machine.program().unwrap();
     let tables = joined.tables.borrow();
     let which = match label {
@@ -8490,7 +8490,7 @@ fn same_spot_received(
         panic!("Function/self protocol")
     };
     assert_eq!(receiver.fields, [Value::Int(7)]);
-    let candidates: Vec<_> = tables.dispatch.iter().flat_map(|dispatch| &dispatch.rows).filter(|row| matches!(row.target, Implementation::Declared(index) if index == declaration) && matches!(&row.receiver, fipe::ir::Type::Meaning { index, .. } if *index == receiver.meaning)).collect();
+    let candidates: Vec<_> = tables.dispatch.iter().flat_map(|dispatch| &dispatch.rows).filter(|row| matches!(row.target, Implementation::Declared(index) if index == declaration) && matches!(&row.receiver, fipe::hir::Type::Meaning { index, .. } if *index == receiver.meaning)).collect();
     if let [row] = candidates.as_slice() {
         observed.entries[which] = row.input_contract;
     } else {
@@ -8531,7 +8531,7 @@ fn assert_same_spot_aliases(
     callback: &std::rc::Rc<fipe::value::Closure>,
     inner: &std::rc::Rc<fipe::value::Closure>,
 ) {
-    use fipe::ir::Predicate;
+    use fipe::hir::Predicate;
     assert!(original.guards.is_empty());
     assert!(callback.guards.is_empty());
     for (function, source, count, leading_function) in [
@@ -8954,13 +8954,13 @@ fn observe_fold_copy_boundary(
 }
 
 fn fold_copy_hold(
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
     declaration: usize,
     arguments: &[super::Value],
     observed: &mut FoldCopyObservation,
 ) -> super::Value {
     use fipe::{
-        ir::{Implementation, Type},
+        hir::{Implementation, Type},
         value::Value,
     };
     let [Value::Function(function), Value::Record(receiver)] = arguments else {
@@ -8986,11 +8986,11 @@ fn fold_copy_hold(
 }
 
 fn fold_copy_receiver_depths(
-    callable: &fipe::ir::Type,
-    tables: &fipe::ir::Tables,
+    callable: &fipe::hir::Type,
+    tables: &fipe::hir::Tables,
     errors: &mut Vec<String>,
 ) -> Vec<usize> {
-    use fipe::ir::Type;
+    use fipe::hir::Type;
     let mut pending = vec![callable];
     let mut receiver_depths = Vec::new();
     while let Some(ty) = pending.pop() {
@@ -9029,12 +9029,12 @@ fn fold_copy_receiver_depths(
 
 fn observe_fold_copy_protocol(
     joined: &fipe::mir::Program,
-    tables: &fipe::ir::Tables,
+    tables: &fipe::hir::Tables,
     function: &fipe::value::Closure,
     depth: usize,
     observed: &mut FoldCopyObservation,
 ) {
-    use fipe::ir::Implementation;
+    use fipe::hir::Implementation;
     if let Some(context) = joined
         .receiver_contexts
         .get(function.body)
@@ -9065,7 +9065,7 @@ fn assert_fold_copy_reducer(
     reducer: &std::rc::Rc<fipe::value::Closure>,
     item: &std::rc::Rc<fipe::value::Closure>,
 ) {
-    use fipe::ir::Predicate;
+    use fipe::hir::Predicate;
     assert!(original.guards.is_empty());
     assert!(item.guards.is_empty());
     assert_eq!(reducer.body, original.body);
@@ -9098,7 +9098,7 @@ fn assert_fold_copy_result(
     item: &std::rc::Rc<fipe::value::Closure>,
     reducer: &std::rc::Rc<fipe::value::Closure>,
 ) {
-    use fipe::{ir::Predicate, value::Value};
+    use fipe::{hir::Predicate, value::Value};
     let mut expected_calls =
         vec!["methods.hold", "host.recall", "host.saved", "host.arg"];
     if healthy {

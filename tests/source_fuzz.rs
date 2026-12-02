@@ -370,7 +370,9 @@ fn source_case(case: &Case) -> Counts {
     counts.compile_budget_open = unit
         .plan
         .iter()
-        .filter(|entry| matches!(entry.reason, fipe::ir::Reason::CompileBudget))
+        .filter(|entry| {
+            matches!(entry.reason, fipe::hir::Reason::CompileBudget)
+        })
         .count();
     phase(case, "Compile");
     let _program = compile::compile(&unit);

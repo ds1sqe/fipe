@@ -7,7 +7,7 @@
 //! Ordinary shape checking is copied from `src/vm/fits.rs`; native execution
 //! remains resource-free, including a function's captures and filled spots.
 use fipe::{
-    ir,
+    hir,
     value::{Meaning, Prelude, Reason, Value},
 };
 use std::rc::Rc;
@@ -94,8 +94,8 @@ fn allocation(value: &Value) -> Option<(u8, usize)> {
 /// work list, so a deep value grows the list, not the Rust stack.
 pub(super) fn fits(
     value: &Value,
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     prelude: &Prelude,
     pay: &mut impl FnMut(u64) -> Result<(), Reason>,
 ) -> Result<bool, Reason> {
@@ -104,8 +104,8 @@ pub(super) fn fits(
 
 pub(super) fn captured(
     value: &Value,
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     prelude: &Prelude,
 ) -> bool {
     fit(value, ty, tables, prelude, false, &mut |_| Ok(()))
@@ -114,8 +114,8 @@ pub(super) fn captured(
 
 fn fit(
     value: &Value,
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     prelude: &Prelude,
     sessions: bool,
     pay: &mut impl FnMut(u64) -> Result<(), Reason>,
@@ -131,17 +131,17 @@ fn fit(
             continue;
         }
         let fits = match (ty.as_type(), value) {
-            (ir::Type::Unit, Value::Unit)
-            | (ir::Type::Function { .. }, Value::Function(_)) => true,
+            (hir::Type::Unit, Value::Unit)
+            | (hir::Type::Function { .. }, Value::Function(_)) => true,
             (
-                ir::Type::Parameter(_)
-                | ir::Type::Number(_)
-                | ir::Type::All(_)
-                | ir::Type::Not(_)
-                | ir::Type::Sum(_),
+                hir::Type::Parameter(_)
+                | hir::Type::Number(_)
+                | hir::Type::All(_)
+                | hir::Type::Not(_)
+                | hir::Type::Sum(_),
                 _,
             ) => !scan_carriers(core::iter::once(value), pay)?.0,
-            (ir::Type::Tuple(parts), Value::Tuple(values)) => {
+            (hir::Type::Tuple(parts), Value::Tuple(values)) => {
                 let same = parts.len() == values.len();
                 if same {
                     work.extend(values.iter().zip(parts).map(
@@ -157,9 +157,9 @@ fn fit(
                 }
                 same
             }
-            (ir::Type::Array { element, length }, Value::Seq(values)) => {
+            (hir::Type::Array { element, length }, Value::Seq(values)) => {
                 let same = match &**length {
-                    ir::Type::Number(length) => {
+                    hir::Type::Number(length) => {
                         length.to_u64() == u64::try_from(values.len()).ok()
                     }
                     _ => true,
@@ -171,7 +171,7 @@ fn fit(
                 );
                 same
             }
-            (ir::Type::Session(slot), value) => {
+            (hir::Type::Session(slot), value) => {
                 if let Some(Some(fixed)) =
                     tables.session_meanings.get(*slot).filter(|_| sessions)
                 {
@@ -184,7 +184,7 @@ fn fit(
                 }
                 true
             }
-            (ir::Type::Packed(parts), Value::Packed(packed)) => {
+            (hir::Type::Packed(parts), Value::Packed(packed)) => {
                 let part = parts.iter().find(|part| {
                     super::dispatch::equal(part, packed.source_type())
                 });
@@ -196,7 +196,7 @@ fn fit(
                 }
                 part.is_some()
             }
-            (ir::Type::Meaning { index, arguments }, value) => meaning(
+            (hir::Type::Meaning { index, arguments }, value) => meaning(
                 value,
                 (ty.as_type(), *index, arguments),
                 (tables, prelude),
@@ -243,8 +243,8 @@ fn met(
 /// sequence with its elements queued, a record with its fields queued.
 fn meaning<'v>(
     value: &'v Value,
-    (ty, index, arguments): (&ir::Type, usize, &[ir::Type]),
-    (tables, prelude): (&ir::Tables, &Prelude),
+    (ty, index, arguments): (&hir::Type, usize, &[hir::Type]),
+    (tables, prelude): (&hir::Tables, &Prelude),
     work: &mut Vec<(&'v Value, Rc<Meaning>)>,
     pay: &mut impl FnMut(u64) -> Result<(), Reason>,
 ) -> Result<bool, Reason> {
@@ -319,11 +319,11 @@ fn meaning<'v>(
 // every Host namespace when one needs it.
 pub(super) fn host_built<E>(
     value: &Value,
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     pay: &mut impl FnMut(u64) -> Result<(), E>,
 ) -> Result<bool, E> {
-    let ir::Type::Meaning { index, .. } = ty else {
+    let hir::Type::Meaning { index, .. } = ty else {
         return Ok(false);
     };
     let Some(home) = tables.meanings.get(*index).map(|m| m.namespace) else {
@@ -370,27 +370,27 @@ pub(super) fn host_built<E>(
     }
     while let Some(ty) = types.pop() {
         match ty {
-            ir::Type::Meaning { index, arguments } => {
+            hir::Type::Meaning { index, arguments } => {
                 if !host(*index) {
                     return Ok(false);
                 }
                 types.extend(arguments);
             }
-            ir::Type::Tuple(parts)
-            | ir::Type::Packed(parts)
-            | ir::Type::All(parts)
-            | ir::Type::Sum(parts) => types.extend(parts),
-            ir::Type::Array { element, length } => {
+            hir::Type::Tuple(parts)
+            | hir::Type::Packed(parts)
+            | hir::Type::All(parts)
+            | hir::Type::Sum(parts) => types.extend(parts),
+            hir::Type::Array { element, length } => {
                 types.extend([&**element, &**length]);
             }
-            ir::Type::Function { parameter, result } => {
+            hir::Type::Function { parameter, result } => {
                 types.extend([&**parameter, &**result]);
             }
-            ir::Type::Not(inner) => types.push(inner),
-            ir::Type::Unit
-            | ir::Type::Parameter(_)
-            | ir::Type::Session(_)
-            | ir::Type::Number(_) => {}
+            hir::Type::Not(inner) => types.push(inner),
+            hir::Type::Unit
+            | hir::Type::Parameter(_)
+            | hir::Type::Session(_)
+            | hir::Type::Number(_) => {}
         }
     }
     Ok(true)
@@ -398,7 +398,7 @@ pub(super) fn host_built<E>(
 
 /// A type in the language's spelling, with an article: `an Integer`,
 /// `a Vec<String>`, `a ()`.
-pub(super) fn named(ty: &ir::Type, tables: &ir::Tables) -> String {
+pub(super) fn named(ty: &hir::Type, tables: &hir::Tables) -> String {
     let spelled = spell(ty, tables);
     let vowel = spelled
         .chars()
@@ -407,9 +407,9 @@ pub(super) fn named(ty: &ir::Type, tables: &ir::Tables) -> String {
     format!("{} {spelled}", if vowel { "an" } else { "a" })
 }
 
-fn spell(ty: &ir::Type, tables: &ir::Tables) -> String {
+fn spell(ty: &hir::Type, tables: &hir::Tables) -> String {
     enum Piece<'a> {
-        Type(&'a ir::Type, bool),
+        Type(&'a hir::Type, bool),
         Text(String),
     }
     let mut work = vec![Piece::Type(ty, false)];
@@ -425,25 +425,25 @@ fn spell(ty: &ir::Type, tables: &ir::Tables) -> String {
         let grouped = group
             && matches!(
                 ty,
-                ir::Type::Tuple(_)
-                    | ir::Type::Function { .. }
-                    | ir::Type::Packed(_)
-                    | ir::Type::All(_)
-                    | ir::Type::Sum(_)
+                hir::Type::Tuple(_)
+                    | hir::Type::Function { .. }
+                    | hir::Type::Packed(_)
+                    | hir::Type::All(_)
+                    | hir::Type::Sum(_)
             );
         if grouped {
             out.push('(');
             work.push(Piece::Text(")".into()));
         }
         match ty {
-            ir::Type::Unit => out.push_str("()"),
-            ir::Type::Parameter(_) => out.push('_'),
-            ir::Type::Session(i) => match tables.session_meanings.get(*i) {
+            hir::Type::Unit => out.push_str("()"),
+            hir::Type::Parameter(_) => out.push('_'),
+            hir::Type::Session(i) => match tables.session_meanings.get(*i) {
                 Some(Some(fixed)) => work.push(Piece::Type(fixed, false)),
                 _ => out.push('_'),
             },
-            ir::Type::Number(n) => out.push_str(&n.to_string()),
-            ir::Type::Meaning { index, arguments } => {
+            hir::Type::Number(n) => out.push_str(&n.to_string()),
+            hir::Type::Meaning { index, arguments } => {
                 out.push_str(
                     tables
                         .meanings
@@ -461,14 +461,14 @@ fn spell(ty: &ir::Type, tables: &ir::Tables) -> String {
                     }
                 }
             }
-            ir::Type::Tuple(parts)
-            | ir::Type::Packed(parts)
-            | ir::Type::All(parts)
-            | ir::Type::Sum(parts) => {
+            hir::Type::Tuple(parts)
+            | hir::Type::Packed(parts)
+            | hir::Type::All(parts)
+            | hir::Type::Sum(parts) => {
                 let between = match ty {
-                    ir::Type::Tuple(_) => " * ",
-                    ir::Type::Packed(_) => " | ",
-                    ir::Type::All(_) => " & ",
+                    hir::Type::Tuple(_) => " * ",
+                    hir::Type::Packed(_) => " | ",
+                    hir::Type::All(_) => " & ",
                     _ => " + ",
                 };
                 for (i, ty) in parts.iter().enumerate().rev() {
@@ -478,19 +478,19 @@ fn spell(ty: &ir::Type, tables: &ir::Tables) -> String {
                     }
                 }
             }
-            ir::Type::Array { element, length } => {
+            hir::Type::Array { element, length } => {
                 out.push('[');
                 work.push(Piece::Text("]".into()));
                 work.push(Piece::Type(length, false));
                 work.push(Piece::Text("; ".into()));
                 work.push(Piece::Type(element, false));
             }
-            ir::Type::Function { parameter, result } => {
+            hir::Type::Function { parameter, result } => {
                 work.push(Piece::Type(result, false));
                 work.push(Piece::Text(" -> ".into()));
                 work.push(Piece::Type(parameter, true));
             }
-            ir::Type::Not(inner) => {
+            hir::Type::Not(inner) => {
                 out.push('!');
                 work.push(Piece::Type(inner, true));
             }

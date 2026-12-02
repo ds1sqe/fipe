@@ -1,7 +1,7 @@
 extern crate std;
 use super::*;
 use crate::{
-    ast, check, compile, decl::Declarations, ir, lex::lex, mir, parse::parse,
+    ast, check, compile, decl::Declarations, hir, lex::lex, mir, parse::parse,
     resolve::Origin,
 };
 
@@ -75,18 +75,18 @@ fn identity(
 }
 
 fn predicate_arguments(
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     test: usize,
-) -> Vec<ir::Type> {
+) -> Vec<hir::Type> {
     let mut pending = alloc::vec![predicate];
     let mut arguments = Vec::new();
     while let Some(predicate) = pending.pop() {
         match predicate {
-            ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+            hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                 pending.extend(parts);
             }
-            ir::Predicate::Not(inner) => pending.push(inner),
-            ir::Predicate::Test { index, meanings } if *index == test => {
+            hir::Predicate::Not(inner) => pending.push(inner),
+            hir::Predicate::Test { index, meanings } if *index == test => {
                 arguments.extend(meanings.iter().cloned());
             }
             _ => {}
@@ -98,7 +98,7 @@ fn predicate_arguments(
 fn helper_predicate(
     host: &str,
     program: &mir::Program,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     helper: usize,
     helper_body: usize,
 ) {
@@ -113,11 +113,11 @@ fn helper_predicate(
         })
         .map(|(index, _)| index)
         .unwrap();
-    let ir::Type::Function { parameter, .. } = &tables.definitions[helper].ty
+    let hir::Type::Function { parameter, .. } = &tables.definitions[helper].ty
     else {
         panic!("helper callable")
     };
-    let ir::Type::Meaning { arguments, .. } = parameter.as_ref() else {
+    let hir::Type::Meaning { arguments, .. } = parameter.as_ref() else {
         panic!("helper Vec")
     };
     let [element] = arguments.as_slice() else {
@@ -177,15 +177,15 @@ fn emitted_calls(
     let build = definition("build");
     let helper_body = program.definitions[helper].unwrap();
     let build_body = program.definitions[build].unwrap();
-    let ir::Type::Function { parameter, .. } = &tables.definitions[build].ty
+    let hir::Type::Function { parameter, .. } = &tables.definitions[build].ty
     else {
         panic!("build callable")
     };
-    let ir::Type::Meaning { index, arguments } = parameter.as_ref() else {
+    let hir::Type::Meaning { index, arguments } = parameter.as_ref() else {
         panic!("actual build Vec")
     };
     assert_eq!(tables.meanings[*index].label, "Vec");
-    let [element @ ir::Type::Parameter(parameter)] = arguments.as_slice()
+    let [element @ hir::Type::Parameter(parameter)] = arguments.as_slice()
     else {
         panic!("one actual build parameter")
     };
@@ -382,16 +382,16 @@ fn transitive_calls(
     for (caller, callee) in [(build, helper), (helper, leaf)] {
         let caller_body = program.definitions[caller].unwrap();
         let target_body = program.definitions[callee].unwrap();
-        let ir::Type::Function { parameter, .. } =
+        let hir::Type::Function { parameter, .. } =
             &tables.definitions[caller].ty
         else {
             panic!("actual generic caller")
         };
-        let ir::Type::Meaning { index, arguments } = parameter.as_ref() else {
+        let hir::Type::Meaning { index, arguments } = parameter.as_ref() else {
             panic!("actual Vec input")
         };
         assert_eq!(tables.meanings[*index].label, "Vec");
-        let [element @ ir::Type::Parameter(parameter)] = arguments.as_slice()
+        let [element @ hir::Type::Parameter(parameter)] = arguments.as_slice()
         else {
             panic!("one caller element")
         };

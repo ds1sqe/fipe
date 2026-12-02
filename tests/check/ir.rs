@@ -1,4 +1,4 @@
-use fipe::{check, decl::Declarations, ir, lex::lex, parse::parse};
+use fipe::{check, decl::Declarations, hir, lex::lex, parse::parse};
 
 #[test]
 fn indexed_literals_and_functions_need_no_source_tree() {
@@ -15,7 +15,7 @@ fn indexed_literals_and_functions_need_no_source_tree() {
         let tables = unit.tables();
         assert_ne!(unit.main, [] as [usize; 0]);
         for index in &unit.main { assert!(*index < tables.nodes.len()); }
-        assert!(tables.nodes.iter().any(|node| matches!(node.kind, ir::Kind::Literal { .. })));
+        assert!(tables.nodes.iter().any(|node| matches!(node.kind, hir::Kind::Literal { .. })));
     }
 }
 
@@ -41,7 +41,7 @@ fn indexed_calls_keep_defaults_and_dispatch_rows() {
         )
         .unwrap();
         for node in &unit.tables().nodes {
-            if let ir::Kind::Dispatch { member, .. } = node.kind {
+            if let hir::Kind::Dispatch { member, .. } = node.kind {
                 assert!(
                     !unit.tables().dispatch[member].rows.is_empty(),
                     "{source}"
@@ -61,12 +61,12 @@ fn indexed_closures_capture_outer_slots() {
         check::Options::default(),
     )
     .unwrap();
-    assert!(unit.tables().nodes.iter().any(|node| matches!(&node.kind, ir::Kind::Function { captures, .. } if captures.len() == 1)));
+    assert!(unit.tables().nodes.iter().any(|node| matches!(&node.kind, hir::Kind::Function { captures, .. } if captures.len() == 1)));
     assert!(unit
         .tables()
         .nodes
         .iter()
-        .any(|node| matches!(node.kind, ir::Kind::Capture { .. })));
+        .any(|node| matches!(node.kind, hir::Kind::Capture { .. })));
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn indexed_gates_reference_checked_tests() {
         check::Options::default(),
     )
     .unwrap();
-    assert_ne!(unit.tables().tests, [] as [fipe::ir::Test; 0]);
+    assert_ne!(unit.tables().tests, [] as [fipe::hir::Test; 0]);
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn indexed_operations_keep_comparisons_and_lifts() {
             unit.tables()
                 .nodes
                 .iter()
-                .any(|node| matches!(node.kind, ir::Kind::Lift { .. })),
+                .any(|node| matches!(node.kind, hir::Kind::Lift { .. })),
             lift
         );
     }
@@ -115,8 +115,8 @@ fn indexed_supplied_limits_and_constants_have_bodies() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    assert_ne!(unit.tables().tests, [] as [fipe::ir::Test; 0]);
-    assert_ne!(unit.tables().definitions, [] as [fipe::ir::Definition; 0]);
+    assert_ne!(unit.tables().tests, [] as [fipe::hir::Test; 0]);
+    assert_ne!(unit.tables().definitions, [] as [fipe::hir::Definition; 0]);
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn indexed_raw_records_keep_instantiated_defaults() {
         check::Options::default(),
     )
     .unwrap();
-    assert!(unit.tables().nodes.iter().any(|node| matches!(&node.kind, ir::Kind::Call { defaults, .. } if defaults.len() == 1)));
+    assert!(unit.tables().nodes.iter().any(|node| matches!(&node.kind, hir::Kind::Call { defaults, .. } if defaults.len() == 1)));
 }
 
 #[test]
@@ -147,15 +147,15 @@ fn a_pipe_stage_that_calls_is_typed_as_its_result_after_the_cast() {
     .unwrap();
     let tables = unit.tables();
     let pipe = &tables.nodes[*unit.main.last().unwrap()];
-    let ir::Kind::Pipe { left, stage } = pipe.kind else {
+    let hir::Kind::Pipe { left, stage } = pipe.kind else {
         panic!("{:?}", pipe.kind)
     };
-    assert!(matches!(tables.nodes[left].kind, ir::Kind::Cast { .. }));
+    assert!(matches!(tables.nodes[left].kind, hir::Kind::Cast { .. }));
     assert_eq!(tables.nodes[left].ty, pipe.ty);
     assert_eq!(tables.nodes[stage].ty, pipe.ty);
     assert!(matches!(
         &tables.nodes[stage].kind,
-        ir::Kind::Call { supplies, .. } if supplies.len() == 2
+        hir::Kind::Call { supplies, .. } if supplies.len() == 2
     ));
 }
 
@@ -173,35 +173,35 @@ fn a_member_of_a_type_member_lowers_to_a_field_of_its_definition() {
     )
     .unwrap();
     let tables = unit.tables();
-    let ir::Kind::Field { value, index: 0 } = tables.nodes[unit.main[0]].kind
+    let hir::Kind::Field { value, index: 0 } = tables.nodes[unit.main[0]].kind
     else {
         panic!("{:?}", tables.nodes[unit.main[0]].kind)
     };
     assert!(matches!(
         tables.nodes[value].kind,
-        ir::Kind::Definition { .. }
+        hir::Kind::Definition { .. }
     ));
 }
 
 #[test]
 fn a_callee_or_a_member_is_held_once_in_the_unit() {
-    let constructor = |kind: &ir::Kind, _: &ir::Tables| {
+    let constructor = |kind: &hir::Kind, _: &hir::Tables| {
         matches!(
             kind,
-            ir::Kind::Constructor { .. } | ir::Kind::Construct { .. }
+            hir::Kind::Constructor { .. } | hir::Kind::Construct { .. }
         )
     };
-    let field = |kind: &ir::Kind, _: &ir::Tables| {
-        matches!(kind, ir::Kind::Field { .. })
+    let field = |kind: &hir::Kind, _: &hir::Tables| {
+        matches!(kind, hir::Kind::Field { .. })
     };
-    let declared = |kind: &ir::Kind, tables: &ir::Tables| {
-        matches!(kind, ir::Kind::Declared(index)
+    let declared = |kind: &hir::Kind, tables: &hir::Tables| {
+        matches!(kind, hir::Kind::Declared(index)
             if tables.declarations[*index].label == "len")
     };
     for (source, counted, expected) in [
         (
             "type Point { x: Integer, y: Integer = 0 }\nPoint 1",
-            &constructor as &dyn Fn(&ir::Kind, &ir::Tables) -> bool,
+            &constructor as &dyn Fn(&hir::Kind, &hir::Tables) -> bool,
             1,
         ),
         (
@@ -251,7 +251,7 @@ fn a_callee_or_a_member_is_held_once_in_the_unit() {
         .nodes
         .iter()
         .filter_map(|node| match node.kind {
-            ir::Kind::Call { callee, .. } => Some(callee),
+            hir::Kind::Call { callee, .. } => Some(callee),
             _ => None,
         })
         .filter(|callee| declared(&tables.nodes[*callee].kind, &tables))
@@ -302,14 +302,14 @@ fn indexed_documentation_examples() {
 fn indexed_conversions_keep_result_adapters() {
     let declarations = Declarations::new();
     for (source, mode) in [
-        ("type Box: From<Integer> { value: Integer }\nimpl Box: From<Integer> { from = n => Self n }\n1 | try<Box>", ir::ConversionMode::Wrap),
-        ("type Box: TryFrom<Integer, String> { value: Integer }\nimpl Box: TryFrom<Integer, String> { try_from = n => Ok (Self n) }\n1 | to<Box>", ir::ConversionMode::Unwrap),
-        ("1 | try<U8>", ir::ConversionMode::TryCheck),
-        ("1 | to<U8>", ir::ConversionMode::Check),
+        ("type Box: From<Integer> { value: Integer }\nimpl Box: From<Integer> { from = n => Self n }\n1 | try<Box>", hir::ConversionMode::Wrap),
+        ("type Box: TryFrom<Integer, String> { value: Integer }\nimpl Box: TryFrom<Integer, String> { try_from = n => Ok (Self n) }\n1 | to<Box>", hir::ConversionMode::Unwrap),
+        ("1 | try<U8>", hir::ConversionMode::TryCheck),
+        ("1 | to<U8>", hir::ConversionMode::Check),
     ] {
         let module = parse(lex(source)).unwrap();
         let unit = check::check(&module, &declarations, &[], check::Options::default()).unwrap();
-        assert!(unit.tables().nodes.iter().any(|node| matches!(node.kind, ir::Kind::Convert { mode: found, .. } if found == mode)), "{source}");
+        assert!(unit.tables().nodes.iter().any(|node| matches!(node.kind, hir::Kind::Convert { mode: found, .. } if found == mode)), "{source}");
     }
 }
 
@@ -328,12 +328,12 @@ fn indexed_local_defaults_keep_each_call_and_lexical_scope() {
         let tables = unit.tables();
         let mut calls = Vec::new();
         for node in &tables.nodes {
-            if let ir::Kind::Call {
+            if let hir::Kind::Call {
                 slots, defaults, ..
             } = &node.kind
             {
                 for (spot, value) in defaults {
-                    if let ir::Kind::Local { slot, .. } =
+                    if let hir::Kind::Local { slot, .. } =
                         tables.nodes[*value].kind
                     {
                         assert!(slots[..*spot].contains(&slot));
@@ -462,7 +462,7 @@ fn indexed_constant_defaults_share_nodes() {
         .main
         .iter()
         .map(|index| {
-            let ir::Kind::Call { defaults, .. } = &tables.nodes[*index].kind
+            let hir::Kind::Call { defaults, .. } = &tables.nodes[*index].kind
             else {
                 panic!("default call")
             };
@@ -496,7 +496,7 @@ fn indexed_primitives_keep_declaration_order() {
 }
 
 /// The host input's and each host reply's entry name an entry.
-fn check_carried_entries(unit: &ir::Unit, tables: &ir::Tables) {
+fn check_carried_entries(unit: &hir::Unit, tables: &hir::Tables) {
     let named = |entry: Option<usize>| {
         entry.is_none_or(|entry| entry < tables.entries.len())
     };
@@ -506,7 +506,7 @@ fn check_carried_entries(unit: &ir::Unit, tables: &ir::Tables) {
     }
 }
 
-fn check_indices(unit: &ir::Unit) {
+fn check_indices(unit: &hir::Unit) {
     let tables = unit.tables();
     check_carried_entries(unit, &tables);
     // A host reply's or host input's entry is carried by its declaration
@@ -518,7 +518,7 @@ fn check_indices(unit: &ir::Unit) {
                 .declarations
                 .iter()
                 .any(|declaration| declaration.reply == Some(index));
-        assert!(carried || tables.nodes.iter().any(|node| matches!(node.kind, ir::Kind::Enter { entry, .. } if entry == index)), "unattached entry: {entry:?}");
+        assert!(carried || tables.nodes.iter().any(|node| matches!(node.kind, hir::Kind::Enter { entry, .. } if entry == index)), "unattached entry: {entry:?}");
     }
     for index in &unit.main {
         assert!(*index < tables.nodes.len());
@@ -534,9 +534,9 @@ fn check_indices(unit: &ir::Unit) {
     }
     check_tables(&tables);
     for node in &tables.nodes {
-        if let ir::Kind::Definition { meanings, .. }
-        | ir::Kind::Local { meanings, .. }
-        | ir::Kind::Capture { meanings, .. } = &node.kind
+        if let hir::Kind::Definition { meanings, .. }
+        | hir::Kind::Local { meanings, .. }
+        | hir::Kind::Capture { meanings, .. } = &node.kind
         {
             assert!(meanings
                 .iter()
@@ -546,7 +546,7 @@ fn check_indices(unit: &ir::Unit) {
         check_type(&tables, &node.ty);
         assert!(node.namespace < tables.namespaces.len());
         match &node.kind {
-            ir::Kind::Call {
+            hir::Kind::Call {
                 callee,
                 slots,
                 supplies,
@@ -555,22 +555,22 @@ fn check_indices(unit: &ir::Unit) {
             } => check_call(
                 &tables, node, *callee, slots, supplies, defaults, open,
             ),
-            ir::Kind::Local { slot, meanings }
-            | ir::Kind::Capture { slot, meanings } => {
+            hir::Kind::Local { slot, meanings }
+            | hir::Kind::Capture { slot, meanings } => {
                 assert!(*slot < tables.slots.len());
                 assert_eq!(meanings.len(), tables.slots[*slot].hidden.len());
             }
-            ir::Kind::Definition { index, meanings } => {
+            hir::Kind::Definition { index, meanings } => {
                 assert!(*index < tables.definitions.len());
                 assert_eq!(
                     meanings.len(),
                     tables.definitions[*index].hidden.len()
                 );
             }
-            ir::Kind::Declared(index) => {
+            hir::Kind::Declared(index) => {
                 assert!(*index < tables.declarations.len());
             }
-            ir::Kind::Construct {
+            hir::Kind::Construct {
                 meaning,
                 constructor,
                 fields,
@@ -587,7 +587,7 @@ fn check_indices(unit: &ir::Unit) {
                     assert!(*field < tables.nodes.len());
                 }
             }
-            ir::Kind::Function {
+            hir::Kind::Function {
                 parameters,
                 hidden,
                 captures,
@@ -687,11 +687,11 @@ z.z"))
 }
 
 fn check_call(
-    tables: &ir::Tables,
-    node: &ir::Node,
+    tables: &hir::Tables,
+    node: &hir::Node,
     callee: usize,
     slots: &[usize],
-    supplies: &[ir::Supply],
+    supplies: &[hir::Supply],
     defaults: &[(usize, usize)],
     open: &[usize],
 ) {
@@ -720,7 +720,7 @@ fn check_call(
     assert!(filled.iter().all(|filled| *filled));
     let mut ty = &tables.nodes[callee].ty;
     let mut arity = 0;
-    while let ir::Type::Function { result, .. } = ty {
+    while let hir::Type::Function { result, .. } = ty {
         arity += 1;
         ty = result;
     }
@@ -748,7 +748,7 @@ fn indexed_field_defaults_select_written_default_members() {
         .nodes
         .iter()
         .filter_map(|node| {
-            let ir::Kind::Call { defaults, .. } = &node.kind else {
+            let hir::Kind::Call { defaults, .. } = &node.kind else {
                 return None;
             };
             defaults
@@ -756,7 +756,7 @@ fn indexed_field_defaults_select_written_default_members() {
                 .map(|(_, index)| &tables.nodes[*index].kind)
         })
         .collect();
-    assert!(defaults.iter().any(|kind| matches!(kind, ir::Kind::Definition { index, .. } if tables.definitions[*index].label == "default")));
+    assert!(defaults.iter().any(|kind| matches!(kind, hir::Kind::Definition { index, .. } if tables.definitions[*index].label == "default")));
 }
 
 #[test]
@@ -775,10 +775,10 @@ fn indexed_nested_defaults_keep_field_dependencies() {
     assert!(tables
         .nodes
         .iter()
-        .any(|node| matches!(node.kind, ir::Kind::Repeat { .. })));
+        .any(|node| matches!(node.kind, hir::Kind::Repeat { .. })));
     let mut records = 0;
     for node in &tables.nodes {
-        let ir::Kind::Call {
+        let hir::Kind::Call {
             slots,
             defaults,
             callee,
@@ -787,7 +787,7 @@ fn indexed_nested_defaults_keep_field_dependencies() {
         else {
             continue;
         };
-        let ir::Kind::Constructor { meaning, .. } = tables.nodes[*callee].kind
+        let hir::Kind::Constructor { meaning, .. } = tables.nodes[*callee].kind
         else {
             continue;
         };
@@ -798,7 +798,7 @@ fn indexed_nested_defaults_keep_field_dependencies() {
         assert_eq!(defaults.len(), 2);
         let value = defaults[1].1;
         assert!(
-            matches!(tables.nodes[value].kind, ir::Kind::Local { slot, .. } if slot == slots[0])
+            matches!(tables.nodes[value].kind, hir::Kind::Local { slot, .. } if slot == slots[0])
         );
     }
     assert_eq!(records, 2);
@@ -821,7 +821,7 @@ fn indexed_private_constructor_fields_keep_defaults() {
     check_indices(&unit);
     let tables = unit.tables();
     let node = &tables.nodes[*unit.main.last().unwrap()];
-    let ir::Kind::Call {
+    let hir::Kind::Call {
         slots,
         defaults,
         callee,
@@ -832,7 +832,7 @@ fn indexed_private_constructor_fields_keep_defaults() {
     };
     assert_eq!(slots.len(), 2);
     assert_eq!(defaults.len(), 1);
-    let ir::Kind::Constructor { fields, .. } = &tables.nodes[*callee].kind
+    let hir::Kind::Constructor { fields, .. } = &tables.nodes[*callee].kind
     else {
         panic!("raw constructor")
     };
@@ -853,7 +853,7 @@ fn indexed_derived_defaults_construct_written_field_values() {
     .unwrap();
     check_indices(&unit);
     let tables = unit.tables();
-    assert!(tables.nodes.iter().any(|node| matches!(&node.kind, ir::Kind::Call { callee, defaults, .. } if defaults.len() == 1 && matches!(tables.nodes[*callee].kind, ir::Kind::Constructor { .. }))));
+    assert!(tables.nodes.iter().any(|node| matches!(&node.kind, hir::Kind::Call { callee, defaults, .. } if defaults.len() == 1 && matches!(tables.nodes[*callee].kind, hir::Kind::Constructor { .. }))));
 }
 
 #[test]
@@ -872,10 +872,10 @@ fn indexed_nested_entries_keep_projection_paths() {
     assert!(unit
         .plan
         .iter()
-        .any(|entry| entry.path == [ir::Projection::Element]));
+        .any(|entry| entry.path == [hir::Projection::Element]));
     let tables = unit.tables();
     for node in &tables.nodes {
-        if let ir::Kind::Enter { entry, value } = node.kind {
+        if let hir::Kind::Enter { entry, value } = node.kind {
             assert!(entry < tables.entries.len());
             assert!(value < tables.nodes.len());
         }
@@ -894,44 +894,44 @@ fn indexed_text_casts_keep_selected_implementations() {
     )
     .unwrap();
     let tables = unit.tables();
-    for row in [ir::CastRow::Read, ir::CastRow::Show] {
-        assert!(tables.nodes.iter().any(|node| matches!(&node.kind, ir::Kind::Cast { row: actual, operation: Some(operation), .. } if *actual == row && matches!(tables.nodes[*operation].kind, ir::Kind::Definition { .. }))));
+    for row in [hir::CastRow::Read, hir::CastRow::Show] {
+        assert!(tables.nodes.iter().any(|node| matches!(&node.kind, hir::Kind::Cast { row: actual, operation: Some(operation), .. } if *actual == row && matches!(tables.nodes[*operation].kind, hir::Kind::Definition { .. }))));
     }
 }
 
-fn check_type(tables: &ir::Tables, ty: &ir::Type) {
+fn check_type(tables: &hir::Tables, ty: &hir::Type) {
     match ty {
-        ir::Type::Meaning { index, arguments } => {
+        hir::Type::Meaning { index, arguments } => {
             assert!(*index < tables.meanings.len());
             for ty in arguments {
                 check_type(tables, ty);
             }
         }
-        ir::Type::Session(index) => {
+        hir::Type::Session(index) => {
             assert!(*index < tables.session_meanings.len());
         }
-        ir::Type::Function { parameter, result }
-        | ir::Type::Array {
+        hir::Type::Function { parameter, result }
+        | hir::Type::Array {
             element: parameter,
             length: result,
         } => {
             check_type(tables, parameter);
             check_type(tables, result);
         }
-        ir::Type::Tuple(parts)
-        | ir::Type::Packed(parts)
-        | ir::Type::All(parts)
-        | ir::Type::Sum(parts) => {
+        hir::Type::Tuple(parts)
+        | hir::Type::Packed(parts)
+        | hir::Type::All(parts)
+        | hir::Type::Sum(parts) => {
             for ty in parts {
                 check_type(tables, ty);
             }
         }
-        ir::Type::Not(ty) => check_type(tables, ty),
-        ir::Type::Unit | ir::Type::Parameter(_) | ir::Type::Number(_) => (),
+        hir::Type::Not(ty) => check_type(tables, ty),
+        hir::Type::Unit | hir::Type::Parameter(_) | hir::Type::Number(_) => (),
     }
 }
 
-fn check_tables(tables: &ir::Tables) {
+fn check_tables(tables: &hir::Tables) {
     for meaning in &tables.meanings {
         assert!(meaning.namespace < tables.namespaces.len());
         for field in meaning
@@ -972,8 +972,8 @@ fn check_tables(tables: &ir::Tables) {
             check_type(tables, argument);
         }
         match &row.target {
-            ir::Implementation::Field(index) => {
-                let ir::Type::Meaning { index: meaning, .. } = &row.receiver
+            hir::Implementation::Field(index) => {
+                let hir::Type::Meaning { index: meaning, .. } = &row.receiver
                 else {
                     panic!("field receiver")
                 };
@@ -984,7 +984,7 @@ fn check_tables(tables: &ir::Tables) {
                             .len()
                 );
             }
-            ir::Implementation::Definition { index, meanings } => {
+            hir::Implementation::Definition { index, meanings } => {
                 assert!(*index < tables.definitions.len());
                 assert_eq!(
                     meanings.len(),
@@ -994,10 +994,10 @@ fn check_tables(tables: &ir::Tables) {
                     check_type(tables, ty);
                 }
             }
-            ir::Implementation::Declared(index) => {
+            hir::Implementation::Declared(index) => {
                 assert!(*index < tables.declarations.len());
             }
-            ir::Implementation::Derived { ty, .. } => check_type(tables, ty),
+            hir::Implementation::Derived { ty, .. } => check_type(tables, ty),
         }
     }
     for ty in tables.session_meanings.iter().flatten() {
@@ -1005,34 +1005,34 @@ fn check_tables(tables: &ir::Tables) {
     }
 }
 
-fn check_predicate(tables: &ir::Tables, predicate: &ir::Predicate) {
+fn check_predicate(tables: &hir::Tables, predicate: &hir::Predicate) {
     match predicate {
-        ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+        hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
             for part in parts {
                 check_predicate(tables, part);
             }
         }
-        ir::Predicate::Not(part) => check_predicate(tables, part),
-        ir::Predicate::Test { index, meanings } => {
+        hir::Predicate::Not(part) => check_predicate(tables, part),
+        hir::Predicate::Test { index, meanings } => {
             assert!(*index < tables.tests.len());
             assert_eq!(meanings.len(), tables.tests[*index].parameters.len());
             for ty in meanings {
                 check_type(tables, ty);
             }
         }
-        ir::Predicate::Function { parameter, result } => {
+        hir::Predicate::Function { parameter, result } => {
             check_predicate(tables, parameter);
             check_predicate(tables, result);
         }
-        ir::Predicate::Nonzero { .. } => (),
+        hir::Predicate::Nonzero { .. } => (),
     }
 }
 
-fn check_pattern(tables: &ir::Tables, pattern: &ir::Pattern) {
+fn check_pattern(tables: &hir::Tables, pattern: &hir::Pattern) {
     match &pattern.kind {
-        ir::PatternKind::Any => (),
-        ir::PatternKind::Slot(slot) => assert!(*slot < tables.slots.len()),
-        ir::PatternKind::Literal {
+        hir::PatternKind::Any => (),
+        hir::PatternKind::Slot(slot) => assert!(*slot < tables.slots.len()),
+        hir::PatternKind::Literal {
             value,
             equality,
             self_spot,
@@ -1041,7 +1041,7 @@ fn check_pattern(tables: &ir::Tables, pattern: &ir::Pattern) {
             assert!(*equality < tables.nodes.len());
             assert!(*self_spot < 2);
         }
-        ir::PatternKind::Constructor {
+        hir::PatternKind::Constructor {
             meaning,
             constructor,
             parts,
@@ -1053,7 +1053,7 @@ fn check_pattern(tables: &ir::Tables, pattern: &ir::Pattern) {
                 check_pattern(tables, part);
             }
         }
-        ir::PatternKind::Record {
+        hir::PatternKind::Record {
             meaning,
             constructor,
             fields,
@@ -1064,20 +1064,20 @@ fn check_pattern(tables: &ir::Tables, pattern: &ir::Pattern) {
                 check_pattern(tables, part);
             }
         }
-        ir::PatternKind::Side { payload, .. } => {
+        hir::PatternKind::Side { payload, .. } => {
             if let Some(payload) = payload {
                 check_pattern(tables, payload);
             }
         }
-        ir::PatternKind::Gate { predicate, payload } => {
+        hir::PatternKind::Gate { predicate, payload } => {
             check_predicate(tables, predicate);
             check_pattern(tables, payload);
         }
-        ir::PatternKind::Tag { meaning, payload } => {
+        hir::PatternKind::Tag { meaning, payload } => {
             assert!(*meaning < tables.meanings.len());
             check_pattern(tables, payload);
         }
-        ir::PatternKind::Tuple(parts) | ir::PatternKind::List(parts) => {
+        hir::PatternKind::Tuple(parts) | hir::PatternKind::List(parts) => {
             for part in parts {
                 check_pattern(tables, part);
             }
@@ -1085,32 +1085,32 @@ fn check_pattern(tables: &ir::Tables, pattern: &ir::Pattern) {
     }
 }
 
-fn check_value_edges(tables: &ir::Tables, kind: &ir::Kind) {
+fn check_value_edges(tables: &hir::Tables, kind: &hir::Kind) {
     let node = |index: usize| assert!(index < tables.nodes.len());
     match kind {
-        ir::Kind::Timing { value, .. }
-        | ir::Kind::Ordering { value, .. }
-        | ir::Kind::Field { value, .. } => node(*value),
-        ir::Kind::Literal { reader, .. } => {
+        hir::Kind::Timing { value, .. }
+        | hir::Kind::Ordering { value, .. }
+        | hir::Kind::Field { value, .. } => node(*value),
+        hir::Kind::Literal { reader, .. } => {
             if let Some(reader) = reader {
                 node(*reader);
             }
         }
-        ir::Kind::Local { meanings, .. }
-        | ir::Kind::Capture { meanings, .. }
-        | ir::Kind::Definition { meanings, .. } => {
+        hir::Kind::Local { meanings, .. }
+        | hir::Kind::Capture { meanings, .. }
+        | hir::Kind::Definition { meanings, .. } => {
             for ty in meanings {
                 check_type(tables, ty);
             }
         }
-        ir::Kind::Declared(_)
-        | ir::Kind::Call { .. }
-        | ir::Kind::Construct { .. }
-        | ir::Kind::Convert { .. }
-        | ir::Kind::Cast { .. }
-        | ir::Kind::Function { .. } => (),
-        ir::Kind::Derived { ty, .. } => check_type(tables, ty),
-        ir::Kind::Constructor {
+        hir::Kind::Declared(_)
+        | hir::Kind::Call { .. }
+        | hir::Kind::Construct { .. }
+        | hir::Kind::Convert { .. }
+        | hir::Kind::Cast { .. }
+        | hir::Kind::Function { .. } => (),
+        hir::Kind::Derived { ty, .. } => check_type(tables, ty),
+        hir::Kind::Constructor {
             meaning,
             constructor,
             fields,
@@ -1120,25 +1120,25 @@ fn check_value_edges(tables: &ir::Tables, kind: &ir::Kind) {
                 assert!(*field < layout.fields.len());
             }
         }
-        ir::Kind::Tuple(parts)
-        | ir::Kind::Array(parts)
-        | ir::Kind::Block(parts) => {
+        hir::Kind::Tuple(parts)
+        | hir::Kind::Array(parts)
+        | hir::Kind::Block(parts) => {
             for part in parts {
                 node(*part);
             }
         }
-        ir::Kind::Repeat { value, length } => {
+        hir::Kind::Repeat { value, length } => {
             node(*value);
             check_type(tables, length);
         }
-        ir::Kind::Dispatch { receiver, member } => {
+        hir::Kind::Dispatch { receiver, member } => {
             assert!(*member < tables.dispatch.len());
             match receiver {
-                ir::Receiver::Value(value) => node(*value),
-                ir::Receiver::Meaning(ty) => check_type(tables, ty),
+                hir::Receiver::Value(value) => node(*value),
+                hir::Receiver::Meaning(ty) => check_type(tables, ty),
             }
         }
-        ir::Kind::If {
+        hir::Kind::If {
             condition,
             then_body,
             else_body,
@@ -1147,16 +1147,16 @@ fn check_value_edges(tables: &ir::Tables, kind: &ir::Kind) {
             node(*then_body);
             node(*else_body);
         }
-        ir::Kind::Bind { pattern, value } => {
+        hir::Kind::Bind { pattern, value } => {
             node(*value);
             check_pattern(tables, pattern);
         }
-        ir::Kind::With { key, value, body } => {
+        hir::Kind::With { key, value, body } => {
             assert!(*key < tables.keys.len());
             node(*value);
             node(*body);
         }
-        ir::Kind::Lift {
+        hir::Kind::Lift {
             pattern,
             value,
             body,
@@ -1166,31 +1166,31 @@ fn check_value_edges(tables: &ir::Tables, kind: &ir::Kind) {
             node(*value);
             node(*body);
         }
-        ir::Kind::Pipe { left, stage }
-        | ir::Kind::Marked { left, stage, .. } => {
+        hir::Kind::Pipe { left, stage }
+        | hir::Kind::Marked { left, stage, .. } => {
             node(*left);
             node(*stage);
         }
-        ir::Kind::Or { left, right, .. }
-        | ir::Kind::And { left, right, .. } => {
+        hir::Kind::Or { left, right, .. }
+        | hir::Kind::And { left, right, .. } => {
             node(*left);
             node(*right);
         }
-        ir::Kind::Pack { tag, value } => {
+        hir::Kind::Pack { tag, value } => {
             check_type(tables, tag);
             node(*value);
         }
-        ir::Kind::Enter { entry, value } => {
+        hir::Kind::Enter { entry, value } => {
             assert!(*entry < tables.entries.len());
             node(*value);
         }
     }
 }
 
-fn check_edges(tables: &ir::Tables, kind: &ir::Kind) {
+fn check_edges(tables: &hir::Tables, kind: &hir::Kind) {
     let node = |index: usize| assert!(index < tables.nodes.len());
     match kind {
-        ir::Kind::Convert {
+        hir::Kind::Convert {
             callee,
             from,
             to,
@@ -1206,7 +1206,7 @@ fn check_edges(tables: &ir::Tables, kind: &ir::Kind) {
             check_predicate(tables, parameter);
             check_predicate(tables, target);
         }
-        ir::Kind::Cast {
+        hir::Kind::Cast {
             operation,
             from,
             to,
@@ -1220,7 +1220,7 @@ fn check_edges(tables: &ir::Tables, kind: &ir::Kind) {
             check_type(tables, from);
             check_type(tables, to);
         }
-        ir::Kind::Function { arms, .. } => {
+        hir::Kind::Function { arms, .. } => {
             for pattern in arms.iter().flat_map(|arm| &arm.patterns) {
                 check_pattern(tables, pattern);
             }
@@ -1241,7 +1241,7 @@ fn indexed_host_constants_supply_member_receivers() {
             .unwrap();
     check_indices(&unit);
     let tables = unit.tables();
-    assert!(tables.nodes.iter().any(|node| matches!(node.kind, ir::Kind::Field { value, .. } if matches!(tables.nodes[value].kind, ir::Kind::Declared(_)))));
+    assert!(tables.nodes.iter().any(|node| matches!(node.kind, hir::Kind::Field { value, .. } if matches!(tables.nodes[value].kind, hir::Kind::Declared(_)))));
 }
 
 #[test]
@@ -1256,7 +1256,7 @@ fn indexed_sum_entries_visit_only_the_matching_constructor() {
     .unwrap();
     check_indices(&unit);
     assert!(unit.plan.iter().any(|entry| entry.path
-        == [ir::Projection::CaseField {
+        == [hir::Projection::CaseField {
             constructor: 0,
             field: 0
         }]));
@@ -1275,8 +1275,8 @@ fn indexed_nested_lifts_keep_the_remainder_type() {
     check_indices(&unit);
     let tables = unit.tables();
     for node in &tables.nodes {
-        if let ir::Kind::Lift { body, .. } = node.kind {
-            let ir::Kind::Block(parts) = &tables.nodes[body].kind else {
+        if let hir::Kind::Lift { body, .. } = node.kind {
+            let hir::Kind::Block(parts) = &tables.nodes[body].kind else {
                 panic!("lift remainder")
             };
             assert_eq!(
@@ -1300,26 +1300,26 @@ fn indexed_bare_argument_words_keep_text_values() {
     check_indices(&unit);
 }
 
-fn uses_parameters(ty: &ir::Type, parameters: &[usize]) -> bool {
+fn uses_parameters(ty: &hir::Type, parameters: &[usize]) -> bool {
     match ty {
-        ir::Type::Parameter(index) => parameters.contains(index),
-        ir::Type::Meaning { arguments, .. }
-        | ir::Type::Tuple(arguments)
-        | ir::Type::Packed(arguments)
-        | ir::Type::All(arguments)
-        | ir::Type::Sum(arguments) => {
+        hir::Type::Parameter(index) => parameters.contains(index),
+        hir::Type::Meaning { arguments, .. }
+        | hir::Type::Tuple(arguments)
+        | hir::Type::Packed(arguments)
+        | hir::Type::All(arguments)
+        | hir::Type::Sum(arguments) => {
             arguments.iter().any(|ty| uses_parameters(ty, parameters))
         }
-        ir::Type::Function { parameter, result }
-        | ir::Type::Array {
+        hir::Type::Function { parameter, result }
+        | hir::Type::Array {
             element: parameter,
             length: result,
         } => {
             uses_parameters(parameter, parameters)
                 || uses_parameters(result, parameters)
         }
-        ir::Type::Not(inner) => uses_parameters(inner, parameters),
-        ir::Type::Unit | ir::Type::Session(_) | ir::Type::Number(_) => false,
+        hir::Type::Not(inner) => uses_parameters(inner, parameters),
+        hir::Type::Unit | hir::Type::Session(_) | hir::Type::Number(_) => false,
     }
 }
 
@@ -1356,7 +1356,7 @@ fn a_whole_fraction_at_an_integer_place_is_handed_over_as_the_integer() {
     assert!(
         tables.nodes.iter().any(|node| matches!(
             &node.kind,
-            ir::Kind::Literal { form: ir::Form::Whole { magnitude, negative: false, .. }, .. }
+            hir::Kind::Literal { form: hir::Form::Whole { magnitude, negative: false, .. }, .. }
                 if *magnitude == fipe::token::Magnitude::from(2)
         )),
         "{:?}",
@@ -1364,8 +1364,8 @@ fn a_whole_fraction_at_an_integer_place_is_handed_over_as_the_integer() {
     );
     assert!(!tables.nodes.iter().any(|node| matches!(
         node.kind,
-        ir::Kind::Literal {
-            form: ir::Form::Fraction { .. },
+        hir::Kind::Literal {
+            form: hir::Form::Fraction { .. },
             ..
         }
     )));
@@ -1373,8 +1373,8 @@ fn a_whole_fraction_at_an_integer_place_is_handed_over_as_the_integer() {
     let tables = float.tables();
     assert!(tables.nodes.iter().any(|node| matches!(
         node.kind,
-        ir::Kind::Literal {
-            form: ir::Form::Fraction { .. },
+        hir::Kind::Literal {
+            form: hir::Form::Fraction { .. },
             ..
         }
     )));
@@ -1392,7 +1392,7 @@ fn operands_past_the_spot_list_lower_to_a_call_of_the_bound_call() {
     .unwrap();
     let tables = unit.tables();
     let outer = &tables.nodes[*unit.main.last().unwrap()];
-    let ir::Kind::Call {
+    let hir::Kind::Call {
         callee, supplies, ..
     } = &outer.kind
     else {
@@ -1401,13 +1401,13 @@ fn operands_past_the_spot_list_lower_to_a_call_of_the_bound_call() {
     assert_eq!(supplies.len(), 1);
     let inner = &tables.nodes[*callee];
     assert!(
-        matches!(inner.ty, ir::Type::Function { .. }),
+        matches!(inner.ty, hir::Type::Function { .. }),
         "{:?}",
         inner.ty
     );
     assert!(matches!(
         &inner.kind,
-        ir::Kind::Call { supplies, .. } if supplies.len() == 1
+        hir::Kind::Call { supplies, .. } if supplies.len() == 1
     ));
 }
 
@@ -1495,15 +1495,15 @@ fn resource_generic_module_and_unit_arguments_keep_checked_shapes() {
         .declarations
         .iter()
         .filter_map(|d| match &d.ty {
-            ir::Type::Meaning { index, arguments } if *index == rd => {
+            hir::Type::Meaning { index, arguments } if *index == rd => {
                 Some(arguments)
             }
             _ => None,
         })
         .collect();
-    assert!(arguments.iter().any(|a| a.as_slice() == [ir::Type::Unit]));
-    assert!(arguments.iter().any(|a| matches!(a.as_slice(), [ir::Type::Meaning { index, .. }] if tables.meanings[*index].label == "full.api" && !tables.meanings[*index].resource)));
-    assert!(arguments.iter().any(|a| matches!(a.as_slice(), [ir::Type::Meaning { index, arguments }] if tables.meanings[*index].label == "Vec" && matches!(arguments.as_slice(), [ir::Type::Tuple(parts)] if matches!(parts.as_slice(), [ir::Type::Meaning { index: integer, arguments: ia }, ir::Type::Meaning { index: boolean, arguments: ba }] if tables.meanings[*integer].label == "Integer" && ia.is_empty() && tables.meanings[*boolean].label == "Bool" && ba.is_empty())))));
+    assert!(arguments.iter().any(|a| a.as_slice() == [hir::Type::Unit]));
+    assert!(arguments.iter().any(|a| matches!(a.as_slice(), [hir::Type::Meaning { index, .. }] if tables.meanings[*index].label == "full.api" && !tables.meanings[*index].resource)));
+    assert!(arguments.iter().any(|a| matches!(a.as_slice(), [hir::Type::Meaning { index, arguments }] if tables.meanings[*index].label == "Vec" && matches!(arguments.as_slice(), [hir::Type::Tuple(parts)] if matches!(parts.as_slice(), [hir::Type::Meaning { index: integer, arguments: ia }, hir::Type::Meaning { index: boolean, arguments: ba }] if tables.meanings[*integer].label == "Integer" && ia.is_empty() && tables.meanings[*boolean].label == "Bool" && ba.is_empty())))));
     assert_eq!(arguments.len(), 3);
 }
 
@@ -1528,11 +1528,11 @@ fn resource_host_module_argument_precedes_unused_forbidden_file_parent() {
         .iter()
         .find(|declared| declared.label == "get")
         .unwrap();
-    let ir::Type::Meaning { index, arguments } = &declared.ty else {
+    let hir::Type::Meaning { index, arguments } = &declared.ty else {
         panic!("{:?}", declared.ty)
     };
     assert!(tables.meanings[*index].resource);
-    let [ir::Type::Meaning { index, arguments }] = arguments.as_slice() else {
+    let [hir::Type::Meaning { index, arguments }] = arguments.as_slice() else {
         panic!("{arguments:?}")
     };
     assert!(arguments.is_empty());
@@ -1557,13 +1557,13 @@ fn owner_receiverless_rows_share_receiver_and_selected_type_arguments() {
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
     let tables = unit.tables();
-    let rows:Vec<_>=tables.dispatch.iter().filter(|d|d.label=="zero").flat_map(|d|&d.rows).filter(|r|matches!(&r.receiver,ir::Type::Meaning{index,..}if tables.meanings[*index].label=="W")).collect();
+    let rows:Vec<_>=tables.dispatch.iter().filter(|d|d.label=="zero").flat_map(|d|&d.rows).filter(|r|matches!(&r.receiver,hir::Type::Meaning{index,..}if tables.meanings[*index].label=="W")).collect();
     assert!(!rows.is_empty());
     for row in rows {
-        let ir::Type::Meaning { arguments, .. } = &row.receiver else {
+        let hir::Type::Meaning { arguments, .. } = &row.receiver else {
             unreachable!()
         };
-        let ir::Implementation::Definition { meanings, .. } = &row.target
+        let hir::Implementation::Definition { meanings, .. } = &row.target
         else {
             panic!("written zero target")
         };

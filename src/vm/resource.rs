@@ -4,7 +4,7 @@ use crate::value::typework::{
     predicate::copy_predicate, Work,
 };
 use crate::{
-    ir::{self, owned::Forest, Type},
+    hir::{self, owned::Forest, Predicate, Type},
     value::{
         current,
         resource::{Descriptor, ResourceError, ResourceStep, ResourceType},
@@ -14,42 +14,41 @@ use crate::{
 use alloc::{rc::Rc, vec, vec::Vec};
 
 /// The creator's exact parameter associations, retained without owning predicate trees.
-pub type Witnesses = Rc<[(usize, Rc<crate::ir::owned::Meaning>)]>;
+pub type Witnesses = Rc<[(usize, Rc<crate::hir::owned::Meaning>)]>;
 
 pub fn capture_predicate(
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     entry: bool,
     hidden: &[usize],
     meanings: &[Type],
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<Witnesses, Reason> {
     enum Job<'a> {
-        Predicate(&'a ir::Predicate, bool),
+        Predicate(&'a hir::Predicate, bool),
         Type(&'a Type),
     }
     work.pay(1)?;
     let mut jobs = vec![Job::Predicate(predicate, entry)];
-    let mut captured: Vec<(usize, Rc<crate::ir::owned::Meaning>)> = Vec::new();
+    let mut captured: Vec<(usize, Rc<crate::hir::owned::Meaning>)> = Vec::new();
     while let Some(job) = jobs.pop() {
         work.pay(1)?;
         match job {
             Job::Predicate(predicate, true) => {
-                if let ir::Predicate::Function { parameter, result } = predicate
-                {
+                if let Predicate::Function { parameter, result } = predicate {
                     work.pay(2)?;
                     jobs.push(Job::Predicate(result, true));
                     jobs.push(Job::Predicate(
                         parameter,
                         matches!(
                             parameter.as_ref(),
-                            ir::Predicate::Function { .. }
+                            hir::Predicate::Function { .. }
                         ),
                     ));
                 }
             }
             Job::Predicate(predicate, false) => match predicate {
-                ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                     work.pay(u64::try_from(parts.len()).unwrap_or(u64::MAX))?;
                     jobs.extend(
                         parts
@@ -58,18 +57,18 @@ pub fn capture_predicate(
                             .map(|part| Job::Predicate(part, false)),
                     );
                 }
-                ir::Predicate::Not(inner) => {
+                hir::Predicate::Not(inner) => {
                     work.pay(1)?;
                     jobs.push(Job::Predicate(inner, false));
                 }
-                ir::Predicate::Test { meanings, .. } => {
+                hir::Predicate::Test { meanings, .. } => {
                     work.pay(
                         u64::try_from(meanings.len()).unwrap_or(u64::MAX),
                     )?;
                     jobs.extend(meanings.iter().rev().map(Job::Type));
                 }
-                ir::Predicate::Function { .. }
-                | ir::Predicate::Nonzero { .. } => {}
+                hir::Predicate::Function { .. }
+                | hir::Predicate::Nonzero { .. } => {}
             },
             Job::Type(ty) => match ty {
                 Type::Parameter(parameter) => {
@@ -122,9 +121,9 @@ fn capture_parameter(
     parameter: usize,
     hidden: &[usize],
     meanings: &[Type],
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
-    captured: &mut Vec<(usize, Rc<crate::ir::owned::Meaning>)>,
+    captured: &mut Vec<(usize, Rc<crate::hir::owned::Meaning>)>,
 ) -> Result<(), Reason> {
     work.pay(u64::try_from(captured.len()).unwrap_or(u64::MAX))?;
     if captured.iter().any(|(id, _)| *id == parameter) {
@@ -140,14 +139,14 @@ fn capture_parameter(
     let mut copied = materialize(actual, &[], &[], tables, work, &mut Ok)?;
     work.pay(1)?;
     let actual = copied.0.pop().expect("one captured witness");
-    captured.push((parameter, Rc::new(crate::ir::owned::Meaning::new(actual))));
+    captured.push((parameter, Rc::new(hir::owned::Meaning::new(actual))));
     Ok(())
 }
 
 pub fn predicate_meanings(
     arguments: &[Type],
     witnesses: &Witnesses,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<Forest, Reason> {
     work.pay(u64::try_from(arguments.len()).unwrap_or(u64::MAX))?;
@@ -250,7 +249,7 @@ pub struct Frozen {
     ordinary: bool,
     exposes_resources: bool,
     association: Vec<(usize, Rc<()>)>,
-    issued: crate::ir::resource_cache::Issued,
+    issued: crate::hir::resource_cache::Issued,
 }
 impl core::fmt::Debug for Frozen {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -259,7 +258,7 @@ impl core::fmt::Debug for Frozen {
 }
 fn capture_templates(
     root: &Type,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<BTreeMap<usize, Template>, Reason> {
     let mut pending = Vec::new();
@@ -310,7 +309,7 @@ fn capture_templates(
 impl Frozen {
     pub(crate) fn capture(
         ty: &Type,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         prelude: Rc<Prelude>,
         work: &Work,
     ) -> Result<Self, Reason> {
@@ -330,7 +329,7 @@ impl Frozen {
                 ordinary: true,
                 exposes_resources: false,
                 association: Vec::new(),
-                issued: crate::ir::resource_cache::Issued::default(),
+                issued: crate::hir::resource_cache::Issued::default(),
             });
         }
         let root = materialize(ty, &[], &[], tables, work, &mut Ok)?;
@@ -352,7 +351,7 @@ impl Frozen {
             ordinary: false,
             exposes_resources: false,
             association: Vec::new(),
-            issued: crate::ir::resource_cache::Issued::default(),
+            issued: crate::hir::resource_cache::Issued::default(),
         };
         loop {
             let mut changed = false;
@@ -405,7 +404,7 @@ impl Frozen {
     }
     fn finish_capture(
         &mut self,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         work: &Work,
     ) -> Result<(), Reason> {
         let summary = self.summary(&self.root.0[0], &[], work)?;
@@ -667,7 +666,7 @@ impl Frozen {
             ty,
             &[],
             &[],
-            &ir::Tables::default(),
+            &hir::Tables::default(),
             work,
             &mut |index| {
                 let stamp = self
@@ -751,7 +750,7 @@ impl Frozen {
         work: &Work,
     ) -> Result<Forest, ResourceError> {
         let invalid = ResourceError::InvalidPath { step: position };
-        let empty = ir::Tables::default();
+        let empty = hir::Tables::default();
         let (part, parameters, arguments): (&Type, &[usize], &[Type]) = match (
             current, step,
         ) {
@@ -844,7 +843,7 @@ impl Frozen {
         value: &'v Value,
         pending: &mut Vec<(&'v Value, Forest)>,
         work: &Work,
-        (empty, tables): (&ir::Tables, &ir::Tables),
+        (empty, tables): (&hir::Tables, &hir::Tables),
     ) -> Result<bool, Reason> {
         let Type::Meaning { index, arguments } = ty else {
             unreachable!("nominal admission")
@@ -944,7 +943,7 @@ impl Frozen {
     pub(crate) fn fits(
         &self,
         value: &Value,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         work: &Work,
     ) -> Result<bool, Reason> {
         if self.ordinary {
@@ -956,7 +955,7 @@ impl Frozen {
                 work,
             );
         }
-        let empty = ir::Tables::default();
+        let empty = hir::Tables::default();
         let root =
             materialize(&self.root.0[0], &[], &[], &empty, work, &mut Ok)?;
         let mut pending = vec![(value, root)];
@@ -1206,7 +1205,7 @@ pub fn matches<'a>(
     Ok(true)
 }
 pub(super) fn select(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     member: usize,
     receiver: &Type,
     argument: Option<&Type>,
@@ -1243,7 +1242,7 @@ pub(super) fn select(
                 .bindings
                 .push((parameter, copied.0.pop().expect("binding")));
         }
-        if matches!(row.target, ir::Implementation::Field(_)) {
+        if matches!(row.target, hir::Implementation::Field(_)) {
             return Ok(Some(selected));
         }
         if found.as_ref().is_none_or(|earlier| {
@@ -1258,7 +1257,7 @@ pub(super) fn select(
 pub(super) fn materialize_borrowed(
     ty: &Type,
     bindings: &[(usize, &Type)],
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<Forest, Reason> {
     materialize_bound(ty, bindings, tables, work, true, &mut Ok)
@@ -1267,7 +1266,7 @@ pub(super) fn materialize_borrowed(
 pub(super) fn copy_guarded_closure(
     closure: &crate::value::Closure,
     program: &crate::mir::Program,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<crate::value::Closure, Reason> {
     copy_closure_mode(closure, program, tables, work, true)
@@ -1275,7 +1274,7 @@ pub(super) fn copy_guarded_closure(
 fn copy_closure_mode(
     closure: &crate::value::Closure,
     program: &crate::mir::Program,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
     guarded: bool,
 ) -> Result<crate::value::Closure, Reason> {
@@ -1427,7 +1426,7 @@ pub mod tests;
 
 pub(super) fn copy_guard(
     guard: &crate::value::Guard,
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<crate::value::Guard, Reason> {
     work.pay(2)?; // guard record and its shared witness association
@@ -1442,7 +1441,7 @@ pub(super) fn copy_guard(
 
 pub(super) fn copy_guards(
     guards: &[crate::value::Guard],
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &Work,
 ) -> Result<Vec<crate::value::Guard>, Reason> {
     work.pay(u64::try_from(guards.len()).unwrap_or(u64::MAX))?;

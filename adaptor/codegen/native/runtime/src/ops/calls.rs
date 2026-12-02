@@ -11,7 +11,7 @@ use super::{
 use crate::start;
 use fipe::{
     embed::Request,
-    ir,
+    hir,
     mir::{Callee, Operand, Terminator, Witness},
     value::{Closure, Guard, Reason, Value},
 };
@@ -76,7 +76,7 @@ pub fn enter(
     body: usize,
     args: &[Value],
     captures: &[Value],
-    meanings: &[ir::Type],
+    meanings: &[hir::Type],
 ) -> Result<Value, Faulted> {
     let hidden: Vec<Value> = meanings
         .iter()
@@ -301,7 +301,7 @@ fn adapter_call(
         node,
     )?]);
     let mut operation = dispatch::Types::default();
-    if let ir::Implementation::Definition { meanings: raw, .. } = &row.target {
+    if let hir::Implementation::Definition { meanings: raw, .. } = &row.target {
         for ty in raw {
             operation
                 .0
@@ -331,7 +331,7 @@ fn adapter_call(
         for id in hidden.iter().copied() {
             operation.0.push(priced::bound(
                 ctx,
-                &ir::Type::Parameter(id),
+                &hir::Type::Parameter(id),
                 &selected.bindings,
                 node,
             )?);
@@ -365,7 +365,7 @@ pub fn native(
     ctx: &Ctx,
     (op, frame): (usize, Option<&Frame>),
     args: Vec<Value>,
-    result: Option<ir::Type>,
+    result: Option<hir::Type>,
     node: usize,
 ) -> Result<Value, Faulted> {
     let result = dispatch::Types(result.into_iter().collect());
@@ -391,7 +391,7 @@ fn row(
     member: usize,
     selected: &dispatch::Selected,
     mut args: Vec<Value>,
-    result: ir::Type,
+    result: hir::Type,
     node: usize,
 ) -> Result<Value, Faulted> {
     let mut result = dispatch::Types(vec![result]);
@@ -414,7 +414,7 @@ fn row(
         return Ok(ctx.prelude.bool(false));
     }
     match target {
-        ir::Implementation::Field(index) => {
+        hir::Implementation::Field(index) => {
             let receiver = args.remove(receiver_spot.unwrap_or(0));
             let value = super::field(&receiver, index);
             if args.is_empty() {
@@ -423,14 +423,14 @@ fn row(
                 call_value(ctx, &value, args, node)
             }
         }
-        ir::Implementation::Declared(declaration) => {
+        hir::Implementation::Declared(declaration) => {
             native(ctx, (declaration, None), args, result.0.pop(), node)
         }
-        ir::Implementation::Derived { kind, ty } => {
+        hir::Implementation::Derived { kind, ty } => {
             let ty = priced::bound(ctx, &ty, &selected.bindings, node)?;
             walk::derived(ctx, kind, args, ty, node)
         }
-        ir::Implementation::Definition { index, meanings } => {
+        hir::Implementation::Definition { index, meanings } => {
             let mut copied = dispatch::Types::default();
             for ty in &meanings {
                 copied.0.push(priced::bound(
@@ -452,22 +452,22 @@ fn row(
 }
 
 /// Supplied rows exclude intrinsic declarations and derived fallbacks.
-pub(super) fn supplied(ctx: &Ctx, target: &ir::Implementation) -> bool {
-    matches!(target, ir::Implementation::Definition { .. })
-        || matches!(target, ir::Implementation::Declared(op) if ctx.natives.get(*op).is_none())
+pub(super) fn supplied(ctx: &Ctx, target: &hir::Implementation) -> bool {
+    matches!(target, hir::Implementation::Definition { .. })
+        || matches!(target, hir::Implementation::Declared(op) if ctx.natives.get(*op).is_none())
 }
 
 /// A supplied row uses the caller's actual result, never a cached signature.
 pub(super) fn supplied_target(
     ctx: &Ctx,
-    target: &ir::Implementation,
-    bindings: &[(usize, ir::Type)],
+    target: &hir::Implementation,
+    bindings: &[(usize, hir::Type)],
     args: Vec<Value>,
-    result: Option<&ir::Type>,
+    result: Option<&hir::Type>,
     node: usize,
 ) -> Result<Option<Invoke>, Faulted> {
     match target {
-        ir::Implementation::Definition { index, meanings } => {
+        hir::Implementation::Definition { index, meanings } => {
             let mut copied = dispatch::Types::default();
             for ty in meanings {
                 copied.0.push(priced::bound(ctx, ty, bindings, node)?);
@@ -479,7 +479,7 @@ pub(super) fn supplied_target(
                 std::mem::take(&mut copied.0),
             )))
         }
-        ir::Implementation::Declared(declaration)
+        hir::Implementation::Declared(declaration)
             if ctx.natives.get(*declaration).is_none() =>
         {
             let result = result.ok_or_else(|| {
@@ -645,16 +645,16 @@ pub(super) fn admit_receiver(
             &closure.meanings[context.receiver_meaning],
             node,
         )?]);
-        let mut row = ir::DispatchRow {
+        let mut row = hir::DispatchRow {
             input_contract: None,
-            ty: ir::Type::Unit,
+            ty: hir::Type::Unit,
             declared_arity: None,
             receiver: expected.0.pop().expect("receiver witness"),
             receiver_spot: Some(0),
             argument: None,
-            target: ir::Implementation::Derived {
-                kind: ir::Derived::Default,
-                ty: ir::Type::Unit,
+            target: hir::Implementation::Derived {
+                kind: hir::Derived::Default,
+                ty: hir::Type::Unit,
             },
         };
         let admitted = priced::unpacked(
@@ -670,7 +670,7 @@ pub(super) fn admit_receiver(
         );
         expected
             .0
-            .push(std::mem::replace(&mut row.receiver, ir::Type::Unit));
+            .push(std::mem::replace(&mut row.receiver, hir::Type::Unit));
         return admitted;
     }
     Ok(true)
@@ -685,8 +685,8 @@ fn peel_protocol_result(
     let mut discarded = dispatch::Types::default();
     for _ in 0..arity {
         pay(2, node)?;
-        match std::mem::replace(&mut projected.0[0], ir::Type::Unit) {
-            ir::Type::Function { parameter, result } => {
+        match std::mem::replace(&mut projected.0[0], hir::Type::Unit) {
+            hir::Type::Function { parameter, result } => {
                 discarded.0.push(*parameter);
                 projected.0[0] = *result;
             }
@@ -735,7 +735,7 @@ pub fn call_value(
     let mut copied = priced_meanings(ctx, closure, protocol, node)?;
     if let Some(result) = protocol {
         projected.0.push(if ctx.charges {
-            std::mem::replace(&mut copied.0[result.meaning], ir::Type::Unit)
+            std::mem::replace(&mut copied.0[result.meaning], hir::Type::Unit)
         } else {
             let ty = &closure.meanings[result.meaning];
             copied_callable(ctx, None, ty, true, node)?
@@ -864,7 +864,7 @@ pub fn definition_invoke(
     ctx: &Ctx,
     index: usize,
     args: Vec<Value>,
-    meanings: Vec<ir::Type>,
+    meanings: Vec<hir::Type>,
 ) -> Invoke {
     let mut meanings = dispatch::Types(meanings);
     if let Some(body) = ctx.program.definitions[index] {
@@ -922,10 +922,10 @@ pub fn definition_invoke(
 /// `meanings` the calling frame's witnesses, with which it checks `ty`.
 fn host(
     ctx: &Ctx,
-    meanings: &[ir::Type],
+    meanings: &[hir::Type],
     declaration: usize,
     arguments: Vec<Value>,
-    ty: &ir::Type,
+    ty: &hir::Type,
     node: usize,
 ) -> Result<Value, Faulted> {
     // At the full price the expectation is frozen, and paid, first.
@@ -1043,7 +1043,7 @@ enum CallableShape {
     Not,
 }
 enum CallableCopy<'a> {
-    Read(&'a ir::Type, bool),
+    Read(&'a hir::Type, bool),
     Finish(CallableShape, usize),
 }
 
@@ -1051,10 +1051,10 @@ enum CallableCopy<'a> {
 pub(super) fn copied_callable(
     ctx: &Ctx,
     frame: Option<&Frame>,
-    ty: &ir::Type,
+    ty: &hir::Type,
     sessions: bool,
     node: usize,
-) -> Result<ir::Type, Faulted> {
+) -> Result<hir::Type, Faulted> {
     let hidden = frame.map_or(&[][..], |frame| {
         ctx.program.bodies[frame.body].hidden.as_slice()
     });
@@ -1077,8 +1077,8 @@ pub(super) fn copied_callable(
 /// Completed roots stay guarded through the caller's next fallible payment.
 pub(super) fn copied_predicate_type<'a>(
     ctx: &Ctx,
-    ty: &'a ir::Type,
-    bindings: &[(usize, &'a ir::Type)],
+    ty: &'a hir::Type,
+    bindings: &[(usize, &'a hir::Type)],
     sessions: bool,
     node: usize,
 ) -> Result<dispatch::Types, Faulted> {
@@ -1087,7 +1087,7 @@ pub(super) fn copied_predicate_type<'a>(
 
 pub(super) fn prepare_predicate_type(
     ctx: &Ctx,
-    ty: &ir::Type,
+    ty: &hir::Type,
     node: usize,
 ) -> Result<(), Faulted> {
     predicate_type_mode(ctx, ty, &[], false, node, false).map(|_| ())
@@ -1095,8 +1095,8 @@ pub(super) fn prepare_predicate_type(
 
 fn predicate_type_mode<'a>(
     ctx: &Ctx,
-    ty: &'a ir::Type,
-    bindings: &[(usize, &'a ir::Type)],
+    ty: &'a hir::Type,
+    bindings: &[(usize, &'a hir::Type)],
     sessions: bool,
     node: usize,
     output: bool,
@@ -1112,9 +1112,9 @@ pub(super) type IndexMap<'m> =
 /// The Core materializer's schedule over `tables`, `map` translating each
 /// nominal index when its node is read (`typework::materialize_bound`).
 pub(super) fn type_mode<'a>(
-    context: (&'a ir::Tables, IndexMap<'_>),
-    ty: &'a ir::Type,
-    bindings: &[(usize, &'a ir::Type)],
+    context: (&'a hir::Tables, IndexMap<'_>),
+    ty: &'a hir::Type,
+    bindings: &[(usize, &'a hir::Type)],
     (sessions, output): (bool, bool),
     node: usize,
 ) -> Result<dispatch::Types, Faulted> {
@@ -1144,11 +1144,11 @@ pub(super) fn type_mode<'a>(
 }
 
 fn fixed_callable_session<'a>(
-    ty: &'a ir::Type,
-    tables: &'a ir::Tables,
+    ty: &'a hir::Type,
+    tables: &'a hir::Tables,
     node: usize,
-) -> Result<&'a ir::Type, Faulted> {
-    use ir::Type;
+) -> Result<&'a hir::Type, Faulted> {
+    use hir::Type;
     let mut next = ty;
     let mut seen = Vec::new();
     while let Type::Session(index) = next {
@@ -1175,15 +1175,15 @@ fn fixed_callable_session<'a>(
 }
 
 fn read_callable<'a>(
-    ty: &'a ir::Type,
+    ty: &'a hir::Type,
     substitute: bool,
-    environment: (&[(usize, &'a ir::Type)], &'a ir::Tables, IndexMap<'_>),
+    environment: (&[(usize, &'a hir::Type)], &'a hir::Tables, IndexMap<'_>),
     sessions: bool,
     output: bool,
     node: usize,
     builders: (&mut Vec<CallableCopy<'a>>, &mut dispatch::Types),
 ) -> Result<(), Faulted> {
-    use ir::Type;
+    use hir::Type;
     let (bindings, tables, map) = environment;
     let (jobs, done) = builders;
     if substitute {
@@ -1279,7 +1279,7 @@ fn finish_callable(
     count: usize,
     done: &mut dispatch::Types,
 ) {
-    use ir::Type;
+    use hir::Type;
     let mut parts = dispatch::Types(done.0.split_off(done.0.len() - count));
     let copied = match shape {
         CallableShape::Meaning(index) => Type::Meaning {

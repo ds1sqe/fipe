@@ -4,7 +4,7 @@
 //! native frame, moved by [`Pending::step`].
 use super::calls::Invoke;
 use crate::{
-    ir, mir,
+    hir, mir,
     value::{typework, Prelude, Reason, Value},
 };
 use alloc::vec::Vec;
@@ -51,12 +51,12 @@ impl Callback {
 /// What a native reads besides its arguments.
 pub(super) struct Ctx<'a> {
     pub(super) program: &'a mir::Program,
-    pub(super) tables: &'a ir::Tables,
+    pub(super) tables: &'a hir::Tables,
     pub(super) prelude: &'a Prelude,
     pub(super) natives: &'a Natives,
     pub(super) globals: &'a [Option<Value>],
     /// The type of the call's destination, witnesses in place.
-    pub(super) result: Option<&'a ir::Type>,
+    pub(super) result: Option<&'a hir::Type>,
     /// Full checked invocation, distinct from an ordinary result-only hint.
     pub(super) shape: Option<&'a super::shape::InvocationShape>,
     /// Internal Walk frames can be checked without owning an invocation shape.
@@ -111,7 +111,7 @@ impl Ctx<'_> {
     pub(super) fn parameter(
         &self,
         index: usize,
-    ) -> Result<Option<crate::ir::owned::Forest>, Reason> {
+    ) -> Result<Option<crate::hir::owned::Forest>, Reason> {
         if !self.has_checked_context() {
             return Ok(None);
         }
@@ -254,7 +254,7 @@ impl Natives {
     /// Unused declarations are deliberately left uninstalled; runtime uses this
     /// exact table rather than subsequently invoking the legacy eager constructor.
     pub(crate) fn checked(
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         used: &[usize],
         work: &typework::Work,
     ) -> Result<Self, CheckedNativeError> {
@@ -282,7 +282,7 @@ impl Natives {
     }
 
     pub(crate) fn checked_one(
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         index: usize,
         work: &typework::Work,
     ) -> Result<Native, CheckedNativeError> {
@@ -295,7 +295,7 @@ impl Natives {
             })
             .ok_or(CheckedNativeError::InvalidReference(index))?;
         let mut ty = &declaration.ty;
-        while let ir::Type::Function { result, .. } = ty {
+        while let hir::Type::Function { result, .. } = ty {
             work.nodes(1).map_err(|_| CheckedNativeError::Work(()))?;
             ty = result;
         }
@@ -312,7 +312,7 @@ impl Natives {
     /// # Panics
     /// On a prelude declaration no native answers, a crate defect.
     #[must_use]
-    pub fn new(tables: &ir::Tables) -> Self {
+    pub fn new(tables: &hir::Tables) -> Self {
         let prelude = tables.prelude_namespace;
         let table = tables
             .declarations
@@ -332,7 +332,7 @@ impl Natives {
 
     /// Whether every prelude declaration has a native.
     #[must_use]
-    pub fn covers(&self, tables: &ir::Tables) -> bool {
+    pub fn covers(&self, tables: &hir::Tables) -> bool {
         let prelude = tables.prelude_namespace;
         tables.declarations.iter().zip(&self.table).all(
             |(declaration, native)| {
@@ -353,7 +353,7 @@ impl Natives {
     pub(super) fn routed(
         &self,
         op: usize,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Result<Option<Native>, Reason> {
         if let Some(native) = self.get(op) {
             return Ok(Some(native));
@@ -373,7 +373,7 @@ impl Natives {
     pub(super) fn required(
         &self,
         op: usize,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Result<Native, Reason> {
         if !self.checked {
             return Ok(self.of(op));
@@ -397,7 +397,7 @@ impl Natives {
 }
 
 pub fn cmp_member(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &typework::Work,
 ) -> Result<Option<usize>, Reason> {
     work.proof(
@@ -410,7 +410,7 @@ pub fn cmp_member(
 }
 
 pub fn default_member(
-    tables: &ir::Tables,
+    tables: &hir::Tables,
     work: &typework::Work,
 ) -> Result<Option<usize>, Reason> {
     work.proof(
@@ -422,7 +422,7 @@ pub fn default_member(
     Ok(members(tables).default)
 }
 
-fn members(tables: &ir::Tables) -> Members {
+fn members(tables: &hir::Tables) -> Members {
     let member = |label: &str| {
         tables
             .dispatch
@@ -443,19 +443,19 @@ fn members(tables: &ir::Tables) -> Members {
 }
 
 /// The meaning of the last result of a declared type, by label.
-fn result_of(ty: &ir::Type, tables: &ir::Tables) -> Of {
+fn result_of(ty: &hir::Type, tables: &hir::Tables) -> Of {
     let mut ty = ty;
-    while let ir::Type::Function { result, .. } = ty {
+    while let hir::Type::Function { result, .. } = ty {
         ty = result;
     }
     of_type(ty, tables)
 }
 
-pub fn of_type(ty: &ir::Type, tables: &ir::Tables) -> Of {
+pub fn of_type(ty: &hir::Type, tables: &hir::Tables) -> Of {
     checked_of_type(ty, tables).expect("a checked native result type")
 }
-fn checked_of_type(ty: &ir::Type, tables: &ir::Tables) -> Option<Of> {
-    let ir::Type::Meaning { index, arguments } = ty else {
+fn checked_of_type(ty: &hir::Type, tables: &hir::Tables) -> Option<Of> {
+    let hir::Type::Meaning { index, arguments } = ty else {
         return Some(Of::Other);
     };
     let label = tables.meanings.get(*index)?.label.as_str();
@@ -467,7 +467,7 @@ fn checked_of_type(ty: &ir::Type, tables: &ir::Tables) -> Option<Of> {
         "Maybe" => Of::Maybe,
         "Result" => Of::Result,
         "Vec" | "Deque" => {
-            if let [ir::Type::Meaning { index, .. }] = arguments.as_slice() {
+            if let [hir::Type::Meaning { index, .. }] = arguments.as_slice() {
                 if tables.meanings.get(*index)?.label == "U8" {
                     Of::Bytes
                 } else {
@@ -482,7 +482,7 @@ fn checked_of_type(ty: &ir::Type, tables: &ir::Tables) -> Option<Of> {
 }
 
 /// The native of a prelude declaration.
-fn choose(declaration: &ir::Declaration, tables: &ir::Tables) -> Native {
+fn choose(declaration: &hir::Declaration, tables: &hir::Tables) -> Native {
     let of = result_of(&declaration.ty, tables);
     by_label(&declaration.label, of).unwrap_or_else(|| {
         unreachable!("no native for the prelude's {}", declaration.label)

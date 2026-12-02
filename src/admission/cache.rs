@@ -17,8 +17,8 @@ use super::{
     transfer::source::{self, Graph, Product},
     Charges, Limits,
 };
+use crate::hir::Assessment;
 use crate::infer::catalog::Interface;
-use crate::ir::Assessment;
 use crate::meter::transfer::{TransferError, TransferLimits, TransferMeter};
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use sha256::Sha256;

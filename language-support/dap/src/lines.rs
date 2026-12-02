@@ -3,7 +3,7 @@
 //! marks of a program, each with the column a stage breakpoint names.
 use fipe::{
     decl,
-    ir::{Kind, Tables},
+    hir::{Kind, Tables},
     resolve::Origin,
     token::{Source, Span},
 };

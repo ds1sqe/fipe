@@ -62,25 +62,25 @@ fn dynamic_value_members_use_the_same_global_as_static_reads() {
 }
 
 fn source(body: usize, with_guards: bool) -> Closure {
-    let mut meaning = ir::Type::Unit;
-    let mut predicate = ir::Predicate::Nonzero { when_integer: true };
+    let mut meaning = hir::Type::Unit;
+    let mut predicate = hir::Predicate::Nonzero { when_integer: true };
     for _ in 0..20_000 {
-        meaning = ir::Type::Not(Box::new(meaning));
-        predicate = ir::Predicate::Not(Box::new(predicate));
+        meaning = hir::Type::Not(Box::new(meaning));
+        predicate = hir::Predicate::Not(Box::new(predicate));
     }
     let guards = if with_guards {
         vec![
             Guard {
                 spot: 0,
                 entry: 0,
-                predicate: ir::Predicate::Nonzero { when_integer: true },
+                predicate: hir::Predicate::Nonzero { when_integer: true },
                 witnesses: Rc::from([]),
             },
             Guard {
                 spot: 1,
                 entry: 0,
-                predicate: ir::Predicate::All(vec![
-                    ir::Predicate::Nonzero { when_integer: true },
+                predicate: hir::Predicate::All(vec![
+                    hir::Predicate::Nonzero { when_integer: true },
                     predicate,
                 ]),
                 witnesses: Rc::from([]),
@@ -125,12 +125,12 @@ fn guarded_copy_late_budget_failure_drains_deep_owned_forests() {
         .stack_size(64 * 1024)
         .spawn(|| {
             // This metadata only locates Budget; no executable body is needed.
-            let mut tables = ir::Tables::default();
-            tables.nodes.push(ir::Node {
+            let mut tables = hir::Tables::default();
+            tables.nodes.push(hir::Node {
                 namespace: 0,
                 span: fipe::token::Span::default(),
-                ty: ir::Type::Unit,
-                kind: ir::Kind::Tuple(Vec::new()),
+                ty: hir::Type::Unit,
+                kind: hir::Kind::Tuple(Vec::new()),
             });
             let program = fipe::mir::Program {
                 host_contracts: None,
@@ -200,16 +200,19 @@ fn guarded_copy_late_budget_failure_drains_deep_owned_forests() {
         .unwrap();
 }
 
-fn session_copy_program(fixed: bool, integer: &ir::Type) -> fipe::mir::Program {
-    let mut tables = ir::Tables::default();
-    tables.nodes.push(ir::Node {
+fn session_copy_program(
+    fixed: bool,
+    integer: &hir::Type,
+) -> fipe::mir::Program {
+    let mut tables = hir::Tables::default();
+    tables.nodes.push(hir::Node {
         namespace: 0,
         span: fipe::token::Span::default(),
-        ty: ir::Type::Unit,
-        kind: ir::Kind::Tuple(Vec::new()),
+        ty: hir::Type::Unit,
+        kind: hir::Kind::Tuple(Vec::new()),
     });
     tables.meanings = vec![
-        ir::Meaning {
+        hir::Meaning {
             parameter_kinds: Vec::new(),
             resource: false,
             label: "Integer".into(),
@@ -217,7 +220,7 @@ fn session_copy_program(fixed: bool, integer: &ir::Type) -> fipe::mir::Program {
             parameters: Vec::new(),
             constructors: Vec::new(),
         },
-        ir::Meaning {
+        hir::Meaning {
             parameter_kinds: Vec::new(),
             resource: false,
             label: "Box".into(),
@@ -248,13 +251,13 @@ fn session_copy_program(fixed: bool, integer: &ir::Type) -> fipe::mir::Program {
 #[test]
 fn guarded_closure_session_meanings_are_semantic_but_test_syntax_is_raw() {
     for fixed in [false, true] {
-        let integer = ir::Type::Meaning {
+        let integer = hir::Type::Meaning {
             index: 0,
             arguments: Vec::new(),
         };
-        let raw = ir::Type::Meaning {
+        let raw = hir::Type::Meaning {
             index: 1,
-            arguments: vec![ir::Type::Session(0)],
+            arguments: vec![hir::Type::Session(0)],
         };
         let program = session_copy_program(fixed, &integer);
         // Private copy-engine input; executable Unit startup does not create Session slots.
@@ -266,9 +269,9 @@ fn guarded_closure_session_meanings_are_semantic_but_test_syntax_is_raw() {
             guards: vec![Guard {
                 spot: 0,
                 entry: 0,
-                predicate: ir::Predicate::Test {
+                predicate: hir::Predicate::Test {
                     index: 0,
-                    meanings: vec![ir::Type::Session(0)],
+                    meanings: vec![hir::Type::Session(0)],
                 },
                 witnesses: Rc::from([]),
             }],
@@ -276,7 +279,7 @@ fn guarded_closure_session_meanings_are_semantic_but_test_syntax_is_raw() {
         let (copy, state) = copied(&program, &source, None);
         let copy = copy.unwrap();
         let expected_meaning = if fixed {
-            ir::Type::Meaning {
+            hir::Type::Meaning {
                 index: 1,
                 arguments: vec![integer],
             }
@@ -305,9 +308,9 @@ fn guarded_closure_session_meanings_are_semantic_but_test_syntax_is_raw() {
         });
         assert_eq!(
             raw_copy.unwrap().0,
-            [ir::Predicate::Test {
+            [hir::Predicate::Test {
                 index: 0,
-                meanings: vec![ir::Type::Session(0)]
+                meanings: vec![hir::Type::Session(0)]
             }]
         );
         assert_eq!(

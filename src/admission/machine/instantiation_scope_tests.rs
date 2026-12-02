@@ -23,7 +23,8 @@ fn explicit_caller_arguments_are_atomic_and_fallback_substitution_is_parallel()
         .shapes
         .iter()
         .position(|shape| {
-            shape.owner == Some(ir::InstantiationTarget::Definition(definition))
+            shape.owner
+                == Some(hir::InstantiationTarget::Definition(definition))
         })
         .unwrap();
     let body = &compiled.program.bodies[body_index];
@@ -41,14 +42,14 @@ fn explicit_caller_arguments_are_atomic_and_fallback_substitution_is_parallel()
         .instantiations
         .iter()
         .find(|record| {
-            record.target == ir::InstantiationTarget::Definition(definition)
+            record.target == hir::InstantiationTarget::Definition(definition)
         })
         .unwrap();
     let integer = crate::value::Prelude::new(&tables).integer.unwrap();
     // Mechanical overlap uses the genuine source target and original formal
     // order, not a manufactured successful source inference or executable.
     let mut record = original.clone();
-    record.bindings = Rc::new(ir::InstantiationBindings {
+    record.bindings = Rc::new(hir::InstantiationBindings {
         parameters: vec![a, b],
         arguments: Forest(vec![
             Type::Parameter(b),

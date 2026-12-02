@@ -10,7 +10,7 @@ use fipe::{
     },
     check::{self, Standalone},
     embed::{Outcome, Reply, Request},
-    ir::Tables,
+    hir::Tables,
     value::Value,
     vm::Fault,
 };

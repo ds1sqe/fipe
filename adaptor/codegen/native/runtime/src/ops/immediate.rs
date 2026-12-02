@@ -6,7 +6,7 @@ use super::{
     calls, fail, higher, natives::Native, natives::Of, walk, Ctx, Faulted,
 };
 use fipe::{
-    ir,
+    hir,
     value::{arith, float, structural, text, Prelude, Reason, Value},
 };
 use std::rc::Rc;
@@ -44,7 +44,7 @@ pub fn immediate(
     ctx: &Ctx,
     native: Native,
     mut args: Vec<Value>,
-    result: Option<&ir::Type>,
+    result: Option<&hir::Type>,
     node: usize,
 ) -> Result<Value, Faulted> {
     let prelude = &*ctx.prelude;
@@ -342,7 +342,7 @@ fn read(
     ctx: &Ctx,
     of: Of,
     text: Value,
-    result: Option<&ir::Type>,
+    result: Option<&hir::Type>,
     node: usize,
 ) -> Result<Value, Faulted> {
     let target = result.and_then(read_target);
@@ -386,9 +386,9 @@ fn collect(over: &[Value], prelude: &Prelude) -> Value {
 }
 
 /// The meaning `read` produces: `T` of its result `Result<T, ParseError>`.
-fn read_target(result: &ir::Type) -> Option<&ir::Type> {
+fn read_target(result: &hir::Type) -> Option<&hir::Type> {
     match result {
-        ir::Type::Meaning { arguments, .. } => arguments.first(),
+        hir::Type::Meaning { arguments, .. } => arguments.first(),
         _ => None,
     }
 }
@@ -397,12 +397,12 @@ fn read_target(result: &ir::Type) -> Option<&ir::Type> {
 /// with the text; `None` for a meaning the prelude reads.
 fn written_read(
     ctx: &Ctx,
-    ty: &ir::Type,
+    ty: &hir::Type,
     text: &Value,
-    result: Option<&ir::Type>,
+    result: Option<&hir::Type>,
     node: usize,
 ) -> Result<Option<calls::Invoke>, Faulted> {
-    let ir::Type::Meaning { index, .. } = ty else {
+    let hir::Type::Meaning { index, .. } = ty else {
         return Ok(None);
     };
     let Some(member) = ctx.natives.members.read else {
@@ -432,7 +432,7 @@ fn written_read(
         else {
             return Ok(None);
         };
-        let ir::Implementation::Definition { index, meanings } =
+        let hir::Implementation::Definition { index, meanings } =
             &tables.dispatch[member].rows[selected.row].target
         else {
             return Ok(None);

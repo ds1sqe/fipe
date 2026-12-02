@@ -20,7 +20,7 @@
 1232 library/std/codec/json.fipe
 2297 library/std/codec/yaml.fipe
 1314 src/admission/cache/tests.rs
-9369 src/admission/graph.rs
+9365 src/admission/graph.rs
 2554 src/admission/producer.rs
 2999 src/admission/runtime.rs
 2595 src/admission/transfer/source.rs
@@ -41,13 +41,13 @@
 1030 src/infer/record.rs
 3765 src/infer/spots.rs
 4038 src/resolve.rs
-1289 src/session.rs
+1275 src/session.rs
 1067 src/typed.rs
 2167 src/types.rs
 1001 src/vm.rs
 1250 src/vm/calls.rs
 1027 src/vm/pending.rs
-1454 src/vm/resource.rs
+1453 src/vm/resource.rs
 1135 tests/admission_incomplete.rs
 1629 tests/admission_transfer.rs
 1143 tests/check/binding.rs
@@ -58,7 +58,7 @@
 1395 tests/import_context.rs
 1418 tests/interface_correspondence.rs
 1830 tests/limits.rs
-2619 tests/mir.rs
+2617 tests/mir.rs
 1104 tests/resolve.rs
 6037 tests/session.rs
 4696 tests/vm/dispatch.rs

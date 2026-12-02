@@ -77,7 +77,7 @@ fn original_machine_release_sites_drain_deep_values_after_exhaustion() {
                     _ => {
                         let program = Rc::new(mir::Program {
                             tables: Rc::new(core::cell::RefCell::new(
-                                ir::Tables::default(),
+                                hir::Tables::default(),
                             )),
                             host_contracts: None,
                             bodies: Vec::new(),

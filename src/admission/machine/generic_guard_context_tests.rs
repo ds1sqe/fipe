@@ -116,12 +116,16 @@ fn genuine_generic_retained_tests_separate_creator_witnesses_and_local_suffixes(
             let dormant = crate::value::Guard {
                 spot: guard.spot,
                 entry: guard.entry,
-                predicate: ir::Predicate::All(vec![ir::Predicate::Function {
-                    parameter: alloc::boxed::Box::new(guard.predicate.clone()),
-                    result: alloc::boxed::Box::new(ir::Predicate::All(
-                        Vec::new(),
-                    )),
-                }]),
+                predicate: hir::Predicate::All(vec![
+                    hir::Predicate::Function {
+                        parameter: alloc::boxed::Box::new(
+                            guard.predicate.clone(),
+                        ),
+                        result: alloc::boxed::Box::new(hir::Predicate::All(
+                            Vec::new(),
+                        )),
+                    },
+                ]),
                 witnesses: Rc::clone(&guard.witnesses),
             };
             let mut dormant_count = 0;

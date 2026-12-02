@@ -84,14 +84,14 @@ fn returned_partial_adapters_project_body_results_without_changing_stored_callab
                     .unwrap();
                 let mut callable = &closure.meanings[result.meaning];
                 for _ in 0..result.arity {
-                    let ir::Type::Function { result, .. } = callable else {
+                    let hir::Type::Function { result, .. } = callable else {
                         panic!("original full caller callable")
                     };
                     callable = result;
                 }
                 assert!(matches!(
                     callable,
-                    ir::Type::Meaning { .. } | ir::Type::Session(_)
+                    hir::Type::Meaning { .. } | hir::Type::Session(_)
                 ));
             }
             if checked {
@@ -212,12 +212,12 @@ fn returned_partial_adapters_project_body_results_without_changing_stored_callab
                     assert!(
                         matches!(
                             closure.meanings[result.meaning],
-                            ir::Type::Function { .. }
+                            hir::Type::Function { .. }
                         ),
                         "pure body projection never peels the stored callable"
                     );
                     assert!(
-                        matches!(&root.meanings.as_ref().unwrap().0[result.meaning],ir::Type::Meaning {index,arguments} if Some(*index)==prelude.integer && arguments.is_empty()),
+                        matches!(&root.meanings.as_ref().unwrap().0[result.meaning],hir::Type::Meaning {index,arguments} if Some(*index)==prelude.integer && arguments.is_empty()),
                         "scratch uses the entered Integer result"
                     );
                 }
@@ -252,10 +252,10 @@ fn returned_partial_adapters_project_body_results_without_changing_stored_callab
                 for call in calls.calls {
                     assert_eq!(call.shape.parameters().len(), 3);
                     assert!(
-                        matches!(call.shape.result(),ir::Type::Meaning {index,..} if Some(*index)==prelude.integer)
+                        matches!(call.shape.result(),hir::Type::Meaning {index,..} if Some(*index)==prelude.integer)
                     );
                     assert!(
-                        matches!(call.shape.witnesses(),[ir::Type::Meaning {index,..}] if Some(*index)==prelude.integer),
+                        matches!(call.shape.witnesses(),[hir::Type::Meaning {index,..}] if Some(*index)==prelude.integer),
                         "adapter witnesses: {:?}",
                         call.shape.witnesses()
                     );
@@ -287,10 +287,10 @@ fn returned_partial_adapters_project_body_results_without_changing_stored_callab
                 Prelude::new(&machine.program().unwrap().tables.borrow());
             assert_eq!(parameters.len(), 3);
             assert!(
-                matches!(result,ir::Type::Meaning {index,..} if Some(*index)==prelude.integer)
+                matches!(result,hir::Type::Meaning {index,..} if Some(*index)==prelude.integer)
             );
             assert!(
-                matches!(witnesses,[ir::Type::Meaning {index,..}] if Some(*index)==prelude.integer)
+                matches!(witnesses,[hir::Type::Meaning {index,..}] if Some(*index)==prelude.integer)
             );
         }
         assert!(matches!(
@@ -358,7 +358,7 @@ fn partial_views_preserve_consumed_scalar_witnesses() {
                     Value::Text(value) if value.as_str() == "s" => 1,
                     _ => continue,
                 };
-                let ir::Type::Parameter(parameter) =
+                let hir::Type::Parameter(parameter) =
                     joined.bodies[partial.body].locals[1].ty
                 else {
                     panic!("consumed generic formal");
@@ -403,9 +403,9 @@ fn partial_views_preserve_consumed_scalar_witnesses() {
     let program = machine.program().unwrap();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Unit),
-        result: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Unit),
+        result: Box::new(hir::Type::Meaning {
             index: prelude.integer.unwrap(),
             arguments: Vec::new(),
         }),
@@ -464,7 +464,7 @@ fn partial_views_preserve_consumed_scalar_witnesses() {
         if args.len() != 1
             || !matches!(
                 program.bodies[call.site.0].locals[*dest].ty,
-                ir::Type::Function { .. }
+                hir::Type::Function { .. }
             )
         {
             continue;
@@ -481,7 +481,7 @@ fn partial_views_preserve_consumed_scalar_witnesses() {
                 )
             )));
         let tables = program.tables.borrow();
-        let ir::Kind::Call {
+        let hir::Kind::Call {
             slots,
             supplies,
             open,
@@ -510,7 +510,7 @@ fn partial_views_preserve_consumed_scalar_witnesses() {
             let view = &trace.views[*index];
             assert_eq!(view.supplied, 1);
             let body = trace.view_body(view, program).unwrap();
-            let ir::Type::Parameter(parameter) =
+            let hir::Type::Parameter(parameter) =
                 program.bodies[body].locals[1].ty
             else {
                 panic!("consumed generic formal");
@@ -521,13 +521,13 @@ fn partial_views_preserve_consumed_scalar_witnesses() {
                     + shape.parameters.iter().position(|formal| *formal == parameter)
                         .expect("consumed binder belongs to original shape suffix"));
             match &view.meanings.0[slot] {
-                ir::Type::Meaning { index, arguments }
+                hir::Type::Meaning { index, arguments }
                     if arguments.is_empty()
                         && *index == prelude.integer.unwrap() =>
                 {
                     projected[0] = true;
                 }
-                ir::Type::Meaning { index, arguments }
+                hir::Type::Meaning { index, arguments }
                     if arguments.is_empty()
                         && *index == prelude.string.unwrap() =>
                 {
@@ -536,8 +536,8 @@ fn partial_views_preserve_consumed_scalar_witnesses() {
                 other => panic!("lost consumed witness: {other:?}"),
             }
             assert!(
-                matches!(&program.bodies[body].locals[2].ty, ir::Type::Function {parameter, result}
-                if **parameter == ir::Type::Unit && matches!(**result, ir::Type::Meaning {index, ..} if index == prelude.integer.unwrap()))
+                matches!(&program.bodies[body].locals[2].ty, hir::Type::Function {parameter, result}
+                if **parameter == hir::Type::Unit && matches!(**result, hir::Type::Meaning {index, ..} if index == prelude.integer.unwrap()))
             );
         }
     }
@@ -550,8 +550,8 @@ fn partial_views_preserve_consumed_scalar_witnesses() {
             continue;
         }
         match call.shape.parameters() {
-            [ir::Type::Meaning {index, arguments}] if arguments.is_empty() && *index == prelude.integer.unwrap() => observed[0] = true,
-            [ir::Type::Meaning {index, arguments}] if arguments.is_empty() && *index == prelude.string.unwrap() => observed[1] = true,
+            [hir::Type::Meaning {index, arguments}] if arguments.is_empty() && *index == prelude.integer.unwrap() => observed[0] = true,
+            [hir::Type::Meaning {index, arguments}] if arguments.is_empty() && *index == prelude.string.unwrap() => observed[1] = true,
             other => panic!("consumed witness must project actual body Host input: {other:?}"),
         }
     }
@@ -578,11 +578,11 @@ fn borrowed_full_calls_keep_filled_and_new_callback_sources_distinct() {
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
     let integer = prelude.integer.unwrap();
-    let scalar = || ir::Type::Meaning {
+    let scalar = || hir::Type::Meaning {
         index: integer,
         arguments: Vec::new(),
     };
-    let expected = ir::Type::Function {
+    let expected = hir::Type::Function {
         parameter: Box::new(scalar()),
         result: Box::new(scalar()),
     };

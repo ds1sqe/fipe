@@ -15,7 +15,7 @@ use crate::codec::{self, Frame};
 use fipe::{
     admission::{CheckedMachine, ExternalCall, RunLimits, Store},
     embed::{Reply, Request},
-    ir::{self, Tables},
+    hir::{self, Tables},
     value::Value,
 };
 use fipe_host::{EnvGrants, Environment, Policy, SourceProfile, TimeGroups};
@@ -127,7 +127,7 @@ impl Host {
     pub fn call(
         &mut self,
         request: &Request,
-        (node, result, meanings): (usize, &ir::Type, &[ir::Type]),
+        (node, result, meanings): (usize, &hir::Type, &[hir::Type]),
         lines: &[(usize, Value)],
         tables: &Tables,
     ) -> Result<Result<Value, String>, Error> {

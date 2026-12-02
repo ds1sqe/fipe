@@ -7,12 +7,12 @@ use super::{
 };
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::typed::contract::{ContractUse, Contracts, SourceContract, UseSite};
-use crate::{ir, resolve::Origin, typed, types::SourceTypes, value::typework};
+use crate::{hir, resolve::Origin, typed, types::SourceTypes, value::typework};
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 
 impl Drop for Requirements {
     fn drop(&mut self) {
-        use crate::ir::owned::Forest;
+        use crate::hir::owned::Forest;
         // Drain one owned subtree at a time, including quota-failure prefixes.
         for usage in &mut self.uses {
             SourceTypes::drain(&mut usage.callable);
@@ -80,8 +80,8 @@ impl Requirements {
         usage: &ContractUse,
         origin: &Origin,
         site: UseSite,
-        callable: &ir::Type,
-        meanings: &[ir::Type],
+        callable: &hir::Type,
+        meanings: &[hir::Type],
         copier: Option<&Copier>,
     ) -> Result<usize, RunBound> {
         if let Some(copier) = copier {
@@ -103,7 +103,8 @@ impl Requirements {
         let result = self.uses.len();
         let entry = if let Some(copier) = copier {
             let origin = copier.origin(origin)?;
-            let mut lowered = crate::ir::owned::Forest(copier.types(meanings)?);
+            let mut lowered =
+                crate::hir::owned::Forest(copier.types(meanings)?);
             let mut callable = typework::copy_type(callable, &copier.meter)?;
             // Move the source roots only after every fallible IR copy succeeds.
             let usage = copier.contract_use(usage)?;
@@ -137,7 +138,7 @@ impl Requirements {
         reason = "one metered pass over checked uses, bodies and rows that fills one result"
     )]
     pub(crate) fn capture(
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         bodies: &[Vec<BodyRecord>],
         meter: Option<&Rc<RunMeter>>,
     ) -> Result<Self, RunBound> {
@@ -345,7 +346,7 @@ impl Requirements {
         incoming: Option<&Self>,
         bodies: &[Option<usize>],
         size: usize,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
     ) -> Option<Rc<Self>> {
         Self::joined_using(kept, incoming, bodies, size, tables, None)
             .expect("ordinary requirement joining has no proof limit")
@@ -356,7 +357,7 @@ impl Requirements {
         incoming: Option<&Self>,
         bodies: &[Option<usize>],
         size: usize,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         meter: Rc<RunMeter>,
     ) -> Result<Option<Rc<Self>>, RunError> {
         Self::joined_using(
@@ -382,7 +383,7 @@ impl Requirements {
         incoming: Option<&Self>,
         bodies: &[Option<usize>],
         size: usize,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         copier: Option<&Copier>,
     ) -> Result<Option<Rc<Self>>, RunError> {
         let (Some(kept), Some(incoming)) = (kept, incoming) else {
@@ -567,14 +568,14 @@ impl Requirements {
         Ok(Some(Rc::new(result)))
     }
     /// Rows follow the prospective catalog; source/call records keep fixed code provenance.
-    pub(crate) fn retain_rows(&mut self, tables: &ir::Tables) {
+    pub(crate) fn retain_rows(&mut self, tables: &hir::Tables) {
         self.retain_rows_using(tables, None)
             .expect("ordinary row retention has no proof limit");
     }
 
     fn row_equal(
-        left: &ir::DispatchRow,
-        right: &ir::DispatchRow,
+        left: &hir::DispatchRow,
+        right: &hir::DispatchRow,
         meter: &Rc<RunMeter>,
     ) -> Result<bool, RunBound> {
         meter.work(1)?;
@@ -597,19 +598,19 @@ impl Requirements {
         }
         Ok(match (&left.target, &right.target) {
             (
-                ir::Implementation::Field(left),
-                ir::Implementation::Field(right),
+                hir::Implementation::Field(left),
+                hir::Implementation::Field(right),
             )
             | (
-                ir::Implementation::Declared(left),
-                ir::Implementation::Declared(right),
+                hir::Implementation::Declared(left),
+                hir::Implementation::Declared(right),
             ) => left == right,
             (
-                ir::Implementation::Definition {
+                hir::Implementation::Definition {
                     index: left,
                     meanings: a,
                 },
-                ir::Implementation::Definition {
+                hir::Implementation::Definition {
                     index: right,
                     meanings: b,
                 },
@@ -629,8 +630,8 @@ impl Requirements {
                 true
             }
             (
-                ir::Implementation::Derived { kind: left, ty: a },
-                ir::Implementation::Derived { kind: right, ty: b },
+                hir::Implementation::Derived { kind: left, ty: a },
+                hir::Implementation::Derived { kind: right, ty: b },
             ) => left == right && typework::types_equal(a, b, meter)?,
             _ => false,
         })
@@ -646,7 +647,7 @@ impl Requirements {
     )]
     fn retain_rows_using(
         &mut self,
-        tables: &ir::Tables,
+        tables: &hir::Tables,
         meter: Option<&Rc<RunMeter>>,
     ) -> Result<(), RunError> {
         if let Some(meter) = meter {

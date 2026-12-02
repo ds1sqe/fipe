@@ -207,25 +207,25 @@ fn written_generic_row_keeps_original_binders_at_real_callbacks() {
     callback_source(11, WRITTEN_ROW, "(True, True)", 2);
 }
 
-fn row_record(code: &Code, label: &str) -> ir::Instantiation {
+fn row_record(code: &Code, label: &str) -> hir::Instantiation {
     let tables = code.catalog.tables.borrow();
-    let record=tables.instantiations.iter().find(|record|record.row.is_some_and(|(member,row)|matches!(&tables.dispatch[member].rows[row].receiver,ir::Type::Meaning {index,..} if tables.meanings[*index].label==label))).expect("original generic row evidence").clone();
+    let record=tables.instantiations.iter().find(|record|record.row.is_some_and(|(member,row)|matches!(&tables.dispatch[member].rows[row].receiver,hir::Type::Meaning {index,..} if tables.meanings[*index].label==label))).expect("original generic row evidence").clone();
     let (member, row) = record.row.unwrap();
-    let ir::InstantiationTarget::Definition(index) = record.target else {
+    let hir::InstantiationTarget::Definition(index) = record.target else {
         panic!("written row definition")
     };
     assert!(
-        matches!(tables.nodes[record.node].kind,ir::Kind::Definition {index:actual,..} if actual==index)
+        matches!(tables.nodes[record.node].kind,hir::Kind::Definition {index:actual,..} if actual==index)
     );
     assert!(
-        matches!(tables.dispatch[member].rows[row].target,ir::Implementation::Definition {index:actual,..} if actual==index)
+        matches!(tables.dispatch[member].rows[row].target,hir::Implementation::Definition {index:actual,..} if actual==index)
     );
     assert_eq!(
         record.bindings.parameters,
         tables.definitions[index].parameters
     );
     assert_eq!(record.bindings.parameters.len(), 1);
-    let ir::Type::Meaning { arguments, .. } =
+    let hir::Type::Meaning { arguments, .. } =
         &tables.dispatch[member].rows[row].receiver
     else {
         unreachable!()
@@ -449,21 +449,21 @@ fn callback_source(case: usize, source: &str, expected: &str, roots: usize) {
                             assert_eq!(value,&environment[0].1);
                             let program=machine.program().unwrap();
                             let tables=program.tables.borrow();
-                            let named=|ty:&ir::Type,label:&str|matches!(ty,ir::Type::Meaning {index,arguments} if arguments.is_empty() && tables.meanings[*index].label==label);
+                            let named=|ty:&hir::Type,label:&str|matches!(ty,hir::Type::Meaning {index,arguments} if arguments.is_empty() && tables.meanings[*index].label==label);
                             match case {
-                                0=>assert!(matches!(&ty.0[0],ir::Type::Tuple(parts) if parts.len()==3 && named(&parts[0],"Integer") && named(&parts[1],"String") && named(&parts[2],"Bool"))),
+                                0=>assert!(matches!(&ty.0[0],hir::Type::Tuple(parts) if parts.len()==3 && named(&parts[0],"Integer") && named(&parts[1],"String") && named(&parts[2],"Bool"))),
                                 1=>assert!(named(&ty.0[0],if calls<2 {"Integer"} else {"String"})),
-                                2=>assert!(matches!(&ty.0[0],ir::Type::Tuple(parts) if parts.len()==2 && named(&parts[0],"Integer") && named(&parts[1],"String"))),
+                                2=>assert!(matches!(&ty.0[0],hir::Type::Tuple(parts) if parts.len()==2 && named(&parts[0],"Integer") && named(&parts[1],"String"))),
                                 3 | 6|8|9=>assert!(named(&ty.0[0],"Integer")),
-                                4|5|11=>assert!(matches!(&ty.0[0],ir::Type::Meaning {index,arguments} if tables.meanings[*index].label==if case==4 || case==11 {"Token"} else {"W"} && arguments.len()==1 && named(&arguments[0],if calls==0 {"Integer"} else {"String"})),"actual phantom argument: {:?}",ty.0),
+                                4|5|11=>assert!(matches!(&ty.0[0],hir::Type::Meaning {index,arguments} if tables.meanings[*index].label==if case==4 || case==11 {"Token"} else {"W"} && arguments.len()==1 && named(&arguments[0],if calls==0 {"Integer"} else {"String"})),"actual phantom argument: {:?}",ty.0),
                                 10=>{
-                                    let record=tables.instantiations.iter().find(|record|matches!(record.target,ir::InstantiationTarget::Slot(slot) if tables.slots[slot].name.is_some_and(|(_,span)|source.get(span.start..span.end)==Some("token")))).expect("original token read evidence");
+                                    let record=tables.instantiations.iter().find(|record|matches!(record.target,hir::InstantiationTarget::Slot(slot) if tables.slots[slot].name.is_some_and(|(_,span)|source.get(span.start..span.end)==Some("token")))).expect("original token read evidence");
                                     // The local read's phantom argument settles to Unit, never the owner's Integer/String.
-                                    assert_eq!(record.bindings.arguments.0.as_slice(),[ir::Type::Unit]);
+                                    assert_eq!(record.bindings.arguments.0.as_slice(),[hir::Type::Unit]);
                                     assert_eq!(record.bindings.parameters.len(),1);
-                                    assert!(matches!(&ty.0[0],ir::Type::Meaning {index,arguments} if tables.meanings[*index].label=="W" && arguments.as_slice()==[ir::Type::Unit]),"settled phantom argument: {:?}",ty.0);
+                                    assert!(matches!(&ty.0[0],hir::Type::Meaning {index,arguments} if tables.meanings[*index].label=="W" && arguments.as_slice()==[hir::Type::Unit]),"settled phantom argument: {:?}",ty.0);
                                 }
-                                7=>assert!(matches!(&ty.0[0],ir::Type::Tuple(parts) if parts.len()==2 && parts.iter().all(|ty|named(ty,"Integer")))),
+                                7=>assert!(matches!(&ty.0[0],hir::Type::Tuple(parts) if parts.len()==2 && parts.iter().all(|ty|named(ty,"Integer")))),
                                 _=>unreachable!(),
                             }
                             visited+=1;

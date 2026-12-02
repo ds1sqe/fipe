@@ -18,7 +18,7 @@ GROUPS = {
         Bound Supply Cast Selected DeclaredExpression DeclaredConstructor Shape ConstructorShape
         FieldShape Root Access Dispatch DispatchRow Comparison Conversion MemberContractRead
         MemberContractUse MemberContract""",
-    "ir": """Tables Instantiation InstantiationBindings Slot Meaning Constructor Field
+    "hir": """Tables Instantiation InstantiationBindings Slot Meaning Constructor Field
         Definition Declaration Module Test Entry Frequency Reason Node Kind Supply Arm
         Form Dispatch DispatchRow Implementation Receiver IndexedUse IndexedTarget IndexedRow""",
     "mir": """Program ReceiverTarget ReceiverAdapter ReceiverComparison ReceiverContext
@@ -34,11 +34,14 @@ GROUPS = {
     "compile/admission": "CallShape BodyShape",
     "typed/known": "Integer End Range Failure Take Feed",
 }
-SCALARS = set("""ir::Frequency ir::Reason mir::ReceiverComparison mir::Operand mir::Length
+SCALARS = set("""hir::Frequency hir::Reason mir::ReceiverComparison mir::Operand mir::Length
     typed::known::Failure typed::known::Feed""".split())
 RELEASE = {"mir::Program": "program", "capture::Requirements": "drop"}
 REEXPORT = {file: file.split("/")[0] for file in
             ("documentation/header", "documentation/source", "typed/plan")}
+
+# Child files whose items their parent module re-exports.
+PARTS = {"hir": ("hir/tree",)}
 
 # The destination rebuilds these parser and checker outputs as empty fields.
 OMIT = {
@@ -67,7 +70,7 @@ IMPORTS = {
     "Contracts": "crate::typed::contract::Contracts",
     "UseSite": "crate::typed::contract::UseSite",
     "ContractUse": "crate::typed::contract::ContractUse",
-    "Forest": "crate::ir::owned::Forest",
+    "Forest": "crate::hir::owned::Forest",
 }
 
 
@@ -105,6 +108,8 @@ def generate():
     unused = set(OMIT)
     for file, products in GROUPS.items():
         source = (ROOT / "src" / (file + ".rs")).read_text()
+        for part in PARTS.get(file, ()):
+            source += (ROOT / "src" / (part + ".rs")).read_text()
         source = re.sub(r"//[^\n]*|#\[[^\]]*\]", "", source)
         module = REEXPORT.get(file, file.replace("/", "::"))
         definitions = set(re.findall(r"\b(?:enum|struct|type) (\w+)", source))
@@ -113,7 +118,7 @@ def generate():
             word = match[0]
             if word.startswith(("crate::", "alloc::", "core::")):
                 return word
-            if word.startswith(("ast::", "typed::", "ir::")):
+            if word.startswith(("ast::", "typed::", "hir::")):
                 return "crate::" + word
             if word in definitions:
                 return f"crate::{module}::{word}"

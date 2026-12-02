@@ -79,7 +79,7 @@ fn nested_show_eq_cmp_sort_and_count_keep_original_generic_types() {
                     .expect("actual nested invocation shape");
             assert_eq!(parameters.len(), arguments.len());
             assert_eq!(witnesses.len(), 1, "one original Token source binder");
-            let ir::Type::Meaning { index, arguments } = &witnesses[0] else {
+            let hir::Type::Meaning { index, arguments } = &witnesses[0] else {
                 panic!("actual generic witness")
             };
             assert!(arguments.is_empty());
@@ -88,15 +88,15 @@ fn nested_show_eq_cmp_sort_and_count_keep_original_generic_types() {
                 .position(|label| *label == tables.meanings[*index].label)
                 .expect("Integer or String witness");
             for parameter in parameters {
-                let ir::Type::Meaning { index, arguments } = parameter else {
+                let hir::Type::Meaning { index, arguments } = parameter else {
                     panic!("nested Token formal")
                 };
                 assert_eq!(tables.meanings[*index].label, "Token");
                 assert!(
-                    matches!(arguments.as_slice(), [ir::Type::Meaning { index, arguments }] if tables.meanings[*index].label == order[expected] && arguments.is_empty())
+                    matches!(arguments.as_slice(), [hir::Type::Meaning { index, arguments }] if tables.meanings[*index].label == order[expected] && arguments.is_empty())
                 );
             }
-            let ir::Type::Meaning { index, arguments } = result else {
+            let hir::Type::Meaning { index, arguments } = result else {
                 panic!("actual scalar result")
             };
             assert_eq!(

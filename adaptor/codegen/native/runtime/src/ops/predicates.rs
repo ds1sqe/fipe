@@ -5,7 +5,7 @@
 //! the verdict that follows.
 use super::{calls, dispatch, fail, pay, Ctx, Faulted, Frame, Site};
 use fipe::{
-    ir::{self, Predicate, Type},
+    hir::{self, Predicate, Type},
     mir::Terminator,
     value::{structural, Reason, Value},
 };
@@ -163,7 +163,7 @@ fn nonzero(value: &Value) -> bool {
 
 pub(super) type Witnesses = Rc<[(usize, Rc<fipe::value::Meaning>)]>;
 pub(super) fn capture_predicate(
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     entry: bool,
     hidden: &[usize],
     meanings: &[Rc<fipe::value::Meaning>],
@@ -181,7 +181,7 @@ pub(super) fn capture_predicate(
 }
 
 pub(super) fn capture_predicate_types(
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     entry: bool,
     hidden: &[usize],
     meanings: &[Type],
@@ -199,7 +199,7 @@ pub(super) fn capture_predicate_types(
 }
 
 fn capture_predicate_with<'a>(
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     entry: bool,
     hidden: &[usize],
     meaning_at: &impl Fn(usize) -> Option<&'a Type>,
@@ -207,7 +207,7 @@ fn capture_predicate_with<'a>(
     node: usize,
 ) -> Result<Witnesses, Faulted> {
     enum Job<'a> {
-        Predicate(&'a ir::Predicate, bool),
+        Predicate(&'a hir::Predicate, bool),
         Type(&'a Type),
     }
     pay(1, node)?;
@@ -217,7 +217,8 @@ fn capture_predicate_with<'a>(
         pay(1, node)?;
         match job {
             Job::Predicate(predicate, true) => {
-                if let ir::Predicate::Function { parameter, result } = predicate
+                if let hir::Predicate::Function { parameter, result } =
+                    predicate
                 {
                     pay(2, node)?;
                     jobs.push(Job::Predicate(result, true));
@@ -225,13 +226,13 @@ fn capture_predicate_with<'a>(
                         parameter,
                         matches!(
                             parameter.as_ref(),
-                            ir::Predicate::Function { .. }
+                            hir::Predicate::Function { .. }
                         ),
                     ));
                 }
             }
             Job::Predicate(predicate, false) => match predicate {
-                ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                     pay(u64::try_from(parts.len()).unwrap_or(u64::MAX), node)?;
                     jobs.extend(
                         parts
@@ -240,19 +241,19 @@ fn capture_predicate_with<'a>(
                             .map(|part| Job::Predicate(part, false)),
                     );
                 }
-                ir::Predicate::Not(inner) => {
+                hir::Predicate::Not(inner) => {
                     pay(1, node)?;
                     jobs.push(Job::Predicate(inner, false));
                 }
-                ir::Predicate::Test { meanings, .. } => {
+                hir::Predicate::Test { meanings, .. } => {
                     pay(
                         u64::try_from(meanings.len()).unwrap_or(u64::MAX),
                         node,
                     )?;
                     jobs.extend(meanings.iter().rev().map(Job::Type));
                 }
-                ir::Predicate::Function { .. }
-                | ir::Predicate::Nonzero { .. } => {}
+                hir::Predicate::Function { .. }
+                | hir::Predicate::Nonzero { .. } => {}
             },
             Job::Type(ty) => match ty {
                 Type::Parameter(parameter) => {
@@ -423,13 +424,13 @@ enum PredicateShape {
     Not,
 }
 enum PredicateCopy<'a> {
-    Read(&'a ir::Predicate),
+    Read(&'a hir::Predicate),
     Finish(PredicateShape, usize),
 }
 
 /// Exact predicate syntax copy. This never substitutes a creator parameter or Session.
 fn predicate_copy(
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     ctx: &Ctx,
     node: usize,
     output: bool,
@@ -446,9 +447,9 @@ fn predicate_copy(
         first = false;
         match job {
             PredicateCopy::Read(predicate) => match predicate {
-                ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+                hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                     charge(u64::try_from(parts.len()).unwrap_or(u64::MAX))?;
-                    let shape = if matches!(predicate, ir::Predicate::All(_)) {
+                    let shape = if matches!(predicate, hir::Predicate::All(_)) {
                         PredicateShape::All
                     } else {
                         PredicateShape::Any
@@ -456,7 +457,7 @@ fn predicate_copy(
                     jobs.push(PredicateCopy::Finish(shape, parts.len()));
                     jobs.extend(parts.iter().rev().map(PredicateCopy::Read));
                 }
-                ir::Predicate::Function { parameter, result } => {
+                hir::Predicate::Function { parameter, result } => {
                     charge(2)?;
                     jobs.push(PredicateCopy::Finish(
                         PredicateShape::Function,
@@ -465,20 +466,20 @@ fn predicate_copy(
                     jobs.push(PredicateCopy::Read(result));
                     jobs.push(PredicateCopy::Read(parameter));
                 }
-                ir::Predicate::Not(inner) => {
+                hir::Predicate::Not(inner) => {
                     charge(1)?;
                     jobs.push(PredicateCopy::Finish(PredicateShape::Not, 1));
                     jobs.push(PredicateCopy::Read(inner));
                 }
-                ir::Predicate::Nonzero { when_integer } => {
+                hir::Predicate::Nonzero { when_integer } => {
                     charge(1)?;
                     if output {
-                        done.0.push(ir::Predicate::Nonzero {
+                        done.0.push(hir::Predicate::Nonzero {
                             when_integer: *when_integer,
                         });
                     }
                 }
-                ir::Predicate::Test { index, meanings } => {
+                hir::Predicate::Test { index, meanings } => {
                     charge(u64::try_from(meanings.len()).unwrap_or(u64::MAX))?;
                     let mut copied = super::dispatch::Types::default();
                     for ty in meanings {
@@ -501,7 +502,7 @@ fn predicate_copy(
                     }
                     charge(1)?;
                     if output {
-                        done.0.push(ir::Predicate::Test {
+                        done.0.push(hir::Predicate::Test {
                             index: *index,
                             meanings: core::mem::take(&mut copied.0),
                         });
@@ -526,17 +527,17 @@ fn finish_predicate_copy(
 ) {
     let mut parts = done.0.split_off(done.0.len() - count);
     let copied = match shape {
-        PredicateShape::All => ir::Predicate::All(parts),
-        PredicateShape::Any => ir::Predicate::Any(parts),
+        PredicateShape::All => hir::Predicate::All(parts),
+        PredicateShape::Any => hir::Predicate::Any(parts),
         PredicateShape::Function => {
             let result = parts.pop().expect("predicate result");
             let parameter = parts.pop().expect("predicate parameter");
-            ir::Predicate::Function {
+            hir::Predicate::Function {
                 parameter: std::boxed::Box::new(parameter),
                 result: std::boxed::Box::new(result),
             }
         }
-        PredicateShape::Not => ir::Predicate::Not(std::boxed::Box::new(
+        PredicateShape::Not => hir::Predicate::Not(std::boxed::Box::new(
             parts.pop().expect("predicate part"),
         )),
     };

@@ -2,7 +2,7 @@ use crate::common::pipeline::main_body;
 use fipe::{
     check, compile,
     decl::Declarations,
-    ir,
+    hir,
     lex::lex,
     mir::{Body, Callee, Operand, Program, Rvalue, Statement, Terminator},
     parse::parse,
@@ -77,9 +77,9 @@ fn calls(body: &Body) -> Vec<(&Callee, &[Operand], usize)> {
 }
 
 /// A predicate every value passes: `All` of trivial parts.
-fn trivial(predicate: &ir::Predicate) -> bool {
+fn trivial(predicate: &hir::Predicate) -> bool {
     match predicate {
-        ir::Predicate::All(parts) => parts.iter().all(trivial),
+        hir::Predicate::All(parts) => parts.iter().all(trivial),
         _ => false,
     }
 }
@@ -263,7 +263,7 @@ fn a_lift_binds_the_payload_and_passes_a_miss_through() {
 
 #[test]
 fn conversions_adapt_after_their_member() {
-    use ir::ConversionMode as Mode;
+    use hir::ConversionMode as Mode;
     let from = "type Box: From<Integer> { value: Integer }\nimpl Box: From<Integer> { from = n => Self n }\n";
     let try_from = "type Box: TryFrom<Integer, String> { value: Integer }\nimpl Box: TryFrom<Integer, String> { try_from = n => Ok (Self n) }\n";
     for (source, mode, called) in [
@@ -332,8 +332,8 @@ fn text_casts_call_the_selected_operation_then_cast_by_the_row() {
             _ => None,
         })
         .collect();
-    assert!(rows.contains(&ir::CastRow::Read), "{rows:?}");
-    assert!(rows.contains(&ir::CastRow::Bytes), "{rows:?}");
+    assert!(rows.contains(&hir::CastRow::Read), "{rows:?}");
+    assert!(rows.contains(&hir::CastRow::Bytes), "{rows:?}");
     let hosts: Vec<_> = calls(main)
         .iter()
         .filter(|(callee, ..)| matches!(callee, Callee::Host(_)))
@@ -392,9 +392,9 @@ fn a_number_cast_keeps_its_types() {
         _ => None,
     });
     let (row, from, to) = cast.expect("a number cast");
-    assert_eq!(row, ir::CastRow::Number);
-    let label = |ty: &ir::Type| match ty {
-        ir::Type::Meaning { index, .. } => meaning_label(&program, *index),
+    assert_eq!(row, hir::CastRow::Number);
+    let label = |ty: &hir::Type| match ty {
+        hir::Type::Meaning { index, .. } => meaning_label(&program, *index),
         other => panic!("{other:?}"),
     };
     assert_eq!((label(&from), label(&to)), ("Integer".into(), "F64".into()));
@@ -433,7 +433,7 @@ fn a_pack_tags_its_value() {
     let main = main_body(&program);
     let tag = all_rvalues(main).into_iter().find_map(|r| match r {
         Rvalue::Pack {
-            tag: ir::Type::Meaning { index, .. },
+            tag: hir::Type::Meaning { index, .. },
             value: Operand::Const(_),
         } => Some(meaning_label(&program, *index)),
         _ => None,

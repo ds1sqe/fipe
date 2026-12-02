@@ -20,7 +20,7 @@ fn packed_numeric_creator(generic: bool) {
     };
     assert!(matches!(packed.value(), Value::Function(_)));
     assert!(
-        matches!(packed.source_type(),ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(5))))
+        matches!(packed.source_type(),hir::Type::Function {result,..} if matches!(&**result,hir::Type::Array {length,..} if matches!(&**length,hir::Type::Number(n) if n.to_u64()==Some(5))))
     );
     assert!(
         matches!(&values[1],Value::Packed(actual) if Rc::ptr_eq(actual,packed)),
@@ -33,7 +33,7 @@ fn packed_numeric_creator(generic: bool) {
     )
     .unwrap();
     let mut symbolic = false;
-    crate::admission::machine::visit_closure_parts(program,&shapes,parent,&meanings.0,&meter,|_,ty|{symbolic=matches!(&ty.0[0],ir::Type::Packed(parts) if parts.iter().any(|part|matches!(part,ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Sum(parts) if parts.len()==2&&parts.iter().all(|part|matches!(part,ir::Type::Parameter(_))))))));Ok(())}).unwrap();
+    crate::admission::machine::visit_closure_parts(program,&shapes,parent,&meanings.0,&meter,|_,ty|{symbolic=matches!(&ty.0[0],hir::Type::Packed(parts) if parts.iter().any(|part|matches!(part,hir::Type::Function {result,..} if matches!(&**result,hir::Type::Array {length,..} if matches!(&**length,hir::Type::Sum(parts) if parts.len()==2&&parts.iter().all(|part|matches!(part,hir::Type::Parameter(_))))))));Ok(())}).unwrap();
     assert!(
         symbolic,
         "original retained expected choice still contains the erased n+m"
@@ -41,13 +41,13 @@ fn packed_numeric_creator(generic: bool) {
     if generic {
         let capture = &shapes[parent.body].as_ref().unwrap().captures.0[0];
         assert!(
-            matches!(capture,ir::Type::Packed(parts) if parts.iter().any(|part|matches!(part,ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {element,..} if matches!(&**element,ir::Type::Parameter(_)))))),
+            matches!(capture,hir::Type::Packed(parts) if parts.iter().any(|part|matches!(part,hir::Type::Function {result,..} if matches!(&**result,hir::Type::Array {element,..} if matches!(&**element,hir::Type::Parameter(_)))))),
             "original generic expected element a remains erased"
         );
     }
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let expected = ir::Type::Parameter(usize::MAX);
+    let expected = hir::Type::Parameter(usize::MAX);
     let collect = || {
         InputRoots::collect(
             &values[0],
@@ -174,7 +174,7 @@ fn original_packed_alternative_respects_its_retained_sibling_values() {
     let integer = prelude.integer.unwrap();
     let boolean = prelude.bool.unwrap();
     assert!(
-        matches!(packed.source_type(),ir::Type::Function {parameter,result} if matches!(&**parameter,ir::Type::Meaning {index,arguments} if *index==integer&&arguments.is_empty())&&matches!(&**result,ir::Type::Meaning {index,arguments} if *index==boolean&&arguments.is_empty()))
+        matches!(packed.source_type(),hir::Type::Function {parameter,result} if matches!(&**parameter,hir::Type::Meaning {index,arguments} if *index==integer&&arguments.is_empty())&&matches!(&**result,hir::Type::Meaning {index,arguments} if *index==boolean&&arguments.is_empty()))
     );
     assert!(parent.captures.iter().any(|value| prelude.is_true(value)));
     assert!(parent
@@ -200,7 +200,7 @@ fn original_packed_alternative_respects_its_retained_sibling_values() {
         &meanings.0,
         &Rc::new(RunMeter::new(RunLimits::default())),
         |_, ty| {
-            if matches!(&ty.0[0], ir::Type::Parameter(_)) {
+            if matches!(&ty.0[0], hir::Type::Parameter(_)) {
                 open += 1;
             }
             Ok(())
@@ -212,7 +212,7 @@ fn original_packed_alternative_respects_its_retained_sibling_values() {
         "both original sibling types remain erased before proof"
     );
     let fuel = machine.charged();
-    let expected = ir::Type::Parameter(usize::MAX);
+    let expected = hir::Type::Parameter(usize::MAX);
     let mut roots = InputRoots::collect(
         &values[0],
         &expected,
@@ -247,30 +247,30 @@ fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
     let integer = prelude.integer.unwrap();
-    let array = |length| ir::Type::Array {
-        element: Box::new(ir::Type::Meaning {
+    let array = |length| hir::Type::Array {
+        element: Box::new(hir::Type::Meaning {
             index: integer,
             arguments: Vec::new(),
         }),
         length: Box::new(length),
     };
-    let callable = |length| ir::Type::Function {
-        parameter: Box::new(ir::Type::Unit),
+    let callable = |length| hir::Type::Function {
+        parameter: Box::new(hir::Type::Unit),
         result: Box::new(array(length)),
     };
     let p = usize::MAX - 1;
     let q = usize::MAX - 2;
     let a = usize::MAX - 3;
-    let double = callable(ir::Type::Sum(vec![
-        ir::Type::Parameter(p),
-        ir::Type::Parameter(p),
+    let double = callable(hir::Type::Sum(vec![
+        hir::Type::Parameter(p),
+        hir::Type::Parameter(p),
     ]));
-    let sum = callable(ir::Type::Sum(vec![
-        ir::Type::Parameter(p),
-        ir::Type::Parameter(q),
+    let sum = callable(hir::Type::Sum(vec![
+        hir::Type::Parameter(p),
+        hir::Type::Parameter(q),
     ]));
     assert!(
-        matches!(schema.source_type(),ir::Type::Function {result,..} if matches!(&**result,ir::Type::Array {length,..} if matches!(&**length,ir::Type::Number(n) if n.to_u64()==Some(5))))
+        matches!(schema.source_type(),hir::Type::Function {result,..} if matches!(&**result,hir::Type::Array {length,..} if matches!(&**length,hir::Type::Number(n) if n.to_u64()==Some(5))))
     );
     // The values and bodies are genuine; only these alternative equations
     // are mechanical, isolating scheduler fairness and late discovery.
@@ -283,16 +283,16 @@ fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
         proof
             .retain(
                 packed,
-                &ir::Type::Packed(vec![double.clone(), sum.clone()]),
+                &hir::Type::Packed(vec![double.clone(), sum.clone()]),
                 &tables,
             )
             .unwrap();
         if sibling {
             proof
-                .retain(&values[2], &array(ir::Type::Parameter(p)), &tables)
+                .retain(&values[2], &array(hir::Type::Parameter(p)), &tables)
                 .unwrap();
             proof
-                .retain(&values[3], &array(ir::Type::Parameter(q)), &tables)
+                .retain(&values[3], &array(hir::Type::Parameter(q)), &tables)
                 .unwrap();
         }
         assert!(proof.validate(program,&shapes,&prelude).unwrap(),"later finite choice must survive the impossible first numeric branch and sibling constraints");
@@ -305,12 +305,15 @@ fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
         proof
             .retain(
                 packed,
-                &ir::Type::Packed(vec![ir::Type::Parameter(a), ir::Type::Unit]),
+                &hir::Type::Packed(vec![
+                    hir::Type::Parameter(a),
+                    hir::Type::Unit,
+                ]),
                 &tables,
             )
             .unwrap();
         proof
-            .retain(value, &ir::Type::Parameter(a), &tables)
+            .retain(value, &hir::Type::Parameter(a), &tables)
             .unwrap();
         assert_eq!(
             proof.validate(program, &shapes, &prelude).unwrap(),
@@ -325,29 +328,29 @@ fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
     proof
         .retain(
             packed,
-            &ir::Type::Packed(vec![
-                callable(ir::Type::Parameter(p)),
-                callable(ir::Type::Parameter(q)),
+            &hir::Type::Packed(vec![
+                callable(hir::Type::Parameter(p)),
+                callable(hir::Type::Parameter(q)),
             ]),
             &tables,
         )
         .unwrap();
     proof
-        .retain(&values[2], &array(ir::Type::Parameter(p)), &tables)
+        .retain(&values[2], &array(hir::Type::Parameter(p)), &tables)
         .unwrap();
     proof
-        .retain(&values[3], &array(ir::Type::Parameter(q)), &tables)
+        .retain(&values[3], &array(hir::Type::Parameter(q)), &tables)
         .unwrap();
     assert!(
         !proof.validate(program, &shapes, &prelude).unwrap(),
         "neither alternative may evade the retained length2/3 equations"
     );
     assert_eq!(machine.charged(), fuel);
-    let array_type = array(ir::Type::Number(3.into()));
+    let array_type = array(hir::Type::Number(3.into()));
     let array_value = Value::Packed(Rc::new(
         crate::value::Packed::from_data(
             array_type.clone(),
-            ir::Type::Packed(vec![array_type, ir::Type::Unit]),
+            hir::Type::Packed(vec![array_type, hir::Type::Unit]),
             &values[3],
         )
         .unwrap(),
@@ -360,12 +363,15 @@ fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
         proof
             .retain(
                 &array_value,
-                &ir::Type::Packed(vec![ir::Type::Parameter(a), ir::Type::Unit]),
+                &hir::Type::Packed(vec![
+                    hir::Type::Parameter(a),
+                    hir::Type::Unit,
+                ]),
                 &tables,
             )
             .unwrap();
         proof
-            .retain(value, &ir::Type::Parameter(a), &tables)
+            .retain(value, &hir::Type::Parameter(a), &tables)
             .unwrap();
         assert_eq!(
             proof.validate(program, &shapes, &prelude).unwrap(),
@@ -374,11 +380,11 @@ fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
         );
     }
     let inner_type =
-        ir::Type::Packed(vec![schema.source_type().clone(), ir::Type::Unit]);
+        hir::Type::Packed(vec![schema.source_type().clone(), hir::Type::Unit]);
     let outer = Value::Packed(Rc::new(
         crate::value::Packed::from_data(
             inner_type.clone(),
-            ir::Type::Packed(vec![inner_type, ir::Type::Unit]),
+            hir::Type::Packed(vec![inner_type, hir::Type::Unit]),
             packed,
         )
         .unwrap(),
@@ -399,12 +405,15 @@ fn packed_replay_checks_later_choices_and_branch_exposed_callbacks() {
         proof
             .retain(
                 &outer,
-                &ir::Type::Packed(vec![ir::Type::Parameter(a), ir::Type::Unit]),
+                &hir::Type::Packed(vec![
+                    hir::Type::Parameter(a),
+                    hir::Type::Unit,
+                ]),
                 &tables,
             )
             .unwrap();
         proof
-            .retain(value, &ir::Type::Parameter(a), &tables)
+            .retain(value, &hir::Type::Parameter(a), &tables)
             .unwrap();
         assert_eq!(proof.validate(program,&shapes,&prelude).unwrap(),valid,"a branch-exposed Packed sibling is strictly rechecked with its payload");
     }
@@ -437,7 +446,7 @@ fn original_independent_packed_creators_align_without_shared_payload_identity()
             panic!("actual independent packed captures")
         };
         for packed in [a, b] {
-            assert!(matches!(packed.source_type(),ir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(ir::Type::Parameter(a),ir::Type::Parameter(b)) if a==b)),"each original independent source remains an abstract repeated-parameter function");
+            assert!(matches!(packed.source_type(),hir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(hir::Type::Parameter(a),hir::Type::Parameter(b)) if a==b)),"each original independent source remains an abstract repeated-parameter function");
         }
         let (Value::Function(a), Value::Function(b)) = (a.value(), b.value())
         else {
@@ -464,14 +473,14 @@ fn original_independent_packed_creators_align_without_shared_payload_identity()
             &meanings.0,
             &Rc::new(RunMeter::new(RunLimits::default())),
             |_, ty| {
-                let ir::Type::Function { parameter, result } = &ty.0[0] else {
+                let hir::Type::Function { parameter, result } = &ty.0[0] else {
                     panic!("original parent capture is callable")
                 };
-                assert!(matches!(&**parameter, ir::Type::Unit));
-                let ir::Type::Packed(parts) = &**result else {
+                assert!(matches!(&**parameter, hir::Type::Unit));
+                let hir::Type::Packed(parts) = &**result else {
                     panic!("original child returns choice")
                 };
-                let [ir::Type::Parameter(id), ir::Type::Unit] =
+                let [hir::Type::Parameter(id), hir::Type::Unit] =
                     parts.as_slice()
                 else {
                     panic!("original shared abstract capture result")
@@ -492,7 +501,7 @@ fn original_independent_packed_creators_align_without_shared_payload_identity()
         let fuel = machine.charged();
         let mut roots = InputRoots::collect(
             &values[0],
-            &ir::Type::Parameter(usize::MAX),
+            &hir::Type::Parameter(usize::MAX),
             &tables,
             &prelude,
             &Rc::new(RunMeter::new(RunLimits::default())),
@@ -530,13 +539,13 @@ fn original_distinct_packed_creators_preserve_their_shared_caller_image() {
     else {
         panic!("original child packed values")
     };
-    assert!(crate::ir::owned::type_equal(
+    assert!(crate::hir::owned::type_equal(
         a.source_type(),
         b.source_type()
     ));
     assert_eq!(first.meanings, second.meanings);
     assert!(
-        matches!(a.source_type(),ir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(ir::Type::Parameter(a),ir::Type::Parameter(b)) if a==b))
+        matches!(a.source_type(),hir::Type::Function {parameter,result} if matches!((&**parameter,&**result),(hir::Type::Parameter(a),hir::Type::Parameter(b)) if a==b))
     );
     assert!(
         matches!((a.value(),b.value()),(Value::Function(a),Value::Function(b)) if Rc::ptr_eq(a,b)),
@@ -550,12 +559,12 @@ fn original_distinct_packed_creators_preserve_their_shared_caller_image() {
     for child in [first, second] {
         assert_eq!(program.bodies[child.body].hidden.len(), 1);
         assert!(
-            matches!(child.meanings.as_slice(),[ir::Type::Function {parameter,result}] if matches!((&**parameter,&**result),(ir::Type::Parameter(a),ir::Type::Parameter(b)) if a==b))
+            matches!(child.meanings.as_slice(),[hir::Type::Function {parameter,result}] if matches!((&**parameter,&**result),(hir::Type::Parameter(a),hir::Type::Parameter(b)) if a==b))
         );
     }
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let expected = ir::Type::Parameter(usize::MAX);
+    let expected = hir::Type::Parameter(usize::MAX);
     let fuel = machine.charged();
     let mut roots = InputRoots::collect(
         &values[0],
@@ -596,22 +605,22 @@ fn original_numeric_packed_creators_preserve_their_shared_caller_image() {
     else {
         panic!("original child packed values")
     };
-    assert!(crate::ir::owned::type_equal(
+    assert!(crate::hir::owned::type_equal(
         a.source_type(),
         b.source_type()
     ));
     assert_eq!(first.meanings, second.meanings);
     for packed in [a, b] {
-        let ir::Type::Function { parameter, result } = packed.source_type()
+        let hir::Type::Function { parameter, result } = packed.source_type()
         else {
             panic!("original numeric callback source")
         };
-        assert!(crate::ir::owned::type_equal(parameter, result));
-        let ir::Type::Array { element, length } = &**parameter else {
+        assert!(crate::hir::owned::type_equal(parameter, result));
+        let hir::Type::Array { element, length } = &**parameter else {
             panic!("original symbolic array parameter: {parameter:?}")
         };
-        assert!(matches!(&**element, ir::Type::Unit));
-        assert!(matches!(&**length,ir::Type::Sum(parts) if matches!(parts.as_slice(),[ir::Type::Parameter(a),ir::Type::Parameter(b)] if a==b)),"original source retains doubled abstract numeric parameter: {length:?}");
+        assert!(matches!(&**element, hir::Type::Unit));
+        assert!(matches!(&**length,hir::Type::Sum(parts) if matches!(parts.as_slice(),[hir::Type::Parameter(a),hir::Type::Parameter(b)] if a==b)),"original source retains doubled abstract numeric parameter: {length:?}");
     }
     assert!(
         matches!((a.value(),b.value()),(Value::Function(a),Value::Function(b)) if Rc::ptr_eq(a,b)),
@@ -625,7 +634,7 @@ fn original_numeric_packed_creators_preserve_their_shared_caller_image() {
     for child in [first, second] {
         assert_eq!(program.bodies[child.body].hidden.len(), 1);
         assert_eq!(child.meanings.len(), 1);
-        assert!(crate::ir::owned::type_equal(
+        assert!(crate::hir::owned::type_equal(
             &child.meanings[0],
             a.source_type()
         ));
@@ -647,14 +656,14 @@ fn original_numeric_packed_creators_preserve_their_shared_caller_image() {
         &meanings.0,
         &Rc::new(RunMeter::new(RunLimits::default())),
         |_, ty| {
-            let ir::Type::Function { parameter, result } = &ty.0[0] else {
+            let hir::Type::Function { parameter, result } = &ty.0[0] else {
                 panic!("original parent callable capture")
             };
-            assert!(matches!(&**parameter, ir::Type::Unit));
-            let ir::Type::Packed(parts) = &**result else {
+            assert!(matches!(&**parameter, hir::Type::Unit));
+            let hir::Type::Packed(parts) = &**result else {
                 panic!("original child choice")
             };
-            let [ir::Type::Parameter(id), ir::Type::Unit] = parts.as_slice()
+            let [hir::Type::Parameter(id), hir::Type::Unit] = parts.as_slice()
             else {
                 panic!("original shared requirement")
             };
@@ -671,7 +680,7 @@ fn original_numeric_packed_creators_preserve_their_shared_caller_image() {
     assert_eq!(count, 2);
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let expected = ir::Type::Parameter(usize::MAX);
+    let expected = hir::Type::Parameter(usize::MAX);
     let fuel = machine.charged();
     let mut roots = InputRoots::collect(
         &values[0],
@@ -720,28 +729,28 @@ fn original_abstract_pack_sources_retain_shared_creator_witness_images() {
             panic!("actual packed return")
         };
         assert!(
-            matches!(actual.source_type(),ir::Type::Packed(parts) if parts.len()==2&&parts.iter().any(|part|crate::ir::owned::type_equal(part,first.source_type()))),
+            matches!(actual.source_type(),hir::Type::Packed(parts) if parts.len()==2&&parts.iter().any(|part|crate::hir::owned::type_equal(part,first.source_type()))),
             "original return adds a descriptive outer Packed layer"
         );
     }
-    let ir::Type::Function { parameter, result } = first.source_type() else {
+    let hir::Type::Function { parameter, result } = first.source_type() else {
         panic!("original packed generic function source")
     };
-    let (ir::Type::Parameter(q), ir::Type::Parameter(r)) =
+    let (hir::Type::Parameter(q), hir::Type::Parameter(r)) =
         (&**parameter, &**result)
     else {
         panic!("expected genuine residual abstract source")
     };
     assert_eq!(q, r);
-    assert!(crate::ir::owned::type_equal(
+    assert!(crate::hir::owned::type_equal(
         first.source_type(),
         second.source_type()
     ));
-    assert!(parent.meanings.iter().any(|meaning|crate::ir::owned::type_equal(meaning,first.source_type())),"original retained witness carries the whole shared abstract function image");
+    assert!(parent.meanings.iter().any(|meaning|crate::hir::owned::type_equal(meaning,first.source_type())),"original retained witness carries the whole shared abstract function image");
     let program = machine.program().unwrap();
     assert_eq!(parent.body, other.body);
     assert!(
-        matches!(other.meanings.as_slice(),[ir::Type::Function {parameter,result}] if matches!((&**parameter,&**result),(ir::Type::Parameter(a),ir::Type::Parameter(b)) if a==b&&a!=q)),
+        matches!(other.meanings.as_slice(),[hir::Type::Function {parameter,result}] if matches!((&**parameter,&**result),(hir::Type::Parameter(a),hir::Type::Parameter(b)) if a==b&&a!=q)),
         "independent creator keeps its distinct actual image"
     );
     let mut producers = 0;
@@ -751,7 +760,7 @@ fn original_abstract_pack_sources_retain_shared_creator_witness_images() {
                 if let crate::mir::Statement::Assign(
                     _,
                     crate::mir::Rvalue::Pack {
-                        tag: ir::Type::Parameter(id),
+                        tag: hir::Type::Parameter(id),
                         ..
                     },
                 ) = statement
@@ -765,7 +774,7 @@ fn original_abstract_pack_sources_retain_shared_creator_witness_images() {
     assert_eq!(producers, 2);
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let expected = ir::Type::Parameter(usize::MAX);
+    let expected = hir::Type::Parameter(usize::MAX);
     let fuel = machine.charged();
     for value in [&observed[0], &values[1]] {
         let mut roots = InputRoots::collect(
@@ -803,11 +812,11 @@ fn original_abstract_pack_sources_retain_shared_creator_witness_images() {
             .unwrap(),
         ));
     }
-    let required = |id| ir::Type::Function {
-        parameter: Box::new(ir::Type::Unit),
-        result: Box::new(ir::Type::Tuple(vec![
-            ir::Type::Packed(vec![ir::Type::Parameter(id), ir::Type::Unit]),
-            ir::Type::Packed(vec![ir::Type::Parameter(id), ir::Type::Unit]),
+    let required = |id| hir::Type::Function {
+        parameter: Box::new(hir::Type::Unit),
+        result: Box::new(hir::Type::Tuple(vec![
+            hir::Type::Packed(vec![hir::Type::Parameter(id), hir::Type::Unit]),
+            hir::Type::Packed(vec![hir::Type::Parameter(id), hir::Type::Unit]),
         ])),
     };
     for shared in [false, true] {
@@ -841,9 +850,9 @@ fn original_abstract_pack_sources_retain_shared_creator_witness_images() {
                 )?;
                 let left = usize::MAX - 1;
                 let right = usize::MAX - 2;
-                let callback = ir::Type::Function {
-                    parameter: Box::new(ir::Type::Parameter(left)),
-                    result: Box::new(ir::Type::Parameter(right)),
+                let callback = hir::Type::Function {
+                    parameter: Box::new(hir::Type::Parameter(left)),
+                    result: Box::new(hir::Type::Parameter(right)),
                 };
                 if reverse {
                     proof.retain(first.value(), &callback, &tables)?;

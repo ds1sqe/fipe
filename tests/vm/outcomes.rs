@@ -339,8 +339,8 @@ fn marked_applied_stage_converts_the_inner_call_input() {
     {
         let tables = unit.tables();
         assert!(tables.nodes.iter().any(|node|match &node.kind {
-            fipe::ir::Kind::Call {supplies,..}=>supplies.iter().any(|supply|matches!(tables.nodes[supply.value].kind,
-                fipe::ir::Kind::Enter {entry,..} if tables.entries[entry].label=="Ready")),
+            fipe::hir::Kind::Call {supplies,..}=>supplies.iter().any(|supply|matches!(tables.nodes[supply.value].kind,
+                fipe::hir::Kind::Enter {entry,..} if tables.entries[entry].label=="Ready")),
             _=>false,
         }),"actual inner receiving Enter required");
     }

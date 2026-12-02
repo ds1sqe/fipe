@@ -31,8 +31,8 @@ fn every_data_container_preserves_its_shared_identity() {
         })),
         Value::Packed(Rc::new(
             Packed::from_data(
-                ir::Type::Unit,
-                ir::Type::Parameter(3),
+                hir::Type::Unit,
+                hir::Type::Parameter(3),
                 &Value::Int(7),
             )
             .unwrap(),
@@ -223,9 +223,9 @@ fn depth_bound_and_partial_value_type_cleanup_are_stack_bounded() {
             )
             .unwrap();
             number(&mut partial, 11);
-            let mut ty = ir::Type::Unit;
+            let mut ty = hir::Type::Unit;
             for _ in 0..4096 {
-                ty = ir::Type::Not(Box::new(ty));
+                ty = hir::Type::Not(Box::new(ty));
             }
             let ty = fipe::value::Meaning::new(ty);
             type_into(&mut partial, ty.as_type());

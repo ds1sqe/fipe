@@ -37,9 +37,9 @@ fn retained_expanded_record_default_keeps_its_literal_child_source() {
         .iter()
         .position(|meaning| meaning.label == "Holder")
         .unwrap();
-    let expected = ir::Type::Function {
-        parameter: Box::new(ir::Type::Unit),
-        result: Box::new(ir::Type::Meaning {
+    let expected = hir::Type::Function {
+        parameter: Box::new(hir::Type::Unit),
+        result: Box::new(hir::Type::Meaning {
             index: holder,
             arguments: Vec::new(),
         }),
@@ -230,7 +230,7 @@ fn actual_composite_default_written_siblings_share_the_stored_initializer_value(
         .enumerate()
         .find_map(|(index, part)| {
             (part.parent.is_none()
-                && matches!(&part.schema.0[0], ir::Type::Meaning {index, ..}
+                && matches!(&part.schema.0[0], hir::Type::Meaning {index, ..}
             if program.tables.borrow().meanings[*index].label == "Holder"))
             .then_some(index)
         })
@@ -407,7 +407,7 @@ fn written_default_global_read_on_one_switch_arm_stays_conservative() {
         crate::mir::Statement::Assign(_, crate::mir::Rvalue::Use(crate::mir::Operand::Global(definition))) if *definition == written))
     };
     let root = trace.defaults.iter().position(|part| part.parent.is_none() && matches!(&part.schema.0[0],
-        ir::Type::Meaning {index, ..} if program.tables.borrow().meanings[*index].label == "Holder")).unwrap();
+        hir::Type::Meaning {index, ..} if program.tables.borrow().meanings[*index].label == "Holder")).unwrap();
     let site = trace.calls[trace.defaults[root].call].site;
     let blocks = &program.bodies[site.0].blocks;
     assert!(
@@ -518,7 +518,7 @@ fn actual_composite_default_children_keep_native_consumers_and_proof_bounds() {
     let root = trace.calls.iter().enumerate().find_map(|(index, call)| {
         matches!(&program.bodies[call.site.0].blocks[call.site.1].terminator,
             crate::mir::Terminator::Call {callee: crate::mir::Callee::Derived {kind: Derived::Default,
-                ty: ir::Type::Meaning {index, ..}}, ..} if program.tables.borrow().meanings[*index].label == "Holder")
+                ty: hir::Type::Meaning {index, ..}}, ..} if program.tables.borrow().meanings[*index].label == "Holder")
             .then_some(index)
     }).expect("actual main contains the source value-member Derived root");
     assert!(trace.calls[root].complete);

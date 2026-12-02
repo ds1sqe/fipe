@@ -1,4 +1,4 @@
-use crate::ir::{self, Type};
+use crate::hir::{self, Type};
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -111,12 +111,12 @@ pub fn type_equal(a: &Type, b: &Type) -> bool {
 
 /// Owned predicate syntax, always destroyed without recursive tree drops.
 #[derive(Default)]
-pub struct Predicates(pub(crate) Vec<crate::ir::Predicate>);
+pub struct Predicates(pub(crate) Vec<crate::hir::Predicate>);
 impl Predicates {
-    pub(crate) fn drain(predicate: &mut crate::ir::Predicate) {
+    pub(crate) fn drain(predicate: &mut crate::hir::Predicate) {
         drop(Self(alloc::vec![core::mem::replace(
             predicate,
-            crate::ir::Predicate::All(Vec::new())
+            crate::hir::Predicate::All(Vec::new())
         )]));
     }
 }
@@ -127,7 +127,7 @@ impl fmt::Debug for Predicates {
 }
 impl Drop for Predicates {
     fn drop(&mut self) {
-        use crate::ir::Predicate;
+        use crate::hir::Predicate;
         while let Some(predicate) = self.0.pop() {
             match predicate {
                 Predicate::All(parts) | Predicate::Any(parts) => {
@@ -149,17 +149,17 @@ impl Drop for Predicates {
 ///
 /// Cloning its `Rc` preserves aliases; the last owner drops the type iteratively.
 pub struct Meaning {
-    ty: ir::Type,
+    ty: hir::Type,
 }
 impl Meaning {
     /// Own an existing type tree as a hidden witness.
     #[must_use]
-    pub const fn new(ty: ir::Type) -> Self {
+    pub const fn new(ty: hir::Type) -> Self {
         Self { ty }
     }
     /// Borrow the underlying type without cloning its tree.
     #[must_use]
-    pub const fn as_type(&self) -> &ir::Type {
+    pub const fn as_type(&self) -> &hir::Type {
         &self.ty
     }
 }
@@ -170,7 +170,7 @@ impl fmt::Debug for Meaning {
 }
 impl Drop for Meaning {
     fn drop(&mut self) {
-        let root = core::mem::replace(&mut self.ty, ir::Type::Unit);
+        let root = core::mem::replace(&mut self.ty, hir::Type::Unit);
         drop(Forest(alloc::vec![root]));
     }
 }

@@ -42,13 +42,13 @@ fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
     )
     .unwrap();
     let row = &tables.dispatch[member].rows[expected.row];
-    let ir::Type::Meaning {
+    let hir::Type::Meaning {
         arguments: pattern, ..
     } = &row.receiver
     else {
         panic!("original R receiver")
     };
-    let ir::Type::Meaning {
+    let hir::Type::Meaning {
         arguments: actual, ..
     } = receiver
     else {
@@ -57,7 +57,7 @@ fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
     assert_eq!(expected.bindings.len(), 2);
     for (index, (parameter, ty)) in expected.bindings.iter().enumerate() {
         assert!(
-            matches!(pattern[index], ir::Type::Parameter(id) if id == *parameter)
+            matches!(pattern[index], hir::Type::Parameter(id) if id == *parameter)
         );
         assert_eq!(ty, &actual[index]);
     }
@@ -178,7 +178,7 @@ fn signature_result_refusal_keeps_already_copied_parameter_owned() {
         .find(|entry| entry.label == "f")
         .unwrap()
         .ty;
-    let ir::Type::Function { parameter, .. } = signature else {
+    let hir::Type::Function { parameter, .. } = signature else {
         panic!("actual callable")
     };
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
@@ -212,34 +212,34 @@ fn failed_partial_rows_and_replaced_candidates_drop_deep_bindings_iteratively()
         .stack_size(64 * 1024)
         .spawn(|| {
             // Selector cleanup stress only; these synthetic rows are never published/run.
-            let mut ty = ir::Type::Unit;
+            let mut ty = hir::Type::Unit;
             for _ in 0..20_000 {
-                ty = ir::Type::Not(Box::new(ty));
+                ty = hir::Type::Not(Box::new(ty));
             }
             let ty = Forest(vec![ty]);
-            let mut tables = ir::Tables::default();
-            let row = |parameter, argument, target| ir::DispatchRow {
+            let mut tables = hir::Tables::default();
+            let row = |parameter, argument, target| hir::DispatchRow {
                 input_contract: None,
-                ty: ir::Type::Unit,
+                ty: hir::Type::Unit,
                 declared_arity: Some(2),
-                receiver: ir::Type::Parameter(parameter),
+                receiver: hir::Type::Parameter(parameter),
                 receiver_spot: Some(1),
                 argument: Some(argument),
                 target,
             };
-            tables.dispatch.push(ir::Dispatch {
+            tables.dispatch.push(hir::Dispatch {
                 label: "cleanup-only".into(),
                 rows: vec![
-                    row(0, ir::Type::Unit, ir::Implementation::Declared(0)),
+                    row(0, hir::Type::Unit, hir::Implementation::Declared(0)),
                     row(
                         1,
-                        ir::Type::Number(0_u64.into()),
-                        ir::Implementation::Declared(1),
+                        hir::Type::Number(0_u64.into()),
+                        hir::Implementation::Declared(1),
                     ),
                     row(
                         2,
-                        ir::Type::Number(0_u64.into()),
-                        ir::Implementation::Field(0),
+                        hir::Type::Number(0_u64.into()),
+                        hir::Implementation::Field(0),
                     ),
                 ],
             });
@@ -247,7 +247,7 @@ fn failed_partial_rows_and_replaced_candidates_drop_deep_bindings_iteratively()
                 &tables,
                 0,
                 &ty.0[0],
-                Some(&ir::Type::Number(0_u64.into())),
+                Some(&hir::Type::Number(0_u64.into())),
                 Some(&Rc::new(RunMeter::new(RunLimits::default()))),
             )
             .unwrap()
@@ -260,7 +260,7 @@ fn failed_partial_rows_and_replaced_candidates_drop_deep_bindings_iteratively()
                     &tables,
                     0,
                     &ty.0[0],
-                    Some(&ir::Type::Number(0_u64.into())),
+                    Some(&hir::Type::Number(0_u64.into())),
                     Some(&Rc::new(RunMeter::new(RunLimits {
                         nodes: 30_000,
                         ..RunLimits::default()

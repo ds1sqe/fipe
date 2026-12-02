@@ -1040,8 +1040,8 @@ fn resource_tool_selected_declarations_and_codec_classification_are_real() {
     .unwrap();
     assert!(ordinary_unit.tables().nodes.iter().any(|node| matches!(
         node.kind,
-        fipe::ir::Kind::Cast {
-            row: fipe::ir::CastRow::Codec,
+        fipe::hir::Kind::Cast {
+            row: fipe::hir::CastRow::Codec,
             ..
         }
     )));

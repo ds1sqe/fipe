@@ -146,14 +146,14 @@ fn deep_indexed_patterns_use_the_original_iterative_owner() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
-            let mut pattern = crate::ir::Pattern {
+            let mut pattern = crate::hir::Pattern {
                 span: crate::token::Span::default(),
-                kind: crate::ir::PatternKind::Any,
+                kind: crate::hir::PatternKind::Any,
             };
             for _ in 0..10_000 {
-                pattern = crate::ir::Pattern {
+                pattern = crate::hir::Pattern {
                     span: crate::token::Span::default(),
-                    kind: crate::ir::PatternKind::Tag {
+                    kind: crate::hir::PatternKind::Tag {
                         meaning: 0,
                         payload: alloc::boxed::Box::new(pattern),
                     },

@@ -2,7 +2,7 @@
 //! walking with an explicit work stack: the derived members, and the
 //! pure fallback when no meaning on the walk has a written member.
 use super::{Prelude, Reason, Record, Value};
-use crate::ir;
+use crate::hir;
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::cmp::Ordering;
 
@@ -31,7 +31,7 @@ fn pairs<'a>(
             && a.fields.len() == b.fields.len())
         .then(|| a.fields.iter().zip(b.fields.iter()).collect()),
         (Value::Packed(a), Value::Packed(b)) => {
-            crate::ir::owned::type_equal(a.source_type(), b.source_type())
+            crate::hir::owned::type_equal(a.source_type(), b.source_type())
                 .then(|| alloc::vec![(a.value(), b.value())])
         }
         (Value::Function(a), Value::Function(b)) => {
@@ -142,7 +142,7 @@ enum Piece<'a> {
 ///
 /// Never: unmetered display has no charge to refuse.
 #[must_use]
-pub fn show<'a>(value: &'a Value, tables: &'a ir::Tables) -> String {
+pub fn show<'a>(value: &'a Value, tables: &'a hir::Tables) -> String {
     show_impl(value, tables, false, &mut |_| Ok(()))
         .expect("valid structural display")
 }
@@ -151,7 +151,7 @@ pub fn show<'a>(value: &'a Value, tables: &'a ir::Tables) -> String {
 /// and output growth. The caller supplies its preparation or event meter.
 pub(crate) fn show_with<'a>(
     value: &'a Value,
-    tables: &'a ir::Tables,
+    tables: &'a hir::Tables,
     charge: &mut impl FnMut(crate::meter::Charges) -> Result<(), Reason>,
 ) -> Result<String, Reason> {
     show_impl(value, tables, true, charge)
@@ -162,7 +162,7 @@ pub(crate) fn show_with<'a>(
 )]
 fn show_impl<'a>(
     value: &'a Value,
-    tables: &'a ir::Tables,
+    tables: &'a hir::Tables,
     checked: bool,
     charge: &mut impl FnMut(crate::meter::Charges) -> Result<(), Reason>,
 ) -> Result<String, Reason> {
@@ -334,13 +334,13 @@ pub(crate) enum DefaultLeaf {
 }
 
 pub(crate) fn default_leaf(
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     prelude: &Prelude,
 ) -> Option<DefaultLeaf> {
     let index = match ty {
-        ir::Type::Unit => return Some(DefaultLeaf::Unit),
-        ir::Type::Meaning { index, .. } => *index,
+        hir::Type::Unit => return Some(DefaultLeaf::Unit),
+        hir::Type::Meaning { index, .. } => *index,
         _ => return None,
     };
     Some(if Some(index) == prelude.integer {
@@ -380,8 +380,8 @@ pub(crate) fn default_leaf(
 /// `Message` for a type with no default the checker could have derived,
 /// which is a crate defect in disguise.
 pub fn default(
-    ty: &ir::Type,
-    tables: &ir::Tables,
+    ty: &hir::Type,
+    tables: &hir::Tables,
     prelude: &Prelude,
 ) -> Result<Value, Reason> {
     if let Some(leaf) = default_leaf(ty, tables, prelude) {
@@ -403,15 +403,15 @@ pub fn default(
         });
     }
     match ty {
-        ir::Type::Unit => unreachable!("classified default leaf"),
-        ir::Type::Tuple(parts) => Ok(Value::Tuple(Rc::new(
+        hir::Type::Unit => unreachable!("classified default leaf"),
+        hir::Type::Tuple(parts) => Ok(Value::Tuple(Rc::new(
             parts
                 .iter()
                 .map(|part| default(part, tables, prelude))
                 .collect::<Result<_, _>>()?,
         ))),
-        ir::Type::Array { element, length } => {
-            let ir::Type::Number(length) = &**length else {
+        hir::Type::Array { element, length } => {
+            let hir::Type::Number(length) = &**length else {
                 return Err(Reason::Message(String::from(
                     "an array length is a number",
                 )));
@@ -421,7 +421,7 @@ pub fn default(
             let element = default(element, tables, prelude)?;
             Ok(Value::seq(alloc::vec![element; length]))
         }
-        ir::Type::Meaning { index, arguments } => {
+        hir::Type::Meaning { index, arguments } => {
             let index = *index;
             let meaning = &tables.meanings[index];
             let [constructor] = meaning.constructors.as_slice() else {
@@ -458,10 +458,10 @@ pub(crate) fn packed_order(
 ) -> Option<Ordering> {
     match (a.source_type(), b.source_type()) {
         (
-            ir::Type::Meaning { index: a, .. },
-            ir::Type::Meaning { index: b, .. },
+            hir::Type::Meaning { index: a, .. },
+            hir::Type::Meaning { index: b, .. },
         ) => Some(a.cmp(b)),
-        (a, b) if crate::ir::owned::type_equal(a, b) => Some(Ordering::Equal),
+        (a, b) if crate::hir::owned::type_equal(a, b) => Some(Ordering::Equal),
         _ => None,
     }
 }

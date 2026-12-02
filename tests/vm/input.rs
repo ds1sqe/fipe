@@ -2,7 +2,7 @@
 //! makes; the run's value is that function's result.
 use super::host::{self, observe_input, Script};
 use fipe::{
-    ir,
+    hir,
     value::{Reason, Value},
     vm::{input_spot, InputError},
 };
@@ -80,7 +80,7 @@ fn the_spot_s_type_tells_a_host_how_to_decode_its_bytes() {
     let program = host::program("text.trim");
     let spot = input_spot(&program).unwrap();
     let tables = program.tables.borrow();
-    let ir::Type::Meaning { index, .. } = spot else {
+    let hir::Type::Meaning { index, .. } = spot else {
         panic!("a meaning, not {spot:?}")
     };
     assert_eq!(tables.meanings[index].label, "String");

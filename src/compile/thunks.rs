@@ -6,7 +6,7 @@ use super::{
 };
 use crate::typed::lowering::Derived;
 use crate::{
-    ir,
+    hir,
     mir::{Operand, Rvalue, Terminator},
 };
 use alloc::vec::Vec;
@@ -32,7 +32,7 @@ impl Builder<'_, '_> {
             let tables = self.tables();
             let ty = &tables.nodes[node].ty;
             let (arity, target) = match &tables.nodes[node].kind {
-                ir::Kind::Declared(index) => (
+                hir::Kind::Declared(index) => (
                     super::Lowering::arity(ty),
                     Target::Static(
                         self.declared(*index)?,
@@ -40,7 +40,7 @@ impl Builder<'_, '_> {
                         Some(node),
                     ),
                 ),
-                ir::Kind::Derived { kind, ty: on } => {
+                hir::Kind::Derived { kind, ty: on } => {
                     let mut on = self.lowering.fixed(on)?;
                     (
                         super::Lowering::arity(ty),
@@ -54,7 +54,7 @@ impl Builder<'_, '_> {
                         ),
                     )
                 }
-                ir::Kind::Constructor {
+                hir::Kind::Constructor {
                     meaning,
                     constructor,
                     fields,
@@ -93,7 +93,7 @@ impl Builder<'_, '_> {
         locals: &[Option<usize>],
         target: Target,
         receiver_spot: Option<usize>,
-        argument: Option<crate::ir::owned::Forest>,
+        argument: Option<crate::hir::owned::Forest>,
     ) -> super::Lowered<Rvalue> {
         Ok({
             let Site {
@@ -193,9 +193,9 @@ impl Builder<'_, '_> {
             // arity decides whether this is a value or a partial function.
             let target = Target::Dispatch {
                 member,
-                receiver: ir::Receiver::Value(value),
-                signature: crate::ir::owned::Forest(alloc::vec![
-                    ir::Type::Function {
+                receiver: hir::Receiver::Value(value),
+                signature: crate::hir::owned::Forest(alloc::vec![
+                    hir::Type::Function {
                         parameter: alloc::boxed::Box::new(
                             self.lowering
                                 .copied_type(&tables.nodes[value].ty)?
@@ -226,7 +226,7 @@ impl Builder<'_, '_> {
             let tables = self.tables();
             let ty = &tables.nodes[node].ty;
             let (arity, target) = match &tables.nodes[node].kind {
-                ir::Kind::Declared(index) => (
+                hir::Kind::Declared(index) => (
                     super::Lowering::arity(ty),
                     Target::Static(
                         self.declared(*index)?,
@@ -234,7 +234,7 @@ impl Builder<'_, '_> {
                         Some(node),
                     ),
                 ),
-                ir::Kind::Derived { kind, ty: on } => {
+                hir::Kind::Derived { kind, ty: on } => {
                     let mut on = self.lowering.fixed(on)?;
                     (
                         super::Lowering::arity(ty),
@@ -248,17 +248,17 @@ impl Builder<'_, '_> {
                         ),
                     )
                 }
-                ir::Kind::Dispatch { receiver, member } => (
+                hir::Kind::Dispatch { receiver, member } => (
                     super::Lowering::arity(ty),
                     Target::Dispatch {
                         member: *member,
                         receiver: receiver.clone(),
-                        signature: crate::ir::owned::Forest(alloc::vec![self
+                        signature: crate::hir::owned::Forest(alloc::vec![self
                             .lowering
                             .copied_type(ty)?]),
                     },
                 ),
-                ir::Kind::Constructor {
+                hir::Kind::Constructor {
                     meaning,
                     constructor,
                     fields,
@@ -275,7 +275,7 @@ impl Builder<'_, '_> {
             let receiver_spot = match &target {
                 Target::Dispatch {
                     member,
-                    receiver: ir::Receiver::Value(_),
+                    receiver: hir::Receiver::Value(_),
                     ..
                 } => tables.dispatch[*member]
                     .rows
@@ -332,17 +332,17 @@ impl super::Lowering<'_> {
                 return Ok(None);
             };
             let target = match selected.target {
-                ir::Implementation::Definition { index, .. } => {
+                hir::Implementation::Definition { index, .. } => {
                     self.function_body(index)?;
                     crate::mir::ReceiverTarget::Definition(index)
                 }
-                ir::Implementation::Declared(index) => {
+                hir::Implementation::Declared(index) => {
                     crate::mir::ReceiverTarget::Declared(index)
                 }
-                ir::Implementation::Derived { kind, .. } => {
+                hir::Implementation::Derived { kind, .. } => {
                     crate::mir::ReceiverTarget::Derived(kind)
                 }
-                ir::Implementation::Field(_) => return Ok(None),
+                hir::Implementation::Field(_) => return Ok(None),
             };
             match &target {
                 crate::mir::ReceiverTarget::Declared(index)
@@ -377,18 +377,18 @@ impl super::Lowering<'_> {
 
     fn receiver_adapter_prototype(
         &self,
-        target: &ir::Implementation,
-        signature: &ir::Type,
+        target: &hir::Implementation,
+        signature: &hir::Type,
         declared_arity: Option<usize>,
     ) -> super::Lowered<(
-        crate::ir::owned::Forest,
-        crate::ir::owned::Forest,
+        crate::hir::owned::Forest,
+        crate::hir::owned::Forest,
         Vec<usize>,
         Target,
     )> {
-        use crate::ir::owned::Forest;
+        use crate::hir::owned::Forest;
         match target {
-            ir::Implementation::Definition { index, .. } => {
+            hir::Implementation::Definition { index, .. } => {
                 let body = self.definitions[*index].expect("reached raw body");
                 let raw = &self.bodies[body];
                 self.charge(
@@ -423,13 +423,13 @@ impl super::Lowering<'_> {
                         raw.hidden
                             .iter()
                             .copied()
-                            .map(ir::Type::Parameter)
+                            .map(hir::Type::Parameter)
                             .collect(),
                         None,
                     ),
                 ))
             }
-            ir::Implementation::Declared(index) => {
+            hir::Implementation::Declared(index) => {
                 self.charge(0, 1, 1)?;
                 let (parameters, result) = self.signature(
                     signature,
@@ -451,7 +451,7 @@ impl super::Lowering<'_> {
                     Target::Static(callee, Vec::new(), None),
                 ))
             }
-            ir::Implementation::Derived { kind, ty } => {
+            hir::Implementation::Derived { kind, ty } => {
                 let arity = match kind {
                     Derived::Eq | Derived::Cmp => 2,
                     Derived::Show => 1,
@@ -475,7 +475,7 @@ impl super::Lowering<'_> {
                     ),
                 ))
             }
-            ir::Implementation::Field(_) => {
+            hir::Implementation::Field(_) => {
                 unreachable!("fields have no method adapter")
             }
         }
@@ -538,7 +538,7 @@ impl super::Lowering<'_> {
             let row = &tables.dispatch[adapter.member].rows[adapter.row];
             let node = self.bodies[adapter.body].node;
             let declared =
-                matches!(&row.target, ir::Implementation::Declared(_));
+                matches!(&row.target, hir::Implementation::Declared(_));
             let (parameters, mut result, mut hidden, target) = self
                 .receiver_adapter_prototype(
                     &row.target,
@@ -550,7 +550,7 @@ impl super::Lowering<'_> {
                 Some(entry) => {
                     self.charge(0, 1, 1)?;
                     let predicate =
-                        crate::ir::owned::Predicates(alloc::vec![self
+                        crate::hir::owned::Predicates(alloc::vec![self
                             .copied_predicate(
                                 &tables.entries[entry].predicate
                             )?]);
@@ -652,8 +652,8 @@ impl super::Lowering<'_> {
                     result_id += 1;
                 }
                 assert!(result_id <= used.len(), "a fresh result parameter");
-                crate::ir::owned::Forest::drain(&mut result.0[0]);
-                result.0[0] = ir::Type::Parameter(result_id);
+                crate::hir::owned::Forest::drain(&mut result.0[0]);
+                result.0[0] = hir::Type::Parameter(result_id);
                 let position = witnesses.len();
                 self.charge(0, 1, 1)?;
                 witnesses.push(result_id);
@@ -679,7 +679,7 @@ impl super::Lowering<'_> {
                     row: adapter.row,
                 },
             )?;
-            builder.spot(None, ir::Type::Parameter(fresh))?;
+            builder.spot(None, hir::Type::Parameter(fresh))?;
             for (spot, ty) in parameters.0.iter().enumerate() {
                 if spot != adapter.receiver_spot {
                     builder.spot(None, builder.lowering.copied_type(ty)?)?;
@@ -735,7 +735,7 @@ impl super::Lowering<'_> {
 
 /// Deterministic parameter order, without expanding generic templates.
 pub(super) fn type_parameters(
-    ty: &ir::Type,
+    ty: &hir::Type,
     meter: Option<&alloc::rc::Rc<crate::meter::RunMeter>>,
 ) -> super::Lowered<Vec<usize>> {
     use super::admission::charge;
@@ -746,7 +746,7 @@ pub(super) fn type_parameters(
     while let Some(ty) = pending.pop() {
         charge(meter, 0, 0, 1)?;
         let children = match ty {
-            ir::Type::Parameter(id) => {
+            hir::Type::Parameter(id) => {
                 charge(
                     meter,
                     0,
@@ -759,16 +759,16 @@ pub(super) fn type_parameters(
                 }
                 continue;
             }
-            ir::Type::Meaning { arguments, .. }
-            | ir::Type::Tuple(arguments)
-            | ir::Type::Packed(arguments)
-            | ir::Type::All(arguments)
-            | ir::Type::Sum(arguments) => arguments.as_slice(),
-            ir::Type::Array {
+            hir::Type::Meaning { arguments, .. }
+            | hir::Type::Tuple(arguments)
+            | hir::Type::Packed(arguments)
+            | hir::Type::All(arguments)
+            | hir::Type::Sum(arguments) => arguments.as_slice(),
+            hir::Type::Array {
                 element: a,
                 length: b,
             }
-            | ir::Type::Function {
+            | hir::Type::Function {
                 parameter: a,
                 result: b,
             } => {
@@ -777,12 +777,12 @@ pub(super) fn type_parameters(
                 pending.push(a);
                 continue;
             }
-            ir::Type::Not(inner) => {
+            hir::Type::Not(inner) => {
                 charge(meter, 0, 1, 1)?;
                 pending.push(inner);
                 continue;
             }
-            ir::Type::Unit | ir::Type::Number(_) | ir::Type::Session(_) => {
+            hir::Type::Unit | hir::Type::Number(_) | hir::Type::Session(_) => {
                 continue
             }
         };
@@ -799,7 +799,7 @@ pub(super) fn type_parameters(
 
 /// Exactly the original meaning variables an input Function entry executes.
 pub(super) fn input_parameters(
-    predicate: &ir::Predicate,
+    predicate: &hir::Predicate,
     meter: Option<&alloc::rc::Rc<crate::meter::RunMeter>>,
 ) -> super::Lowered<Vec<usize>> {
     use super::admission::charge;
@@ -810,7 +810,7 @@ pub(super) fn input_parameters(
     while let Some((part, entry)) = pending.pop() {
         charge(meter, 0, 0, 1)?;
         if entry {
-            if let ir::Predicate::Function { parameter, result } = part {
+            if let hir::Predicate::Function { parameter, result } = part {
                 charge(meter, 0, 2, 2)?;
                 pending.extend([
                     (result.as_ref(), true),
@@ -818,7 +818,7 @@ pub(super) fn input_parameters(
                         parameter.as_ref(),
                         matches!(
                             parameter.as_ref(),
-                            ir::Predicate::Function { .. }
+                            hir::Predicate::Function { .. }
                         ),
                     ),
                 ]);
@@ -826,7 +826,7 @@ pub(super) fn input_parameters(
             continue;
         }
         match part {
-            ir::Predicate::All(parts) | ir::Predicate::Any(parts) => {
+            hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
                 charge(
                     meter,
                     0,
@@ -835,11 +835,11 @@ pub(super) fn input_parameters(
                 )?;
                 pending.extend(parts.iter().rev().map(|part| (part, false)));
             }
-            ir::Predicate::Not(inner) => {
+            hir::Predicate::Not(inner) => {
                 charge(meter, 0, 1, 1)?;
                 pending.push((inner, false));
             }
-            ir::Predicate::Test { meanings, .. } => {
+            hir::Predicate::Test { meanings, .. } => {
                 charge(
                     meter,
                     0,
@@ -863,7 +863,8 @@ pub(super) fn input_parameters(
                     }
                 }
             }
-            ir::Predicate::Function { .. } | ir::Predicate::Nonzero { .. } => {}
+            hir::Predicate::Function { .. }
+            | hir::Predicate::Nonzero { .. } => {}
         }
     }
     Ok(found)

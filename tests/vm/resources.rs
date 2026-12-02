@@ -3,6 +3,7 @@ use super::{check, lex, parse, Declarations, Machine, Outcome, Value};
 use fipe::{
     compile,
     embed::Reply,
+    hir,
     value::resource::{ResourceDomain, ResourceError, ResourceType},
 };
 use std::rc::Rc;
@@ -418,7 +419,7 @@ fn resource_reply_uses_frozen_fields_and_frozen_error_site() {
             .unwrap()
     };
     program.tables.borrow_mut().meanings[boxed].constructors[0].fields[0].ty =
-        fipe::ir::Type::Unit;
+        fipe::hir::Type::Unit;
     let value = Value::Record(Rc::new(fipe::value::Record {
         meaning: boxed,
         constructor: 0,
@@ -1029,8 +1030,7 @@ fn resource_free_unfixed_session_result_rejects_foreign_carrier_but_admits_data(
                     ..
                 } = &block.terminator
                 {
-                    if let fipe::ir::Type::Session(slot) = body.locals[*dest].ty
-                    {
+                    if let hir::Type::Session(slot) = body.locals[*dest].ty {
                         assert!(consumer.tables.borrow().session_meanings
                             [slot]
                             .is_none());
@@ -1501,7 +1501,7 @@ fn resource_named_packed_echo_admits_the_checked_alias_without_opaque_bypass() {
             {
                 let tables = program.tables.borrow();
                 if tables.declarations[*declaration].label == "echo" {
-                    let fipe::ir::Type::Meaning { index, .. } =
+                    let fipe::hir::Type::Meaning { index, .. } =
                         &body.locals[*dest].ty
                     else {
                         panic!("named packed boundary must lower to Meaning")
@@ -2080,8 +2080,8 @@ fn wrapper_owned_equality_retains_aliases(expression: &str) {
             .position(|meaning| meaning.label == "Key")
             .unwrap();
         let target = tables.dispatch.iter().filter(|member| member.label == "eq").flat_map(|member| &member.rows).find_map(|row| {
-        if matches!(row.receiver, fipe::ir::Type::Meaning { index, .. } if index == key) {
-            if let fipe::ir::Implementation::Declared(declaration) = row.target { return Some(declaration); }
+        if matches!(row.receiver, fipe::hir::Type::Meaning { index, .. } if index == key) {
+            if let fipe::hir::Implementation::Declared(declaration) = row.target { return Some(declaration); }
         }
         None
     }).expect("wrapper-owned supplied equality row");
@@ -2164,7 +2164,7 @@ fn assert_generic_value_dispatch(setup: &fipe::mir::Program) {
                 ..
             } = &block.terminator
             {
-                if let fipe::ir::Type::Parameter(parameter) =
+                if let fipe::hir::Type::Parameter(parameter) =
                     body.locals[*local].ty
                 {
                     weak.push(parameter);
@@ -2177,7 +2177,7 @@ fn assert_generic_value_dispatch(setup: &fipe::mir::Program) {
 
 #[test]
 fn resource_descriptive_source_and_target_cannot_authorize_a_member_effect() {
-    use fipe::ir::Type;
+    use fipe::hir::Type;
     use fipe::value::Packed;
     let header = "pub type resource Rd<T>\npub give: Eq\npub after: () -> Bool\nimpl Rd<a>: Eq { eq: Self -> (self: Self) -> Bool }";
     let source = "use csv\nordinary: Integer -> Integer = x => x\nkeep: csv.Rd<()> -> csv.Rd<()> = x => x\ntype Wrap<T>: Eq { value: T }\nimpl Wrap<a>: Eq { eq = other self => csv.after () }\nx: Eq = csv.give\nx == x";
@@ -2276,11 +2276,11 @@ fn resource_data_constructor_rejects_hidden_aliases_without_taking_payload_owner
             },
             guards: vec![],
         }));
-        let mut source = fipe::ir::Type::Unit;
-        let mut target = fipe::ir::Type::Unit;
+        let mut source = fipe::hir::Type::Unit;
+        let mut target = fipe::hir::Type::Unit;
         for _ in 0..4096 {
-            source = fipe::ir::Type::Not(Box::new(source));
-            target = fipe::ir::Type::Not(Box::new(target));
+            source = fipe::hir::Type::Not(Box::new(source));
+            target = fipe::hir::Type::Not(Box::new(target));
         }
         assert!(Packed::from_data(source, target, &payload).is_none());
         let Value::Function(retained) = payload else {
@@ -2296,8 +2296,8 @@ fn resource_data_constructor_rejects_hidden_aliases_without_taking_payload_owner
         );
     }
     assert!(Packed::from_data(
-        fipe::ir::Type::Unit,
-        fipe::ir::Type::Unit,
+        fipe::hir::Type::Unit,
+        fipe::hir::Type::Unit,
         &Value::Int(7)
     )
     .is_some());
@@ -2464,18 +2464,18 @@ fn resource_derived_record_and_structural_array_packs_preserve_full_sources() {
         let Outcome::Request(fipe::embed::Request::Call { declaration, arguments, .. }) = machine.reply(&program, Reply::Value(Ok(alias.clone()))) else { panic!("echo") };
         assert_eq!(program.tables.borrow().declarations[declaration].label, "echo");
         let [value @ Value::Packed(packed)] = arguments.as_slice() else { panic!("actual checked pack") };
-        let fipe::ir::Type::Meaning { index, arguments } = packed.target_type() else { panic!("Eq target") };
+        let fipe::hir::Type::Meaning { index, arguments } = packed.target_type() else { panic!("Eq target") };
         assert_eq!(program.tables.borrow().meanings[*index].label, "Eq");
         assert!(arguments.is_empty());
         let inner = if record {
-            let fipe::ir::Type::Meaning { index, arguments } = packed.source_type() else { panic!("full Pair source") };
+            let fipe::hir::Type::Meaning { index, arguments } = packed.source_type() else { panic!("full Pair source") };
             assert_eq!(program.tables.borrow().meanings[*index].label, "Pair");
             assert_eq!(arguments.len(), 1);
             let Value::Record(payload) = packed.value() else { panic!("record payload") };
             assert_eq!(payload.fields.len(), 1);
             &payload.fields[0]
         } else {
-            assert!(matches!(packed.source_type(), fipe::ir::Type::Array { .. }));
+            assert!(matches!(packed.source_type(), fipe::hir::Type::Array { .. }));
             let Value::Seq(payload) = packed.value() else { panic!("array payload") };
             assert_eq!(payload.len(), 1);
             &payload[0]
@@ -2490,7 +2490,7 @@ fn resource_derived_record_and_structural_array_packs_preserve_full_sources() {
 #[test]
 fn resource_packed_phantom_indices_are_checked_before_static_wrapper_priority()
 {
-    use fipe::{ir::Type, value::Packed};
+    use fipe::{hir::Type, value::Packed};
     let header = "pub type Key<T>: Eq\npub give: Key<Integer>\nimpl Key<a>: Eq { eq: Self -> (self: Self) -> Bool }";
     let program = program(header, "use csv\nsame: Eq a => a -> a -> Bool = lhs rhs => lhs == rhs\nx = csv.give\nsame x x");
     let (key, integer, expected_eq) = {
@@ -2505,7 +2505,7 @@ fn resource_packed_phantom_indices_are_checked_before_static_wrapper_priority()
         let key = index("Key");
         let expected = tables.dispatch.iter().filter(|member| member.label == "eq").flat_map(|member| &member.rows).find_map(|row| {
             if matches!(row.receiver, Type::Meaning { index, .. } if index == key) {
-                if let fipe::ir::Implementation::Declared(declaration) = row.target { return Some(declaration); }
+                if let fipe::hir::Implementation::Declared(declaration) = row.target { return Some(declaration); }
             }
             None
         }).expect("Key's supplied eq row");
@@ -2634,7 +2634,7 @@ fn resource_packed_closed_field_contract_is_captured_before_request() {
             .unwrap();
         assert_eq!(
             packed.target_type(),
-            &fipe::ir::Type::Meaning {
+            &fipe::hir::Type::Meaning {
                 index: key,
                 arguments: vec![]
             }
@@ -2652,7 +2652,7 @@ fn resource_packed_closed_field_contract_is_captured_before_request() {
 
 #[test]
 fn resource_packed_invalid_other_index_is_rejected_before_retained_own_eq() {
-    use fipe::{ir::Type, value::Packed};
+    use fipe::{hir::Type, value::Packed};
     let header = "pub type Key<T>: Eq\npub left: Key<Integer>\npub right: Key<Integer>\nimpl Key<a>: Eq { eq: Self -> (self: Self) -> Bool }";
     let program =
         program(header, "use csv\nsame: Eq a => a -> a -> Bool = lhs rhs => lhs == rhs\nx = csv.left\ny = csv.right\nsame x y");
@@ -2670,7 +2670,7 @@ fn resource_packed_invalid_other_index_is_rejected_before_retained_own_eq() {
             .unwrap();
         let eq = tables.dispatch.iter().filter(|member| member.label == "eq").flat_map(|member| &member.rows).find_map(|row| {
             if matches!(row.receiver, Type::Meaning { index, .. } if index == key) {
-                if let fipe::ir::Implementation::Declared(declaration) = row.target { return Some(declaration); }
+                if let fipe::hir::Implementation::Declared(declaration) = row.target { return Some(declaration); }
             }
             None
         }).unwrap();
@@ -2752,7 +2752,7 @@ fn resource_packed_invalid_other_index_is_rejected_before_retained_own_eq() {
 
 #[test]
 fn resource_packed_opened_eq_checks_other_source_before_unequal_shortcut() {
-    use fipe::{ir::Type, value::Packed};
+    use fipe::{hir::Type, value::Packed};
     let header = "pub type resource Rd<T>\npub left: Eq\npub right: Eq\nimpl Rd<a>: Eq { eq: Self -> (self: Self) -> Bool }";
     let source = "use csv\nkeep: csv.Rd<()> -> csv.Rd<()> = x => x\ntext: String -> String = x => x\ninteger: Integer -> Integer = x => x\nx = csv.left\ny = csv.right\nx == y";
     let program = program(header, source);
@@ -2993,7 +2993,7 @@ fn packed_converter_calibration_result(
     program: &fipe::mir::Program,
     request: &fipe::embed::Request,
     label: &str,
-) -> fipe::ir::Type {
+) -> fipe::hir::Type {
     let fipe::embed::Request::Call { declaration, .. } = request else {
         panic!("expected {label} call");
     };
@@ -3002,7 +3002,7 @@ fn packed_converter_calibration_result(
     assert_eq!(tables.namespaces[declared.namespace], "csv");
     assert_eq!(declared.label, label);
     if label == "make" {
-        let fipe::ir::Type::Function { result, .. } = &declared.ty else {
+        let fipe::hir::Type::Function { result, .. } = &declared.ty else {
             panic!("make declaration is a function");
         };
         result.as_ref().clone()
@@ -3023,7 +3023,7 @@ fn packed_converter_calibration_new_entry(
 
 fn packed_converter_calibration_witness(
     seed: &fipe::mir::Program,
-    expected: &fipe::ir::Type,
+    expected: &fipe::hir::Type,
 ) -> ResourceType {
     let mut calibration = Machine::new(None);
     let Outcome::Request(request) = calibration.run(seed) else {
@@ -3043,8 +3043,8 @@ fn packed_converter_calibration_witness(
 fn packed_converter_calibration_wrap(
     converter: &fipe::mir::Program,
     factory: &fipe::mir::Program,
-    input: &fipe::ir::Type,
-    expected: &fipe::ir::Type,
+    input: &fipe::hir::Type,
+    expected: &fipe::hir::Type,
     fresh: &Value,
 ) -> Rc<fipe::value::Packed> {
     assert!(fipe::value::Packed::from_data(
@@ -3076,9 +3076,9 @@ fn packed_converter_calibration_wrap(
 
 fn packed_converter_calibration_input(
     converter: &fipe::mir::Program,
-) -> fipe::ir::Type {
+) -> fipe::hir::Type {
     use fipe::{
-        ir::Type,
+        hir::Type,
         mir::{Rvalue, Statement},
     };
     let input = fipe::vm::input_spot(converter).unwrap();
@@ -3127,7 +3127,7 @@ fn resource_packed_converter_calibration_uses_a_new_entry() {
     let expected =
         packed_converter_calibration_result(&factory, &request, "make");
     assert!(
-        matches!(&expected, fipe::ir::Type::Packed(parts) if parts.len() == 2 && parts.contains(&input)),
+        matches!(&expected, fipe::hir::Type::Packed(parts) if parts.len() == 2 && parts.contains(&input)),
         "actual Packed alternatives: {expected:?}"
     );
     assert_eq!(
@@ -3307,7 +3307,7 @@ fn resource_projection_fresh_packed_factory_has_no_seed_witness() {
         }
     }
     assert!(
-        matches!(&expected, fipe::ir::Type::Packed(parts) if parts.first() == Some(&input))
+        matches!(&expected, fipe::hir::Type::Packed(parts) if parts.first() == Some(&input))
     );
     let mut awaiting = Machine::new(None);
     let mut entries = Vec::new();
@@ -3513,7 +3513,7 @@ fn projection_function_free_shape(header: &str, program: &fipe::mir::Program) {
     assert!(
         matches!(
             &program.bodies[program.main].locals[0].ty,
-            fipe::ir::Type::Function { .. }
+            fipe::hir::Type::Function { .. }
         ),
         "whole Function caller result"
     );
@@ -3638,7 +3638,7 @@ fn resource_projection_snapshot_and_context_identity_are_frozen() {
     {
         let mut tables = first.tables.borrow_mut();
         tables.meanings[envelope].constructors[0].fields[0].ty =
-            fipe::ir::Type::Unit;
+            fipe::hir::Type::Unit;
         tables.meanings[rd].resource = false;
     }
     assert_eq!(
@@ -4268,13 +4268,13 @@ fn assert_packed_route_types(
     alias: &Value,
 ) {
     let tables = machine.program().unwrap().tables.borrow();
-    let fipe::ir::Type::Meaning { index, arguments } = packed.source_type()
+    let fipe::hir::Type::Meaning { index, arguments } = packed.source_type()
     else {
         panic!("full Rd source")
     };
     assert_eq!(tables.meanings[*index].label, "Rd");
-    assert_eq!(arguments, &[fipe::ir::Type::Unit]);
-    let fipe::ir::Type::Meaning { index, arguments } = packed.target_type()
+    assert_eq!(arguments, &[fipe::hir::Type::Unit]);
+    let fipe::hir::Type::Meaning { index, arguments } = packed.target_type()
     else {
         panic!("named Key target")
     };
@@ -4306,7 +4306,7 @@ fn assert_packed_route_destination(program: &fipe::mir::Program) {
             if tables.declarations[*declaration].label != "echo" {
                 continue;
             }
-            let fipe::ir::Type::Meaning { index, arguments } =
+            let fipe::hir::Type::Meaning { index, arguments } =
                 &body.locals[*dest].ty
             else {
                 panic!("actual named echo destination")
@@ -4375,7 +4375,7 @@ fn packed_route_consumer(
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
     let program = compile::compile(report.unit.as_ref().unwrap());
     assert!(!program.inits.is_empty(), "real module-init sentinel");
-    let fipe::ir::Type::Meaning { index, arguments } =
+    let fipe::hir::Type::Meaning { index, arguments } =
         fipe::vm::input_spot(&program).unwrap()
     else {
         panic!("actual named Key input")
@@ -4474,8 +4474,8 @@ fn resource_named_packed_forked_input_refuses_before_real_init() {
 
 fn ordinary_array_echo_types(
     program: &fipe::mir::Program,
-) -> (fipe::ir::Type, fipe::ir::Type) {
-    use fipe::ir::Type;
+) -> (fipe::hir::Type, fipe::hir::Type) {
+    use fipe::hir::Type;
     let tables = program.tables.borrow();
     assert!(
         !tables.has_resources,
@@ -4534,8 +4534,8 @@ fn ordinary_array_echo_types(
 
 fn assert_ordinary_array_echo_value(
     value: &Value,
-    source: &fipe::ir::Type,
-    target: &fipe::ir::Type,
+    source: &fipe::hir::Type,
+    target: &fipe::hir::Type,
 ) {
     let Value::Packed(packed) = value else {
         panic!("actual checker-produced structural Packed")
@@ -4719,7 +4719,7 @@ fn written_resource_request(
 }
 
 fn written_resource_open_argument(machine: &Machine, expected: &str) {
-    use fipe::ir::Type;
+    use fipe::hir::Type;
     let tables = machine.program().unwrap().tables.borrow();
     let declarations: Vec<_> = tables
         .declarations

@@ -2,7 +2,7 @@ use super::{meaning, unit};
 use alloc::rc::Rc;
 use core::cmp::Ordering;
 use fipe::{
-    ir,
+    hir,
     value::{structural, Prelude, Record, Value},
 };
 
@@ -48,11 +48,11 @@ fn show_writes_the_language_spelling() {
     assert_eq!(show(&prelude.bool(true)), "True");
     assert_eq!(show(&prelude.ordering(Ordering::Less)), "Less");
     let packed = fipe::value::Packed::from_data(
-        ir::Type::Meaning {
+        hir::Type::Meaning {
             index: meaning(&tables, "Integer"),
             arguments: vec![],
         },
-        ir::Type::Meaning {
+        hir::Type::Meaning {
             index: meaning(&tables, "Eq"),
             arguments: vec![],
         },
@@ -126,32 +126,32 @@ fn defaults_follow_the_type() {
     let unit = unit();
     let tables = unit.tables();
     let prelude = Prelude::new(&tables);
-    let named = |label: &str| ir::Type::Meaning {
+    let named = |label: &str| hir::Type::Meaning {
         index: meaning(&tables, label),
         arguments: vec![],
     };
     let default =
-        |ty: &ir::Type| structural::default(ty, &tables, &prelude).unwrap();
+        |ty: &hir::Type| structural::default(ty, &tables, &prelude).unwrap();
     assert_eq!(default(&named("Integer")), Value::Int(0));
     assert_eq!(default(&named("F64")), Value::F64(0.0));
     assert_eq!(default(&named("F32")), Value::F32(0.0));
     assert_eq!(default(&named("String")), Value::text(""));
     assert_eq!(
-        default(&ir::Type::Meaning {
+        default(&hir::Type::Meaning {
             index: meaning(&tables, "Vec"),
             arguments: vec![named("Integer")]
         }),
         Value::seq(vec![])
     );
     assert_eq!(
-        default(&ir::Type::Meaning {
+        default(&hir::Type::Meaning {
             index: meaning(&tables, "Maybe"),
             arguments: vec![named("Integer")]
         }),
         prelude.nothing()
     );
     assert_eq!(default(&named("Bool")), prelude.bool(false));
-    assert_eq!(default(&ir::Type::Unit), Value::Unit);
+    assert_eq!(default(&hir::Type::Unit), Value::Unit);
     assert_eq!(
         default(&named("Point")),
         record(
@@ -161,12 +161,12 @@ fn defaults_follow_the_type() {
         )
     );
     assert_eq!(
-        default(&ir::Type::Tuple(vec![named("Integer"), named("String")])),
+        default(&hir::Type::Tuple(vec![named("Integer"), named("String")])),
         Value::Tuple(Rc::new(vec![Value::Int(0), Value::text("")]))
     );
-    let three = ir::Type::Array {
+    let three = hir::Type::Array {
         element: Box::new(named("Integer")),
-        length: Box::new(ir::Type::Number(fipe::token::Magnitude::from(3))),
+        length: Box::new(hir::Type::Number(fipe::token::Magnitude::from(3))),
     };
     assert_eq!(
         default(&three),
@@ -178,16 +178,17 @@ fn defaults_follow_the_type() {
 #[test]
 fn packed_equality_uses_full_source_but_not_target_metadata() {
     use fipe::value::Packed;
-    let source = ir::Type::Tuple(vec![ir::Type::Parameter(0), ir::Type::Unit]);
+    let source =
+        hir::Type::Tuple(vec![hir::Type::Parameter(0), hir::Type::Unit]);
     let payload = Value::Tuple(Rc::new(vec![Value::Int(7), Value::Unit]));
     let pack = |source, target| {
         Value::Packed(Rc::new(
             Packed::from_data(source, target, &payload).unwrap(),
         ))
     };
-    let a = pack(source.clone(), ir::Type::Unit);
-    let b = pack(source.clone(), ir::Type::Parameter(1));
-    let c = pack(source.clone(), ir::Type::Session(2));
+    let a = pack(source.clone(), hir::Type::Unit);
+    let b = pack(source.clone(), hir::Type::Parameter(1));
+    let c = pack(source.clone(), hir::Type::Session(2));
     assert_eq!(a, b);
     assert_eq!(b, c);
     assert_eq!(a, c);
@@ -195,15 +196,15 @@ fn packed_equality_uses_full_source_but_not_target_metadata() {
     assert_ne!(
         a,
         pack(
-            ir::Type::Tuple(vec![ir::Type::Parameter(1), ir::Type::Unit]),
-            ir::Type::Unit
+            hir::Type::Tuple(vec![hir::Type::Parameter(1), hir::Type::Unit]),
+            hir::Type::Unit
         )
     );
     let Value::Packed(packed) = &b else {
         unreachable!()
     };
     assert_eq!(packed.source_type(), &source);
-    assert_eq!(packed.target_type(), &ir::Type::Parameter(1));
+    assert_eq!(packed.target_type(), &hir::Type::Parameter(1));
     assert_eq!(packed.value(), &payload);
     let cloned = packed.as_ref().clone();
     assert_eq!(cloned, **packed);
@@ -215,23 +216,23 @@ fn packed_order_preserves_nominal_head_payload_order_and_same_structural_source(
     use fipe::value::Packed;
     let pack = |source, value| {
         Value::Packed(Rc::new(
-            Packed::from_data(source, ir::Type::Unit, &Value::Int(value))
+            Packed::from_data(source, hir::Type::Unit, &Value::Int(value))
                 .unwrap(),
         ))
     };
-    let nominal = |index, argument| ir::Type::Meaning {
+    let nominal = |index, argument| hir::Type::Meaning {
         index,
         arguments: vec![argument],
     };
-    let a = pack(nominal(3, ir::Type::Unit), 1);
-    let b = pack(nominal(3, ir::Type::Parameter(0)), 2);
+    let a = pack(nominal(3, hir::Type::Unit), 1);
+    let b = pack(nominal(3, hir::Type::Parameter(0)), 2);
     assert_ne!(a, b);
     assert_eq!(structural::cmp(&a, &b), Ordering::Less);
     assert_eq!(
-        structural::cmp(&b, &pack(nominal(4, ir::Type::Unit), 0)),
+        structural::cmp(&b, &pack(nominal(4, hir::Type::Unit), 0)),
         Ordering::Less
     );
-    let source = ir::Type::Tuple(vec![ir::Type::Unit]);
+    let source = hir::Type::Tuple(vec![hir::Type::Unit]);
     assert_eq!(
         structural::cmp(&pack(source.clone(), 1), &pack(source, 2)),
         Ordering::Less
@@ -240,14 +241,14 @@ fn packed_order_preserves_nominal_head_payload_order_and_same_structural_source(
 
 #[test]
 fn packed_deep_metadata_clone_and_last_drop_use_guarded_ownership() {
-    let mut source = ir::Type::Unit;
-    let mut target = ir::Type::Unit;
+    let mut source = hir::Type::Unit;
+    let mut target = hir::Type::Unit;
     for _ in 0..4096 {
-        source = ir::Type::Function {
+        source = hir::Type::Function {
             parameter: alloc::boxed::Box::new(source),
-            result: alloc::boxed::Box::new(ir::Type::Unit),
+            result: alloc::boxed::Box::new(hir::Type::Unit),
         };
-        target = ir::Type::Not(alloc::boxed::Box::new(target));
+        target = hir::Type::Not(alloc::boxed::Box::new(target));
     }
     let packed =
         fipe::value::Packed::from_data(source, target, &Value::Int(7)).unwrap();
@@ -266,8 +267,8 @@ fn packed_data_constructor_visits_shared_payload_allocations_once() {
     }
     // Forty-eight shared levels represent 2^48 leaves, but only 48 allocations.
     let packed = fipe::value::Packed::from_data(
-        ir::Type::Unit,
-        ir::Type::Unit,
+        hir::Type::Unit,
+        hir::Type::Unit,
         &payload,
     )
     .unwrap();

@@ -524,7 +524,7 @@ impl Case<'_> {
         result: Result<Value, fipe::vm::Fault>,
         final_span: Span,
         boundary: Option<usize>,
-        tables: &fipe::ir::Tables,
+        tables: &fipe::hir::Tables,
     ) -> Result<(), Failure> {
         match result {
             Ok(value) if Prelude::new(tables).is_true(&value) => Ok(()),

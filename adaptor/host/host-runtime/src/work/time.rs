@@ -7,7 +7,7 @@ use super::{
 use crate::time::{ClockDomain, Error, Failure};
 use fipe::{
     admission::Invocation,
-    ir::Type,
+    hir::Type,
     value::{resource::ResourceType, Record, Value},
 };
 use std::rc::Rc;

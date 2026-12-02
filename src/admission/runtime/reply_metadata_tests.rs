@@ -38,7 +38,7 @@ fn reply_collection_refusal_stays_invalid_reply_and_keeps_waiting() {
     // collection metadata, so this refusal cannot come from the first fit.
     let original = crate::admission::machine::replace_pending_result(
         &mut owner.machine,
-        crate::ir::Type::Unit,
+        crate::hir::Type::Unit,
     );
     let before = alloc::format!("{:?}", owner.machine);
     assert_eq!(

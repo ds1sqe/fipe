@@ -2,7 +2,7 @@
 use super::Lowering;
 use crate::typed::lowering::Derived;
 use crate::{
-    ir,
+    hir,
     mir::{self, Operand, Rvalue, Statement, Terminator},
 };
 use alloc::{collections::BTreeMap, vec::Vec};
@@ -47,13 +47,13 @@ pub(super) struct Builder<'l, 'a> {
 }
 
 /// A recorded instantiation and its source site.
-type CreationSite = ((usize, usize), ir::Instantiation);
+type CreationSite = ((usize, usize), hir::Instantiation);
 
 impl Drop for Builder<'_, '_> {
     fn drop(&mut self) {
         if self.lowering.admission_meter.is_some() {
             for local in &mut self.locals {
-                crate::ir::owned::Forest::drain(&mut local.ty);
+                crate::hir::owned::Forest::drain(&mut local.ty);
             }
             for block in &mut self.blocks {
                 for statement in &mut block.statements {
@@ -73,13 +73,13 @@ impl<'l, 'a> Builder<'l, 'a> {
     pub(super) fn new(
         lowering: &'l mut Lowering<'a>,
         node: usize,
-        result: ir::Type,
+        result: hir::Type,
         hidden: Vec<usize>,
         captured: Vec<usize>,
     ) -> super::Lowered<Self> {
         Ok({
             if let Err(bound) = lowering.charge(1, 2, 1) {
-                drop(crate::ir::owned::Forest(alloc::vec![result]));
+                drop(crate::hir::owned::Forest(alloc::vec![result]));
                 return Err(bound);
             }
             Self {
@@ -151,7 +151,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         Ok(found)
     }
 
-    pub(super) fn tables(&self) -> &'a ir::Tables {
+    pub(super) fn tables(&self) -> &'a hir::Tables {
         self.lowering.tables
     }
 
@@ -159,7 +159,7 @@ impl<'l, 'a> Builder<'l, 'a> {
     pub(super) fn spot(
         &mut self,
         slot: Option<usize>,
-        ty: ir::Type,
+        ty: hir::Type,
     ) -> super::Lowered<usize> {
         Ok({
             debug_assert_eq!(self.locals.len(), self.arity + 1);
@@ -174,12 +174,12 @@ impl<'l, 'a> Builder<'l, 'a> {
 
     pub(super) fn local(
         &mut self,
-        ty: ir::Type,
+        ty: hir::Type,
         slot: Option<usize>,
     ) -> super::Lowered<usize> {
         Ok({
             if let Err(bound) = self.lowering.charge(1, 1, 1) {
-                drop(crate::ir::owned::Forest(alloc::vec![ty]));
+                drop(crate::hir::owned::Forest(alloc::vec![ty]));
                 return Err(bound);
             }
             self.locals.push(mir::Local { ty, slot });
@@ -231,11 +231,11 @@ impl<'l, 'a> Builder<'l, 'a> {
     }
 
     /// The meanings a closure made here hands its body: the frame's own.
-    pub(super) fn inherited(&self) -> Vec<ir::Type> {
+    pub(super) fn inherited(&self) -> Vec<hir::Type> {
         self.hidden
             .iter()
             .copied()
-            .map(ir::Type::Parameter)
+            .map(hir::Type::Parameter)
             .collect()
     }
 
@@ -245,11 +245,11 @@ impl<'l, 'a> Builder<'l, 'a> {
             self.lowering.charge(0, 1, 1)?;
             self.blocks[self.current].charged.push(node);
             let target = match &self.tables().nodes[node].kind {
-                ir::Kind::Declared(index) => {
-                    Some(ir::Implementation::Declared(*index))
+                hir::Kind::Declared(index) => {
+                    Some(hir::Implementation::Declared(*index))
                 }
-                ir::Kind::Definition { index, .. } => {
-                    Some(ir::Implementation::Definition {
+                hir::Kind::Definition { index, .. } => {
+                    Some(hir::Implementation::Definition {
                         index: *index,
                         meanings: Vec::new(),
                     })
@@ -270,7 +270,7 @@ impl<'l, 'a> Builder<'l, 'a> {
     fn record_contract_target(
         &mut self,
         node: usize,
-        target: &ir::Implementation,
+        target: &hir::Implementation,
         mut operation: crate::capture::Operation,
     ) -> super::Lowered<()> {
         let result = (|| {
@@ -308,12 +308,16 @@ impl<'l, 'a> Builder<'l, 'a> {
                     }
                     matched = match (&selected.target, target) {
                         (
-                            ir::Implementation::Declared(a),
-                            ir::Implementation::Declared(b),
+                            hir::Implementation::Declared(a),
+                            hir::Implementation::Declared(b),
                         )
                         | (
-                            ir::Implementation::Definition { index: a, .. },
-                            ir::Implementation::Definition { index: b, .. },
+                            hir::Implementation::Definition {
+                                index: a, ..
+                            },
+                            hir::Implementation::Definition {
+                                index: b, ..
+                            },
                         ) => a == b,
                         _ => false,
                     };
@@ -373,7 +377,7 @@ impl<'l, 'a> Builder<'l, 'a> {
             match callee {
                 mir::Callee::Host(index) => self.record_contract_target(
                     node,
-                    &ir::Implementation::Declared(*index),
+                    &hir::Implementation::Declared(*index),
                     crate::capture::Operation::Call {
                         block: self.current,
                     },
@@ -384,7 +388,7 @@ impl<'l, 'a> Builder<'l, 'a> {
                         if self.lowering.definitions[index] == Some(*body) {
                             self.record_contract_target(
                                 node,
-                                &ir::Implementation::Definition {
+                                &hir::Implementation::Definition {
                                     index,
                                     meanings: Vec::new(),
                                 },
@@ -559,7 +563,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         &mut self,
         mut rvalue: Rvalue,
         dest: Option<usize>,
-        ty: &ir::Type,
+        ty: &hir::Type,
         node: usize,
     ) -> super::Lowered<Operand> {
         Ok({

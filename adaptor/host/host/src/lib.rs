@@ -48,7 +48,7 @@ use fipe::{
     },
     decl::Declarations,
     embed::{Outcome, Reply},
-    ir,
+    hir::{self, Tables},
     library::{Prepared, Source},
     mir::Program,
     value::{Prelude, Reason, Value},
@@ -752,7 +752,7 @@ impl Host {
     /// Drive the engine: the parked call's reply once its job has
     /// published and been joined, built over the run's `tables`; `None`
     /// while it is not ready or nothing is parked.
-    pub fn poll(&mut self, tables: &ir::Tables) -> Option<Reply> {
+    pub fn poll(&mut self, tables: &hir::Tables) -> Option<Reply> {
         self.time.poll(tables)
     }
 
@@ -923,7 +923,7 @@ pub fn input(
         // `U8` lowers to `Integer` with its limit as an entry, so a
         // `Vec<U8>` spot is a vector of integers here.
         Some("Vec")
-            if matches!(&spot, ir::Type::Meaning { arguments, .. }
+            if matches!(&spot, hir::Type::Meaning { arguments, .. }
                 if arguments.first().and_then(|element| {
                     prelude_label(&tables, element)
                 }) == Some("Integer")) =>
@@ -999,7 +999,7 @@ pub fn refusal(program: &Program, reason: &str) -> Fault {
 /// The exit code of a run that ended: 0 a value, 1 an `Err` value or
 /// a Fault.
 #[must_use]
-pub fn exit_code(result: &Result<Value, Fault>, tables: &ir::Tables) -> u8 {
+pub fn exit_code(result: &Result<Value, Fault>, tables: &hir::Tables) -> u8 {
     match result {
         Err(_) => 1,
         Ok(Value::Record(record))
@@ -1013,8 +1013,8 @@ pub fn exit_code(result: &Result<Value, Fault>, tables: &ir::Tables) -> u8 {
 }
 
 /// The label of a prelude meaning.
-fn prelude_label<'t>(tables: &'t ir::Tables, ty: &ir::Type) -> Option<&'t str> {
-    let ir::Type::Meaning { index, .. } = ty else {
+fn prelude_label<'t>(tables: &'t Tables, ty: &hir::Type) -> Option<&'t str> {
+    let hir::Type::Meaning { index, .. } = ty else {
         return None;
     };
     let meaning = &tables.meanings[*index];

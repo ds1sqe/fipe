@@ -3,7 +3,7 @@ use super::{ProfileLimits, RunError};
 use crate::infer::catalog::{Interface, ProviderMember};
 use crate::meter::RunMeter;
 use crate::{
-    ir,
+    hir,
     token::Span,
     value::{
         resource::{ResourceError, ResourceStep, ResourceType},
@@ -35,12 +35,12 @@ pub struct Invocation<'call> {
     pub(crate) selector: usize,
     pub(crate) site: Span,
     pub(crate) namespace: usize,
-    pub(crate) tables: &'call ir::Tables,
+    pub(crate) tables: &'call hir::Tables,
     pub(crate) arguments: &'call [Value],
     pub(crate) environment: &'call [(usize, Value)],
-    pub(crate) parameters: &'call [ir::Type],
-    pub(crate) result: &'call ir::Type,
-    pub(crate) meanings: &'call [ir::Type],
+    pub(crate) parameters: &'call [hir::Type],
+    pub(crate) result: &'call hir::Type,
+    pub(crate) meanings: &'call [hir::Type],
     pub(crate) project: &'call mut Projection<'call>,
 }
 impl Invocation<'_> {
@@ -65,7 +65,7 @@ impl Invocation<'_> {
     /// The run's tables, borrowed for this call only: Prelude meanings,
     /// declarations, keys and records a reply is built from.
     #[must_use]
-    pub const fn tables(&self) -> &ir::Tables {
+    pub const fn tables(&self) -> &hir::Tables {
         self.tables
     }
     #[must_use]
@@ -77,15 +77,15 @@ impl Invocation<'_> {
         self.environment
     }
     #[must_use]
-    pub const fn parameters(&self) -> &[ir::Type] {
+    pub const fn parameters(&self) -> &[hir::Type] {
         self.parameters
     }
     #[must_use]
-    pub const fn result(&self) -> &ir::Type {
+    pub const fn result(&self) -> &hir::Type {
         self.result
     }
     #[must_use]
-    pub const fn meanings(&self) -> &[ir::Type] {
+    pub const fn meanings(&self) -> &[hir::Type] {
         self.meanings
     }
     /// The resource type the pending call's result owes.

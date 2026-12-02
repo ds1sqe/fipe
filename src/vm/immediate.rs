@@ -762,9 +762,9 @@ fn collect(over: &[Value], prelude: &crate::value::Prelude) -> Value {
 }
 
 /// The meaning `read` produces: `T` of its result `Result<T, ParseError>`.
-fn read_target(result: &crate::ir::Type) -> Option<&crate::ir::Type> {
+fn read_target(result: &crate::hir::Type) -> Option<&crate::hir::Type> {
     match result {
-        crate::ir::Type::Meaning { arguments, .. } => arguments.first(),
+        crate::hir::Type::Meaning { arguments, .. } => arguments.first(),
         _ => None,
     }
 }
@@ -772,11 +772,11 @@ fn read_target(result: &crate::ir::Type) -> Option<&crate::ir::Type> {
 /// A program's `read` for a meaning that claims `Read` by one, called
 /// with the text; `None` for a meaning the prelude reads.
 fn written_read(
-    ty: &crate::ir::Type,
+    ty: &crate::hir::Type,
     text: &Value,
     ctx: &Ctx<'_>,
 ) -> Result<Option<Step>, Reason> {
-    if !matches!(ty, crate::ir::Type::Meaning { .. }) {
+    if !matches!(ty, crate::hir::Type::Meaning { .. }) {
         return Ok(None);
     }
     let Some(member) = ctx.natives.members.read else {

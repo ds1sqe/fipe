@@ -80,7 +80,7 @@ use fipe::{
     ast::{Entry, ExprKind},
     decl::{self, Declarations},
     embed::{Outcome, Reply, Request},
-    ir::Tables,
+    hir::Tables,
     lex::{lex, Lexed},
     library::Prepared,
     session::{Diagnostic, Session},
@@ -1952,7 +1952,7 @@ impl<H> Repl<H> {
     /// their `use` requests from the cache. It is for `:ir` and `:mir`
     /// to display, never run; the line or query itself was checked by
     /// the session first, which asked for any file it reads.
-    fn display(&self, query: Option<&str>) -> Option<fipe::ir::Unit> {
+    fn display(&self, query: Option<&str>) -> Option<fipe::hir::Unit> {
         let mut session = self.prepared.clone().map_or_else(
             || Session::new(self.declarations.clone()),
             Session::with_prepared,

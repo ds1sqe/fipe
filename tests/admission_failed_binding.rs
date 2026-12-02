@@ -48,7 +48,7 @@ fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
                     let value = if name == "good" {
                         call.arguments()[0].clone()
                     } else {
-                        let fipe::ir::Type::Meaning { index, .. } =
+                        let fipe::hir::Type::Meaning { index, .. } =
                             call.result()
                         else {
                             panic!("Result reply");

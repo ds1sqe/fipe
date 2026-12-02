@@ -16,11 +16,11 @@ fn zero_array_and_refused_assembly_release_final_deep_elements() {
                 for _ in 0..20_000 {
                     value = Value::Tuple(Rc::new(alloc::vec![value]));
                 }
-                let tables = ir::Tables::default();
+                let tables = hir::Tables::default();
                 let program = mir::Program {
                     host_contracts: None,
                     tables: Rc::new(core::cell::RefCell::new(
-                        ir::Tables::default(),
+                        hir::Tables::default(),
                     )),
                     bodies: Vec::new(),
                     receiver_adapters: Vec::new(),
@@ -55,7 +55,7 @@ fn zero_array_and_refused_assembly_release_final_deep_elements() {
                 let result = assemble(
                     Build {
                         shape: Shape::Array(0),
-                        parts: alloc::vec![ir::Type::Unit],
+                        parts: alloc::vec![hir::Type::Unit],
                         built: alloc::vec![value],
                     },
                     &ctx,

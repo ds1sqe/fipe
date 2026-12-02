@@ -1,4 +1,4 @@
-use super::{home_origin, ir, owner, Index, Origin, Rc, Source, Type, Vec};
+use super::{hir, home_origin, owner, Index, Origin, Rc, Source, Type, Vec};
 use crate::typed::lowering::Derived;
 use crate::{
     token::Span,
@@ -82,7 +82,7 @@ impl Index {
                     source,
                     span,
                     ty,
-                    ir::Kind::Repeat { value, length },
+                    hir::Kind::Repeat { value, length },
                 )
             }
             DefaultValue::Type(ty) => {
@@ -91,7 +91,7 @@ impl Index {
                     source,
                     span,
                     ty,
-                    ir::Kind::Derived {
+                    hir::Kind::Derived {
                         kind: Derived::Default,
                         ty: meaning,
                     },
@@ -108,7 +108,7 @@ impl Index {
         source: &Source<'_>,
         span: Span,
         ty: &Type,
-    ) -> Option<ir::Kind> {
+    ) -> Option<hir::Kind> {
         let Type::Named { name, .. } = ty else {
             return None;
         };
@@ -154,11 +154,11 @@ impl Index {
             source,
             span,
             ty,
-            ir::Kind::Function {
+            hir::Kind::Function {
                 parameters: Vec::new(),
                 hidden: parameters.clone(),
                 captures: Vec::new(),
-                arms: alloc::vec![ir::Arm {
+                arms: alloc::vec![hir::Arm {
                     span,
                     patterns: Vec::new(),
                     guard: None,
@@ -166,7 +166,7 @@ impl Index {
                 }],
             },
         );
-        let slot = self.store.push_slot(ir::Slot {
+        let slot = self.store.push_slot(hir::Slot {
             ty: signature.clone(),
             parameters: parameters.clone(),
             hidden: parameters.clone(),
@@ -174,7 +174,7 @@ impl Index {
             name: None,
         });
         let namespace = self.namespace(&source.home);
-        let index = self.store.push_definition(ir::Definition {
+        let index = self.store.push_definition(hir::Definition {
             derived_default: true,
             namespace,
             label: "default".into(),
@@ -200,7 +200,7 @@ impl Index {
         let mut slots = Vec::new();
         for (_, ty, _) in fields {
             let ty = self.source_ty(source, ty);
-            let slot = self.store.push_slot(ir::Slot {
+            let slot = self.store.push_slot(hir::Slot {
                 ty,
                 parameters: Vec::new(),
                 hidden: Vec::new(),
@@ -209,7 +209,7 @@ impl Index {
             });
             slots.push(slot);
         }
-        let ir::Type::Meaning { index: meaning, .. } =
+        let hir::Type::Meaning { index: meaning, .. } =
             self.source_ty(source, ty)
         else {
             unreachable!("record default")
@@ -236,7 +236,7 @@ impl Index {
             source,
             span,
             &signature,
-            ir::Kind::Constructor {
+            hir::Kind::Constructor {
                 meaning,
                 constructor: 0,
                 fields: (0..fields.len()).collect(),
@@ -246,7 +246,7 @@ impl Index {
             source,
             span,
             ty,
-            ir::Kind::Call {
+            hir::Kind::Call {
                 callee,
                 slots,
                 supplies: Vec::new(),
@@ -261,18 +261,18 @@ impl Index {
         let Type::Named { name, .. } = ty else {
             unreachable!("record default")
         };
-        let entry = ir::Entry {
+        let entry = hir::Entry {
             path: Vec::new(),
             namespace: self.namespace(&source.home),
             span,
             label: name.name.clone(),
             predicate,
-            phase: ir::Phase::Eval,
-            frequency: ir::Frequency::PerCall,
-            reason: ir::Reason::UnknownInput,
+            phase: hir::Phase::Eval,
+            frequency: hir::Frequency::PerCall,
+            reason: hir::Reason::UnknownInput,
         };
         let entry = self.store.push_entry(entry);
-        self.source_node(source, span, ty, ir::Kind::Enter { entry, value })
+        self.source_node(source, span, ty, hir::Kind::Enter { entry, value })
     }
 
     fn default_expression(
@@ -331,8 +331,8 @@ impl Index {
 }
 
 /// Whether a predicate tests nothing.
-fn trivial(predicate: &ir::Predicate) -> bool {
-    matches!(predicate, ir::Predicate::All(parts) if parts.iter().all(trivial))
+fn trivial(predicate: &hir::Predicate) -> bool {
+    matches!(predicate, hir::Predicate::All(parts) if parts.iter().all(trivial))
 }
 
 /// Earlier declaration sites available to this default, in physical field order.

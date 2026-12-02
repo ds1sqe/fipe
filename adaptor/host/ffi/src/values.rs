@@ -1,7 +1,7 @@
 //! Borrow scalar arguments and copy scalar replies; no resource/tree conversion.
 use crate::{abi, Error};
 use fipe::{
-    ir::Type,
+    hir::Type,
     value::{Prelude, Value},
 };
 use std::mem::{align_of, size_of};

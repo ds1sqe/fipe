@@ -15,11 +15,11 @@ fn popped_values_stay_owned_through_checked_projection_refusal() {
                 for _ in 0..20_000 {
                     value = Value::Tuple(Rc::new(alloc::vec![value]));
                 }
-                let tables = ir::Tables::default();
+                let tables = hir::Tables::default();
                 let program = crate::mir::Program {
                     host_contracts: None,
                     tables: Rc::new(core::cell::RefCell::new(
-                        ir::Tables::default(),
+                        hir::Tables::default(),
                     )),
                     bodies: Vec::new(),
                     receiver_adapters: Vec::new(),

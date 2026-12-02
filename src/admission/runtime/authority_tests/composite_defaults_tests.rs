@@ -53,7 +53,7 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
                     if frame.statement == block.statements.len()
                         && matches!(&block.terminator, crate::mir::Terminator::Call {
                             callee: crate::mir::Callee::Derived {kind: Derived::Default,
-                                ty: crate::ir::Type::Meaning {index, ..}}, args, ..}
+                                ty: crate::hir::Type::Meaning {index, ..}}, args, ..}
                                 if *index == holder && args.is_empty())
                     {
                         root = Some((frame.body, frame.block));
@@ -111,7 +111,7 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
         .find(|(_, call)| call.site == root)
         .expect("proof visits the actual stepped root Call");
     assert!(
-        matches!(call.shape.result(), crate::ir::Type::Meaning {index, ..} if *index == holder)
+        matches!(call.shape.result(), crate::hir::Type::Meaning {index, ..} if *index == holder)
     );
     let plan = crate::admission::machine::default_part_plan(
         program,
@@ -154,14 +154,14 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
     );
     assert!(
         matches!(program.tables.borrow().dispatch[member].rows[row.row].target,
-        crate::ir::Implementation::Declared(index) if index == declaration)
+        crate::hir::Implementation::Declared(index) if index == declaration)
     );
-    let wrong = crate::ir::Type::Meaning {
+    let wrong = crate::hir::Type::Meaning {
         index: prepared.prelude().vec.unwrap(),
-        arguments: alloc::vec![crate::ir::Type::Unit],
+        arguments: alloc::vec![crate::hir::Type::Unit],
     };
     let mut original =
-        crate::ir::owned::Forest(alloc::vec![core::mem::replace(
+        crate::hir::owned::Forest(alloc::vec![core::mem::replace(
             &mut program.tables.borrow_mut().dispatch[member].rows[row.row].ty,
             wrong
         )]);
@@ -178,7 +178,7 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
         &mut program.tables.borrow_mut().dispatch[member].rows[row.row].ty,
         original.0.pop().unwrap(),
     );
-    drop(crate::ir::owned::Forest(alloc::vec![wrong]));
+    drop(crate::hir::owned::Forest(alloc::vec![wrong]));
     assert!(matches!(refused, Err(RunError::InvalidInputReference {..})),
         "mechanically incompatible known row result still refuses while result-only generics may instantiate");
     assert!(
@@ -313,7 +313,7 @@ fn actual_composite_default_specializes_each_generic_written_value_initializer()
                         && frame.statement == block.statements.len()
                         && matches!(&block.terminator, crate::mir::Terminator::Call {
                             callee: crate::mir::Callee::Derived {kind: Derived::Default,
-                                ty: crate::ir::Type::Meaning {index, ..}}, args, ..}
+                                ty: crate::hir::Type::Meaning {index, ..}}, args, ..}
                                 if *index == holder && args.is_empty())
                     {
                         root = Some((frame.body, frame.block));
@@ -425,7 +425,7 @@ fn actual_composite_default_specializes_each_generic_written_value_initializer()
     );
     for expected in [integer, string] {
         assert!(entered.iter().any(|context| matches!(context.meanings.0.first(),
-            Some(crate::ir::Type::Meaning {index, arguments}) if *index == expected && arguments.is_empty())));
+            Some(crate::hir::Type::Meaning {index, arguments}) if *index == expected && arguments.is_empty())));
     }
     assert!(!Rc::ptr_eq(&entered[0].meanings, &entered[1].meanings));
     assert!(entered.iter().all(|context| context.returned_complete),
@@ -459,11 +459,11 @@ fn actual_composite_default_specializes_each_generic_written_value_initializer()
             crate::admission::machine::pending_shape(&installed).unwrap();
         let actual = if position % 2 == 0 { integer } else { string };
         assert!(
-            matches!(result, crate::ir::Type::Meaning {index, arguments} if *index == token
-            && matches!(arguments.as_slice(), [crate::ir::Type::Meaning {index, ..}] if *index == actual))
+            matches!(result, crate::hir::Type::Meaning {index, arguments} if *index == token
+            && matches!(arguments.as_slice(), [crate::hir::Type::Meaning {index, ..}] if *index == actual))
         );
-        assert!(witnesses.iter().any(|ty| matches!(ty, crate::ir::Type::Meaning {index, arguments}
-            if *index == token && matches!(arguments.as_slice(), [crate::ir::Type::Meaning {index, ..}] if *index == actual))));
+        assert!(witnesses.iter().any(|ty| matches!(ty, crate::hir::Type::Meaning {index, arguments}
+            if *index == token && matches!(arguments.as_slice(), [crate::hir::Type::Meaning {index, ..}] if *index == actual))));
         outcome = installed
             .reply(&installed_program, Reply::Value(Ok(reply(position))));
     }
@@ -529,7 +529,7 @@ fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
                             if frame.statement == block.statements.len()
                                 && matches!(&block.terminator, crate::mir::Terminator::Call {
                                     callee: crate::mir::Callee::Derived {kind: Derived::Default,
-                                        ty: crate::ir::Type::Meaning {index, ..}}, args, ..}
+                                        ty: crate::hir::Type::Meaning {index, ..}}, args, ..}
                                         if *index == holder && args.is_empty())
                             {
                                 root = Some((frame.body, frame.block));
@@ -563,11 +563,11 @@ fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
                             .unwrap();
                             assert!(parameters.is_empty());
                             assert!(
-                                matches!(result, crate::ir::Type::Meaning {index, arguments}
-                                if *index == token && matches!(arguments.as_slice(), [crate::ir::Type::Meaning {index, ..}] if *index == integer))
+                                matches!(result, crate::hir::Type::Meaning {index, arguments}
+                                if *index == token && matches!(arguments.as_slice(), [crate::hir::Type::Meaning {index, ..}] if *index == integer))
                             );
                             assert!(
-                                matches!(witnesses, [crate::ir::Type::Meaning {index, ..}] if *index == integer)
+                                matches!(witnesses, [crate::hir::Type::Meaning {index, ..}] if *index == integer)
                             );
                         }
                         let reply = Value::Record(Rc::new(Record {
@@ -672,7 +672,7 @@ fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
                 );
                 assert!(shape.parameters().is_empty());
                 assert!(
-                    matches!(shape.result(), crate::ir::Type::Meaning {index, ..} if *index == token)
+                    matches!(shape.result(), crate::hir::Type::Meaning {index, ..} if *index == token)
                 );
                 assert_eq!(shape.witnesses().len(), 1);
             }

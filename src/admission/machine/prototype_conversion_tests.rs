@@ -8,10 +8,10 @@ use alloc::{boxed::Box, vec, vec::Vec};
 fn number(n: u64) -> Type {
     Type::Number(n.into())
 }
-fn tables() -> ir::Tables {
-    let mut tables = ir::Tables::default();
+fn tables() -> hir::Tables {
+    let mut tables = hir::Tables::default();
     for _ in 0..2 {
-        tables.meanings.push(ir::Meaning {
+        tables.meanings.push(hir::Meaning {
             resource: false,
             parameter_kinds: vec![true, false],
             label: "same display text".into(),

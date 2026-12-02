@@ -13,7 +13,7 @@ fn joining_program() -> crate::mir::Program {
     let mut program = crate::compile::compile(&unit);
     let body = &mut program.bodies[program.main];
     body.locals =
-        alloc::vec![crate::mir::Local { ty: ir::Type::Unit, slot: None }; 2];
+        alloc::vec![crate::mir::Local { ty: hir::Type::Unit, slot: None }; 2];
     let block = |key: Option<usize>, terminator| Block {
         statements: key.map_or_else(Vec::new, |constructor| {
             alloc::vec![Statement::Assign(
@@ -263,7 +263,7 @@ mod conservative_flow {
         }
         let (mut program, _) = global_flow();
         program.bodies[program.main].blocks[0].terminator = Terminator::Test {
-            predicate: ir::Predicate::Nonzero { when_integer: true },
+            predicate: hir::Predicate::Nonzero { when_integer: true },
             value: Operand::Local(1),
             pass: 1,
             fail: 1,

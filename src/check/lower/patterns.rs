@@ -1,4 +1,6 @@
-use super::{form, home_origin, ir, Index, Scope, Source, Type, TypeName, Vec};
+use super::{
+    form, hir, home_origin, Index, Scope, Source, Type, TypeName, Vec,
+};
 use crate::limits::meanings::meaning;
 
 impl Index {
@@ -7,16 +9,16 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         id: crate::ast::PatternId,
-    ) -> ir::Pattern {
+    ) -> hir::Pattern {
         use crate::ast::PatternKind as P;
         let node = &source.module.patterns[id.0];
         let kind = match &node.kind {
-            P::Wildcard => ir::PatternKind::Any,
+            P::Wildcard => hir::PatternKind::Any,
             P::Name(name) if !name.is_uppercase() => {
-                ir::PatternKind::Slot(scope.slots[&name.span])
+                hir::PatternKind::Slot(scope.slots[&name.span])
             }
             P::Default { name, .. } => {
-                ir::PatternKind::Slot(scope.slots[&name.span])
+                hir::PatternKind::Slot(scope.slots[&name.span])
             }
             P::Group(inner) => return self.pattern(source, scope, *inner),
             P::Literal(literal) => {
@@ -41,7 +43,7 @@ impl Index {
                     source,
                     node.span,
                     ty,
-                    ir::Kind::Literal {
+                    hir::Kind::Literal {
                         form: form(literal),
                         reader,
                     },
@@ -55,25 +57,25 @@ impl Index {
                     &comparison.ty,
                     Some(value),
                 );
-                ir::PatternKind::Literal {
+                hir::PatternKind::Literal {
                     value,
                     equality,
                     self_spot: comparison.self_slot,
                 }
             }
-            P::Tuple(parts) => ir::PatternKind::Tuple(
+            P::Tuple(parts) => hir::PatternKind::Tuple(
                 parts
                     .iter()
                     .map(|part| self.pattern(source, scope, *part))
                     .collect(),
             ),
-            P::List(parts) => ir::PatternKind::List(
+            P::List(parts) => hir::PatternKind::List(
                 parts
                     .iter()
                     .map(|part| self.pattern(source, scope, *part))
                     .collect(),
             ),
-            P::Outcome { good, payload } => ir::PatternKind::Side {
+            P::Outcome { good, payload } => hir::PatternKind::Side {
                 good: *good,
                 payload: payload.map(|part| {
                     alloc::boxed::Box::new(self.pattern(source, scope, part))
@@ -84,7 +86,7 @@ impl Index {
             }
             P::Record { .. } => self.record_pattern(source, scope, id),
         };
-        ir::Pattern {
+        hir::Pattern {
             span: node.span,
             kind,
         }
@@ -95,7 +97,7 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         id: crate::ast::PatternId,
-    ) -> ir::PatternKind {
+    ) -> hir::PatternKind {
         use crate::{ast::PatternKind, resolve::Target};
         let pattern = &source.module.patterns[id.0];
         let payload = match pattern.kind {
@@ -119,13 +121,13 @@ impl Index {
                 },
             );
             let payload = payload.map_or_else(
-                || ir::Pattern {
+                || hir::Pattern {
                     span: pattern.span,
-                    kind: ir::PatternKind::Any,
+                    kind: hir::PatternKind::Any,
                 },
                 |part| self.pattern(source, scope, part),
             );
-            return ir::PatternKind::Tag {
+            return hir::PatternKind::Tag {
                 meaning,
                 payload: alloc::boxed::Box::new(payload),
             };
@@ -144,13 +146,13 @@ impl Index {
                 &mut Vec::new(),
             );
             let payload = payload.map_or_else(
-                || ir::Pattern {
+                || hir::Pattern {
                     span: pattern.span,
-                    kind: ir::PatternKind::Any,
+                    kind: hir::PatternKind::Any,
                 },
                 |part| self.pattern(source, scope, part),
             );
-            return ir::PatternKind::Gate {
+            return hir::PatternKind::Gate {
                 predicate,
                 payload: alloc::boxed::Box::new(payload),
             };
@@ -167,11 +169,11 @@ impl Index {
             [constructor]
             .fields
             .len();
-        let mut parts = alloc::vec![ir::Pattern { span: pattern.span, kind: ir::PatternKind::Any }; count];
+        let mut parts = alloc::vec![hir::Pattern { span: pattern.span, kind: hir::PatternKind::Any }; count];
         if let (Some(payload), Some(first)) = (payload, parts.first_mut()) {
             *first = self.pattern(source, scope, payload);
         }
-        ir::PatternKind::Constructor {
+        hir::PatternKind::Constructor {
             meaning,
             constructor,
             parts,
@@ -194,13 +196,13 @@ impl Index {
         source: &Source<'_>,
         scope: &Scope,
         id: crate::ast::PatternId,
-    ) -> ir::PatternKind {
+    ) -> hir::PatternKind {
         use crate::ast::PatternKind as P;
         match &source.module.patterns[id.0].kind {
             P::Record { fields, .. } => {
                 let ty =
                     source.typed.pattern(id).expect("record pattern input");
-                let ir::Type::Meaning { index: meaning, .. } =
+                let hir::Type::Meaning { index: meaning, .. } =
                     self.source_ty(source, ty)
                 else {
                     unreachable!("record pattern has a nominal meaning")
@@ -230,9 +232,9 @@ impl Index {
                             })
                             .expect("checked record field");
                         let pattern = field.pattern.map_or_else(
-                            || ir::Pattern {
+                            || hir::Pattern {
                                 span: field.name.span,
-                                kind: ir::PatternKind::Slot(
+                                kind: hir::PatternKind::Slot(
                                     scope.slots[&field.name.span],
                                 ),
                             },
@@ -241,7 +243,7 @@ impl Index {
                         (index, pattern)
                     })
                     .collect();
-                ir::PatternKind::Record {
+                hir::PatternKind::Record {
                     meaning,
                     constructor,
                     fields,

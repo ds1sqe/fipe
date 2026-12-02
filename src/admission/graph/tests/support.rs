@@ -264,11 +264,11 @@ impl<'a> ReceiverTrace<'a> {
             }
             let member = &tables.dispatch[adapter.member];
             let receiver = match &member.rows[adapter.row].receiver {
-                ir::Type::Meaning { index, .. } => {
+                hir::Type::Meaning { index, .. } => {
                     tables.meanings[*index].label.clone()
                 }
-                ir::Type::Tuple(_) => "Tuple".into(),
-                ir::Type::Array { .. } => "Array".into(),
+                hir::Type::Tuple(_) => "Tuple".into(),
+                hir::Type::Array { .. } => "Array".into(),
                 _ => "-".into(),
             };
             let row = alloc::format!("{}:{receiver}", member.label);
@@ -403,7 +403,7 @@ pub(super) fn receiver_trace(
     let program = machine.program().unwrap();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let scalar = |place| ir::Type::Meaning {
+    let scalar = |place| hir::Type::Meaning {
         index: match place {
             Scalar::Int => prelude.integer,
             Scalar::Bool => prelude.bool,
@@ -411,7 +411,7 @@ pub(super) fn receiver_trace(
         .unwrap(),
         arguments: Vec::new(),
     };
-    let expected = ir::Type::Function {
+    let expected = hir::Type::Function {
         parameter: Box::new(scalar(places.0)),
         result: Box::new(scalar(places.1)),
     };
@@ -560,7 +560,7 @@ pub(super) fn receiver_graph(
     let program = machine.program().unwrap();
     let tables = program.tables.borrow();
     let prelude = Prelude::new(&tables);
-    let scalar = |place| ir::Type::Meaning {
+    let scalar = |place| hir::Type::Meaning {
         index: match place {
             Scalar::Int => prelude.integer,
             Scalar::Bool => prelude.bool,
@@ -568,7 +568,7 @@ pub(super) fn receiver_graph(
         .unwrap(),
         arguments: Vec::new(),
     };
-    let expected = ir::Type::Function {
+    let expected = hir::Type::Function {
         parameter: Box::new(scalar(places.0)),
         result: Box::new(scalar(places.1)),
     };

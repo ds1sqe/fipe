@@ -176,7 +176,7 @@ fn original_prefix_only_closures_project_from_actual_callable_without_caller() {
                 4 => invalid.guards.push(crate::value::Guard {
                     spot: 0,
                     entry: usize::MAX,
-                    predicate: ir::Predicate::All(Vec::new()),
+                    predicate: hir::Predicate::All(Vec::new()),
                     witnesses: Rc::from([]),
                 }),
                 5 => {

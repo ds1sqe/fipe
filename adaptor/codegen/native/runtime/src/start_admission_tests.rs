@@ -119,8 +119,8 @@ fn a_forged_call_reaches_no_handler() {
     // handler would issue, and a projection price, what the engine
     // chose.
     let forged_results = [
-        fipe::ir::Type::Unit,
-        fipe::ir::Type::Tuple(vec![result.clone(), result.clone()]),
+        fipe::hir::Type::Unit,
+        fipe::hir::Type::Tuple(vec![result.clone(), result.clone()]),
     ];
     for forged in &forged_results {
         let reply =

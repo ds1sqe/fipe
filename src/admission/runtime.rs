@@ -7,7 +7,7 @@ use super::{
 use crate::meter::{transfer::TransferMeter, Locator, RunError, RunMeter};
 use crate::{
     embed::{Outcome, Reply, Request},
-    ir::Ingress,
+    hir::Ingress,
     value::Value,
     vm::Stop,
 };
@@ -40,12 +40,12 @@ use alloc::{rc::Rc, vec::Vec};
 /// ```
 pub struct RunView<'machine> {
     program: &'machine crate::mir::Program,
-    tables: core::cell::Ref<'machine, crate::ir::Tables>,
+    tables: core::cell::Ref<'machine, crate::hir::Tables>,
 }
 impl RunView<'_> {
     /// The installed tables: declarations, nodes, slots, namespaces.
     #[must_use]
-    pub fn tables(&self) -> &crate::ir::Tables {
+    pub fn tables(&self) -> &crate::hir::Tables {
         &self.tables
     }
     /// Every installed body, indexed as frames and function values index
@@ -86,11 +86,11 @@ pub struct ExternalCall<'call> {
     pub node: usize,
     pub arguments: &'call [Value],
     pub environment: &'call [(usize, Value)],
-    pub parameters: &'call [crate::ir::Type],
-    pub result: &'call crate::ir::Type,
+    pub parameters: &'call [crate::hir::Type],
+    pub result: &'call crate::hir::Type,
     /// The calling frame's witnesses, in the order of its body's hidden
     /// parameters (empty for a frame without any).
-    pub meanings: &'call [crate::ir::Type],
+    pub meanings: &'call [crate::hir::Type],
 }
 impl<'call> ExternalCall<'call> {
     #[must_use]
@@ -99,9 +99,9 @@ impl<'call> ExternalCall<'call> {
         node: usize,
         arguments: &'call [Value],
         environment: &'call [(usize, Value)],
-        parameters: &'call [crate::ir::Type],
-        result: &'call crate::ir::Type,
-        meanings: &'call [crate::ir::Type],
+        parameters: &'call [crate::hir::Type],
+        result: &'call crate::hir::Type,
+        meanings: &'call [crate::hir::Type],
     ) -> Self {
         Self {
             declaration,
@@ -153,7 +153,7 @@ struct Installed<'binding, H, R> {
     /// The admitted input and every accepted callable-carrying reply with
     /// its owed result type: the live roots a profile replacement re-proves.
     input: Option<Value>,
-    replies: Vec<(Value, crate::ir::Type)>,
+    replies: Vec<(Value, crate::hir::Type)>,
     facts: Option<Rc<super::graph::EntryFacts>>,
     coverage: Option<Rc<super::transfer::source::Coverage>>,
     root: Option<RetainedEntry>,
@@ -181,7 +181,7 @@ impl<H, R> Installed<'_, H, R> {
         }
         for (value, ty) in self.replies.drain(..) {
             crate::value::resource::Values::drain(value);
-            drop(crate::ir::owned::Forest(alloc::vec![ty]));
+            drop(crate::hir::owned::Forest(alloc::vec![ty]));
         }
     }
 }
@@ -1961,9 +1961,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 .exhausted()
                 .map_or(RunError::InvalidCall, RunError::from)
         })?;
-        let result = crate::ir::owned::Forest(result.into_iter().collect());
+        let result = crate::hir::owned::Forest(result.into_iter().collect());
         if !result.0.first().is_some_and(|result| {
-            crate::ir::owned::type_equal(result, call.result)
+            crate::hir::owned::type_equal(result, call.result)
         }) {
             return Err(RunError::InvalidCall);
         }
@@ -2411,7 +2411,7 @@ struct ReplyPlan {
     deferred: Vec<Deferred>,
     natives: Option<(Vec<usize>, Rc<crate::vm::Natives>)>,
     /// The reply value and its owed result type, kept as a live root.
-    root: (Value, crate::ir::Type),
+    root: (Value, crate::hir::Type),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2556,7 +2556,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 let mut selector = None;
                 for target in &tables.host_targets {
                     meter.work(1)?;
-                    if !matches!(target.target, crate::ir::Implementation::Declared(index) if index == declaration)
+                    if !matches!(target.target, crate::hir::Implementation::Declared(index) if index == declaration)
                     {
                         continue;
                     }
@@ -2593,7 +2593,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                             meter,
                         )?
                     {
-                        if !matches!(target.target, crate::ir::Implementation::Declared(index) if index == declaration)
+                        if !matches!(target.target, crate::hir::Implementation::Declared(index) if index == declaration)
                         {
                             return Err(invalid());
                         }
@@ -2647,8 +2647,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                     let prelude = prepared.prelude();
                     if matches!(
                         ty,
-                        crate::ir::Type::Parameter(_)
-                            | crate::ir::Type::Session(_)
+                        crate::hir::Type::Parameter(_)
+                            | crate::hir::Type::Session(_)
                     ) {
                         meter.nodes(1)?;
                         meter.edges(1)?;
@@ -2663,8 +2663,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                             declaration,
                             required,
                         });
-                    } else if !matches!(ty, crate::ir::Type::Unit)
-                        && !matches!(ty, crate::ir::Type::Meaning {index, arguments}
+                    } else if !matches!(ty, crate::hir::Type::Unit)
+                        && !matches!(ty, crate::hir::Type::Meaning {index, arguments}
                             if arguments.is_empty() && [prelude.bool, prelude.integer, prelude.f32, prelude.f64, prelude.string].contains(&Some(*index)))
                     {
                         return Err(RunError::UnsupportedTransport {
@@ -2712,7 +2712,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     fn valid_natives(
         prepared: &super::machine::PreparedProgram,
         trace: &super::graph::Trace<'_>,
-        tables: &crate::ir::Tables,
+        tables: &crate::hir::Tables,
         natives: &mut Vec<usize>,
         meter: &Rc<RunMeter>,
     ) -> Result<(), RunError> {
@@ -2783,7 +2783,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     fn routed_rows(
         program: &crate::mir::Program,
         trace: &super::graph::Trace<'_>,
-        tables: &crate::ir::Tables,
+        tables: &crate::hir::Tables,
         meter: &Rc<RunMeter>,
     ) -> Result<Vec<(usize, Locator)>, RunError> {
         let members = super::machine::routed_members(tables, meter)?;
@@ -2831,7 +2831,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             };
             for row in &tables.dispatch[member].rows {
                 meter.work(1)?;
-                if let crate::ir::Implementation::Declared(declaration) =
+                if let crate::hir::Implementation::Declared(declaration) =
                     row.target
                 {
                     meter.edges(1)?;
