@@ -40,7 +40,7 @@ struct Candidate {
 }
 
 struct Receipt {
-    journal: crate::check::lower::Journal,
+    journal: crate::lowering::Journal,
     declarations: Declarations,
     cache: FileCache,
 }

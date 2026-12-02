@@ -22,6 +22,7 @@ pub mod infer;
 pub mod lex;
 pub mod library;
 pub mod limits;
+mod lowering;
 mod meter;
 pub mod mir;
 pub mod parse;

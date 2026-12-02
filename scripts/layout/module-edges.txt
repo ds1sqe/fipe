@@ -10,6 +10,7 @@ admission hir
 admission infer
 admission lex
 admission library
+admission lowering
 admission meter
 admission mir
 admission parse
@@ -48,13 +49,12 @@ check embed
 check frame
 check hir
 check infer
-check limits
+check lowering
 check meter
 check mir
 check resolve
 check token
 check typed
-check types
 check value
 check vm
 codec meter
@@ -122,6 +122,16 @@ limits resolve
 limits token
 limits typed
 limits types
+lowering ast
+lowering decl
+lowering hir
+lowering infer
+lowering limits
+lowering meter
+lowering resolve
+lowering token
+lowering typed
+lowering types
 meter token
 mir codec
 mir hir
@@ -149,6 +159,7 @@ session hir
 session infer
 session lex
 session library
+session lowering
 session meter
 session parse
 session resolve

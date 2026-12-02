@@ -47,7 +47,7 @@ fn minimal_reordered_prelude_uses_captured_selected_native_identity() {
         "log"
     );
     assert_ne!(
-        crate::check::lower::declaration_names(
+        crate::lowering::declaration_names(
             &crate::decl::Declarations::new().prelude.module
         )
         .nth(ordinal)

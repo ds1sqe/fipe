@@ -66,11 +66,7 @@ fn owner_rows_keep_raw_reach_and_initializer_edges() {
     let entry = crate::parse::parse(crate::lex::lex("use client")).unwrap();
     let (entry_resolution, _) = resolve_partial(&entry, &declarations, &files);
     assert_eq!(
-        crate::check::lower::file_order(
-            &entry_resolution,
-            &declarations,
-            sources
-        ),
+        crate::lowering::file_order(&entry_resolution, &declarations, sources),
         ["map", "client"]
     );
 }
@@ -185,11 +181,7 @@ fn unrelated_rows_keep_raw_reach_and_initializer_edges() {
     let entry = crate::parse::parse(crate::lex::lex("use client")).unwrap();
     let (entry_resolution, _) = resolve_partial(&entry, &declarations, &files);
     assert_eq!(
-        crate::check::lower::file_order(
-            &entry_resolution,
-            &declarations,
-            sources
-        ),
+        crate::lowering::file_order(&entry_resolution, &declarations, sources),
         ["map", "client"]
     );
 }

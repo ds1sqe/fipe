@@ -16,6 +16,11 @@ pub struct Span {
     pub end: usize,
 }
 
+/// Whether `inner` lies inside `outer`.
+pub(crate) const fn within(inner: Span, outer: Span) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
+}
+
 /// A borrowed source. File identity and diagnostic presentation are host-owned.
 #[derive(Clone, Copy, Debug)]
 pub struct Source<'a> {

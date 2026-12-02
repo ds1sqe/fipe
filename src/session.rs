@@ -12,14 +12,14 @@
 pub use crate::hir::Withdrawn;
 use crate::{
     ast::{syntax, Entry, ExprKind, Module},
-    check::{local, timed_compile, within, Preparation},
+    check::{local, timed_compile, Preparation},
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     frame::Frame,
     lex::{lex, Lexed},
     parse::{self, parse},
     resolve::{self, Resolved},
-    token::Span,
+    token::{within, Span},
     typed::{files::FileCache, Typed},
 };
 use alloc::{string::String, vec::Vec};
@@ -27,7 +27,7 @@ use alloc::{string::String, vec::Vec};
 type Lowered = (
     crate::hir::Unit,
     Vec<crate::check::Settled>,
-    Option<crate::check::lower::Journal>,
+    Option<crate::lowering::Journal>,
 );
 
 /// Prepared bodies stay shared until a raw reply needs a contiguous owned list.
@@ -95,7 +95,7 @@ pub struct Session {
     pending: Option<Pending>,
     strict: bool,
     compile_budget: u64,
-    index: Option<crate::check::lower::Index>,
+    index: Option<crate::lowering::Index>,
     /// The entries the compile phase proved, by accepted line.
     settled: Vec<Vec<crate::check::Settled>>,
     /// The declared expressions and values typed so far, shared by
@@ -126,7 +126,7 @@ pub(crate) struct Last {
     serial: u64,
     frame: crate::frame::Undo,
     /// The index's journal; `None` when the line had no unit.
-    journal: Option<crate::check::lower::Journal>,
+    journal: Option<crate::lowering::Journal>,
     /// The files the line loaded.
     loaded: Vec<String>,
     /// Restore sharing if this line was the first to append a raw file.
@@ -137,7 +137,7 @@ pub(crate) struct Last {
 
 impl Clone for Session {
     fn clone(&self) -> Self {
-        let index = self.index.as_ref().map(crate::check::lower::Index::fork);
+        let index = self.index.as_ref().map(crate::lowering::Index::fork);
         Self {
             declarations: self.declarations.clone(),
             source: self.source.clone(),
@@ -429,7 +429,7 @@ impl Session {
     pub(crate) fn admission_tables(
         &self,
     ) -> Option<core::cell::Ref<'_, crate::hir::Tables>> {
-        self.index.as_ref().map(crate::check::lower::Index::tables)
+        self.index.as_ref().map(crate::lowering::Index::tables)
     }
 
     pub(crate) fn admission_sources(
@@ -941,7 +941,7 @@ impl Session {
         // An accepted line is emitted into the session's index, journaled
         // so a refusal by the compile phase undoes it; a query owns a copy.
         let lines = self.frame.lines().len();
-        let empty = crate::check::lower::Index::default();
+        let empty = crate::lowering::Index::default();
         let reader = self.index.as_ref().unwrap_or(&empty);
         if let Some(context) = context {
             let charged = (|| {
@@ -969,12 +969,10 @@ impl Session {
             return Ok(None);
         };
         if let Some(context) = context {
-            if let Err(bound) =
-                crate::check::lower::Index::precharge_shape_roles(
-                    &prepared,
-                    context.meter(),
-                )
-            {
+            if let Err(bound) = crate::lowering::Index::precharge_shape_roles(
+                &prepared,
+                context.meter(),
+            ) {
                 context.failed(crate::meter::PrepareError::LimitExceeded {
                     bound,
                 });
@@ -1107,7 +1105,7 @@ impl Session {
         pending: Pending,
         (module, resolved, typed): (&Module, &Resolved, &Typed),
         settled: Vec<crate::check::Settled>,
-        journal: Option<crate::check::lower::Journal>,
+        journal: Option<crate::lowering::Journal>,
     ) -> Accepted {
         let frame = self.frame.accept(module.clone(), resolved.clone(), typed);
         self.lines.push((pending.text.clone(), self.source.len()));

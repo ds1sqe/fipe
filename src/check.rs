@@ -2,7 +2,6 @@
 mod context;
 pub(crate) mod evaluate;
 mod evaluated_description;
-pub(crate) mod lower;
 mod standalone;
 pub use context::{
     check_context, check_context_prepared, Context, ContextError, ContextUnit,
@@ -12,8 +11,8 @@ pub use standalone::{Execution, NativeRoute, Standalone};
 use crate::{
     ast::{syntax, Entry, Module},
     decl::Declarations,
-    infer, resolve,
-    token::Span,
+    infer, lowering, resolve,
+    token::{within, Span},
     typed::files::FileCache,
 };
 use alloc::{string::String, vec::Vec};
@@ -213,11 +212,6 @@ fn entry_span(module: &Module, entry: &Entry) -> Span {
             module.expr(*id).map_or_else(Span::default, |e| e.span)
         }
     }
-}
-
-/// Whether `inner` lies inside `outer`.
-pub(crate) const fn within(inner: Span, outer: Span) -> bool {
-    outer.start <= inner.start && inner.end <= outer.end
 }
 
 /// A span of the combined text moved into the line's text; one that
@@ -470,7 +464,8 @@ fn resolved_stages(
                 .collect(),
         };
     }
-    for stem in lower::file_order(&resolved, declarations, cache.sources(files))
+    for stem in
+        lowering::file_order(&resolved, declarations, cache.sources(files))
     {
         infer::files::check_file(&stem, declarations, files, cache, &[]);
     }
@@ -717,8 +712,8 @@ pub(crate) fn check_at_checked(
 }
 
 /// Lowering writes checked host data into the side installed by its driver.
-pub(crate) fn host_index() -> lower::Index {
-    let index = lower::Index::default();
+pub(crate) fn host_index() -> lowering::Index {
+    let index = lowering::Index::default();
     index.install_host(crate::capture::Host::default().into_slot());
     index
 }
@@ -857,7 +852,7 @@ fn standalone_pricing(
 /// lowered: shape roles and instantiation evidence pay `context`'s meter.
 /// A limit refusal is retained in `context`; its diagnostics are empty.
 fn checked_emit(
-    index: &mut lower::Index,
+    index: &mut lowering::Index,
     (module, resolved, typed): (
         &Module,
         &resolve::Resolved,
@@ -889,7 +884,7 @@ fn checked_emit(
             cache,
         )
         .expect("checked source runtime dependencies");
-    lower::Index::precharge_shape_roles(&prepared, context.meter())
+    lowering::Index::precharge_shape_roles(&prepared, context.meter())
         .map_err(refuse)?;
     index.capture_instantiations(Some(context.shared_meter()));
     Ok(index.emit_prepared(prepared))

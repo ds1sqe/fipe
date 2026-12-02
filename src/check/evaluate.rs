@@ -426,7 +426,7 @@ fn failure(
         && !(session_source(requested) && session_source(actual));
     let origin =
         origins[if foreign { fault.namespace } else { namespace }].clone();
-    let at = if foreign || super::within(fault.span, span) {
+    let at = if foreign || crate::token::within(fault.span, span) {
         fault.span
     } else {
         span

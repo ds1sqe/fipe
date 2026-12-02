@@ -614,7 +614,7 @@ fn verdicts_against_another_interface_are_ignored() {
     let mut session = session(ProducerLimits::default());
     let declarations = session.source.admission_declarations().clone();
     let count =
-        crate::check::lower::declaration_names(&declarations.prelude.module)
+        crate::lowering::declaration_names(&declarations.prelude.module)
             .count();
     let other = Rc::new(
         crate::infer::interface::check_context_bounded(

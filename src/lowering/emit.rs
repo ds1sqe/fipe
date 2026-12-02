@@ -1057,7 +1057,7 @@ impl Index {
             let span = tables.nodes[index].span;
             while enclosing.last().is_some_and(|outer| {
                 let outer = tables.nodes[*outer].span;
-                !crate::check::within(span, outer) || span.start == outer.end
+                !crate::token::within(span, outer) || span.start == outer.end
             }) {
                 enclosing.pop();
             }

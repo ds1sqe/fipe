@@ -1431,8 +1431,7 @@ fn capture_prelude_selectors(
         .nodes(1)
         .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
     let mut selected = Vec::new();
-    for name in
-        crate::check::lower::declaration_names(&declarations.prelude.module)
+    for name in crate::lowering::declaration_names(&declarations.prelude.module)
     {
         meter
             .edges(1)
@@ -2250,13 +2249,12 @@ impl CompileContext {
         declaration: &hir::Declaration,
     ) -> Result<usize, super::PrepareError> {
         charge_prelude_declarations(declarations, &self.meter)?;
-        let original = crate::check::lower::declaration_names(
-            &declarations.prelude.module,
-        )
-        .nth(declaration.index)
-        .ok_or_else(|| super::PrepareError::InvalidSource {
-            site: crate::token::Span::default(),
-        })?;
+        let original =
+            crate::lowering::declaration_names(&declarations.prelude.module)
+                .nth(declaration.index)
+                .ok_or_else(|| super::PrepareError::InvalidSource {
+                    site: crate::token::Span::default(),
+                })?;
         prelude_selector_at(interface, original.span, &self.meter)?.ok_or(
             super::PrepareError::InvalidSource {
                 site: original.span,

@@ -1,6 +1,4 @@
-use crate::check::lower::{
-    restore_table, truncate_tables, Index, Journal, Undo,
-};
+use crate::lowering::{restore_table, truncate_tables, Index, Journal, Undo};
 use crate::meter::RunBound;
 use crate::value::copy::{tables::TableCopy, Copier};
 

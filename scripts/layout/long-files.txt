@@ -21,13 +21,10 @@
 2297 library/std/codec/yaml.fipe
 1314 src/admission/cache/tests.rs
 9365 src/admission/graph.rs
-2554 src/admission/producer.rs
+2552 src/admission/producer.rs
 2999 src/admission/runtime.rs
 2595 src/admission/transfer/source.rs
 1069 src/check/evaluate.rs
-1121 src/check/lower.rs
-1819 src/check/lower/emit.rs
-1207 src/check/lower/expressions.rs
 1210 src/compile.rs
 1167 src/decl/claims.rs
 1085 src/format/documentation.rs
@@ -40,8 +37,11 @@
 1728 src/infer/lower.rs
 1030 src/infer/record.rs
 3765 src/infer/spots.rs
+1121 src/lowering.rs
+1819 src/lowering/emit.rs
+1207 src/lowering/expressions.rs
 4038 src/resolve.rs
-1274 src/session.rs
+1272 src/session.rs
 1066 src/typed.rs
 2090 src/types.rs
 1250 src/vm/calls.rs
