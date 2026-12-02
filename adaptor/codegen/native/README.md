@@ -297,12 +297,12 @@ crate.
 
 `tests/equivalence.rs` compiles each program once, runs it on the VM
 under the conformance host (`../../../tests/host/`), builds and runs the
-executable as a child under the same host over the pipe, and compares
+executable as a child under the same host over the host IPC channel, and compares
 the observations (value or located Fault, ordered host calls and
 replies, success and error bytes) and the units charged, unbounded and
 under budgets that stop the run partway. The six examples and
 `tests/fixtures/first.fipe` also equal their trace fixtures byte for
-byte. A function in a result compares as the pipe carries it.
+byte. A function in a result compares as the IPC channel carries it.
 
 The runtime copies the VM operations it calls: one VM family per file
 of `runtime/src/ops/`, each listed in `runtime/COPIED.md` with its

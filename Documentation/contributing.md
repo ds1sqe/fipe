@@ -24,7 +24,7 @@
   name the test and give the old and new values in the commit body, showing
   how the type's size change in bytes accounts for the difference.
 - **Host terminology.** Use IPC for inter-process communication across the
-  host boundary. A bare “Pipe” there can be mistaken for a Fipe pipeline.
+  host boundary. A bare "Pipe" there can be mistaken for a Fipe pipeline.
 - **Pre-release changes.** In an unpublished `-dev` checkout, breaking changes
   need no deprecated alias, second public path or changelog entry. The
   [compatibility policy](development.md#compatibility-and-support) defines

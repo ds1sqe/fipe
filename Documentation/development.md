@@ -172,7 +172,7 @@ for verification of the archives themselves.
 
 ## Compatibility and support
 
-All 13 workspace packages use a supported Rust floor of **1.98.1**. This is a
+All 15 workspace packages use a supported Rust floor of **1.98.1**. This is a
 chosen support floor, not a claim that it is the oldest compiler that can build
 Fipe. The floor stays fixed through final `0.2.x` patch releases.
 
