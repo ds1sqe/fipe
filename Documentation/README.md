@@ -1,7 +1,7 @@
 # Fipe
 
 Start with the route that matches your task. These pages describe the current
-checkout; some development APIs are newer than the published `0.2.0-dev.2`
+checkout; some development APIs are newer than the published `0.2.2`
 baseline. Use matching source and documentation, and consult the
 [compatibility and support policy](development.md#compatibility-and-support)
 for the selected Rust 1.98.1 floor and platform qualification gaps.
@@ -16,7 +16,7 @@ for the selected Rust 1.98.1 floor and platform qualification gaps.
 | Prove a run against your handlers before any effect | [Runtime admission](runtime-admission.md) |
 | Choose between your Host and Standard | [Choose who performs effects](embedding.md#choose-who-performs-effects), [layer ownership](architecture.md) and [standard-host contract](../adaptor/host/host/README.md) |
 | Write or change Fipe with an agent | [Agent guidance](agents.md) and the [language specification](spec/README.md) |
-| Contribute or verify a checkout | [Development and CI](development.md); [publishing](publishing.md) owns package/release checks |
+| Contribute or verify a checkout | [Contributor rules](contributing.md), [development and CI](development.md), and [publishing checks](publishing.md) |
 
 Core, Embed and the Host contract are available from `fipe` alone with `no_std` +
 `alloc`. Standard is optional and supplies OS operations. The examples and owning

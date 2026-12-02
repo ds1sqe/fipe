@@ -6,6 +6,8 @@ selects the core language crate; `--workspace` selects all packages, and
 `-p fipe-cli` (for example) selects one. Commands from a member directory
 still select that member and use the shared target directory.
 
+See the [contributor rules](contributing.md) before changing the checkout.
+
 ## Build and try
 
 Use Rust 1.98.1 or newer and Cargo. A C compiler is required for
