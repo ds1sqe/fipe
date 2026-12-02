@@ -113,10 +113,7 @@ pub fn transfer_install(
     }
     let initialized = meter.scalars(&run.initialized)?;
     meter.edges(1)?;
-    machine.program = Some(Rc::clone(&run.program));
-    machine.globals = globals;
-    machine.initialized = initialized;
-    machine.admission_shapes = shapes;
+    machine.restore_transfer(&run.program, globals, initialized, shapes);
     Ok(())
 }
 

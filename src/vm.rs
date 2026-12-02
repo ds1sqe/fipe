@@ -111,7 +111,7 @@ pub struct Machine {
     lines: Vec<(usize, Value)>,
     /// The host input of the run in progress, if it takes one.
     pub(crate) input: Option<Input>,
-    pub(crate) retained_entry: Option<retained::RetainedCall>,
+    retained_entry: Option<retained::RetainedCall>,
 }
 
 impl Drop for Machine {

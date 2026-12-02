@@ -350,21 +350,13 @@ impl ReadyProgram {
             retained_modules: _,
         } = self.prepared;
         let (program, fresh) = joined.install();
-        if fresh {
-            machine.truncate_globals(0);
-            machine.initialized.clear();
-        }
-        super::release_program(&mut machine.program);
-        machine.program = Some(Rc::clone(&program));
-        machine.natives =
-            Some((program.tables.borrow().declarations.len(), self.natives));
-        machine.prelude =
-            Some((program.tables.borrow().meanings.len(), prelude));
-        machine.ordinary_resources = false;
-        machine.admission_shapes = shapes;
-        machine.admission_meter = None;
-        machine.prepare(&program);
-        machine.reset_run();
+        machine.install_prepared(
+            &program,
+            fresh,
+            self.natives,
+            prelude,
+            shapes,
+        );
         (program, owners, code)
     }
 }
@@ -602,8 +594,7 @@ pub fn begin_retained_call(
             return;
         }
     }
-    machine.retained_entry = Some(call);
-    machine.stepping = true;
+    machine.begin_retained(call);
 }
 
 /// Use the ordinary stop queue even when a data-only import has no Program.

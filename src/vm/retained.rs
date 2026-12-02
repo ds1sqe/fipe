@@ -1,13 +1,16 @@
 //! `RetainedCall` holds the checked call that `enter_retained` runs after
 //! initialization. Admission uses `visit_values` and `visit_environment` to
 //! inspect the machine, `install_meter` and `install_shapes` to configure it,
-//! and `evaluate_prepared` to run a prepared program.
-use super::shape::InvocationShape;
+//! and `evaluate_prepared` to run a prepared program. `install_prepared`,
+//! `restore_transfer`, and `begin_retained` install a ready program, restore
+//! transferred state, and start a checked call.
+use super::{shape::InvocationShape, Natives};
 use crate::{
     meter::{RunBound, RunMeter},
-    value::{current, typework},
+    mir::{shape::BodyShape, Program},
+    value::{current, typework, Prelude},
 };
-use alloc::rc::Rc;
+use alloc::{rc::Rc, vec::Vec};
 
 /// A checked entry consumed after its selected initializers, in place of main.
 #[derive(Debug)]
@@ -35,6 +38,48 @@ impl Drop for RetainedCall {
 }
 
 impl super::Machine {
+    pub(crate) fn install_prepared(
+        &mut self,
+        program: &Rc<Program>,
+        fresh: bool,
+        natives: Rc<Natives>,
+        prelude: Rc<Prelude>,
+        shapes: Vec<Option<Rc<BodyShape>>>,
+    ) {
+        if fresh {
+            self.truncate_globals(0);
+            self.initialized.clear();
+        }
+        super::release_program(&mut self.program);
+        self.program = Some(Rc::clone(program));
+        self.natives =
+            Some((program.tables.borrow().declarations.len(), natives));
+        self.prelude = Some((program.tables.borrow().meanings.len(), prelude));
+        self.ordinary_resources = false;
+        self.admission_shapes = shapes;
+        self.admission_meter = None;
+        self.prepare(program);
+        self.reset_run();
+    }
+
+    pub(crate) fn restore_transfer(
+        &mut self,
+        program: &Rc<Program>,
+        globals: Vec<Option<crate::value::Value>>,
+        initialized: Vec<bool>,
+        shapes: Vec<Option<Rc<BodyShape>>>,
+    ) {
+        self.program = Some(Rc::clone(program));
+        self.globals = globals;
+        self.initialized = initialized;
+        self.admission_shapes = shapes;
+    }
+
+    pub(crate) fn begin_retained(&mut self, call: RetainedCall) {
+        self.retained_entry = Some(call);
+        self.stepping = true;
+    }
+
     pub(super) fn enter_retained(&mut self, program: &crate::mir::Program) {
         let mut call =
             self.retained_entry.take().expect("checked retained entry");
