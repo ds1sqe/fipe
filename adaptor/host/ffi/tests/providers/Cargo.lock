@@ -5,12 +5,190 @@ version = 4
 [[package]]
 name = "fipe"
 version = "0.2.3-dev"
+dependencies = [
+ "fipe-admit",
+ "fipe-analysis",
+ "fipe-ast",
+ "fipe-base",
+ "fipe-capture",
+ "fipe-check",
+ "fipe-compile",
+ "fipe-embed",
+ "fipe-format",
+ "fipe-hir",
+ "fipe-lex",
+ "fipe-library",
+ "fipe-lowering",
+ "fipe-mir",
+ "fipe-parse",
+ "fipe-semantic",
+ "fipe-session",
+ "fipe-value",
+ "fipe-vm",
+]
+
+[[package]]
+name = "fipe-admit"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-ast",
+ "fipe-base",
+ "fipe-capture",
+ "fipe-check",
+ "fipe-compile",
+ "fipe-embed",
+ "fipe-hir",
+ "fipe-lex",
+ "fipe-library",
+ "fipe-lowering",
+ "fipe-mir",
+ "fipe-parse",
+ "fipe-semantic",
+ "fipe-session",
+ "fipe-value",
+ "fipe-vm",
+]
+
+[[package]]
+name = "fipe-analysis"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-ast",
+ "fipe-base",
+ "fipe-check",
+ "fipe-semantic",
+ "fipe-value",
+]
+
+[[package]]
+name = "fipe-ast"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-base",
+]
+
+[[package]]
+name = "fipe-base"
+version = "0.2.3-dev"
+
+[[package]]
+name = "fipe-capture"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-ast",
+ "fipe-base",
+ "fipe-hir",
+ "fipe-semantic",
+ "fipe-value",
+]
+
+[[package]]
+name = "fipe-check"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-ast",
+ "fipe-base",
+ "fipe-capture",
+ "fipe-compile",
+ "fipe-embed",
+ "fipe-hir",
+ "fipe-lowering",
+ "fipe-mir",
+ "fipe-semantic",
+ "fipe-value",
+ "fipe-vm",
+]
+
+[[package]]
+name = "fipe-compile"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-base",
+ "fipe-hir",
+ "fipe-mir",
+ "fipe-value",
+]
+
+[[package]]
+name = "fipe-embed"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-base",
+ "fipe-hir",
+ "fipe-mir",
+ "fipe-value",
+]
 
 [[package]]
 name = "fipe-ffi"
 version = "0.2.3-dev"
 dependencies = [
  "fipe",
+]
+
+[[package]]
+name = "fipe-format"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-ast",
+ "fipe-base",
+ "fipe-lex",
+ "fipe-parse",
+]
+
+[[package]]
+name = "fipe-hir"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-base",
+]
+
+[[package]]
+name = "fipe-lex"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-ast",
+ "fipe-base",
+]
+
+[[package]]
+name = "fipe-library"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-ast",
+ "fipe-base",
+ "fipe-check",
+ "fipe-lex",
+ "fipe-parse",
+ "fipe-semantic",
+]
+
+[[package]]
+name = "fipe-lowering"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-ast",
+ "fipe-base",
+ "fipe-hir",
+ "fipe-semantic",
+]
+
+[[package]]
+name = "fipe-mir"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-base",
+ "fipe-hir",
+ "fipe-value",
+]
+
+[[package]]
+name = "fipe-parse"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-ast",
+ "fipe-base",
+ "fipe-lex",
 ]
 
 [[package]]
@@ -27,4 +205,52 @@ dependencies = [
  "fipe",
  "fipe-ffi",
  "fipe-proof-rust-provider",
+]
+
+[[package]]
+name = "fipe-semantic"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-ast",
+ "fipe-base",
+ "fipe-hir",
+ "fipe-lex",
+ "fipe-parse",
+]
+
+[[package]]
+name = "fipe-session"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-ast",
+ "fipe-base",
+ "fipe-capture",
+ "fipe-check",
+ "fipe-embed",
+ "fipe-hir",
+ "fipe-lex",
+ "fipe-library",
+ "fipe-lowering",
+ "fipe-parse",
+ "fipe-semantic",
+ "fipe-value",
+]
+
+[[package]]
+name = "fipe-value"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-base",
+ "fipe-hir",
+]
+
+[[package]]
+name = "fipe-vm"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-base",
+ "fipe-embed",
+ "fipe-hir",
+ "fipe-mir",
+ "fipe-value",
 ]
