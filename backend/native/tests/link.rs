@@ -158,7 +158,7 @@ fn two_symbols_of_one_name_are_refused() {
 fn the_cli_builds_an_object_and_an_executable_of_a_file() {
     let dir = common::scratch("cli");
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let host = fixtures.join("../../../../tests/fixtures/host");
+    let host = fixtures.join("../../../tests/fixtures/host");
     let source = fixtures.join("fixtures/first.fipe");
     let cli = |output: &Path, more: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_fipe-native"))
@@ -187,7 +187,7 @@ fn the_cli_builds_an_object_and_an_executable_of_a_file() {
         elf::write(&expected).unwrap()
     );
     // `--module` carries a file module the source may `use`.
-    let examples = fixtures.join("../../../../Documentation/examples");
+    let examples = fixtures.join("../../../Documentation/examples");
     let geometry = examples.join("geometry.fipe");
     let modules = dir.join("modules.o");
     let built = Command::new(env!("CARGO_BIN_EXE_fipe-native"))

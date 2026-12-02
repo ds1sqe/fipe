@@ -170,10 +170,10 @@ See the [embedding API](Documentation/api/09-embed.md) for sessions and stepping
 | [`fipe-host`](adaptor/host/host/README.md) | Run scripts with filesystem, arguments, environment and output |
 | [`fipe-cli`](client/fipe/README.md) | Install the `fipe` command |
 | [`fipe-repl-core`](client/repl-core/README.md) / [`fipe-repl`](client/repl/README.md) | Embed a REPL without I/O / use its terminal driver |
-| [`fipe-native`](adaptor/codegen/native/README.md) / [`fipe-native-rt`](adaptor/codegen/native/runtime/README.md) | Generate x86-64 Linux executables / supply their runtime |
-| [`fipe-llvm`](adaptor/codegen/llvm/README.md) | Generate LLVM IR and compile it with Clang |
+| [`fipe-native`](backend/native/README.md) / [`fipe-native-rt`](backend/native/runtime/README.md) | Generate x86-64 Linux executables / supply their runtime |
+| [`fipe-llvm`](backend/llvm/README.md) | Generate LLVM IR and compile it with Clang |
 | [`fipe-ffi`](adaptor/host/ffi/README.md) | Experimental scalar-provider adapter; current checkout VM proof only |
-| [`fipe-native-core`](adaptor/codegen/native-core/README.md) | Shared native formats and operand layout |
+| [`fipe-native-core`](backend/native-core/README.md) | Shared native formats and operand layout |
 | [`fipe-lsp`](language-support/lsp/README.md) / [`fipe-dap`](language-support/dap/README.md) | Editor language features / debugging |
 | [`tree-sitter-fipe`](language-support/tree-sitter/README.md) | Syntax trees and highlighting |
 

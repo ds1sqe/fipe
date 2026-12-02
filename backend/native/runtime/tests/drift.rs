@@ -14,103 +14,94 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 /// Each copied source, by its path in the crate.
 const SOURCES: &[(&str, &str)] = &[
-    ("src/vm.rs", include_str!("../../../../../src/vm.rs")),
+    ("src/vm.rs", include_str!("../../../../src/vm.rs")),
     (
         "src/mir/dispatch.rs",
-        include_str!("../../../../../src/mir/dispatch.rs"),
+        include_str!("../../../../src/mir/dispatch.rs"),
     ),
     (
         "src/hir/owned.rs",
-        include_str!("../../../../../src/hir/owned.rs"),
+        include_str!("../../../../src/hir/owned.rs"),
     ),
     (
         "src/value/current.rs",
-        include_str!("../../../../../src/value/current.rs"),
+        include_str!("../../../../src/value/current.rs"),
     ),
     (
         "src/value/resource.rs",
-        include_str!("../../../../../src/value/resource.rs"),
+        include_str!("../../../../src/value/resource.rs"),
     ),
     (
         "src/value/typework.rs",
-        include_str!("../../../../../src/value/typework.rs"),
+        include_str!("../../../../src/value/typework.rs"),
     ),
     (
         "src/vm/assign.rs",
-        include_str!("../../../../../src/vm/assign.rs"),
+        include_str!("../../../../src/vm/assign.rs"),
     ),
     (
         "src/vm/budget.rs",
-        include_str!("../../../../../src/vm/budget.rs"),
+        include_str!("../../../../src/vm/budget.rs"),
     ),
     (
         "src/vm/calls.rs",
-        include_str!("../../../../../src/vm/calls.rs"),
+        include_str!("../../../../src/vm/calls.rs"),
     ),
     (
         "src/vm/casts.rs",
-        include_str!("../../../../../src/vm/casts.rs"),
+        include_str!("../../../../src/vm/casts.rs"),
     ),
     (
         "src/vm/defaults.rs",
-        include_str!("../../../../../src/vm/defaults.rs"),
+        include_str!("../../../../src/vm/defaults.rs"),
     ),
     (
         "src/vm/dispatch.rs",
-        include_str!("../../../../../src/vm/dispatch.rs"),
+        include_str!("../../../../src/vm/dispatch.rs"),
     ),
     (
         "src/vm/drive.rs",
-        include_str!("../../../../../src/vm/drive.rs"),
+        include_str!("../../../../src/vm/drive.rs"),
     ),
     (
         "src/vm/entries.rs",
-        include_str!("../../../../../src/vm/entries.rs"),
+        include_str!("../../../../src/vm/entries.rs"),
     ),
-    (
-        "src/vm/fits.rs",
-        include_str!("../../../../../src/vm/fits.rs"),
-    ),
+    ("src/vm/fits.rs", include_str!("../../../../src/vm/fits.rs")),
     (
         "src/vm/frames.rs",
-        include_str!("../../../../../src/vm/frames.rs"),
+        include_str!("../../../../src/vm/frames.rs"),
     ),
     (
         "src/vm/globals.rs",
-        include_str!("../../../../../src/vm/globals.rs"),
+        include_str!("../../../../src/vm/globals.rs"),
     ),
     (
         "src/vm/immediate.rs",
-        include_str!("../../../../../src/vm/immediate.rs"),
+        include_str!("../../../../src/vm/immediate.rs"),
     ),
     (
         "src/vm/natives.rs",
-        include_str!("../../../../../src/vm/natives.rs"),
+        include_str!("../../../../src/vm/natives.rs"),
     ),
     (
         "src/vm/order.rs",
-        include_str!("../../../../../src/vm/order.rs"),
+        include_str!("../../../../src/vm/order.rs"),
     ),
     (
         "src/vm/pending.rs",
-        include_str!("../../../../../src/vm/pending.rs"),
+        include_str!("../../../../src/vm/pending.rs"),
     ),
     (
         "src/vm/predicates.rs",
-        include_str!("../../../../../src/vm/predicates.rs"),
+        include_str!("../../../../src/vm/predicates.rs"),
     ),
     (
         "src/vm/resource.rs",
-        include_str!("../../../../../src/vm/resource.rs"),
+        include_str!("../../../../src/vm/resource.rs"),
     ),
-    (
-        "src/vm/step.rs",
-        include_str!("../../../../../src/vm/step.rs"),
-    ),
-    (
-        "src/vm/walk.rs",
-        include_str!("../../../../../src/vm/walk.rs"),
-    ),
+    ("src/vm/step.rs", include_str!("../../../../src/vm/step.rs")),
+    ("src/vm/walk.rs", include_str!("../../../../src/vm/walk.rs")),
 ];
 
 /// The ledger's rows: copy, source and recorded hash.

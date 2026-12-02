@@ -17,14 +17,14 @@ and `cc` (GCC or Clang) with libc.
 The runtime is a static library the executable links against:
 
 ```sh
-(cd adaptor/codegen/native/runtime && cargo build --release --locked --offline)
+(cd backend/native/runtime && cargo build --release --locked --offline)
 export FIPE_NATIVE_RT=$PWD/target/release/libfipe_native_rt.a
 ```
 
 Then compile a program:
 
 ```sh
-cd adaptor/codegen/native
+cd backend/native
 cargo run --release --locked --offline -- \
     build file.fipe -o exe [--host DIR] [--module FILE]... [--object]
 ```
@@ -59,7 +59,7 @@ Exit code: 0 when the run ends with a value, 1 when it Faults, 2 when
 it cannot start or its host pipe fails.
 
 Without a host pipe (fd 3 not open) the std host (`fipe-host`,
-[`adaptor/host/host/README.md`](../../../adaptor/host/host/README.md)) answers in the process
+[`adaptor/host/host/README.md`](../../adaptor/host/host/README.md)) answers in the process
 under its contract: the working directory and the directories of
 `FIPE_ALLOW_WRITE` (separated by `:`) are the write roots, the
 arguments after the program's name are `cli.args`, stdin is host input
@@ -206,7 +206,7 @@ This example deliberately refuses Packed and shared-container tags 11/12; use
 the full Rust `fipe_native::codec` for the complete protocol. Retired tag 9 is
 always rejected, not interpreted as an old Packed value. `python3 host.py exe`
 runs `tests/fixtures/first.fipe` built with `--host
-../../../tests/fixtures/host`.
+../../tests/fixtures/host`.
 
 ```python
 #!/usr/bin/env python3
@@ -296,7 +296,7 @@ crate.
 ## Equivalence and drift
 
 `tests/equivalence.rs` compiles each program once, runs it on the VM
-under the conformance host (`../../../tests/host/`), builds and runs the
+under the conformance host (`../../tests/host/`), builds and runs the
 executable as a child under the same host over the host IPC channel, and compares
 the observations (value or located Fault, ordered host calls and
 replies, success and error bytes) and the units charged, unbounded and
@@ -311,7 +311,7 @@ drift.rs` fails when a source changes. Review the copy against the
 change, then re-bless the ledger:
 
 ```sh
-(cd adaptor/codegen/native/runtime && FIPE_BLESS=1 cargo test --locked --offline --test drift)
+(cd backend/native/runtime && FIPE_BLESS=1 cargo test --locked --offline --test drift)
 ```
 
 Each family has a program in `tests/fixtures/drift/` run on the VM and
@@ -321,14 +321,14 @@ in `tests/golden/`.
 ## Checks
 
 `FIPE_BACKEND=llvm cargo test --test equivalence` runs the same suite
-on objects from the LLVM backend ([`adaptor/codegen/llvm`](../llvm/README.md)),
+on objects from the LLVM backend ([`backend/llvm`](../llvm/README.md)),
 which links this runtime.
 
-From each of `adaptor/codegen/native` and `adaptor/codegen/native/runtime`: `cargo fmt
+From each of `backend/native` and `backend/native/runtime`: `cargo fmt
 --check`, `cargo test --locked --offline` (also `--release`), `cargo
 clippy --locked --offline --all-targets -- -D warnings -D clippy::all
 -D clippy::pedantic -D clippy::nursery`, `cargo doc`. Then
-`sh adaptor/codegen/native/scripts/probes.sh` checks the depgraph, the unsafe
+`sh backend/native/scripts/probes.sh` checks the depgraph, the unsafe
 boundary (only `runtime/src/abi.rs`) and the link libraries.
 
 `tests/speed.rs` measures the VM against the native backend on a deep
@@ -339,7 +339,7 @@ and not a gate:
 cargo test --release --locked --offline --test speed -- --ignored --nocapture
 ```
 
-See the [support policy](../../../Documentation/development.md#compatibility-and-support)
+See the [support policy](../../Documentation/development.md#compatibility-and-support)
 for the Rust 1.98.1 floor and platform qualification status.
 Executable support is x86_64-unknown-linux-gnu only. Match compiler, generated
 artifacts and runtime to the exact Fipe version; this policy does not imply a

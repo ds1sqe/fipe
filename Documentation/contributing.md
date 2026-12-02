@@ -11,8 +11,8 @@
   files do not fill a RAM-backed `/tmp`. The [worktree runner](development.md#worktrees-with-a-warm-cache)
   sets `TMPDIR` under `target/tmp`.
 - **Source drift.** The native runtime checks the bytes of whole source files
-  listed in [COPIED.md](../adaptor/codegen/native/runtime/COPIED.md), so even a
-  comment edit can fail the drift test. Follow the [drift check](../adaptor/codegen/native/README.md#equivalence-and-drift)
+  listed in [COPIED.md](../backend/native/runtime/COPIED.md), so even a
+  comment edit can fail the drift test. Follow the [drift check](../backend/native/README.md#equivalence-and-drift)
   to review the copy and update its hash.
 - **Rustdoc examples.** When you add an exported item or change its signature,
   include a rustdoc example beside it in the same commit. The example must

@@ -4,4 +4,4 @@
 /language-support/*/target
 /client/*/target
 /adaptor/host/*/target
-/adaptor/codegen/*/target
+/backend/*/target

@@ -2,8 +2,8 @@
 # The depgraph and unsafe probes of the backend's invariants, and the
 # runtime's native libraries against `link::NATIVE_LIBS`. Prints one
 # line per probe; exits 1 if any fails.
-# Usage: adaptor/codegen/native/scripts/probes.sh  (from anywhere)
-root=$(cd "$(dirname "$0")/../../../.." && pwd)
+# Usage: backend/native/scripts/probes.sh  (from anywhere)
+root=$(cd "$(dirname "$0")/../../.." && pwd)
 fail=0
 probe() { # probe LABEL: reads the probe's verdict from its exit status
     if [ "$2" -eq 0 ]; then echo "ok   $1"
@@ -14,7 +14,7 @@ cd "$root" || exit 1
 # The crate depends on nothing; each package only on path packages.
 [ "$(cargo tree --offline --prefix none | wc -l)" -eq 1 ]
 probe "crate: cargo tree lists the crate alone" $?
-for package in adaptor/codegen/native adaptor/codegen/native/runtime; do
+for package in backend/native backend/native/runtime; do
     ! (cd "$package" && cargo tree --offline --prefix none) \
         | grep -v ' (/' | grep -q .
     probe "$package: cargo tree lists only path packages" $?
@@ -31,23 +31,23 @@ probe "crate: no_std check" $?
 # (Rust sources only: this script names the words too).
 grep -q '^unsafe_code = "forbid"' Cargo.toml
 probe "crate: forbids unsafe" $?
-! rg -n -t rust 'unsafe|no_mangle|extern "C"' adaptor/codegen/native \
-    | grep -v '^adaptor/codegen/native/runtime/src/abi.rs:' \
-    | grep -v -x 'adaptor/codegen/native/src/lib.rs:[0-9]*:#!\[forbid(unsafe_code)\]' \
+! rg -n -t rust 'unsafe|no_mangle|extern "C"' backend/native \
+    | grep -v '^backend/native/runtime/src/abi.rs:' \
+    | grep -v -x 'backend/native/src/lib.rs:[0-9]*:#!\[forbid(unsafe_code)\]' \
     | grep -v -x \
-        'adaptor/codegen/native/runtime/src/lib.rs:[0-9]*:#!\[deny(unsafe_code)\]' \
+        'backend/native/runtime/src/lib.rs:[0-9]*:#!\[deny(unsafe_code)\]' \
     | grep .
-probe "adaptor/codegen/native: unsafe only in runtime/src/abi.rs" $?
+probe "backend/native: unsafe only in runtime/src/abi.rs" $?
 
 # rustc's native-static-libs for the runtime equal link::NATIVE_LIBS.
-target=adaptor/codegen/native/target/probe-libs
-(cd adaptor/codegen/native/runtime && cargo clean --quiet --offline \
+target=backend/native/target/probe-libs
+(cd backend/native/runtime && cargo clean --quiet --offline \
     --target-dir "$root/$target" -p fipe-native-rt)
-printed=$(cd adaptor/codegen/native/runtime && cargo rustc --locked --offline \
+printed=$(cd backend/native/runtime && cargo rustc --locked --offline \
     --quiet --target-dir "$root/$target" --lib --crate-type staticlib \
     -- --print native-static-libs 2>&1 \
     | sed -n 's/.*native-static-libs: //p')
-listed=$(sed -n '/NATIVE_LIBS/,/;/p' adaptor/codegen/native/src/link.rs \
+listed=$(sed -n '/NATIVE_LIBS/,/;/p' backend/native/src/link.rs \
     | grep -o '"-l[^"]*"' | tr -d '"' | tr '\n' ' ' | sed 's/ $//')
 echo "     rustc: $printed"
 [ -n "$printed" ] && [ "$printed" = "$listed" ]
