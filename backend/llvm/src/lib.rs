@@ -1,6 +1,6 @@
 //! Fipe's LLVM backend: a MIR program as textual LLVM IR, compiled to
 //! an object by `clang` and linked against the native backend's
-//! runtime (`backend/native/runtime`), which it shares with the x86-64
+//! runtime (`runtime/native`), which it shares with the x86-64
 //! backend.
 //!
 //! The IR has the x86-64 backend's shape (`backend/native/src/lower.rs`):

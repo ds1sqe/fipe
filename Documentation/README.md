@@ -37,7 +37,7 @@ guarantees.
 - [Neovim](../language-support/editor/nvim/README.md) and [Helix](../language-support/editor/helix/README.md):
   repository editor setup.
 - [Native backend](../backend/native/README.md), [LLVM backend](../backend/llvm/README.md)
-  and [runtime](../backend/native/runtime/README.md): x86-64 Linux executable tooling.
+  and [runtime](../runtime/native/README.md): x86-64 Linux executable tooling.
 - [Experimental scalar providers](../adaptor/host/ffi/README.md) and
   [native library boundary](api/10-native-libraries.md): current checkout VM scalar
   proof and its limits, not resource or native/LLVM provider support.

@@ -23,7 +23,7 @@ request, so a custom host can resolve a stem from memory or its own resource
 system. Neither these layers nor the host contract requires Standard's OS
 operations. [`fipe-host`](../../adaptor/host/host/README.md) supplies Standard's own
 declarations, permissions and output policy. The
-[native runtime host](../../backend/native/runtime/src/host.rs) currently answers
+[native runtime host](../../runtime/native/src/host.rs) currently answers
 calls through a pipe or an in-process Standard host; that is separate from a
 native library provider.
 

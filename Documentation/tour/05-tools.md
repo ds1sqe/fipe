@@ -38,7 +38,7 @@ without a host pipe, it answers through the std host in the process:
 the same bytes and exit code as `fipe run` gives once it admits the
 script, its own arguments as
 `cli.args`, `FIPE_ALLOW_WRITE` as the further write roots. The runtime
-archive is built from `backend/native/runtime`.
+archive is built from `runtime/native`.
 
 ## The editor
 

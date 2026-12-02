@@ -44,7 +44,7 @@ rustdoc-args = ["--document-private-items"]
 [workspace]
 members = [
     "language-support/dap", "client/fipe", "adaptor/host/ffi", "adaptor/host/host", "backend/llvm", "language-support/lsp",
-    "backend/native", "backend/native-core", "backend/native/runtime",
+    "backend/native", "backend/native-core", "runtime/native",
     "adaptor/host/io", "adaptor/host/host-runtime",
     "client/repl", "client/repl-core", "language-support/tree-sitter",
     "base", "program", "program/hir", "program/value", "program/mir", "program/embed",

@@ -4,7 +4,7 @@ Fipe's native backend: a checked Fipe program compiled ahead of time to
 an x86-64 Linux executable, with no code generator dependency. The
 backend (`fipe-native`) lowers each MIR body to its own x86-64
 instructions and writes an ELF64 relocatable object; `cc` links it
-against the runtime (`fipe-native-rt`, in `runtime/`), which holds the
+against the runtime (`fipe-native-rt`, in `../../runtime/native/`), which holds the
 value operations the machine code calls. The VM is the oracle: a
 native run's observation and charged units equal the VM's.
 
@@ -17,7 +17,7 @@ and `cc` (GCC or Clang) with libc.
 The runtime is a static library the executable links against:
 
 ```sh
-(cd backend/native/runtime && cargo build --release --locked --offline)
+(cd runtime/native && cargo build --release --locked --offline)
 export FIPE_NATIVE_RT=$PWD/target/release/libfipe_native_rt.a
 ```
 
@@ -305,13 +305,13 @@ under budgets that stop the run partway. The six examples and
 byte. A function in a result compares as the IPC channel carries it.
 
 The runtime copies the VM operations it calls: one VM family per file
-of `runtime/src/ops/`, each listed in `runtime/COPIED.md` with its
-source file in the crate and that file's FNV-1a hash. `runtime/tests/
-drift.rs` fails when a source changes. Review the copy against the
+of `../../runtime/native/src/ops/`, each listed in `../../runtime/native/COPIED.md` with its
+source file in the crate and that file's FNV-1a hash.
+`../../runtime/native/tests/drift.rs` fails when a source changes. Review the copy against the
 change, then re-bless the ledger:
 
 ```sh
-(cd backend/native/runtime && FIPE_BLESS=1 cargo test --locked --offline --test drift)
+(cd runtime/native && FIPE_BLESS=1 cargo test --locked --offline --test drift)
 ```
 
 Each family has a program in `tests/fixtures/drift/` run on the VM and
@@ -324,12 +324,12 @@ in `tests/golden/`.
 on objects from the LLVM backend ([`backend/llvm`](../llvm/README.md)),
 which links this runtime.
 
-From each of `backend/native` and `backend/native/runtime`: `cargo fmt
+From each of `backend/native` and `runtime/native`: `cargo fmt
 --check`, `cargo test --locked --offline` (also `--release`), `cargo
 clippy --locked --offline --all-targets -- -D warnings -D clippy::all
 -D clippy::pedantic -D clippy::nursery`, `cargo doc`. Then
 `sh backend/native/scripts/probes.sh` checks the depgraph, the unsafe
-boundary (only `runtime/src/abi.rs`) and the link libraries.
+boundary (only `../../runtime/native/src/abi.rs`) and the link libraries.
 
 `tests/speed.rs` measures the VM against the native backend on a deep
 recursion, `fib` and a `map`/`fold` loop; it is ignored, a measurement

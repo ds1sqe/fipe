@@ -3,8 +3,6 @@
 1097 adaptor/host/host-runtime/tests/engine_clock.rs
 1031 adaptor/host/host/src/lib.rs
 2033 backend/native-core/src/codec.rs
-1310 backend/native/runtime/src/ops/calls.rs
-1901 backend/native/runtime/src/ops/priced.rs
 5652 backend/native/tests/equivalence.rs
 1356 client/fipe/src/doc.rs
 1939 client/fipe/tests/cli.rs
@@ -19,6 +17,8 @@
 1047 library/std/codec/csv.fipe
 1232 library/std/codec/json.fipe
 2297 library/std/codec/yaml.fipe
+1310 runtime/native/src/ops/calls.rs
+1901 runtime/native/src/ops/priced.rs
 1314 src/admission/cache/tests.rs
 9365 src/admission/graph.rs
 2552 src/admission/producer.rs

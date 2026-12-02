@@ -2,7 +2,7 @@
 
 Fipe's LLVM backend: a checked program's MIR as textual LLVM IR,
 compiled to an object by `clang` and linked against the native
-backend's runtime ([`backend/native`](../native/README.md)). It is the
+runtime ([`runtime/native`](../../runtime/native/README.md)). It is the
 optional second backend the [documentation](../../Documentation/README.md)
 names: a separate package, depending on `fipe` and `fipe-native-core`, with
 no unsafe code.
