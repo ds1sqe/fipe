@@ -1,4 +1,4 @@
-//! Describes why a compile-time evaluation refuted its test or Faulted.
+//! Describes compile-time refutations, Faults, and tests left unsettled when the compile budget runs out.
 
 use super::Evaluated;
 use crate::value;
