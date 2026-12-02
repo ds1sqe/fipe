@@ -29,12 +29,24 @@ const SLOT: i32 = 16;
 
 /// The functions of a program: each body, then `fipe_main`.
 ///
-/// # Errors
-/// When native transport cannot carry the checked program or raw MIR declares resources.
-pub fn lower(
-    program: &impl fipe_native_core::codec::NativeInput,
-) -> Result<Vec<Function>, String> {
-    program.with_native_transport(lower_unchecked)
+/// # Examples
+///
+/// ```
+/// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
+/// use fipe_native::codec::NativeInput;
+/// use fipe_native::lower::lower;
+///
+/// let source = parse(lex("True")).unwrap();
+/// let options = check::Options::default();
+/// let unit = check::check(&source, &Declarations::new(), &[], options)
+///     .unwrap();
+/// let input = check::program(&unit);
+/// let functions = input.with_native_transport(lower).unwrap();
+/// assert_eq!(functions.last().unwrap().name, "fipe_main");
+/// ```
+#[must_use]
+pub fn lower(program: &Program) -> Vec<Function> {
+    lower_unchecked(program)
 }
 
 fn lower_unchecked(program: &Program) -> Vec<Function> {
@@ -91,75 +103,96 @@ fn main(program: &Program) -> Function {
 /// address, by index) and `fipe_unit` (the unit's length, then its
 /// bytes).
 ///
-/// # Errors
-/// When native transport cannot carry the checked program or raw MIR declares resources.
+/// # Examples
+///
+/// ```
+/// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
+/// use fipe_native::codec::NativeInput;
+/// use fipe_native::lower::object;
+///
+/// let source = parse(lex("True")).unwrap();
+/// let options = check::Options::default();
+/// let unit = check::check(&source, &Declarations::new(), &[], options)
+///     .unwrap();
+/// let input = check::program(&unit);
+/// let object = input
+///     .with_native_transport(|program| object(program, b"unit"))
+///     .unwrap();
+/// assert!(object.rodata.ends_with(b"unit"));
+/// ```
 ///
 /// # Panics
 ///
 /// When a generated function does not assemble, a defect of the
 /// lowering.
-pub fn object(
-    program: &impl fipe_native_core::codec::NativeInput,
-    unit: &[u8],
-) -> Result<Object, String> {
-    program.with_native_transport(|program| {
-        let text = x64::assemble(&lower_unchecked(program))
-            .expect("labels bound once");
-        let mut symbols = text.symbols;
-        let mut rodata = (unit.len() as u64).to_le_bytes().to_vec();
-        rodata.extend(unit);
-        symbols.push(Symbol {
-            name: "fipe_unit".into(),
-            section: Section::Rodata,
-            offset: 0,
-            size: rodata.len() as u64,
-            global: true,
-        });
-        let bodies = program.bodies.len();
-        symbols.push(Symbol {
-            name: "fipe_bodies".into(),
-            section: Section::DataRelRo,
-            offset: 0,
-            size: 8 * bodies as u64,
-            global: true,
-        });
-        Object {
-            text: text.bytes,
-            text_relocations: text.relocations,
-            rodata,
-            data: vec![0; 8 * bodies],
-            data_relocations: (0..bodies)
-                .map(|index| Relocation {
-                    offset: 8 * index as u64,
-                    symbol: symbol(index),
-                    kind: RelocationKind::Absolute,
-                    addend: 0,
-                })
-                .collect(),
-            symbols,
-        }
-    })
+#[must_use]
+pub fn object(program: &Program, unit: &[u8]) -> Object {
+    let text =
+        x64::assemble(&lower_unchecked(program)).expect("labels bound once");
+    let mut symbols = text.symbols;
+    let mut rodata = (unit.len() as u64).to_le_bytes().to_vec();
+    rodata.extend(unit);
+    symbols.push(Symbol {
+        name: "fipe_unit".into(),
+        section: Section::Rodata,
+        offset: 0,
+        size: rodata.len() as u64,
+        global: true,
+    });
+    let bodies = program.bodies.len();
+    symbols.push(Symbol {
+        name: "fipe_bodies".into(),
+        section: Section::DataRelRo,
+        offset: 0,
+        size: 8 * bodies as u64,
+        global: true,
+    });
+    Object {
+        text: text.bytes,
+        text_relocations: text.relocations,
+        rodata,
+        data: vec![0; 8 * bodies],
+        data_relocations: (0..bodies)
+            .map(|index| Relocation {
+                offset: 8 * index as u64,
+                symbol: symbol(index),
+                kind: RelocationKind::Absolute,
+                addend: 0,
+            })
+            .collect(),
+        symbols,
+    }
 }
 
 /// The listing of a program's object: its functions, then its data.
 ///
-/// # Errors
-/// When native transport cannot carry the checked program or raw MIR declares resources.
-pub fn listing(
-    program: &impl fipe_native_core::codec::NativeInput,
-) -> Result<String, String> {
-    program.with_native_transport(|program| {
-        let mut out = x64::listing(&lower_unchecked(program));
-        out.push_str("fipe_bodies:  ; global, .data.rel.ro\n");
-        for index in 0..program.bodies.len() {
-            let name = symbol(index);
-            let _ = writeln!(out, "    .quad {name}  ; R_X86_64_64 {name}+0");
-        }
-        out.push_str(
-            "fipe_unit:  ; global, .rodata: the unit's length and bytes\n",
-        );
-        out
-    })
+/// # Examples
+///
+/// ```
+/// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
+/// use fipe_native::codec::NativeInput;
+/// use fipe_native::lower::listing;
+///
+/// let source = parse(lex("True")).unwrap();
+/// let options = check::Options::default();
+/// let unit = check::check(&source, &Declarations::new(), &[], options)
+///     .unwrap();
+/// let input = check::program(&unit);
+/// let listing = input.with_native_transport(listing).unwrap();
+/// assert!(listing.contains("fipe_main:"));
+/// ```
+#[must_use]
+pub fn listing(program: &Program) -> String {
+    let mut out = x64::listing(&lower_unchecked(program));
+    out.push_str("fipe_bodies:  ; global, .data.rel.ro\n");
+    for index in 0..program.bodies.len() {
+        let name = symbol(index);
+        let _ = writeln!(out, "    .quad {name}  ; R_X86_64_64 {name}+0");
+    }
+    out.push_str(
+        "fipe_unit:  ; global, .rodata: the unit's length and bytes\n",
+    );
+    out
 }
 
 fn symbol(body: usize) -> String {

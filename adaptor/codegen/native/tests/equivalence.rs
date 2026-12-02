@@ -12,8 +12,9 @@ use fipe::{
     vm::{Fault, Machine, Observation},
 };
 use fipe_native::{
-    codec::{self, Frame, Unit},
-    host_declarations, lower,
+    codec::{self, Frame, NativeInput, Unit},
+    host_declarations,
+    lower::{listing, lower, object},
 };
 use std::{
     io::{Read, Write},
@@ -496,7 +497,7 @@ fn each_drift_fixture_observes_as_on_the_vm() {
 #[test]
 fn the_listing_of_first_is_stable() {
     let (_, program) = unit(FIRST);
-    common::golden("first", &lower::listing(&program).unwrap());
+    common::golden("first", &program.with_native_transport(listing).unwrap());
 }
 
 #[test]
@@ -722,15 +723,14 @@ fn resource_program_emitters_refuse_private_unused_declarations() {
     drop(tables);
     let expected = "native execution does not support resource declarations";
     assert_eq!(codec::ensure_resource_free(&program).unwrap_err(), expected);
-    assert_eq!(lower::lower(&program).unwrap_err(), expected);
-    assert_eq!(lower::object(&program, b"").unwrap_err(), expected);
-    assert_eq!(lower::listing(&program).unwrap_err(), expected);
+    common::assert_native_emitters_refuse(&program, expected);
     let ordinary = classified_program("type Packet");
     assert!(!ordinary.tables.borrow().has_resources);
     codec::ensure_resource_free(&ordinary).unwrap();
-    assert!(!lower::lower(&ordinary).unwrap().is_empty());
-    assert!(!lower::listing(&ordinary).unwrap().is_empty());
-    assert!(!lower::object(&ordinary, b"").unwrap().text.is_empty());
+    assert!(!ordinary.with_native_transport(lower).unwrap().is_empty());
+    assert!(!ordinary.with_native_transport(listing).unwrap().is_empty());
+    let object = ordinary.with_native_transport(|p| object(p, b"")).unwrap();
+    assert!(!object.text.is_empty());
 }
 
 #[test]
@@ -5475,17 +5475,16 @@ fn resource_contract_persistence(
     assert_eq!(unit.compile().unwrap_err(), expected);
     assert_eq!(decoded.compile().unwrap_err(), expected);
     assert_eq!(codec::ensure_resource_free(program).unwrap_err(), expected);
-    assert_eq!(lower::lower(program).unwrap_err(), expected);
-    assert_eq!(lower::object(program, b"").unwrap_err(), expected);
-    assert_eq!(lower::listing(program).unwrap_err(), expected);
-    assert_eq!(fipe_llvm::module(program, b"").unwrap_err(), expected);
+    common::assert_native_emitters_refuse(program, expected);
+    let ir = program.with_native_transport(|p| fipe_llvm::module(p, b""));
+    assert_eq!(ir.unwrap_err(), expected);
     let (ordinary, control) = Unit::new(
         "use api\np: api.Packet = b\"x\"\n7",
         vec![(String::from("api"), String::from("pub type Packet"))],
         vec![],
     )
     .unwrap();
-    assert!(!lower::lower(&control).unwrap().is_empty());
+    assert!(!control.with_native_transport(lower).unwrap().is_empty());
     assert!(Unit::decode(&ordinary.encode()).unwrap().compile().is_ok());
 }
 

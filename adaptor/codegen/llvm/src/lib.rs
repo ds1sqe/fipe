@@ -51,13 +51,25 @@ declare i32 @rt_init(i64)
 /// The LLVM IR module of a program and the unit its executable
 /// carries, which the runtime compiles again at startup.
 ///
-/// # Errors
-/// When native transport cannot carry the checked program or raw MIR declares resources.
-pub fn module(
-    program: &impl fipe_native_core::codec::NativeInput,
-    unit: &[u8],
-) -> Result<String, String> {
-    program.with_native_transport(|program| {
+/// # Examples
+///
+/// ```
+/// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
+/// use fipe_native_core::codec::NativeInput;
+/// use fipe_llvm::module;
+///
+/// let source = parse(lex("True")).unwrap();
+/// let options = check::Options::default();
+/// let unit = check::check(&source, &Declarations::new(), &[], options)
+///     .unwrap();
+/// let input = check::program(&unit);
+/// let ir = input
+///     .with_native_transport(|program| module(program, b"unit"))
+///     .unwrap();
+/// assert!(ir.contains("define i32 @fipe_main("));
+/// ```
+#[must_use]
+pub fn module(program: &Program, unit: &[u8]) -> String {
     let mut out = String::from("; Fipe program, LLVM backend\n");
     out.push_str(DECLARATIONS);
     for index in 0..program.bodies.len() {
@@ -85,7 +97,6 @@ pub fn module(
         n = unit.len()
     );
     out
-    })
 }
 
 /// `i32 fipe_main(ptr out)`: each module's init body in file order, a

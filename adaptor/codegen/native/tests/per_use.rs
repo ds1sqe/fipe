@@ -165,10 +165,14 @@ fn standalone_emitters_check_transport() {
         "pub type resource Table\npub get: () -> Eq".into(),
     )];
     let (_, ordinary) = Unit::new_checked("1", host.clone(), vec![]).unwrap();
-    assert!(lower::lower(&ordinary).is_ok());
-    assert!(lower::listing(&ordinary).is_ok());
-    assert!(lower::object(&ordinary, b"").is_ok());
-    assert!(fipe_llvm::module(&ordinary, b"").is_ok());
+    assert!(ordinary.with_native_transport(lower::lower).is_ok());
+    assert!(ordinary.with_native_transport(lower::listing).is_ok());
+    assert!(ordinary
+        .with_native_transport(|p| lower::object(p, b""))
+        .is_ok());
+    assert!(ordinary
+        .with_native_transport(|p| fipe_llvm::module(p, b""))
+        .is_ok());
     let source = "use api\napi.get ()";
     let (_, text) = &host[0];
     let mut declarations = fipe::decl::Declarations::new();
@@ -186,10 +190,24 @@ fn standalone_emitters_check_transport() {
     };
     assert!(expected.contains(" at api bytes "), "{expected}");
     assert_eq!(code.with_native_transport(|_| ()).unwrap_err(), expected);
-    assert_eq!(lower::lower(&code).unwrap_err(), expected);
-    assert_eq!(lower::listing(&code).unwrap_err(), expected);
-    assert_eq!(lower::object(&code, b"").unwrap_err(), expected);
-    assert_eq!(fipe_llvm::module(&code, b"").unwrap_err(), expected);
+    assert_eq!(
+        code.with_native_transport(lower::lower).unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        code.with_native_transport(lower::listing).unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        code.with_native_transport(|p| lower::object(p, b""))
+            .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        code.with_native_transport(|p| fipe_llvm::module(p, b""))
+            .unwrap_err(),
+        expected
+    );
 }
 
 /// The native executable under the std host, no pipe, within `budget`,

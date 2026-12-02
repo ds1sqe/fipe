@@ -2,6 +2,7 @@
 //! `clang` compiles from it. Equivalence with the VM is the native
 //! backend's suite, run with `FIPE_BACKEND=llvm` (README §Checks).
 use fipe::{check, decl::Declarations, lex::lex, parse::parse};
+use fipe_native_core::codec::NativeInput;
 use std::path::Path;
 
 fn program(source: &str) -> fipe::mir::Program {
@@ -19,7 +20,9 @@ fn program(source: &str) -> fipe::mir::Program {
 #[test]
 fn a_module_defines_each_body_the_main_and_the_unit() {
     let program = program("double = n => n * 2\ndouble 21\n");
-    let ir = fipe_llvm::module(&program, b"unit").unwrap();
+    let ir = program
+        .with_native_transport(|p| fipe_llvm::module(p, b"unit"))
+        .unwrap();
     for index in 0..program.bodies.len() {
         assert!(ir.contains(&format!("define internal i32 @body_{index}(")));
     }
@@ -34,7 +37,9 @@ fn a_module_defines_each_body_the_main_and_the_unit() {
 #[test]
 fn clang_compiles_the_module_to_an_object() {
     let program = program("xs = [1, 2, 3]\nxs | map (n => n + 1) | sum\n");
-    let ir = fipe_llvm::module(&program, b"").unwrap();
+    let ir = program
+        .with_native_transport(|p| fipe_llvm::module(p, b""))
+        .unwrap();
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("module");
     std::fs::create_dir_all(&dir).unwrap();
     let object = dir.join("sum.o");
@@ -63,7 +68,9 @@ fn resource_program_module_refuses_private_unused_declarations() {
         .iter()
         .all(|meaning| !meaning.resource));
     assert_eq!(
-        fipe_llvm::module(&program, b"").unwrap_err(),
+        program
+            .with_native_transport(|p| fipe_llvm::module(p, b""))
+            .unwrap_err(),
         "native execution does not support resource declarations"
     );
 }

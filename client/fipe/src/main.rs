@@ -57,7 +57,7 @@ use fipe_host::{
     Environment, Host, LoadError, Policy, SourceProfile,
 };
 use fipe_native::{
-    codec::{self, Envelope, Recorded, Unit},
+    codec::{self, Envelope, NativeInput, Recorded, Unit},
     elf, link, lower,
 };
 use std::{
@@ -573,7 +573,7 @@ fn build(args: &[OsString]) -> Ran {
             "fipe: native builds are supported only on x86-64 Linux".into(),
         ));
     }
-    let (bytes, program) =
+    let (bytes, input) =
         carried(Path::new(file), profile).map_err(|error| (2, error))?;
     let failed = |error: String| (1, format!("fipe: {error}"));
     let runtime = options
@@ -586,11 +586,15 @@ fn build(args: &[OsString]) -> Ran {
         })?;
     let path = output.with_extension("o");
     if options.llvm {
-        let ir = fipe_llvm::module(&program, &bytes).map_err(failed)?;
+        let ir = input
+            .with_native_transport(|program| fipe_llvm::module(program, &bytes))
+            .map_err(failed)?;
         fipe_llvm::compile(&ir, &path)
             .map_err(|error| failed(error.to_string()))?;
     } else {
-        let object = lower::object(&program, &bytes).map_err(failed)?;
+        let object = input
+            .with_native_transport(|program| lower::object(program, &bytes))
+            .map_err(failed)?;
         let bytes =
             elf::write(&object).map_err(|error| failed(error.to_string()))?;
         std::fs::write(&path, &bytes)

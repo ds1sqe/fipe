@@ -1,5 +1,8 @@
 //! The standalone binary's actual object sink, including replacement and errors.
-use fipe_native::{codec::Unit, elf, lower};
+use fipe_native::{
+    codec::{NativeInput, Unit},
+    elf, lower,
+};
 use std::{fs, path::Path, process::Command};
 mod common;
 
@@ -21,8 +24,10 @@ fn actual_object_bytes_create_and_truncate_the_destination() {
     fs::write(&source, "42\n").unwrap();
     let (_, program) = Unit::new("42\n", Vec::new(), Vec::new()).unwrap();
     let carried = common::carried("42\n", Vec::new(), Vec::new());
-    let expected =
-        elf::write(&lower::object(&program, &carried).unwrap()).unwrap();
+    let object = program
+        .with_native_transport(|p| lower::object(p, &carried))
+        .unwrap();
+    let expected = elf::write(&object).unwrap();
     let path = dir.join("main.o");
     for old in [None, Some(vec![255; expected.len() + 100])] {
         if let Some(old) = old {

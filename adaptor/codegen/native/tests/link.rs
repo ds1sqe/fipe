@@ -1,6 +1,6 @@
 //! Objects linked against the runtime with `cc` and run.
 use fipe_native::{
-    codec::Unit,
+    codec::{NativeInput, Unit},
     elf::{self, Object, Relocation, RelocationKind, Section, Symbol},
     link, lower,
     x64::{self, Cond, Function, Inst, Label, Reg},
@@ -178,9 +178,10 @@ fn the_cli_builds_an_object_and_an_executable_of_a_file() {
     let main = std::fs::read_to_string(&source).unwrap();
     let declarations = fipe_native::host_declarations(&host).unwrap();
     let (_, program) = Unit::new(&main, declarations.clone(), vec![]).unwrap();
-    let expected =
-        lower::object(&program, &common::carried(&main, declarations, vec![]))
-            .unwrap();
+    let carried = common::carried(&main, declarations, vec![]);
+    let expected = program
+        .with_native_transport(|p| lower::object(p, &carried))
+        .unwrap();
     assert_eq!(
         std::fs::read(&object).unwrap(),
         elf::write(&expected).unwrap()
@@ -209,7 +210,9 @@ fn the_cli_builds_an_object_and_an_executable_of_a_file() {
     let (_, program) =
         Unit::new(&main, declarations.clone(), files.clone()).unwrap();
     let carried = common::carried(&main, declarations, files);
-    let expected = lower::object(&program, &carried).unwrap();
+    let expected = program
+        .with_native_transport(|p| lower::object(p, &carried))
+        .unwrap();
     assert_eq!(
         std::fs::read(&modules).unwrap(),
         elf::write(&expected).unwrap()

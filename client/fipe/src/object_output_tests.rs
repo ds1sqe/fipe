@@ -27,8 +27,10 @@ fn native_build_writes_exact_prelink_bytes_without_removing_the_target() {
         Unit::new_cached("42\n", host, Vec::new(), &recorded).unwrap();
     let legacy = SourceProfile::Legacy;
     let carried = codec::embedded(&unit.encode(), legacy, recorded);
-    let expected =
-        elf::write(&lower::object(&program, &carried).unwrap()).unwrap();
+    let object = program
+        .with_native_transport(|p| lower::object(p, &carried))
+        .unwrap();
+    let expected = elf::write(&object).unwrap();
     let error = build(&[
         source.into(),
         "-o".into(),

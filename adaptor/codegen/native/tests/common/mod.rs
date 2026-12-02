@@ -5,7 +5,7 @@ mod runtime;
 pub use runtime::runtime;
 
 use fipe_native::{
-    codec::{self, Recorded, Unit},
+    codec::{self, NativeInput, Recorded, Unit},
     elf, link, lower,
 };
 use std::{
@@ -37,20 +37,47 @@ pub fn scratch(name: &str) -> PathBuf {
 pub fn executable(
     name: &str,
     unit: &Unit,
-    program: &impl fipe_native::codec::NativeInput,
+    input: &impl NativeInput,
 ) -> PathBuf {
     let dir = scratch(name);
     let path = dir.join(format!("{name}.o"));
-    if std::env::var("FIPE_BACKEND").as_deref() == Ok("llvm") {
-        let ir = fipe_llvm::module(program, &unit.encode()).unwrap();
+    let llvm = std::env::var("FIPE_BACKEND").as_deref() == Ok("llvm");
+    let bytes = unit.encode();
+    if llvm {
+        let ir = input
+            .with_native_transport(|program| fipe_llvm::module(program, &bytes))
+            .unwrap();
         fipe_llvm::compile(&ir, &path).unwrap();
     } else {
-        let object = lower::object(program, &unit.encode()).unwrap();
+        let object = input
+            .with_native_transport(|program| lower::object(program, &bytes))
+            .unwrap();
         std::fs::write(&path, elf::write(&object).unwrap()).unwrap();
     }
     let executable = dir.join(name);
     link::link(&path, runtime(), &executable).unwrap();
     executable
+}
+
+/// Raw MIR with resources must receive the same refusal at each native entry.
+pub fn assert_native_emitters_refuse(
+    program: &fipe::mir::Program,
+    expected: &str,
+) {
+    assert_eq!(
+        program.with_native_transport(lower::lower).unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        program
+            .with_native_transport(|p| lower::object(p, b""))
+            .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        program.with_native_transport(lower::listing).unwrap_err(),
+        expected
+    );
 }
 
 /// The bytes `fipe-native build` carries for a unit: its encoding and

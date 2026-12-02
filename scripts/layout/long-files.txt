@@ -1,7 +1,7 @@
 2033 adaptor/codegen/native-core/src/codec.rs
 1310 adaptor/codegen/native/runtime/src/ops/calls.rs
 1901 adaptor/codegen/native/runtime/src/ops/priced.rs
-5653 adaptor/codegen/native/tests/equivalence.rs
+5652 adaptor/codegen/native/tests/equivalence.rs
 1591 adaptor/host/host-runtime/src/data.rs
 1005 adaptor/host/host-runtime/src/work/native_io.rs
 1097 adaptor/host/host-runtime/tests/engine_clock.rs

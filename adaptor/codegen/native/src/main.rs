@@ -9,7 +9,7 @@
 //! its check, which startup reuses.
 
 use fipe_native::{
-    codec::{self, Recorded, Unit},
+    codec::{self, NativeInput, Recorded, Unit},
     elf, host_declarations, link, lower,
 };
 use std::{
@@ -87,10 +87,11 @@ fn build(build: &Build) -> Result<(), String> {
         })
         .collect::<Result<_, String>>()?;
     let recorded = Recorded::default();
-    let (unit, program) = Unit::new_cached(&main, host, files, &recorded)?;
+    let (unit, input) = Unit::new_cached(&main, host, files, &recorded)?;
     let legacy = codec::SourceProfile::Legacy;
     let carried = codec::embedded(&unit.encode(), legacy, recorded);
-    let object = lower::object(&program, &carried)?;
+    let object = input
+        .with_native_transport(|program| lower::object(program, &carried))?;
     let bytes = elf::write(&object).map_err(|error| error.to_string())?;
     let write = |path: &Path| {
         std::fs::write(path, &bytes)
