@@ -88,7 +88,7 @@ fn solve(limits: RunLimits) -> (Result<(), RunError>, Charges) {
             .subst
             .apply_using(
                 &left.0[0],
-                &mut crate::types::TypeWork::bounded(&mut charge),
+                &mut crate::hir::sum::TypeWork::bounded(&mut charge),
             )
             .map_err(|_| proof.limit())?;
         let projected = proof.projected(&solved.0[0])?;
@@ -115,7 +115,7 @@ fn solve(limits: RunLimits) -> (Result<(), RunError>, Charges) {
             .subst
             .apply_using(
                 &S::Var(var),
-                &mut crate::types::TypeWork::bounded(&mut charge),
+                &mut crate::hir::sum::TypeWork::bounded(&mut charge),
             )
             .map_err(|_| proof.limit())?;
         assert!(matches!(&solved.0[0],S::Number(n) if n.to_u64()==Some(2)));

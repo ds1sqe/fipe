@@ -82,7 +82,7 @@ pub fn substitution(
             })
     };
     source
-        .copied_using(&mut crate::types::TypeWork::bounded(&mut charge))
+        .copied_using(&mut crate::hir::sum::TypeWork::bounded(&mut charge))
         .map_err(|_| failure.unwrap_or_else(invalid))
 }
 

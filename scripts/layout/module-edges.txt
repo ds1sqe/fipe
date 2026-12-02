@@ -166,6 +166,7 @@ typed token
 typed types
 types ast
 types codec
+types hir
 types parse
 types resolve
 types token
@@ -178,5 +179,4 @@ vm hir
 vm meter
 vm mir
 vm token
-vm types
 vm value

@@ -24,7 +24,7 @@ impl<'a> Prototype<'a> {
         let solved = subst
             .apply_using(
                 source,
-                &mut crate::types::TypeWork::bounded(&mut charge),
+                &mut crate::hir::sum::TypeWork::bounded(&mut charge),
             )
             .map_err(|_| self.limit())?;
         self.projected(&solved.0[0])
@@ -35,7 +35,7 @@ impl<'a> Prototype<'a> {
         facts: &[(&'a crate::value::Value, crate::types::SourceTypes)],
         tables: &hir::Tables,
         prelude: &crate::value::Prelude,
-        work: &mut crate::types::TypeWork<'_>,
+        work: &mut crate::hir::sum::TypeWork<'_>,
         schemas: &[(
             &'a crate::value::Value,
             usize,
@@ -183,14 +183,14 @@ impl<'a> Prototype<'a> {
             &numeric,
             &rigids,
             position,
-            &mut crate::types::TypeWork::bounded(&mut charge),
+            &mut crate::hir::sum::TypeWork::bounded(&mut charge),
             |trial, work| match self
                 .trial_values(trial, &facts, tables, prelude, work, schemas)
             {
                 Ok(accepted) => Ok(accepted),
                 Err(error) => {
                     failure = Some(error);
-                    Err(crate::types::TypeLimit)
+                    Err(crate::hir::sum::TypeLimit)
                 }
             },
         );
@@ -284,7 +284,7 @@ impl<'a> Prototype<'a> {
                     .subst
                     .apply_using(
                         &source.0[0],
-                        &mut crate::types::TypeWork::bounded(&mut charge),
+                        &mut crate::hir::sum::TypeWork::bounded(&mut charge),
                     )
                     .map_err(|_| self.limit())?;
                 *expected = self.projected(&solved.0[0])?;
@@ -570,7 +570,7 @@ impl<'a> Prototype<'a> {
                 .map_err(|_| ())
         };
         self.subst
-            .settle_using(&mut crate::types::TypeWork::bounded(&mut charge))
+            .settle_using(&mut crate::hir::sum::TypeWork::bounded(&mut charge))
             .map_err(|_| self.limit())
     }
 }

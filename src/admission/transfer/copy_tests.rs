@@ -65,7 +65,7 @@ fn saved_numeric_equations_pay_content_depth_and_exact_copy_limits() {
         .unify_using(
             &equation.0[0],
             &Type::Number(crate::token::Magnitude::from(1_u64)),
-            &mut crate::types::TypeWork::bounded(&mut |_, _, _| Ok(())),
+            &mut crate::hir::sum::TypeWork::bounded(&mut |_, _, _| Ok(())),
         )
         .unwrap());
     assert!(subst.bindings().iter().all(Option::is_none));

@@ -3,6 +3,7 @@
 //!
 //! [types.md]: https://github.com/ds1sqe/fipe/blob/develop/Documentation/spec/03-types.md
 mod codec;
+use crate::hir::sum::{normalize_sum, SumTerm, TermKind, TypeLimit, TypeWork};
 use crate::{resolve::Origin, token::Span};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
@@ -86,42 +87,41 @@ impl Drop for SourceTypes {
     }
 }
 
-/// Allocation/work policy for the original type operations, independent of a VM.
-pub(crate) struct TypeWork<'a> {
-    charge: Option<&'a mut dyn FnMut(usize, usize, u64) -> Result<(), ()>>,
-}
-impl<'a> TypeWork<'a> {
-    pub(crate) fn ordinary() -> Self {
-        Self { charge: None }
+impl AsMut<Vec<Type>> for SourceTypes {
+    fn as_mut(&mut self) -> &mut Vec<Type> {
+        &mut self.0
     }
-    pub(crate) fn bounded(
-        charge: &'a mut dyn FnMut(usize, usize, u64) -> Result<(), ()>,
-    ) -> Self {
-        Self {
-            charge: Some(charge),
+}
+
+impl SumTerm for Type {
+    fn classify(&self) -> TermKind<'_> {
+        match self {
+            Self::Sum(parts) => TermKind::Sum(parts.len()),
+            Self::Number(number) => TermKind::Number(number),
+            Self::Rigid(name) => TermKind::Other(name.len()),
+            _ => TermKind::Other(1),
         }
     }
-    fn reserve(
-        &mut self,
-        nodes: usize,
-        edges: usize,
-        work: u64,
-    ) -> Result<(), TypeLimit> {
-        self.charge.as_mut().map_or(Ok(()), |charge| {
-            charge(nodes, edges, work).map_err(|()| TypeLimit)
-        })
+
+    fn into_parts(self) -> Vec<Self> {
+        let Self::Sum(parts) = self else {
+            unreachable!("sum term")
+        };
+        parts
     }
-    fn extent(
-        &mut self,
-        nodes: usize,
-        edges: usize,
-        work: usize,
-    ) -> Result<(), TypeLimit> {
-        self.reserve(nodes, edges, u64::try_from(work).map_err(|_| TypeLimit)?)
+
+    fn from_number(number: crate::token::Magnitude) -> Self {
+        Self::Number(number)
+    }
+
+    fn from_sum(parts: Vec<Self>) -> Self {
+        Self::Sum(parts)
+    }
+
+    fn number_order(&self, other: &Self) -> core::cmp::Ordering {
+        number_order(self, other)
     }
 }
-#[derive(Debug)]
-pub(crate) struct TypeLimit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LengthState {
@@ -237,83 +237,6 @@ fn sum_terms(
         }
     }
     Ok((names, constant))
-}
-
-pub(crate) fn normalize_sum(
-    mut pending: SourceTypes,
-    work: &mut TypeWork<'_>,
-) -> Result<SourceTypes, TypeLimit> {
-    work.reserve(1, 0, 0)?;
-    let mut terms = SourceTypes::default();
-    let mut constant = crate::token::Magnitude::default();
-    while let Some(part) = pending.0.last() {
-        work.reserve(0, 0, 1)?;
-        let added = match part {
-            Type::Sum(parts) => {
-                work.extent(0, parts.len(), parts.len())?;
-                None
-            }
-            Type::Number(number) => {
-                if work.charge.is_some() {
-                    let extent = constant
-                        .bit_length()
-                        .max(number.bit_length())
-                        .div_ceil(64)
-                        .checked_add(1)
-                        .ok_or(TypeLimit)?;
-                    work.extent(
-                        1,
-                        extent,
-                        extent.checked_mul(3).ok_or(TypeLimit)?,
-                    )?;
-                }
-                Some(constant.add(number))
-            }
-            _ => {
-                work.reserve(0, 1, 1)?;
-                None
-            }
-        };
-        match pending.0.pop().expect("pending sum term") {
-            Type::Sum(parts) => pending.0.extend(parts),
-            Type::Number(_) => constant = added.expect("sum constant"),
-            other => terms.0.push(other),
-        }
-    }
-    if work.charge.is_some() {
-        work.extent(0, 0, terms.0.len())?;
-        let width = terms
-            .0
-            .iter()
-            .map(|term| {
-                if let Type::Rigid(name) = term {
-                    name.len()
-                } else {
-                    1
-                }
-            })
-            .max()
-            .unwrap_or(1);
-        let comparisons = terms
-            .0
-            .len()
-            .checked_mul(terms.0.len())
-            .and_then(|n| n.checked_mul(width.checked_add(1)?))
-            .ok_or(TypeLimit)?;
-        work.extent(1, terms.0.len(), comparisons)?;
-    }
-    terms.0.sort_by(number_order);
-    if constant != crate::token::Magnitude::default() || terms.0.is_empty() {
-        work.reserve(1, 1, 1)?;
-        terms.0.push(Type::Number(constant));
-    }
-    if terms.0.len() == 1 {
-        return Ok(terms);
-    }
-    work.reserve(1, 1, 1)?;
-    Ok(SourceTypes(alloc::vec![Type::Sum(core::mem::take(
-        &mut terms.0
-    ))]))
 }
 
 #[allow(

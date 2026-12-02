@@ -78,7 +78,7 @@ impl Prototype<'_> {
         };
         let copied = self
             .subst
-            .copied_using(&mut crate::types::TypeWork::bounded(&mut charge))
+            .copied_using(&mut crate::hir::sum::TypeWork::bounded(&mut charge))
             .map_err(|_| self.limit())?;
         let baseline = core::mem::replace(&mut self.subst, copied);
         let result = operation(self);
@@ -226,7 +226,7 @@ impl Prototype<'_> {
         };
         let var = self
             .subst
-            .fresh_using(&mut crate::types::TypeWork::bounded(&mut charge))
+            .fresh_using(&mut crate::hir::sum::TypeWork::bounded(&mut charge))
             .map_err(|_| self.limit())?;
         self.variables.push((scope, formal, id, number, var));
         Ok(var)
@@ -273,7 +273,7 @@ impl Prototype<'_> {
             .unify_using(
                 left,
                 right,
-                &mut crate::types::TypeWork::bounded(&mut charge),
+                &mut crate::hir::sum::TypeWork::bounded(&mut charge),
             )
             .map_err(|_| self.limit())
     }

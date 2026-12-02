@@ -20,6 +20,7 @@ mod lowering;
 pub(crate) mod origin;
 pub(crate) mod owned;
 pub(crate) mod resource_cache;
+pub(crate) mod sum;
 mod tree;
 use crate::token::{Magnitude, Span};
 use alloc::{

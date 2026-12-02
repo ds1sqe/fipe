@@ -347,7 +347,7 @@ impl<'a> Prototype<'a> {
                 .subst
                 .apply_using(
                     &S::Var(var),
-                    &mut crate::types::TypeWork::bounded(&mut charge),
+                    &mut crate::hir::sum::TypeWork::bounded(&mut charge),
                 )
                 .map_err(|_| self.limit())?;
             let S::Var(representative) = &applied.0[0] else {

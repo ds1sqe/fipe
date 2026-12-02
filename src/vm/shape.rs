@@ -2,7 +2,7 @@ use crate::{
     hir::{self, owned::Forest, Type},
     value::typework,
 };
-use alloc::rc::Rc;
+use alloc::{rc::Rc, vec::Vec};
 
 /// One actual invocation owns its parameter, result and hidden witness syntax.
 /// Parameters precede the result; remaining roots are the selected witnesses.
@@ -691,11 +691,11 @@ fn normalize_number(
     work: &typework::Work,
 ) -> Result<(), crate::value::Reason> {
     use crate::{
-        types::{SourceTypes, Type as S, TypeWork},
+        hir::sum::{normalize_sum, NumericTerm, SumTerm, TermKind, TypeWork},
         value::Reason,
     };
     work.allocation(2, 1, 1)?;
-    let mut source = SourceTypes::default();
+    let mut source = Vec::new();
     while let Some(ty) = owned.0.last() {
         work.proof(1)?;
         match ty {
@@ -712,15 +712,9 @@ fn normalize_number(
         }
         match owned.0.pop().expect("numeric term") {
             Type::Sum(parts) => owned.0.extend(parts),
-            Type::Number(n) => source.0.push(S::Number(n)),
-            Type::Parameter(id) => source.0.push(S::Rigid(alloc::format!(
-                "p{id:0width$x}",
-                width = core::mem::size_of::<usize>() * 2
-            ))),
-            Type::Session(id) => source.0.push(S::Rigid(alloc::format!(
-                "s{id:0width$x}",
-                width = core::mem::size_of::<usize>() * 2
-            ))),
+            Type::Number(n) => source.push(NumericTerm::Number(n)),
+            Type::Parameter(id) => source.push(NumericTerm::Parameter(id)),
+            Type::Session(id) => source.push(NumericTerm::Session(id)),
             _ => unreachable!("validated numeric term"),
         }
     }
@@ -733,41 +727,26 @@ fn normalize_number(
     } else {
         TypeWork::ordinary()
     };
-    let mut result = crate::types::normalize_sum(source, &mut policy)
-        .map_err(|_| work.overflow())?;
-    let summed = matches!(result.0.first(), Some(S::Sum(_)));
+    let mut result =
+        normalize_sum(source, &mut policy).map_err(|_| work.overflow())?;
+    let summed = matches!(result.first(), Some(NumericTerm::Sum(_)));
     if summed {
-        let S::Sum(parts) = result.0.pop().expect("sum") else {
+        let NumericTerm::Sum(parts) = result.pop().expect("sum") else {
             unreachable!()
         };
-        result.0 = parts;
+        result = parts;
     }
-    work.allocation(1, result.0.len(), result.0.len())?;
-    while let Some(term) = result.0.last() {
+    work.allocation(1, result.len(), result.len())?;
+    while let Some(term) = result.last() {
         work.proof(1)?;
-        if let S::Rigid(name) = term {
-            work.proof(
-                u64::try_from(name.len()).map_err(|_| work.overflow())?,
-            )?;
+        if let TermKind::Other(width) = term.classify() {
+            work.proof(u64::try_from(width).map_err(|_| work.overflow())?)?;
         }
-        let term = match result.0.pop().expect("canonical term") {
-            S::Number(n) => Type::Number(n),
-            S::Rigid(name) => {
-                let id =
-                    usize::from_str_radix(&name[1..], 16).map_err(|_| {
-                        Reason::Host("invalid numeric identity".into())
-                    })?;
-                match name.as_bytes()[0] {
-                    b'p' => Type::Parameter(id),
-                    b's' => Type::Session(id),
-                    _ => {
-                        return Err(Reason::Host(
-                            "invalid numeric identity".into(),
-                        ))
-                    }
-                }
-            }
-            _ => {
+        let term = match result.pop().expect("canonical term") {
+            NumericTerm::Number(n) => Type::Number(n),
+            NumericTerm::Parameter(id) => Type::Parameter(id),
+            NumericTerm::Session(id) => Type::Session(id),
+            NumericTerm::Sum(_) => {
                 return Err(Reason::Host(
                     "invalid canonical numeric expression".into(),
                 ))
