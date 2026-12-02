@@ -236,11 +236,12 @@ fn assess(
     }
     // Multiple checked uses can instantiate one provider differently. Accumulate
     // the least permissive result for its original source identity.
-    let uses = tables
-        .host_uses
+    let host = crate::host_tables::HostTables::read(&tables.host);
+    let uses = host
+        .uses
         .iter()
         .map(|u| (&u.usage, &u.callable))
-        .chain(tables.host_rows.iter().map(|u| (&u.usage, &u.callable)));
+        .chain(host.rows.iter().map(|u| (&u.usage, &u.callable)));
     let mut evidence = BTreeMap::new();
     for (usage, callable) in uses {
         meter.work(1)?;
@@ -259,7 +260,7 @@ fn assess(
     }
     meter.edges(tables.declarations.len())?;
     let mut covered = vec![false; tables.declarations.len()];
-    for target in &tables.host_targets {
+    for target in &host.targets {
         meter.work(1)?;
         let hir::Implementation::Declared(index) = target.target else {
             continue;

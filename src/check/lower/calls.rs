@@ -2,6 +2,7 @@ use super::{
     hir, home_origin, owner, Index, Origin, Scope, Source, String, Type,
     TypeName, Vec,
 };
+use crate::host_tables::{IndexedRow, IndexedTarget};
 use alloc::string::ToString;
 
 impl Index {
@@ -287,7 +288,7 @@ impl Index {
             Selected::Value { origin, site } => {
                 let origin = home_origin(&source.home, origin);
                 let index = self.definitions[&(origin.clone(), *site)];
-                self.store.capture_host_target(crate::hir::IndexedTarget {
+                self.store.capture_host_target(IndexedTarget {
                     origin,
                     site: *site,
                     target: hir::Implementation::Definition {
@@ -341,7 +342,7 @@ impl Index {
                     self.declarations.insert(key, index);
                     index
                 };
-                self.store.capture_host_target(crate::hir::IndexedTarget {
+                self.store.capture_host_target(IndexedTarget {
                     origin,
                     site: *site,
                     target: hir::Implementation::Declared(index),
@@ -499,7 +500,7 @@ impl Index {
                         .iter()
                         .map(|ty| self.source_ty(source, ty))
                         .collect();
-                    self.store.push_host_row(crate::hir::IndexedRow {
+                    self.store.push_host_row(IndexedRow {
                         dispatch: index,
                         row: row_index,
                         usage,

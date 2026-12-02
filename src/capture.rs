@@ -2,11 +2,21 @@ mod codec;
 pub mod copier;
 mod requirements;
 
-use crate::hir::host::Operation;
+use crate::hir::host::{HostSlot, Operation};
+use crate::host_tables::HostTables;
 use crate::meter::{RunBound, RunMeter};
 use crate::typed::contract::{Contracts, UseSite};
 use crate::{hir, resolve::Origin, typed, types::Type, value::typework};
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
+
+#[derive(Clone, Debug, Default)]
+pub struct Host(pub HostTables);
+
+impl Host {
+    pub fn into_slot(self) -> HostSlot {
+        HostSlot::new(alloc::boxed::Box::new(self))
+    }
+}
 
 pub fn same(
     operation: &Operation,

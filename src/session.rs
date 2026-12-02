@@ -982,7 +982,7 @@ impl Session {
                 return Err(Vec::new());
             }
         }
-        let index = self.index.get_or_insert_with(Default::default);
+        let index = self.index.get_or_insert_with(crate::check::host_index);
         index.capture_instantiations(context.map(Preparation::shared_meter));
         let mut query;
         let index = if accept {

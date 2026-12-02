@@ -1,15 +1,17 @@
 use super::{Copier, Patterns};
-use crate::capture::Use;
+use crate::capture::{Host, Use};
 use crate::hir::{
     self,
+    host::HostSide,
     owned::{Forest, Predicates},
-    IndexedRow, IndexedTarget, IndexedUse,
 };
-use crate::meter::RunBound;
+use crate::host_tables::{HostTables, IndexedRow, IndexedTarget, IndexedUse};
+use crate::meter::{RunBound, RunMeter};
 use crate::typed::contract::{ContractUse, SourceContract};
 use crate::types::SourceTypes;
 use crate::value::typework;
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
+use core::any::Any;
 
 impl Copier {
     pub(crate) fn meaning(
@@ -276,59 +278,7 @@ impl Copier {
                 .session_meanings
                 .push(ty.as_ref().map(|ty| self.ty(ty)).transpose()?);
         }
-        for target in &original.host_targets {
-            self.meter.nodes(1)?;
-            let origin = self.origin(&target.origin)?;
-            snapshot.0.host_targets.push(IndexedTarget {
-                origin,
-                site: target.site,
-                target: self.implementation(&target.target)?,
-            });
-        }
-        for usage in &original.host_uses {
-            self.meter.nodes(1)?;
-            let origin = self.origin(&usage.origin)?;
-            let mut lowered =
-                typework::copy_type(&usage.callable, &self.meter)?;
-            lowered.0.extend(self.types(&usage.meanings)?);
-            let source = self.contract_use(&usage.usage)?;
-            let meanings = lowered.0.split_off(1);
-            snapshot.0.host_uses.push(IndexedUse {
-                node: usage.node,
-                origin,
-                site: usage.site,
-                usage: source,
-                callable: lowered.0.pop().expect("use callable"),
-                meanings,
-            });
-        }
-        for row in &original.host_rows {
-            self.meter.nodes(1)?;
-            let mut lowered = typework::copy_type(&row.callable, &self.meter)?;
-            lowered.0.extend(self.types(&row.meanings)?);
-            let usage = self.contract_use(&row.usage)?;
-            let meanings = lowered.0.split_off(1);
-            snapshot.0.host_rows.push(IndexedRow {
-                dispatch: row.dispatch,
-                row: row.row,
-                usage,
-                callable: lowered.0.pop().expect("row callable"),
-                meanings,
-            });
-        }
-        self.meter.nodes(original.host_checked.len())?;
-        self.meter.edges(original.host_checked.len())?;
-        for checked in &original.host_checked {
-            snapshot
-                .0
-                .host_checked
-                .push(crate::typed::DeclaredExpression {
-                    origin: self.origin(&checked.origin)?,
-                    value: checked.value,
-                    resolved: Rc::clone(&checked.resolved),
-                    typed: Rc::clone(&checked.typed).into(),
-                });
-        }
+        snapshot.0.host = original.host.copied(&self.meter)?;
         for (node, constant) in &original.prepared {
             self.meter.nodes(1)?;
             snapshot.0.prepared.insert(*node, self.constant(constant)?);
@@ -525,24 +475,115 @@ impl Drop for TableCopy {
                 drop(Forest(alloc::vec![ty]));
             }
         }
-        for target in &mut tables.host_targets {
+        drop(core::mem::take(&mut tables.host));
+        for constant in core::mem::take(&mut tables.prepared).into_values() {
+            drop(Constants(alloc::vec![constant]));
+        }
+    }
+}
+
+impl HostSide for Host {
+    fn fork(&self) -> Box<dyn HostSide> {
+        Box::new(self.clone())
+    }
+
+    fn same(&self, other: Option<&dyn HostSide>) -> bool {
+        other.map_or_else(
+            || self.0 == HostTables::default(),
+            |other| other.data().downcast_ref() == Some(&self.0),
+        )
+    }
+
+    fn data(&self) -> &dyn Any {
+        &self.0
+    }
+
+    fn data_mut(&mut self) -> &mut dyn Any {
+        &mut self.0
+    }
+
+    fn copied(
+        &self,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Box<dyn HostSide>, RunBound> {
+        let copier = Copier {
+            meter: Rc::clone(meter),
+        };
+        let original = &self.0;
+        let mut snapshot = Self::default();
+        for target in &original.targets {
+            copier.meter.nodes(1)?;
+            let origin = copier.origin(&target.origin)?;
+            snapshot.0.targets.push(IndexedTarget {
+                origin,
+                site: target.site,
+                target: copier.implementation(&target.target)?,
+            });
+        }
+        for usage in &original.uses {
+            copier.meter.nodes(1)?;
+            let origin = copier.origin(&usage.origin)?;
+            let mut lowered =
+                typework::copy_type(&usage.callable, &copier.meter)?;
+            lowered.0.extend(copier.types(&usage.meanings)?);
+            let source = copier.contract_use(&usage.usage)?;
+            let meanings = lowered.0.split_off(1);
+            snapshot.0.uses.push(IndexedUse {
+                node: usage.node,
+                origin,
+                site: usage.site,
+                usage: source,
+                callable: lowered.0.pop().expect("use callable"),
+                meanings,
+            });
+        }
+        for row in &original.rows {
+            copier.meter.nodes(1)?;
+            let mut lowered =
+                typework::copy_type(&row.callable, &copier.meter)?;
+            lowered.0.extend(copier.types(&row.meanings)?);
+            let usage = copier.contract_use(&row.usage)?;
+            let meanings = lowered.0.split_off(1);
+            snapshot.0.rows.push(IndexedRow {
+                dispatch: row.dispatch,
+                row: row.row,
+                usage,
+                callable: lowered.0.pop().expect("row callable"),
+                meanings,
+            });
+        }
+        copier.meter.nodes(original.checked.len())?;
+        copier.meter.edges(original.checked.len())?;
+        for checked in &original.checked {
+            snapshot.0.checked.push(crate::typed::DeclaredExpression {
+                origin: copier.origin(&checked.origin)?,
+                value: checked.value,
+                resolved: Rc::clone(&checked.resolved),
+                typed: Rc::clone(&checked.typed).into(),
+            });
+        }
+        Ok(Box::new(snapshot))
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        let tables = &mut self.0;
+        for target in &mut tables.targets {
             drain_implementation(core::mem::replace(
                 &mut target.target,
                 hir::Implementation::Field(0),
             ));
         }
-        for usage in &mut tables.host_uses {
+        for usage in &mut tables.uses {
             Forest::drain(&mut usage.callable);
             drop(Forest(core::mem::take(&mut usage.meanings)));
             drain_usage(&mut usage.usage);
         }
-        for row in &mut tables.host_rows {
+        for row in &mut tables.rows {
             Forest::drain(&mut row.callable);
             drop(Forest(core::mem::take(&mut row.meanings)));
             drain_usage(&mut row.usage);
-        }
-        for constant in core::mem::take(&mut tables.prepared).into_values() {
-            drop(Constants(alloc::vec![constant]));
         }
     }
 }

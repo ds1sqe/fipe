@@ -962,7 +962,7 @@ impl Index {
             .iter()
             .map(|ty| self.source_ty(source, ty))
             .collect();
-        self.store.push_host_use(crate::hir::IndexedUse {
+        self.store.push_host_use(crate::host_tables::IndexedUse {
             node,
             origin: source.home.clone(),
             site,

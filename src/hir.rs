@@ -89,10 +89,7 @@ pub struct Withdrawn {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tables {
     pub(crate) instantiations: Vec<Instantiation>,
-    pub(crate) host_targets: Vec<IndexedTarget>,
-    pub(crate) host_uses: Vec<IndexedUse>,
-    pub(crate) host_rows: Vec<IndexedRow>,
-    pub(crate) host_checked: Vec<crate::typed::DeclaredExpression>,
+    pub(crate) host: crate::hir::host::HostSlot,
     pub(crate) resource_cache: crate::hir::resource_cache::ResourceCache,
     /// Any marked Host declaration, including private and unused types.
     pub has_resources: bool,
@@ -460,29 +457,4 @@ pub enum Predicate {
         index: usize,
         meanings: Vec<Type>,
     },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct IndexedUse {
-    pub node: usize,
-    pub origin: crate::resolve::Origin,
-    pub site: crate::typed::contract::UseSite,
-    pub usage: crate::typed::contract::ContractUse,
-    pub callable: Type,
-    pub meanings: Vec<Type>,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct IndexedTarget {
-    pub origin: crate::resolve::Origin,
-    pub site: Span,
-    pub target: Implementation,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct IndexedRow {
-    pub dispatch: usize,
-    pub row: usize,
-    pub usage: crate::typed::contract::ContractUse,
-    pub callable: Type,
-    pub meanings: Vec<Type>,
 }

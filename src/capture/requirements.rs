@@ -140,6 +140,7 @@ impl Requirements {
         bodies: &[Vec<BodyRecord>],
         meter: Option<&Rc<RunMeter>>,
     ) -> Result<Self, RunBound> {
+        let host = crate::host_tables::HostTables::read(&tables.host);
         let copier = meter.map(|meter| Copier {
             meter: Rc::clone(meter),
         });
@@ -147,13 +148,9 @@ impl Requirements {
             meter.nodes(1)?;
             meter.edges(bodies.len())?;
             meter.edges(bodies.len())?;
-            meter.edges(tables.host_checked.len())?;
-            meter.nodes(tables.host_checked.len())?;
-            for count in [
-                bodies.len(),
-                tables.host_checked.len(),
-                tables.host_rows.len(),
-            ] {
+            meter.edges(host.checked.len())?;
+            meter.nodes(host.checked.len())?;
+            for count in [bodies.len(), host.checked.len(), host.rows.len()] {
                 meter
                     .work(u64::try_from(count).map_err(|_| RunBound::Work)?)?;
             }
@@ -161,7 +158,7 @@ impl Requirements {
         let mut result = Self::new();
         result.bodies.resize_with(bodies.len(), Vec::new);
         result.operations.resize_with(bodies.len(), Vec::new);
-        for checked in &tables.host_checked {
+        for checked in &host.checked {
             result.checked.push(typed::DeclaredExpression {
                 origin: match &copier {
                     Some(copier) => copier.origin(&checked.origin)?,
@@ -189,7 +186,7 @@ impl Requirements {
                 } else {
                     let known = match reference {
                         BodyUse::Node(index) => {
-                            let usage = &tables.host_uses[index];
+                            let usage = &host.uses[index];
                             result.add(
                                 &usage.usage,
                                 &usage.origin,
@@ -200,7 +197,7 @@ impl Requirements {
                             )?
                         }
                         BodyUse::Row(index) => {
-                            let row = &tables.host_rows[index];
+                            let row = &host.rows[index];
                             result.add(
                                 &row.usage,
                                 &row.usage.source.member.origin,
@@ -235,7 +232,7 @@ impl Requirements {
                 });
             }
         }
-        for (index, row) in tables.host_rows.iter().enumerate() {
+        for (index, row) in host.rows.iter().enumerate() {
             if let Some(meter) = meter {
                 meter.work(
                     u64::try_from(indexes.len()).map_err(|_| RunBound::Work)?,

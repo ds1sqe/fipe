@@ -1,6 +1,70 @@
 use crate::hir::{self, owned::Forest};
-use crate::meter::{RunError, RunMeter};
-use alloc::{rc::Rc, vec::Vec};
+use crate::meter::{RunBound, RunError, RunMeter};
+use alloc::{boxed::Box, rc::Rc, vec::Vec};
+use core::{any::Any, fmt};
+
+pub trait HostSide: Any + fmt::Debug {
+    fn fork(&self) -> Box<dyn HostSide>;
+    fn same(&self, other: Option<&dyn HostSide>) -> bool;
+    fn data(&self) -> &dyn Any;
+    fn data_mut(&mut self) -> &mut dyn Any;
+    fn copied(
+        &self,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Box<dyn HostSide>, RunBound>;
+}
+
+#[derive(Default)]
+pub struct HostSlot(Option<Box<dyn HostSide>>);
+
+impl HostSlot {
+    pub fn new(side: Box<dyn HostSide>) -> Self {
+        Self(Some(side))
+    }
+
+    pub fn data(&self) -> Option<&dyn Any> {
+        self.0.as_deref().map(HostSide::data)
+    }
+
+    pub fn data_mut(&mut self) -> Option<&mut dyn Any> {
+        self.0.as_deref_mut().map(HostSide::data_mut)
+    }
+
+    pub fn copied(&self, meter: &Rc<RunMeter>) -> Result<Self, RunBound> {
+        let Some(side) = &self.0 else {
+            meter.nodes(0)?;
+            meter.edges(0)?;
+            return Ok(Self::default());
+        };
+        Ok(Self::new(side.copied(meter)?))
+    }
+}
+
+impl Clone for HostSlot {
+    fn clone(&self) -> Self {
+        Self(self.0.as_ref().map(|side| side.fork()))
+    }
+}
+
+impl PartialEq for HostSlot {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(side), other) => side.same(other.as_deref()),
+            (None, Some(side)) => side.same(None),
+            (None, None) => true,
+        }
+    }
+}
+impl Eq for HostSlot {}
+
+impl fmt::Debug for HostSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Some(side) if !side.same(None) => fmt::Debug::fmt(side, f),
+            _ => f.write_str("HostSlot(empty)"),
+        }
+    }
+}
 
 /// Checked host operations and their lowered witnesses for a program's bodies.
 ///

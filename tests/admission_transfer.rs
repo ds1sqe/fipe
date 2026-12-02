@@ -1282,7 +1282,7 @@ fn allocation_allowances_pin_export_and_import_layouts() {
             Value::seq((0..100_000).map(Value::Int).collect()),
             true,
             312_419_690,
-            312_397_766,
+            312_397_686,
             179_927_612,
             193_735_945,
         ),
@@ -1295,7 +1295,7 @@ fn allocation_allowances_pin_export_and_import_layouts() {
             ),
             true,
             157_071_422,
-            155_026_576,
+            155_026_496,
             81_345_976,
             96_083_067,
         ),
@@ -1308,7 +1308,7 @@ fn allocation_allowances_pin_export_and_import_layouts() {
             ),
             true,
             290_391_414,
-            291_423_238,
+            291_423_158,
             131_978_933,
             147_305_478,
         ),
@@ -1572,11 +1572,11 @@ fn retained_collection_walk_keeps_its_proof_after_transfer() {
 #[test]
 fn source_carrying_payload_has_exact_boundaries() {
     for (text, payload) in [
-        ("f = n => n + 1\nf", 35_631_877),
-        ("f = u => \"text\"\nf", 35_624_496),
+        ("f = n => n + 1\nf", 35_631_797),
+        ("f = u => \"text\"\nf", 35_624_416),
         (
             "type P: Show { n: Integer }\ng: () -> String = u => (P 1).show\ng",
-            35_627_955,
+            35_627_875,
         ),
     ] {
         let mut source = session();

@@ -3,6 +3,7 @@ use super::Lowering;
 use crate::typed::lowering::Derived;
 use crate::{
     hir,
+    host_tables::HostTables,
     mir::{self, Operand, Rvalue, Statement, Terminator},
 };
 use alloc::{collections::BTreeMap, vec::Vec};
@@ -275,7 +276,8 @@ impl<'l, 'a> Builder<'l, 'a> {
     ) -> super::Lowered<()> {
         let result = (|| {
             let tables = self.lowering.tables;
-            for (index, usage) in tables.host_uses.iter().enumerate() {
+            let host = HostTables::read(&tables.host);
+            for (index, usage) in host.uses.iter().enumerate() {
                 self.lowering.charge(0, 0, 1)?;
                 if usage.node != node {
                     continue;
@@ -287,7 +289,7 @@ impl<'l, 'a> Builder<'l, 'a> {
                     &member.origin
                 };
                 let mut matched = false;
-                for selected in &tables.host_targets {
+                for selected in &host.targets {
                     let size = |origin: &crate::resolve::Origin| match origin {
                         crate::resolve::Origin::Host(name)
                         | crate::resolve::Origin::File(name) => name.len(),
@@ -418,7 +420,8 @@ impl<'l, 'a> Builder<'l, 'a> {
                 }
                 mir::Callee::Dispatch { member, .. } => {
                     let tables = self.lowering.tables;
-                    for (index, usage) in tables.host_rows.iter().enumerate() {
+                    let host = HostTables::read(&tables.host);
+                    for (index, usage) in host.rows.iter().enumerate() {
                         self.lowering.charge(0, 0, 1)?;
                         if usage.dispatch == *member {
                             self.record_contract(
@@ -443,7 +446,8 @@ impl<'l, 'a> Builder<'l, 'a> {
         labels: &[&str],
     ) -> super::Lowered<()> {
         let tables = self.lowering.tables;
-        for (index, usage) in tables.host_rows.iter().enumerate() {
+        let host = HostTables::read(&tables.host);
+        for (index, usage) in host.rows.iter().enumerate() {
             let label = tables.dispatch[usage.dispatch].label.as_str();
             let comparisons = label
                 .len()
@@ -480,7 +484,8 @@ impl<'l, 'a> Builder<'l, 'a> {
     ) -> super::Lowered<()> {
         let result = (|| {
             let tables = self.lowering.tables;
-            for (index, usage) in tables.host_rows.iter().enumerate() {
+            let host = HostTables::read(&tables.host);
+            for (index, usage) in host.rows.iter().enumerate() {
                 self.lowering.charge(0, 0, 1)?;
                 if usage.dispatch == dispatch && usage.row == row {
                     self.record_contract(

@@ -406,10 +406,7 @@ product_struct!(FrozenTypedMemberContract, crate::typed::MemberContract, {
 
 product_struct!(FrozenHirTables, crate::hir::Tables, {
     instantiations: Vec<crate::hir::Instantiation>,
-    host_targets: Vec<crate::hir::IndexedTarget>,
-    host_uses: Vec<crate::hir::IndexedUse>,
-    host_rows: Vec<crate::hir::IndexedRow>,
-    host_checked: Vec<crate::typed::DeclaredExpression>,
+    host: crate::hir::host::HostSlot,
     resource_cache: crate::hir::resource_cache::ResourceCache,
     has_resources: bool,
     namespaces: Vec<String>,
@@ -616,7 +613,7 @@ product_enum!(FrozenHirReceiver, crate::hir::Receiver,
     },
     {  });
 
-product_struct!(FrozenHirIndexedUse, crate::hir::IndexedUse, {
+product_struct!(FrozenHostTablesIndexedUse, crate::host_tables::IndexedUse, {
     node: usize,
     origin: crate::resolve::Origin,
     site: crate::typed::contract::UseSite,
@@ -625,13 +622,13 @@ product_struct!(FrozenHirIndexedUse, crate::hir::IndexedUse, {
     meanings: Vec<crate::hir::Type>,
 });
 
-product_struct!(FrozenHirIndexedTarget, crate::hir::IndexedTarget, {
+product_struct!(FrozenHostTablesIndexedTarget, crate::host_tables::IndexedTarget, {
     origin: crate::resolve::Origin,
     site: crate::token::Span,
     target: crate::hir::Implementation,
 });
 
-product_struct!(FrozenHirIndexedRow, crate::hir::IndexedRow, {
+product_struct!(FrozenHostTablesIndexedRow, crate::host_tables::IndexedRow, {
     dispatch: usize,
     row: usize,
     usage: crate::typed::contract::ContractUse,

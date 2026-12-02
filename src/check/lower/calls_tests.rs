@@ -37,7 +37,7 @@ fn observe(header: &str, required: bool) {
     }
     let typed = checked.typed.unwrap();
     let resolved = checked.resolved.unwrap();
-    let mut index = super::super::Index::default();
+    let mut index = crate::check::host_index();
     let Some(prepared) = index.prepare(
         (&module, Origin::This),
         resolved,

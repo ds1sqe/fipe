@@ -20,7 +20,8 @@ GROUPS = {
         MemberContractUse MemberContract""",
     "hir": """Tables Instantiation InstantiationBindings Slot Meaning Constructor Field
         Definition Declaration Module Test Entry Frequency Reason Node Kind Supply Arm
-        Form Dispatch DispatchRow Implementation Receiver IndexedUse IndexedTarget IndexedRow""",
+        Form Dispatch DispatchRow Implementation Receiver""",
+    "host_tables": "IndexedUse IndexedTarget IndexedRow",
     "mir": """Program ReceiverTarget ReceiverAdapter ReceiverComparison ReceiverContext
         ReceiverResult Body OpenBinding Local Block Statement Operand Rvalue Length Terminator
         Callee Witness""",
@@ -115,13 +116,15 @@ def generate():
         source = re.sub(r"//[^\n]*|#\[[^\]]*\]", "", source)
         module = REEXPORT.get(file, file.replace("/", "::"))
         definitions = set(re.findall(r"\b(?:enum|struct|type) (\w+)", source))
-        prefix = "Frozen" + "".join(part.title() for part in file.split("/"))
+        prefix = "Frozen" + "".join(part.title() for part in re.split("[/_]", file))
         def qualify(match):
             word = match[0]
             if word.startswith(("crate::", "alloc::", "core::")):
                 return word
             if word.startswith(("ast::", "typed::", "hir::")):
                 return "crate::" + word
+            if file == "host_tables" and word in ("Type", "Implementation"):
+                return "crate::hir::" + word
             if word in definitions:
                 return f"crate::{module}::{word}"
             return IMPORTS.get(word, word)

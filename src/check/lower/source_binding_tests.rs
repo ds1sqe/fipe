@@ -103,7 +103,7 @@ fn replay_owned_default_parameter_slots_are_private_and_fresh() {
         parameters_home: Origin::This,
         type_home: Origin::Host(String::from("host")),
     };
-    let mut index = Index::default();
+    let mut index = crate::check::host_index();
     let mut contribution =
         Index::contribution(&source, &[], source.roots.clone(), false);
     contribution.replay = true;

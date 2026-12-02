@@ -696,6 +696,13 @@ pub(crate) fn check_at_checked(
     (unit, warnings)
 }
 
+/// Lowering writes checked host data into the side installed by its driver.
+pub(crate) fn host_index() -> lower::Index {
+    let index = lower::Index::default();
+    index.install_host(crate::capture::Host::default().into_slot());
+    index
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the file, its graph and policy, then which producer finishes it"
@@ -737,7 +744,7 @@ fn finish(
     }
     let mut typed = checked.typed.expect("successful typing");
     let resolved = checked.resolved.expect("successful resolution");
-    let mut index = lower::Index::default();
+    let mut index = host_index();
     index.fragment_start = fragment_start;
     let mut unit = match context {
         None => index.emit(

@@ -160,32 +160,35 @@ fn frozen_tables_with_host_fields() {
         resolve::resolve(&module, &crate::decl::Declarations::new(), &[])
             .unwrap();
     let tables = hir::Tables {
-        host_targets: vec![hir::IndexedTarget {
-            origin: Origin::Commands,
-            site: span,
-            target: hir::Implementation::Declared(3),
-        }],
-        host_uses: vec![hir::IndexedUse {
-            node: 5,
-            origin: Origin::This,
-            site: UseSite::Callee(span),
-            usage: usage.clone(),
-            callable: hir::Type::Parameter(7),
-            meanings: vec![],
-        }],
-        host_rows: vec![hir::IndexedRow {
-            dispatch: 11,
-            row: 13,
-            usage,
-            callable: hir::Type::Session(17),
-            meanings: vec![],
-        }],
-        host_checked: vec![typed::DeclaredExpression {
-            origin: Origin::Line(19),
-            value: ast::ExprId(0),
-            resolved: Rc::new(resolved),
-            typed: Rc::new(typed::Typed::default()).into(),
-        }],
+        host: crate::capture::Host(crate::host_tables::HostTables {
+            targets: vec![crate::host_tables::IndexedTarget {
+                origin: Origin::Commands,
+                site: span,
+                target: hir::Implementation::Declared(3),
+            }],
+            uses: vec![crate::host_tables::IndexedUse {
+                node: 5,
+                origin: Origin::This,
+                site: UseSite::Callee(span),
+                usage: usage.clone(),
+                callable: hir::Type::Parameter(7),
+                meanings: vec![],
+            }],
+            rows: vec![crate::host_tables::IndexedRow {
+                dispatch: 11,
+                row: 13,
+                usage,
+                callable: hir::Type::Session(17),
+                meanings: vec![],
+            }],
+            checked: vec![typed::DeclaredExpression {
+                origin: Origin::Line(19),
+                value: ast::ExprId(0),
+                resolved: Rc::new(resolved),
+                typed: Rc::new(typed::Typed::default()).into(),
+            }],
+        })
+        .into_slot(),
         ..hir::Tables::default()
     };
     let (entry, _) =

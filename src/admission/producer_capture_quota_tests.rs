@@ -17,7 +17,10 @@ fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables() {
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
     let ordinary = crate::compile::compile(&unit);
-    let before = alloc::format!("{:?}", unit.tables.borrow().host_uses);
+    let before = alloc::format!(
+        "{:?}",
+        crate::host_tables::HostTables::read(&unit.tables.borrow().host).uses
+    );
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
     let checked =
         crate::compile::admission::compile(&unit, Rc::clone(&meter)).unwrap();
@@ -79,7 +82,13 @@ fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables() {
             matches!(crate::compile::admission::compile(&unit, Rc::new(RunMeter::new(limits))), Err(actual) if actual == bound)
         );
         assert_eq!(
-            alloc::format!("{:?}", unit.tables.borrow().host_uses),
+            alloc::format!(
+                "{:?}",
+                crate::host_tables::HostTables::read(
+                    &unit.tables.borrow().host
+                )
+                .uses
+            ),
             before
         );
     }
@@ -115,7 +124,9 @@ fn genuine_unused_session_rows_cost_scan_work_without_becoming_requirements() {
     };
     assert!(pure.diagnostics.is_empty());
     let tables = pure.unit.as_ref().unwrap().tables();
-    let rows = tables.host_rows.len();
+    let rows = crate::host_tables::HostTables::read(&tables.host)
+        .rows
+        .len();
     assert!(rows >= 32, "genuine source must retain unused rows");
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
     let empty =
@@ -133,7 +144,12 @@ fn genuine_unused_session_rows_cost_scan_work_without_becoming_requirements() {
             crate::capture::Requirements::capture(&tables, &[], Some(&meter)),
             Err(RunBound::Work)
         ));
-        assert_eq!(tables.host_rows.len(), rows);
+        assert_eq!(
+            crate::host_tables::HostTables::read(&tables.host)
+                .rows
+                .len(),
+            rows
+        );
     }
     let meter = Rc::new(RunMeter::new(RunLimits {
         work,

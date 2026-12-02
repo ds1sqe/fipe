@@ -1,8 +1,13 @@
 use super::{hir, Index, Origin, Rc, RefCell, Shape, TypeName, Vec};
+use crate::host_tables::{HostTables, IndexedRow, IndexedTarget, IndexedUse};
 use alloc::collections::BTreeMap;
 use core::cell::{Ref, RefMut};
 
 impl Index {
+    pub fn install_host(&self, host: hir::host::HostSlot) {
+        self.store.tables.borrow_mut().host = host;
+    }
+
     /// Queries own a copy of the tables and cannot update accepted units.
     pub fn fork(&self) -> Self {
         Self {
@@ -116,12 +121,13 @@ impl Index {
     /// without copying it.
     pub fn begin(&mut self) {
         let tables = self.store.tables();
+        let host = HostTables::read(&tables.host);
         let mark = Mark {
             instantiations: tables.instantiations.len(),
-            host_targets: tables.host_targets.len(),
-            host_uses: tables.host_uses.len(),
-            host_rows: tables.host_rows.len(),
-            host_checked: tables.host_checked.len(),
+            host_targets: host.targets.len(),
+            host_uses: host.uses.len(),
+            host_rows: host.rows.len(),
+            host_checked: host.checked.len(),
             captured_sources: self.store.captured_sources.len(),
             namespaces: tables.namespaces.len(),
             prelude_namespace: tables.prelude_namespace,
@@ -229,15 +235,21 @@ impl Drop for Store {
 
 /// An append to one of the tables, returning the new entry's index.
 macro_rules! append {
-    ($($name:ident: $field:ident, $ty:ty;)*) => {
+    ($($name:ident: $field:ident, $ty:ty $(=> $access:ident)?;)*) => {
         $(
             pub fn $name(&self, value: $ty) -> usize {
                 let mut tables = self.tables.borrow_mut();
+                $(let tables = $access(&mut tables.host);)?
                 tables.$field.push(value);
                 tables.$field.len() - 1
             }
         )*
     };
+}
+
+fn host_for_write(slot: &mut hir::host::HostSlot) -> &mut HostTables {
+    HostTables::get_mut(slot)
+        .expect("the driver installs the host side before lowering")
 }
 
 impl Store {
@@ -271,9 +283,11 @@ impl Store {
         }
     }
 
-    pub fn capture_host_target(&self, target: crate::hir::IndexedTarget) {
+    pub fn capture_host_target(&self, target: IndexedTarget) {
         if target.origin == Origin::Prelude
-            || self.tables().host_targets.contains(&target)
+            || HostTables::read(&self.tables().host)
+                .targets
+                .contains(&target)
         {
             return;
         }
@@ -364,10 +378,10 @@ impl Store {
 
     append! {
         push_instantiation: instantiations, hir::Instantiation;
-        push_host_target: host_targets, crate::hir::IndexedTarget;
-        push_host_use: host_uses, crate::hir::IndexedUse;
-        push_host_row: host_rows, crate::hir::IndexedRow;
-        push_host_checked: host_checked, crate::typed::DeclaredExpression;
+        push_host_target: targets, IndexedTarget => host_for_write;
+        push_host_use: uses, IndexedUse => host_for_write;
+        push_host_row: rows, IndexedRow => host_for_write;
+        push_host_checked: checked, crate::typed::DeclaredExpression => host_for_write;
         push_key: keys, alloc::string::String;
         push_meaning: meanings, hir::Meaning;
         push_dispatch: dispatch, hir::Dispatch;
@@ -400,7 +414,11 @@ impl Store {
             .journal
             .as_ref()
             .map_or(0, |journal| journal.mark.host_uses);
-        for usage in &mut self.tables.borrow_mut().host_uses[first..] {
+        let mut tables = self.tables.borrow_mut();
+        let Some(host) = HostTables::get_mut(&mut tables.host) else {
+            return;
+        };
+        for usage in &mut host.uses[first..] {
             let cast =
                 matches!(usage.site, crate::typed::contract::UseSite::Cast(_));
             if usage.node == from && !(keep_cast && cast) {
@@ -574,11 +592,16 @@ fn restore_table(tables: &mut hir::Tables, undo: Undo) -> Option<Undo> {
     None
 }
 fn truncate_tables(tables: &mut hir::Tables, mark: &Mark) {
-    tables.host_targets.truncate(mark.host_targets);
+    let mut host = HostTables::get_mut(&mut tables.host);
+    if let Some(host) = host.as_deref_mut() {
+        host.targets.truncate(mark.host_targets);
+    }
     tables.instantiations.truncate(mark.instantiations);
-    tables.host_uses.truncate(mark.host_uses);
-    tables.host_rows.truncate(mark.host_rows);
-    tables.host_checked.truncate(mark.host_checked);
+    if let Some(host) = host {
+        host.uses.truncate(mark.host_uses);
+        host.rows.truncate(mark.host_rows);
+        host.checked.truncate(mark.host_checked);
+    }
     tables.namespaces.truncate(mark.namespaces);
     tables.prelude_namespace = mark.prelude_namespace;
     tables.keys.truncate(mark.keys);

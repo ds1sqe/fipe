@@ -8,11 +8,11 @@ use crate::meter::{transfer::TransferMeter, Locator, RunError, RunMeter};
 use crate::{
     embed::{Outcome, Reply, Request},
     hir::Ingress,
+    host_tables::HostTables,
     value::Value,
     vm::Stop,
 };
 use alloc::{rc::Rc, vec::Vec};
-
 /// A read-only view of a [`CheckedMachine`]'s installed code: its tables
 /// and bodies, borrowed from the machine for the view's lifetime.
 ///
@@ -2554,7 +2554,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             }
             let required = if selected.is_some() {
                 let mut selector = None;
-                for target in &tables.host_targets {
+                for target in &HostTables::read(&tables.host).targets {
                     meter.work(1)?;
                     if !matches!(target.target, crate::hir::Implementation::Declared(index) if index == declaration)
                     {
@@ -2584,7 +2584,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                     super::machine::call_contract(program, call.site, meter)?
                         .ok_or_else(invalid)?;
                 let mut authentic = false;
-                for target in &tables.host_targets {
+                for target in &HostTables::read(&tables.host).targets {
                     meter.work(1)?;
                     if target.site == source.member.declaration
                         && same_origin(
