@@ -140,7 +140,7 @@ impl Requirements {
         bodies: &[Vec<BodyRecord>],
         meter: Option<&Rc<RunMeter>>,
     ) -> Result<Self, RunBound> {
-        let host = crate::host_tables::HostTables::read(&tables.host);
+        let host = crate::typed::contract::host::HostTables::read(&tables.host);
         let copier = meter.map(|meter| Copier {
             meter: Rc::clone(meter),
         });

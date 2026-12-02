@@ -1,4 +1,5 @@
 mod codec;
+pub mod host;
 use crate::{
     ast,
     resolve::Origin,

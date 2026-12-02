@@ -236,7 +236,7 @@ fn assess(
     }
     // Multiple checked uses can instantiate one provider differently. Accumulate
     // the least permissive result for its original source identity.
-    let host = crate::host_tables::HostTables::read(&tables.host);
+    let host = crate::typed::contract::host::HostTables::read(&tables.host);
     let uses = host
         .uses
         .iter()

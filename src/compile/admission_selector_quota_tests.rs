@@ -63,7 +63,7 @@ fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
     }
     let before = (
         tables.resource_cache.len(),
-        crate::host_tables::HostTables::read(&tables.host)
+        crate::typed::contract::host::HostTables::read(&tables.host)
             .rows
             .len(),
         tables.dispatch[member].rows.len(),
@@ -130,7 +130,7 @@ fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
         assert_eq!(
             (
                 tables.resource_cache.len(),
-                crate::host_tables::HostTables::read(&tables.host)
+                crate::typed::contract::host::HostTables::read(&tables.host)
                     .rows
                     .len(),
                 tables.dispatch[member].rows.len()

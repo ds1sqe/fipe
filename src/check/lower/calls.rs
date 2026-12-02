@@ -2,7 +2,7 @@ use super::{
     hir, home_origin, owner, Index, Origin, Scope, Source, String, Type,
     TypeName, Vec,
 };
-use crate::host_tables::{IndexedRow, IndexedTarget};
+use crate::typed::contract::host::{IndexedRow, IndexedTarget};
 use alloc::string::ToString;
 
 impl Index {

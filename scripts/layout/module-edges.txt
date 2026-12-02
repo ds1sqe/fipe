@@ -7,7 +7,6 @@ admission decl
 admission documentation
 admission embed
 admission hir
-admission host_tables
 admission infer
 admission lex
 admission library
@@ -36,7 +35,6 @@ ast token
 capture ast
 capture codec
 capture hir
-capture host_tables
 capture meter
 capture resolve
 capture token
@@ -50,7 +48,6 @@ check decl
 check embed
 check frame
 check hir
-check host_tables
 check infer
 check limits
 check meter
@@ -66,7 +63,6 @@ codec token
 compile capture
 compile codec
 compile hir
-compile host_tables
 compile meter
 compile mir
 compile resolve
@@ -97,10 +93,6 @@ frame types
 hir codec
 hir meter
 hir token
-host_tables hir
-host_tables resolve
-host_tables token
-host_tables typed
 infer ast
 infer codec
 infer decl

@@ -1,5 +1,7 @@
 use super::{hir, Index, Origin, Rc, RefCell, Shape, TypeName, Vec};
-use crate::host_tables::{HostTables, IndexedRow, IndexedTarget, IndexedUse};
+use crate::typed::contract::host::{
+    HostTables, IndexedRow, IndexedTarget, IndexedUse,
+};
 use alloc::collections::BTreeMap;
 use core::cell::{Ref, RefMut};
 

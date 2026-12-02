@@ -160,13 +160,13 @@ fn frozen_tables_with_host_fields() {
         resolve::resolve(&module, &crate::decl::Declarations::new(), &[])
             .unwrap();
     let tables = hir::Tables {
-        host: crate::capture::Host(crate::host_tables::HostTables {
-            targets: vec![crate::host_tables::IndexedTarget {
+        host: crate::capture::Host(crate::typed::contract::host::HostTables {
+            targets: vec![crate::typed::contract::host::IndexedTarget {
                 origin: Origin::Commands,
                 site: span,
                 target: hir::Implementation::Declared(3),
             }],
-            uses: vec![crate::host_tables::IndexedUse {
+            uses: vec![crate::typed::contract::host::IndexedUse {
                 node: 5,
                 origin: Origin::This,
                 site: UseSite::Callee(span),
@@ -174,7 +174,7 @@ fn frozen_tables_with_host_fields() {
                 callable: hir::Type::Parameter(7),
                 meanings: vec![],
             }],
-            rows: vec![crate::host_tables::IndexedRow {
+            rows: vec![crate::typed::contract::host::IndexedRow {
                 dispatch: 11,
                 row: 13,
                 usage,

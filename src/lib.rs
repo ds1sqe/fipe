@@ -18,7 +18,6 @@ pub mod embed;
 pub mod format;
 mod frame;
 pub mod hir;
-mod host_tables;
 pub mod infer;
 pub mod lex;
 pub mod library;

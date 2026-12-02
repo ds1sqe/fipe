@@ -3,8 +3,8 @@ pub mod copier;
 mod requirements;
 
 use crate::hir::host::{HostSlot, Operation};
-use crate::host_tables::HostTables;
 use crate::meter::{RunBound, RunMeter};
+use crate::typed::contract::host::HostTables;
 use crate::typed::contract::{Contracts, UseSite};
 use crate::{hir, resolve::Origin, typed, types::Type, value::typework};
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};

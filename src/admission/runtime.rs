@@ -8,7 +8,7 @@ use crate::meter::{transfer::TransferMeter, Locator, RunError, RunMeter};
 use crate::{
     embed::{Outcome, Reply, Request},
     hir::Ingress,
-    host_tables::HostTables,
+    typed::contract::host::HostTables,
     value::Value,
     vm::Stop,
 };

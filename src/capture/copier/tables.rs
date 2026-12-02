@@ -5,8 +5,10 @@ use crate::hir::{
     host::HostSide,
     owned::{Forest, Predicates},
 };
-use crate::host_tables::{HostTables, IndexedRow, IndexedTarget, IndexedUse};
 use crate::meter::{RunBound, RunMeter};
+use crate::typed::contract::host::{
+    HostTables, IndexedRow, IndexedTarget, IndexedUse,
+};
 use crate::typed::contract::{ContractUse, SourceContract};
 use crate::types::SourceTypes;
 use crate::value::typework;

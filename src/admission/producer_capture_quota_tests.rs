@@ -19,7 +19,10 @@ fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables() {
     let ordinary = crate::compile::compile(&unit);
     let before = alloc::format!(
         "{:?}",
-        crate::host_tables::HostTables::read(&unit.tables.borrow().host).uses
+        crate::typed::contract::host::HostTables::read(
+            &unit.tables.borrow().host
+        )
+        .uses
     );
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
     let checked =
@@ -84,7 +87,7 @@ fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables() {
         assert_eq!(
             alloc::format!(
                 "{:?}",
-                crate::host_tables::HostTables::read(
+                crate::typed::contract::host::HostTables::read(
                     &unit.tables.borrow().host
                 )
                 .uses
@@ -124,7 +127,7 @@ fn genuine_unused_session_rows_cost_scan_work_without_becoming_requirements() {
     };
     assert!(pure.diagnostics.is_empty());
     let tables = pure.unit.as_ref().unwrap().tables();
-    let rows = crate::host_tables::HostTables::read(&tables.host)
+    let rows = crate::typed::contract::host::HostTables::read(&tables.host)
         .rows
         .len();
     assert!(rows >= 32, "genuine source must retain unused rows");
@@ -145,7 +148,7 @@ fn genuine_unused_session_rows_cost_scan_work_without_becoming_requirements() {
             Err(RunBound::Work)
         ));
         assert_eq!(
-            crate::host_tables::HostTables::read(&tables.host)
+            crate::typed::contract::host::HostTables::read(&tables.host)
                 .rows
                 .len(),
             rows

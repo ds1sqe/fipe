@@ -3,8 +3,8 @@ use super::Lowering;
 use crate::hir::Derived;
 use crate::{
     hir,
-    host_tables::HostTables,
     mir::{self, Operand, Rvalue, Statement, Terminator},
+    typed::contract::host::HostTables,
 };
 use alloc::{collections::BTreeMap, vec::Vec};
 

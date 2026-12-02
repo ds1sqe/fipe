@@ -12,7 +12,7 @@ pub use session::Journal;
 use crate::{
     hir,
     resolve::Origin,
-    typed::Shape,
+    typed::{contract::host::IndexedUse, Shape},
     types::{Type, TypeName},
 };
 use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
@@ -962,7 +962,7 @@ impl Index {
             .iter()
             .map(|ty| self.source_ty(source, ty))
             .collect();
-        self.store.push_host_use(crate::host_tables::IndexedUse {
+        self.store.push_host_use(IndexedUse {
             node,
             origin: source.home.clone(),
             site,

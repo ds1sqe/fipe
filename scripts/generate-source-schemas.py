@@ -21,7 +21,7 @@ GROUPS = {
     "hir": """Tables Instantiation InstantiationBindings Slot Meaning Constructor Field
         Definition Declaration Module Test Entry Frequency Reason Node Kind Supply Arm
         Form Dispatch DispatchRow Implementation Receiver""",
-    "host_tables": "IndexedUse IndexedTarget IndexedRow",
+    "typed/contract/host": "IndexedUse IndexedTarget IndexedRow",
     "mir": """Program ReceiverTarget ReceiverAdapter ReceiverComparison ReceiverContext
         ReceiverResult Body OpenBinding Local Block Statement Operand Rvalue Length Terminator
         Callee Witness""",
@@ -123,7 +123,7 @@ def generate():
                 return word
             if word.startswith(("ast::", "typed::", "hir::")):
                 return "crate::" + word
-            if file == "host_tables" and word in ("Type", "Implementation"):
+            if file == "typed/contract/host" and word in ("Type", "Implementation"):
                 return "crate::hir::" + word
             if word in definitions:
                 return f"crate::{module}::{word}"

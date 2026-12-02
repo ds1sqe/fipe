@@ -4,8 +4,10 @@ use super::{
 use crate::{
     capture::{Host, Requirements},
     hir::{host::HostSlot, HostContracts},
-    host_tables::{HostTables, IndexedRow, IndexedTarget, IndexedUse},
     meter::transfer::invalid,
+    typed::contract::host::{
+        HostTables, IndexedRow, IndexedTarget, IndexedUse,
+    },
     typed::DeclaredExpression,
 };
 use alloc::{rc::Rc, vec::Vec};
