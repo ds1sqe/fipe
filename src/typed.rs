@@ -1054,10 +1054,6 @@ pub struct MemberContract {
 }
 
 #[cfg(test)]
-#[path = "typed_same_owner_done_tests.rs"]
-mod same_owner_done_tests;
-
-#[cfg(test)]
 #[path = "typed_tests.rs"]
 pub mod tests;
 

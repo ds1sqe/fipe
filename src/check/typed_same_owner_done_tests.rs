@@ -1,9 +1,13 @@
 extern crate std;
-use super::*;
 use crate::{
-    ast, check, decl::Declarations, hir, lex::lex, mir, parse::parse,
-    resolve::Origin,
+    ast, check, decl::Declarations, hir, hir::origin::Origin, lex::lex, mir,
+    parse::parse,
 };
+use crate::{
+    typed::{DeclaredConstructor, DeclaredExpression, DefaultValue, Selected},
+    types::Type,
+};
+use alloc::vec::Vec;
 
 fn expressions<'a>(
     value: &'a DefaultValue,

@@ -32,7 +32,7 @@ fn deep_metadata_drop_uses_original_owners_without_recursive_destruction() {
                 .unwrap(),
             );
             let expression = |typed: Rc<Typed>| DeclaredExpression {
-                origin: crate::resolve::Origin::This,
+                origin: crate::hir::origin::Origin::This,
                 value: ExprId(0),
                 resolved: Rc::clone(&resolved),
                 typed: typed.into(),
@@ -79,9 +79,9 @@ fn deep_metadata_drop_uses_original_owners_without_recursive_destruction() {
                 class: deep(),
                 dot: crate::token::Span::default(),
             });
-            let source = Rc::new(crate::admission::SourceContract {
-                member: crate::admission::Member {
-                    origin: crate::resolve::Origin::This,
+            let source = Rc::new(crate::typed::contract::SourceContract {
+                member: crate::typed::contract::Member {
+                    origin: crate::hir::origin::Origin::This,
                     owner: Some(deep()),
                     name: "cleanup-only".into(),
                     declaration: crate::token::Span::default(),
@@ -92,7 +92,7 @@ fn deep_metadata_drop_uses_original_owners_without_recursive_destruction() {
                 places: Vec::new(),
                 self_spot: None,
                 body: None,
-                named: vec![crate::admission::Named {
+                named: vec![crate::typed::contract::Named {
                     module: Rc::clone(&module),
                     shape: Shape {
                         resource: false,
@@ -116,10 +116,10 @@ fn deep_metadata_drop_uses_original_owners_without_recursive_destruction() {
             });
             let weak_source = Rc::downgrade(&source);
             typed.host_uses.insert(
-                crate::admission::UseSite::Callee(
+                crate::typed::contract::UseSite::Callee(
                     crate::token::Span::default(),
                 ),
-                crate::admission::ContractUse {
+                crate::typed::contract::ContractUse {
                     source: source.into(),
                     callable: deep(),
                     meanings: vec![deep()],
@@ -159,7 +159,7 @@ fn bare_typed_drops_a_long_declared_chain_with_constant_stack() {
             let mut child = Rc::new(Typed::default());
             let innermost = Rc::downgrade(&child);
             for i in 0..20_000 {
-                let origin = || crate::resolve::Origin::This;
+                let origin = || crate::hir::origin::Origin::This;
                 let mut typed = Typed::default();
                 // Every holder of a checked supplied expression is a link.
                 if i % 5 == 4 {
@@ -210,11 +210,13 @@ fn bare_typed_drops_a_long_declared_chain_with_constant_stack() {
         .join()
         .unwrap();
 }
-fn contract(default: Option<DefaultValue>) -> crate::admission::SourceContract {
+fn contract(
+    default: Option<DefaultValue>,
+) -> crate::typed::contract::SourceContract {
     let module = Rc::new(crate::parse::parse(crate::lex::lex("1")).unwrap());
-    crate::admission::SourceContract {
-        member: crate::admission::Member {
-            origin: crate::resolve::Origin::This,
+    crate::typed::contract::SourceContract {
+        member: crate::typed::contract::Member {
+            origin: crate::hir::origin::Origin::This,
             owner: None,
             name: "link".into(),
             declaration: crate::token::Span::default(),
@@ -225,7 +227,7 @@ fn contract(default: Option<DefaultValue>) -> crate::admission::SourceContract {
         places: Vec::new(),
         self_spot: None,
         body: None,
-        named: vec![crate::admission::Named {
+        named: vec![crate::typed::contract::Named {
             module,
             shape: Shape {
                 resource: false,
@@ -251,7 +253,8 @@ fn contract(default: Option<DefaultValue>) -> crate::admission::SourceContract {
 #[test]
 fn public_fields_move_out_of_source_contract() {
     // Compiles only while `SourceContract` has no `Drop` (E0509 otherwise).
-    let crate::admission::SourceContract { member, named, .. } = contract(None);
+    let crate::typed::contract::SourceContract { member, named, .. } =
+        contract(None);
     assert!(member.owner.is_none() && named.len() == 1);
 }
 /// A contract's prepared field default holds a use of another
@@ -265,14 +268,14 @@ fn bare_source_contract_drops_a_long_use_chain_with_constant_stack() {
             let innermost = Rc::downgrade(&child);
             for _ in 0..20_000 {
                 child = Rc::new(contract(Some(DefaultValue::Prepared {
-                    contract: Some(crate::admission::ContractUse {
+                    contract: Some(crate::typed::contract::ContractUse {
                         source: child.into(),
                         callable: Type::Unit,
                         meanings: Vec::new(),
                         receiver: None,
                     }),
                     selected: Box::new(Selected::Value {
-                        origin: crate::resolve::Origin::This,
+                        origin: crate::hir::origin::Origin::This,
                         site: crate::token::Span::default(),
                     }),
                     meanings: Vec::new(),

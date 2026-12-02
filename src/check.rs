@@ -903,6 +903,10 @@ mod compile_admission_selector_quota_tests;
 #[cfg(test)]
 mod compile_admission_tests;
 #[cfg(test)]
+mod infer_test_tests;
+#[cfg(test)]
+mod typed_same_owner_done_tests;
+#[cfg(test)]
 mod vm_fits_tests;
 #[cfg(test)]
 mod vm_natives_tests;

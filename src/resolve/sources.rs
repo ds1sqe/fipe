@@ -149,7 +149,3 @@ impl<'a> SourceContext<'a> {
             .map(|row| Origin::File(String::from(row.target)))
     }
 }
-
-#[cfg(test)]
-#[path = "sources_tests.rs"]
-mod tests;

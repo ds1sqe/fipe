@@ -1,4 +1,5 @@
 use super::*;
+use crate::hir::origin::Origin;
 
 #[test]
 fn private_context_includes_original_prelude_public_interface_excludes_it() {
@@ -13,7 +14,7 @@ fn private_context_includes_original_prelude_public_interface_excludes_it() {
         SourceContext::raw(&[]),
         Limits::default(),
         Rc::new(crate::meter::RunMeter::new(
-            crate::admission::RunLimits::default(),
+            crate::meter::RunLimits::default(),
         )),
     )
     .unwrap();

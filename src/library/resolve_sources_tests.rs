@@ -1,4 +1,4 @@
-use super::*;
+use crate::resolve::sources::Binding;
 use crate::{
     decl::Declarations,
     library::{self, Limits, Source},

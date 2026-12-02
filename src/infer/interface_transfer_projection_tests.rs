@@ -1,7 +1,11 @@
 use super::*;
 use crate::admission::transfer;
-use crate::admission::{RunBound, RunError, TransferError, TransferLimits};
 use crate::infer::catalog::Interface;
+use crate::meter::{
+    error::RunError,
+    transfer::{TransferError, TransferLimits},
+    RunBound,
+};
 
 #[test]
 fn stored_atoms_decode_on_first_use_as_they_were_built() {

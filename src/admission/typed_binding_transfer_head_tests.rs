@@ -1,9 +1,13 @@
-use crate::admission::transfer;
-use crate::admission::{
-    CheckedSession, Limits, ProducerLimits, RunBound, RunError, TransferError,
-    TransferLimits,
-};
 use crate::decl::Declarations;
+use crate::{
+    admission::{producer::CheckedSession, transfer},
+    meter::{
+        error::RunError,
+        interface::Limits,
+        transfer::{TransferError, TransferLimits},
+        ProducerLimits, RunBound,
+    },
+};
 
 #[test]
 fn checked_head_copy_pays_its_exact_node_bound() {
@@ -30,16 +34,16 @@ fn checked_head_copy_pays_its_exact_node_bound() {
         })
         .expect("original checked function head");
     let limits = TransferLimits {
-        run: crate::admission::RunLimits {
+        run: crate::meter::RunLimits {
             nodes: 1,
-            ..crate::admission::RunLimits::default()
+            ..crate::meter::RunLimits::default()
         },
         ..TransferLimits::default()
     };
     let mut exact = transfer::new(limits).unwrap();
     assert_eq!(head.transfer_copy(&mut exact).unwrap(), *head);
     let mut short = transfer::new(TransferLimits {
-        run: crate::admission::RunLimits {
+        run: crate::meter::RunLimits {
             nodes: 0,
             ..limits.run
         },

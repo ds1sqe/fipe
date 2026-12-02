@@ -346,8 +346,6 @@ fn transfer_target(
     Ok(copied.0.take().expect("copied target"))
 }
 
-#[cfg(test)]
-mod transfer_resolved_tests;
 /// The resolved node arenas: the private owner of node targets.
 ///
 /// `Resolved` keeps no `Drop`, so its public fields can still be moved
@@ -1482,11 +1480,11 @@ enum ImportMode {
     Scan,
 }
 
-struct Resolver<'a> {
+pub(crate) struct Resolver<'a> {
     module: &'a Module,
     declarations: &'a Declarations,
     files: &'a [(String, Module)],
-    sources: sources::SourceContext<'a>,
+    pub(crate) sources: sources::SourceContext<'a>,
     resolved: Resolved,
     /// The module frame: items and imports.
     frame: Vec<Defined>,
@@ -1497,7 +1495,7 @@ struct Resolver<'a> {
     /// The file-level bindings after the walk.
     top: Vec<(String, Target)>,
     /// The stem of a used module being checked as one.
-    own: Option<&'a str>,
+    pub(crate) own: Option<&'a str>,
     lookup_home: Option<&'a str>,
     /// Checking a whole unit: the file modules its `use` lines reach are
     /// checked as used modules, reported at those lines.
@@ -1535,7 +1533,7 @@ struct Shape {
 }
 
 impl<'a> Resolver<'a> {
-    fn new(
+    pub(crate) fn new(
         module: &'a Module,
         declarations: &'a Declarations,
         files: &'a [(String, Module)],
@@ -1888,7 +1886,7 @@ impl<'a> Resolver<'a> {
             .map(Origin::File)
     }
 
-    fn used(&self, module: &Module, home: &str) -> Vec<String> {
+    pub(crate) fn used(&self, module: &Module, home: &str) -> Vec<String> {
         imported_modules_sources(
             module,
             self.declarations,
@@ -4032,7 +4030,3 @@ mod original_context_tests;
 
 #[cfg(test)]
 mod teardown_tests;
-
-#[cfg(test)]
-#[path = "resolve/nonowner_gates_tests.rs"]
-mod nonowner_gates;

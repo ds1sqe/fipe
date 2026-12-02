@@ -1,8 +1,12 @@
-use super::*;
-use crate::admission::transfer;
-use crate::admission::{
-    CheckedSession, Limits, ProducerLimits, RunBound, RunError, TransferError,
-    TransferLimits,
+use crate::decl::Declarations;
+use crate::{
+    admission::{producer::CheckedSession, transfer},
+    meter::{
+        error::RunError,
+        interface::Limits,
+        transfer::{TransferError, TransferLimits},
+        ProducerLimits, RunBound,
+    },
 };
 
 #[test]

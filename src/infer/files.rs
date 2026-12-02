@@ -124,7 +124,3 @@ impl Infer<'_> {
 #[cfg(test)]
 #[path = "files_documentation_tests.rs"]
 mod documentation_tests;
-
-#[cfg(test)]
-#[path = "files_prepared_cache_tests.rs"]
-mod prepared_cache_tests;

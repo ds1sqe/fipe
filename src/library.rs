@@ -376,3 +376,9 @@ fn source_bytes(
 mod bound_bytes_tests;
 #[cfg(test)]
 mod capture_resources_tests;
+#[cfg(test)]
+mod infer_files_prepared_cache_tests;
+#[cfg(test)]
+mod resolve_nonowner_gates_tests;
+#[cfg(test)]
+mod resolve_sources_tests;

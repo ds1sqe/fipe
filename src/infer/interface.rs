@@ -544,7 +544,7 @@ pub fn check_context_bounded(
 extern crate std;
 #[cfg(test)]
 std::thread_local! {
-    static BYPASS_RESOLUTION: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    pub(crate) static BYPASS_RESOLUTION: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
 }
 
 fn check_mode(
@@ -4839,7 +4839,3 @@ mod probe_memo_tests;
 #[cfg(test)]
 #[path = "interface_resolution_memo_tests.rs"]
 mod resolution_memo_tests;
-
-#[cfg(test)]
-#[path = "interface_startup_charge_tests.rs"]
-mod startup_charge_tests;

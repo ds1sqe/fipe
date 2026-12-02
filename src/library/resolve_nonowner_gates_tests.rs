@@ -1,5 +1,11 @@
-use super::*;
-use crate::library::{self, Binding, Limits, Source};
+use crate::library::{self, Limits, Source};
+use crate::{
+    decl::Declarations,
+    resolve::{
+        resolve_in_sources, resolve_partial, sources::Binding, Resolver,
+    },
+};
+use alloc::{string::String, vec::Vec};
 
 #[test]
 fn owner_rows_keep_raw_reach_and_initializer_edges() {

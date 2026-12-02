@@ -1,6 +1,7 @@
 use super::*;
-use crate::admission::RunLimits;
+use crate::hir::origin::Origin;
 use crate::infer::catalog::Interface;
+use crate::meter::RunLimits;
 use crate::meter::RunMeter;
 
 /// One interface check, with the probe memo on or bypassed: its outcome
@@ -11,7 +12,7 @@ fn run(
     capture: bool,
     limits: RunLimits,
     bypass: bool,
-) -> (String, crate::admission::Charges, usize) {
+) -> (String, crate::meter::Charges, usize) {
     run_at(
         declarations,
         files,
@@ -29,7 +30,7 @@ fn run_at(
     limits: RunLimits,
     interface_limits: Limits,
     bypass: bool,
-) -> (String, crate::admission::Charges, usize) {
+) -> (String, crate::meter::Charges, usize) {
     let meter = Rc::new(RunMeter::new(limits));
     let mut probes = Probes {
         bypass,
@@ -245,7 +246,7 @@ impl Fixture {
             .unwrap())
         .clone()
     }
-    fn positive(&self) -> crate::admission::Named {
+    fn positive(&self) -> crate::typed::contract::Named {
         self.member("m", "small")
             .named
             .into_iter()
@@ -257,7 +258,7 @@ impl Fixture {
 /// One `Projector::probe` call: the contexts it sees and its inputs.
 struct Step {
     contexts: Vec<SourceContract>,
-    named: Vec<crate::admission::Named>,
+    named: Vec<crate::typed::contract::Named>,
     source: SourceExpression,
     spots: Vec<(String, Span)>,
 }
@@ -276,7 +277,7 @@ impl Step {
         }
     }
     /// The first predicate of `named`.
-    fn predicate(named: crate::admission::Named) -> Self {
+    fn predicate(named: crate::typed::contract::Named) -> Self {
         let source = named.predicates[0].clone();
         let (spots, _) = code_scope(&source.module, source.value);
         Self {
@@ -404,8 +405,8 @@ fn probe_memo_keys_the_predicate_flag() {
     // has no self slot.
     let mut plain = fixture.member("m", "small");
     plain.member.owner = Some(positive.shape.ty.clone());
-    plain.places = vec![crate::admission::Place {
-        place: typed::Place::Result,
+    plain.places = vec![crate::typed::contract::Place {
+        place: crate::typed::plan::Place::Result,
         ty: super::super::prelude("Bool"),
         default: Some(positive.predicates[0].clone()),
     }];

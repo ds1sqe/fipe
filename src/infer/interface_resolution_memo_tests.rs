@@ -1,8 +1,12 @@
 use super::*;
+use crate::hir::origin::Origin;
 
 #[test]
 fn projector_rechecks_a_bound_file_and_its_expression() {
-    use crate::library::{self, Binding, Source};
+    use crate::{
+        library::{self, Source},
+        resolve::sources::Binding,
+    };
     let declarations = Declarations::new();
     let input = library::prepare_bound(
         &[

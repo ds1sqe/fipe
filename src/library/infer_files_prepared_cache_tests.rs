@@ -1,8 +1,9 @@
-use super::check_file;
+use crate::infer::files::check_file;
 use crate::{
     decl::Declarations,
-    library::{self, Binding, Limits, Source},
-    resolve::Origin,
+    hir::origin::Origin,
+    library::{self, Limits, Source},
+    resolve::sources::Binding,
     typed::files::{Constructor, DeclaredValue, FileCache},
 };
 

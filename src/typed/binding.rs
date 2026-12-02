@@ -71,6 +71,3 @@ pub enum SpotSupply {
     /// the default's expression says, read with the spots before it.
     Declared(Origin, ExprId),
 }
-
-#[cfg(test)]
-mod transfer_head_tests;
