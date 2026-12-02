@@ -2893,7 +2893,7 @@ fn source_selector(
 /// in `origin`: an unset, withdrawn or regenerated one is stale.
 fn current_global(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     (definition, value): (usize, &Value),
     origin: &Catalog,
     latest: &Catalog,

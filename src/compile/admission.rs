@@ -1,78 +1,15 @@
 //! Private creation-site metadata, produced alongside the original compiler MIR.
 use super::{builder::Builder, Capture, Lowering};
-use crate::codec::codec_struct;
 use crate::meter::{RunBound, RunMeter};
+use crate::mir::shape::{drain_program, BodyShape, CallShape, HiddenRole};
 use crate::value::typework;
 use crate::{hir, hir::owned::Forest, mir};
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
-
-pub(super) fn charge(
-    meter: Option<&Rc<RunMeter>>,
-    nodes: usize,
-    edges: usize,
-    work: u64,
-) -> Result<(), RunBound> {
-    if let Some(meter) = meter {
-        meter.reserve(crate::meter::Charges {
-            nodes,
-            edges,
-            work,
-            members: 0,
-        })?;
-    }
-    Ok(())
-}
 
 #[derive(Clone, Copy)]
 pub(super) enum CaptureSource {
     Slot(usize),
     Node(usize),
-}
-
-/// Roles supplement a hidden witness's type; a length is not an arbitrary meaning.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct HiddenRole {
-    pub(crate) length: bool,
-    pub(crate) receiver: bool,
-    pub(crate) callable: bool,
-}
-
-codec_struct!(HiddenRole {
-    length,
-    receiver,
-    callable
-});
-
-pub struct CallShape {
-    pub(crate) block: usize,
-    pub(crate) parameters: Forest,
-    pub(crate) instantiation: Option<hir::Instantiation>,
-}
-impl core::fmt::Debug for CallShape {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("CallShape")
-            .field("block", &self.block)
-            .field("parameters", &self.parameters)
-            .field("instantiation", &self.instantiation)
-            .finish()
-    }
-}
-
-/// Types use the original hidden parameters, before any particular invocation.
-/// Keeping syntax in Forest also makes failed preparation destroy it iteratively.
-#[derive(Debug)]
-pub struct BodyShape {
-    pub(crate) source_node: usize,
-    pub(crate) owner: Option<hir::InstantiationTarget>,
-    /// Checked evidence only; these never select stored versus generic evaluation.
-    pub(crate) parameters: Vec<usize>,
-    /// Leading suffix binders come from captured places, before own open binders.
-    pub(crate) creator: usize,
-    pub(crate) captures: Forest,
-    pub(crate) callable: Forest,
-    pub(crate) roles: Vec<HiddenRole>,
-    pub(crate) calls: Vec<CallShape>,
-    pub(crate) creations: Vec<((usize, usize), hir::Instantiation)>,
 }
 
 fn source_owner(
@@ -122,141 +59,130 @@ fn source_owner(
     Ok(None)
 }
 
-impl BodyShape {
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one metered capture of a body's ordered parts"
-    )]
-    pub(super) fn capture(
-        builder: &Builder<'_, '_>,
-        meter: &Rc<RunMeter>,
-    ) -> Result<Self, RunBound> {
-        meter.nodes(1)?;
-        meter.edges(builder.captures)?;
-        meter.edges(builder.hidden.len())?;
-        let mut captures = Forest::default();
-        if builder.capture_sources.is_empty() {
-            for slot in &builder.captured {
-                let mut copied = typework::copy_type(
-                    &builder.tables().slots[*slot].ty,
-                    meter,
-                )?;
-                captures.0.append(&mut copied.0);
-            }
-        } else {
-            for source in &builder.capture_sources {
-                let ty = match source {
-                    CaptureSource::Slot(slot) => {
-                        &builder.tables().slots[*slot].ty
-                    }
-                    CaptureSource::Node(node) => {
-                        &builder.tables().nodes[*node].ty
-                    }
-                };
-                let mut copied = typework::copy_type(ty, meter)?;
-                captures.0.append(&mut copied.0);
-            }
+#[allow(
+    clippy::too_many_lines,
+    reason = "one metered capture of a body's ordered parts"
+)]
+pub(super) fn capture_shape(
+    builder: &Builder<'_, '_>,
+    meter: &Rc<RunMeter>,
+) -> Result<BodyShape, RunBound> {
+    meter.nodes(1)?;
+    meter.edges(builder.captures)?;
+    meter.edges(builder.hidden.len())?;
+    let mut captures = Forest::default();
+    if builder.capture_sources.is_empty() {
+        for slot in &builder.captured {
+            let mut copied =
+                typework::copy_type(&builder.tables().slots[*slot].ty, meter)?;
+            captures.0.append(&mut copied.0);
         }
-        assert_eq!(builder.captures, captures.0.len());
-        let mut callable = typework::copy_type(&builder.locals[0].ty, meter)?;
-        for parameter in builder.locals[1..=builder.arity].iter().rev() {
-            meter.nodes(1)?;
-            meter.edges(2)?;
-            let mut copied = typework::copy_type(&parameter.ty, meter)?;
-            let result = callable.0.pop().expect("one callable result");
-            callable.0.push(hir::Type::Function {
-                parameter: Box::new(
-                    copied.0.pop().expect("one callable parameter"),
-                ),
-                result: Box::new(result),
-            });
+    } else {
+        for source in &builder.capture_sources {
+            let ty = match source {
+                CaptureSource::Slot(slot) => &builder.tables().slots[*slot].ty,
+                CaptureSource::Node(node) => &builder.tables().nodes[*node].ty,
+            };
+            let mut copied = typework::copy_type(ty, meter)?;
+            captures.0.append(&mut copied.0);
         }
-        let tables = builder.tables();
-        let owner = source_owner(tables, builder.node, meter)?;
-        let own = match owner {
-            Some(hir::InstantiationTarget::Definition(index)) => {
-                tables.definitions[index].parameters.as_slice()
-            }
-            Some(hir::InstantiationTarget::Slot(slot)) => {
-                tables.slots[slot].parameters.as_slice()
-            }
-            None => match tables.nodes.get(builder.node).map(|n| &n.kind) {
-                Some(hir::Kind::Function { parameters, .. }) => {
-                    parameters.as_slice()
-                }
-                _ => &[],
-            },
-        };
-        let mut parameters = Vec::new();
-        for ty in captures
-            .0
-            .iter()
-            .chain(&callable.0)
-            .chain(builder.locals.iter().map(|local| &local.ty))
-        {
-            for parameter in super::thunks::type_parameters(ty, Some(meter))? {
-                meter.work(
-                    u64::try_from(builder.hidden.len()).unwrap_or(u64::MAX),
-                )?;
-                meter.work(
-                    u64::try_from(parameters.len()).unwrap_or(u64::MAX),
-                )?;
-                if !builder.hidden.contains(&parameter)
-                    && !parameters.contains(&parameter)
-                {
-                    meter.edges(1)?;
-                    parameters.push(parameter);
-                }
-            }
-        }
-        let mut creator = 0;
-        for index in 0..parameters.len() {
-            meter.work(u64::try_from(own.len()).unwrap_or(u64::MAX))?;
-            if !own.contains(&parameters[index]) {
-                meter.work(
-                    u64::try_from(index - creator + 1).unwrap_or(u64::MAX),
-                )?;
-                parameters[creator..=index].rotate_right(1);
-                creator += 1;
-            }
-        }
-        Ok(Self {
-            source_node: builder.node,
-            owner,
-            parameters,
-            creator,
-            calls: Vec::new(),
-            creations: builder.creation_instantiations(meter)?,
-            captures,
-            callable,
-            roles: alloc::vec![HiddenRole::default(); builder.hidden.len()],
-        })
     }
-
-    fn complete(
-        &mut self,
-        body: &mir::Body,
-        context: Option<&mir::ReceiverContext>,
-    ) {
-        for block in &body.blocks {
-            for statement in &block.statements {
-                if let mir::Statement::Assign(
-                    _,
-                    mir::Rvalue::Repeat {
-                        length: mir::Length::Hidden(position),
-                        ..
-                    },
-                ) = statement
-                {
-                    self.roles[*position].length = true;
-                }
+    assert_eq!(builder.captures, captures.0.len());
+    let mut callable = typework::copy_type(&builder.locals[0].ty, meter)?;
+    for parameter in builder.locals[1..=builder.arity].iter().rev() {
+        meter.nodes(1)?;
+        meter.edges(2)?;
+        let mut copied = typework::copy_type(&parameter.ty, meter)?;
+        let result = callable.0.pop().expect("one callable result");
+        callable.0.push(hir::Type::Function {
+            parameter: Box::new(
+                copied.0.pop().expect("one callable parameter"),
+            ),
+            result: Box::new(result),
+        });
+    }
+    let tables = builder.tables();
+    let owner = source_owner(tables, builder.node, meter)?;
+    let own = match owner {
+        Some(hir::InstantiationTarget::Definition(index)) => {
+            tables.definitions[index].parameters.as_slice()
+        }
+        Some(hir::InstantiationTarget::Slot(slot)) => {
+            tables.slots[slot].parameters.as_slice()
+        }
+        None => match tables.nodes.get(builder.node).map(|n| &n.kind) {
+            Some(hir::Kind::Function { parameters, .. }) => {
+                parameters.as_slice()
+            }
+            _ => &[],
+        },
+    };
+    let mut parameters = Vec::new();
+    for ty in captures
+        .0
+        .iter()
+        .chain(&callable.0)
+        .chain(builder.locals.iter().map(|local| &local.ty))
+    {
+        for parameter in super::thunks::type_parameters(ty, Some(meter))? {
+            meter.work(
+                u64::try_from(builder.hidden.len()).unwrap_or(u64::MAX),
+            )?;
+            meter.work(u64::try_from(parameters.len()).unwrap_or(u64::MAX))?;
+            if !builder.hidden.contains(&parameter)
+                && !parameters.contains(&parameter)
+            {
+                meter.edges(1)?;
+                parameters.push(parameter);
             }
         }
-        if let Some(context) = context {
-            self.roles[context.receiver_meaning].receiver = true;
-            if let Some(result) = &context.protocol_result {
-                self.roles[result.meaning].callable = true;
+    }
+    let mut creator = 0;
+    for index in 0..parameters.len() {
+        meter.work(u64::try_from(own.len()).unwrap_or(u64::MAX))?;
+        if !own.contains(&parameters[index]) {
+            meter
+                .work(u64::try_from(index - creator + 1).unwrap_or(u64::MAX))?;
+            parameters[creator..=index].rotate_right(1);
+            creator += 1;
+        }
+    }
+    Ok(BodyShape {
+        source_node: builder.node,
+        owner,
+        parameters,
+        creator,
+        calls: Vec::new(),
+        creations: builder.creation_instantiations(meter)?,
+        captures,
+        callable,
+        roles: alloc::vec![HiddenRole::default(); builder.hidden.len()],
+    })
+}
+
+fn complete_shape(
+    shape: &mut BodyShape,
+    body: &mir::Body,
+    context: Option<&mir::ReceiverContext>,
+) {
+    for block in &body.blocks {
+        for statement in &block.statements {
+            if let mir::Statement::Assign(
+                _,
+                mir::Rvalue::Repeat {
+                    length: mir::Length::Hidden(position),
+                    ..
+                },
+            ) = statement
+            {
+                shape.roles[*position].length = true;
             }
+        }
+    }
+    if let Some(context) = context {
+        shape.roles[context.receiver_meaning].receiver = true;
+        if let Some(result) = &context.protocol_result {
+            shape.roles[result.meaning].callable = true;
         }
     }
 }
@@ -264,12 +190,6 @@ impl BodyShape {
 pub struct Compiled {
     pub(crate) program: mir::Program,
     pub(crate) shapes: Vec<Rc<BodyShape>>,
-}
-pub fn drain_program(program: &mut mir::Program) {
-    drain_bodies(&mut program.bodies);
-    drop(crate::value::resource::Values(core::mem::take(
-        &mut program.constants,
-    )));
 }
 
 /// Called only inside the source-owning admission producer, before Unit escapes.
@@ -325,7 +245,11 @@ pub(super) fn finish(
                     )?;
                 }
                 let mut shape = shape.expect("every reserved body completed");
-                shape.complete(body, program.receiver_contexts[index].as_ref());
+                complete_shape(
+                    &mut shape,
+                    body,
+                    program.receiver_contexts[index].as_ref(),
+                );
                 shapes.push(Rc::new(shape));
             }
         }
@@ -491,80 +415,6 @@ mod invocation_tests;
 #[path = "admission_lowering_quota_tests.rs"]
 mod lowering_quota_tests;
 
-pub fn drain_bodies(bodies: &mut [mir::Body]) {
-    for body in bodies {
-        for local in &mut body.locals {
-            Forest::drain(&mut local.ty);
-        }
-        for block in &mut body.blocks {
-            for statement in &mut block.statements {
-                drain_statement(statement);
-            }
-            drain_terminator(&mut block.terminator);
-        }
-    }
-}
-pub(super) fn drain_statement(statement: &mut mir::Statement) {
-    if let mir::Statement::Assign(_, value) = statement {
-        drain_rvalue(value);
-    }
-}
-pub(super) fn drain_rvalue(value: &mut mir::Rvalue) {
-    match value {
-        mir::Rvalue::Closure { meanings, .. } => {
-            drop(Forest(core::mem::take(meanings)));
-        }
-        mir::Rvalue::Cast { from, to, .. } => {
-            Forest::drain(from);
-            Forest::drain(to);
-        }
-        mir::Rvalue::Pack { tag, .. } => Forest::drain(tag),
-        mir::Rvalue::Convert { predicate, .. } => {
-            crate::hir::owned::Predicates::drain(predicate);
-        }
-        mir::Rvalue::Use(_)
-        | mir::Rvalue::Admit { .. }
-        | mir::Rvalue::Construct { .. }
-        | mir::Rvalue::Tuple(_)
-        | mir::Rvalue::Array(_)
-        | mir::Rvalue::Repeat { .. }
-        | mir::Rvalue::Field(_, _)
-        | mir::Rvalue::Length(_)
-        | mir::Rvalue::Wrap { .. }
-        | mir::Rvalue::Native { .. } => {}
-    }
-}
-pub(super) fn drain_terminator(terminator: &mut mir::Terminator) {
-    match terminator {
-        mir::Terminator::Test { predicate, .. } => {
-            crate::hir::owned::Predicates::drain(predicate);
-        }
-        mir::Terminator::Call {
-            callee, meanings, ..
-        } => {
-            drain_callee(callee);
-            drop(Forest(core::mem::take(meanings)));
-        }
-        mir::Terminator::Goto(_)
-        | mir::Terminator::Switch { .. }
-        | mir::Terminator::Return
-        | mir::Terminator::Unreachable => {}
-    }
-}
-pub(super) fn drain_callee(callee: &mut mir::Callee) {
-    match callee {
-        mir::Callee::Derived { ty, .. }
-        | mir::Callee::Dispatch {
-            witness: mir::Witness::Meaning(ty),
-            ..
-        } => Forest::drain(ty),
-        mir::Callee::Body(_)
-        | mir::Callee::Native(_)
-        | mir::Callee::Host(_)
-        | mir::Callee::Value(_)
-        | mir::Callee::Dispatch { .. } => (),
-    }
-}
 pub(super) fn drain_records(records: &mut [hir::host::BodyRecord]) {
     for record in records {
         hir::host::drain_operation(&mut record.operation);

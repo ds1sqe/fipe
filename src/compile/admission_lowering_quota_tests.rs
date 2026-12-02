@@ -83,7 +83,7 @@ fn deep_mir_cleanup_drains_one_subtree_without_recursive_drop() {
         ty = hir::Type::Not(Box::new(ty));
     }
     compiled.program.bodies[0].locals[0].ty = ty;
-    drain_bodies(&mut compiled.program.bodies);
+    crate::mir::shape::drain_bodies(&mut compiled.program.bodies);
     assert!(compiled
         .program
         .bodies

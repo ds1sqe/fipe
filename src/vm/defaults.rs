@@ -50,7 +50,7 @@ pub fn selection(
     member: Option<usize>,
     ty: &hir::Type,
     work: &typework::Work,
-) -> Result<Option<(usize, super::resource::Selection)>, Reason> {
+) -> Result<Option<(usize, crate::mir::dispatch::Selected)>, Reason> {
     let Some(member) = member else {
         return Ok(None);
     };

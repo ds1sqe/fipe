@@ -167,7 +167,7 @@ impl<'a> InputRoots<'a> {
     pub(super) fn closure_parts(
         &mut self,
         program: &crate::mir::Program,
-        shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+        shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
         prelude: &Prelude,
         meter: &Rc<RunMeter>,
     ) -> Result<(), RunError> {
@@ -306,7 +306,7 @@ impl<'a> InputRoots<'a> {
     pub(super) fn calls(
         &self,
         program: &'a crate::mir::Program,
-        shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
+        shapes: &'a [Option<Rc<crate::mir::shape::BodyShape>>],
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
         meter: &Rc<RunMeter>,
@@ -390,7 +390,7 @@ impl<'a> InputRoots<'a> {
     fn calls_using(
         &self,
         program: &'a crate::mir::Program,
-        shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
+        shapes: &'a [Option<Rc<crate::mir::shape::BodyShape>>],
         references: &[(usize, usize)],
         machine: &'a crate::vm::Machine,
         // The prepared run, and the input main's result is applied to.
@@ -1556,7 +1556,7 @@ struct DefaultPart<'a> {
     parent: Option<usize>,
     schema: Rc<Forest>,
     kind: machine::DefaultPartKind,
-    selected: Option<Rc<(usize, crate::compile::dispatch::Selected)>>,
+    selected: Option<Rc<(usize, crate::mir::dispatch::Selected)>>,
     intrinsic: Option<usize>,
     children: Vec<usize>,
     context: Option<usize>,
@@ -1646,7 +1646,7 @@ impl Feasible {
     )]
     fn build(
         program: &crate::mir::Program,
-        shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+        shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
         meanings: &[hir::Type],
         index: usize,
         retained: Option<&EntryFacts>,
@@ -2162,7 +2162,7 @@ pub(super) struct Trace<'a> {
     outputs: Vec<NativeOutput<'a>>,
     mapped_outputs: Vec<MappedOutput<'a>>,
     defaults: Vec<DefaultPart<'a>>,
-    shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &'a [Option<Rc<crate::mir::shape::BodyShape>>],
     machine: Option<&'a crate::vm::Machine>,
     prepared: Option<&'a machine::PreparedProgram>,
     facts: Option<Rc<EntryFacts>>,
@@ -4592,7 +4592,7 @@ impl<'a> Trace<'a> {
         &self,
         source: ValueSource<'a>,
         program: &'a crate::mir::Program,
-        shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+        shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
         meter: &Rc<RunMeter>,
     ) -> Result<Option<CallableView<'a>>, RunError> {
         meter.nodes(3)?;

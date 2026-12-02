@@ -987,21 +987,21 @@ product_struct!(FrozenTypedBindingLocal, crate::typed::binding::Local, {
     heads: Option<Vec<crate::typed::binding::Head>>,
 });
 
-product_struct!(FrozenCompileAdmissionCallShape, crate::compile::admission::CallShape, {
+product_struct!(FrozenMirShapeCallShape, crate::mir::shape::CallShape, {
     block: usize,
     parameters: crate::hir::owned::Forest,
     instantiation: Option<crate::hir::Instantiation>,
 });
 
-product_struct!(FrozenCompileAdmissionBodyShape, crate::compile::admission::BodyShape, {
+product_struct!(FrozenMirShapeBodyShape, crate::mir::shape::BodyShape, {
     source_node: usize,
     owner: Option<crate::hir::InstantiationTarget>,
     parameters: Vec<usize>,
     creator: usize,
     captures: crate::hir::owned::Forest,
     callable: crate::hir::owned::Forest,
-    roles: Vec<crate::compile::admission::HiddenRole>,
-    calls: Vec<crate::compile::admission::CallShape>,
+    roles: Vec<crate::mir::shape::HiddenRole>,
+    calls: Vec<crate::mir::shape::CallShape>,
     creations: Vec<((usize, usize), crate::hir::Instantiation)>,
 });
 

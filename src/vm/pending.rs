@@ -809,7 +809,7 @@ fn select_member(
     member: usize,
     receiver: &Value,
     (shared, checked): (Option<&hir::Type>, Option<&hir::Type>),
-) -> Result<Option<super::resource::Selection>, Reason> {
+) -> Result<Option<crate::mir::dispatch::Selected>, Reason> {
     let select = |ty, work| {
         super::dispatch::select_for(
             ctx.tables,

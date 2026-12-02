@@ -35,7 +35,7 @@ pub(super) struct Builder<'l, 'a> {
     pub(super) captures: usize,
     /// Value thunks have creation-site types rather than captured IR slots.
     pub(super) capture_sources: Vec<super::admission::CaptureSource>,
-    pub(super) call_parameters: Vec<super::admission::CallShape>,
+    pub(super) call_parameters: Vec<mir::shape::CallShape>,
     /// IR slot to local.
     pub(super) slots: BTreeMap<usize, usize>,
     /// Nodes read as another operand while a marked stage is lowered:
@@ -57,10 +57,10 @@ impl Drop for Builder<'_, '_> {
             }
             for block in &mut self.blocks {
                 for statement in &mut block.statements {
-                    super::admission::drain_statement(statement);
+                    mir::shape::drain_statement(statement);
                 }
                 if let Some((terminator, _)) = &mut block.terminator {
-                    super::admission::drain_terminator(terminator);
+                    mir::shape::drain_terminator(terminator);
                 }
             }
             super::admission::drain_records(&mut self.host_uses);
@@ -386,7 +386,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         node: usize,
     ) -> super::Lowered<()> {
         if let Err(bound) = self.lowering.charge(1, 2, 1) {
-            super::admission::drain_statement(&mut statement);
+            mir::shape::drain_statement(&mut statement);
             return Err(bound);
         }
         let block = &mut self.blocks[self.current];
@@ -430,12 +430,12 @@ impl<'l, 'a> Builder<'l, 'a> {
         node: usize,
     ) -> super::Lowered<()> {
         if let Err(bound) = self.lowering.charge(1, 1, 1) {
-            super::admission::drain_terminator(&mut terminator);
+            mir::shape::drain_terminator(&mut terminator);
             return Err(bound);
         }
         if let Terminator::Call { callee, args, .. } = &terminator {
             if let Err(bound) = self.record_actual_call(callee, args, None) {
-                super::admission::drain_terminator(&mut terminator);
+                mir::shape::drain_terminator(&mut terminator);
                 return Err(bound);
             }
         }
@@ -460,7 +460,7 @@ impl<'l, 'a> Builder<'l, 'a> {
             ) {
                 Ok(dest) => dest,
                 Err(bound) => {
-                    super::admission::drain_rvalue(&mut rvalue);
+                    mir::shape::drain_rvalue(&mut rvalue);
                     return Err(bound);
                 }
             };
@@ -498,7 +498,7 @@ impl<'l, 'a> Builder<'l, 'a> {
                 .lowering
                 .admission_meter
                 .as_ref()
-                .map(|meter| super::admission::BodyShape::capture(&self, meter))
+                .map(|meter| super::admission::capture_shape(&self, meter))
                 .transpose()?;
             self.lowering.charge(
                 3,

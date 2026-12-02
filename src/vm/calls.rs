@@ -9,8 +9,8 @@ use super::{
 };
 use crate::hir::Derived;
 use crate::{
-    compile::dispatch::Selected,
     hir, mir,
+    mir::dispatch::Selected,
     mir::Callee,
     value::{typework, Closure, Reason, Value},
 };

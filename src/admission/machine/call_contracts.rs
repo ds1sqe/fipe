@@ -57,7 +57,7 @@ pub fn call_contract<'a>(
 /// pending request; the supplied witnesses describe an entered body context.
 pub fn call_context(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     site: (usize, usize),
     meanings: &[Type],
     meter: &Rc<RunMeter>,

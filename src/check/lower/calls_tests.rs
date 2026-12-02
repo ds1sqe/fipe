@@ -80,9 +80,8 @@ fn observe(header: &str, required: bool) {
         .iter()
         .position(|dispatch| dispatch.label == "op")
         .unwrap();
-    let selected =
-        crate::compile::dispatch::select(&tables, member, &actual, None)
-            .expect("actual concrete receiver selects op");
+    let selected = crate::mir::dispatch::select(&tables, member, &actual, None)
+        .expect("actual concrete receiver selects op");
     std::println!("BINDER_IR required={required} receiver={receiver:?} actual={actual:?} predicate={predicate:?} selected={selected:?}");
     if !required {
         return;
@@ -95,7 +94,7 @@ fn observe(header: &str, required: bool) {
 fn assert_predicate_uses_selected_receiver_binder(
     tables: &hir::Tables,
     receiver: &hir::Type,
-    selected: &crate::compile::dispatch::Selected,
+    selected: &crate::mir::dispatch::Selected,
     predicate: &hir::Predicate,
     header: &str,
 ) {
@@ -142,7 +141,7 @@ fn assert_predicate_uses_selected_receiver_binder(
                 {
                     assert_eq!(meanings, &[hir::Type::Parameter(*parameter)]);
                     assert_eq!(
-                        crate::compile::dispatch::substitute(
+                        crate::mir::dispatch::substitute(
                             &meanings[0],
                             &selected.bindings
                         ),

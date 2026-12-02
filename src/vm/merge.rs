@@ -19,9 +19,7 @@ struct BodyCopy(Option<Body>);
 impl Drop for BodyCopy {
     fn drop(&mut self) {
         if let Some(body) = &mut self.0 {
-            crate::compile::admission::drain_bodies(core::slice::from_mut(
-                body,
-            ));
+            crate::mir::shape::drain_bodies(core::slice::from_mut(body));
         }
     }
 }
@@ -280,7 +278,7 @@ pub struct Prepared {
 impl Drop for Prepared {
     fn drop(&mut self) {
         if let Some(program) = &mut self.program {
-            crate::compile::admission::drain_program(program);
+            crate::mir::shape::drain_program(program);
         }
     }
 }

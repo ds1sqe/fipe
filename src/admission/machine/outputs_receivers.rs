@@ -300,7 +300,7 @@ pub fn native_record_output_value(
 /// remains strict against the original input; only unused result arguments vary.
 pub fn native_record_output_fields<'a>(
     program: &'a crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     site: (usize, usize, usize),
     creator_meanings: &[Type],
     input: &Type,
@@ -358,7 +358,7 @@ pub fn native_record_output_fields<'a>(
 
 pub fn constructed_receiver(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     site: (usize, usize, usize),
     creator_meanings: &[Type],
     target: usize,
@@ -685,7 +685,7 @@ pub fn remaining_invocation(
 
 pub fn supplied_context(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     body_index: usize,
     meanings: &[Type],
     filled: usize,

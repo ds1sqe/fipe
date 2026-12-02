@@ -121,7 +121,7 @@ fn genuine_reachable_cfg_references_are_bounded_and_never_execute() {
             ),
             Err(RunError::InvalidReference { .. })
         ));
-        crate::compile::admission::drain_program(&mut program);
+        crate::mir::shape::drain_program(&mut program);
     }
     assert_eq!(
         program_references(
@@ -206,7 +206,7 @@ fn actual_function_constant_adds_its_physical_body_to_reference_work() {
         closure.captures.as_slice(),
         [crate::value::Value::Int(7)]
     ));
-    crate::compile::admission::drain_program(&mut program);
+    crate::mir::shape::drain_program(&mut program);
 }
 // A program of declarations only has no node, so its main is exempt
 // from the node lookup; a forged statement there has no node to fault
@@ -262,5 +262,5 @@ fn an_exempt_main_holds_only_what_cannot_fault() {
         scan(&program),
         Err(RunError::InvalidReference { .. })
     ));
-    crate::compile::admission::drain_program(&mut program);
+    crate::mir::shape::drain_program(&mut program);
 }

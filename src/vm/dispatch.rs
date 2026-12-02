@@ -1,5 +1,6 @@
 //! Full-type dispatch and checked opening of immutable Packed layers.
-use super::resource::{self, Selection};
+use super::resource;
+use crate::mir::dispatch::Selected;
 use crate::value::typework::{self, Work};
 use crate::{
     hir,
@@ -28,7 +29,7 @@ fn full_select(
     member: usize,
     ty: &hir::Type,
     work: &Work,
-) -> Result<Option<Selection>, Reason> {
+) -> Result<Option<Selected>, Reason> {
     resource::select(tables, member, ty, None, work)
 }
 fn packed_select(
@@ -38,7 +39,7 @@ fn packed_select(
     explicit: Option<&hir::Type>,
     value: &Value,
     work: &Work,
-) -> Result<Option<Selection>, Reason> {
+) -> Result<Option<Selected>, Reason> {
     preflight(value, tables, work)?;
     let mut value = value;
     let mut explicit = explicit;
@@ -109,7 +110,7 @@ pub fn select_for(
     ty: Option<&hir::Type>,
     value: Option<&Value>,
     work: &Work,
-) -> Result<Option<Selection>, Reason> {
+) -> Result<Option<Selected>, Reason> {
     let ordinary = work.independent();
     let work = if work.charges_resources(tables) {
         work
@@ -146,7 +147,7 @@ pub fn select_for(
         if tables.dispatch.get(member).is_none() {
             return Err(Reason::Host("invalid dispatch reference".into()));
         }
-        return crate::compile::dispatch::select_by_head_with_work(
+        return crate::mir::dispatch::select_by_head_with_work(
             tables,
             member,
             head,
@@ -157,7 +158,7 @@ pub fn select_for(
         );
     }
     Ok(head.and_then(|head| {
-        crate::compile::dispatch::select_by_head(tables, member, head)
+        crate::mir::dispatch::select_by_head(tables, member, head)
     }))
 }
 

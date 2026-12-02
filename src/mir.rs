@@ -6,6 +6,8 @@
 //! program or into the unit's `hir::Tables`; no name is executable, and
 //! nothing here is a `String`.
 mod codec;
+pub(crate) mod dispatch;
+pub(crate) mod shape;
 use crate::{
     hir::{self, HostContracts},
     value::Value,

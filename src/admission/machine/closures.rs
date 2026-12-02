@@ -10,7 +10,7 @@ use crate::vm::stepping::specialize_meanings;
 /// until actual callable evidence binds them; no caller frame supplies captures.
 pub fn closure_context(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     closure: &crate::value::Closure,
     expected: Option<&Type>,
     meter: &Rc<RunMeter>,
@@ -59,7 +59,7 @@ pub fn invocation_callable(
 
 pub(super) fn closure_meanings(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     closure: &crate::value::Closure,
     expected: Option<&Type>,
     work: &typework::Work,
@@ -165,7 +165,7 @@ pub(super) fn closure_meanings(
 /// Stream actual closure-owned values with their original projected place types.
 pub fn visit_closure_parts<'a>(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     closure: &'a crate::value::Closure,
     meanings: &[Type],
     meter: &Rc<RunMeter>,
@@ -235,7 +235,7 @@ pub fn visit_closure_parts<'a>(
 /// Original remaining callable syntax, without inventing an invocation context.
 pub fn closure_callable(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     closure: &crate::value::Closure,
     meter: &Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
@@ -280,7 +280,7 @@ pub fn closure_callable(
 /// Arity is decided before any supplied value is inspected.
 pub fn root_application(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     root: &crate::value::Value,
     supplied: bool,
     meter: &Rc<RunMeter>,

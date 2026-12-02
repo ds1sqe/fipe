@@ -26,7 +26,7 @@ use crate::{
     },
     meter::{RunBound, RunMeter},
     mir,
-    mir::Terminator,
+    mir::{dispatch::charge, Terminator},
     value::{typework, Value},
 };
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
@@ -147,7 +147,7 @@ fn lower_evaluation(
         lowering.program(unit, Vec::new(), main, None, Some(capture))?;
     if let Some(what) = lowering.unavailable.get() {
         if lowering.admission_meter.is_some() {
-            admission::drain_program(&mut program);
+            mir::shape::drain_program(&mut program);
         }
         return Err(admission::EvaluationError::Unavailable(what));
     }
@@ -429,7 +429,7 @@ struct Lowering<'a> {
     prelude: Option<usize>,
     bodies: Vec<mir::Body>,
     host_bodies: Vec<Vec<hir::host::BodyRecord>>,
-    admission_shapes: Option<Vec<Option<admission::BodyShape>>>,
+    admission_shapes: Option<Vec<Option<mir::shape::BodyShape>>>,
     admission_meter: Option<Rc<crate::meter::RunMeter>>,
     constants: Vec<Value>,
     receiver_adapters: Vec<mir::ReceiverAdapter>,
@@ -455,7 +455,7 @@ struct Lowering<'a> {
 impl Drop for Lowering<'_> {
     fn drop(&mut self) {
         if self.admission_meter.is_some() {
-            admission::drain_bodies(&mut self.bodies);
+            mir::shape::drain_bodies(&mut self.bodies);
             drop(crate::value::resource::Values(core::mem::take(
                 &mut self.constants,
             )));
@@ -588,7 +588,7 @@ impl Lowering<'_> {
     }
 
     fn charge(&self, nodes: usize, edges: usize, work: u64) -> Lowered<()> {
-        admission::charge(self.admission_meter.as_ref(), nodes, edges, work)
+        charge(self.admission_meter.as_ref(), nodes, edges, work)
     }
     fn copied_type(&self, ty: &hir::Type) -> Lowered<hir::Type> {
         match &self.admission_meter {
@@ -625,7 +625,7 @@ impl Lowering<'_> {
         bindings: &[(usize, hir::Type)],
     ) -> Lowered<hir::Type> {
         self.admission_meter.as_ref().map_or_else(
-            || Ok(dispatch::substitute(ty, bindings)),
+            || Ok(mir::dispatch::substitute(ty, bindings)),
             |meter| typework::bound_type(ty, bindings, meter),
         )
     }
@@ -688,7 +688,7 @@ impl Lowering<'_> {
     /// A type with every fixed session meaning substituted.
     pub(super) fn fixed(&self, ty: &hir::Type) -> Lowered<Forest> {
         self.admission_meter.as_ref().map_or_else(
-            || Ok(Forest(alloc::vec![dispatch::fixed(self.tables, ty)])),
+            || Ok(Forest(alloc::vec![mir::dispatch::fixed(self.tables, ty)])),
             |meter| typework::project_type(ty, &[], &[], self.tables, meter),
         )
     }

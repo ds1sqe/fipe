@@ -1,7 +1,7 @@
 use crate::capture::copier::Patterns;
 use crate::codec::{Codec, Writer};
-use crate::compile::admission::HiddenRole;
 use crate::decl::Origin;
+use crate::mir::shape::HiddenRole;
 use crate::token::{Magnitude, Span};
 use crate::typed::contract::{ContractUse, Member, SourceContract, UseSite};
 use crate::{ast, hir, meter::Charges, mir, resolve, typed, types};
@@ -521,8 +521,8 @@ macro_rules! node_tag {
 #[test]
 fn shared_program_tags() {
     use crate::admission::{Executable, Limits, ProducerLimits};
-    use crate::compile::admission::BodyShape;
     use crate::hir::owned::Forest;
+    use crate::mir::shape::BodyShape;
 
     let declarations = crate::decl::Declarations {
         prelude: crate::decl::Namespace::parse("prelude", "").unwrap(),

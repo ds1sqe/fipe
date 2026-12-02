@@ -19,7 +19,7 @@ impl<'a> Prototype<'a> {
         &mut self,
         closure: &crate::value::Closure,
         body: &crate::mir::Body,
-        shape: &crate::compile::admission::BodyShape,
+        shape: &crate::mir::shape::BodyShape,
         meanings: &[Type],
         scope: usize,
         tables: &hir::Tables,
@@ -152,7 +152,7 @@ impl<'a> Prototype<'a> {
     pub(in crate::admission::machine) fn view(
         &mut self,
         program: &crate::mir::Program,
-        shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+        shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
         closure: &'a crate::value::Closure,
         meanings: &[Type],
         scope: usize,
@@ -241,7 +241,7 @@ impl<'a> Prototype<'a> {
         &mut self,
         required: &Type,
         program: &crate::mir::Program,
-        shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+        shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
         child: &'a crate::value::Closure,
     ) -> Result<bool, crate::admission::RunError> {
         let scope = self.next_scope;
@@ -440,7 +440,7 @@ impl<'a> Prototype<'a> {
     pub(crate) fn retain_root(
         &mut self,
         program: &crate::mir::Program,
-        shape: &crate::compile::admission::BodyShape,
+        shape: &crate::mir::shape::BodyShape,
         closure: &crate::value::Closure,
         meanings: &[Type],
     ) -> Result<(), crate::admission::RunError> {

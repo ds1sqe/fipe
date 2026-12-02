@@ -16,8 +16,8 @@ fn fnv(bytes: &[u8]) -> u64 {
 const SOURCES: &[(&str, &str)] = &[
     ("src/vm.rs", include_str!("../../../../../src/vm.rs")),
     (
-        "src/compile/dispatch.rs",
-        include_str!("../../../../../src/compile/dispatch.rs"),
+        "src/mir/dispatch.rs",
+        include_str!("../../../../../src/mir/dispatch.rs"),
     ),
     (
         "src/hir/owned.rs",

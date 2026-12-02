@@ -26,7 +26,7 @@ pub enum HiddenUse {
 /// the kind that VM read expects. Unresolved witnesses stay unknown.
 /// `Ok(Some(n))` is only a known length.
 pub fn hidden_witness(
-    roles: Option<&[crate::compile::admission::HiddenRole]>,
+    roles: Option<&[crate::mir::shape::HiddenRole]>,
     position: usize,
     used: HiddenUse,
     actual: Option<&[Type]>,
@@ -34,7 +34,7 @@ pub fn hidden_witness(
 ) -> Result<Option<u64>, crate::admission::RunError> {
     use crate::{
         admission::{Locator, RunError},
-        compile::admission::HiddenRole,
+        mir::shape::HiddenRole,
     };
     let invalid = || RunError::InvalidInputReference {
         at: Locator::default(),
@@ -126,7 +126,7 @@ pub fn repeat_length(
 /// The receiver and callable witnesses of one actual adapter context, before
 /// the protocol result is peeled from them.
 pub(super) fn context_witnesses(
-    roles: Option<&[crate::compile::admission::HiddenRole]>,
+    roles: Option<&[crate::mir::shape::HiddenRole]>,
     context: &crate::mir::ReceiverContext,
     meanings: &[Type],
     pay: &dyn Fn(u64) -> Result<(), crate::admission::RunError>,
@@ -187,7 +187,7 @@ pub fn aggregate_operands<'a>(
 )]
 pub fn aggregate_schema<'a>(
     program: &'a crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     site: (usize, usize, usize),
     creator_meanings: &[Type],
     expected: &Type,
@@ -398,7 +398,7 @@ pub(super) fn record_field_types(
 
 pub fn constructed_fields(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     site: (usize, usize, usize),
     creator_meanings: &[Type],
     expected: &Type,
@@ -529,7 +529,7 @@ pub fn outcome_passthrough(
 /// Return the original and copied schemas; projected sources retain their identity.
 pub fn outcome_copy_schema(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     site: (usize, usize, usize),
     meanings: &[Type],
     meter: &Rc<RunMeter>,

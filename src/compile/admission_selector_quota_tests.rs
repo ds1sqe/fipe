@@ -34,13 +34,9 @@ fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
         .find(|entry| entry.label == "other")
         .unwrap()
         .ty;
-    let expected = super::super::dispatch::select(
-        &tables,
-        member,
-        receiver,
-        Some(receiver),
-    )
-    .unwrap();
+    let expected =
+        crate::mir::dispatch::select(&tables, member, receiver, Some(receiver))
+            .unwrap();
     let row = &tables.dispatch[member].rows[expected.row];
     let hir::Type::Meaning {
         arguments: pattern, ..
@@ -69,7 +65,7 @@ fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
         tables.dispatch[member].rows.len(),
     );
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let selected = super::super::dispatch::select_with_meter(
+    let selected = crate::mir::dispatch::select_with_meter(
         &tables,
         member,
         receiver,
@@ -87,7 +83,7 @@ fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
         work: charges.work,
     };
     assert_eq!(
-        super::super::dispatch::select_with_meter(
+        crate::mir::dispatch::select_with_meter(
             &tables,
             member,
             receiver,
@@ -125,7 +121,7 @@ fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
         ),
     ] {
         assert!(
-            matches!(super::super::dispatch::select_with_meter(&tables, member, receiver, Some(receiver), Some(&Rc::new(RunMeter::new(limits)))), Err(actual) if actual == bound)
+            matches!(crate::mir::dispatch::select_with_meter(&tables, member, receiver, Some(receiver), Some(&Rc::new(RunMeter::new(limits)))), Err(actual) if actual == bound)
         );
         assert_eq!(
             (
@@ -138,7 +134,7 @@ fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
             before
         );
     }
-    assert!(super::super::dispatch::select_with_meter(
+    assert!(crate::mir::dispatch::select_with_meter(
         &tables,
         member,
         receiver,
@@ -148,7 +144,7 @@ fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
     .unwrap()
     .is_none());
     assert_eq!(
-        super::super::dispatch::select_with_meter(
+        crate::mir::dispatch::select_with_meter(
             &tables,
             member,
             receiver,
@@ -247,7 +243,7 @@ fn failed_partial_rows_and_replaced_candidates_drop_deep_bindings_iteratively()
                     ),
                 ],
             });
-            let selected = super::super::dispatch::select_with_meter(
+            let selected = crate::mir::dispatch::select_with_meter(
                 &tables,
                 0,
                 &ty.0[0],
@@ -260,7 +256,7 @@ fn failed_partial_rows_and_replaced_candidates_drop_deep_bindings_iteratively()
             assert_eq!(selected.bindings[0].0, 2);
             drop(selected);
             assert!(matches!(
-                super::super::dispatch::select_with_meter(
+                crate::mir::dispatch::select_with_meter(
                     &tables,
                     0,
                     &ty.0[0],

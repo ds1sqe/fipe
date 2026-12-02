@@ -554,8 +554,8 @@ fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
             + u64::try_from(writer.1.as_ref().unwrap().len()).unwrap()
     );
     assert!(direct_charges.nodes > empty_charges.nodes);
-    crate::compile::admission::drain_program(&mut direct.program);
-    crate::compile::admission::drain_program(&mut without.program);
+    crate::mir::shape::drain_program(&mut direct.program);
+    crate::mir::shape::drain_program(&mut without.program);
 }
 
 #[test]

@@ -607,7 +607,7 @@ impl Producer {
 pub struct Code {
     // The program drops before its catalog owner.
     pub(crate) program: crate::mir::Program,
-    pub(crate) shapes: Vec<Rc<crate::compile::admission::BodyShape>>,
+    pub(crate) shapes: Vec<Rc<crate::mir::shape::BodyShape>>,
     /// Original main IR roots; latest-catalog lowering never replays source/checking.
     pub(crate) roots: Vec<usize>,
     pub(crate) catalog: Rc<Catalog>,
@@ -616,7 +616,7 @@ pub struct Code {
 }
 impl Drop for Code {
     fn drop(&mut self) {
-        crate::compile::admission::drain_program(&mut self.program);
+        crate::mir::shape::drain_program(&mut self.program);
     }
 }
 /// Original compiler code, with no conversion from public Unit or Program.
@@ -2100,7 +2100,7 @@ fn prepare(
         Ok((catalog, next)) => Ok((catalog, compiled, roots, next)),
         Err(error) => {
             if let Some(compiled) = &mut compiled {
-                crate::compile::admission::drain_program(&mut compiled.program);
+                crate::mir::shape::drain_program(&mut compiled.program);
             }
             Err(error)
         }

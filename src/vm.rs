@@ -87,8 +87,7 @@ pub struct Machine {
     charged: u64,
     pub(crate) ordinary_resources: bool,
     pub(crate) admission_meter: Option<Rc<crate::meter::RunMeter>>,
-    pub(crate) admission_shapes:
-        Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
+    pub(crate) admission_shapes: Vec<Option<Rc<crate::mir::shape::BodyShape>>>,
     pub(crate) frames: frames::Frames,
     /// The natives, chosen once per tables; rebuilt when the tables grew.
     pub(crate) natives: Option<(usize, Rc<Natives>)>,
@@ -136,9 +135,7 @@ impl Drop for Machine {
 pub(crate) fn release_program(program: &mut Option<Rc<mir::Program>>) {
     if let Some(mut program) = program.take() {
         if Rc::strong_count(&program) == 1 {
-            crate::compile::admission::drain_program(Rc::make_mut(
-                &mut program,
-            ));
+            crate::mir::shape::drain_program(Rc::make_mut(&mut program));
         }
     }
 }

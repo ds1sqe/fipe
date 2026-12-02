@@ -6,7 +6,7 @@ use crate::{
 };
 use alloc::boxed::Box;
 
-pub(super) type Shapes = Vec<Option<Rc<crate::compile::admission::BodyShape>>>;
+pub(super) type Shapes = Vec<Option<Rc<crate::mir::shape::BodyShape>>>;
 
 type GraphLabels = Result<Vec<alloc::string::String>, RunError>;
 
@@ -119,7 +119,7 @@ pub(super) fn stored_checked_callback_fixture(
 pub(super) fn check_graph_quotas<'a>(
     roots: &InputRoots<'a>,
     program: &'a crate::mir::Program,
-    shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &'a [Option<Rc<crate::mir::shape::BodyShape>>],
     references: &[(usize, usize)],
     machine: &'a Machine,
     charged: crate::admission::Charges,

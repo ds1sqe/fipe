@@ -5,6 +5,7 @@ use crate::value::typework::{
 };
 use crate::{
     hir::{self, owned::Forest, Predicate, Type},
+    mir::dispatch::Selected,
     value::{
         current,
         resource::{Descriptor, ResourceError, ResourceStep, ResourceType},
@@ -1096,8 +1097,6 @@ pub fn concrete(ty: &Type, work: &Work) -> Result<bool, Reason> {
     Ok(true)
 }
 
-pub(super) use crate::compile::dispatch::Selected as Selection;
-
 pub fn matches<'a>(
     pattern: &Type,
     actual: &'a Type,
@@ -1210,11 +1209,11 @@ pub(super) fn select(
     receiver: &Type,
     argument: Option<&Type>,
     work: &Work,
-) -> Result<Option<Selection>, Reason> {
+) -> Result<Option<Selected>, Reason> {
     if let Some(meter) = &work.admission {
         meter.members(1).map_err(|_| Reason::Budget)?;
     }
-    let mut found: Option<Selection> = None;
+    let mut found: Option<Selected> = None;
     let rows = tables
         .dispatch
         .get(member)
@@ -1231,7 +1230,7 @@ pub(super) fn select(
                 continue;
             }
         }
-        let mut selected = Selection {
+        let mut selected = Selected {
             row: index,
             bindings: Vec::new(),
         };

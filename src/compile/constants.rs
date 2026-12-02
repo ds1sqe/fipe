@@ -3,11 +3,10 @@
 use super::{
     builder::Builder,
     calls::{Arguments, Target},
-    dispatch,
 };
 use crate::{
     hir,
-    mir::Operand,
+    mir::{dispatch, Operand},
     token::Magnitude,
     value::{BigInt, Record, Value},
 };

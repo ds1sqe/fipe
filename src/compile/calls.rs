@@ -36,7 +36,7 @@ impl Drop for Target {
     fn drop(&mut self) {
         match self {
             Self::Static(callee, meanings, _) => {
-                super::admission::drain_callee(callee);
+                crate::mir::shape::drain_callee(callee);
                 drop(crate::hir::owned::Forest(core::mem::take(meanings)));
             }
             Self::Dispatch {
@@ -321,7 +321,7 @@ impl Builder<'_, '_> {
             let target = match prepared {
                 Ok(target) => target,
                 Err(bound) => {
-                    super::admission::drain_terminator(&mut call);
+                    crate::mir::shape::drain_terminator(&mut call);
                     return Err(bound);
                 }
             };

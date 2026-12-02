@@ -4,7 +4,7 @@ use crate::vm::shape::{project_context, InvocationShape};
 
 pub fn local_context(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     body: usize,
     local: usize,
     meanings: &[Type],
@@ -82,7 +82,7 @@ pub fn input_application<'t>(
 
 pub fn primitive_local(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     body_index: usize,
     local: usize,
     meanings: &[Type],
@@ -105,7 +105,7 @@ pub fn primitive_local(
 /// `None` for a local that is not a parameter or a body with no shape.
 pub fn parameter_type(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     body_index: usize,
     local: usize,
     meanings: &[Type],
@@ -190,7 +190,7 @@ pub fn switch_value_key(value: &crate::value::Value) -> Option<usize> {
 }
 pub fn switch_aggregate_key(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     site: (usize, usize, usize),
     meanings: &[Type],
     meter: &Rc<RunMeter>,

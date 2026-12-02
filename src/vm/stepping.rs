@@ -327,7 +327,7 @@ impl super::Machine {
 
 pub fn apply_instantiation(
     body: &crate::mir::Body,
-    shape: &crate::compile::admission::BodyShape,
+    shape: &crate::mir::shape::BodyShape,
     meanings: &mut Forest,
     explicit: &hir::Instantiation,
     tables: &hir::Tables,
@@ -405,7 +405,7 @@ impl From<SpecializationError> for crate::value::Reason {
 }
 
 pub fn specialize_meanings(
-    (body, shape): (&crate::mir::Body, &crate::compile::admission::BodyShape),
+    (body, shape): (&crate::mir::Body, &crate::mir::shape::BodyShape),
     meanings: &mut Forest,
     actual: &Type,
     filled: usize,

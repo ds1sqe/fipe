@@ -257,7 +257,7 @@ pub(super) fn visit_predicate_tests_using(
 /// reach, not certification of the guard's entry/spot/witness authority.
 pub fn guard_test_contexts(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     guard: &crate::value::Guard,
     reach: TestReach,
     meter: &Rc<RunMeter>,
@@ -275,7 +275,7 @@ pub fn guard_test_contexts(
 
 pub fn test_contexts(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     test: (usize, &hir::Predicate, &super::resource::Witnesses),
     reach: TestReach,
     meter: &Rc<RunMeter>,
@@ -296,7 +296,7 @@ pub fn test_contexts(
 /// for a gate pattern or a checked conversion, which name no entry.
 pub fn predicate_test_contexts(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     test: (Option<usize>, &hir::Predicate, &super::resource::Witnesses),
     reach: TestReach,
     meter: &Rc<RunMeter>,

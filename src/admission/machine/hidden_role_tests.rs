@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     admission::{Locator, RunError, RunLimits},
-    compile::admission::HiddenRole,
+    mir::shape::HiddenRole,
 };
 use alloc::{boxed::Box, vec, vec::Vec};
 

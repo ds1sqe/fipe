@@ -467,7 +467,7 @@ pub fn selected_call_use<'a>(
 pub fn invocation_context(
     program: &crate::mir::Program,
     site: (usize, usize),
-    metadata: &crate::compile::admission::BodyShape,
+    metadata: &crate::mir::shape::BodyShape,
     work: &typework::Work,
     project: &mut impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
 ) -> Result<InvocationShape, crate::value::Reason> {
@@ -788,7 +788,7 @@ fn normalize_number(
 pub fn project_context(
     ty: &Type,
     body: &crate::mir::Body,
-    shape: &crate::compile::admission::BodyShape,
+    shape: &crate::mir::shape::BodyShape,
     meanings: &[Type],
     tables: &hir::Tables,
     work: &typework::Work,

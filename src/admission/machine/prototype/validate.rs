@@ -210,7 +210,7 @@ impl<'a> Prototype<'a> {
     pub(crate) fn validate(
         &mut self,
         program: &crate::mir::Program,
-        shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+        shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
         prelude: &crate::value::Prelude,
     ) -> Result<bool, crate::admission::RunError> {
         self.search(|proof, prefix, position, allowance| {
@@ -230,7 +230,7 @@ impl<'a> Prototype<'a> {
     fn validate_branch(
         &mut self,
         program: &crate::mir::Program,
-        shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+        shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
         prelude: &crate::value::Prelude,
         prefix: &[usize],
         position: u64,

@@ -27,7 +27,7 @@ pub enum DispatchedRow {
 )]
 pub fn dispatched_adapter_context(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     caller: ((usize, usize), &[Type]),
     invocation: &InvocationShape,
     receiver: (Option<&crate::value::Value>, Option<&Type>),
@@ -302,7 +302,7 @@ pub enum WalkedComparison {
 /// `member_invoke` calls it with the receiver and one other key.
 pub fn walked_comparison(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     key: &Type,
     receiver: Option<&crate::value::Value>,
     prelude: &crate::value::Prelude,
@@ -411,7 +411,7 @@ pub fn opaque_meaning(program: &crate::mir::Program, ty: &Type) -> bool {
 /// selects by tag is unmodelled at an [`opaque_meaning`] key.
 pub fn walked_row(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     (member, result): (WalkedMember, &Type),
     key: &Type,
     receiver: Option<&crate::value::Value>,
@@ -527,7 +527,7 @@ pub fn walked_row(
 /// Function-valued and declared rows remain outside this data-only path.
 pub fn sum_zero_target(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     site: (usize, usize),
     result: &Type,
     prelude: &crate::value::Prelude,
@@ -628,7 +628,7 @@ type KeyPosition = (
 )]
 pub fn nested_comparisons(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     key: &Type,
     prelude: &crate::value::Prelude,
     meter: &Rc<RunMeter>,

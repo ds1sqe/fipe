@@ -738,8 +738,8 @@ pub(super) fn type_parameters(
     ty: &hir::Type,
     meter: Option<&alloc::rc::Rc<crate::meter::RunMeter>>,
 ) -> super::Lowered<Vec<usize>> {
-    use super::admission::charge;
     use crate::meter::RunBound;
+    use crate::mir::dispatch::charge;
     charge(meter, 0, 1, 1)?;
     let mut found = Vec::new();
     let mut pending = alloc::vec![ty];
@@ -802,8 +802,8 @@ pub(super) fn input_parameters(
     predicate: &hir::Predicate,
     meter: Option<&alloc::rc::Rc<crate::meter::RunMeter>>,
 ) -> super::Lowered<Vec<usize>> {
-    use super::admission::charge;
     use crate::meter::RunBound;
+    use crate::mir::dispatch::charge;
     charge(meter, 0, 1, 1)?;
     let mut found = Vec::new();
     let mut pending = alloc::vec![(predicate, true)];

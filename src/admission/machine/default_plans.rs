@@ -15,7 +15,7 @@ pub struct DefaultLeafEvidence {
 
 pub(super) fn selected_row_references(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     site: (usize, usize),
     selected: (usize, usize),
     target: Option<&crate::admission::producer::Catalog>,
@@ -98,7 +98,7 @@ pub enum DefaultPartKind {
 
 pub struct DefaultPartPlan {
     pub(crate) kind: DefaultPartKind,
-    pub(crate) selected: Option<(usize, crate::compile::dispatch::Selected)>,
+    pub(crate) selected: Option<(usize, crate::mir::dispatch::Selected)>,
     pub(crate) intrinsic: Option<usize>,
     pub(crate) parts: Forest,
 }
@@ -109,7 +109,7 @@ pub struct DefaultPartPlan {
 )]
 pub fn default_part_plan(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     site: (usize, usize),
     ty: &Type,
     prelude: &crate::value::Prelude,
@@ -347,7 +347,7 @@ pub fn default_part_plan(
 #[cfg(test)]
 pub(super) fn classify_default_leaf(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     site: (usize, usize),
     ty: &Type,
     prelude: &crate::value::Prelude,
@@ -375,7 +375,7 @@ pub(super) fn classify_default_leaf(
 
 pub fn default_output_type(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     site: (usize, usize),
     meanings: &[Type],
     shape: &InvocationShape,
@@ -439,7 +439,7 @@ pub fn default_output_type(
 #[cfg(test)]
 pub fn default_leaf_output(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     caller: ((usize, usize), &[Type]),
     shape: &InvocationShape,
     prelude: &crate::value::Prelude,
@@ -485,8 +485,8 @@ pub enum DefaultTarget {
 
 pub fn default_target(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
-    selected: &(usize, crate::compile::dispatch::Selected),
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
+    selected: &(usize, crate::mir::dispatch::Selected),
     result: &Type,
     meter: &Rc<RunMeter>,
 ) -> Result<Option<DefaultTarget>, crate::admission::RunError> {
@@ -501,8 +501,8 @@ pub fn default_target(
 )]
 pub(super) fn row_target(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
-    selected: &(usize, crate::compile::dispatch::Selected),
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
+    selected: &(usize, crate::mir::dispatch::Selected),
     arity: usize,
     result: &Type,
     meter: &Rc<RunMeter>,

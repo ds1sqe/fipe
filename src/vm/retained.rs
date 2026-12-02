@@ -245,7 +245,7 @@ pub fn install_shapes(
     machine: &mut super::Machine,
     program: &crate::mir::Program,
     mapping: &[Option<usize>],
-    shapes: &[Rc<crate::compile::admission::BodyShape>],
+    shapes: &[Rc<crate::mir::shape::BodyShape>],
     meter: &RunMeter,
 ) -> Result<(), crate::meter::PrepareError> {
     if mapping.len() != shapes.len() {

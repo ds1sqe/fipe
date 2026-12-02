@@ -23,7 +23,7 @@ pub fn transfer_idle(machine: &super::Machine) -> bool {
 pub struct TransferState {
     pub(crate) program: Rc<crate::mir::Program>,
     pub(crate) shapes:
-        alloc::vec::Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
+        alloc::vec::Vec<Option<Rc<crate::mir::shape::BodyShape>>>,
     pub(crate) globals:
         alloc::vec::Vec<crate::admission::transfer::source::Global>,
     pub(crate) initialized: alloc::vec::Vec<bool>,
@@ -234,7 +234,7 @@ pub fn transfer_pending_initializers(
 
 pub fn transfer_shapes(
     machine: &super::Machine,
-) -> &[Option<Rc<crate::compile::admission::BodyShape>>] {
+) -> &[Option<Rc<crate::mir::shape::BodyShape>>] {
     &machine.admission_shapes
 }
 
@@ -400,7 +400,7 @@ pub fn transfer_dependencies(
 
 pub fn transfer_value_generations(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     value: &crate::value::Value,
     origin: &crate::admission::producer::Catalog,
     target: &crate::admission::producer::Catalog,

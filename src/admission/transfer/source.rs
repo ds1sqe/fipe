@@ -158,7 +158,7 @@ scalars!(
     crate::typed::plan::CheckRole,
     crate::typed::plan::Reason,
     crate::admission::Charges,
-    crate::compile::admission::HiddenRole,
+    crate::mir::shape::HiddenRole,
 );
 copied_scalar!(
     crate::admission::UseSite,
@@ -835,7 +835,7 @@ macro_rules! release_product {
     (drop, $value:expr, {$($field:ident,)*}) => { drop($value); };
     (program, $value:expr, {$($field:ident,)*}) => {
         let mut value = $value;
-        crate::compile::admission::drain_program(&mut value);
+        crate::mir::shape::drain_program(&mut value);
     };
 }
 
@@ -1063,7 +1063,7 @@ registry!(
     Contract: crate::admission::SourceContract,
     Instantiation: crate::hir::InstantiationBindings,
     Meaning: crate::hir::owned::Meaning,
-    Shape: crate::compile::admission::BodyShape,
+    Shape: crate::mir::shape::BodyShape,
     Requirements: crate::capture::Requirements,
     Interface: crate::infer::catalog::Interface,
     Contracts: crate::typed::contract::Contracts,
@@ -1204,7 +1204,7 @@ product_enum!(FrozenGlobal, Global, {}, { Completed(value: crate::value::Value) 
 
 pub struct Run {
     pub program: Rc<crate::mir::Program>,
-    pub shapes: Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
+    pub shapes: Vec<Option<Rc<crate::mir::shape::BodyShape>>>,
     pub owners: Vec<Rc<crate::admission::producer::Catalog>>,
     pub root: crate::value::Value,
     pub globals: Vec<Global>,
@@ -1217,7 +1217,7 @@ pub struct Run {
 }
 product_struct!(FrozenRun, Run, {
     program: Rc<crate::mir::Program>,
-    shapes: Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
+    shapes: Vec<Option<Rc<crate::mir::shape::BodyShape>>>,
     owners: Vec<Rc<crate::admission::producer::Catalog>>,
     root: crate::value::Value, globals: Vec<Global>, initialized: Vec<bool>, coverage: Coverage,
     catalog: Rc<crate::admission::producer::Catalog>,
@@ -2513,7 +2513,7 @@ impl Product for crate::admission::producer::Producer {
 
 product_struct!(FrozenCode, crate::admission::producer::Code, {
     program: crate::mir::Program,
-    shapes: Vec<Rc<crate::compile::admission::BodyShape>>,
+    shapes: Vec<Rc<crate::mir::shape::BodyShape>>,
     roots: Vec<usize>, catalog: Rc<crate::admission::producer::Catalog>,
     owner: Rc<crate::admission::producer::Producer>, charges: crate::admission::Charges,
 }, drop);

@@ -1,4 +1,7 @@
-use super::*;
+use crate::{
+    hir,
+    mir::dispatch::{select, select_by_head},
+};
 
 #[test]
 fn session_default_precedence_is_shared_by_both_compiler_selectors() {

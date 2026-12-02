@@ -20,7 +20,7 @@ pub(super) struct GenerationReferences<'a> {
 
 pub fn program_references(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     roots: &[usize],
     meter: &Rc<RunMeter>,
 ) -> Result<alloc::vec::Vec<(usize, usize)>, crate::admission::RunError> {
@@ -28,7 +28,7 @@ pub fn program_references(
 }
 pub fn program_generation_references(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     roots: &[usize],
     origins: ReferenceOrigins<'_>,
     target: &crate::admission::producer::Catalog,
@@ -44,7 +44,7 @@ pub fn program_generation_references(
 }
 fn references_using(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     roots: &[usize],
     generations: Option<GenerationReferences<'_>>,
     meter: &Rc<RunMeter>,
@@ -87,7 +87,7 @@ fn references_using(
 
 pub(super) struct References<'a> {
     pub(super) program: &'a crate::mir::Program,
-    pub(super) shapes: &'a [Option<Rc<crate::compile::admission::BodyShape>>],
+    pub(super) shapes: &'a [Option<Rc<crate::mir::shape::BodyShape>>],
     pub(super) work: &'a typework::Work,
     pub(super) at: crate::admission::Locator,
     pub(super) pending: alloc::vec::Vec<(usize, usize)>,
@@ -318,7 +318,7 @@ impl References<'_> {
     fn context_roles(
         &self,
         index: usize,
-        roles: &[crate::compile::admission::HiddenRole],
+        roles: &[crate::mir::shape::HiddenRole],
     ) -> Result<(), crate::value::Reason> {
         let context = self
             .program
@@ -354,7 +354,7 @@ impl References<'_> {
     }
     fn role(
         &self,
-        roles: &[crate::compile::admission::HiddenRole],
+        roles: &[crate::mir::shape::HiddenRole],
         position: usize,
         used: HiddenUse,
     ) -> Result<(), crate::value::Reason> {

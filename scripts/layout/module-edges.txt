@@ -60,7 +60,6 @@ check value
 check vm
 codec meter
 codec token
-compile codec
 compile hir
 compile meter
 compile mir
@@ -127,6 +126,7 @@ limits types
 meter token
 mir codec
 mir hir
+mir meter
 mir value
 parse ast
 parse documentation
@@ -173,7 +173,6 @@ value hir
 value meter
 value token
 vm capture
-vm compile
 vm embed
 vm hir
 vm meter

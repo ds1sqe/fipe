@@ -20,7 +20,7 @@ impl Drop for KeptProgram {
 pub struct PreparedProgram {
     kept: Option<KeptProgram>,
     joined: PreparedJoin,
-    shapes: alloc::vec::Vec<Option<Rc<crate::compile::admission::BodyShape>>>,
+    shapes: alloc::vec::Vec<Option<Rc<crate::mir::shape::BodyShape>>>,
     owners: alloc::vec::Vec<Rc<crate::admission::producer::Catalog>>,
     pub(super) code: crate::admission::producer::Executable,
     prelude: Rc<crate::value::Prelude>,
@@ -75,9 +75,7 @@ impl PreparedProgram {
     pub(crate) fn program(&self) -> &crate::mir::Program {
         self.joined.program()
     }
-    pub(crate) fn shapes(
-        &self,
-    ) -> &[Option<Rc<crate::compile::admission::BodyShape>>] {
+    pub(crate) fn shapes(&self) -> &[Option<Rc<crate::mir::shape::BodyShape>>] {
         &self.shapes
     }
     pub(crate) fn owners(&self) -> &[Rc<crate::admission::producer::Catalog>] {

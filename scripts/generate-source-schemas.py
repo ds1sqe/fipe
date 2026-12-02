@@ -33,7 +33,7 @@ GROUPS = {
     "capture": "Use Requirements",
     "types": "TypeName Obligation Scheme",
     "typed/binding": "Local",
-    "compile/admission": "CallShape BodyShape",
+    "mir/shape": "CallShape BodyShape",
     "typed/known": "Integer End Range Failure Take Feed",
 }
 SCALARS = set("""hir::Frequency hir::Reason mir::ReceiverComparison mir::Operand mir::Length

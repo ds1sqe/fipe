@@ -9,7 +9,7 @@ use crate::vm::stepping::{
 /// Creator suffixes use the actual source context; unbound syntax stays symbolic.
 pub(super) fn extend_parameters(
     projected: &mut Forest,
-    shape: &crate::compile::admission::BodyShape,
+    shape: &crate::mir::shape::BodyShape,
     capture_creator: bool,
     work: &typework::Work,
     mut project: impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
@@ -31,7 +31,7 @@ pub(super) fn extend_parameters(
 /// hidden prefix. Only the checked symbolic suffix is added, as at `enter_next`.
 pub(super) fn initial_body_context(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     index: usize,
     meter: &Rc<RunMeter>,
 ) -> Result<Forest, crate::admission::RunError> {
@@ -70,7 +70,7 @@ pub(super) fn initial_body_context(
 )]
 pub fn emitted_body_context(
     program: &crate::mir::Program,
-    shapes: &[Option<Rc<crate::compile::admission::BodyShape>>],
+    shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
     site: (usize, usize),
     creation: Option<usize>,
     caller_meanings: &[Type],
