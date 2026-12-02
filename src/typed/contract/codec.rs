@@ -1,30 +1,6 @@
 use crate::codec::{codec_enum, codec_struct};
-use crate::typed::lowering::{ConversionMode, Derived, Mode, Rebuild};
 
 codec_struct!(crate::typed::Warning { span, style });
-codec_enum!(Derived {
-    Eq,
-    Cmp,
-    Show,
-    Default
-});
-codec_enum!(Mode {
-    Bool,
-    Family,
-    Payload
-});
-codec_enum!(Rebuild {
-    Direct,
-    Wrap,
-    Discard
-});
-codec_enum!(ConversionMode {
-    Direct,
-    Wrap,
-    Unwrap,
-    Check,
-    TryCheck,
-});
 codec_enum!(crate::typed::CastRow {
     Number,
     Read,

@@ -1,6 +1,6 @@
 use super::{Callee, Infer, Key, Reason, Slot};
+use crate::hir::ConversionMode;
 use crate::limits::meanings::meaning;
-use crate::typed::lowering::ConversionMode;
 use crate::{resolve::Origin, token::Span, types::Type};
 use alloc::{string::String, vec, vec::Vec};
 

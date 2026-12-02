@@ -16,18 +16,18 @@
 //! ```
 mod codec;
 pub(crate) mod host;
+mod lowering;
+pub(crate) mod origin;
 pub(crate) mod owned;
 pub(crate) mod resource_cache;
 mod tree;
 use crate::token::{Magnitude, Span};
-pub use crate::typed::lowering::{
-    ConversionMode, Derived, Mode, Projection, Rebuild,
-};
 use alloc::{
     boxed::Box, collections::BTreeMap, rc::Rc, string::String, vec::Vec,
 };
 use core::cell::{Ref, RefCell};
 pub use host::HostContracts;
+pub use lowering::{ConversionMode, Derived, Mode, Projection, Rebuild};
 pub use tree::{Arm, Form, Kind, Node, Pattern, PatternKind, Supply};
 
 /// A closed transport can supply data at an opaque nominal position. An
@@ -331,7 +331,7 @@ pub struct Test {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    pub path: Vec<crate::typed::lowering::Projection>,
+    pub path: Vec<crate::hir::Projection>,
     pub span: Span,
     pub namespace: usize,
     pub label: String,
@@ -403,15 +403,9 @@ pub struct DispatchRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Implementation {
     Field(usize),
-    Definition {
-        index: usize,
-        meanings: Vec<Type>,
-    },
+    Definition { index: usize, meanings: Vec<Type> },
     Declared(usize),
-    Derived {
-        kind: crate::typed::lowering::Derived,
-        ty: Type,
-    },
+    Derived { kind: crate::hir::Derived, ty: Type },
 }
 impl Implementation {
     /// A matching written member replaces a derived fallback, including a

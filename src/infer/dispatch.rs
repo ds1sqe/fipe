@@ -1,7 +1,7 @@
 //! Resolve each tag-dispatched member to indexed-lowering inputs.
 use super::{Frame, Infer};
+use crate::hir::Derived;
 use crate::limits::meanings::{meaning, walked_members};
-use crate::typed::lowering::Derived;
 use crate::{typed::Shape, types::Type};
 use alloc::vec::Vec;
 

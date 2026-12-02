@@ -5,8 +5,8 @@
 //! `&&` work on `Bool`, `Maybe` and `Result` only.
 
 use super::{prelude_of, Expected, Infer, Reason};
+use crate::hir::{Mode, Rebuild};
 use crate::limits::meanings::meaning;
-use crate::typed::lowering::{Mode, Rebuild};
 use crate::{ast::ExprId, resolve::Origin, token::Span, types::Type};
 
 #[derive(Clone, Copy, PartialEq, Eq)]

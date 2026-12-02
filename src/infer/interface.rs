@@ -1,6 +1,6 @@
 //! Queries use original declarations and disposable inference/cache state.
 use super::{catalog::Interface, declare::check_declarations, Infer};
-use crate::typed::lowering::{ConversionMode, Derived, Mode, Rebuild};
+use crate::hir::{ConversionMode, Derived, Mode, Rebuild};
 use crate::{
     ast::{
         self, Entry, ExprId, ExprKind, ItemKind, Name, PatternId, PatternKind,

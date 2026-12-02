@@ -2,7 +2,7 @@ use super::super::*;
 use super::support::{checked, meter};
 use crate::admission::producer::CheckedSession;
 use crate::admission::{Limits, ProducerLimits, ProfileLimits};
-use crate::typed::lowering::Derived;
+use crate::hir::Derived;
 
 #[test]
 #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]

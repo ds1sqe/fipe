@@ -17,7 +17,7 @@ pub(crate) mod docs;
 pub(crate) mod origin;
 pub(crate) mod spots;
 pub(crate) mod unchecked;
-pub use origin::Origin;
+pub use crate::hir::origin::Origin;
 pub use spots::Problem as SpotProblem;
 pub(crate) use unchecked::bytes;
 pub use unchecked::Unchecked;

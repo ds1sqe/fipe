@@ -3,7 +3,7 @@ use super::{
     builder::Builder,
     calls::{Arguments, Target},
 };
-use crate::typed::lowering::ConversionMode;
+use crate::hir::ConversionMode;
 use crate::{
     hir,
     mir::{Operand, Rvalue, Statement, Terminator},

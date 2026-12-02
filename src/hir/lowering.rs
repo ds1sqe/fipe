@@ -1,3 +1,5 @@
+use crate::codec::codec_enum;
+
 /// A component reached from the value at an entry site.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Projection {
@@ -44,3 +46,27 @@ pub enum ConversionMode {
     Check,
     TryCheck,
 }
+
+codec_enum!(Derived {
+    Eq,
+    Cmp,
+    Show,
+    Default
+});
+codec_enum!(Mode {
+    Bool,
+    Family,
+    Payload
+});
+codec_enum!(Rebuild {
+    Direct,
+    Wrap,
+    Discard
+});
+codec_enum!(ConversionMode {
+    Direct,
+    Wrap,
+    Unwrap,
+    Check,
+    TryCheck,
+});

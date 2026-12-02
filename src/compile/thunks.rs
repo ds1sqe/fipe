@@ -4,7 +4,7 @@ use super::{
     builder::Builder,
     calls::{Arguments, Site, Target},
 };
-use crate::typed::lowering::Derived;
+use crate::hir::Derived;
 use crate::{
     hir,
     mir::{Operand, Rvalue, Terminator},

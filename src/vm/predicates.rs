@@ -4,7 +4,7 @@ use super::{
     calls::Invoke,
     natives::{Ctx, Step},
 };
-use crate::typed::lowering::ConversionMode;
+use crate::hir::ConversionMode;
 use crate::{
     hir::{self, Predicate},
     value::{typework, Reason, Value},

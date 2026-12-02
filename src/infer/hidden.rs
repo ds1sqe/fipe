@@ -1,5 +1,5 @@
 //! Hidden meanings follow actual runtime type reads and references.
-use crate::typed::lowering::ConversionMode as Mode;
+use crate::hir::ConversionMode as Mode;
 use crate::{
     ast::{ExprKind, PatternKind},
     resolve::Origin,
@@ -866,7 +866,7 @@ impl Infer<'_> {
                         | Selected::Member { head, .. } => contains(head),
                         Selected::Derived {
                             ty,
-                            kind: crate::typed::lowering::Derived::Default,
+                            kind: crate::hir::Derived::Default,
                         } => contains(ty),
                         Selected::Declared { .. } => {
                             let Some(ty) = decisions.callee_types.get(site)

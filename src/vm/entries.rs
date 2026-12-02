@@ -8,8 +8,8 @@ use super::{
     Flow, Machine, Return,
 };
 use crate::{
-    hir, mir,
-    typed::lowering::Projection,
+    hir::{self, Projection},
+    mir,
     value::{typework, Value},
 };
 use alloc::vec::Vec;

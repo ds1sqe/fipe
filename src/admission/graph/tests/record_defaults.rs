@@ -1,6 +1,6 @@
 use super::super::*;
 use super::support::*;
-use crate::typed::lowering::Derived;
+use crate::hir::Derived;
 use crate::value::typework;
 use crate::{
     admission::{producer::Executable, Limits, ProducerLimits, RunLimits},

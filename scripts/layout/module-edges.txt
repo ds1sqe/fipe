@@ -75,8 +75,8 @@ compile typed
 compile types
 compile value
 decl ast
-decl codec
 decl documentation
+decl hir
 decl lex
 decl meter
 decl parse
@@ -97,7 +97,6 @@ frame types
 hir codec
 hir meter
 hir token
-hir typed
 host_tables hir
 host_tables resolve
 host_tables token
@@ -107,6 +106,7 @@ infer codec
 infer decl
 infer documentation
 infer frame
+infer hir
 infer lex
 infer limits
 infer meter
@@ -127,6 +127,7 @@ library token
 limits ast
 limits decl
 limits frame
+limits hir
 limits parse
 limits resolve
 limits token
@@ -135,7 +136,6 @@ limits types
 meter token
 mir codec
 mir hir
-mir typed
 mir value
 parse ast
 parse documentation
@@ -168,6 +168,7 @@ session types
 typed ast
 typed codec
 typed decl
+typed hir
 typed meter
 typed resolve
 typed token
@@ -187,6 +188,5 @@ vm hir
 vm meter
 vm mir
 vm token
-vm typed
 vm types
 vm value

@@ -18,7 +18,7 @@ pub enum Kind {
     /// Callable adapter for a statically selected explicit conversion.
     Convert {
         callee: Option<usize>,
-        mode: crate::typed::lowering::ConversionMode,
+        mode: crate::hir::ConversionMode,
         from: Type,
         to: Type,
         parameter: Predicate,
@@ -42,7 +42,7 @@ pub enum Kind {
     },
     Declared(usize),
     Derived {
-        kind: crate::typed::lowering::Derived,
+        kind: crate::hir::Derived,
         ty: Type,
     },
     Construct {
@@ -106,7 +106,7 @@ pub enum Kind {
         pattern: Pattern,
         value: usize,
         body: usize,
-        rebuild: crate::typed::lowering::Rebuild,
+        rebuild: crate::hir::Rebuild,
     },
     Pipe {
         left: usize,
@@ -116,16 +116,16 @@ pub enum Kind {
         good: bool,
         left: usize,
         stage: usize,
-        rebuild: crate::typed::lowering::Rebuild,
+        rebuild: crate::hir::Rebuild,
     },
     Or {
-        mode: crate::typed::lowering::Mode,
+        mode: crate::hir::Mode,
         left: usize,
         right: usize,
     },
     And {
-        mode: crate::typed::lowering::Mode,
-        rebuild: Option<crate::typed::lowering::Rebuild>,
+        mode: crate::hir::Mode,
+        rebuild: Option<crate::hir::Rebuild>,
         left: usize,
         right: usize,
     },

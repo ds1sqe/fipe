@@ -6,7 +6,7 @@ use super::{
     natives::{Ctx, Step},
     pending::{member_call, written_presence as written_row},
 };
-use crate::typed::lowering::Derived;
+use crate::hir::Derived;
 use crate::{
     hir,
     hir::owned::Forest,

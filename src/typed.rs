@@ -6,14 +6,13 @@ pub(crate) mod contract;
 pub(crate) mod diagnostic;
 pub(crate) mod files;
 pub mod known;
-pub(crate) mod lowering;
 pub(crate) mod plan;
 pub(crate) mod transfer;
 #[doc(no_inline)]
-pub use self::{
-    lowering::{Mode, Rebuild},
-    plan::{Check, Frequency, Holding, Phase, Place, Reason as CheckReason},
+pub use self::plan::{
+    Check, Frequency, Holding, Phase, Place, Reason as CheckReason,
 };
+use crate::hir::{Mode, Rebuild};
 use crate::types::{Obligation, Scheme, SourceTypes, Subst, Type};
 use crate::{ast::ExprId, typed::binding::SpotSupply};
 use alloc::{string::String, vec::Vec};
@@ -735,7 +734,7 @@ pub enum Selected {
     },
     Derived {
         ty: Type,
-        kind: crate::typed::lowering::Derived,
+        kind: crate::hir::Derived,
     },
 }
 
@@ -905,7 +904,7 @@ impl Typed {
             matches!(
                 row.selected,
                 Selected::Derived {
-                    kind: crate::typed::lowering::Derived::Default,
+                    kind: crate::hir::Derived::Default,
                     ..
                 }
             )
@@ -1021,7 +1020,7 @@ pub struct Comparison {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conversion {
     pub result: Type,
-    pub mode: crate::typed::lowering::ConversionMode,
+    pub mode: crate::hir::ConversionMode,
     pub from: Type,
     pub to: Type,
     pub parameter: Type,

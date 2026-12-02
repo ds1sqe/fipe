@@ -2,7 +2,7 @@
 //! hands its arguments to; open spots and bare members are thunks in
 //! `thunks`, a known receiver's row is selected in `dispatch`.
 use super::{builder::Builder, thunks::argument_spot};
-use crate::typed::lowering::Derived;
+use crate::hir::Derived;
 use crate::{
     hir,
     mir::{Callee, Operand, Rvalue, Statement, Terminator},

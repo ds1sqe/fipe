@@ -7,7 +7,7 @@ use super::{
     walk::Walk,
     Fault, Flow, Machine, Return,
 };
-use crate::typed::lowering::Derived;
+use crate::hir::Derived;
 use crate::{
     compile::dispatch::Selected,
     hir, mir,

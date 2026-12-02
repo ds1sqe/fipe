@@ -55,7 +55,7 @@ pub struct Program {
 pub enum ReceiverTarget {
     Definition(usize),
     Declared(usize),
-    Derived(crate::typed::lowering::Derived),
+    Derived(hir::Derived),
 }
 /// A locator is scoped to the current append-only table rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,7 +228,7 @@ pub enum Rvalue {
     /// A conversion's adaptation of `value`; a selected member was
     /// called before. `Check` and `TryCheck` test `predicate`.
     Convert {
-        mode: crate::typed::lowering::ConversionMode,
+        mode: hir::ConversionMode,
         predicate: hir::Predicate,
         value: Operand,
     },
@@ -295,7 +295,7 @@ pub enum Callee {
     /// A derived operation the backend performs structurally on the
     /// type, substituted by the frame when it holds a parameter.
     Derived {
-        kind: crate::typed::lowering::Derived,
+        kind: hir::Derived,
         ty: hir::Type,
     },
     /// Resolved at run time by the witness.

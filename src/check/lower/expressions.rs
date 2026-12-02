@@ -1,5 +1,5 @@
 use super::{form, hir, Index, Origin, Rc, Scope, Source, Type, Vec};
-use crate::typed::lowering::ConversionMode as C;
+use crate::hir::ConversionMode as C;
 
 /// A literal's form; a fraction the checker read as an integer is handed
 /// over as that integer.
@@ -375,7 +375,7 @@ impl Index {
             };
             let own = match &step.selected {
                 crate::typed::Selected::Derived {
-                    kind: crate::typed::lowering::Derived::Default,
+                    kind: crate::hir::Derived::Default,
                     ty,
                 } => self.own_test_default(source, span, ty),
                 _ => None,

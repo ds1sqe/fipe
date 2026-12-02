@@ -2,9 +2,9 @@ use super::{
     Error, Limit, Module, Origin, Pass, Span, Type, TypeId, TypeName,
     TypeReason,
 };
+use crate::hir::Projection;
 use crate::limits::meanings::meaning;
 use crate::typed::known::{Known, Range};
-use crate::typed::lowering::Projection;
 use crate::typed::plan::{Check, Frequency, Phase, Place, Reason};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -20,7 +20,7 @@ impl Pass<'_> {
         place: Span,
         frequency: Frequency,
     ) {
-        use crate::typed::lowering::Projection as P;
+        use crate::hir::Projection as P;
         // The entering value's own type follows it into its parts, as
         // far as its structure shows them; a record's field has the
         // place's field type when the value is of the place's type.

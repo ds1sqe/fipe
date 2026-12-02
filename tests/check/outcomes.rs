@@ -51,7 +51,7 @@ fn outcome_text_guard_checks_only_the_source_family() {
 
 #[test]
 fn outcome_readings_are_recorded_for_lowering() {
-    use fipe::typed::{Mode, Rebuild};
+    use fipe::hir::{Mode, Rebuild};
     for (text, expected) in [
         ("Just 1 |: (x => x + 1)", Rebuild::Wrap),
         ("Just 1 |: (_ => Just 2)", Rebuild::Direct),
@@ -78,7 +78,7 @@ fn outcome_readings_are_recorded_for_lowering() {
 
 #[test]
 fn a_stage_result_a_literal_fixes_later_reads_plain_or_whole() {
-    use fipe::typed::Rebuild;
+    use fipe::hir::Rebuild;
     for (text, expected) in [
         ("Err \"e\" |! (e => e ++ \"!\")", Rebuild::Wrap),
         ("Err \"e\" |! (e => Err (e ++ \"!\"))", Rebuild::Direct),

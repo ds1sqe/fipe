@@ -3,7 +3,7 @@ use super::{
     builder::Builder,
     meanings::{bool_cases, meaning_of, sides},
 };
-use crate::typed::lowering::{Mode, Rebuild};
+use crate::hir::{Mode, Rebuild};
 use crate::{
     hir,
     mir::{Callee, Operand, Rvalue, Statement, Terminator},

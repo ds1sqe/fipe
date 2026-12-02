@@ -49,7 +49,7 @@ pub struct Check {
     pub receiving_call: Option<Span>,
     /// Expression producing the checked value; separate from its diagnostic place.
     pub value: Option<crate::ast::ExprId>,
-    pub path: alloc::vec::Vec<crate::typed::lowering::Projection>,
+    pub path: alloc::vec::Vec<crate::hir::Projection>,
     /// Checked destination of this entry; None denotes the nonzero guard.
     pub target: Option<crate::types::Type>,
     pub place: Span,

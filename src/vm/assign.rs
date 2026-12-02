@@ -6,7 +6,7 @@ use super::{
     pending::Pending,
     Flow, Machine, Return,
 };
-use crate::typed::lowering::ConversionMode;
+use crate::hir::ConversionMode;
 use crate::{
     hir, mir,
     mir::Rvalue,

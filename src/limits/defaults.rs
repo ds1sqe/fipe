@@ -3,8 +3,8 @@ use super::{
     ItemKind, Limit, Origin, Pass, PipeOp, Span, String, Target, Type,
     TypeName, TypeReason, Vec,
 };
+use crate::hir::{Derived, Projection};
 use crate::typed::known::Known;
-use crate::typed::lowering::{Derived, Projection};
 use crate::typed::plan::{CheckRole, Frequency, Phase};
 impl Pass<'_> {
     pub(super) fn construction_entry(&mut self, id: ExprId, known: &mut Known) {

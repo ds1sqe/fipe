@@ -1,5 +1,5 @@
 use super::{hir, home_origin, owner, Index, Origin, Rc, Source, Type, Vec};
-use crate::typed::lowering::Derived;
+use crate::hir::Derived;
 use crate::{
     token::Span,
     typed::{Bound, DeclaredExpression, DefaultValue},

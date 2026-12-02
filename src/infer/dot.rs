@@ -10,7 +10,7 @@ use crate::{
     limits::meanings::meaning,
     resolve::{Origin, Target},
     token::Span,
-    typed::{binding::Local, lowering::Derived, Typed},
+    typed::{binding::Local, Typed},
     types::{Obligation, Scheme, Subst, Type},
 };
 use alloc::{string::String, vec::Vec};
@@ -935,7 +935,7 @@ impl<'a> Infer<'a> {
             let mut callee = Callee::plain(ty.clone());
             callee.selected = Some(crate::typed::Selected::Derived {
                 ty: ty.clone(),
-                kind: Derived::Default,
+                kind: crate::hir::Derived::Default,
             });
             return Some(callee);
         }
@@ -1057,9 +1057,9 @@ impl<'a> Infer<'a> {
         callee.selected = Some(crate::typed::Selected::Derived {
             ty: ty.clone(),
             kind: match member {
-                "eq" => Derived::Eq,
-                "cmp" => Derived::Cmp,
-                _ => Derived::Show,
+                "eq" => crate::hir::Derived::Eq,
+                "cmp" => crate::hir::Derived::Cmp,
+                _ => crate::hir::Derived::Show,
             },
         });
         callee

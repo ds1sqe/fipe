@@ -1,5 +1,5 @@
 use super::*;
-use crate::typed::lowering::Derived;
+use crate::hir::Derived;
 use alloc::{boxed::Box, rc::Rc, vec};
 
 #[test]

@@ -1,6 +1,6 @@
 use super::*;
+use crate::hir::Derived;
 use crate::typed::files::FileCache;
-use crate::typed::lowering::Derived;
 use crate::{ast::ExprId, decl::Declarations, resolve::Origin, token::Span};
 use alloc::rc::Rc;
 

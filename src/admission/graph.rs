@@ -1,7 +1,7 @@
 //! Typed roots for the pure admission graph. Collecting roots is not admission.
 //! Memo lookup and insertion are charged, so a previously exact quota may now
 //! refuse; outcomes otherwise stay unchanged.
-use crate::typed::lowering::Derived;
+use crate::hir::Derived;
 mod source_run;
 
 use super::machine;

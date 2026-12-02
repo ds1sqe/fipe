@@ -1,6 +1,6 @@
 //! A body under construction: locals, blocks, statements and charges.
 use super::Lowering;
-use crate::typed::lowering::Derived;
+use crate::hir::Derived;
 use crate::{
     hir,
     host_tables::HostTables,

@@ -1,7 +1,7 @@
 //! Preserve checked type layouts before source references become IR indices.
 use super::lower::{SelfKind, Vars};
 use super::Infer;
-use crate::typed::lowering::Derived;
+use crate::hir::Derived;
 use crate::{
     ast::{Entry, ItemKind, Member},
     limits::meanings::meaning,

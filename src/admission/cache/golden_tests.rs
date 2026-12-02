@@ -49,12 +49,12 @@ fn frontend_rows() {
         [0x03, 0x00, 0x02, 0x69, 0x6f]
     );
     assert_eq!(bytes(&Origin::Line(19)), [0x05, 0x13]);
-    assert_eq!(bytes(&typed::lowering::ConversionMode::TryCheck), [0x04]);
+    assert_eq!(bytes(&hir::ConversionMode::TryCheck), [0x04]);
 }
 
 #[test]
 fn lowering_rows() {
-    use crate::typed::lowering::{Derived, Mode, Projection, Rebuild};
+    use crate::hir::{Derived, Mode, Projection, Rebuild};
 
     assert_eq!(bytes(&Derived::Cmp), [0x01]);
     assert_eq!(bytes(&Derived::Default), [0x03]);
@@ -230,7 +230,7 @@ fn binary_operator_tags() {
 
 #[test]
 fn lowering_tags() {
-    use typed::lowering::{ConversionMode, Derived, Mode, Rebuild};
+    use hir::{ConversionMode, Derived, Mode, Rebuild};
     assert_eq!(bytes(&Derived::Eq), [0x00]);
     assert_eq!(bytes(&Derived::Show), [0x02]);
     assert_eq!(bytes(&Mode::Bool), [0x00]);
@@ -448,7 +448,7 @@ fn option_tag() {
 
 #[test]
 fn projection_tags() {
-    use typed::lowering::Projection;
+    use hir::Projection;
     let path = vec![
         Projection::CaseField {
             constructor: 0,
@@ -479,7 +479,7 @@ fn implementation_tags() {
             meanings: vec![],
         },
         Implementation::Derived {
-            kind: typed::lowering::Derived::Eq,
+            kind: hir::Derived::Eq,
             ty: hir::Type::Unit,
         },
         Implementation::Field(0),
