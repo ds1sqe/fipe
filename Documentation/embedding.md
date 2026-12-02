@@ -5,7 +5,7 @@ pure evaluation, then a host call, then a small no_std application Host with mem
 sources, private resource payloads and per-call permission checks. You do not need
 Standard, a terminal REPL, a native provider or an OS integration to embed Core.
 
-**Candidate:** this guide targets unpublished `0.2.2-dev`. The registry
+**Candidate:** this guide targets unpublished `0.2.2`. The registry
 commands require that exact version to be published first. For runnable checked
 examples in this checkout, see the
 [README](../README.md#embed-in-rust).
@@ -24,8 +24,8 @@ Host, not something a custom Host must link or inherit. It is not a universal
 sandbox or permission check. Its current unmarked `Rd<Api>` path contract is not
 the marked `Value::Resource` carrier used by the application example below.
 
-Use matching published Core and Standard versions; do not mix Core 0.2.2-dev with
-Standard 0.2.0-dev.2 or assume a Standard 0.2.2-dev package is available. See
+Use matching published Core and Standard versions; do not mix Core 0.2.2 with
+Standard 0.2.0-dev.2 or assume a Standard 0.2.2 package is available. See
 [layer ownership](architecture.md), the [Standard contract](../tools/host/README.md)
 and the [support policy](development.md#compatibility-and-support).
 Native/LLVM executables currently reject marked resource programs; the resource
@@ -55,7 +55,7 @@ project, `fipe-custom-host-proof`, with exactly one dependency:
 
 ```toml
 [dependencies]
-fipe = "=0.2.2-dev"
+fipe = "=0.2.2"
 ```
 
 Copy the whole manifest, including its independent `[workspace]`; do not add
@@ -65,7 +65,7 @@ application files must stand alone. For your own application, rename the package
 and its imports together after this baseline works.
 
 **Do not copy the fixture's Cargo.lock.** That lock was generated for a source-patched
-proof and has no registry source/checksum association for Fipe. After 0.2.2-dev is
+proof and has no registry source/checksum association for Fipe. After 0.2.2 is
 published, resolve a fresh lock from your external project directory:
 
 ```sh
@@ -225,7 +225,7 @@ After publication, check your fresh project's resolution:
 cargo +1.98.1 metadata --locked --format-version 1
 ```
 
-It should contain only your project and registry `fipe 0.2.2-dev`, without a
+It should contain only your project and registry `fipe 0.2.2`, without a
 path/Git override or Standard. Check the lock's registry checksum against the
 published artifact, then run the commands above. A source-patched success does
 not establish this registry association.
@@ -233,7 +233,7 @@ not establish this registry association.
 The [API reference](api/09-embed.md), [language specification](spec/README.md) and
 [publishing procedure](publishing.md) describe the detailed contracts. This guide
 adds no permission grant, payload schema or native resource transport, and does
-not announce a published `0.2.2-dev` release.
+not announce a published `0.2.2` release.
 
 ## Explicit child module sources
 

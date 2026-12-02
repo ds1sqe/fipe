@@ -109,7 +109,7 @@ Fipe. The floor stays fixed through final `0.2.x` patch releases.
 
 Final `0.2.x` patches preserve public Rust APIs (including public fields, enums
 and modules), language and host namespace/permission semantics, CLI flags and
-exit behavior, and advertised LSP/DAP behavior. The unpublished `0.2.2-dev`
+exit behavior, and advertised LSP/DAP behavior. The unpublished `0.2.2`
 checkout retains the Foundations compatibility exceptions: it includes the documented
 [public API and language migrations](publishing.md#021-foundations-source-migration)
 from published `0.2.0-dev.2`, including removal of numeric import versions.

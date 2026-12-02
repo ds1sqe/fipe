@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "fipe"
-version = "0.2.2-dev"
+version = "0.2.2"
 
 [[package]]
 name = "fipe-time-host-proof"
@@ -16,7 +16,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-host-runtime"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "fipe",
  "fipe-io",
@@ -24,4 +24,4 @@ dependencies = [
 
 [[package]]
 name = "fipe-io"
-version = "0.2.2-dev"
+version = "0.2.2"

@@ -47,11 +47,11 @@ checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
 
 [[package]]
 name = "fipe"
-version = "0.2.2-dev"
+version = "0.2.2"
 
 [[package]]
 name = "fipe-cli"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "fipe",
  "fipe-host",
@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-dap"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "fipe",
  "fipe-host",
@@ -71,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-ffi"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "fipe",
  "fipe-llvm",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-host"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "fipe",
  "fipe-host-runtime",
@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-host-runtime"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "fipe",
  "fipe-io",
@@ -97,11 +97,11 @@ dependencies = [
 
 [[package]]
 name = "fipe-io"
-version = "0.2.2-dev"
+version = "0.2.2"
 
 [[package]]
 name = "fipe-llvm"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "fipe",
  "fipe-native-core",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-lsp"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "fipe",
  "fipe-host",
@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-native"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "fipe",
  "fipe-llvm",
@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-native-core"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "fipe",
  "fipe-host",
@@ -137,7 +137,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-native-rt"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "fipe",
  "fipe-host",
@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-repl"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "fipe",
  "fipe-repl-core",
@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-repl-core"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "fipe",
  "fipe-host",
@@ -382,7 +382,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-fipe"
-version = "0.2.2-dev"
+version = "0.2.2"
 dependencies = [
  "cc",
  "fipe",

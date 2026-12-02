@@ -8,9 +8,9 @@ distinguishes this boundary from an application Host and optional Standard.
 
 The [practical embedding walkthrough](../embedding.md) covers an independent
 project, pure execution, application-owned effects and the optional Standard
-choice. It targets the unpublished `0.2.2-dev` checkout; its
+choice. It targets the unpublished `0.2.2` checkout; its
 registry-only walkthrough has not yet been verified. The checked examples in
-this chapter require the current `0.2.2-dev` checkout, not the published
+this chapter require the current `0.2.2` checkout, not the published
 `0.2.0-dev.2` baseline. Keep source, documentation and exact package versions
 matched; use a path dependency on this checkout in another repository.
 
@@ -43,8 +43,8 @@ or bind calls to handlers before effects. Run them with
 `cargo run -p fipe --example custom_host`.
 
 For the standard filesystem/environment host, use a path dependency on this
-checkout's `tools/host` directory. Its matching version is `0.2.2-dev`, which
-is unpublished; the registry dependency `fipe-host = "=0.2.2-dev"` requires
+checkout's `tools/host` directory. Its matching version is `0.2.2`, which
+is unpublished; the registry dependency `fipe-host = "=0.2.2"` requires
 publication first. Its [contract](../../tools/host/README.md) and
 `load_checked`, `Policy`, `Host::run` API cover real scripts: `Host::run` proves
 a run against `Host::profile`, the std handler table, before its first effect or

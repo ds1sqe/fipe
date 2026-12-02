@@ -10,6 +10,6 @@ members = ["rust-provider"]
 resolver = "2"
 
 [dependencies]
-fipe = "=0.2.2-dev"
-fipe-ffi = "=0.2.2-dev"
+fipe = "=0.2.2"
+fipe-ffi = "=0.2.2"
 fipe-linked-rust-provider = { path = "rust-provider" }

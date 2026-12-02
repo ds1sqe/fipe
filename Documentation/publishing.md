@@ -3,7 +3,7 @@
 Fipe's Rust packages are one workspace and are distributed independently on
 crates.io. The last published workspace release is `0.2.0-dev.2`, which added nested
 host namespaces and published the tools. The current unpublished workspace version
-is `0.2.2-dev`; source versioning alone does not publish any package.
+is `0.2.2`; source versioning alone does not publish any package.
 The earlier core prerelease `0.2.0-dev.1` remains available.
 
 The current development source includes a Rust source compatibility change for
@@ -87,7 +87,7 @@ macOS architectures still need actual VM/tooling runtime qualification.
 ## Earlier consumer prerelease proposal
 
 The following `0.2.0-dev.3` proposal records the earlier bounded delivery
-scope; it does not define the current `0.2.2-dev` Host development scope.
+scope; it does not define the current `0.2.2` Host development scope.
 
 A bounded `0.2.0-dev.3` delivery can make current embedding and source continuation
 available for consumer testing before final `0.2.0` acceptance. Its minimum archive

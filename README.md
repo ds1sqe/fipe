@@ -29,7 +29,7 @@ combining Fipe packages; language rules and Rust APIs may change. The earlier
 describes this implementation, with unresolved rules listed in
 [open decisions](Documentation/spec/11-open.md).
 
-This checkout is version `0.2.2-dev`, which is not yet published. Documentation
+This checkout is version `0.2.2`, which is not yet published. Documentation
 follows its source, including development APIs not yet published. The registry commands below install the published `0.2.0-dev.2`
 baseline; they do not deliver every later API described here. Use a matching
 checkout when working with those additions.
@@ -66,7 +66,7 @@ and environment operations; applications add other capabilities through
 
 ## Embed in Rust
 
-The checked embedding API below requires this `0.2.2-dev` checkout; it is
+The checked embedding API below requires this `0.2.2` checkout; it is
 not in the published `0.2.0-dev.2` baseline. In another repository, use a
 matching checkout as a path dependency:
 

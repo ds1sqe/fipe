@@ -8,7 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
-fipe = "=0.2.2-dev"
+fipe = "=0.2.2"
 
 [lints.rust]
 unsafe_code = "forbid"
