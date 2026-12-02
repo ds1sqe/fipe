@@ -232,8 +232,12 @@ production = list(map(Path, paths[separator + 1:]))
 exempt = set(map(Path, sys.argv[1:]))
 modules = {}
 owners = {}
-for lib in sorted([*production, *tests]):
-    if lib != Path("src/lib.rs") and not (lib.parts[0] == "core" and lib.match("src/lib.rs")):
+crate_root = re.compile(
+    r"(?:(?:base|program|program/[^/]+|frontend/[^/]+|compile|backend/vm|driver/[^/]+|"
+    r"runtime/native-unit)/)?src/lib\.rs"
+)
+for lib in sorted(production):
+    if not crate_root.fullmatch(lib.as_posix()):
         continue
     root_code = mask_literals_and_comments(lib.read_text(encoding="utf-8"))
     modules[lib.parent] = set(re.findall(r"\bmod\s+(?:r#)?(\w+)\s*;", root_code))

@@ -42,12 +42,9 @@ Then, for this release:
 cargo publish --workspace --locked
 ```
 
-Cargo publishes in dependency order. The graph is:
-
-1. `fipe`.
-2. `fipe-host`, `fipe-native-core`, `fipe-repl-core`, `fipe-lsp`, `tree-sitter-fipe`.
-3. `fipe-llvm`, `fipe-repl`, `fipe-dap`, `fipe-native-rt`.
-4. `fipe-native`, then `fipe-ffi` and `fipe-cli`.
+Cargo publishes in dependency order. The root `fipe` package depends on
+19 pipeline crates. Inspect the current package graph with
+`cargo tree --workspace --edges normal,build --locked`.
 
 `fipe-ffi` uses the native and LLVM packages in its development graph, so
 include those edges when rehearsing the full workspace package set.

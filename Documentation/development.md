@@ -2,9 +2,10 @@
 
 Run commands from the repository root. All Rust crates are members of one
 Cargo workspace with one `Cargo.lock` and `target/` directory. `cargo test`
-selects the core language crate; `--workspace` selects all packages, and
-`-p fipe-cli` (for example) selects one. Commands from a member directory
-still select that member and use the shared target directory.
+selects `fipe`, its 19 pipeline crates and the `fipe-program` facade.
+`--workspace` selects all packages, and `-p fipe-cli` (for example) selects
+one. Commands from a member directory still select that member and use the
+shared target directory.
 
 See the [contributor rules](contributing.md) before changing the checkout.
 
@@ -160,8 +161,8 @@ reviewed delivery requires explicit authorization.
 
 ## Package boundaries
 
-`fipe` owns language rules and has no dependencies. Hosts and tools depend
-on it; the core never depends on tools. `fipe-native-core` owns the shared
+`fipe` owns language rules and depends only on its pipeline crates. Hosts
+and tools depend on it. `fipe-native-core` owns the shared
 native byte formats and operand layout. Both backends and the runtime use
 it, and `fipe-native::codec` preserves the existing public import path.
 
@@ -174,7 +175,7 @@ for verification of the archives themselves.
 
 ## Compatibility and support
 
-All 15 workspace packages use a supported Rust floor of **1.98.1**. This is a
+All 36 workspace packages use a supported Rust floor of **1.98.1**. This is a
 chosen support floor, not a claim that it is the oldest compiler that can build
 Fipe. The floor stays fixed through final `0.2.x` patch releases.
 

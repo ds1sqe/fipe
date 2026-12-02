@@ -1,0 +1,17 @@
+[package]
+name = "fipe-mir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Mid-level intermediate representation of program bodies"
+include = ["/src/**"]
+
+[dependencies]
+fipe-base.workspace = true
+fipe-hir.workspace = true
+fipe-value.workspace = true
+
+[lints]
+workspace = true

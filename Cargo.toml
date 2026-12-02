@@ -14,6 +14,27 @@ license.workspace = true
 keywords = ["interpreter","compiler"]
 categories =["compilers"]
 
+[dependencies]
+fipe-base.workspace = true
+fipe-hir.workspace = true
+fipe-value.workspace = true
+fipe-mir.workspace = true
+fipe-embed.workspace = true
+fipe-ast.workspace = true
+fipe-lex.workspace = true
+fipe-parse.workspace = true
+fipe-format.workspace = true
+fipe-semantic.workspace = true
+fipe-lowering.workspace = true
+fipe-capture.workspace = true
+fipe-compile.workspace = true
+fipe-vm.workspace = true
+fipe-check.workspace = true
+fipe-library.workspace = true
+fipe-session.workspace = true
+fipe-analysis.workspace = true
+fipe-admit.workspace = true
+
 [lints]
 workspace = true
 
@@ -26,8 +47,19 @@ members = [
     "adaptor/codegen/native", "adaptor/codegen/native-core", "adaptor/codegen/native/runtime",
     "adaptor/host/io", "adaptor/host/host-runtime",
     "client/repl", "client/repl-core", "language-support/tree-sitter",
+    "base", "program", "program/hir", "program/value", "program/mir", "program/embed",
+    "frontend/ast", "frontend/lex", "frontend/parse", "frontend/format", "frontend/semantic",
+    "frontend/lowering", "frontend/capture", "compile", "backend/vm", "driver/check",
+    "driver/library", "driver/session", "driver/analysis", "driver/admit",
+    "runtime/native-unit",
 ]
-default-members = ["."]
+default-members = [
+    ".",
+    "base", "program", "program/hir", "program/value", "program/mir", "program/embed",
+    "frontend/ast", "frontend/lex", "frontend/parse", "frontend/format", "frontend/semantic",
+    "frontend/lowering", "frontend/capture", "compile", "backend/vm", "driver/check",
+    "driver/library", "driver/session", "driver/analysis", "driver/admit",
+]
 resolver = "2"
 
 [profile.dev]
@@ -54,6 +86,27 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/ds1sqe/fipe"
 
 [workspace.dependencies]
+fipe-base = { version = "=0.2.3-dev", path = "base" }
+fipe-program = { version = "=0.2.3-dev", path = "program" }
+fipe-hir = { version = "=0.2.3-dev", path = "program/hir" }
+fipe-value = { version = "=0.2.3-dev", path = "program/value" }
+fipe-mir = { version = "=0.2.3-dev", path = "program/mir" }
+fipe-embed = { version = "=0.2.3-dev", path = "program/embed" }
+fipe-ast = { version = "=0.2.3-dev", path = "frontend/ast" }
+fipe-lex = { version = "=0.2.3-dev", path = "frontend/lex" }
+fipe-parse = { version = "=0.2.3-dev", path = "frontend/parse" }
+fipe-format = { version = "=0.2.3-dev", path = "frontend/format" }
+fipe-semantic = { version = "=0.2.3-dev", path = "frontend/semantic" }
+fipe-lowering = { version = "=0.2.3-dev", path = "frontend/lowering" }
+fipe-capture = { version = "=0.2.3-dev", path = "frontend/capture" }
+fipe-compile = { version = "=0.2.3-dev", path = "compile" }
+fipe-vm = { version = "=0.2.3-dev", path = "backend/vm" }
+fipe-check = { version = "=0.2.3-dev", path = "driver/check" }
+fipe-library = { version = "=0.2.3-dev", path = "driver/library" }
+fipe-session = { version = "=0.2.3-dev", path = "driver/session" }
+fipe-analysis = { version = "=0.2.3-dev", path = "driver/analysis" }
+fipe-admit = { version = "=0.2.3-dev", path = "driver/admit" }
+fipe-native-unit = { version = "=0.2.3-dev", path = "runtime/native-unit" }
 fipe = { version = "=0.2.3-dev", path = "." }
 fipe-host = { version = "=0.2.3-dev", path = "adaptor/host/host" }
 fipe-native-core = { version = "=0.2.3-dev", path = "adaptor/codegen/native-core" }

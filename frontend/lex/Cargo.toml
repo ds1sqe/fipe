@@ -1,0 +1,16 @@
+[package]
+name = "fipe-lex"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lexical analysis of Fipe source"
+include = ["/src/**"]
+
+[dependencies]
+fipe-base.workspace = true
+fipe-ast.workspace = true
+
+[lints]
+workspace = true

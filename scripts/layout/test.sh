@@ -240,15 +240,20 @@ printf 'a c\na b\nlimits b\n' > "$edges"
 expect fail "unsorted module edges"
 
 base
-mkdir -p core/a/src
-printf 'mod %s;\n' left right > core/a/src/lib.rs
-echo 'use crate::right;' > core/a/src/left.rs
-touch core/a/src/right.rs
+mkdir -p program/hir/src
+printf 'mod %s;\n' left right > program/hir/src/lib.rs
+echo 'use crate::right;' > program/hir/src/left.rs
+touch program/hir/src/right.rs
 echo 'left right' > "$edges"
 expect pass "listed edge in a second crate"
-echo 'mod m;' >> core/a/src/lib.rs
+echo 'mod x_tests;' >> program/hir/src/lib.rs
+touch program/hir/src/x_tests.rs
+expect fail "ungated test file in a second crate"
+grep -Fq 'FAIL: program/hir/src/x_tests.rs is reachable without a test gate' "$work/out"
+sed -i 's/^mod x_tests;/#[cfg(test)] mod x_tests;/' program/hir/src/lib.rs
+echo 'mod m;' >> program/hir/src/lib.rs
 expect fail "duplicate module name across crates"
-grep -Fq 'module m declared in both core/a/src/lib.rs and src/lib.rs' "$work/out" ||
+grep -Fq 'module m declared in both program/hir/src/lib.rs and src/lib.rs' "$work/out" ||
     { echo "FAIL duplicate module: expected m and both crates" >&2; cat "$work/out"; exit 1; }
 
 # Lists: no duplicate, unsorted lists.

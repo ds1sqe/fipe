@@ -1,0 +1,18 @@
+[package]
+name = "fipe-format"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Formatting Fipe source"
+include = ["/src/**"]
+
+[dependencies]
+fipe-base.workspace = true
+fipe-ast.workspace = true
+fipe-lex.workspace = true
+fipe-parse.workspace = true
+
+[lints]
+workspace = true

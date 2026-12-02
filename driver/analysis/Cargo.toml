@@ -1,0 +1,19 @@
+[package]
+name = "fipe-analysis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Analysis of Fipe source"
+include = ["/src/**"]
+
+[dependencies]
+fipe-base.workspace = true
+fipe-value.workspace = true
+fipe-ast.workspace = true
+fipe-semantic.workspace = true
+fipe-check.workspace = true
+
+[lints]
+workspace = true

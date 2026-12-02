@@ -1,0 +1,33 @@
+[package]
+name = "fipe-admit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Admission of checked Fipe programs"
+include = ["/src/**"]
+
+[dependencies]
+fipe-base.workspace = true
+fipe-hir.workspace = true
+fipe-value.workspace = true
+fipe-mir.workspace = true
+fipe-embed.workspace = true
+fipe-ast.workspace = true
+fipe-lex.workspace = true
+fipe-parse.workspace = true
+fipe-semantic.workspace = true
+fipe-lowering.workspace = true
+fipe-capture.workspace = true
+fipe-compile.workspace = true
+fipe-vm.workspace = true
+fipe-check.workspace = true
+fipe-library.workspace = true
+fipe-session.workspace = true
+
+[build-dependencies]
+fipe-base.workspace = true
+
+[lints]
+workspace = true

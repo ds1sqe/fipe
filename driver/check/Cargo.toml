@@ -1,0 +1,25 @@
+[package]
+name = "fipe-check"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Checking and compiling Fipe programs"
+include = ["/src/**"]
+
+[dependencies]
+fipe-base.workspace = true
+fipe-hir.workspace = true
+fipe-value.workspace = true
+fipe-mir.workspace = true
+fipe-embed.workspace = true
+fipe-ast.workspace = true
+fipe-semantic.workspace = true
+fipe-lowering.workspace = true
+fipe-capture.workspace = true
+fipe-compile.workspace = true
+fipe-vm.workspace = true
+
+[lints]
+workspace = true

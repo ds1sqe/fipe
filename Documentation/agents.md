@@ -57,7 +57,7 @@ are unresolved proposals, not implemented features.
 
 Use `cargo test -p PACKAGE` for a focused check, then the workspace checks
 for changes shared by packages. `cargo run -p fipe --example custom_host_checked` exercises
-the host request/reply boundary. Keep the core dependency-free and no_std;
+the host request/reply boundary. Keep the core no_std and free of third-party dependencies;
 add application effects through host declarations and replies.
 
 The [publishing guide](publishing.md) describes the package verification and

@@ -11,6 +11,8 @@ case "$profile" in
     *) echo "unknown profile: $profile" >&2; exit 2 ;;
 esac
 source scripts/lib.sh
+pipeline=(fipe-{base,hir,value,mir,embed,ast,lex,parse,format,semantic,lowering,capture}
+          fipe-{compile,vm,check,library,session,analysis,admit})
 
 # The outside fixture pins Core by version. Each check supplies its own
 # sibling core directory (checkout or freshly unpacked archive).
@@ -118,6 +120,7 @@ case "$mode" in
         cargo_ci build -p fipe-cli -p fipe-lsp -p fipe-dap \
             --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci test -p fipe -p fipe-repl-core -p fipe-lsp -p fipe-dap \
+            "${pipeline[@]/#/-p}" -p fipe-program \
             --locked --offline ${profile_arg:+"$profile_arg"}
         # Host run.rs has Unix-only source; CLI cli.rs also contains native tests.
         cargo_ci test -p fipe-host --test declarations --locked --offline ${profile_arg:+"$profile_arg"}
@@ -175,10 +178,10 @@ RS
         cargo_ci tree --manifest-path "$consumer/Cargo.toml" --edges normal --locked --offline
         cargo_ci metadata --manifest-path "$consumer/Cargo.toml" --offline \
             --format-version 1 >"$consumer/metadata.json"
-        python3 - "$consumer/metadata.json" <<'PY'
+        python3 - "$consumer/metadata.json" "${pipeline[@]}" <<'PY'
 import json, sys
 packages = json.load(open(sys.argv[1]))['packages']
-assert {p['name'] for p in packages} == {'fipe-no-std-consumer', 'fipe', 'fipe-repl-core'}
+assert {p['name'] for p in packages} == {'fipe-no-std-consumer', 'fipe', 'fipe-repl-core', *sys.argv[2:]}
 PY
         work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fipe-env-thumb.XXXXXX")
         ln -s "$PWD" "$work/core"
@@ -191,7 +194,7 @@ PY
 import json, sys
 m = json.load(open(sys.argv[1]))
 packages = [p for p in m['packages'] if p['id'] in m['workspace_members']]
-assert len(packages) == 15
+assert len(packages) == 36
 assert all(p['rust_version'] == '1.98.1' for p in packages)
 PY
         rm -f "$metadata"
@@ -210,6 +213,11 @@ print(pathlib.Path(m["target_directory"]) / "package" / ("fipe-" + core["version
         tar -xzf "$archive" --strip-components=1 -C "$work/core"
         cmp library/std/env.fipe "$work/core/library/std/env.fipe"
         env_consumer "$work"
+        for crate in "${pipeline[@]}"; do
+            mkdir "$work/$crate"
+            tar -xzf "${archive%/*}/$crate-${archive##*/fipe-}" --strip-components=1 -C "$work/$crate"
+            printf '%s = { path = "../%s" }\n' "$crate" "$crate" >>"$work/consumer/Cargo.toml"
+        done
         cargo_ci test --manifest-path "$work/consumer/Cargo.toml" --locked --offline
         cargo_ci run --manifest-path "$work/consumer/Cargo.toml" --locked --offline \
             --example args -- PROCESS_ONLY --not-script

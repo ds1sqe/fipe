@@ -19,9 +19,9 @@ Choose a starting point:
 This evaluates to `12`. Fipe has type inference, pattern matching, `Maybe`
 and `Result`, checked limits, file modules, and a request/reply boundary for
 host APIs, including nested namespaces such as `text.open` and `client.open`.
-The core Rust crate uses only `core` and `alloc`, has no dependencies,
-and forbids unsafe code. A VM, native backend, REPL, language server and debug
-adapter are available as separate packages.
+The core Rust crate and its pipeline crates use only `core` and `alloc`,
+have no third-party dependencies, and forbid unsafe code. A VM, native backend,
+REPL, language server and debug adapter are available as separate packages.
 
 **Status:** `0.2.0-dev.2` is an experimental prerelease. Pin this version when
 combining Fipe packages; language rules and Rust APIs may change. The earlier

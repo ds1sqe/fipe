@@ -1,0 +1,26 @@
+[package]
+name = "fipe-session"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Fipe execution sessions"
+include = ["/src/**"]
+
+[dependencies]
+fipe-base.workspace = true
+fipe-hir.workspace = true
+fipe-value.workspace = true
+fipe-embed.workspace = true
+fipe-ast.workspace = true
+fipe-lex.workspace = true
+fipe-parse.workspace = true
+fipe-semantic.workspace = true
+fipe-lowering.workspace = true
+fipe-capture.workspace = true
+fipe-check.workspace = true
+fipe-library.workspace = true
+
+[lints]
+workspace = true

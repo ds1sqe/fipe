@@ -80,7 +80,7 @@ link resolves only when every tail is proven without issues.
 Queries reuse code's member selection and visibility in a disposable inference
 context and independently owned cache. They cannot add executable types,
 obligations, defaults, constructor dependencies or initialization. `Core` remains
-dependency-free and performs no I/O or evaluation.
+free of third-party dependencies and performs no I/O or evaluation.
 
 `resolve::resolve_declared_source(module, declarations, home)` resolves an
 admitted declaration AST in its actual `Origin::Prelude`, `Origin::Commands` or
@@ -227,8 +227,8 @@ layouts and documentation columns are restored afterwards, so composition reache
 a fixed point in one invocation. Shared columns use width-fitting padding and
 wrap only ordinary prose; other layouts use width as an eligibility bound.
 Width must be in1..4096; the bound prevents unbounded padding allocation.
-Core remains dependency-free/no_std. Filesystem/YAML configuration loading is
-`fipe_host::format::options(path)`; CLI and LSP layer explicit overrides over it.
+Core remains no_std with no third-party dependencies. Filesystem/YAML configuration
+loading is `fipe_host::format::options(path)`; CLI and LSP layer explicit overrides over it.
 
 Unknown/duplicate/unproven attachments retain the complete owner layout. A shared
 canonical multi-arm body is not duplicated into several header bodies; an anonymous

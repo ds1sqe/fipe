@@ -1,0 +1,18 @@
+[package]
+name = "fipe-embed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Run results and the data an embedder exchanges"
+include = ["/src/**"]
+
+[dependencies]
+fipe-base.workspace = true
+fipe-hir.workspace = true
+fipe-value.workspace = true
+fipe-mir.workspace = true
+
+[lints]
+workspace = true

@@ -225,10 +225,10 @@ After publication, check your fresh project's resolution:
 cargo +1.98.1 metadata --locked --format-version 1
 ```
 
-It should contain only your project and registry `fipe 0.2.3-dev`, without a
-path/Git override or Standard. Check the lock's registry checksum against the
-published artifact, then run the commands above. A source-patched success does
-not establish this registry association.
+It should contain only your project, registry `fipe 0.2.3-dev` and its 19
+pipeline crates, without a path/Git override or Standard. Check the lock's
+registry checksum against the published artifact, then run the commands above.
+A source-patched success does not establish this registry association.
 
 The [API reference](api/09-embed.md), [language specification](spec/README.md) and
 [publishing procedure](publishing.md) describe the detailed contracts. This guide

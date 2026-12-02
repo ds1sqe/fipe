@@ -1,0 +1,18 @@
+[package]
+name = "fipe-program"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Facade over the four Fipe program crates"
+include = ["/src/**"]
+
+[dependencies]
+fipe-hir.workspace = true
+fipe-value.workspace = true
+fipe-mir.workspace = true
+fipe-embed.workspace = true
+
+[lints]
+workspace = true

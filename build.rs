@@ -30,9 +30,33 @@ fn main() {
     let root = env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it");
     let root = Path::new(&root);
     let mut paths = Vec::new();
-    for directory in ["src", "prelude", "library"] {
+    for directory in [
+        "src",
+        "base/src",
+        "program/src",
+        "program/hir/src",
+        "program/value/src",
+        "program/mir/src",
+        "program/embed/src",
+        "frontend/ast/src",
+        "frontend/lex/src",
+        "frontend/parse/src",
+        "frontend/format/src",
+        "frontend/semantic/src",
+        "frontend/lowering/src",
+        "frontend/capture/src",
+        "compile/src",
+        "backend/vm/src",
+        "driver/check/src",
+        "driver/library/src",
+        "driver/session/src",
+        "driver/analysis/src",
+        "driver/admit/src",
+        "prelude",
+        "library",
+    ] {
         files(&root.join(directory), &mut paths);
-        if directory != "src" {
+        if matches!(directory, "prelude" | "library") {
             println!("cargo:rerun-if-changed={directory}");
         }
     }
@@ -43,7 +67,7 @@ fn main() {
     let mut digest = sha256::Sha256::new();
     for path in &paths {
         let name = path.strip_prefix(root).unwrap_or(path);
-        if name.starts_with("src") {
+        if name.iter().any(|part| part == "src") {
             let file = name.file_name().unwrap().as_encoded_bytes();
             // Test-named files are gated by #[cfg(test)], already part of the cache key.
             if file == b"tests.rs"

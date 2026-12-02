@@ -1,0 +1,17 @@
+[package]
+name = "fipe-parse"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Parsing Fipe tokens into a syntax tree"
+include = ["/src/**"]
+
+[dependencies]
+fipe-base.workspace = true
+fipe-ast.workspace = true
+fipe-lex.workspace = true
+
+[lints]
+workspace = true
