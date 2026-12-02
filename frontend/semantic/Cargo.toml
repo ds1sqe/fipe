@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Declarations, resolution, types, typing, limits, and inference"
-include = ["/src/**"]
+include = ["/src/**", "/LICENSE-*"]
 
 [dependencies]
 fipe-base.workspace = true

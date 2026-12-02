@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Mid-level intermediate representation of program bodies"
-include = ["/src/**"]
+include = ["/src/**", "/LICENSE-*"]
 
 [dependencies]
 fipe-base.workspace = true

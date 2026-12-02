@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Run results and the data an embedder exchanges"
-include = ["/src/**"]
+include = ["/src/**", "/LICENSE-*"]
 
 [dependencies]
 fipe-base.workspace = true

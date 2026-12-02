@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "The Fipe virtual machine"
-include = ["/src/**"]
+include = ["/src/**", "/LICENSE-*"]
 
 [dependencies]
 fipe-base.workspace = true

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Tokens, metering, codecs, and artifacts"
-include = ["/src/**"]
+include = ["/src/**", "/LICENSE-*"]
 
 [lints]
 workspace = true
