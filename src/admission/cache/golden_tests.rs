@@ -3,7 +3,7 @@ use crate::compile::admission::HiddenRole;
 use crate::decl::Origin;
 use crate::token::{Magnitude, Span};
 use crate::typed::contract::{ContractUse, Member, SourceContract, UseSite};
-use crate::{ast, capture, hir, meter::Charges, mir, resolve, typed, types};
+use crate::{ast, hir, meter::Charges, mir, resolve, typed, types};
 use alloc::{rc::Rc, vec, vec::Vec};
 
 fn bytes<T: Codec>(value: &T) -> Vec<u8> {
@@ -64,7 +64,7 @@ fn program_rows() {
         [0x02, 0x13, 0x03, 0x03, 0x05, 0x01, 0x07, 0x0b, 0x01, 0x0d]
     );
     assert_eq!(bytes(&mir::Operand::Hidden(23)), [0x04, 0x17]);
-    assert_eq!(bytes(&capture::BodyUse::Row(29)), [0x01, 0x1d]);
+    assert_eq!(bytes(&hir::host::BodyUse::Row(29)), [0x01, 0x1d]);
     let role = HiddenRole {
         length: false,
         receiver: true,

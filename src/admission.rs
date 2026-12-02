@@ -9,7 +9,8 @@ pub(crate) mod producer;
 mod profile;
 mod runtime;
 pub(crate) mod transfer;
-pub use crate::capture::{BodyOperation, Operation, Requirements, Row, Use};
+pub use crate::capture::{Requirements, Use};
+pub use crate::hir::host::{BodyOperation, Operation, Row};
 pub use crate::infer::catalog::{Interface, ProviderMember};
 pub use crate::meter::interface::{Bound, Error, Limits};
 pub use crate::meter::transfer::{

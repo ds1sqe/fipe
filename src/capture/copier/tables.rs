@@ -1,5 +1,5 @@
 use super::{Copier, Patterns};
-use crate::capture::{Operation, Use};
+use crate::capture::Use;
 use crate::hir::{
     self,
     owned::{Forest, Predicates},
@@ -563,17 +563,6 @@ fn drain_implementation(target: hir::Implementation) {
             drop(Forest(alloc::vec![ty]));
         }
         hir::Implementation::Field(_) | hir::Implementation::Declared(_) => (),
-    }
-}
-pub fn drain_operation(operation: &mut Operation) {
-    if let Operation::SelectedRow {
-        receiver, bindings, ..
-    } = operation
-    {
-        Forest::drain(receiver);
-        for (_, ty) in bindings.drain(..) {
-            drop(Forest(alloc::vec![ty]));
-        }
     }
 }
 pub fn drain_row(row: &mut hir::DispatchRow) {

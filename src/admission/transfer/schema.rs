@@ -913,7 +913,7 @@ product_struct!(FrozenTypedContractContractUse, crate::typed::contract::Contract
     receiver: Option<crate::types::Type>,
 });
 
-product_enum!(FrozenCaptureOperation, crate::capture::Operation,
+product_enum!(FrozenHirHostOperation, crate::hir::host::Operation,
     {
         Source { node: usize },
         Call { block: usize },
@@ -926,14 +926,20 @@ product_enum!(FrozenCaptureOperation, crate::capture::Operation,
     },
     {  });
 
-product_struct!(FrozenCaptureBodyOperation, crate::capture::BodyOperation, {
+product_struct!(FrozenHirHostBodyOperation, crate::hir::host::BodyOperation, {
     usage: usize,
-    operation: crate::capture::Operation,
+    operation: crate::hir::host::Operation,
 });
 
-product_struct!(FrozenCaptureBodyRecord, crate::capture::BodyRecord, {
-    reference: crate::capture::BodyUse,
-    operation: crate::capture::Operation,
+product_struct!(FrozenHirHostBodyRecord, crate::hir::host::BodyRecord, {
+    reference: crate::hir::host::BodyUse,
+    operation: crate::hir::host::Operation,
+});
+
+product_struct!(FrozenHirHostRow, crate::hir::host::Row, {
+    dispatch: usize,
+    row: usize,
+    usage: usize,
 });
 
 product_struct!(FrozenCaptureUse, crate::capture::Use, {
@@ -947,18 +953,12 @@ product_struct!(FrozenCaptureUse, crate::capture::Use, {
     lowered_meanings: Vec<crate::hir::Type>,
 });
 
-product_struct!(FrozenCaptureRow, crate::capture::Row, {
-    dispatch: usize,
-    row: usize,
-    usage: usize,
-});
-
 product_struct!(FrozenCaptureRequirements, crate::capture::Requirements, {
     sources: crate::typed::contract::Contracts,
     uses: Vec<crate::capture::Use>,
     bodies: Vec<Vec<usize>>,
-    operations: Vec<Vec<crate::capture::BodyOperation>>,
-    rows: Vec<crate::capture::Row>,
+    operations: Vec<Vec<crate::hir::host::BodyOperation>>,
+    rows: Vec<crate::hir::host::Row>,
     row_identities: BTreeMap<(usize, usize), crate::hir::DispatchRow>,
     checked: Vec<crate::typed::DeclaredExpression>,
 }, drop);

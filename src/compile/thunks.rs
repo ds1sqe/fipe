@@ -674,7 +674,7 @@ impl super::Lowering<'_> {
             builder.record_contract_row(
                 adapter.member,
                 adapter.row,
-                crate::capture::Operation::ReceiverAdapter {
+                hir::host::Operation::ReceiverAdapter {
                     dispatch: adapter.member,
                     row: adapter.row,
                 },

@@ -87,3 +87,7 @@ codec_enum!(super::PatternKind {
 });
 codec_struct!(super::owned::Forest { 0 });
 codec_struct!(super::owned::Predicates { 0 });
+codec_enum!(super::host::BodyUse {
+    Node(a),
+    Row(a)
+});

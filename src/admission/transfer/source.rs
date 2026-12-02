@@ -172,7 +172,7 @@ copied_scalar!(
         }
     }
 );
-copied_scalar!(crate::capture::BodyUse, _ => 9);
+copied_scalar!(crate::hir::host::BodyUse, _ => 9);
 copied_scalar!(
     crate::hir::InstantiationTarget,
     _ => 9

@@ -562,9 +562,9 @@ pub(super) fn drain_callee(callee: &mut mir::Callee) {
         | mir::Callee::Dispatch { .. } => (),
     }
 }
-pub(super) fn drain_records(records: &mut [crate::capture::BodyRecord]) {
+pub(super) fn drain_records(records: &mut [hir::host::BodyRecord]) {
     for record in records {
-        crate::capture::copier::tables::drain_operation(&mut record.operation);
+        hir::host::drain_operation(&mut record.operation);
     }
 }
 

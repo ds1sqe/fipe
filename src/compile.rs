@@ -421,7 +421,7 @@ struct Lowering<'a> {
     /// The prelude's namespace, whose declarations are native.
     prelude: Option<usize>,
     bodies: Vec<mir::Body>,
-    host_bodies: Vec<Vec<crate::capture::BodyRecord>>,
+    host_bodies: Vec<Vec<hir::host::BodyRecord>>,
     admission_shapes: Option<Vec<Option<admission::BodyShape>>>,
     admission_meter: Option<Rc<crate::meter::RunMeter>>,
     constants: Vec<Value>,

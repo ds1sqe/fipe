@@ -15,6 +15,7 @@
 //! assert!(matches!(root.kind, hir::Kind::Literal { .. }));
 //! ```
 mod codec;
+pub(crate) mod host;
 pub(crate) mod owned;
 pub(crate) mod resource_cache;
 mod tree;

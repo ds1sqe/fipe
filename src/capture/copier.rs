@@ -29,9 +29,9 @@ pub struct Copier {
 impl Copier {
     pub(crate) fn operation(
         &self,
-        operation: &super::Operation,
-    ) -> Result<super::Operation, RunBound> {
-        let super::Operation::SelectedRow {
+        operation: &hir::host::Operation,
+    ) -> Result<hir::host::Operation, RunBound> {
+        let hir::host::Operation::SelectedRow {
             block,
             dispatch,
             row,
@@ -47,7 +47,7 @@ impl Copier {
             types.0.push(self.ty(ty)?);
         }
         let receiver = types.0.remove(0);
-        Ok(super::Operation::SelectedRow {
+        Ok(hir::host::Operation::SelectedRow {
             block: *block,
             dispatch: *dispatch,
             row: *row,

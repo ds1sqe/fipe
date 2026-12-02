@@ -1,9 +1,7 @@
-use super::copier::{
-    tables::{drain_operation, drain_row},
-    Copier,
-};
-use super::{
-    BodyOperation, BodyRecord, BodyUse, Operation, Requirements, Row, Use,
+use super::copier::{tables::drain_row, Copier};
+use super::{same, Requirements, Use};
+use crate::hir::host::{
+    drain_operation, BodyOperation, BodyRecord, BodyUse, Operation, Row,
 };
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::typed::contract::{ContractUse, Contracts, SourceContract, UseSite};
@@ -466,9 +464,11 @@ impl Requirements {
                         meter.edges(references.len())?;
                         meter.edges(incoming.operations[own].len())?;
                         for operation in &result.operations[*target] {
-                            operation
-                                .operation
-                                .same(&operation.operation, Some(meter))?;
+                            same(
+                                &operation.operation,
+                                &operation.operation,
+                                Some(meter),
+                            )?;
                         }
                         meter.work(
                             u64::try_from(result.bodies[*target].len())
@@ -751,10 +751,11 @@ impl Requirements {
                 };
                 if !keep {
                     if let Some(meter) = meter {
-                        match record
-                            .operation
-                            .same(&record.operation, Some(meter))
-                        {
+                        match same(
+                            &record.operation,
+                            &record.operation,
+                            Some(meter),
+                        ) {
                             Ok(_) => {
                                 drain_operation(&mut record.operation);
                             }

@@ -433,19 +433,17 @@ pub fn selected_call_use<'a>(
         for operation in operations {
             work.pay(1)?;
             let bindings = match &operation.operation {
-                crate::capture::Operation::Call { block }
+                hir::host::Operation::Call { block }
                     if priority == 0 && *block == site.1 =>
                 {
                     Some(&[][..])
                 }
-                crate::capture::Operation::SelectedRow {
-                    block,
-                    bindings,
-                    ..
+                hir::host::Operation::SelectedRow {
+                    block, bindings, ..
                 } if priority == 1 && *block == site.1 => {
                     Some(bindings.as_slice())
                 }
-                crate::capture::Operation::ReceiverAdapter { .. }
+                hir::host::Operation::ReceiverAdapter { .. }
                     if priority == 2 =>
                 {
                     Some(&[][..])
@@ -454,10 +452,9 @@ pub fn selected_call_use<'a>(
             };
             if let Some(bindings) = bindings {
                 let adapter = match operation.operation {
-                    crate::capture::Operation::ReceiverAdapter {
-                        dispatch,
-                        row,
-                    } => Some((dispatch, row)),
+                    hir::host::Operation::ReceiverAdapter { dispatch, row } => {
+                        Some((dispatch, row))
+                    }
                     _ => None,
                 };
                 return Ok(Some((operation.usage, bindings, adapter)));

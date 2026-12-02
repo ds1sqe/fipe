@@ -23,7 +23,7 @@ pub(super) struct Open {
 pub(super) struct Builder<'l, 'a> {
     pub(super) lowering: &'l mut Lowering<'a>,
     pub(super) node: usize,
-    host_uses: Vec<crate::capture::BodyRecord>,
+    host_uses: Vec<hir::host::BodyRecord>,
     pub(super) arity: usize,
     pub(super) binding: Option<mir::OpenBinding>,
     /// The hidden meaning parameters this body's frame carries.
@@ -260,7 +260,7 @@ impl<'l, 'a> Builder<'l, 'a> {
                 self.record_contract_target(
                     node,
                     &target,
-                    crate::capture::Operation::Source { node },
+                    hir::host::Operation::Source { node },
                 )?;
             }
         };
@@ -271,7 +271,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         &mut self,
         node: usize,
         target: &hir::Implementation,
-        mut operation: crate::capture::Operation,
+        mut operation: hir::host::Operation,
     ) -> super::Lowered<()> {
         let result = (|| {
             let tables = self.lowering.tables;
@@ -327,28 +327,30 @@ impl<'l, 'a> Builder<'l, 'a> {
                 }
                 if matched {
                     self.record_contract(
-                        crate::capture::BodyUse::Node(index),
+                        hir::host::BodyUse::Node(index),
                         &operation,
                     )?;
                 }
             }
             Ok(())
         })();
-        crate::capture::copier::tables::drain_operation(&mut operation);
+        hir::host::drain_operation(&mut operation);
         result
     }
 
     fn record_contract(
         &mut self,
-        reference: crate::capture::BodyUse,
-        operation: &crate::capture::Operation,
+        reference: hir::host::BodyUse,
+        operation: &hir::host::Operation,
     ) -> super::Lowered<()> {
         for known in &self.host_uses {
             self.lowering.charge(0, 0, 1)?;
             if known.reference == reference
-                && known
-                    .operation
-                    .same(operation, self.lowering.admission_meter.as_ref())?
+                && crate::capture::same(
+                    &known.operation,
+                    operation,
+                    self.lowering.admission_meter.as_ref(),
+                )?
             {
                 return Ok(());
             }
@@ -361,7 +363,7 @@ impl<'l, 'a> Builder<'l, 'a> {
             .operation(operation)?,
             None => operation.clone(),
         };
-        self.host_uses.push(crate::capture::BodyRecord {
+        self.host_uses.push(hir::host::BodyRecord {
             reference,
             operation,
         });
@@ -378,7 +380,7 @@ impl<'l, 'a> Builder<'l, 'a> {
                 mir::Callee::Host(index) => self.record_contract_target(
                     node,
                     &hir::Implementation::Declared(*index),
-                    crate::capture::Operation::Call {
+                    hir::host::Operation::Call {
                         block: self.current,
                     },
                 )?,
@@ -392,7 +394,7 @@ impl<'l, 'a> Builder<'l, 'a> {
                                     index,
                                     meanings: Vec::new(),
                                 },
-                                crate::capture::Operation::Call {
+                                hir::host::Operation::Call {
                                     block: self.current,
                                 },
                             )?;
@@ -420,8 +422,8 @@ impl<'l, 'a> Builder<'l, 'a> {
                         self.lowering.charge(0, 0, 1)?;
                         if usage.dispatch == *member {
                             self.record_contract(
-                                crate::capture::BodyUse::Row(index),
-                                &crate::capture::Operation::DynamicRow {
+                                hir::host::BodyUse::Row(index),
+                                &hir::host::Operation::DynamicRow {
                                     dispatch: usage.dispatch,
                                     row: usage.row,
                                     block: self.current,
@@ -458,8 +460,8 @@ impl<'l, 'a> Builder<'l, 'a> {
             )?;
             if labels.contains(&label) {
                 self.record_contract(
-                    crate::capture::BodyUse::Row(index),
-                    &crate::capture::Operation::WalkedRow {
+                    hir::host::BodyUse::Row(index),
+                    &hir::host::Operation::WalkedRow {
                         dispatch: usage.dispatch,
                         row: usage.row,
                         block: self.current,
@@ -474,7 +476,7 @@ impl<'l, 'a> Builder<'l, 'a> {
         &mut self,
         dispatch: usize,
         row: usize,
-        mut operation: crate::capture::Operation,
+        mut operation: hir::host::Operation,
     ) -> super::Lowered<()> {
         let result = (|| {
             let tables = self.lowering.tables;
@@ -482,14 +484,14 @@ impl<'l, 'a> Builder<'l, 'a> {
                 self.lowering.charge(0, 0, 1)?;
                 if usage.dispatch == dispatch && usage.row == row {
                     self.record_contract(
-                        crate::capture::BodyUse::Row(index),
+                        hir::host::BodyUse::Row(index),
                         &operation,
                     )?;
                 }
             }
             Ok(())
         })();
-        crate::capture::copier::tables::drain_operation(&mut operation);
+        hir::host::drain_operation(&mut operation);
         result
     }
 
