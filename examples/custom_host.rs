@@ -2,7 +2,7 @@
 //! It does not prove host membership or bind calls to handlers before effects.
 //! See `custom_host_checked.rs` for the checked admission path.
 use fipe::{
-    check, compile,
+    check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     lex::lex,
@@ -24,7 +24,7 @@ fn main() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("valid script");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(10_000));
     let mut outcome = machine.run(&program);
     loop {

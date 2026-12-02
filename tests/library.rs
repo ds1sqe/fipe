@@ -1,5 +1,5 @@
 use fipe::{
-    check, compile,
+    check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     lex::lex,
@@ -45,7 +45,7 @@ fn supplied_children_aliases_and_reexports_keep_nominal_identity() {
     let unit =
         check::check(&entry, &host, &files, check::Options::default()).unwrap();
     assert!(matches!(
-        Machine::new(Some(10_000)).run(&compile::compile(&unit)),
+        Machine::new(Some(10_000)).run(&check::program(&unit)),
         Outcome::Done(Ok(Value::Int(7)))
     ));
 }
@@ -76,7 +76,7 @@ fn dotted_roots_keep_their_owning_file_namespace() {
     )
     .unwrap();
     assert!(matches!(
-        Machine::new(Some(10_000)).run(&compile::compile(&unit)),
+        Machine::new(Some(10_000)).run(&check::program(&unit)),
         Outcome::Done(Ok(Value::Int(7)))
     ));
 }
@@ -97,7 +97,7 @@ fn checking_does_not_initialize_and_aliases_initialize_once_on_execution() {
             .unwrap();
     let unit =
         check::check(&entry, &host, &files, check::Options::default()).unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(10_000));
     assert!(
         matches!(machine.run(&program), Outcome::Request(Request::Call { ref arguments, .. }) if arguments == &[Value::Int(0)])
@@ -330,7 +330,7 @@ fn source_import_shadowing_preserves_existing_language_semantics() {
     let unit =
         check::check(&entry, &host, &files, check::Options::default()).unwrap();
     assert!(matches!(
-        Machine::new(Some(10_000)).run(&compile::compile(&unit)),
+        Machine::new(Some(10_000)).run(&check::program(&unit)),
         Outcome::Done(Ok(Value::Int(1)))
     ));
 }

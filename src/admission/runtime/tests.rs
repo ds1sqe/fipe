@@ -494,9 +494,12 @@ fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
     };
     let direct_meter =
         Rc::new(crate::meter::RunMeter::new(RunLimits::default()));
-    let mut direct =
-        crate::compile::admission::compile(&unit, Rc::clone(&direct_meter))
-            .unwrap();
+    let mut direct = crate::compile::admission::compile(
+        &unit,
+        Rc::clone(&direct_meter),
+        crate::capture::requirements,
+    )
+    .unwrap();
     assert_eq!(
         format!("{:?}", latest.0.program),
         format!("{:?}", direct.program)
@@ -509,9 +512,12 @@ fn retargeted_writer_shares_delivery_input_and_matches_direct_lowering() {
     };
     let empty_meter =
         Rc::new(crate::meter::RunMeter::new(RunLimits::default()));
-    let mut without =
-        crate::compile::admission::compile(&empty, Rc::clone(&empty_meter))
-            .unwrap();
+    let mut without = crate::compile::admission::compile(
+        &empty,
+        Rc::clone(&empty_meter),
+        crate::capture::requirements,
+    )
+    .unwrap();
     let without_source = Executable(Rc::clone(&writer.0), None, None, writer.3);
     let without_meter =
         Rc::new(crate::meter::RunMeter::new(RunLimits::default()));

@@ -406,6 +406,7 @@ fn two_outcome_copies_in_one_block_have_independent_schema_proofs() {
     let mut compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let shapes: Shapes = compiled
@@ -555,6 +556,7 @@ fn an_outcome_copy_without_a_constructor_source_stays_incomplete() {
     let mut compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let shapes: Shapes = compiled

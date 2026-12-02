@@ -1,6 +1,6 @@
 use crate::common::pipeline::main_body;
 use fipe::{
-    check, compile,
+    check,
     decl::Declarations,
     hir,
     lex::lex,
@@ -322,7 +322,7 @@ fn text_casts_call_the_selected_operation_then_cast_by_the_row() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     super::walk::check_program(&program);
     let main = main_body(&program);
     let rows: Vec<_> = all_rvalues(main)
@@ -459,7 +459,7 @@ fn modules_initialize_in_the_recorded_order() {
         check::Options::default(),
     )
     .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     super::walk::check_program(&program);
     let labels: Vec<_> = {
         let tables = program.tables.borrow();

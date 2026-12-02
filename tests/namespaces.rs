@@ -1,6 +1,6 @@
 //! Nested host modules preserve their identity through imports, types and calls.
 use fipe::{
-    check, compile,
+    check,
     decl::{Declarations, Reason},
     embed::{Outcome, Reply, Request},
     lex::lex,
@@ -30,7 +30,7 @@ fn program(source: &str, host: &Declarations) -> fipe::mir::Program {
     let module = parse(lex(source)).unwrap();
     let unit = check::check(&module, host, &[], check::Options::default())
         .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
-    compile::compile(&unit)
+    check::program(&unit)
 }
 
 #[test]
@@ -288,7 +288,7 @@ fn public_imports_preserve_the_original_file_value_and_type() {
             check::Options::default(),
         )
         .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         assert!(
             matches!(
                 Machine::new(Some(10_000)).run(&program),
@@ -349,7 +349,7 @@ fn public_imports_initialize_an_original_module_once() {
             .unwrap();
     let unit = check::check(&module, &host, &files, check::Options::default())
         .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(10_000));
     assert!(matches!(
         machine.run(&program),
@@ -384,7 +384,7 @@ fn grouped_imports_and_aliases_select_only_the_introduced_bindings() {
                 .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
         assert!(
             matches!(
-                Machine::new(Some(10_000)).run(&compile::compile(&unit)),
+                Machine::new(Some(10_000)).run(&check::program(&unit)),
                 Outcome::Done(Ok(Value::Int(7)))
             ),
             "{source}"
@@ -494,7 +494,7 @@ fn alias_roots_do_not_load_or_initialize_an_unrelated_module() {
     );
     let unit = check::check(&module, &host, &files, check::Options::default())
         .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     assert!(matches!(
         Machine::new(Some(10_000)).run(&program),
         Outcome::Done(Ok(Value::Int(7)))
@@ -527,7 +527,7 @@ fn companion_children_reexports_and_declared_types_keep_their_owning_identity()
         Some("main"),
     )
     .unwrap_or_else(|errors| panic!("{errors:?}"));
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     assert!(matches!(
         Machine::new(Some(10_000)).run(&program),
         Outcome::Done(Ok(Value::Int(7)))
@@ -558,7 +558,7 @@ fn explicit_child_and_root_imports_share_one_original_module() {
         Some("main"),
     )
     .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(10_000));
     assert!(matches!(
         machine.run(&program),
@@ -592,7 +592,7 @@ fn explicit_child_lookup_never_retargets_a_bare_root_or_host() {
     )
     .unwrap();
     assert!(matches!(
-        Machine::new(Some(10_000)).run(&compile::compile(&unit)),
+        Machine::new(Some(10_000)).run(&check::program(&unit)),
         Outcome::Done(Ok(Value::Int(10)))
     ));
     let missing = parse(lex("use self.other")).unwrap();
@@ -689,7 +689,7 @@ fn patterned_file_exports_keep_leaf_sites_and_original_values() {
         for entry in [format!("use data.[{}]\n{expression}", names.join(",")), format!("use facade.[{}]\n{expression}", names.join(","))] {
             let module = parse(lex(&entry)).unwrap();
             let unit = check::check(&module, &host, &files, check::Options::default()).unwrap_or_else(|errors| panic!("{source}: {entry}: {errors:?}"));
-            assert!(matches!(Machine::new(Some(10_000)).run(&compile::compile(&unit)), Outcome::Done(Ok(Value::Int(value))) if value == expected), "{source}: {entry}");
+            assert!(matches!(Machine::new(Some(10_000)).run(&check::program(&unit)), Outcome::Done(Ok(Value::Int(value))) if value == expected), "{source}: {entry}");
         }
     }
 }
@@ -734,7 +734,7 @@ fn patterned_final_bindings_replace_visibility_in_source_order() {
     let unit = check::check(&module, &host, &files, check::Options::default())
         .unwrap();
     assert!(matches!(
-        Machine::new(Some(10_000)).run(&compile::compile(&unit)),
+        Machine::new(Some(10_000)).run(&check::program(&unit)),
         Outcome::Done(Ok(Value::Int(7)))
     ));
 }
@@ -756,7 +756,7 @@ fn patterned_reexports_initialize_the_original_module_once() {
             .unwrap();
     let unit = check::check(&module, &host, &files, check::Options::default())
         .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(10_000));
     assert!(matches!(
         machine.run(&program),

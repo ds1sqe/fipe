@@ -169,7 +169,7 @@ fn a_member_call_on_a_global_inside_a_lambda_reads_the_global() {
 #[test]
 fn a_declared_member_on_a_global_inside_a_lambda_reaches_the_host() {
     use super::{check, lex, parse, Declarations, Machine, Outcome, Value};
-    use fipe::{compile, embed::Reply};
+    use fipe::embed::Reply;
     let mut declarations = Declarations::new();
     declarations
         .module(
@@ -185,7 +185,7 @@ fn a_declared_member_on_a_global_inside_a_lambda_reaches_the_host() {
         check::Options::default(),
     )
     .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(super::run::BUDGET));
     let Outcome::Request(_) = machine.run(&program) else {
         panic!("the declared member is a host call");

@@ -4,8 +4,9 @@ use crate::check::{self, Preparation};
 use crate::embed::{Outcome, Reply, Request};
 use crate::infer::catalog::Interface;
 use crate::meter::{transfer::TransferMeter, RunBound, RunMeter};
+use crate::resolve::sources::SourceContext;
 use crate::session::{self, Session};
-use crate::{hir, resolve::sources::SourceContext};
+use crate::{capture::requirements, compile::admission::compile, hir};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::cell::{OnceCell, RefCell};
@@ -663,7 +664,7 @@ impl Executable {
         members: &'static [&'static str],
         emit: impl FnOnce(&crate::mir::Program) -> T,
     ) -> Result<T, (usize, crate::token::Span)> {
-        use crate::{compile::resources::data_members, hir::Ingress};
+        use crate::{capture::resources::data_members, hir::Ingress};
         let main = || {
             let program = &self.0.program;
             let tables = program.tables.borrow();
@@ -797,8 +798,7 @@ impl Executable {
             plan: Vec::new(),
             input: self.0.program.input,
         };
-        let compiled =
-            crate::compile::admission::compile(&unit, Rc::clone(meter))?;
+        let compiled = compile(&unit, Rc::clone(meter), requirements)?;
         Ok(Self(
             Rc::new(Code {
                 program: compiled.program,
@@ -2047,7 +2047,7 @@ fn prepare(
         .map_err(|bound| super::PrepareError::LimitExceeded { bound })?
         .unwrap_or_default();
     let mut compiled = unit
-        .map(|unit| crate::compile::admission::compile(unit, Rc::clone(&meter)))
+        .map(|unit| compile(unit, Rc::clone(&meter), requirements))
         .transpose()
         .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
     let prepared = (|| {

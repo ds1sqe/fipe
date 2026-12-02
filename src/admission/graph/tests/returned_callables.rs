@@ -34,7 +34,7 @@ fn completed_callable_result_before_host_reply(beyond: bool) {
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     let mut control = Machine::new(None);
     let mut outcome = control.run(&executed);
     let mut order = Vec::new();
@@ -368,7 +368,7 @@ fn excess_application_result(filled: bool) {
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     let mut control = Machine::new(None);
     assert!(matches!(
         control.run(&executed),
@@ -390,7 +390,7 @@ fn excess_application_result(filled: bool) {
             crate::check::Options::default(),
         )
         .unwrap();
-        let staged = crate::compile::compile(&staged_unit);
+        let staged = crate::check::program(&staged_unit);
         let mut staged_control = Machine::new(None);
         assert!(matches!(
             staged_control.run(&staged),

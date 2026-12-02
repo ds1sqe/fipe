@@ -1,6 +1,6 @@
 use fipe::{
     ast::Module,
-    check, compile,
+    check,
     decl::Declarations,
     hir,
     lex::lex,
@@ -28,7 +28,7 @@ pub fn checked(source: &str) -> hir::Unit {
 /// From `tests/mir.rs`.
 pub fn program(source: &str) -> (hir::Unit, mir::Program) {
     let unit = checked(source);
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     (unit, program)
 }
 

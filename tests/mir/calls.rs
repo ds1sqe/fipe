@@ -1,6 +1,6 @@
 use crate::common::pipeline::main_body;
 use fipe::{
-    compile,
+    check,
     decl::Declarations,
     embed::Outcome,
     mir::{Callee, Operand, Program, Rvalue, Statement, Terminator},
@@ -496,7 +496,7 @@ fn a_later_line_lowers_the_earlier_definition_it_calls() {
         panic!()
     };
     assert_eq!(second.diagnostics, []);
-    let program = compile::compile(second.unit.as_ref().unwrap());
+    let program = check::program(second.unit.as_ref().unwrap());
     super::walk::check_program(&program);
     let body = main_body(&program);
     let Terminator::Call {

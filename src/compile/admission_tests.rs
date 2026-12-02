@@ -17,9 +17,12 @@ fn original_function_and_value_thunk_capture_shapes() {
             crate::check::Options::default(),
         )
         .unwrap();
-        let compiled =
-            compile(&unit, Rc::new(RunMeter::new(ProducerLimits::default())))
-                .unwrap();
+        let compiled = compile(
+            &unit,
+            Rc::new(RunMeter::new(ProducerLimits::default())),
+            crate::capture::requirements,
+        )
+        .unwrap();
         assert_eq!(compiled.shapes.len(), compiled.program.bodies.len());
         for (body, shape) in
             compiled.program.bodies.iter().zip(&compiled.shapes)

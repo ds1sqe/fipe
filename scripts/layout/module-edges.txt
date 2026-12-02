@@ -60,15 +60,11 @@ check value
 check vm
 codec meter
 codec token
-compile capture
 compile codec
 compile hir
 compile meter
 compile mir
-compile resolve
 compile token
-compile typed
-compile types
 compile value
 decl ast
 decl documentation

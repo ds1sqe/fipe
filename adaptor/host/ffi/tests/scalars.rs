@@ -1,6 +1,6 @@
 //! Rust callbacks exercise the scalar C ABI; external C/backend proof is separate.
 use fipe::{
-    check, compile,
+    check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     hir::Type,
@@ -41,7 +41,7 @@ fn program(provider: &Provider<'_>, source: &str) -> Program {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap_or_else(|errors| panic!("{text}: {errors:?}"));
-    compile::compile(&unit)
+    check::program(&unit)
 }
 
 fn request(program: &Program, preceding: &[Value]) -> Request {

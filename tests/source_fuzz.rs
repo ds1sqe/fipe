@@ -1,6 +1,6 @@
 //! Finite public-boundary cases, isolated so a parser/checker hang is retained.
 use fipe::{
-    check, compile,
+    check,
     decl::{self, Declarations, Kind, SpotProblem},
     lex::{self, lex},
     parse::{self, parse},
@@ -375,7 +375,7 @@ fn source_case(case: &Case) -> Counts {
         })
         .count();
     phase(case, "Compile");
-    let _program = compile::compile(&unit);
+    let _program = check::program(&unit);
     counts.compile_ok = 1;
     phase(case, "Drop");
     counts

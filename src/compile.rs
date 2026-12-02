@@ -17,11 +17,14 @@ mod meanings;
 mod outcomes;
 mod parts;
 mod patterns;
-pub(crate) mod resources;
+mod program;
 mod thunks;
 
 use crate::{
-    hir::{self, owned::Forest, Implementation},
+    hir::{
+        self, host::BodyRecord, owned::Forest, HostContracts, Implementation,
+    },
+    meter::{RunBound, RunMeter},
     mir,
     mir::Terminator,
     value::{typework, Value},
@@ -32,32 +35,32 @@ pub(crate) use constants::{host_reader, prelude_operation, runs_reader};
 use core::cell::{Cell, Ref};
 use patterns::build_function;
 
+/// Captures the host requirements selected while lowering a program.
+pub(crate) type Capture = fn(
+    &hir::Tables,
+    &[Vec<BodyRecord>],
+    Option<&Rc<RunMeter>>,
+) -> Result<Rc<dyn HostContracts>, RunBound>;
+
 type Lowered<T> = Result<T, crate::meter::RunBound>;
 
-/// Lower a checked unit to the program every backend consumes.
+/// Lower a checked unit to MIR with no attached host requirements.
+///
+/// ```
+/// use fipe::{compile, hir};
+///
+/// assert!(compile::compile(&hir::Unit::default()).host_contracts.is_none());
+/// ```
 ///
 /// # Panics
 /// Panics only if a checker invariant is broken, a crate defect.
 #[must_use]
 pub fn compile(unit: &hir::Unit) -> mir::Program {
-    (|| -> Lowered<mir::Program> {
-        let tables = unit.tables();
-        let mut lowering =
-            Lowering::new(&tables, stored(&tables, false, None)?, None)?;
-        let main = lowering.main(&unit.main)?;
-        lowering.deliver_written(
-            unit.written_members.as_deref().map_or(&[], Vec::as_slice),
-        )?;
-        let inits = (0..tables.modules.len())
-            .map(|module| {
-                lowering
-                    .lines(&tables.modules[module].lines)
-                    .map(|body| (module, body))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        lowering.program(unit, inits, main, unit.input)
-    })()
-    .expect("ordinary compiler has no admission quota")
+    program::lower(unit, None)
+}
+
+pub(crate) fn compile_with(unit: &hir::Unit, capture: Capture) -> mir::Program {
+    program::lower(unit, Some(capture))
 }
 
 /// What one node of a unit reads that a program made of it alone does
@@ -89,15 +92,17 @@ pub(crate) enum Unavailable {
 pub(crate) fn evaluation(
     unit: &hir::Unit,
     node: usize,
+    capture: Capture,
 ) -> Result<mir::Program, Unavailable> {
-    ordinary_evaluation(unit, node, &[])
+    ordinary_evaluation(unit, node, &[], capture)
 }
 fn ordinary_evaluation(
     unit: &hir::Unit,
     node: usize,
     contexts: &[usize],
+    capture: Capture,
 ) -> Result<mir::Program, Unavailable> {
-    match lower_evaluation(unit, node, contexts, None) {
+    match lower_evaluation(unit, node, contexts, None, capture) {
         Ok(compiled) => Ok(compiled.program),
         Err(admission::EvaluationError::Unavailable(what)) => Err(what),
         Err(admission::EvaluationError::Limit(_)) => {
@@ -110,6 +115,7 @@ fn lower_evaluation(
     node: usize,
     contexts: &[usize],
     meter: Option<Rc<crate::meter::RunMeter>>,
+    capture: Capture,
 ) -> Result<admission::Compiled, admission::EvaluationError> {
     let tables = unit.tables();
     let mut lowering = Lowering::new(
@@ -137,7 +143,8 @@ fn lower_evaluation(
         builder.terminate(Terminator::Return, node)?;
         builder.finish(None)?
     };
-    let mut program = lowering.program(unit, Vec::new(), main, None)?;
+    let mut program =
+        lowering.program(unit, Vec::new(), main, None, Some(capture))?;
     if let Some(what) = lowering.unavailable.get() {
         if lowering.admission_meter.is_some() {
             admission::drain_program(&mut program);
@@ -497,59 +504,6 @@ impl<'a> Lowering<'a> {
             pending: Vec::new(),
             evaluating: false,
             unavailable: Cell::new(None),
-        })
-    }
-
-    /// Lower the pending bodies and assemble the program.
-    fn program(
-        &mut self,
-        unit: &hir::Unit,
-        inits: Vec<(usize, usize)>,
-        main: usize,
-        input: Option<usize>,
-    ) -> Lowered<mir::Program> {
-        Ok({
-            if let Some(entry) = input {
-                let tables = self.tables;
-                self.reach_predicate(&tables.entries[entry].predicate)?;
-            }
-            loop {
-                while let Some(pending) = self.pending.pop() {
-                    match pending {
-                        Pending::Definition(definition, body) => {
-                            self.definition(definition, body)?;
-                        }
-                        Pending::Test(test, body) => self.test(test, body)?,
-                        Pending::Global(definition, body) => {
-                            self.global(definition, body)?;
-                        }
-                    }
-                }
-                self.complete_receiver_adapters()?;
-                if self.pending.is_empty() {
-                    break;
-                }
-            }
-            mir::Program {
-                host_contracts: Some(Rc::new(
-                    crate::capture::Requirements::capture(
-                        self.tables,
-                        &self.host_bodies,
-                        self.admission_meter.as_ref(),
-                    )?,
-                )),
-                tables: Rc::clone(&unit.tables),
-                bodies: core::mem::take(&mut self.bodies),
-                receiver_adapters: core::mem::take(&mut self.receiver_adapters),
-                receiver_contexts: core::mem::take(&mut self.receiver_contexts),
-                constants: core::mem::take(&mut self.constants),
-                definitions: core::mem::take(&mut self.definitions),
-                tests: core::mem::take(&mut self.tests),
-                globals: core::mem::take(&mut self.globals),
-                inits,
-                main,
-                input,
-            }
         })
     }
 
@@ -1250,6 +1204,7 @@ pub(crate) fn contextual_evaluation(
     unit: &hir::Unit,
     node: usize,
     contexts: &[usize],
+    capture: Capture,
 ) -> Result<mir::Program, Unavailable> {
-    ordinary_evaluation(unit, node, contexts)
+    ordinary_evaluation(unit, node, contexts, capture)
 }

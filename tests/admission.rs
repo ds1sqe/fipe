@@ -5,7 +5,7 @@ use common::host::header as host;
 use fipe::{
     admission::{Requirements, SourceContract},
     ast::ExprKind,
-    check, compile,
+    check,
     decl::Declarations,
     embed::Outcome,
     lex::lex,
@@ -20,7 +20,7 @@ fn program(declarations: &Declarations, text: &str) -> fipe::mir::Program {
     let unit =
         check::check(&module, declarations, &[], check::Options::default())
             .unwrap_or_else(|errors| panic!("{text}: {errors:?}"));
-    compile::compile(&unit)
+    check::program(&unit)
 }
 fn capture(program: &fipe::mir::Program) -> &Requirements {
     (program
@@ -219,7 +219,7 @@ fn refused_queries_and_withdrawal_do_not_capture_old_unused_rows() {
     let Outcome::Done(first) = session.line("host.echo 1") else {
         panic!("no source IO")
     };
-    let first_program = compile::compile(first.unit.as_ref().unwrap());
+    let first_program = check::program(first.unit.as_ref().unwrap());
     let first_snapshot = format!("{:?}", capture(&first_program));
     let Outcome::Done(refused) = session.query("host.echo 2 + unknown") else {
         panic!("no source IO")
@@ -230,7 +230,7 @@ fn refused_queries_and_withdrawal_do_not_capture_old_unused_rows() {
     let Outcome::Done(literal) = session.line("42") else {
         panic!("no source IO")
     };
-    let pure = compile::compile(literal.unit.as_ref().unwrap());
+    let pure = check::program(literal.unit.as_ref().unwrap());
     assert!(
         capture(&pure).sources().is_empty(),
         "old shared tables are not current requirements"
@@ -244,7 +244,7 @@ fn session_forks_and_machine_body_merge_keep_owned_capture() {
     let Outcome::Done(first) = session.line("f = host.echo") else {
         panic!("no source IO")
     };
-    let first = compile::compile(first.unit.as_ref().unwrap());
+    let first = check::program(first.unit.as_ref().unwrap());
     let mut machine = fipe::vm::Machine::new(None);
     assert!(matches!(machine.run(&first), Outcome::Done(Ok(_))));
     let kept = format!("{:?}", capture(machine.program().unwrap()));
@@ -252,7 +252,7 @@ fn session_forks_and_machine_body_merge_keep_owned_capture() {
     let Outcome::Done(forked) = fork.line("host.other") else {
         panic!("no source IO")
     };
-    let forked = compile::compile(forked.unit.as_ref().unwrap());
+    let forked = check::program(forked.unit.as_ref().unwrap());
     assert!(capture(&forked)
         .sources()
         .iter()
@@ -261,7 +261,7 @@ fn session_forks_and_machine_body_merge_keep_owned_capture() {
     let Outcome::Done(next) = session.line("f") else {
         panic!("no source IO")
     };
-    let next = compile::compile(next.unit.as_ref().unwrap());
+    let next = check::program(next.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&next), Outcome::Done(Ok(_))));
     let merged = machine.program().unwrap();
     let requirements = capture(merged);
@@ -358,7 +358,7 @@ fn withdrawn_dynamic_rows_do_not_become_pure_program_requirements() {
     let Outcome::Done(first) = session.line("x = host.first\nshow [x]") else {
         panic!("no source IO")
     };
-    let first_program = compile::compile(first.unit.as_ref().unwrap());
+    let first_program = check::program(first.unit.as_ref().unwrap());
     assert!(capture(&first_program)
         .sources()
         .iter()
@@ -367,7 +367,7 @@ fn withdrawn_dynamic_rows_do_not_become_pure_program_requirements() {
     let Outcome::Done(pure) = session.line("42") else {
         panic!("no source IO")
     };
-    let pure = compile::compile(pure.unit.as_ref().unwrap());
+    let pure = check::program(pure.unit.as_ref().unwrap());
     assert!(capture(&pure).sources().is_empty());
     assert!(capture(&pure).rows().is_empty());
 }
@@ -424,7 +424,7 @@ fn concrete_row_context_keeps_receiver_and_bindings() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let initial = compile::compile(&unit);
+    let initial = check::program(&unit);
     // Specialize a checked IR fixture to exercise the compiler's concrete row path.
     {
         let mut tables = initial.tables.borrow_mut();
@@ -460,7 +460,7 @@ fn concrete_row_context_keeps_receiver_and_bindings() {
             };
         }
     }
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let requirements = capture(&program);
     let rows: Vec<_> = (0..program.bodies.len())
         .flat_map(|body| requirements.body_operations(body).unwrap())
@@ -491,12 +491,12 @@ fn withdrawal_prunes_row_contexts_before_slots_are_reused() {
     let Outcome::Done(prefix) = session.line("kept = x => host.echo x") else {
         panic!()
     };
-    let prefix = compile::compile(prefix.unit.as_ref().unwrap());
+    let prefix = check::program(prefix.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&prefix), Outcome::Done(Ok(_))));
     let Outcome::Done(line) = session.line("x = host.first\nshow [x]") else {
         panic!()
     };
-    let failed = compile::compile(line.unit.as_ref().unwrap());
+    let failed = check::program(line.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&failed), Outcome::Request(_)));
     assert!(matches!(
         machine.reply(
@@ -550,13 +550,13 @@ fn withdrawal_prunes_row_contexts_before_slots_are_reused() {
     let Outcome::Done(line) = session.line("42") else {
         panic!()
     };
-    let pure = compile::compile(line.unit.as_ref().unwrap());
+    let pure = check::program(line.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&pure), Outcome::Done(Ok(_))));
     assert!(capture(machine.program().unwrap()).rows().is_empty());
     let Outcome::Done(line) = session.line("y = host.second\nshow [y]") else {
         panic!()
     };
-    let reused = compile::compile(line.unit.as_ref().unwrap());
+    let reused = check::program(line.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&reused), Outcome::Request(_)));
     assert!(matches!(
         machine.reply(
@@ -716,7 +716,7 @@ fn withdrawal_preserves_live_prefix_row_contexts() {
     else {
         panic!()
     };
-    let prefix = compile::compile(line.unit.as_ref().unwrap());
+    let prefix = check::program(line.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&prefix), Outcome::Done(Ok(_))));
     let before = machine
         .program()
@@ -733,7 +733,7 @@ fn withdrawal_preserves_live_prefix_row_contexts() {
     let Outcome::Done(line) = session.line("host.second") else {
         panic!()
     };
-    let failed = compile::compile(line.unit.as_ref().unwrap());
+    let failed = check::program(line.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&failed), Outcome::Request(_)));
     assert!(matches!(
         machine

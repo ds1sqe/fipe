@@ -440,7 +440,7 @@ fn an_unfixed_session_slot_lowers_without_a_dispatch() {
         panic!("a request")
     };
     let unit = report.unit.expect("checked");
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     super::walk::check_program(&program);
     assert!(matches!(
         main_body(&program).blocks[0].statements.as_slice(),

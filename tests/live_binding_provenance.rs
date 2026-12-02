@@ -1,7 +1,7 @@
 //! Observe existing binding provenance, without installing a schema or view.
 use fipe::{
     ast::{Entry, ExprId, ExprKind, PatternKind},
-    compile,
+    check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     hir, mir,
@@ -179,7 +179,7 @@ fn shadow(session: &mut Session, machine: &mut Machine) -> (Report, Route) {
         panic!("j use");
     };
     resolved_use(&report, *last, route.site);
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     assert_store(&program, route);
     assert!(matches!(
         machine.run(&program),
@@ -226,7 +226,7 @@ fn joined_read(
     for (part, route) in parts.iter().zip(routes) {
         resolved_use(&report, *part, route.site);
     }
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     let tuple: Vec<_> = program
         .bodies
         .iter()
@@ -267,7 +267,7 @@ fn original_load_bindings_keep_definition_identity_through_join_and_withdrawal()
     let mut calls = 0;
     let first = checked(&mut session, "use json\nj = json.load ()");
     let j = route(&first, "j");
-    let first_program = compile::compile(first.unit.as_ref().unwrap());
+    let first_program = check::program(first.unit.as_ref().unwrap());
     assert_store(&first_program, j);
     let old = load(
         &mut machine,
@@ -282,7 +282,7 @@ fn original_load_bindings_keep_definition_identity_through_join_and_withdrawal()
     assert_ne!(j.site, k.site);
     assert_ne!(j.slot, k.slot);
     assert_ne!(j.definition, k.definition);
-    let second_program = compile::compile(second.unit.as_ref().unwrap());
+    let second_program = check::program(second.unit.as_ref().unwrap());
     assert!(Rc::ptr_eq(&first_program.tables, &second_program.tables));
     assert_store(&second_program, k);
     let other = load(
@@ -306,7 +306,7 @@ fn original_load_bindings_keep_definition_identity_through_join_and_withdrawal()
     resolved_use(&alias_report, initializer, j.site);
     let alias = route(&alias_report, "alias");
     assert_ne!(alias.definition, j.definition);
-    let alias_program = compile::compile(alias_report.unit.as_ref().unwrap());
+    let alias_program = check::program(alias_report.unit.as_ref().unwrap());
     assert_store(&alias_program, alias);
     assert!(matches!(
         machine.run(&alias_program),

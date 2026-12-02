@@ -90,7 +90,7 @@ fn ordinary(text: &str) -> (String, usize) {
     .unwrap();
     let unit = check::check(&ast, &header(), &files, check::Options::default())
         .unwrap();
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let mut machine = Machine::new(Some(FUEL));
     let mut calls = 0;
     let mut outcome = machine.run(&program);

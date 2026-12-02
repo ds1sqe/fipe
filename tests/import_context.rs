@@ -1,7 +1,6 @@
 //! Prepared source routing through the original legacy checker and Session.
 use fipe::{
     check::{self, Context},
-    compile,
     decl::Declarations,
     embed::Outcome,
     lex::lex,
@@ -52,7 +51,7 @@ fn run(input: &Prepared, source: &str) -> Value {
         None,
     )
     .unwrap();
-    match Machine::new(Some(1_000_000)).run(&compile::compile(&unit)) {
+    match Machine::new(Some(1_000_000)).run(&check::program(&unit)) {
         Outcome::Done(Ok(value)) => value,
         other => panic!("{other:?}"),
     }
@@ -119,7 +118,7 @@ fn original_path_identity_in_script_session_alias_and_private_fragment() {
     ] {
         let report = line(&mut session, source);
         if let Some(unit) = report.unit {
-            let result = machine.run(&compile::compile(&unit));
+            let result = machine.run(&check::program(&unit));
             if source == "path.text p" {
                 assert_eq!(
                     result,
@@ -140,7 +139,7 @@ fn original_path_identity_in_script_session_alias_and_private_fragment() {
     )
     .unwrap();
     assert_eq!(
-        Machine::new(Some(1_000_000)).run(&compile::compile(&checked.unit)),
+        Machine::new(Some(1_000_000)).run(&check::program(&checked.unit)),
         Outcome::Done(Ok(Value::text("workspace/data")))
     );
     let (resolved, errors) =
@@ -448,13 +447,13 @@ fn withdrawing_a_faulted_shadow_restores_the_shared_owner_value() {
     let imports = "use owner\nuse owner.value as x";
     let initial = line(&mut session, imports);
     assert_eq!(
-        machine.run(&compile::compile(initial.unit.as_ref().unwrap())),
+        machine.run(&check::program(initial.unit.as_ref().unwrap())),
         Outcome::Done(Ok(Value::Unit))
     );
     let globals: Vec<_> =
         machine.globals().map(|(i, v)| (i, v.clone())).collect();
     let shadow = line(&mut session, "x = owner.value\nhost.fail x");
-    let program = compile::compile(shadow.unit.as_ref().unwrap());
+    let program = check::program(shadow.unit.as_ref().unwrap());
     let Outcome::Request(Request::Call { arguments, .. }) =
         machine.run(&program)
     else {
@@ -493,7 +492,7 @@ fn withdrawing_a_faulted_shadow_restores_the_shared_owner_value() {
     }
     let later = line(&mut cloned, "x");
     assert_eq!(
-        machine.run(&compile::compile(later.unit.as_ref().unwrap())),
+        machine.run(&check::program(later.unit.as_ref().unwrap())),
         Outcome::Done(Ok(Value::Int(7)))
     );
 }
@@ -564,7 +563,7 @@ fn preparation_does_not_initialize_and_diamond_routes_initialize_once() {
         None,
     )
     .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(100_000));
     assert!(
         matches!(machine.run(&program), Outcome::Request(fipe::embed::Request::Call { ref arguments, .. }) if arguments == &[Value::Int(0)])
@@ -747,7 +746,7 @@ fn bound_edge_initializer_precedes_owner() {
         None,
     )
     .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(1_000_000));
     assert!(matches!(machine.run(&program),
         Outcome::Request(Request::Call { arguments, .. }) if arguments == [Value::Int(0)]));
@@ -917,7 +916,7 @@ fn nonowner_facade_carries_context_to_bound_owner() {
             None,
         )
         .unwrap();
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let mut machine = Machine::new(Some(1_000_000));
         assert!(
             matches!(machine.run(&program), Outcome::Request(fipe::embed::Request::Call { arguments, .. }) if arguments == [Value::Int(7)])
@@ -1121,7 +1120,7 @@ fn used_owner_row_keeps_neighbouring_alias_dependencies_raw() {
         }],
     )
     .unwrap();
-    let expected = Machine::new(Some(1_000_000)).run(&compile::compile(&raw));
+    let expected = Machine::new(Some(1_000_000)).run(&check::program(&raw));
     assert_eq!(expected, Outcome::Done(Ok(run(&input, "use o.x\nx"))));
 }
 
@@ -1321,14 +1320,13 @@ fn declared_recheck(
             None,
         )
         .unwrap();
-        let script =
-            Machine::new(Some(1_000_000)).run(&compile::compile(&unit));
+        let script = Machine::new(Some(1_000_000)).run(&check::program(&unit));
         let mut session = Session::with_prepared(input);
         let mut machine = Machine::new(Some(1_000_000));
         let mut session_result = Outcome::Done(Ok(Value::Unit));
         for source in main.lines() {
             if let Some(unit) = line(&mut session, source).unit {
-                session_result = machine.run(&compile::compile(&unit));
+                session_result = machine.run(&check::program(&unit));
             }
         }
         assert_eq!(script, session_result);

@@ -4,7 +4,7 @@ use fipe::{
         Interface, Invocation, Limits as InterfaceLimits, PrepareError,
         ProducerLimits, Profile, ProfileLimits, RunError, RunLimits, Transport,
     },
-    check, compile,
+    check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     hir::Tables,
@@ -162,7 +162,7 @@ fn preparation_and_checking_leave_module_initializers_for_execution() {
 
     // Both checkers returned without servicing the initializer. Running it
     // still owes the original args call on each machine.
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut host = Host::default();
     legacy_run(&mut Machine::new(FUEL), &mut host, &program);
     assert_eq!(host.calls, ["args"]);
@@ -366,11 +366,8 @@ fn four_paths(
         assert_eq!(host.calls, calls);
     };
     let mut host = Host::default();
-    let value = legacy_run(
-        &mut Machine::new(FUEL),
-        &mut host,
-        &compile::compile(&unit),
-    );
+    let value =
+        legacy_run(&mut Machine::new(FUEL), &mut host, &check::program(&unit));
     assert_result(&host, value);
     let mut host = Host::default();
     let value = checked_run(
@@ -403,7 +400,7 @@ fn four_paths(
         let value = legacy_run(
             &mut machine,
             &mut legacy_host,
-            &compile::compile(report.unit.as_ref().unwrap()),
+            &check::program(report.unit.as_ref().unwrap()),
         );
         let checked_value = checked_run(
             &mut guarded,

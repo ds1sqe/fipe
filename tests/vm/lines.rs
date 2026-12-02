@@ -1,7 +1,7 @@
 //! Values one session line stores and a later line uses, on one
 //! machine: each line is its own program.
 use super::{run::BUDGET, structural, Declarations, Machine, Outcome};
-use fipe::{compile, session::Session};
+use fipe::{check, session::Session};
 
 /// One session and one machine; each line is checked, then run, and
 /// withdrawn when its run Faults.
@@ -26,7 +26,7 @@ impl Lines {
         let Some(unit) = &report.unit else {
             return format!("refused: {:?}", report.diagnostics);
         };
-        let program = compile::compile(unit);
+        let program = check::program(unit);
         match self.machine.run(&program) {
             Outcome::Done(Ok(value)) => {
                 structural::show(&value, &program.tables.borrow())
@@ -171,7 +171,7 @@ fn overloaded_conversion_call_evaluates_each_host_supply_once_in_order() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(BUDGET));
     let mut outcome = machine.run(&program);
     for (label, reply) in

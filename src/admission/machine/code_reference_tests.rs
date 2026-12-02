@@ -23,6 +23,7 @@ fn genuine_reachable_cfg_references_are_bounded_and_never_execute() {
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let shapes = compiled
@@ -150,6 +151,7 @@ fn actual_function_constant_adds_its_physical_body_to_reference_work() {
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let mut machine = crate::vm::Machine::new(None);
@@ -223,6 +225,7 @@ fn an_exempt_main_holds_only_what_cannot_fault() {
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     assert!(compiled.program.tables.borrow().nodes.is_empty());

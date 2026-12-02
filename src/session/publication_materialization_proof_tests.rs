@@ -146,7 +146,7 @@ fn fixture() -> Fixture {
     let unit = report.unit.unwrap();
     let tables = Rc::clone(&unit.tables);
     assert!(tables.borrow().has_resources);
-    let program = crate::compile::compile(&unit);
+    let program = crate::check::program(&unit);
     let mut machine = Machine::new(Some(100_000));
     let Outcome::Request(Request::Call {
         declaration,

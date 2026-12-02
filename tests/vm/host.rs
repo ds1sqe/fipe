@@ -4,7 +4,6 @@
 use super::{check, lex, parse, Fault, Machine, Outcome, Value};
 pub use crate::common::host::host as declarations;
 use fipe::{
-    compile,
     embed::{Reply, Request},
     mir::Program,
     vm::{InputError, Observation},
@@ -16,7 +15,7 @@ pub fn program(source: &str) -> Program {
     let unit =
         check::check(&module, &declarations(), &[], check::Options::default())
             .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
-    compile::compile(&unit)
+    check::program(&unit)
 }
 
 /// Replies by `namespace.label`, each taken once, in order per key.

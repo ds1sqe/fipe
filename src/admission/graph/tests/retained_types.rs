@@ -628,6 +628,7 @@ fn original_host_returned_value_records_generalization_and_actual_use() {
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let mut machine = Machine::new(None);

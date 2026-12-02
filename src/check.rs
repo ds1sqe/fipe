@@ -18,6 +18,26 @@ use crate::{
 };
 use alloc::{string::String, vec::Vec};
 
+/// Lower a checked unit and attach its host requirements, which
+/// [`compile::compile`](crate::compile::compile) alone leaves as `None`.
+///
+/// ```
+/// use fipe::{check, compile, decl::Declarations, lex::lex, parse::parse};
+///
+/// let mut declarations = Declarations::new();
+/// declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+/// let module = parse(lex("use host\nhost.echo 7")).unwrap();
+/// let unit = check::check(&module, &declarations, &[], check::Options::default()).unwrap();
+/// let program = check::program(&unit);
+/// let contracts = program.host_contracts.as_deref().unwrap();
+/// assert!(!contracts.body_operations(program.main).unwrap().is_empty());
+/// assert!(compile::compile(&unit).host_contracts.is_none());
+/// ```
+#[must_use]
+pub fn program(unit: &crate::hir::Unit) -> crate::mir::Program {
+    crate::compile::compile_with(unit, crate::capture::requirements)
+}
+
 /// File checking policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
@@ -812,8 +832,8 @@ fn standalone_pricing(
     context: Option<&dyn Preparation>,
 ) -> Result<(), Vec<Error>> {
     if unit.tables().has_resources {
-        let local = crate::compile::resources::local_meter();
-        let checked = crate::compile::resources::assess_unit(
+        let local = crate::capture::resources::local_meter();
+        let checked = crate::capture::resources::assess_unit(
             unit,
             context.map_or(&local, |context| context.meter()),
         );

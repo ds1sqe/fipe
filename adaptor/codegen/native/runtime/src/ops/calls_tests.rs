@@ -16,7 +16,7 @@ fn dynamic_value_members_use_the_same_global_as_static_reads() {
         fipe::check::Options::default(),
     )
     .unwrap();
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let definition = program
         .globals
         .iter()

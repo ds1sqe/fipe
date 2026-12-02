@@ -131,7 +131,6 @@ fn marked_payload_bytes_conversion_runs_only_on_the_selected_side() {
 fn marked_host_pipeline_supplies_only_payload_bytes_once() {
     use super::{check, lex, parse, Declarations, Machine, Outcome, Value};
     use fipe::{
-        compile,
         embed::{Reply, Request},
         value::{structural, Prelude},
     };
@@ -143,7 +142,7 @@ fn marked_host_pipeline_supplies_only_payload_bytes_once() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let prelude = Prelude::new(&program.tables.borrow());
     for first_ok in [true, false] {
         let mut machine = Machine::new(Some(super::run::BUDGET));
@@ -220,7 +219,6 @@ fn marked_host_pipeline_supplies_only_payload_bytes_once() {
 fn marked_payload_show_operation_is_branch_local() {
     use super::{check, lex, parse, Declarations, Machine, Outcome, Value};
     use fipe::{
-        compile,
         embed::{Reply, Request},
         value::structural,
     };
@@ -239,7 +237,7 @@ fn marked_payload_show_operation_is_branch_local() {
             check::Options::default(),
         )
         .unwrap();
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let mut machine = Machine::new(Some(super::run::BUDGET));
         let mut outcome = machine.run(&program);
         let mut calls = 0;
@@ -320,7 +318,6 @@ fn nested_marked_entry_contexts_keep_every_enclosing_guard() {
 fn marked_applied_stage_converts_the_inner_call_input() {
     use super::{check, lex, parse, Declarations, Machine, Outcome, Value};
     use fipe::{
-        compile,
         embed::{Reply, Request},
         value::{structural, Prelude},
     };
@@ -344,7 +341,7 @@ fn marked_applied_stage_converts_the_inner_call_input() {
             _=>false,
         }),"actual inner receiving Enter required");
     }
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let prelude = Prelude::new(&program.tables.borrow());
     for active in [true, false] {
         let mut machine = Machine::new(Some(super::run::BUDGET));

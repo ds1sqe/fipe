@@ -7,7 +7,7 @@ mod e2a {
             CheckedMachine, Executable, Interface, Limits as InterfaceLimits,
             ProducerLimits, RunLimits,
         },
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -267,7 +267,7 @@ mod e2a {
             None,
         )
         .unwrap();
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let Outcome::Request(request @ Request::Call { .. }) =
             Machine::new(FUEL).run(&program)
         else {

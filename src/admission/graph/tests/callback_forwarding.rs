@@ -40,7 +40,7 @@ fn callback_result_growth(stored_collection: bool) {
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     for (flag, label) in [(true, "echo"), (false, "other")] {
         let mut control = Machine::new(None);
         let outcome = control

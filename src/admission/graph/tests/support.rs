@@ -36,6 +36,7 @@ pub(super) fn stored_callback_fixture(
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let mut machine = Machine::new(None);
@@ -376,7 +377,7 @@ pub(super) fn receiver_trace(
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     let mut control = Machine::new(None);
     let prelude = Prelude::new(&executed.tables.borrow());
     let value = match places.0 {
@@ -539,7 +540,7 @@ pub(super) fn receiver_graph(
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     let mut control = Machine::new(None);
     let prelude = Prelude::new(&executed.tables.borrow());
     let value = match places.0 {

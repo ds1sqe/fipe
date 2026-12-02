@@ -52,7 +52,7 @@ fn load(session: &mut Session, text: &str) -> Report {
 fn run(machine: &mut Machine, report: &Report, expected: Value) {
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
     assert_eq!(
-        machine.run(&crate::compile::compile(report.unit.as_ref().unwrap())),
+        machine.run(&crate::check::program(report.unit.as_ref().unwrap())),
         Outcome::Done(Ok(expected))
     );
 }

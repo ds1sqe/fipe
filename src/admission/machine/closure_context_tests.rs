@@ -25,6 +25,7 @@ fn original_prefix_only_closures_project_from_actual_callable_without_caller() {
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let mut machine = crate::vm::Machine::new(None);

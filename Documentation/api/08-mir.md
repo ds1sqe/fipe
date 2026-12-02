@@ -4,10 +4,12 @@
 the one form every backend consumes.
 
 ~~~text
-compile::compile(&unit) -> mir::Program
+check::program(&unit) -> mir::Program
 ~~~
 
 The input is a checked unit, as `check::check` or a session returns it.
+The driver attaches its host requirements. Calling `compile::compile` alone
+leaves `host_contracts` as `None`.
 Lowering is pure and cannot fail: the checker recorded every choice, so
 the compiler panics only on a broken checker invariant, a crate defect.
 The VM, the native backend and an LLVM backend consume the same program

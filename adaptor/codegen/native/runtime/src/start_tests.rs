@@ -29,7 +29,7 @@ fn raw_unit(source: &str, header: &str) -> Unit {
         fipe::check::Options::default(),
     )
     .unwrap();
-    let program = fipe::compile::compile(&checked);
+    let program = fipe::check::program(&checked);
     Unit {
         sources: vec![
             ("main".into(), source.into()),

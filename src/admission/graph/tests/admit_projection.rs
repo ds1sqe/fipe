@@ -39,7 +39,7 @@ fn admit_projection(guarded_supported: bool) {
             crate::check::Options::default(),
         )
         .unwrap();
-        let executed = crate::compile::compile(&unit);
+        let executed = crate::check::program(&unit);
         let mut control = Machine::new(None);
         control
             .begin_with_input(
@@ -462,7 +462,7 @@ fn guarded_admit_rebuilds_actual_nested_binding_capture_paths() {
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     let mut control = Machine::new(None);
     control.begin(&executed);
     let mut before = None;

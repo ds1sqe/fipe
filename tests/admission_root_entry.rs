@@ -145,13 +145,13 @@ fn ordinary(entries: &[&str], script: bool) -> (Value, Calls, u64) {
             let unit =
                 check::check(&ast, &header(), &[], check::Options::default())
                     .unwrap();
-            fipe::compile::compile(&unit)
+            fipe::check::program(&unit)
         } else {
             let Outcome::Done(report) = source.line(text) else {
                 panic!("line")
             };
             assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-            fipe::compile::compile(report.unit.as_ref().unwrap())
+            fipe::check::program(report.unit.as_ref().unwrap())
         };
         let mut outcome = machine.run(&program);
         while let Outcome::Request(Request::Call {
@@ -504,7 +504,7 @@ fn ordinary_callable_reply(entries: &[&str]) -> (Value, Calls) {
             panic!("line")
         };
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-        let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+        let program = fipe::check::program(report.unit.as_ref().unwrap());
         let mut outcome = machine.run(&program);
         while let Outcome::Request(Request::Call {
             declaration,

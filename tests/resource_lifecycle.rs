@@ -1,6 +1,6 @@
 //! A test-owned backend ledger; wrappers carry identity, never payload ownership.
 use fipe::{
-    compile,
+    check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     hir,
@@ -402,7 +402,7 @@ impl Driver {
             report.diagnostics
         );
         self.accepted = report.accepted;
-        self.program = Some(compile::compile(report.unit.as_ref().unwrap()));
+        self.program = Some(check::program(report.unit.as_ref().unwrap()));
         self.owner.start();
         let outcome = self.machine.run(self.program.as_ref().unwrap());
         self.pump(outcome)
@@ -715,7 +715,7 @@ fn domain_separation_is_host_policy_after_language_type_fit() {
         panic!("source");
     };
     assert!(report.diagnostics.is_empty());
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     driver.owner.start();
     assert!(matches!(driver.machine.run(&program), Outcome::Request(_)));
     let ty = driver.machine.pending_resource_type().unwrap();

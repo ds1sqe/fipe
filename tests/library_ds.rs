@@ -1,5 +1,5 @@
 use fipe::{
-    check, compile,
+    check,
     decl::Declarations,
     embed::Outcome,
     lex::lex,
@@ -43,7 +43,7 @@ fn assert_true(entry: &str) {
         check::Options::default(),
     )
     .unwrap_or_else(|e| panic!("{entry}: {e:?}"));
-    let result = Machine::new(Some(50_000_000)).run(&compile::compile(&unit));
+    let result = Machine::new(Some(50_000_000)).run(&check::program(&unit));
     assert!(
         matches!(result, Outcome::Done(Ok(Value::Record(ref v))) if v.constructor == 0 && v.fields.is_empty()),
         "{entry}: {result:?}"
@@ -300,7 +300,7 @@ reinserted = unwrap (dict.insert (unwrap (dict.remove removed "empty")) "empty" 
         check::Options::default(),
     )
     .unwrap();
-    let result = Machine::new(Some(50_000_000)).run(&compile::compile(&unit));
+    let result = Machine::new(Some(50_000_000)).run(&check::program(&unit));
     assert!(
         matches!(result, Outcome::Done(Ok(Value::Record(ref v))) if v.constructor == 0 && v.fields.is_empty()),
         "{result:?}"
@@ -325,7 +325,7 @@ fn injected_nonreflexive_float_and_comparator_fault() {
             Value::Tuple(vec![Value::F64(f64::NAN), Value::Int(1)].into())
         };
         let result = Machine::new(Some(1_000_000))
-            .run_with_input(&compile::compile(&unit), input)
+            .run_with_input(&check::program(&unit), input)
             .unwrap();
         assert!(
             matches!(result, Outcome::Done(Ok(Value::Record(ref v))) if v.constructor == 0 && v.fields.is_empty()),
@@ -342,7 +342,7 @@ fn injected_nonreflexive_float_and_comparator_fault() {
     )
     .unwrap();
     assert!(matches!(
-        Machine::new(Some(1_000_000)).run(&compile::compile(&unit)),
+        Machine::new(Some(1_000_000)).run(&check::program(&unit)),
         Outcome::Done(Err(_))
     ));
 }
@@ -371,7 +371,7 @@ reinserted = unwrap (set.insert removed 2)
     )
     .unwrap();
     let Outcome::Done(Ok(Value::Tuple(results))) =
-        Machine::new(Some(1_000_000)).run(&compile::compile(&unit))
+        Machine::new(Some(1_000_000)).run(&check::program(&unit))
     else {
         panic!("set tuple")
     };
@@ -444,7 +444,7 @@ fn deliberately_effectful_comparison_keeps_producer_request() {
         check::Options::default(),
     )
     .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(1_000_000));
     let Outcome::Request(fipe::embed::Request::Call {
         declaration,
@@ -618,7 +618,7 @@ unwrap (set.union b r)
     )
     .unwrap();
     let Outcome::Done(Ok(Value::Record(set))) =
-        Machine::new(Some(1_000_000)).run(&compile::compile(&unit))
+        Machine::new(Some(1_000_000)).run(&check::program(&unit))
     else {
         panic!("set result")
     };

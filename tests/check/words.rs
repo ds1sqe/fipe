@@ -77,7 +77,7 @@ fn a_run_time_fault_reads_with_what_the_tables_know() {
     let Outcome::Done(report) = session.line("1 / ([0] | head)") else {
         panic!("a request")
     };
-    let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+    let program = fipe::check::program(report.unit.as_ref().unwrap());
     let mut machine = fipe::vm::Machine::new(Some(1 << 20));
     let Outcome::Done(Err(fault)) = machine.run(&program) else {
         panic!("no fault")

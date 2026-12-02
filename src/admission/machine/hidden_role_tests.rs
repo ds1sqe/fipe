@@ -219,6 +219,7 @@ fn adapter() -> (crate::compile::admission::Compiled, usize) {
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let body = compiled

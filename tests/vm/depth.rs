@@ -1,7 +1,7 @@
 //! The deepest expression the parser admits checks, compiles and runs
 //! on a 2 MiB stack: every stage after the parser walks the tree.
 use fipe::{
-    check, compile, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
+    check, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
     parse::MAX_DEPTH, value::structural, vm::Machine,
 };
 
@@ -18,7 +18,7 @@ fn run_on_small_stack(source: String) -> String {
                 check::Options::default(),
             )
             .unwrap();
-            let program = compile::compile(&unit);
+            let program = check::program(&unit);
             let mut machine = Machine::new(None);
             let Outcome::Done(Ok(value)) = machine.run(&program) else {
                 panic!("the run ends with a value")

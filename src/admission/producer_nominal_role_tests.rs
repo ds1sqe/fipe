@@ -171,6 +171,7 @@ fn nominal_roles_follow_shared_table_meanings_across_body_join() {
     let first = crate::compile::admission::compile(
         first.unit.as_ref().unwrap(),
         Rc::new(RunMeter::new(ProducerLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     assert!(matches!(
@@ -196,6 +197,7 @@ fn nominal_roles_follow_shared_table_meanings_across_body_join() {
     let second = crate::compile::admission::compile(
         second.unit.as_ref().unwrap(),
         Rc::new(RunMeter::new(ProducerLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let original_tables = Rc::clone(&first.program.tables);

@@ -1,6 +1,6 @@
 //! Genuine checked resources stay opaque, including recorded replies.
 use fipe::{
-    check, compile,
+    check,
     decl::Declarations,
     embed::{Outcome, Reply},
     lex, parse,
@@ -20,7 +20,7 @@ fn resource_program(source: &str) -> fipe::mir::Program {
     let mut host = Declarations::new();
     host.commands("pub type resource Table\npub acquire: () -> Table\npub type Packet\npub packet: Packet\npub type ResourceBox { pub value: Table }\npub boxed: ResourceBox").unwrap();
     let module = parse::parse(lex::lex(source)).unwrap();
-    compile::compile(
+    check::program(
         &check::check(&module, &host, &[], check::Options::default()).unwrap(),
     )
 }

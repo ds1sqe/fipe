@@ -745,7 +745,7 @@ fn hidden_meanings_follow_actual_runtime_callable_reads() {
         fipe::check::Options::default(),
     )
     .expect("same original source fullchecks");
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let tables = program.tables.borrow();
     let main = callable_main_namespace(&tables);
     let (definition, value) = tables

@@ -178,7 +178,7 @@ fn checked_capture_template(
         crate::check::Options::default(),
     )
     .unwrap();
-    let program = crate::compile::compile(&unit);
+    let program = crate::check::program(&unit);
     let tables = program.tables.borrow();
     let tests: Vec<_> = tables
         .tests

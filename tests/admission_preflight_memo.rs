@@ -145,7 +145,7 @@ fn stored_folds_keep_result_and_vm_fuel_on_all_four_paths() {
                 .unwrap();
         let mut machine = Machine::new(None);
         let Outcome::Done(Ok(legacy_script)) =
-            machine.run(&fipe::compile::compile(&unit))
+            machine.run(&fipe::check::program(&unit))
         else {
             panic!("pure script")
         };
@@ -179,7 +179,7 @@ fn stored_folds_keep_result_and_vm_fuel_on_all_four_paths() {
             let Outcome::Done(report) = source.line(entry) else {
                 panic!("no files")
             };
-            let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+            let program = fipe::check::program(report.unit.as_ref().unwrap());
             let Outcome::Done(Ok(value)) = machine.run(&program) else {
                 panic!("pure session")
             };

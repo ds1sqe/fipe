@@ -371,7 +371,7 @@ fn documentation_queries_leave_all_executable_typed_decisions_unchanged() {
 
 #[test]
 fn docs_do_not_add_lazy_provider_defaults_constructor_dependencies_or_calls() {
-    use fipe::{check, compile, embed::Outcome, value::Value, vm::Machine};
+    use fipe::{check, embed::Outcome, value::Value, vm::Machine};
     let mut declarations = Declarations::new();
     declarations.module("probe", "pub echo: I64 -> I64\npub type B { pub n: I64 }\npub type A { pub seed: I64 }\nimpl A { pub step: (self: Self) -> (n: I64 = (echo 7)) -> B = self n => B n }\npub value: A = A 0").unwrap();
     let source = "## Module.\n\nuse probe\n## [`probe.value.step.n`] [`probe.value.step.missing`]\nf = x => x\n1";
@@ -390,7 +390,7 @@ fn docs_do_not_add_lazy_provider_defaults_constructor_dependencies_or_calls() {
         .collect();
     assert_eq!(units[0], units[1]);
     for unit in units {
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         assert!(matches!(
             Machine::new(Some(10_000)).run(&program),
             Outcome::Done(Ok(Value::Int(1)))

@@ -15,6 +15,7 @@ fn original_generic_calls_retain_each_actual_formal_type() {
     let compiled = compile(
         &unit,
         Rc::new(RunMeter::new(crate::admission::ProducerLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let tables = compiled.program.tables.borrow();

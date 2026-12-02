@@ -2,7 +2,7 @@
 //! first failure Faults naming the place, the limit and the value.
 use super::run::{budgeted, program, run, spanned};
 use super::{check, lex, parse, Declarations, Machine, Outcome};
-use fipe::{compile, value::Reason};
+use fipe::value::Reason;
 
 #[test]
 fn a_refuted_entry_faults_naming_the_entry_and_the_value() {
@@ -56,7 +56,7 @@ fn an_init_entry_is_refuted_when_the_module_runs() {
         check::Options::default(),
     )
     .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(1 << 20));
     let Outcome::Done(Err(fault)) = machine.run(&program) else {
         panic!("the module's init Faults")
@@ -383,7 +383,7 @@ fn original_sorted_witness_case(source: &str, sorted: bool) {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(1 << 20));
     machine.begin(&program);
     let (sorted_test, sorted_body) = sorted_runtime_test_identity(
@@ -488,7 +488,7 @@ fn raw_host_helper_local_predicate_refuses_before_after() {
             check::Options::default(),
         )
         .unwrap();
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let mut machine = Machine::new(Some(100_000));
         let outcome = machine.run(&program);
         if empty {
@@ -578,7 +578,7 @@ fn raw_host_generic_helper_predicate_stays_inside_its_body() {
             check::Options::default(),
         )
         .unwrap();
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let mut machine = Machine::new(Some(100_000));
         let outcome = machine.run(&program);
         if empty {
@@ -722,7 +722,7 @@ fn returned_member_original_signed_limits_survive_generic_exposure() {
                 check::Options::default(),
             )
             .unwrap();
-            let program = compile::compile(&unit);
+            let program = check::program(&unit);
             let mut machine = Machine::new(Some(1 << 20));
             let mut outcome = machine.run(&program);
             let mut calls = Vec::new();
@@ -816,7 +816,7 @@ fn check_member_result_contract(
             "exact source receiving function must meet its result contract: {errors:?}");
         return;
     }
-    let program = compile::compile(
+    let program = check::program(
         &checked.unwrap_or_else(|errors| panic!("{source}: {errors:?}")),
     );
     let mut machine = Machine::new(Some(1 << 20));
@@ -913,7 +913,7 @@ fn member_callable_contracts_keep_both_receiving_obligations_on_one_formal() {
             if accepted {
                 let unit = checked
                     .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
-                let _ = compile::compile(&unit);
+                let _ = check::program(&unit);
             } else {
                 let errors = checked.unwrap_err();
                 let start = source.rfind("provide").unwrap();
@@ -1214,7 +1214,7 @@ fn fully_applied_partial_guard_case(sorted: bool) {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("public higher-order dynamic partial producer");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(1 << 20));
     machine.begin(&program);
     let joined = machine.program().unwrap();
@@ -1593,7 +1593,7 @@ fn beyond_return_guard_case(sorted: bool) {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("public beyond-arity guarded factory producer");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(1 << 20));
     machine.begin(&program);
     let joined = machine.program().unwrap();
@@ -2072,7 +2072,7 @@ fn captured_guard_budget_boundaries_precede_effects_and_allow_healthy_retry() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let calibration = guard_budget_run(&mut Machine::new(None), &program, None);
     let repeat = guard_budget_run(&mut Machine::new(None), &program, None);
     assert_eq!(repeat.points, calibration.points);
@@ -2378,7 +2378,7 @@ fn empty_capture_guard_case(sorted: bool) {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("public monomorphic semantic Guard producer");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(None);
     machine.begin(&program);
     let joined = machine.program().unwrap();
@@ -2463,7 +2463,7 @@ fn projected_component_program() -> fipe::mir::Program {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("public generic projected entry producer admission");
-    compile::compile(&unit)
+    check::program(&unit)
 }
 
 fn projected_component_go(program: &fipe::mir::Program) -> usize {
@@ -2829,7 +2829,7 @@ fn written_boundary_result(expression: &str) {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(1 << 20));
     let Outcome::Done(result) = machine.run(&program) else {
         panic!("written methods execute without a Host callback: {expression}");
@@ -2934,7 +2934,7 @@ fn external_written_receiver_metadata_matches_selected_body() {
             check::Options::default(),
         )
         .unwrap();
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let tables = program.tables.borrow();
         let definitions: Vec<_> = tables
             .definitions
@@ -3130,7 +3130,7 @@ fn external_provider_module_case(file: bool) {
                 check::Options::default(),
             )
             .unwrap();
-            let program = compile::compile(&unit);
+            let program = check::program(&unit);
             run_external_provider_case(
                 &program,
                 &mut Machine::new(Some(1 << 20)),
@@ -3166,7 +3166,7 @@ fn accepted_line_member_providers_enforce_returned_u8() {
             };
             assert!(setup.diagnostics.is_empty());
             assert!(setup.accepted.is_some());
-            let program = compile::compile(&setup.unit.unwrap());
+            let program = check::program(&setup.unit.unwrap());
             assert!(matches!(machine.run(&program), Outcome::Done(Ok(_))));
             let Outcome::Done(report) = session.line(source) else {
                 panic!("caller admission")
@@ -3180,7 +3180,7 @@ fn accepted_line_member_providers_enforce_returned_u8() {
                     PROVIDER_METHODS,
                 );
             }
-            let program = compile::compile(&report.unit.unwrap());
+            let program = check::program(&report.unit.unwrap());
             run_external_provider_case(&program, &mut machine, argument);
             println!("PROVIDER_LINE_END route={route} argument={argument}");
         }
@@ -3455,7 +3455,7 @@ fn public_deep_setup(
         }
         panic!("public58 admission failed; preserve fixture, do not shorten")
     });
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     eprintln!("PUBLIC_DEEP CHECKED");
     (module, declarations, unit, program)
 }
@@ -3847,7 +3847,7 @@ fn labeled_bodyless_member_keeps_two_supplied_spots_without_written_provider() {
             check::Options::default(),
         )
         .unwrap();
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         assert_bodyless_dispatch_identity(&typed, &program);
         compatibility_run(
             &program,
@@ -3886,7 +3886,7 @@ fn annotated_external_alias_keeps_full_declared_signature() {
         )
         .unwrap();
         compatibility_run(
-            &compile::compile(&unit),
+            &check::program(&unit),
             &mut Machine::new(Some(1 << 20)),
             argument,
             "U8",
@@ -3921,7 +3921,7 @@ fn returned_labeled_default_stays_outside_the_written_outer_boundary() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let tables = program.tables.borrow();
     let definitions: Vec<_> = tables
         .definitions
@@ -3970,7 +3970,7 @@ fn withdrawn_line_provider_does_not_reuse_old_same_site_contract() {
     };
     assert!(setup.diagnostics.is_empty());
     let token = setup.accepted.unwrap();
-    let program = compile::compile(setup.unit.as_ref().unwrap());
+    let program = check::program(setup.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&program), Outcome::Done(Ok(_))));
     let before: Vec<_> = session.lines().map(str::to_owned).collect();
     let Outcome::Done(query) = session.query(PROVIDER_LINE_MAIN[0]) else {
@@ -3998,7 +3998,7 @@ fn withdrawn_line_provider_does_not_reuse_old_same_site_contract() {
         panic!("replacement admission")
     };
     assert!(setup.diagnostics.is_empty());
-    let program = compile::compile(setup.unit.as_ref().unwrap());
+    let program = check::program(setup.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&program), Outcome::Done(Ok(_))));
     let Outcome::Done(report) = session.line(PROVIDER_LINE_MAIN[0]) else {
         panic!("replacement caller admission")
@@ -4025,7 +4025,7 @@ fn withdrawn_line_provider_does_not_reuse_old_same_site_contract() {
         }
     }
     compatibility_run(
-        &compile::compile(report.unit.as_ref().unwrap()),
+        &check::program(report.unit.as_ref().unwrap()),
         &mut machine,
         200,
         "I8",
@@ -4172,7 +4172,7 @@ fn declared_row_sorted_case(
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(1 << 20));
     machine.begin(&program);
     let (test, body) = declared_sorted_test(&machine);
@@ -4295,7 +4295,7 @@ fn declared_row_unbound_predicate_witness_faults_before_host_effects() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(1 << 20));
     let Outcome::Done(Err(fault)) = machine.run(&program) else {
         panic!("missing actual witness must fail before any callback")
@@ -4325,7 +4325,7 @@ fn declared_scalar_row_case(
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(1 << 20));
     let mut outcome = machine.run(&program);
     let mut calls = Vec::new();
@@ -4515,7 +4515,7 @@ fn declared_row_partial_input_refuses_before_saved_and_host_operation() {
             check::Options::default(),
         )
         .unwrap();
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         assert_declared_partial_call(&program, MAIN);
         let mut machine = Machine::new(Some(1 << 20));
         let mut outcome = machine.run(&program);
@@ -4599,7 +4599,7 @@ fn prefix_semantics_program(source: &str) -> fipe::mir::Program {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    compile::compile(&unit)
+    check::program(&unit)
 }
 
 fn prefix_semantics_run(
@@ -5088,7 +5088,7 @@ fn bound_order_program(
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     bound_order_metadata(&module, &typed, &program, source, hole);
     program
 }
@@ -5426,7 +5426,7 @@ fn nested_once_program() -> fipe::mir::Program {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("stage 2 positional Bool-hole source admission");
-    compile::compile(&unit)
+    check::program(&unit)
 }
 
 fn nested_once_operation(
@@ -5748,7 +5748,7 @@ fn a_saturated_written_receiver_runs_before_its_result_argument() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let start = METHODS.find("op:").unwrap();
     assert_saturated_receiver_adapter(&program, start);
     let mut machine = Machine::new(None);
@@ -6124,7 +6124,7 @@ fn nested_row_program(source: &str, host: &str) -> fipe::mir::Program {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     nested_row_metadata(&typed, &program);
     program
 }
@@ -6870,7 +6870,7 @@ fn owned_guard_producer(
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("signed public producer admission");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     owned_ir_binder_diagnostic(&program, fn_span, argument_span);
     (program, typed_origin, argument_span)
 }
@@ -7626,7 +7626,7 @@ fn depth2_program(source: &str, host: &str) -> fipe::mir::Program {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    compile::compile(&unit)
+    check::program(&unit)
 }
 
 fn depth2_catalog(
@@ -8224,7 +8224,7 @@ fn public_retrieval_guard_growth_preserves_old_aliases_and_observes_copy_work()
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("public bounded round-trip producer");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(None);
     machine.begin(&program);
     let test = guard_growth_test(machine.program().unwrap());
@@ -8624,7 +8624,7 @@ fn same_spot_guard_case(argument: i64) {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(1 << 20));
     machine.begin(&program);
     let mut observed = SameSpotObservation::default();
@@ -9150,7 +9150,7 @@ fn fold_copy_program(source: &str) -> fipe::mir::Program {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    compile::compile(&unit)
+    check::program(&unit)
 }
 
 fn fold_copy_reply(

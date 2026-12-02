@@ -1,5 +1,5 @@
 use fipe::{
-    compile,
+    check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     library::yaml::SOURCES,
@@ -82,7 +82,7 @@ impl Harness {
             "{body}: {:?}",
             report.diagnostics
         );
-        let program = compile::compile(&report.unit.unwrap());
+        let program = check::program(&report.unit.unwrap());
         let mut machine = Machine::new(Some(100_000_000));
         let result = machine.run_with_input(&program, input.clone()).unwrap();
         let Outcome::Done(Ok(value)) = result else {
@@ -134,7 +134,7 @@ impl Harness {
                 "{body}: {:?}",
                 report.diagnostics
             );
-            let program = compile::compile(&report.unit.unwrap());
+            let program = check::program(&report.unit.unwrap());
             entry.insert(program);
         }
         let program = &self.text_programs[body];

@@ -4,7 +4,7 @@ use fipe::{
         Invocation, Limits as InterfaceLimits, ProducerLimits, Profile,
         ProfileLimits, RunError, RunLimits, Transport,
     },
-    check, compile,
+    check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     lex::lex,
@@ -136,7 +136,7 @@ fn assert_cases(cases: &[(String, String)]) {
         )
         .unwrap_or_else(|errors| panic!("{text}: {errors:?}"));
         assert_results(
-            Machine::new(Some(10_000_000)).run(&compile::compile(&unit)),
+            Machine::new(Some(10_000_000)).run(&check::program(&unit)),
             cases,
         );
         let code = executable(&text, &declarations);
@@ -467,7 +467,7 @@ fn now_dispatches_to_the_original_monotonic_entry() {
             check::Options::default(),
         )
         .unwrap();
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let outcome = Machine::new(Some(10_000_000)).run(&program);
         let Outcome::Request(Request::Call { declaration, .. }) = outcome
         else {
@@ -618,7 +618,7 @@ fn integer_refinements_keep_their_underlying_meaning() {
         )
         .unwrap();
         let result =
-            Machine::new(Some(10_000_000)).run(&compile::compile(&unit));
+            Machine::new(Some(10_000_000)).run(&check::program(&unit));
         assert!(
             matches!(result, Outcome::Done(Ok(Value::Record(v))) if v.constructor == 0 && v.fields.is_empty()),
             "{bounds}"
@@ -705,7 +705,7 @@ fn error_constructors_keep_their_identity_on_all_four_paths() {
     .unwrap();
     assert_result(
         "script",
-        Machine::new(Some(10_000_000)).run(&compile::compile(&unit)),
+        Machine::new(Some(10_000_000)).run(&check::program(&unit)),
     );
     let code = executable(&text, &declarations);
     assert_result(
@@ -734,7 +734,7 @@ fn error_constructors_keep_their_identity_on_all_four_paths() {
             report.diagnostics
         );
         let outcome =
-            machine.run(&compile::compile(report.unit.as_ref().unwrap()));
+            machine.run(&check::program(report.unit.as_ref().unwrap()));
         let report = supply_time_files(checked.line(entry), |r| {
             checked.reply(r).unwrap()
         })
@@ -774,7 +774,7 @@ fn wider_user_refinements_do_not_bypass_host_bounds() {
     ] {
         let module = parse(lex(text)).unwrap();
         let unit = check::check(&module, &declarations, &files, check::Options::default()).unwrap();
-        let outcome = Machine::new(Some(10_000_000)).run(&compile::compile(&unit));
+        let outcome = Machine::new(Some(10_000_000)).run(&check::program(&unit));
         assert!(matches!(outcome, Outcome::Done(Err(fipe::vm::Fault { reason: fipe::value::Reason::Failed { .. }, .. }))), "{text}: {outcome:?}");
         let code = executable(text, &declarations);
         let mut machine = CheckedMachine::new(profile(&declarations, &[]), Some(10_000_000));

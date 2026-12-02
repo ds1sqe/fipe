@@ -16,8 +16,16 @@ use core::cell::RefCell;
 /// A lowered unit: every body reachable from its main, lowered once.
 #[derive(Clone, Debug)]
 pub struct Program {
-    /// Immutable checked Host capture; None denotes a hand-built/missing capture.
+    /// Immutable host requirements attached by `check::program`.
+    /// Calling `compile::compile` alone leaves this field empty.
     /// Presence is metadata, not admission or protection against Program mutation.
+    ///
+    /// ```
+    /// use fipe::{check, compile, hir};
+    /// let unit = hir::Unit::default();
+    /// assert!(check::program(&unit).host_contracts.is_some());
+    /// assert!(compile::compile(&unit).host_contracts.is_none());
+    /// ```
     pub host_contracts: Option<Rc<dyn HostContracts>>,
     /// The unit's tables, shared by a session's units.
     pub tables: Rc<RefCell<hir::Tables>>,

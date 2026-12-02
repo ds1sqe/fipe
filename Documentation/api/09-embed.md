@@ -36,8 +36,8 @@ profile has no entries because its declarations have no host members.
 
 [`examples/embed.rs`](../../examples/embed.rs) and
 [`examples/custom_host.rs`](../../examples/custom_host.rs) retain the legacy
-trusted path (`check` + `compile` + `Machine::run`/`reply`) for drivers that
-already trust their programs and routing. They do not prove host membership
+trusted path (`check::check` + `check::program` + `Machine::run`/`reply`)
+for drivers that already trust their programs and routing. They do not prove host membership
 or bind calls to handlers before effects. Run them with
 `cargo run -p fipe --example embed` and
 `cargo run -p fipe --example custom_host`.
@@ -74,8 +74,9 @@ children for tooling.
 
 ## Captured source contracts
 
-Checked compilation fills `mir::Program::host_contracts` with an immutable
-`Rc<admission::Requirements>`. Its read-only `sources()`, `uses()`,
+The driver attaches an immutable `admission::Requirements` snapshot to
+`mir::Program::host_contracts` as an `Rc<dyn hir::HostContracts>`.
+The concrete snapshot's read-only `sources()`, `uses()`,
 `body_uses(body)`, `body_operations(body)`, `rows()` and `checked_expressions()` projections retain original
 generic schemes, named layouts and constraints, original parsed default/predicate
 arenas, selected actual types and their lowered witness correspondence. Body use
@@ -95,8 +96,9 @@ whole-module equality are provenance, not portable semantic compatibility.
 
 This API produces metadata only. It does not compare providers, admit a program,
 validate retained values or prevent effects. Hand-built public `Program` literals
-must set `host_contracts` explicitly; `None` means capture is missing. The VM
-preserves captured metadata when it joins bodies from successive session programs.
+must set `host_contracts` explicitly. Calling `compile::compile` alone leaves it
+as `None`, which means capture is missing. The VM preserves captured metadata
+when it joins bodies from successive session programs.
 Later table edits cannot mutate an existing snapshot, but arbitrary mutation of
 public MIR is not validated by this API.
 

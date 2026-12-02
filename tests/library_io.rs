@@ -4,7 +4,7 @@ use fipe::{
         Limits as InterfaceLimits, ProducerLimits, Profile, ProfileLimits,
         RunLimits, Transport,
     },
-    check, compile,
+    check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     lex::lex,
@@ -132,7 +132,7 @@ effects = (io.read, io.write, io.flush, io.write_all, io.read_exact, io.stdin, i
         check::check(&module, &declarations, &files, check::Options::default())
             .unwrap_or_else(|errors| panic!("{errors:?}"));
     let Outcome::Done(Ok(Value::Seq(results))) =
-        Machine::new(Some(10_000_000)).run(&compile::compile(&unit))
+        Machine::new(Some(10_000_000)).run(&check::program(&unit))
     else {
         panic!("pure io data did not finish");
     };

@@ -127,7 +127,7 @@ fn all_four_rich_presentations_have_one_owner_and_truthful_maps() {
             fipe::check::Options::default(),
         )
         .unwrap();
-        let program = fipe::compile::compile(&unit);
+        let program = fipe::check::program(&unit);
         assert!(matches!(
             fipe::vm::Machine::new(Some(10_000)).run(&program),
             fipe::embed::Outcome::Done(Ok(fipe::value::Value::Int(10)))
@@ -745,7 +745,7 @@ fn direct_signature_labels_and_actual_patterns_share_a_slot_without_name_guessin
             fipe::check::Options::default(),
         )
         .unwrap();
-        let program = fipe::compile::compile(&unit);
+        let program = fipe::check::program(&unit);
         assert!(matches!(
             fipe::vm::Machine::new(Some(10_000)).run(&program),
             fipe::embed::Outcome::Done(Ok(fipe::value::Value::Int(1)))

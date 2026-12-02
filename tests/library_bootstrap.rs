@@ -1,5 +1,5 @@
 use fipe::{
-    check, compile,
+    check,
     decl::Declarations,
     embed::Outcome,
     lex::lex,
@@ -107,7 +107,7 @@ fn run(
     )
     .unwrap_or_else(|errors| panic!("{errors:?}"));
     let result = Machine::new(Some(100_000_000))
-        .run_with_input(&compile::compile(&unit), Value::text(input))
+        .run_with_input(&check::program(&unit), Value::text(input))
         .unwrap();
     let Outcome::Done(Ok(value)) = result else {
         panic!("expected a value without Request or Fault: {result:?}");

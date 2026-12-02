@@ -317,7 +317,7 @@ fn receiver_protocol_adapter_is_admitted_and_equals_the_ordinary_machine() {
     let ast = fipe::parse::parse(fipe::lex::lex(text)).unwrap();
     let unit =
         check::check(&ast, &header(), &[], check::Options::default()).unwrap();
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let mut ordinary = Machine::new(Some(10_000_000));
     let mut expected = ordinary.run(&program);
     while let Outcome::Request(Request::Call { arguments, .. }) = expected {
@@ -342,7 +342,7 @@ fn ordinary_lines(
                 panic!("no file modules are used")
             };
             assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-            let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+            let program = fipe::check::program(report.unit.as_ref().unwrap());
             machine.run(&program)
         })
         .collect()

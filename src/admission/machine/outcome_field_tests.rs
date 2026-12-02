@@ -16,6 +16,7 @@ fn ordinary_constructors_cannot_change_an_unused_type_argument() {
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(crate::admission::RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let program = &compiled.program;

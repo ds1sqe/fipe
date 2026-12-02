@@ -4,7 +4,6 @@ use crate::hir::Derived;
 use crate::{
     hir,
     mir::{self, Operand, Rvalue, Statement, Terminator},
-    typed::contract::host::HostTables,
 };
 use alloc::{collections::BTreeMap, vec::Vec};
 
@@ -274,102 +273,16 @@ impl<'l, 'a> Builder<'l, 'a> {
         target: &hir::Implementation,
         mut operation: hir::host::Operation,
     ) -> super::Lowered<()> {
-        let result = (|| {
-            let tables = self.lowering.tables;
-            let host = HostTables::read(&tables.host);
-            for (index, usage) in host.uses.iter().enumerate() {
-                self.lowering.charge(0, 0, 1)?;
-                if usage.node != node {
-                    continue;
-                }
-                let member = &usage.usage.source.member;
-                let origin = if member.origin == crate::resolve::Origin::This {
-                    &usage.origin
-                } else {
-                    &member.origin
-                };
-                let mut matched = false;
-                for selected in &host.targets {
-                    let size = |origin: &crate::resolve::Origin| match origin {
-                        crate::resolve::Origin::Host(name)
-                        | crate::resolve::Origin::File(name) => name.len(),
-                        _ => 0,
-                    };
-                    self.lowering.charge(
-                        0,
-                        0,
-                        u64::try_from(size(&selected.origin).max(size(origin)))
-                            .map_err(|_| crate::meter::RunBound::Work)?
-                            .checked_add(1)
-                            .ok_or(crate::meter::RunBound::Work)?,
-                    )?;
-                    if &selected.origin != origin
-                        || selected.site != member.declaration
-                    {
-                        continue;
-                    }
-                    matched = match (&selected.target, target) {
-                        (
-                            hir::Implementation::Declared(a),
-                            hir::Implementation::Declared(b),
-                        )
-                        | (
-                            hir::Implementation::Definition {
-                                index: a, ..
-                            },
-                            hir::Implementation::Definition {
-                                index: b, ..
-                            },
-                        ) => a == b,
-                        _ => false,
-                    };
-                    if matched {
-                        break;
-                    }
-                }
-                if matched {
-                    self.record_contract(
-                        hir::host::BodyUse::Node(index),
-                        &operation,
-                    )?;
-                }
-            }
-            Ok(())
-        })();
+        let result = self.lowering.tables.host.record_contract_target(
+            node,
+            target,
+            &operation,
+            &mut self.host_uses,
+            self.lowering.admission_meter.as_ref(),
+            &mut |nodes, edges, work| self.lowering.charge(nodes, edges, work),
+        );
         hir::host::drain_operation(&mut operation);
         result
-    }
-
-    fn record_contract(
-        &mut self,
-        reference: hir::host::BodyUse,
-        operation: &hir::host::Operation,
-    ) -> super::Lowered<()> {
-        for known in &self.host_uses {
-            self.lowering.charge(0, 0, 1)?;
-            if known.reference == reference
-                && crate::capture::same(
-                    &known.operation,
-                    operation,
-                    self.lowering.admission_meter.as_ref(),
-                )?
-            {
-                return Ok(());
-            }
-        }
-        self.lowering.charge(1, 1, 1)?;
-        let operation = match &self.lowering.admission_meter {
-            Some(meter) => crate::capture::copier::Copier {
-                meter: alloc::rc::Rc::clone(meter),
-            }
-            .operation(operation)?,
-            None => operation.clone(),
-        };
-        self.host_uses.push(hir::host::BodyRecord {
-            reference,
-            operation,
-        });
-        Ok(())
     }
 
     pub(super) fn record_contract_call(
@@ -419,21 +332,15 @@ impl<'l, 'a> Builder<'l, 'a> {
                     self.record_walked_contracts(&[member])?;
                 }
                 mir::Callee::Dispatch { member, .. } => {
-                    let tables = self.lowering.tables;
-                    let host = HostTables::read(&tables.host);
-                    for (index, usage) in host.rows.iter().enumerate() {
-                        self.lowering.charge(0, 0, 1)?;
-                        if usage.dispatch == *member {
-                            self.record_contract(
-                                hir::host::BodyUse::Row(index),
-                                &hir::host::Operation::DynamicRow {
-                                    dispatch: usage.dispatch,
-                                    row: usage.row,
-                                    block: self.current,
-                                },
-                            )?;
-                        }
-                    }
+                    self.lowering.tables.host.record_dispatch_contracts(
+                        *member,
+                        self.current,
+                        &mut self.host_uses,
+                        self.lowering.admission_meter.as_ref(),
+                        &mut |nodes, edges, work| {
+                            self.lowering.charge(nodes, edges, work)
+                        },
+                    )?;
                 }
                 mir::Callee::Value(_) => (),
             }
@@ -445,35 +352,14 @@ impl<'l, 'a> Builder<'l, 'a> {
         &mut self,
         labels: &[&str],
     ) -> super::Lowered<()> {
-        let tables = self.lowering.tables;
-        let host = HostTables::read(&tables.host);
-        for (index, usage) in host.rows.iter().enumerate() {
-            let label = tables.dispatch[usage.dispatch].label.as_str();
-            let comparisons = label
-                .len()
-                .checked_add(1)
-                .and_then(|n| n.checked_mul(labels.len()))
-                .ok_or(crate::meter::RunBound::Work)?;
-            self.lowering.charge(
-                0,
-                0,
-                u64::try_from(comparisons)
-                    .map_err(|_| crate::meter::RunBound::Work)?
-                    .checked_add(1)
-                    .ok_or(crate::meter::RunBound::Work)?,
-            )?;
-            if labels.contains(&label) {
-                self.record_contract(
-                    hir::host::BodyUse::Row(index),
-                    &hir::host::Operation::WalkedRow {
-                        dispatch: usage.dispatch,
-                        row: usage.row,
-                        block: self.current,
-                    },
-                )?;
-            }
-        }
-        Ok(())
+        self.lowering.tables.host.record_walked_contracts(
+            self.lowering.tables,
+            labels,
+            self.current,
+            &mut self.host_uses,
+            self.lowering.admission_meter.as_ref(),
+            &mut |nodes, edges, work| self.lowering.charge(nodes, edges, work),
+        )
     }
 
     pub(super) fn record_contract_row(
@@ -482,20 +368,14 @@ impl<'l, 'a> Builder<'l, 'a> {
         row: usize,
         mut operation: hir::host::Operation,
     ) -> super::Lowered<()> {
-        let result = (|| {
-            let tables = self.lowering.tables;
-            let host = HostTables::read(&tables.host);
-            for (index, usage) in host.rows.iter().enumerate() {
-                self.lowering.charge(0, 0, 1)?;
-                if usage.dispatch == dispatch && usage.row == row {
-                    self.record_contract(
-                        hir::host::BodyUse::Row(index),
-                        &operation,
-                    )?;
-                }
-            }
-            Ok(())
-        })();
+        let result = self.lowering.tables.host.record_contract_row(
+            dispatch,
+            row,
+            &operation,
+            &mut self.host_uses,
+            self.lowering.admission_meter.as_ref(),
+            &mut |nodes, edges, work| self.lowering.charge(nodes, edges, work),
+        );
         hir::host::drain_operation(&mut operation);
         result
     }

@@ -182,7 +182,7 @@ fn higher_order_guard_carrier(terminal_mapping: bool) {
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     let mut control = Machine::new(None);
     control.begin(&executed);
     let mut calls = 0;

@@ -167,7 +167,7 @@ fn an_exhausted_compile_budget_leaves_the_entry_open() {
     assert_eq!(unit.plan.len(), 1);
     assert_eq!(unit.plan[0].reason, hir::Reason::CompileBudget);
     // Open, so it is tested when it runs.
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let mut machine = fipe::vm::Machine::new(Some(1 << 20));
     assert!(matches!(machine.run(&program), Outcome::Done(Ok(_))));
 }
@@ -210,7 +210,7 @@ fn no_compile_entry_reaches_a_body_once_settled() {
     let mut session = session(&PRIME);
     let report = line(&mut session, "p: Prime = 7");
     let unit = report.unit.unwrap();
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let tables = unit.tables();
     for body in &program.bodies {
         for block in &body.blocks {
@@ -237,7 +237,7 @@ const SIEVE: [&str; 2] = [
 ];
 
 fn run(unit: &hir::Unit) -> fipe::value::Value {
-    let program = fipe::compile::compile(unit);
+    let program = fipe::check::program(unit);
     match fipe::vm::Machine::new(Some(1 << 20)).run(&program) {
         Outcome::Done(Ok(value)) => value,
         other => panic!("{other:?}"),
@@ -303,7 +303,7 @@ fn a_compile_demand_is_prepared_and_exact_for_later_lines() {
     let unit = report.unit.unwrap();
     // One machine runs a session's lines; its globals are their values.
     let mut machine = fipe::vm::Machine::new(Some(1 << 20));
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     assert!(matches!(machine.run(&program), Outcome::Done(Ok(_))));
     assert!(unit.tables().prepared.values().any(|constant| matches!(
         constant,
@@ -327,7 +327,7 @@ fn a_compile_demand_is_prepared_and_exact_for_later_lines() {
         )
     );
     let report = line(&mut session, "primes | len");
-    let program = fipe::compile::compile(&report.unit.unwrap());
+    let program = fipe::check::program(&report.unit.unwrap());
     assert_eq!(
         machine.run(&program),
         Outcome::Done(Ok(fipe::value::Value::Int(25)))
@@ -420,7 +420,7 @@ fn run_lines(session: &mut Session, lines: &[&str]) -> fipe::value::Value {
     for text in lines {
         let report = line(session, text);
         assert_eq!(report.diagnostics, [], "{text}");
-        let program = fipe::compile::compile(&report.unit.unwrap());
+        let program = fipe::check::program(&report.unit.unwrap());
         match machine.run(&program) {
             Outcome::Done(Ok(value)) => last = value,
             other => panic!("{text}: {other:?}"),

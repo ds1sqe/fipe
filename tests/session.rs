@@ -3,7 +3,7 @@ mod common;
 use common::host::host;
 use fipe::{
     ast::{Entry, ExprKind},
-    compile,
+    check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     resolve::{Origin, Reason, Target},
@@ -155,7 +155,7 @@ fn run_file_identity_line(
         }
     };
     assert_eq!(report.diagnostics, [], "{text}");
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     let Outcome::Done(Ok(value)) = machine.run(&program) else {
         panic!("failed run: {text}")
     };
@@ -1775,7 +1775,7 @@ fn run_recovery_line(
     text: &str,
 ) -> Value {
     let report = ok(session, text);
-    let program = compile::compile(
+    let program = check::program(
         report
             .unit
             .as_ref()
@@ -1876,7 +1876,7 @@ fn recovery_preparation_preserves_earlier_defaults_and_weak_queries() {
         Value::Int(14)
     );
     let reordered = ok(&mut session, "r = R { c: 0, a: 3 }");
-    let program = compile::compile(reordered.unit.as_ref().unwrap());
+    let program = check::program(reordered.unit.as_ref().unwrap());
     assert!(matches!(
         machine.run(&program),
         Outcome::Done(Ok(Value::Unit))
@@ -1966,7 +1966,7 @@ fn recovery_preparation_keeps_physical_default_order_for_private_fields() {
             .any(|fields| fields == &[1, 0]),
         "actual private/public physical reordering required"
     );
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     assert!(matches!(
         machine.run(&program),
         Outcome::Done(Ok(Value::Unit))
@@ -1992,7 +1992,7 @@ fn recovery_pattern_with_live_reader_refuses_unemitted_equality() {
         "choose: Local -> Integer = { 1 => 7, _ => 0 }",
     );
     let earlier = ok(&mut session, "choose (Local 0)");
-    let earlier_program = compile::compile(earlier.unit.as_ref().unwrap());
+    let earlier_program = check::program(earlier.unit.as_ref().unwrap());
     assert!(matches!(
         machine.run(&earlier_program),
         Outcome::Done(Ok(Value::Int(7)))
@@ -2085,13 +2085,13 @@ fn owner_member_survives_accepted_lines_clone_withdraw_and_redefinition() {
     let report = ok(&mut session, "x: W<Integer> = W 1");
     assert!(report.accepted.is_some());
     assert!(matches!(
-        machine.run(&compile::compile(report.unit.as_ref().unwrap())),
+        machine.run(&check::program(report.unit.as_ref().unwrap())),
         Outcome::Done(Ok(Value::Unit))
     ));
     let mut cloned = session.clone();
     let report = ok(&mut session, "x.call");
     let call = report.accepted.unwrap();
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     assert!(matches!(
         owner_answer(&mut machine, &program, Value::text("wrong")),
         Outcome::Done(Err(fipe::vm::Fault {
@@ -2102,14 +2102,14 @@ fn owner_member_survives_accepted_lines_clone_withdraw_and_redefinition() {
     machine.withdraw(&session.withdraw(call).unwrap());
     run_recovery_line(&mut session, &mut machine, "x: W<String> = W \"new\"");
     let report = ok(&mut session, "x.call");
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     assert!(matches!(
         owner_answer(&mut machine, &program, Value::text("right")),
         Outcome::Done(Ok(Value::Int(1)))
     ));
     let report = done(cloned.query("v: W<Integer> = W 1\nv.call"));
     assert_eq!(report.diagnostics, []);
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     let mut clone_machine = Machine::new(Some(100_000));
     assert!(matches!(
         owner_answer(&mut clone_machine, &program, Value::text("wrong")),
@@ -2129,7 +2129,7 @@ fn owner_member_import_uses_the_same_file_scheme_and_owner() {
     );
     let report = done(session.reply(Reply::File(Some(file.into()))));
     assert_eq!(report.diagnostics, []);
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     for wrong in [true, false] {
         let mut machine = Machine::new(Some(100_000));
         let result = owner_answer(
@@ -2180,7 +2180,7 @@ fn receiver_adapter_old_alias_survives_repeated_withdrawal_and_row_reuse() {
     );
     let mut implementation = report.accepted.unwrap();
     let Outcome::Done(Ok(old @ Value::Function(_))) =
-        machine.run(&compile::compile(report.unit.as_ref().unwrap()))
+        machine.run(&check::program(report.unit.as_ref().unwrap()))
     else {
         panic!("old partial")
     };
@@ -2188,7 +2188,7 @@ fn receiver_adapter_old_alias_survives_repeated_withdrawal_and_row_reuse() {
         machine.withdraw(&session.withdraw(implementation).unwrap());
         let report = ok(&mut session, &format!("impl M {{ op = a b self => self.n + a * 10 + b + {extra} }}\n(f, ignored) = host.load ()\n((M 2).op 3 4, f 3 4)"));
         implementation = report.accepted.unwrap();
-        let program = compile::compile(report.unit.as_ref().unwrap());
+        let program = check::program(report.unit.as_ref().unwrap());
         let Outcome::Request(Request::Call {
             declaration,
             arguments,
@@ -2221,11 +2221,11 @@ fn bound_member_witnesses_follow_later_session_calls_and_withdrawal() {
     let mut session = Session::new(declarations);
     let mut machine = Machine::new(Some(100_000));
     let setup=ok(&mut session,"use host\ntype W<T> { value: T }\nimpl W<a> { op: Self -> a = self => host.get () }\nget = w => w.op");
-    let program = compile::compile(setup.unit.as_ref().unwrap());
+    let program = check::program(setup.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&program), Outcome::Done(Ok(_))));
     let mut fork = session.clone();
     let cloned = ok(&mut fork, "get (W 1)");
-    let fork_program = compile::compile(cloned.unit.as_ref().unwrap());
+    let fork_program = check::program(cloned.unit.as_ref().unwrap());
     assert!(!std::rc::Rc::ptr_eq(&program.tables, &fork_program.tables));
     let mut fork_machine = Machine::new(Some(100_000));
     assert!(matches!(
@@ -2242,7 +2242,7 @@ fn bound_member_witnesses_follow_later_session_calls_and_withdrawal() {
         ("get (W 2)", Value::Int(8)),
     ] {
         let report = ok(&mut session, source);
-        let program = compile::compile(report.unit.as_ref().unwrap());
+        let program = check::program(report.unit.as_ref().unwrap());
         let Outcome::Request(Request::Call {
             declaration,
             arguments,
@@ -2285,7 +2285,7 @@ fn receiver_adapter_stored_callable_resolves_weak_session_result_on_later_call()
             !stored.typed.as_ref().unwrap().session_variables.is_empty(),
             "pattern binding must actually weaken the stored result"
         );
-        let program = compile::compile(stored.unit.as_ref().unwrap());
+        let program = check::program(stored.unit.as_ref().unwrap());
         let Outcome::Request(Request::Call {
             declaration,
             arguments,
@@ -2329,7 +2329,7 @@ fn receiver_adapter_stored_callable_resolves_weak_session_result_on_later_call()
         ));
 
         let later = ok(&mut session, "x: Integer = f 3 4\nx");
-        let program = compile::compile(later.unit.as_ref().unwrap());
+        let program = check::program(later.unit.as_ref().unwrap());
         let tables = program.tables.borrow();
         let Some(fipe::hir::Type::Meaning { index, arguments }) =
             &tables.session_meanings[slot]
@@ -2378,7 +2378,7 @@ fn expanded_callable_setup(depth: usize) -> (Session, Machine) {
             &mut session,
             &format!("x{} = host.grow x{index}", index + 1),
         );
-        let program = compile::compile(report.unit.as_ref().unwrap());
+        let program = check::program(report.unit.as_ref().unwrap());
         assert!(!program.tables.borrow().has_resources);
         let Outcome::Request(Request::Call {
             declaration,
@@ -2415,7 +2415,7 @@ fn expanded_callable_capture(
     guarded: bool,
 ) -> (fipe::mir::Program, u64) {
     let report = ok(session, text);
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     assert!(!program.tables.borrow().has_resources);
     let Outcome::Request(Request::Call {
         declaration,
@@ -2495,7 +2495,7 @@ fn expanded_callable_capture(
 
 fn expanded_callable_open_alias(session: &mut Session, machine: &mut Machine) {
     let report = ok(session, "open = f 3\nhost.save (f, open)");
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     let Outcome::Request(Request::Call {
         declaration,
         arguments,
@@ -2550,7 +2550,7 @@ fn expanded_callable_open_alias(session: &mut Session, machine: &mut Machine) {
         Outcome::Done(Ok(Value::Unit))
     ));
     let report = ok(session, "open 4");
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     let Outcome::Request(Request::Call {
         declaration,
         arguments,
@@ -2640,7 +2640,7 @@ fn expanded_callable_depth_boundary(
 
 fn expanded_callable_factory(session: &mut Session, machine: &mut Machine) {
     let report = ok(session, "factory: () -> Small -> Integer -> Integer = _ => f\nhost.save factory");
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     let Outcome::Request(Request::Call {
         declaration,
         arguments,
@@ -2745,7 +2745,7 @@ fn receiver_adapter_expanded_callable_copy_is_budgeted_at_each_transition() {
     let mut deep_program = None;
     for (session, machine) in [(&mut shallow, &mut sm), (&mut deep, &mut dm)] {
         let report = ok(session, "transferred 3 4");
-        let program = compile::compile(report.unit.as_ref().unwrap());
+        let program = check::program(report.unit.as_ref().unwrap());
         let Outcome::Request(Request::Call {
             declaration,
             arguments,
@@ -2785,7 +2785,7 @@ fn host_default_late_writes_survive_failed_line_then_healthy_retry_and_clone() {
     let mut session = Session::new(declarations);
     let imported = ok(&mut session, "use probe");
     let import_program =
-        compile::compile(imported.unit.as_ref().expect("import Unit"));
+        check::program(imported.unit.as_ref().expect("import Unit"));
     let mut control = session.clone();
     let before: Vec<_> = session.lines().map(String::from).collect();
     let rejected = done(session.line("bad: Bool = probe.A.f ()"));
@@ -2805,7 +2805,7 @@ fn host_default_late_writes_survive_failed_line_then_healthy_retry_and_clone() {
         let healthy = ok(candidate, "probe.A.f ()");
         assert!(healthy.accepted.is_some());
         let program =
-            compile::compile(healthy.unit.as_ref().expect("healthy Unit"));
+            check::program(healthy.unit.as_ref().expect("healthy Unit"));
         let mut outcome = machine.run(&program);
         for value in [7, 8] {
             let Outcome::Request(Request::Call {
@@ -2836,14 +2836,14 @@ fn default_replay_witnesses_survive_session_clone_and_withdrawal() {
     declarations.module("host", "pub get: () -> a\npub type W<T> { pub value: T }\nimpl W<a> { op: Self -> a = self => get () }\npub type R<T> { pub w: W<T>, pub result: T = w.op }\npub after: Integer -> Integer\n").unwrap();
     let mut session = Session::new(declarations);
     let setup = ok(&mut session, "use host\nmake = w => host.R { w: w }");
-    let setup_program = compile::compile(setup.unit.as_ref().unwrap());
+    let setup_program = check::program(setup.unit.as_ref().unwrap());
     for mut branch in [session.clone(), session] {
         let mut machine = Machine::new(Some(100_000));
         assert!(matches!(machine.run(&setup_program), Outcome::Done(Ok(_))));
         for valid in [true, false, true] {
             let report =
                 ok(&mut branch, "r = make (host.W 1)\nhost.after r.result");
-            let program = compile::compile(report.unit.as_ref().unwrap());
+            let program = check::program(report.unit.as_ref().unwrap());
             let Outcome::Request(Request::Call {
                 declaration,
                 arguments,
@@ -2949,7 +2949,7 @@ fn exercise_default_session_fix(
 ) {
     use fipe::hir::Type as IrType;
     let later = ok(branch, "x: Integer = f ()\nhost.after x");
-    let program = compile::compile(later.unit.as_ref().unwrap());
+    let program = check::program(later.unit.as_ref().unwrap());
     let tables = program.tables.borrow();
     let Some(IrType::Meaning { index, arguments }) =
         &tables.session_meanings[slot]
@@ -3042,7 +3042,7 @@ fn default_callable_keeps_unfixed_session_witness_until_later_fix() {
     declarations.module("host", "pub type W<T> { pub value: T }\npub open: W<Integer> -> W<a>\npub get: () -> a\npub save: a -> ()\nimpl W<a> { op: Self -> a = self => get () }\npub type R<T> { pub w: W<T>, pub later: () -> T = (_ => w.op) }\npub after: Integer -> Integer\n").unwrap();
     let mut session = Session::new(declarations);
     let setup = ok(&mut session, "use host\nmake = w => host.R { w: w }");
-    let setup_program = compile::compile(setup.unit.as_ref().unwrap());
+    let setup_program = check::program(setup.unit.as_ref().unwrap());
     for mut branch in [session.clone(), session] {
         let mut machine = Machine::new(Some(100_000));
         assert!(matches!(machine.run(&setup_program), Outcome::Done(Ok(_))));
@@ -3051,7 +3051,7 @@ fn default_callable_keeps_unfixed_session_witness_until_later_fix() {
             !opened.typed.as_ref().unwrap().session_variables.is_empty(),
             "the opened receiver really has an unresolved Session argument"
         );
-        let open_program = compile::compile(opened.unit.as_ref().unwrap());
+        let open_program = check::program(opened.unit.as_ref().unwrap());
         let Outcome::Request(Request::Call {
             declaration,
             arguments,
@@ -3075,7 +3075,7 @@ fn default_callable_keeps_unfixed_session_witness_until_later_fix() {
         ));
 
         let stored = ok(&mut branch, "[f] = [(make w).later]\nhost.save f");
-        let stored_program = compile::compile(stored.unit.as_ref().unwrap());
+        let stored_program = check::program(stored.unit.as_ref().unwrap());
         let Outcome::Request(Request::Call {
             declaration,
             arguments,
@@ -3151,7 +3151,7 @@ fn prior_line_defaults_keep_binding_sites_across_shadow_clone_and_withdrawal() {
         let shadow = ok(&mut session, "keep = 99");
         let token = shadow.accepted.unwrap();
         assert_eq!(
-            machine.run(&compile::compile(shadow.unit.as_ref().unwrap())),
+            machine.run(&check::program(shadow.unit.as_ref().unwrap())),
             Outcome::Done(Ok(Value::Unit))
         );
         if evaluate_shadowed {
@@ -3218,7 +3218,7 @@ fn receiver_locator_keeps_live_bound_reads_and_discards_removed_rows_before_reus
     let tail = ok(&mut session,
         "type Gone { n: Integer }\nimpl Gone { op = a b self => self.n + a * 10 + b + 1000 }\nmake (Gone 1)");
     let mut token = tail.accepted.unwrap();
-    let program = compile::compile(tail.unit.as_ref().unwrap());
+    let program = check::program(tail.unit.as_ref().unwrap());
     assert!(matches!(
         machine.run(&program),
         Outcome::Done(Ok(Value::Function(_)))
@@ -3267,7 +3267,7 @@ fn receiver_locator_keeps_live_bound_reads_and_discards_removed_rows_before_reus
         let report = ok(&mut session, &format!(
             "type Gone {{ n: Integer }}\nimpl Gone {{ op = a b self => self.n + a * 10 + b + {extra} }}\n(later (), (make (Gone 1)) ())"));
         token = report.accepted.unwrap();
-        let program = compile::compile(report.unit.as_ref().unwrap());
+        let program = check::program(report.unit.as_ref().unwrap());
         assert!(removed.iter().any(|old| program.receiver_adapters.iter().any(|new| old.member == new.member && old.row == new.row)), "the replacement must actually reuse a removed locator's row position");
         assert_eq!(
             machine.run(&program),
@@ -3529,7 +3529,7 @@ fn create_session_guard(
         SESSION_GUARD_SETUP,
         "stage1 setup admission",
     );
-    let setup_program = compile::compile(setup.unit.as_ref().unwrap());
+    let setup_program = check::program(setup.unit.as_ref().unwrap());
     assert!(
         matches!(machine.run(&setup_program), Outcome::Done(Ok(_))),
         "stage1 setup runtime"
@@ -3543,7 +3543,7 @@ fn create_session_guard(
         !weak.typed.as_ref().unwrap().session_variables.is_empty(),
         "stage2 actual weak variables"
     );
-    let weak_program = compile::compile(weak.unit.as_ref().unwrap());
+    let weak_program = check::program(weak.unit.as_ref().unwrap());
     assert!(
         matches!(machine.run(&weak_program), Outcome::Done(Ok(_))),
         "stage2 weak value construction"
@@ -3553,7 +3553,7 @@ fn create_session_guard(
         SESSION_GUARD_STORE,
         "stage3 guard store admission",
     );
-    let program = compile::compile(stored.unit.as_ref().unwrap());
+    let program = check::program(stored.unit.as_ref().unwrap());
     let Outcome::Request(Request::Call {
         declaration,
         arguments,
@@ -3616,7 +3616,7 @@ fn session_guard_clone_isolation(
         "fixed: [host.Box<Integer>; 2] = boxes",
         "stage4 metadata clone fix",
     );
-    let fork_program = compile::compile(forked.unit.as_ref().unwrap());
+    let fork_program = check::program(forked.unit.as_ref().unwrap());
     let original = machine.program().unwrap();
     assert!(
         !std::rc::Rc::ptr_eq(&original.tables, &fork_program.tables),
@@ -3842,7 +3842,7 @@ fn exercise_session_guard_fix(
         SESSION_GUARD_FIX_CALL,
         "stage5 fixing/invocation admission",
     );
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     assert_session_guard_fixed_slot(&program.tables.borrow(), saved.slot);
     machine.begin(&program);
     let joined = machine.program().unwrap();
@@ -4336,7 +4336,7 @@ fn create_session_empty_guard(
     let setup =
         session_guard_line(session, SESSION_EMPTY_SETUP, "empty stage1 setup");
     assert!(matches!(
-        machine.run(&compile::compile(setup.unit.as_ref().unwrap())),
+        machine.run(&check::program(setup.unit.as_ref().unwrap())),
         Outcome::Done(Ok(_))
     ));
     let weak = session_guard_line(
@@ -4346,7 +4346,7 @@ fn create_session_empty_guard(
     );
     assert!(!weak.typed.as_ref().unwrap().session_variables.is_empty());
     assert!(matches!(
-        machine.run(&compile::compile(weak.unit.as_ref().unwrap())),
+        machine.run(&check::program(weak.unit.as_ref().unwrap())),
         Outcome::Done(Ok(_))
     ));
     let produced = session_guard_line(
@@ -4354,7 +4354,7 @@ fn create_session_empty_guard(
         SESSION_EMPTY_PRODUCE,
         "empty stage3 producer admission",
     );
-    let program = compile::compile(produced.unit.as_ref().unwrap());
+    let program = check::program(produced.unit.as_ref().unwrap());
     machine.begin(&program);
     let joined = machine.program().unwrap();
     let test = session_guard_source_test(joined);
@@ -4614,7 +4614,7 @@ fn exercise_session_empty_fix(
         SESSION_EMPTY_FIX_CALL,
         "empty stage4 fixing/ordinary loaded admission",
     );
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     machine.begin(&program);
     let joined = machine.program().unwrap();
     assert_eq!(session_guard_source_test(joined), saved.test);
@@ -4972,7 +4972,7 @@ fn create_owned_session_meaning(
         "owned meaning setup admission",
     );
     assert!(matches!(
-        machine.run(&compile::compile(setup.unit.as_ref().unwrap())),
+        machine.run(&check::program(setup.unit.as_ref().unwrap())),
         Outcome::Done(Ok(_))
     ));
     let weak = session_guard_line(
@@ -4982,7 +4982,7 @@ fn create_owned_session_meaning(
     );
     assert!(!weak.typed.as_ref().unwrap().session_variables.is_empty());
     assert!(matches!(
-        machine.run(&compile::compile(weak.unit.as_ref().unwrap())),
+        machine.run(&check::program(weak.unit.as_ref().unwrap())),
         Outcome::Done(Ok(_))
     ));
     let stored = session_guard_line(
@@ -4990,7 +4990,7 @@ fn create_owned_session_meaning(
         SESSION_GUARD_STORE,
         "owned meaning guard creation admission",
     );
-    let program = compile::compile(stored.unit.as_ref().unwrap());
+    let program = check::program(stored.unit.as_ref().unwrap());
     let outcome = machine.run(&program);
     println!("OWNED_SESSION_CREATION outcome={outcome:?}");
     let Outcome::Request(Request::Call {
@@ -5631,7 +5631,7 @@ fn fix_owned_session_partial(session: &mut Session, machine: &mut Machine) {
         "owned Session fixed array admission",
     );
     assert!(matches!(
-        machine.run(&compile::compile(fix.unit.as_ref().unwrap())),
+        machine.run(&check::program(fix.unit.as_ref().unwrap())),
         Outcome::Done(Ok(_))
     ));
 }
@@ -5648,7 +5648,7 @@ fn owned_session_partial_case(fixed: bool) {
         "owned Session partial driver admission",
     );
     assert!(matches!(
-        machine.run(&compile::compile(driver.unit.as_ref().unwrap())),
+        machine.run(&check::program(driver.unit.as_ref().unwrap())),
         Outcome::Done(Ok(_))
     ));
     if fixed {
@@ -5659,7 +5659,7 @@ fn owned_session_partial_case(fixed: bool) {
         if fixed { "run fixed\n" } else { "run boxes\n" },
         "owned Session partial call admission",
     );
-    let program = compile::compile(call.unit.as_ref().unwrap());
+    let program = check::program(call.unit.as_ref().unwrap());
     machine.set_budget(None);
     let warm = run_owned_session_partial(
         &mut machine,
@@ -5783,12 +5783,12 @@ fn an_alias_import_does_not_initialize_a_cached_unrelated_query_module() {
     assert!(report.diagnostics.is_empty());
     let mut machine = Machine::new(Some(10_000));
     assert!(matches!(
-        machine.run(&compile::compile(report.unit.as_ref().unwrap())),
+        machine.run(&check::program(report.unit.as_ref().unwrap())),
         Outcome::Done(Ok(_))
     ));
     let report = ok(&mut session, "use alias.n\nn");
     assert!(matches!(
-        machine.run(&compile::compile(report.unit.as_ref().unwrap())),
+        machine.run(&check::program(report.unit.as_ref().unwrap())),
         Outcome::Done(Ok(Value::Int(7)))
     ));
 }
@@ -5810,7 +5810,7 @@ fn grouped_public_children_keep_initialization_and_identity_after_withdrawal() {
         "pub n = counter.next 0\npub type Point { pub x: Integer }".into(),
     ))));
     assert_eq!(report.diagnostics, []);
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     let mut machine = Machine::new(Some(10_000));
     let Outcome::Request(Request::Call {
         declaration,
@@ -5838,7 +5838,7 @@ fn grouped_public_children_keep_initialization_and_identity_after_withdrawal() {
     );
     let report = ok(&mut session, "p: View = alias.child.Point { x: n }\np");
     let Outcome::Done(Ok(value)) =
-        machine.run(&compile::compile(report.unit.as_ref().unwrap()))
+        machine.run(&check::program(report.unit.as_ref().unwrap()))
     else {
         panic!("expected the original Point record without another call")
     };
@@ -5857,7 +5857,7 @@ fn grouped_public_children_keep_initialization_and_identity_after_withdrawal() {
     );
     let shadow = ok(&mut session, "alias = 1\nfrozen");
     assert!(matches!(
-        machine.run(&compile::compile(shadow.unit.as_ref().unwrap())),
+        machine.run(&check::program(shadow.unit.as_ref().unwrap())),
         Outcome::Done(Ok(Value::Int(7)))
     ));
     let refused = done(session.query("use alias.answer"));
@@ -5891,12 +5891,12 @@ fn companion_module_requests_repeat_at_each_depth() {
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
     let mut machine = Machine::new(Some(10_000));
     assert!(matches!(
-        machine.run(&compile::compile(report.unit.as_ref().unwrap())),
+        machine.run(&check::program(report.unit.as_ref().unwrap())),
         Outcome::Done(Ok(_))
     ));
     let report = ok(&mut session, "feature.helper.detail.x");
     assert!(matches!(
-        machine.run(&compile::compile(report.unit.as_ref().unwrap())),
+        machine.run(&check::program(report.unit.as_ref().unwrap())),
         Outcome::Done(Ok(Value::Int(7)))
     ));
 }
@@ -5918,7 +5918,7 @@ fn prelude_identity_follows_session_accept_query_and_withdraw() {
     assert_eq!(first.tables().prelude_namespace, None);
     let mut machine = Machine::new(Some(1 << 20));
     assert!(matches!(
-        machine.run(&compile::compile(&first)),
+        machine.run(&check::program(&first)),
         Outcome::Done(Ok(Value::Unit))
     ));
     let query = done(session.query("1 == 1"));
@@ -5929,7 +5929,7 @@ fn prelude_identity_follows_session_accept_query_and_withdraw() {
     let unit = report.unit.unwrap();
     let builtin = unit.tables().prelude_namespace.unwrap();
     assert_eq!(first.tables().prelude_namespace, Some(builtin));
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let Outcome::Done(Ok(value)) = machine.run(&program) else {
         panic!("native comparison")
     };
@@ -5940,7 +5940,7 @@ fn prelude_identity_follows_session_accept_query_and_withdraw() {
     let unit = ok(&mut session, "1 == 2").unit.unwrap();
     assert_eq!(unit.tables().prelude_namespace, Some(builtin));
     let Outcome::Done(Ok(Value::Record(value))) =
-        machine.run(&compile::compile(&unit))
+        machine.run(&check::program(&unit))
     else {
         panic!("native comparison after withdrawal")
     };
@@ -6001,7 +6001,7 @@ fn a_name_whose_storing_line_was_withdrawn_faults_when_read() {
     let mut accepted = None;
     for text in ["use owner", "x = owner.value", "x = 99"] {
         let report = ok(&mut session, text);
-        let program = compile::compile(report.unit.as_ref().unwrap());
+        let program = check::program(report.unit.as_ref().unwrap());
         assert!(matches!(machine.run(&program), Outcome::Done(Ok(_))));
         accepted = report.accepted;
         history.push(program);
@@ -6015,7 +6015,7 @@ fn a_name_whose_storing_line_was_withdrawn_faults_when_read() {
     let mut forked = session.clone();
     // The session's own machine kept the first `x`.
     let report = ok(&mut session, "x");
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     assert!(matches!(
         machine.run(&program),
         Outcome::Done(Ok(Value::Int(7)))
@@ -6023,7 +6023,7 @@ fn a_name_whose_storing_line_was_withdrawn_faults_when_read() {
     // The fork replays the kept runs; the `x` its line reads is one no
     // replayed run stored.
     let report = ok(&mut forked, "x");
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     let Outcome::Done(Err(fault)) = fork.run(&program) else {
         panic!("the read Faults")
     };

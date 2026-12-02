@@ -110,7 +110,7 @@ fn assert_equal_counts(
         Some("program"),
     )
     .unwrap();
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let mut actual_calls = Vec::new();
     let mut expected = Vec::new();
     let mut script_machine = CheckedMachine::new(profile(), Some(1_000_000));
@@ -168,7 +168,7 @@ fn assert_equal_counts(
             "{line}: {:?}",
             report.diagnostics
         );
-        let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+        let program = fipe::check::program(report.unit.as_ref().unwrap());
         assert_eq!(
             checked(&mut machine, &code, &mut actual_calls).unwrap(),
             legacy(&mut old, &program, &mut expected),
@@ -423,7 +423,7 @@ fn native_outcome_passthroughs_keep_data_arguments_complete() {
         Some("program"),
     )
     .unwrap();
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let input = Value::text("1 + 2\na b\n");
     let expected = Machine::new(Some(1_000_000))
         .run_with_input(&program, input.clone())
@@ -602,7 +602,7 @@ fn input_callable_outcomes_keep_legacy_results_through_copies() {
                 "{text}: {:?}",
                 report.diagnostics
             );
-            let program = fipe::compile::compile(&report.unit.unwrap());
+            let program = fipe::check::program(&report.unit.unwrap());
             let mut actual = if index == 2 {
                 machine
                     .run_with_input(&code, input.take().unwrap(), limits)

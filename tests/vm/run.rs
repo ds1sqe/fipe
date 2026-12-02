@@ -2,7 +2,7 @@
 //! machine; render a value in the language's spelling.
 use super::{structural, Declarations, Fault, Machine, Outcome, Value};
 use crate::common::pipeline;
-use fipe::{compile, session::Session};
+use fipe::{check, session::Session};
 
 /// The test budget: enough for every row, too small to wait on a loop.
 pub const BUDGET: u64 = 1 << 20;
@@ -47,7 +47,7 @@ pub fn session(lines: &[&str]) -> Vec<String> {
             let unit = report
                 .unit
                 .unwrap_or_else(|| panic!("{line}: {:?}", report.diagnostics));
-            let program = compile::compile(&unit);
+            let program = check::program(&unit);
             match machine.run(&program) {
                 Outcome::Done(Ok(value)) => {
                     structural::show(&value, &program.tables.borrow())

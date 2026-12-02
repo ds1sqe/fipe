@@ -19,6 +19,7 @@ fn genuine_generic_callable_contexts_keep_integer_and_string_calls_separate() {
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let mut machine = Machine::new(None);
@@ -191,6 +192,7 @@ fn two_hop_body_calls_keep_distinct_inner_contexts_and_recursive_contexts_termin
         let compiled = crate::compile::admission::compile(
             &unit,
             Rc::new(RunMeter::new(RunLimits::default())),
+            crate::capture::requirements,
         )
         .unwrap();
         let mut machine = Machine::new(None);
@@ -366,7 +368,7 @@ fn original_generic_value_thunks_and_written_receiver_adapters_enter_static_cont
         declarations.commands("pub echo: a -> a\npub tick: () -> Integer").unwrap();
         let module=crate::parse::parse(crate::lex::lex(source)).unwrap();
         let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
-        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+        let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default())), crate::capture::requirements).unwrap();
         let mut machine=Machine::new(None);let mut shapes=Vec::new();
         let outcome=crate::vm::retained::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
             shapes.resize_with(program.bodies.len(),||None);
@@ -415,6 +417,7 @@ fn original_open_wrapper_capture_enters_the_actual_callback_context() {
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let mut machine = Machine::new(None);
@@ -585,7 +588,7 @@ fn borrowed_local_sources_follow_reachable_branch_and_constructor_definitions()
     let mut declarations=crate::decl::Declarations::new();declarations.commands("pub echo: a -> a").unwrap();
     let module=crate::parse::parse(crate::lex::lex(source)).unwrap();
     let unit=crate::check::check(&module,&declarations,&[],crate::check::Options::default()).unwrap();
-    let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+    let compiled=crate::compile::admission::compile(&unit,Rc::new(RunMeter::new(RunLimits::default())), crate::capture::requirements).unwrap();
     let mut machine=Machine::new(None);let mut shapes=Vec::new();
     let outcome=crate::vm::retained::evaluate_prepared(&mut machine,&compiled.program,|_,program,mapping| {
         shapes.resize_with(program.bodies.len(),||None);
@@ -684,6 +687,7 @@ fn created_admitted_returned_callables_reach_their_actual_host_context() {
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let mut machine = Machine::new(None);

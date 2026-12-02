@@ -4,7 +4,6 @@ use super::{
     check, host, lex, parse, run::BUDGET, Declarations, Machine, Outcome,
 };
 use fipe::{
-    compile,
     embed::{Reply, Request},
     mir::Program,
     session::Session,
@@ -24,7 +23,7 @@ fn the_values_a_run_stored_are_read_by_definition() {
         check::Options::default(),
     )
     .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(BUDGET));
     assert!(machine.globals().next().is_none(), "nothing ran yet");
     let Outcome::Done(Ok(value)) = machine.run(&program) else {
@@ -105,7 +104,7 @@ fn module_context() -> Program {
         check::Options::default(),
     )
     .unwrap();
-    compile::compile(&unit)
+    check::program(&unit)
 }
 
 #[test]
@@ -140,7 +139,7 @@ fn session_program(session: &mut Session, source: &str) -> Program {
         panic!("no source request")
     };
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-    compile::compile(report.unit.as_ref().unwrap())
+    check::program(report.unit.as_ref().unwrap())
 }
 
 #[test]

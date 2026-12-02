@@ -15,7 +15,7 @@ fn exact_big_range_reserves_both_copies_before_preparation() {
         crate::check::Options::default(),
     )
     .unwrap();
-    let program = compile::compile(&unit);
+    let program = crate::check::program(&unit);
     let mut machine = Machine::new(None);
     let Outcome::Done(Ok(value @ Value::Big(_))) = machine.run(&program) else {
         panic!("genuine large Integer source")

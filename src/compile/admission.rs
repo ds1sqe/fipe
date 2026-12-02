@@ -1,5 +1,5 @@
 //! Private creation-site metadata, produced alongside the original compiler MIR.
-use super::{builder::Builder, Lowering};
+use super::{builder::Builder, Capture, Lowering};
 use crate::codec::codec_struct;
 use crate::meter::{RunBound, RunMeter};
 use crate::value::typework;
@@ -276,6 +276,7 @@ pub fn drain_program(program: &mut mir::Program) {
 pub fn compile(
     unit: &hir::Unit,
     meter: Rc<RunMeter>,
+    capture: Capture,
 ) -> Result<Compiled, RunBound> {
     let tables = unit.tables();
     let mut lowering = Lowering::new(
@@ -294,7 +295,8 @@ pub fn compile(
                 .map(|body| (module, body))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let program = lowering.program(unit, inits, main, unit.input)?;
+    let program =
+        lowering.program(unit, inits, main, unit.input, Some(capture))?;
     finish(program, &mut lowering)
 }
 
@@ -352,8 +354,9 @@ pub fn evaluation(
     node: usize,
     contexts: &[usize],
     meter: Rc<RunMeter>,
+    capture: Capture,
 ) -> Result<Compiled, EvaluationError> {
-    super::lower_evaluation(unit, node, contexts, Some(meter))
+    super::lower_evaluation(unit, node, contexts, Some(meter), capture)
 }
 
 #[cfg(test)]

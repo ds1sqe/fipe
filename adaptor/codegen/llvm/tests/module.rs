@@ -13,7 +13,7 @@ fn program(source: &str) -> fipe::mir::Program {
         check::Options::default(),
     )
     .unwrap();
-    fipe::compile::compile(&unit)
+    fipe::check::program(&unit)
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn resource_program_module_refuses_private_unused_declarations() {
     let checked =
         check::check(&main, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = fipe::compile::compile(&checked);
+    let program = fipe::check::program(&checked);
     assert!(program.tables.borrow().has_resources);
     assert!(program
         .tables

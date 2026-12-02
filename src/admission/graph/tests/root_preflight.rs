@@ -781,6 +781,7 @@ fn capture_parts_require_actual_values_to_match_projected_places() {
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let mut machine = Machine::new(None);

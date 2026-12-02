@@ -11,7 +11,8 @@
 //! open with that reason.
 use super::{Error, Evaluated, Preparation};
 use crate::{
-    compile::{self, Unavailable},
+    capture::requirements,
+    compile::{self, admission::evaluation, Unavailable},
     embed::{Outcome, Request},
     hir, mir,
     resolve::Origin,
@@ -794,12 +795,8 @@ fn evaluate_context(
         });
     }
     let (program, shapes) = if let Some(checked) = checked {
-        match compile::admission::evaluation(
-            unit,
-            node,
-            contexts,
-            checked.context.shared_meter(),
-        ) {
+        let meter = checked.context.shared_meter();
+        match evaluation(unit, node, contexts, meter, requirements) {
             Ok(compiled) => (compiled.program, compiled.shapes),
             Err(compile::admission::EvaluationError::Unavailable(what)) => {
                 return Evaluation::Unavailable(what)
@@ -818,9 +815,9 @@ fn evaluate_context(
         }
     } else {
         let lowered = if contexts.is_empty() {
-            compile::evaluation(unit, node)
+            compile::evaluation(unit, node, requirements)
         } else {
-            compile::contextual_evaluation(unit, node, contexts)
+            compile::contextual_evaluation(unit, node, contexts, requirements)
         };
         match lowered {
             Ok(program) => (program, Vec::new()),

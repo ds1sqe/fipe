@@ -31,6 +31,7 @@ fn genuine_generic_retained_tests_separate_creator_witnesses_and_local_suffixes(
         let compiled = crate::compile::admission::compile(
             &unit,
             Rc::new(RunMeter::new(RunLimits::default())),
+            crate::capture::requirements,
         )
         .unwrap();
         let mut machine = crate::vm::Machine::new(None);

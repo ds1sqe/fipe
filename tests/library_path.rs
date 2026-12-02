@@ -1,5 +1,5 @@
 use fipe::{
-    check, compile,
+    check,
     decl::Declarations,
     embed::Outcome,
     lex::lex,
@@ -33,7 +33,7 @@ fn program(entry: &str) -> fipe::mir::Program {
         check::Options::default(),
     )
     .unwrap_or_else(|errors| panic!("{entry}: {errors:?}"));
-    compile::compile(&unit)
+    check::program(&unit)
 }
 
 fn assert_true(entry: &str) {
@@ -174,7 +174,7 @@ fn raw_literal_and_runtime_constructors_enforce_both_predicates() {
             check::Options::default(),
         ) {
             let result =
-                Machine::new(Some(20_000_000)).run(&compile::compile(&unit));
+                Machine::new(Some(20_000_000)).run(&check::program(&unit));
             assert!(
                 matches!(result, Outcome::Done(Err(ref fault)) if matches!(fault.reason, Reason::Failed { .. } | Reason::Cast)),
                 "literal constructor: {result:?}"

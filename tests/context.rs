@@ -5,7 +5,6 @@ use common::pipeline::module;
 use fipe::{
     ast::Module,
     check::{self, Context, ContextError, ContextUnit, Options},
-    compile,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     resolve::Origin,
@@ -38,7 +37,7 @@ fn contextual(
 }
 
 fn assert_true(context: &ContextUnit) {
-    let program = compile::compile(&context.unit);
+    let program = check::program(&context.unit);
     let mut machine = Machine::new(Some(1 << 20));
     let Outcome::Done(Ok(value)) = machine.run(&program) else {
         panic!("expected pure successful context")
@@ -212,7 +211,7 @@ fn entry_context_keeps_bindings_but_does_not_run_earlier_main_expressions() {
     let ordinary =
         check::check(&module(original), &declarations, &[], Options::default())
             .unwrap();
-    let program = compile::compile(&ordinary);
+    let program = check::program(&ordinary);
     assert!(matches!(
         Machine::new(Some(1 << 20)).run(&program),
         Outcome::Request(Request::Call { .. })
@@ -240,7 +239,7 @@ fn owner_initializes_once_even_for_constant_fragments_and_two_aliases() {
             Options::default(),
         )
         .unwrap();
-        let program = compile::compile(&context.unit);
+        let program = check::program(&context.unit);
         let mut machine = Machine::new(Some(1 << 20));
         let Outcome::Request(Request::Call { arguments, .. }) =
             machine.run(&program)
@@ -291,7 +290,7 @@ fn helper_runtime_and_compile_faults_keep_actual_foreign_source_spans() {
         ("bar", bar),
     ]);
     let context = contextual("foo", "use bar\nbar.accept (make 7)", &files);
-    let program = compile::compile(&context.unit);
+    let program = check::program(&context.unit);
     let Outcome::Done(Err(fault)) = Machine::new(Some(1 << 20)).run(&program)
     else {
         panic!("expected foreign helper fault")
@@ -332,7 +331,7 @@ fn file_named_main_and_fragment_namespace_are_not_display_label_aliases() {
         ("main", "pub fail: Integer -> Integer = n => n / (n - n)"),
     ]);
     let context = contextual("foo", "use main\nmain.fail 7", &files);
-    let program = compile::compile(&context.unit);
+    let program = check::program(&context.unit);
     let Outcome::Done(Err(fault)) = Machine::new(Some(1 << 20)).run(&program)
     else {
         panic!("expected file fault")
@@ -429,7 +428,7 @@ fn file_prelude_keeps_native_execution_and_bool_identity_in_both_orders() {
                 .unwrap();
             assert_ne!(native, own);
             drop(tables);
-            let program = compile::compile(&context.unit);
+            let program = check::program(&context.unit);
             let Outcome::Done(Ok(Value::Tuple(values))) =
                 Machine::new(Some(1 << 20)).run(&program)
             else {
@@ -457,15 +456,14 @@ fn file_prelude_keeps_native_execution_and_bool_identity_in_both_orders() {
         ] {
             let context = contextual(stem, source, &files);
             assert!(matches!(
-                Machine::new(Some(1 << 20))
-                    .run(&compile::compile(&context.unit)),
+                Machine::new(Some(1 << 20)).run(&check::program(&context.unit)),
                 Outcome::Done(Ok(_))
             ));
         }
         let context = contextual(stem, "True", &files);
         assert!(!context.origins.contains(&Origin::Prelude));
         assert_eq!(context.unit.tables().prelude_namespace, None);
-        let program = compile::compile(&context.unit);
+        let program = check::program(&context.unit);
         let Outcome::Done(Ok(value)) =
             Machine::new(Some(1 << 20)).run(&program)
         else {

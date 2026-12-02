@@ -43,7 +43,7 @@ fn constructed_callback_receiver(known: bool) {
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     let mut control = Machine::new(None);
     let Outcome::Request(crate::embed::Request::Call {
         declaration,
@@ -369,7 +369,7 @@ fn nonprefix_binding_chain(depth: usize, full_quotas: bool) {
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     let mut control = Machine::new(None);
     let Outcome::Request(crate::embed::Request::Call {
         declaration,

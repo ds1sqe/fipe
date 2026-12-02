@@ -301,7 +301,7 @@ fn run(
                 panic!("no file module")
             };
             assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-            let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+            let program = fipe::check::program(report.unit.as_ref().unwrap());
             let mut outcome = machine.run(&program);
             while let Outcome::Request(request) = outcome {
                 let reply = if let Err(error) = host.flush() {

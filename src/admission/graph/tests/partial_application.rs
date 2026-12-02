@@ -20,6 +20,7 @@ fn returned_partial_adapters_project_body_results_without_changing_stored_callab
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let mut fuel = None;
@@ -331,7 +332,7 @@ fn partial_views_preserve_consumed_scalar_witnesses() {
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     let mut control = Machine::new(None);
     control.begin(&executed);
     let mut kinds = Vec::new();

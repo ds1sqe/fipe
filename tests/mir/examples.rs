@@ -1,4 +1,4 @@
-use fipe::{check, compile, decl::Declarations, lex::lex, parse::parse};
+use fipe::{check, decl::Declarations, lex::lex, parse::parse};
 
 /// Every documentation example and every host fixture lowers to a
 /// program the walker accepts; every entered entry is an `Eval` or
@@ -58,7 +58,7 @@ fn documentation_examples_lower_and_walk() {
             check::Options::default(),
         )
         .unwrap_or_else(|errors| panic!("{name}: {errors:?}"));
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         super::walk::check_program(&program);
         let tables = unit.tables();
         let entered: Vec<usize> = program

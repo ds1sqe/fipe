@@ -10,8 +10,8 @@ fn guarded_fallbacks_and_overlapping_bindings_keep_original_order() {
         ] {
             let module = crate::parse::parse(crate::lex::lex(source)).unwrap();
             let unit = crate::check::check(&module, &crate::decl::Declarations::new(), &[], crate::check::Options::default()).unwrap();
-            let ordinary = crate::compile::compile(&unit);
-            let checked = compile(&unit, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let ordinary = crate::check::program(&unit);
+            let checked = compile(&unit, Rc::new(RunMeter::new(RunLimits::default())), crate::capture::requirements).unwrap();
             let mut fuel = None;
             for program in [&ordinary, &checked.program] {
                 let mut machine = Machine::new(None);
@@ -38,8 +38,12 @@ fn long_original_arm_list_uses_bounded_decision_work_instead_of_rust_recursion()
         crate::check::Options::default(),
     )
     .unwrap();
-    let compiled =
-        compile(&unit, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+    let compiled = compile(
+        &unit,
+        Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
+    )
+    .unwrap();
     let mut machine = Machine::new(None);
     let Outcome::Done(Ok(crate::value::Value::Int(511))) =
         machine.run(&compiled.program)
@@ -51,7 +55,7 @@ fn long_original_arm_list_uses_bounded_decision_work_instead_of_rust_recursion()
         ..RunLimits::default()
     }));
     assert!(matches!(
-        compile(&unit, Rc::clone(&limited)),
+        compile(&unit, Rc::clone(&limited), crate::capture::requirements),
         Err(RunBound::Work)
     ));
     assert_eq!(limited.exhausted(), Some(RunBound::Work));
@@ -67,8 +71,12 @@ fn deep_mir_cleanup_drains_one_subtree_without_recursive_drop() {
         crate::check::Options::default(),
     )
     .unwrap();
-    let mut compiled =
-        compile(&unit, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+    let mut compiled = compile(
+        &unit,
+        Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
+    )
+    .unwrap();
     // Cleanup stress only; this modified MIR is never published or run.
     let mut ty = hir::Type::Unit;
     for _ in 0..20_000 {
@@ -108,9 +116,11 @@ fn original_patterns_outcomes_and_literals_keep_output_fuel_and_exact_quotas() {
             crate::check::Options::default(),
         )
         .unwrap();
-        let legacy = crate::compile::compile(&unit);
+        let legacy = crate::check::program(&unit);
         let meter = Rc::new(RunMeter::new(RunLimits::default()));
-        let compiled = compile(&unit, Rc::clone(&meter)).unwrap();
+        let compiled =
+            compile(&unit, Rc::clone(&meter), crate::capture::requirements)
+                .unwrap();
         let mut ordinary = Machine::new(None);
         let Outcome::Done(Ok(expected)) = ordinary.run(&legacy) else {
             panic!("original pure source must finish")
@@ -138,7 +148,12 @@ fn original_patterns_outcomes_and_literals_keep_output_fuel_and_exact_quotas() {
             members: exact.members,
             work: exact.work,
         };
-        assert!(compile(&unit, Rc::new(RunMeter::new(limits))).is_ok());
+        assert!(compile(
+            &unit,
+            Rc::new(RunMeter::new(limits)),
+            crate::capture::requirements
+        )
+        .is_ok());
         for (limits, bound) in [
             (
                 RunLimits {
@@ -170,7 +185,7 @@ fn original_patterns_outcomes_and_literals_keep_output_fuel_and_exact_quotas() {
             ),
         ] {
             assert!(
-                matches!(compile(&unit, Rc::new(RunMeter::new(limits))), Err(actual) if actual == bound)
+                matches!(compile(&unit, Rc::new(RunMeter::new(limits)), crate::capture::requirements), Err(actual) if actual == bound)
             );
         }
     }

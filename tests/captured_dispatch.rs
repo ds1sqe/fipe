@@ -1,7 +1,7 @@
 mod common;
 
 use fipe::{
-    check, compile, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
+    check, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
     value::Prelude, vm::Machine,
 };
 
@@ -67,7 +67,7 @@ fn captured_composite_resource_keeps_identity_and_host_refusal() {
     let module = parse(lex(source)).unwrap();
     let unit =
         check::check(&module, &host, &[], check::Options::default()).unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     for allowed in [true, false] {
         let mut machine = Machine::new(Some(1_000_000));
         assert!(matches!(machine.run(&program), Outcome::Request(_)));

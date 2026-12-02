@@ -3,7 +3,6 @@
 //! uses it.
 use super::{check, lex, parse, run::BUDGET, Declarations, Machine, Outcome};
 use fipe::{
-    compile,
     embed::Reply,
     hir::Tables,
     mir::Program,
@@ -49,7 +48,7 @@ fn program(source: &str) -> Program {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
-    compile::compile(&unit)
+    check::program(&unit)
 }
 
 /// The run of `source`, each host call answered by `replies` in turn.
@@ -220,7 +219,7 @@ fn written_program(
     let unit =
         check::check(&module, declarations, files, check::Options::default())
             .unwrap();
-    compile::compile(&unit)
+    check::program(&unit)
 }
 
 #[test]
@@ -299,7 +298,7 @@ fn supplied_constructor_cache_survives_session_boundaries_and_forks() {
             panic!("checked line")
         };
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-        let program = compile::compile(report.unit.as_ref().unwrap());
+        let program = check::program(report.unit.as_ref().unwrap());
         let mut machine = Machine::new(Some(BUDGET));
         let Outcome::Done(Ok(Value::Record(record))) = machine.run(&program)
         else {
@@ -359,7 +358,7 @@ fn withdrawn_file_constructor_is_rechecked_when_its_source_returns() {
             panic!("checked line")
         };
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-        let program = compile::compile(report.unit.as_ref().unwrap());
+        let program = check::program(report.unit.as_ref().unwrap());
         let mut machine = Machine::new(Some(BUDGET));
         let Outcome::Done(Ok(Value::Record(record))) = machine.run(&program)
         else {

@@ -1,7 +1,7 @@
 extern crate std;
 use super::*;
 use crate::{
-    ast, check, compile, decl::Declarations, hir, lex::lex, mir, parse::parse,
+    ast, check, decl::Declarations, hir, lex::lex, mir, parse::parse,
     resolve::Origin,
 };
 
@@ -157,7 +157,7 @@ fn emitted_calls(
     let unit =
         check::check(&module, declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = crate::check::program(&unit);
     let tables = program.tables.borrow();
     let definition = |label: &str| {
         tables
@@ -351,7 +351,7 @@ fn transitive_calls(
     let unit =
         check::check(&module, declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = crate::check::program(&unit);
     let tables = program.tables.borrow();
     let find = |label: &str| {
         tables

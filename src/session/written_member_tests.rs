@@ -42,8 +42,8 @@ fn every_definition_row_is_delivered_by_both_compilers() {
                 panic!("written definition for {label}")
             };
             assert!(delivered.written_members.as_ref().unwrap().contains(index), "{label}: {:?}", delivered.written_members);
-            let ordinary = crate::compile::compile(&delivered);
-            let checked = crate::compile::admission::compile(&delivered, Rc::new(RunMeter::new(RunLimits::default()))).unwrap();
+            let ordinary = crate::check::program(&delivered);
+            let checked = crate::compile::admission::compile(&delivered, Rc::new(RunMeter::new(RunLimits::default())), crate::capture::requirements).unwrap();
             for program in [&ordinary, &checked.program] {
                 assert!(program.definitions[*index].is_some() || program.globals[*index].is_some(), "{label}");
             }

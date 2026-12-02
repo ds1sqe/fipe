@@ -239,7 +239,7 @@ fn resource_materialized_witness_survives_body_handoff_and_normal_return() {
         host.module("csv", "pub type resource Rd<T>\npub open: Rd<()>\npub fresh: () -> Rd<a>\npub touch: Rd<a> -> Integer").unwrap();
         let module = crate::parse::parse(crate::lex::lex("use csv\nf: csv.Rd<a> -> Integer = x => { y: csv.Rd<a> = csv.fresh ()\n csv.touch y }\ng: csv.Rd<a> -> Integer = x => f x\ng csv.open")).unwrap();
         let unit = crate::check::check(&module, &host, &[], crate::check::Options::default()).unwrap();
-        let program = crate::compile::compile(&unit);
+        let program = crate::check::program(&unit);
         std::eprintln!("HANDOFF checked-program");
         let definition = program.tables.borrow().definitions.iter().position(|definition| definition.label == "g").expect("generic tail caller");
         let body = program.definitions[definition].expect("checked generic body");
@@ -320,7 +320,7 @@ fn last_owner_probe(owner: &'static str, test: &'static str) {
         host.module("csv", "pub type resource Rd<T>\npub open: Rd<()>\npub fresh: () -> Rd<a>\npub touch: Rd<a> -> Integer").unwrap();
         let module = crate::parse::parse(crate::lex::lex("use csv\nf: csv.Rd<a> -> Integer = x => { y: csv.Rd<a> = csv.fresh ()\n csv.touch y }\nf csv.open")).unwrap();
         let unit = crate::check::check(&module, &host, &[], crate::check::Options::default()).unwrap();
-        let program = crate::compile::compile(&unit);
+        let program = crate::check::program(&unit);
         let body = program.bodies.iter().position(|body| body.arity == 1 && body.hidden.len() == 1).expect("checked generic callable, not its value thunk");
         assert_eq!(program.bodies[body].hidden.len(), 1);
         std::eprintln!("OWNER {owner} checked");
@@ -406,7 +406,7 @@ fn resource_data_constructor_cannot_wrap_checked_resource_alias() {
         crate::check::Options::default(),
     )
     .unwrap();
-    let program = crate::compile::compile(&unit);
+    let program = crate::check::program(&unit);
     let mut machine = crate::vm::Machine::new(None);
     assert!(matches!(
         machine.run(&program),
@@ -476,7 +476,7 @@ fn resource_default_build_last_owner_drop() {
         declarations.module("csv", "pub type resource Rd<T>").unwrap();
         let module = crate::parse::parse(crate::lex::lex("use csv\ntype Phantom<T> { value: Bool }\nx: Phantom<csv.Rd<()>> = Phantom\nx")).unwrap();
         let unit = crate::check::check(&module, &declarations, &[], crate::check::Options::default()).unwrap();
-        let program = crate::compile::compile(&unit);
+        let program = crate::check::program(&unit);
         let resource = program.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Rd").unwrap();
         let root = program.tables.borrow().meanings.iter().position(|meaning| meaning.label == "Phantom").unwrap();
         std::eprintln!("DEFAULT checked");

@@ -1,6 +1,6 @@
 //! Existing-API feasibility only: fresh trusted types, not binding migration.
 use fipe::{
-    compile,
+    check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
     session::Session,
@@ -128,7 +128,7 @@ fn checked(header: &str, source: &str) -> fipe::mir::Program {
     };
     assert_eq!(report.offset, offset);
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-    compile::compile(report.unit.as_ref().unwrap())
+    check::program(report.unit.as_ref().unwrap())
 }
 fn request_label<'a>(
     program: &'a fipe::mir::Program,

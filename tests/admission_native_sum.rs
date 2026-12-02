@@ -82,7 +82,7 @@ fn assert_equal(lines: &[&str], expected_calls: usize) {
         Some("program"),
     )
     .unwrap();
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let mut actual_calls = Vec::new();
     let mut expected = Vec::new();
     let outcome = checked(
@@ -130,7 +130,7 @@ fn assert_equal(lines: &[&str], expected_calls: usize) {
             "{line}: {:?}",
             report.diagnostics
         );
-        let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+        let program = fipe::check::program(report.unit.as_ref().unwrap());
         assert_eq!(
             checked(&mut machine, &code, &mut actual_calls).unwrap(),
             legacy(&mut old, &program, &mut expected),

@@ -68,7 +68,7 @@ fn local_recursive_result(source: &str) -> String {
         },
     )
     .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let outcome = fipe::vm::Machine::new(Some(100_000)).run(&program);
     let fipe::embed::Outcome::Done(Ok(value)) = outcome else {
         panic!("{source}: {outcome:?}");
@@ -119,7 +119,7 @@ fn local_recursion_preserves_generic_witnesses_and_shadowed_values() {
 #[test]
 fn recursive_self_values_keep_one_set_of_generic_witnesses() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -143,7 +143,7 @@ fn recursive_self_values_keep_one_set_of_generic_witnesses() {
         },
     )
     .unwrap();
-    let program = compile::compile(&checked);
+    let program = check::program(&checked);
     let mut machine = Machine::new(Some(100_000));
     let Outcome::Request(Request::Call { arguments, .. }) =
         machine.run(&program)
@@ -182,7 +182,7 @@ fn a_recursion_a_hundred_thousand_deep_runs_on_a_small_stack() {
                 fipe::check::Options::default(),
             )
             .unwrap();
-            let program = fipe::compile::compile(&unit);
+            let program = fipe::check::program(&unit);
             let mut machine = fipe::vm::Machine::new(Some(1 << 24));
             let fipe::embed::Outcome::Done(Ok(value)) = machine.run(&program)
             else {
@@ -212,7 +212,7 @@ fn a_host_call_is_a_request_and_a_failed_reply_faults() {
         fipe::check::Options::default(),
     )
     .unwrap();
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let mut machine = fipe::vm::Machine::new(Some(super::run::BUDGET));
     let fipe::embed::Outcome::Request(fipe::embed::Request::Call { .. }) =
         machine.run(&program)
@@ -238,7 +238,7 @@ fn a_run_charges_the_machine() {
         fipe::check::Options::default(),
     )
     .unwrap();
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let mut machine = fipe::vm::Machine::new(Some(super::run::BUDGET));
     let _ = machine.run(&program);
     assert!(machine.charged() > 0);
@@ -260,7 +260,7 @@ fn owner_program(source: &str) -> fipe::mir::Program {
         fipe::check::Options::default(),
     )
     .unwrap();
-    fipe::compile::compile(&unit)
+    fipe::check::program(&unit)
 }
 
 #[test]

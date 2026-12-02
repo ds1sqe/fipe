@@ -710,7 +710,7 @@ fn classified_program(header: &str) -> Program {
         fipe::check::Options::default(),
     )
     .unwrap();
-    fipe::compile::compile(&checked)
+    fipe::check::program(&checked)
 }
 
 #[test]
@@ -777,7 +777,7 @@ fn resource_value_boundary_fixture() -> (Value, Value) {
     .unwrap();
     let resource = fipe::value::resource::ResourceDomain::new()
         .issue(&ty, std::rc::Rc::from(&b"native-refusal-private-entry"[..]));
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let mut machine = Machine::new(None);
     assert!(matches!(machine.run(&program), Outcome::Request(_)));
     let Outcome::Request(Request::Call { arguments, .. }) =
@@ -5144,7 +5144,7 @@ fn resource_contract_line(
         report.diagnostics
     );
     assert!(report.accepted.is_some());
-    let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+    let program = fipe::check::program(report.unit.as_ref().unwrap());
     (report, program)
 }
 

@@ -29,6 +29,7 @@ fn genuine_nested_call_projects_parameters_result_and_witnesses_once() {
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let mut machine = crate::vm::Machine::new(None);

@@ -114,7 +114,7 @@ fn reprove(tail: &str, callable: bool, chunk: bool) {
             panic!("no files")
         };
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-        let program = fipe::compile::compile(&report.unit.unwrap());
+        let program = fipe::check::program(&report.unit.unwrap());
         let mut expected = old.run(&program);
         while let Outcome::Request(Request::Call {
             declaration,
@@ -241,7 +241,7 @@ fn later_runs_and_profile_reloads_collect_fresh_entry_facts() {
     ].map(|source| {
         let Outcome::Done(report) = old_session.line(source) else { panic!("no files") };
         assert!(report.diagnostics.is_empty());
-        fipe::compile::compile(&report.unit.unwrap())
+        fipe::check::program(&report.unit.unwrap())
     });
     let mut old = Machine::new(Some(1_000_000));
     let mut expected_calls: Vec<String> = Vec::new();

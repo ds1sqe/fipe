@@ -1,7 +1,6 @@
 //! Genuine references enter through checked Host result types, never data values.
 use super::{check, lex, parse, Declarations, Machine, Outcome, Value};
 use fipe::{
-    compile,
     embed::Reply,
     hir,
     value::resource::{ResourceDomain, ResourceError, ResourceType},
@@ -12,7 +11,7 @@ fn program(declarations: &str, source: &str) -> fipe::mir::Program {
     let mut host = Declarations::new();
     host.module("csv", declarations).unwrap();
     let module = parse(lex(source)).unwrap();
-    compile::compile(
+    check::program(
         &check::check(&module, &host, &[], check::Options::default()).unwrap(),
     )
 }
@@ -146,7 +145,7 @@ fn session_program(
         panic!("checked line")
     };
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-    compile::compile(report.unit.as_ref().expect("checked unit"))
+    check::program(report.unit.as_ref().expect("checked unit"))
 }
 #[test]
 fn resource_session_forks_are_fresh_before_and_after_first_stamp() {
@@ -198,7 +197,7 @@ fn resource_withdrawal_rejects_reused_ordinary_argument_slot() {
             panic!("checked file")
         };
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-        let program = compile::compile(report.unit.as_ref().unwrap());
+        let program = check::program(report.unit.as_ref().unwrap());
         let index = program
             .tables
             .borrow()
@@ -236,7 +235,7 @@ fn resource_full_module_marker_and_unit_are_distinct_arguments() {
         .unwrap();
     let module =
         parse(lex("use full.api\nx=full.api.open\nfull.api.unit")).unwrap();
-    let program = compile::compile(
+    let program = check::program(
         &check::check(&module, &host, &[], check::Options::default()).unwrap(),
     );
     let mut machine = Machine::new(None);
@@ -840,7 +839,7 @@ fn resource_packed_retired_argument_refuses_before_member_effect() {
         panic!("checked resource argument")
     };
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-    let acquisition = compile::compile(report.unit.as_ref().unwrap());
+    let acquisition = check::program(report.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&acquisition), Outcome::Request(_)));
     let reference = ResourceDomain::new().issue(
         &machine.pending_resource_type().unwrap(),
@@ -947,7 +946,7 @@ fn resource_packed_eq_rejects_retired_right_argument_before_row_effect() {
         panic!("checked acquisition")
     };
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-    let acquisition = compile::compile(report.unit.as_ref().unwrap());
+    let acquisition = check::program(report.unit.as_ref().unwrap());
     assert!(matches!(machine.run(&acquisition), Outcome::Request(_)));
     let domain = ResourceDomain::new();
     let left_type = machine.pending_resource_type().unwrap();
@@ -1207,7 +1206,7 @@ fn resource_input_program() -> fipe::mir::Program {
         parse(lex("use csv\npub start=csv.tick")).unwrap(),
     )];
     let module=parse(lex("use csv\nuse boot\nf: csv.Table -> Integer = x => { ignored=boot.start\n csv.inspect x }\nf")).unwrap();
-    let program = compile::compile(
+    let program = check::program(
         &check::check(&module, &host, &files, check::Options::default())
             .unwrap(),
     );
@@ -1416,7 +1415,7 @@ fn resource_stable_metadata_preserves_alias_and_retires_removed_argument() {
         panic!("new argument")
     };
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-    let second = compile::compile(report.unit.as_ref().unwrap());
+    let second = check::program(report.unit.as_ref().unwrap());
     let removed_index = {
         let tables = second.tables.borrow();
         assert_eq!(
@@ -1465,7 +1464,7 @@ fn resource_stable_metadata_preserves_alias_and_retires_removed_argument() {
         panic!("reused argument")
     };
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-    let reused = compile::compile(report.unit.as_ref().unwrap());
+    let reused = check::program(report.unit.as_ref().unwrap());
     assert_eq!(
         reused
             .tables
@@ -2985,7 +2984,7 @@ fn packed_converter_calibration_programs() -> [fipe::mir::Program; 3] {
             report.diagnostics
         );
         assert!(report.accepted.is_some());
-        compile::compile(report.unit.as_ref().unwrap())
+        check::program(report.unit.as_ref().unwrap())
     })
 }
 
@@ -3945,7 +3944,7 @@ fn projection_import(
     };
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
     (
-        compile::compile(report.unit.as_ref().unwrap()),
+        check::program(report.unit.as_ref().unwrap()),
         report.accepted.unwrap(),
     )
 }
@@ -4373,7 +4372,7 @@ fn packed_route_consumer(
         panic!("checked input consumer")
     };
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-    let program = compile::compile(report.unit.as_ref().unwrap());
+    let program = check::program(report.unit.as_ref().unwrap());
     assert!(!program.inits.is_empty(), "real module-init sentinel");
     let fipe::hir::Type::Meaning { index, arguments } =
         fipe::vm::input_spot(&program).unwrap()
@@ -4689,7 +4688,7 @@ fn written_resource_case(
         check::check(&main, &declarations, &[], check::Options::default())
             .unwrap_or_else(|errors| panic!("{argument}: {errors:?}"));
     // No Machine or callback driver exists before checking/compilation.
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     WrittenResourceCase {
         program,
         inspect,
@@ -4970,7 +4969,7 @@ fn subsequent_session_host_call_accepts_a_saved_resource_packed_as_eq() {
             panic!("unexpected file request")
         };
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-        compile::compile(report.unit.as_ref().unwrap())
+        check::program(report.unit.as_ref().unwrap())
     };
     let issuer = line("use csv\ncsv.echo csv.open");
     let consumer = line("csv.get ()");

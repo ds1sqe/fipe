@@ -49,7 +49,7 @@ fn program(source: &str, files: &[(&str, &str)]) -> Program {
         check::Options::default(),
     )
     .unwrap_or_else(|errors| panic!("{errors:?}"));
-    fipe::compile::compile(&unit)
+    fipe::check::program(&unit)
 }
 
 /// Run a program under a budget, answering each host call from the

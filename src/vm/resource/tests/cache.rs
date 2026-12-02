@@ -47,7 +47,7 @@ fn unrelated_ordinary_records_do_not_allocate_production_stamps() {
         128
     );
     drop(tables);
-    let program = crate::compile::compile(unit);
+    let program = crate::check::program(unit);
     assert_eq!(program.tables.borrow().resource_cache.len(), 0);
     assert!(program.bodies.iter().all(|body| body.blocks.iter().all(
         |block| {

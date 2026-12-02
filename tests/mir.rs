@@ -1,7 +1,7 @@
 mod common;
 
 use common::pipeline::{checked, program};
-use fipe::{check, compile, hir, lex::lex, mir, parse::parse};
+use fipe::{check, hir, lex::lex, mir, parse::parse};
 use fipe::{decl::Declarations, hir::Type, value::Value};
 
 /// Sources every row and the walk share: the straight line.
@@ -118,7 +118,7 @@ fn pack_hidden_tracks_source_parameters_without_forcing_unused_phantoms() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut tags = Vec::new();
     for body in &program.bodies {
         for statement in body.blocks.iter().flat_map(|block| &block.statements)
@@ -283,7 +283,7 @@ fn receiver_adapter_static_open_spots_are_direct_definition_calls() {
         }
     )));
     assert!(unit.tables().nodes.iter().any(|node| matches!(&node.kind, hir::Kind::Call { open, .. } if open.len() == 2)));
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     assert!(program.receiver_adapters.is_empty());
     assert!(program.bodies.iter().flat_map(|body| &body.blocks).any(
         |block| matches!(
@@ -307,7 +307,7 @@ fn receiver_adapter_uses_raw_formals_and_fresh_nonphantom_context_id() {
         check::Options::default(),
     )
     .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let tables = program.tables.borrow();
     let adapter = program
         .receiver_adapters
@@ -348,7 +348,7 @@ fn bound_member_head_is_a_hidden_dispatch_witness_but_unused_phantom_is_not() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let tables = program.tables.borrow();
     let get = tables
         .definitions
@@ -380,7 +380,7 @@ fn declared_operator_function_result_has_an_inner_call_then_value_application()
     let module=parse(lex("use host\ntext: String = \"x\"\nanswer: Integer = (host.M 7) ++ text\nanswer")).unwrap();
     let unit =
         check::check(&module, &host, &[], check::Options::default()).unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let tables = program.tables.borrow();
     let operation = tables
         .declarations
@@ -487,7 +487,7 @@ fn surviving_default_lookup_demands_its_generic_witness() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let definition = program
         .tables
         .borrow()
@@ -586,7 +586,7 @@ fn retained_private_default_expression_demands_its_generic_witness() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let definition = program
         .tables
         .borrow()
@@ -630,7 +630,7 @@ fn annotated_default_lookup_keeps_caller_binder_correspondence() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let definition = program
         .tables
         .borrow()
@@ -727,7 +727,7 @@ fn inherited_predicate_arguments_keep_callers_nominal_home() {
         "inherited test precedes own test in combined entry"
     );
     drop(tables);
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     assert!(program.tests[base].is_some() && program.tests[derived].is_some());
 }
 
@@ -950,7 +950,7 @@ fn declared_reply_dependencies_keep_echo_and_structured_witnesses_but_not_sink_i
         );
         assert!(tables.nodes.iter().any(|node| matches!(&node.kind, hir::Kind::Definition { index: target, meanings } if *target == index && meanings.len() == count && meanings.iter().all(|ty| matches!(ty, hir::Type::Meaning { index, arguments } if tables.meanings[*index].label == "Integer" && arguments.is_empty())))), "actual instantiated {label} reference preserves the expected witness count and Integer identity");
     }
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     assert!(!program.bodies.is_empty());
 }
 
@@ -973,7 +973,7 @@ fn predicate_conformance_program(
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap_or_else(|errors| panic!("checking: {errors:?}\n{source}"));
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     (typed, unit, program)
 }
 
@@ -1303,7 +1303,7 @@ fn predicate_fact_named_creator_arguments(
             .unwrap_or_else(|errors| {
                 panic!("fact ownership check: {errors:?}\n{source}")
             });
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let entries = predicate_conformance_entries(source, &unit, &program);
     let tables = unit.tables();
     let start = source.find(&format!("{label} =")).unwrap();
@@ -1451,7 +1451,7 @@ fn generic_predicate_facts_read_the_exact_prior_session_owner() {
         site.start >= keep.offset && site.end <= keep.offset + "keep".len()
     );
     let unit = report.unit.as_ref().unwrap();
-    let program = compile::compile(unit);
+    let program = check::program(unit);
     let tables = unit.tables();
     let definition = tables
         .definitions
@@ -1531,7 +1531,7 @@ fn predicate_witness_conformance_unknown_tuple_result_keeps_projection() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap_or_else(|errors| panic!("projection check: {errors:?}"));
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let entries = predicate_conformance_entries(SOURCE, &unit, &program);
     let site = predicate_annotated_go_site(&module);
     let tables = unit.tables();
@@ -1765,7 +1765,7 @@ fn raw_host_helper_case(
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let tables = unit.tables();
     let helper = tables
         .definitions
@@ -2241,7 +2241,7 @@ fn exposure_method_metadata(source: &str, header: &str, predicate_only: bool) {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let tables = unit.tables();
     let definitions: Vec<_> = tables
         .definitions
@@ -2524,7 +2524,7 @@ fn member_callable_contract_metadata_keeps_declared_places_separate_from_meaning
             methods, 1,
             "no generated exposure body or runtime schema change"
         );
-        let _ = compile::compile(&unit);
+        let _ = check::program(&unit);
     }
 }
 
@@ -2583,7 +2583,7 @@ fn checked_lifts_have_supported_outer_patterns() {
     ] {
         let unit = checked(source);
         assert_checked_lift_patterns(&unit, "main");
-        let _ = compile::compile(&unit);
+        let _ = check::program(&unit);
     }
 }
 
@@ -2602,7 +2602,7 @@ fn checked_lifts_keep_file_and_session_source_patterns() {
     )
     .unwrap();
     assert_checked_lift_patterns(&unit, "liftfile");
-    let _ = compile::compile(&unit);
+    let _ = check::program(&unit);
     let mut session = fipe::session::Session::new(Declarations::new());
     let fipe::embed::Outcome::Done(report) =
         session.line("Just x = Just 1\ny = x + 1\ny")
@@ -2613,5 +2613,5 @@ fn checked_lifts_keep_file_and_session_source_patterns() {
     assert!(report.accepted.is_some());
     let unit = report.unit.as_ref().unwrap();
     assert_checked_lift_patterns(unit, "line 1");
-    let _ = compile::compile(unit);
+    let _ = check::program(unit);
 }

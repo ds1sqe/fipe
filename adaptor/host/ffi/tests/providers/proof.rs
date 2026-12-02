@@ -3,8 +3,7 @@ use fipe::{
         CheckedMachine, CheckedSession, Interface, Limits, ProducerLimits,
         Profile, ProfileLimits, RunError, RunLimits,
     },
-    check, compile,
-    decl::Declarations,
+    check, decl::Declarations,
     embed::{Outcome, Reply, Request},
     lex::lex,
     parse::parse,
@@ -64,7 +63,7 @@ fn run(provider: &mut Provider<'_>, source: &str, allowed: bool) -> Run {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(10_000));
     let mut outcome = machine.run(&program);
     let mut trace = Vec::new();

@@ -19,7 +19,7 @@ fn packed_receiver_choices_keep_each_selected_row_and_payload_correlated() {
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     for (flag, label, number) in [(true, "M", 7), (false, "N", 9)] {
         let mut control = Machine::new(None);
         let input = Prelude::new(&executed.tables.borrow()).bool(flag);
@@ -207,7 +207,7 @@ fn dynamic_adapter_full_call(packed: bool, stored: bool) {
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     let mut control = Machine::new(None);
     let Outcome::Request(crate::embed::Request::Call {
         declaration,

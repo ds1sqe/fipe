@@ -769,7 +769,7 @@ fn a_user_method_and_its_returned_capture_remain_visible_through_an_adapter() {
         fipe::check::Options::default(),
     )
     .expect("generic written method returning a closure");
-    let lowered = fipe::compile::compile(&unit);
+    let lowered = fipe::check::program(&unit);
     let tables = lowered.tables.borrow();
     let method = tables
         .definitions

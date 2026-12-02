@@ -18,7 +18,7 @@ use fipe::{
         CheckedMachine, Entry, Interface, Invocation, Limits, Profile,
         ProfileLimits, RunError, RunLimits, Transport,
     },
-    compile,
+    check,
     embed::{Outcome, Reply, Request},
     session::Session,
     value::{Reason, Value},
@@ -67,7 +67,7 @@ impl StandardStyle {
             }
         };
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-        let program = compile::compile(report.unit.as_ref().unwrap());
+        let program = check::program(report.unit.as_ref().unwrap());
         let mut outcome = match input {
             Some(input) => {
                 self.machine.run_with_input(&program, input).unwrap()

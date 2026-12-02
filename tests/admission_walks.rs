@@ -106,7 +106,7 @@ fn ordinary(
     let ast = fipe::parse::parse(fipe::lex::lex(text)).unwrap();
     let unit =
         check::check(&ast, &header(), &[], check::Options::default()).unwrap();
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let mut machine = Machine::new(Some(10_000_000));
     let mut calls = Vec::new();
     let mut outcome = match input {

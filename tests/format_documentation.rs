@@ -134,7 +134,7 @@ fn verify(source: &str, style: ParameterStyle) {
         fipe::check::Options::default(),
     )
     .unwrap();
-    let program = fipe::compile::compile(&checked);
+    let program = fipe::check::program(&checked);
     assert!(matches!(
         fipe::vm::Machine::new(Some(10_000)).run(&program),
         fipe::embed::Outcome::Done(Ok(fipe::value::Value::Int(10)))
@@ -359,7 +359,7 @@ fn labels_and_implementation_names_keep_actual_slots_and_admission() {
         .unwrap();
         assert!(matches!(
             fipe::vm::Machine::new(Some(10_000))
-                .run(&fipe::compile::compile(&checked)),
+                .run(&fipe::check::program(&checked)),
             fipe::embed::Outcome::Done(Ok(fipe::value::Value::Int(3)))
         ));
     }
@@ -829,7 +829,7 @@ fn nested_rich_docs_keep_scope_maps_once_only_examples_and_runtime() {
                 .unwrap();
                 assert!(matches!(
                     fipe::vm::Machine::new(Some(10_000))
-                        .run(&fipe::compile::compile(&checked)),
+                        .run(&fipe::check::program(&checked)),
                     fipe::embed::Outcome::Done(Ok(fipe::value::Value::Int(7)))
                 ));
             }

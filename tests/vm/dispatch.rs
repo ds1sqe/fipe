@@ -168,7 +168,6 @@ fn a_generic_bound_member_can_be_aliased_grouped_or_returned() {
 fn a_bound_member_captures_an_effectful_receiver_before_its_argument() {
     use super::{check, lex, parse, Declarations, Machine, Outcome, Value};
     use fipe::{
-        compile,
         embed::{Reply, Request},
         value::structural,
     };
@@ -180,7 +179,7 @@ fn a_bound_member_captures_an_effectful_receiver_before_its_argument() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(super::run::BUDGET));
     let mut outcome = machine.run(&program);
     for (label, answer) in [("receiver_value", 1), ("argument_value", 2)] {
@@ -237,10 +236,7 @@ fn one_generic_member_function_aligns_different_runtime_rows() {
 #[test]
 fn a_declared_member_receives_ordered_arguments_before_its_receiver() {
     use super::{check, lex, parse, Declarations, Machine, Outcome, Value};
-    use fipe::{
-        compile,
-        embed::{Reply, Request},
-    };
+    use fipe::embed::{Reply, Request};
     let self_spot = 2;
     let signature = "Integer -> Integer -> (self: Self) -> Integer";
     let mut declarations = Declarations::new();
@@ -249,7 +245,7 @@ fn a_declared_member_receives_ordered_arguments_before_its_receiver() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(super::run::BUDGET));
     let Outcome::Request(Request::Call {
         declaration,
@@ -294,8 +290,7 @@ fn pack_hidden_programs(
     reverse: bool,
 ) -> Vec<fipe::mir::Program> {
     use fipe::{
-        check, compile, decl::Declarations, embed::Outcome, lex::lex,
-        parse::parse,
+        check, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
     };
     let mut declarations = Declarations::new();
     declarations.module("csv", "pub echo: Eq -> Eq").unwrap();
@@ -315,8 +310,7 @@ fn pack_hidden_programs(
                 panic!("no file")
             };
             assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-            programs
-                .push(compile::compile(&report.unit.expect("accepted unit")));
+            programs.push(check::program(&report.unit.expect("accepted unit")));
         }
         return programs;
     }
@@ -333,7 +327,7 @@ fn pack_hidden_programs(
         (format!("{PACK_HIDDEN_LIBRARY}\n{body}"), Vec::new())
     };
     let module = parse(lex(&source)).unwrap();
-    vec![compile::compile(
+    vec![check::program(
         &check::check(
             &module,
             &declarations,
@@ -446,7 +440,6 @@ fn written_packed_wrapper_shown(
 ) -> String {
     use super::{check, lex, parse, Declarations, Machine, Outcome};
     use fipe::{
-        compile,
         hir::{Implementation, Type},
         value::structural,
     };
@@ -456,7 +449,7 @@ fn written_packed_wrapper_shown(
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     {
         let tables = program.tables.borrow();
         let key = tables
@@ -558,7 +551,7 @@ fn field_dispatch_receiver_applies_multiple_and_partial_arguments() {
 #[test]
 fn field_dispatch_receiver_runs_supplies_once_and_preserves_body_fault() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -572,7 +565,7 @@ fn field_dispatch_receiver_runs_supplies_once_and_preserves_body_fault() {
     let module = parse(lex(source)).unwrap();
     let checked =
         check::check(&module, &host, &[], check::Options::default()).unwrap();
-    let program = compile::compile(&checked);
+    let program = check::program(&checked);
     for fault in [false, true] {
         let mut machine = Machine::new(None);
         let mut outcome = machine.run(&program);
@@ -647,7 +640,7 @@ fn receiver_adapters_preserve_static_prefix_and_self_positions() {
 #[test]
 fn receiver_adapters_keep_declared_function_result_out_of_formal_arity() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -662,7 +655,7 @@ fn receiver_adapters_keep_declared_function_result_out_of_formal_arity() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     assert!(
         !program.receiver_adapters.is_empty(),
         "exercise actual dynamic declared adapters"
@@ -743,7 +736,7 @@ fn receiver_adapters_keep_declared_function_result_out_of_formal_arity() {
 #[test]
 fn receiver_adapters_run_self_only_body_before_returned_function_is_called() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -760,7 +753,7 @@ fn receiver_adapters_run_self_only_body_before_returned_function_is_called() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(100_000));
     let mut outcome = machine.run(&program);
     for expected in ["tick", "after"] {
@@ -785,7 +778,7 @@ fn receiver_adapters_run_self_only_body_before_returned_function_is_called() {
 #[test]
 fn receiver_adapters_preserve_direct_definition_concrete_result() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -800,7 +793,7 @@ fn receiver_adapters_preserve_direct_definition_concrete_result() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     assert!(
         program.receiver_adapters.is_empty(),
         "concrete member resolves directly to a definition"
@@ -841,7 +834,7 @@ fn receiver_adapters_preserve_direct_definition_concrete_result() {
 #[test]
 fn receiver_adapters_keep_genuine_resource_prefix_and_generic_protocol() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -858,7 +851,7 @@ fn receiver_adapters_keep_genuine_resource_prefix_and_generic_protocol() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let adapter = program
         .receiver_adapters
         .iter()
@@ -945,7 +938,7 @@ fn receiver_adapters_keep_genuine_resource_prefix_and_generic_protocol() {
 #[test]
 fn bound_member_generic_owner_reply_is_checked() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -960,7 +953,7 @@ fn bound_member_generic_owner_reply_is_checked() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     for reply in [Value::Int(7), Value::text("wrong")] {
         let mut machine = Machine::new(Some(100_000));
         let outcome = machine.run(&program);
@@ -986,7 +979,7 @@ fn bound_member_generic_owner_reply_is_checked() {
 #[test]
 fn bound_member_owner_witness_reaches_host_before_later_effects() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1003,7 +996,7 @@ fn bound_member_owner_witness_reaches_host_before_later_effects() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let integer = program
         .tables
         .borrow()
@@ -1080,7 +1073,7 @@ fn bound_member_owner_witness_reaches_host_before_later_effects() {
 #[test]
 fn bound_member_dynamic_function_field_and_reversed_owner_types_work() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1115,7 +1108,7 @@ fn bound_member_dynamic_function_field_and_reversed_owner_types_work() {
             check::Options::default(),
         )
         .unwrap();
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let mut machine = Machine::new(Some(100_000));
         let mut outcome = machine.run(&program);
         for reply in &replies {
@@ -1131,7 +1124,7 @@ fn bound_member_dynamic_function_field_and_reversed_owner_types_work() {
 #[test]
 fn independent_bound_member_result_must_be_integer() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1151,7 +1144,7 @@ fn independent_bound_member_result_must_be_integer() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     for reply in [Value::Int(7), Value::text("wrong")] {
         let mut machine = Machine::new(Some(100_000));
         let request = machine.run(&program);
@@ -1192,7 +1185,7 @@ fn independent_bound_member_result_must_be_integer() {
 #[test]
 fn independent_result_survives_supplied_grouped_and_partial_member_reads() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1216,7 +1209,7 @@ fn independent_result_survives_supplied_grouped_and_partial_member_reads() {
             check::Options::default(),
         )
         .unwrap();
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         for wrong in [false, true] {
             let mut machine = Machine::new(Some(100_000));
             let Outcome::Request(Request::Call {
@@ -1264,7 +1257,7 @@ fn independent_result_survives_supplied_grouped_and_partial_member_reads() {
 #[test]
 fn adapter_control_concat_protocol_returns_function() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1278,7 +1271,7 @@ fn adapter_control_concat_protocol_returns_function() {
     let module = parse(lex(source)).unwrap();
     let unit =
         check::check(&module, &host, &[], check::Options::default()).unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(100_000));
     let first = machine.run(&program);
     let Outcome::Request(Request::Call {
@@ -1317,7 +1310,7 @@ fn adapter_control_concat_protocol_returns_function() {
 
 fn declared_member_order_case(generic: bool) {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1336,7 +1329,7 @@ fn declared_member_order_case(generic: bool) {
     let module = parse(lex(&source)).unwrap();
     let unit =
         check::check(&module, &host, &[], check::Options::default()).unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(100_000));
     let mut outcome = machine.run(&program);
     let mut saved = None;
@@ -1400,7 +1393,7 @@ fn effectful_rhs_order_generic() {
 #[test]
 fn declared_function_reply_failure_precedes_rhs_for_direct_and_generic_calls() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1411,7 +1404,7 @@ fn declared_function_reply_failure_precedes_rhs_for_direct_and_generic_calls() {
     let mut host = Declarations::new();
     host.module("host","pub type M { pub n: Integer }\npub text: () -> String\nimpl M { concat: (self: Self) -> a }").unwrap();
     for ending in ["answer: Integer = (host.M 7) ++ (host.text ())\nanswer","cat = lhs => lhs ++ (host.text ())\nanswer: Integer = cat (host.M 7)\nanswer"] {
-        let source=format!("use host\n{ending}");let module=parse(lex(&source)).unwrap();let unit=check::check(&module,&host,&[],check::Options::default()).unwrap();let program=compile::compile(&unit);let mut machine=Machine::new(Some(100_000));
+        let source=format!("use host\n{ending}");let module=parse(lex(&source)).unwrap();let unit=check::check(&module,&host,&[],check::Options::default()).unwrap();let program=check::program(&unit);let mut machine=Machine::new(Some(100_000));
         let Outcome::Request(Request::Call{declaration,arguments,..})=machine.run(&program)else{panic!("concat")};assert_eq!(program.tables.borrow().declarations[declaration].label,"concat");assert_eq!(arguments.len(),1);
         let result=machine.reply(&program,Reply::Value(Ok(Value::Int(9))));assert!(matches!(result,Outcome::Done(Err(fipe::vm::Fault{reason:Reason::Host(_),..}))),"{ending}: {result:?}");
     }
@@ -1420,7 +1413,7 @@ fn declared_function_reply_failure_precedes_rhs_for_direct_and_generic_calls() {
 #[test]
 fn a_two_formal_generic_operator_waits_for_rhs_before_host_call() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1434,7 +1427,7 @@ fn a_two_formal_generic_operator_waits_for_rhs_before_host_call() {
     let module = parse(lex(source)).unwrap();
     let unit =
         check::check(&module, &host, &[], check::Options::default()).unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(100_000));
     let Outcome::Request(Request::Call {
         declaration,
@@ -1474,7 +1467,7 @@ fn a_two_formal_generic_operator_waits_for_rhs_before_host_call() {
 #[test]
 fn receiver_adapter_resource_free_callable_copy_spends_budget_before_host() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1500,7 +1493,7 @@ fn receiver_adapter_resource_free_callable_copy_spends_budget_before_host() {
             check::Options::default(),
         )
         .unwrap();
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         assert!(!program.tables.borrow().has_resources);
         assert!(program
             .receiver_contexts
@@ -1558,7 +1551,7 @@ fn receiver_adapter_resource_free_callable_copy_spends_budget_before_host() {
 #[test]
 fn host_written_defaults_deliver_each_generic_instance_to_the_host() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1572,7 +1565,7 @@ fn host_written_defaults_deliver_each_generic_instance_to_the_host() {
     let module = parse(lex("use probe\nprobe.A.f ()")).unwrap();
     let unit =
         check::check(&module, &host, &[], check::Options::default()).unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(100_000));
     let mut outcome = machine.run(&program);
     for expected in [Value::Int(7), Value::text("word")] {
@@ -1599,7 +1592,7 @@ fn host_written_defaults_deliver_each_generic_instance_to_the_host() {
 #[test]
 fn host_written_default_queues_keep_late_plain_and_family_results() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1619,7 +1612,7 @@ fn host_written_default_queues_keep_late_plain_and_family_results() {
             check::Options::default(),
         )
         .expect("late default stage checks");
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let mut machine = Machine::new(Some(100_000));
         let Outcome::Request(Request::Call {
             declaration,
@@ -1654,7 +1647,7 @@ fn host_written_default_queues_keep_late_plain_and_family_results() {
 #[test]
 fn host_written_default_owners_keep_late_field_accesses_per_invocation() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1669,7 +1662,7 @@ fn host_written_default_owners_keep_late_field_accesses_per_invocation() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("late field defaults");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(100_000));
     let mut outcome = machine.run(&program);
     for expected in [7, 8] {
@@ -1697,7 +1690,7 @@ fn host_written_default_owners_keep_late_field_accesses_per_invocation() {
 #[test]
 fn host_written_default_owners_stamp_constrained_callee_and_constructor_work() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1714,7 +1707,7 @@ fn host_written_default_owners_stamp_constrained_callee_and_constructor_work() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("callee and constructor obligations");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(100_000));
     let Outcome::Request(Request::Call {
         declaration,
@@ -1744,8 +1737,8 @@ fn host_written_default_owners_stamp_constrained_callee_and_constructor_work() {
 #[test]
 fn foreign_file_written_defaults_keep_their_checked_member_context() {
     use fipe::{
-        check, compile, decl::Declarations, embed::Outcome, lex::lex,
-        parse::parse, value::structural, vm::Machine,
+        check, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
+        value::structural, vm::Machine,
     };
     for stage in ["g = x => x", "g = x => Just x"] {
         let source = format!("pub type A {{ pub n: Integer }}\nimpl A {{ pub f: Integer -> Maybe<Integer> -> Maybe<Integer> = seed (value = (Just seed |: A.g)) => value, pub {stage} }}");
@@ -1759,7 +1752,7 @@ fn foreign_file_written_defaults_keep_their_checked_member_context() {
             check::Options::default(),
         )
         .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let Outcome::Done(Ok(value)) =
             Machine::new(Some(100_000)).run(&program)
         else {
@@ -1810,7 +1803,7 @@ fn foreign_choose_default(module: &fipe::ast::Module) -> fipe::ast::ExprId {
 #[test]
 fn foreign_default_hidden_reads_use_their_own_ast_and_actual_type() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1861,7 +1854,7 @@ fn foreign_default_hidden_reads_use_their_own_ast_and_actual_type() {
                     && definition.hidden.len() == 1),
             "generic caller transports the default's Read witness"
         );
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let expected = if source.contains("f 0.0, caller.f 0)") {
             [Value::F64(7.0), Value::Int(7)]
         } else {
@@ -1934,7 +1927,7 @@ fn assert_record_default_listings(typed: &fipe::typed::Typed) {
 #[test]
 fn host_written_record_default_listing_keeps_instances_and_effect_order() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -1957,7 +1950,7 @@ fn host_written_record_default_listing_keeps_instances_and_effect_order() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("embedded record defaults");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(100_000));
     let mut outcome = machine.run(&program);
     let mut expected = Vec::new();
@@ -2010,7 +2003,7 @@ fn file_default_private_members_keep_distinct_files_with_identical_local_sites()
 {
     use fipe::{
         ast::{Entry, ImplMember, ItemKind},
-        check, compile,
+        check,
         decl::Declarations,
         embed::Outcome,
         lex::lex,
@@ -2073,7 +2066,7 @@ fn file_default_private_members_keep_distinct_files_with_identical_local_sites()
             check::Options::default(),
         )
         .expect("private helpers visible in their own defaults");
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let Outcome::Done(Ok(value)) =
             Machine::new(Some(100_000)).run(&program)
         else {
@@ -2098,8 +2091,8 @@ fn file_default_private_members_keep_distinct_files_with_identical_local_sites()
 #[test]
 fn nested_same_file_defaults_keep_owner_bearing_types_in_local_context() {
     use fipe::{
-        check, compile, decl::Declarations, embed::Outcome, lex::lex,
-        parse::parse, value::Value, vm::Machine,
+        check, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
+        value::Value, vm::Machine,
     };
     let file = "pub type A<T> { pub value: T }\nimpl A<T> { pub f: A<T> -> A<T> -> T = seed (value = (A.g seed)) => value.value, g: A<T> -> A<T> -> A<T> = seed (copy = seed) => copy }";
     let files =
@@ -2116,7 +2109,7 @@ fn nested_same_file_defaults_keep_owner_bearing_types_in_local_context() {
             check::Options::default(),
         )
         .expect("nested nominal defaults");
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let Outcome::Done(Ok(Value::Tuple(values))) =
             Machine::new(Some(100_000)).run(&program)
         else {
@@ -2135,7 +2128,7 @@ fn nested_same_file_defaults_keep_owner_bearing_types_in_local_context() {
 fn only_checked_files_initialize_once_in_dependency_order_with_nested_defaults()
 {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -2166,7 +2159,7 @@ fn only_checked_files_initialize_once_in_dependency_order_with_nested_defaults()
             .collect::<Vec<_>>(),
         ["one", "two"]
     );
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(100_000));
     let mut outcome = machine.run(&program);
     for (argument, reply) in [(1, 11), (2, 22)] {
@@ -2239,7 +2232,7 @@ fn assert_intermediate_access_snapshot(typed: &fipe::typed::Typed) {
 #[test]
 fn intermediate_access_defaults_keep_pending_snapshots_and_generic_witnesses() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -2262,7 +2255,7 @@ fn intermediate_access_defaults_keep_pending_snapshots_and_generic_witnesses() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("intermediate default checks");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     for wrong in [false, true] {
         let mut machine = Machine::new(Some(100_000));
         let Outcome::Request(Request::Call {
@@ -2315,7 +2308,7 @@ fn intermediate_access_defaults_keep_pending_snapshots_and_generic_witnesses() {
 #[test]
 fn retained_default_witness_checks_host_reply_before_later_effect() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -2331,7 +2324,7 @@ fn retained_default_witness_checks_host_reply_before_later_effect() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     for valid in [true, false] {
         let mut machine = Machine::new(Some(100_000));
         let Outcome::Request(Request::Call {
@@ -2384,7 +2377,7 @@ fn retained_default_witness_checks_host_reply_before_later_effect() {
 #[test]
 fn retained_private_default_witness_checks_host_reply_before_later_effect() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -2400,7 +2393,7 @@ fn retained_private_default_witness_checks_host_reply_before_later_effect() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     for valid in [true, false] {
         let mut machine = Machine::new(Some(100_000));
         let Outcome::Request(Request::Call {
@@ -2454,7 +2447,7 @@ fn retained_private_default_witness_checks_host_reply_before_later_effect() {
 #[test]
 fn annotated_default_witness_keeps_caller_rigid_before_later_effect() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -2470,7 +2463,7 @@ fn annotated_default_witness_keeps_caller_rigid_before_later_effect() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     for valid in [true, false] {
         let mut machine = Machine::new(Some(100_000));
         let Outcome::Request(Request::Call {
@@ -2534,7 +2527,7 @@ fn local_alias_discovers_inherited_predicates_before_later_effects() {
 }
 
 fn assert_inherited_nominal_runtime(source: &str, local_alias: bool) {
-    use fipe::{check, compile, decl::Declarations, lex::lex, parse::parse};
+    use fipe::{check, decl::Declarations, lex::lex, parse::parse};
     const HOST: &str = "pub type Box { pub tag: String }\npub type Base<T>: Vec<T> where self.len > 0\npub type Derived<T>: Base<T> where self.len < 3\npub items: a -> Vec<a>\npub after: Vec<a> -> Integer\n";
 
     let mut declarations = Declarations::new();
@@ -2545,7 +2538,7 @@ fn assert_inherited_nominal_runtime(source: &str, local_alias: bool) {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("checked inherited limits");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let (base, derived, local_box) = {
         let tables = program.tables.borrow();
         let host = tables
@@ -2845,7 +2838,7 @@ fn load_inherited_alias_use(
 }
 
 fn assert_file_and_line_aliases(routes: &[bool]) {
-    use fipe::{compile, decl::Declarations, embed::Outcome, session::Session};
+    use fipe::{check, decl::Declarations, embed::Outcome, session::Session};
     const HOST: &str = "pub type Box { pub tag: String }\npub type Base<T>: Vec<T> where self.len > 0\npub type Derived<T>: Base<T> where self.len < 3\npub items: a -> Vec<a>\npub after: Vec<a> -> Integer\n";
     const LIBRARY: &str =
         "use host\npub type Alias<T>: host.Derived<T> where self.len < 4\n";
@@ -2863,15 +2856,14 @@ fn assert_file_and_line_aliases(routes: &[bool]) {
             };
             assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
             assert!(report.accepted.is_some());
-            prefix
-                .push(compile::compile(&report.unit.expect("alias line unit")));
+            prefix.push(check::program(&report.unit.expect("alias line unit")));
         }
         let source = format!("use host{}\ntype Box {{ n: Integer }}\nother = host.Box \"host\"\nxs: {alias}<Box> = host.items (Box 7)\nhost.after xs\n", if file { " foreign" } else { "" });
         let report =
             load_inherited_alias_use(&mut session, &source, file, LIBRARY);
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
         assert!(report.accepted.is_some());
-        let program = compile::compile(
+        let program = check::program(
             &report.unit.expect("alias use emits executable unit"),
         );
         let (base, derived, local_box, own) = {
@@ -2936,7 +2928,7 @@ fn assert_file_and_line_aliases(routes: &[bool]) {
 #[test]
 fn grouped_receivers_keep_whole_chains_single_fields_and_one_evaluation() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -2953,7 +2945,7 @@ fn grouped_receivers_keep_whole_chains_single_fields_and_one_evaluation() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("checked chains");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(100_000));
     let Outcome::Request(Request::Call {
         declaration,
@@ -2984,7 +2976,7 @@ fn grouped_receivers_keep_whole_chains_single_fields_and_one_evaluation() {
         check::Options::default(),
     )
     .expect("private access allowed in owner");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     assert_eq!(
         Machine::new(Some(100_000)).run(&program),
         Outcome::Done(Ok(Value::Int(7)))
@@ -3004,8 +2996,8 @@ fn grouped_receivers_keep_whole_chains_single_fields_and_one_evaluation() {
 #[test]
 fn declared_written_labeled_defaults_bind_earlier_spots_at_each_call() {
     use fipe::{
-        check, compile, decl::Declarations, embed::Outcome, lex::lex,
-        parse::parse, value::Value, vm::Machine,
+        check, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
+        value::Value, vm::Machine,
     };
     let mut declarations = Declarations::new();
     declarations.module("probe", "pub keep: Eq a => (seed: a) -> (copy: a = seed) -> a = seed copy => copy").expect("qualified declaration");
@@ -3014,7 +3006,7 @@ fn declared_written_labeled_defaults_bind_earlier_spots_at_each_call() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("labeled defaults");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let Outcome::Done(Ok(Value::Tuple(values))) =
         Machine::new(Some(100_000)).run(&program)
     else {
@@ -3026,8 +3018,8 @@ fn declared_written_labeled_defaults_bind_earlier_spots_at_each_call() {
 #[test]
 fn declared_signature_metadata_survives_cold_cached_and_same_source_calls() {
     use fipe::{
-        check, compile, decl::Declarations, embed::Outcome, lex::lex,
-        parse::parse, value::Value, vm::Machine,
+        check, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
+        value::Value, vm::Machine,
     };
     let header = "pub keep: Eq a => (seed: a) -> (copy: a = seed) -> a = x y => y\npub type A { pub n: Integer }\nimpl A { pub route: Integer -> Integer = n => keep n, pub member: (seed: Integer) -> (copy: Integer = seed) -> Integer = x y => y, pub local: Integer -> Integer = n => A.member n }\npub narrow: (seed: U8) -> (copy: U8 = seed) -> U8 = x y => y";
     let mut declarations = Declarations::new();
@@ -3040,7 +3032,7 @@ fn declared_signature_metadata_survives_cold_cached_and_same_source_calls() {
     ] {
         let module = parse(lex(source)).expect("main");
         let unit = check::check(&module, &declarations, &[], check::Options::default()).expect("cold/cache/same-source defaults");
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let Outcome::Done(Ok(Value::Tuple(values))) = Machine::new(Some(100_000)).run(&program) else { panic!("no checking/runtime callbacks for written identities") };
         assert_eq!(values.as_slice(), expected.as_slice());
     }
@@ -3050,8 +3042,8 @@ fn declared_signature_metadata_survives_cold_cached_and_same_source_calls() {
 fn declared_signature_metadata_keeps_explicit_overrides_and_required_slot_partials(
 ) {
     use fipe::{
-        check, compile, decl::Declarations, embed::Outcome, lex::lex,
-        parse::parse, value::Value, vm::Machine,
+        check, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
+        value::Value, vm::Machine,
     };
     let header = "pub keep: Eq a => (seed: a) -> (copy: a = seed) -> a = x y => y\npub combine: Eq a => (seed: a) -> (other: a) -> (copy: a = seed) -> a = x y z => z";
     let mut declarations = Declarations::new();
@@ -3064,7 +3056,7 @@ fn declared_signature_metadata_keeps_explicit_overrides_and_required_slot_partia
     ] {
         let module = parse(lex(source)).expect("explicit and partial calls");
         let unit = check::check(&module, &declarations, &[], check::Options::default()).expect("checked annotation metadata");
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let Outcome::Done(Ok(Value::Tuple(values))) = Machine::new(Some(100_000)).run(&program) else { panic!("explicit overrides and stored partial calls finish without Host callbacks") };
         assert_eq!(values.as_slice(), [Value::Int(9), Value::text("override"), Value::Int(7), Value::text("word")]);
     }
@@ -3233,7 +3225,7 @@ fn intermediate_snapshot_reply_case(
 #[test]
 fn intermediate_member_defaults_keep_distinct_same_key_snapshots_and_effect_order(
 ) {
-    use fipe::{check, compile, decl::Declarations, lex::lex, parse::parse};
+    use fipe::{check, decl::Declarations, lex::lex, parse::parse};
     let header = "pub tick: a -> a\npub type A { pub seed: Integer }\npub type B { pub n: Integer }\npub type C { pub pair: Integer * String }\nimpl A { pub first: (self: Self) -> (value: Integer = (tick 7)) -> B = self value => B value }\nimpl B { pub next: (self: Self) -> (value: String = (tick \"word\")) -> C = self value => C (self.n, value) }\npub entry: (value: (Integer * String) = ((A 0).first.next.pair)) -> (Integer * String)";
     let mut declarations = Declarations::new();
     declarations
@@ -3249,7 +3241,7 @@ fn intermediate_member_defaults_keep_distinct_same_key_snapshots_and_effect_orde
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("checked chain");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     for wrong in [0, 1, 2] {
         intermediate_snapshot_reply_case(&program, wrong);
     }
@@ -3258,7 +3250,7 @@ fn intermediate_member_defaults_keep_distinct_same_key_snapshots_and_effect_orde
 #[test]
 fn default_replay_preserves_independent_host_helper_binders() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -3274,7 +3266,7 @@ fn default_replay_preserves_independent_host_helper_binders() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let tables = program.tables.borrow();
     let helper = tables
         .definitions
@@ -3354,8 +3346,8 @@ fn default_replay_preserves_independent_host_helper_binders() {
 #[test]
 fn constructor_arm_default_parameters_own_their_nested_bindings() {
     use fipe::{
-        ast, check, compile, decl::Declarations, embed::Outcome, lex::lex,
-        parse::parse, value::Value, vm::Machine,
+        ast, check, decl::Declarations, embed::Outcome, lex::lex, parse::parse,
+        value::Value, vm::Machine,
     };
     let source = "type R<T> { value: T }\nimpl R<a> {\nseed (copy = { id = x => x\nid seed }) => Self { value: copy }\n}\n((R 7).value, (R \"word\").value)\n";
     let module = parse(lex(source))
@@ -3420,7 +3412,7 @@ fn constructor_arm_default_parameters_own_their_nested_bindings() {
         check::Options::default(),
     )
     .expect("constructor/default binder ownership");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let outcome = Machine::new(Some(100_000)).run(&program);
     assert!(
         matches!(outcome, Outcome::Done(Ok(Value::Tuple(ref values))) if values.as_slice() == [Value::Int(7), Value::text("word")]),
@@ -3478,8 +3470,8 @@ fn raw_file_formal_sites(
 #[test]
 fn raw_file_formal_aliases_reuse_owned_slots_and_keep_replay_arguments() {
     use fipe::{
-        check, compile, decl::Declarations, embed::Outcome, hir, lex::lex,
-        parse::parse, value::Value, vm::Machine,
+        check, decl::Declarations, embed::Outcome, hir, lex::lex, parse::parse,
+        value::Value, vm::Machine,
     };
     // Keep the original nested File fixture byte-for-byte; this is a companion identity oracle.
     let file = "pub type A<T> { pub value: T }\nimpl A<T> { pub f: A<T> -> A<T> -> T = seed (value = (A.g seed)) => value.value, g: A<T> -> A<T> -> A<T> = seed (copy = seed) => copy }";
@@ -3549,7 +3541,7 @@ fn raw_file_formal_aliases_reuse_owned_slots_and_keep_replay_arguments() {
             "observe actual seed reads in replayed copy defaults"
         );
         drop(tables);
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         let outcome = Machine::new(Some(100_000)).run(&program);
         let expected = if source.contains("f (one.A 7),") {
             vec![Value::Int(7), Value::text("word")]
@@ -3704,7 +3696,7 @@ fn assert_returned_host_nominal_box(
 #[test]
 fn local_inherited_predicates_keep_host_nominal_arguments_before_effects() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Reply, Request},
         lex::lex,
@@ -3722,7 +3714,7 @@ fn local_inherited_predicates_keep_host_nominal_arguments_before_effects() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .expect("local Base/Derived with actual Host Box");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let (base, derived, host_box, expected) =
         local_inherited_test_identities(&unit, &program, SOURCE);
     for nonempty in [true, false] {
@@ -3806,7 +3798,7 @@ fn local_inherited_predicates_keep_host_nominal_arguments_before_effects() {
 fn declared_generic_replies_check_scalar_and_structured_results_before_later_effects(
 ) {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -3822,7 +3814,7 @@ fn declared_generic_replies_check_scalar_and_structured_results_before_later_eff
     ] {
         let module = parse(lex(source)).expect("wrapper source");
         let unit = check::check(&module, &declarations, &[], check::Options::default()).expect("checked wrapper");
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         for wrong in [false, true] {
             let mut machine = Machine::new(Some(100_000));
             let Outcome::Request(Request::Call { declaration, arguments, .. }) = machine.run(&program) else { panic!("first generic request") };
@@ -3847,7 +3839,7 @@ fn declared_generic_replies_check_scalar_and_structured_results_before_later_eff
 #[test]
 fn declared_reply_witnesses_survive_partial_and_returned_functions() {
     use fipe::{
-        check, compile,
+        check,
         decl::Declarations,
         embed::{Outcome, Reply, Request},
         lex::lex,
@@ -3863,7 +3855,7 @@ fn declared_reply_witnesses_survive_partial_and_returned_functions() {
     ] {
         let module = parse(lex(source)).expect("partial/returned ordinary function");
         let unit = check::check(&module, &declarations, &[], check::Options::default()).expect("checked transport");
-        let program = compile::compile(&unit);
+        let program = check::program(&unit);
         for wrong in [false, true] {
             let mut machine = Machine::new(Some(100_000));
             let Outcome::Request(Request::Call { declaration, arguments, .. }) = machine.run(&program) else { panic!("generic request after applying retained function") };
@@ -3923,7 +3915,7 @@ fn host41_program(origin: Host41Origin, source: &str) -> fipe::mir::Program {
         fipe::check::Options::default(),
     )
     .unwrap_or_else(|errors| panic!("{origin:?}: {errors:?}"));
-    fipe::compile::compile(&unit)
+    fipe::check::program(&unit)
 }
 #[derive(Clone, Copy, Debug)]
 enum Host41Route {
@@ -4265,7 +4257,7 @@ fn reentry_observe(
         fipe::check::Options::default(),
     )
     .unwrap_or_else(|errors| panic!("{errors:?}"));
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     assert_eq!(callbacks, 0, "no Machine/callback before public checking");
     let mut machine = fipe::vm::Machine::new(Some(100_000));
     let mut outcome = machine.run(&program);
@@ -4601,7 +4593,7 @@ fn lexical_reentry_default_ir(
 
 fn lexical_reentry_observe(header: &str, default: bool) {
     use fipe::{
-        check, compile,
+        check,
         embed::{Outcome, Reply, Request},
         value::Value,
     };
@@ -4627,7 +4619,7 @@ fn lexical_reentry_observe(header: &str, default: bool) {
         check::check(&main, &declarations, &[], check::Options::default())
             .expect("terminating original reentry checks");
     assert_eq!(callbacks, 0, "no callback during checking");
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = fipe::vm::Machine::new(Some(100_000));
     let mut outcome = machine.run(&program);
     let joined = machine.program().expect("actual joined program");

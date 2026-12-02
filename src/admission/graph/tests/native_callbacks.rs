@@ -880,7 +880,7 @@ fn walked_comparison_written_criterion_matches_installed_natives() {
         crate::check::Options::default(),
     )
     .unwrap();
-    let program = crate::compile::compile(&unit);
+    let program = crate::check::program(&unit);
     let program = &program;
     // Dispatch rows are lowered as the run reaches their member.
     let mut machine = Machine::new(None);

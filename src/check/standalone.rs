@@ -80,7 +80,7 @@ impl Standalone {
         Self {
             marked: unit.tables().has_resources,
             native_route: Cell::new(None),
-            program: crate::compile::compile(unit),
+            program: crate::check::program(unit),
             assessment: Cell::new(unit.assessment),
             escaped: Cell::new(false),
         }
@@ -165,7 +165,7 @@ impl Standalone {
                 return supported;
             }
         }
-        let supported = crate::compile::resources::data_members(
+        let supported = crate::capture::resources::data_members(
             &self.program.tables.borrow(),
             members,
         );
@@ -256,7 +256,7 @@ impl Execution<'_> {
     pub fn reply(&mut self, mut reply: Reply) -> Outcome<Result<Value, Fault>> {
         if self.data {
             if let Reply::Value(Ok(value)) = &reply {
-                let meter = Rc::new(crate::compile::resources::local_meter());
+                let meter = Rc::new(crate::capture::resources::local_meter());
                 if visit_values(value, &meter, |part| {
                     if matches!(
                         part,

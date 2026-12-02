@@ -458,7 +458,7 @@ impl Case<'_> {
         boundary: Option<usize>,
         options: &Options,
     ) -> Result<(), Failure> {
-        let program = fipe::compile::compile(&checked.unit);
+        let program = fipe::check::program(&checked.unit);
         let cwd = if options.standard {
             Some(Directory::new().map_err(|error| Failure {
                 code: 2,

@@ -1,6 +1,8 @@
 use super::*;
 use crate::{
     admission::{Charges, RunLimits},
+    capture::requirements,
+    compile::admission::compile,
     embed::Outcome,
 };
 use core::fmt::Write as _;
@@ -16,7 +18,7 @@ fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let ordinary = crate::compile::compile(&unit);
+    let ordinary = crate::check::program(&unit);
     let before = alloc::format!(
         "{:?}",
         crate::typed::contract::host::HostTables::read(
@@ -25,8 +27,7 @@ fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables() {
         .uses
     );
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let checked =
-        crate::compile::admission::compile(&unit, Rc::clone(&meter)).unwrap();
+    let checked = compile(&unit, Rc::clone(&meter), requirements).unwrap();
     let expected = alloc::format!("{:?}", ordinary.host_contracts);
     assert_eq!(
         alloc::format!("{:?}", checked.program.host_contracts),
@@ -50,11 +51,7 @@ fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables() {
         members,
         work,
     };
-    assert!(crate::compile::admission::compile(
-        &unit,
-        Rc::new(RunMeter::new(exact))
-    )
-    .is_ok());
+    assert!(compile(&unit, Rc::new(RunMeter::new(exact)), requirements).is_ok());
     for (limits, bound) in [
         (RunLimits { nodes: 0, ..exact }, RunBound::Nodes),
         (
@@ -82,7 +79,7 @@ fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables() {
         ),
     ] {
         assert!(
-            matches!(crate::compile::admission::compile(&unit, Rc::new(RunMeter::new(limits))), Err(actual) if actual == bound)
+            matches!(compile(&unit, Rc::new(RunMeter::new(limits)), requirements), Err(actual) if actual == bound)
         );
         assert_eq!(
             alloc::format!(
@@ -95,9 +92,10 @@ fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables() {
             before
         );
     }
-    let healthy = crate::compile::admission::compile(
+    let healthy = compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        requirements,
     )
     .unwrap();
     assert_eq!(

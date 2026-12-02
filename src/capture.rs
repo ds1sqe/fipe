@@ -1,6 +1,7 @@
 mod codec;
 pub mod copier;
 mod requirements;
+pub mod resources;
 
 use crate::hir::host::{HostSlot, Operation};
 use crate::meter::{RunBound, RunMeter};
@@ -16,6 +17,14 @@ impl Host {
     pub fn into_slot(self) -> HostSlot {
         HostSlot::new(alloc::boxed::Box::new(self))
     }
+}
+
+pub fn requirements(
+    tables: &hir::Tables,
+    bodies: &[Vec<hir::host::BodyRecord>],
+    meter: Option<&Rc<RunMeter>>,
+) -> Result<Rc<dyn hir::HostContracts>, RunBound> {
+    Ok(Rc::new(Requirements::capture(tables, bodies, meter)?))
 }
 
 pub fn same(

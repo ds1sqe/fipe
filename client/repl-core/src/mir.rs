@@ -11,7 +11,7 @@ pub fn render(unit: Option<&Unit>, out: &mut Outs) {
         out.write(b"no checked unit\n");
         return;
     };
-    let program = fipe::compile::compile(unit);
+    let program = fipe::check::program(unit);
     let tables = unit.tables();
     out.write(
         format!(

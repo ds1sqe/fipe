@@ -863,7 +863,6 @@ fn nested_marked_parameter_entries_preserve_relative_element_path() {
 fn contextual_entry_does_not_answer_effectful_left_during_checking() {
     use fipe::{
         check::{self, Options},
-        compile,
         embed::{Outcome, Request},
         lex::lex,
         parse::parse,
@@ -902,7 +901,7 @@ fn contextual_entry_does_not_answer_effectful_left_during_checking() {
                 && tables.entries[entry].reason==fipe::hir::Reason::UnknownInput)));
     }
 
-    let program = compile::compile(&unit);
+    let program = check::program(&unit);
     let mut machine = Machine::new(Some(100_000));
     let Outcome::Request(Request::Call {
         declaration,

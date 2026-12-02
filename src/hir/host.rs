@@ -12,6 +12,41 @@ pub trait HostSide: Any + fmt::Debug {
         &self,
         meter: &Rc<RunMeter>,
     ) -> Result<Box<dyn HostSide>, RunBound>;
+    fn record_contract_target(
+        &self,
+        node: usize,
+        target: &hir::Implementation,
+        operation: &Operation,
+        host_uses: &mut Vec<BodyRecord>,
+        meter: Option<&Rc<RunMeter>>,
+        charge: &mut dyn FnMut(usize, usize, u64) -> Result<(), RunBound>,
+    ) -> Result<(), RunBound>;
+    fn record_dispatch_contracts(
+        &self,
+        member: usize,
+        block: usize,
+        host_uses: &mut Vec<BodyRecord>,
+        meter: Option<&Rc<RunMeter>>,
+        charge: &mut dyn FnMut(usize, usize, u64) -> Result<(), RunBound>,
+    ) -> Result<(), RunBound>;
+    fn record_walked_contracts(
+        &self,
+        tables: &hir::Tables,
+        labels: &[&str],
+        block: usize,
+        host_uses: &mut Vec<BodyRecord>,
+        meter: Option<&Rc<RunMeter>>,
+        charge: &mut dyn FnMut(usize, usize, u64) -> Result<(), RunBound>,
+    ) -> Result<(), RunBound>;
+    fn record_contract_row(
+        &self,
+        dispatch: usize,
+        row: usize,
+        operation: &Operation,
+        host_uses: &mut Vec<BodyRecord>,
+        meter: Option<&Rc<RunMeter>>,
+        charge: &mut dyn FnMut(usize, usize, u64) -> Result<(), RunBound>,
+    ) -> Result<(), RunBound>;
 }
 
 #[derive(Default)]
@@ -37,6 +72,69 @@ impl HostSlot {
             return Ok(Self::default());
         };
         Ok(Self::new(side.copied(meter)?))
+    }
+
+    pub fn record_contract_target(
+        &self,
+        node: usize,
+        target: &hir::Implementation,
+        operation: &Operation,
+        host_uses: &mut Vec<BodyRecord>,
+        meter: Option<&Rc<RunMeter>>,
+        charge: &mut dyn FnMut(usize, usize, u64) -> Result<(), RunBound>,
+    ) -> Result<(), RunBound> {
+        self.0.as_ref().map_or(Ok(()), |side| {
+            side.record_contract_target(
+                node, target, operation, host_uses, meter, charge,
+            )
+        })
+    }
+
+    pub fn record_dispatch_contracts(
+        &self,
+        member: usize,
+        block: usize,
+        host_uses: &mut Vec<BodyRecord>,
+        meter: Option<&Rc<RunMeter>>,
+        charge: &mut dyn FnMut(usize, usize, u64) -> Result<(), RunBound>,
+    ) -> Result<(), RunBound> {
+        self.0.as_ref().map_or(Ok(()), |side| {
+            side.record_dispatch_contracts(
+                member, block, host_uses, meter, charge,
+            )
+        })
+    }
+
+    pub fn record_walked_contracts(
+        &self,
+        tables: &hir::Tables,
+        labels: &[&str],
+        block: usize,
+        host_uses: &mut Vec<BodyRecord>,
+        meter: Option<&Rc<RunMeter>>,
+        charge: &mut dyn FnMut(usize, usize, u64) -> Result<(), RunBound>,
+    ) -> Result<(), RunBound> {
+        self.0.as_ref().map_or(Ok(()), |side| {
+            side.record_walked_contracts(
+                tables, labels, block, host_uses, meter, charge,
+            )
+        })
+    }
+
+    pub fn record_contract_row(
+        &self,
+        dispatch: usize,
+        row: usize,
+        operation: &Operation,
+        host_uses: &mut Vec<BodyRecord>,
+        meter: Option<&Rc<RunMeter>>,
+        charge: &mut dyn FnMut(usize, usize, u64) -> Result<(), RunBound>,
+    ) -> Result<(), RunBound> {
+        self.0.as_ref().map_or(Ok(()), |side| {
+            side.record_contract_row(
+                dispatch, row, operation, host_uses, meter, charge,
+            )
+        })
     }
 }
 
@@ -69,13 +167,13 @@ impl fmt::Debug for HostSlot {
 /// Checked host operations and their lowered witnesses for a program's bodies.
 ///
 /// ```
-/// use fipe::{check, compile, decl::Declarations, lex::lex, parse::parse};
+/// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
 ///
 /// let mut declarations = Declarations::new();
 /// declarations.module("host", "pub echo: Integer -> Integer").unwrap();
 /// let module = parse(lex("use host\nhost.echo 7")).unwrap();
 /// let unit = check::check(&module, &declarations, &[], check::Options::default()).unwrap();
-/// let program = compile::compile(&unit);
+/// let program = check::program(&unit);
 /// let contracts = program.host_contracts.as_deref().unwrap();
 /// assert!(!contracts.body_operations(program.main).unwrap().is_empty());
 /// ```

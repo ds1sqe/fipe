@@ -1,7 +1,7 @@
 //! Abandonment stops execution; the driver still owns reply admission/withdrawal.
 use super::{host, Machine, Outcome, Value};
 use fipe::{
-    compile,
+    check,
     embed::{Reply, Request},
     mir::Program,
     session::{Report, Session},
@@ -19,7 +19,7 @@ fn checked(session: &mut Session, source: &str) -> Report {
 }
 
 fn program(report: &Report) -> Program {
-    compile::compile(report.unit.as_ref().expect("checked execution unit"))
+    check::program(report.unit.as_ref().expect("checked execution unit"))
 }
 
 fn host_stop(machine: &mut Machine) {

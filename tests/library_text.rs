@@ -1,5 +1,5 @@
 use fipe::{
-    check, compile,
+    check,
     decl::Declarations,
     embed::Outcome,
     lex::lex,
@@ -33,7 +33,7 @@ fn program(entry: &str) -> fipe::mir::Program {
         check::Options::default(),
     )
     .unwrap_or_else(|e| panic!("{entry}: {e:?}"));
-    compile::compile(&unit)
+    check::program(&unit)
 }
 
 fn assert_true(entry: &str) {

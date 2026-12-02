@@ -285,7 +285,7 @@ fn assert_raw_reexport(
     let mut machine = Machine::new(Some(1_000_000));
     if let Some(unit) = first.unit {
         assert!(matches!(
-            machine.run(&fipe::compile::compile(&unit)),
+            machine.run(&fipe::check::program(&unit)),
             Outcome::Done(Ok(_))
         ));
     }
@@ -299,7 +299,7 @@ fn assert_raw_reexport(
     } else {
         assert!(later.diagnostics.is_empty());
         assert_eq!(
-            machine.run(&fipe::compile::compile(later.unit.as_ref().unwrap())),
+            machine.run(&fipe::check::program(later.unit.as_ref().unwrap())),
             Outcome::Done(Ok(Value::Int(99)))
         );
     }

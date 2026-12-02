@@ -232,7 +232,7 @@ fn nonzero_then_test_program() -> (crate::mir::Program, usize) {
         crate::check::Options::default(),
     )
     .unwrap();
-    let program = crate::compile::compile(&unit);
+    let program = crate::check::program(&unit);
     let test = program
         .tables
         .borrow()

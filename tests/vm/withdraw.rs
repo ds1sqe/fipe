@@ -2,7 +2,7 @@
 //! claims are as if it had not been given, and its effects stand.
 use super::{host, run::BUDGET, structural, Declarations, Machine, Outcome};
 use fipe::{
-    compile,
+    check,
     embed::{Reply, Request},
     session::{Report, Session},
     value::Value,
@@ -63,7 +63,7 @@ impl Host {
         let Some(unit) = &report.unit else {
             return format!("refused: {:?}", report.diagnostics);
         };
-        let program = compile::compile(unit);
+        let program = check::program(unit);
         let mut outcome = self.machine.run(&program);
         while let Outcome::Request(request) = outcome {
             self.called.push(host::key(&program, &request));

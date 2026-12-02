@@ -99,7 +99,7 @@ fn ordinary(module: &str, text: &str) -> Result<Value, Fault> {
     let unit =
         check::check(&ast, &header(module), &[], check::Options::default())
             .unwrap();
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let mut machine = Machine::new(Some(10_000_000));
     let mut outcome = machine.run(&program);
     while let Outcome::Request(request) = outcome {
@@ -689,7 +689,7 @@ fn ordinary_lines(lines: &[&str]) -> Vec<Outcome<Result<Value, Fault>>> {
                 panic!("no file modules are used")
             };
             assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-            let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+            let program = fipe::check::program(report.unit.as_ref().unwrap());
             let mut outcome = machine.run(&program);
             while let Outcome::Request(_) = outcome {
                 outcome =
@@ -936,7 +936,7 @@ fn tag_ordinary_lines(eq: bool, lines: &[&str]) -> Vec<TagLine> {
                 panic!("no file modules are used")
             };
             assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-            let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+            let program = fipe::check::program(report.unit.as_ref().unwrap());
             let mut outcome = machine.run(&program);
             let mut calls = 0;
             while let Outcome::Request(Request::Call { arguments, .. }) =

@@ -182,7 +182,7 @@ fn ends_counted_with_header(
     let script = match check::check(&ast, &header(), &[], options()) {
         Ok(unit) => ordinary(
             &mut Machine::new(Some(FUEL)),
-            &fipe::compile::compile(&unit),
+            &fipe::check::program(&unit),
         ),
         Err(errors) => End::Diagnostics(format!("{errors:?}")),
     };
@@ -219,7 +219,7 @@ fn ends_counted_with_header(
             panic!("no file modules are used")
         };
         last = Some(if report.diagnostics.is_empty() {
-            let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+            let program = fipe::check::program(report.unit.as_ref().unwrap());
             ordinary(&mut machine, &program)
         } else {
             End::Diagnostics(format!("{:?}", report.diagnostics))
@@ -279,7 +279,7 @@ fn interrupt_ordinary(
         matches!(interruption, Interruption::Withdrawn(_))
     );
     if let Interruption::Withdrawn(_) = interruption {
-        let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+        let program = fipe::check::program(report.unit.as_ref().unwrap());
         assert!(matches!(ordinary(machine, &program), End::Fault(_)));
         machine.withdraw(&session.withdraw(report.accepted.unwrap()).unwrap());
     }
@@ -3169,7 +3169,7 @@ fn written_ahead(
             panic!("no files")
         };
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-        pending.push(fipe::compile::compile(report.unit.as_ref().unwrap()));
+        pending.push(fipe::check::program(report.unit.as_ref().unwrap()));
         if index == writer && query {
             let Outcome::Done(report) =
                 source.query("type Queried: Show { n: Integer }\nimpl Queried: Show { show = self => \"query\" }")
@@ -3693,7 +3693,7 @@ fn repeated_written_member_ends(body: &str, fuel: u64) -> Vec<(End, usize)> {
     let ast = fipe::parse::parse(fipe::lex::lex(&text)).unwrap();
     let unit =
         check::check(&ast, &header(), &[], check::Options::default()).unwrap();
-    let program = fipe::compile::compile(&unit);
+    let program = fipe::check::program(&unit);
     let mut machine = Machine::new(Some(fuel));
     let mut ends = Vec::new();
     CALLS.take();
@@ -3726,7 +3726,7 @@ fn repeated_written_member_ends(body: &str, fuel: u64) -> Vec<(End, usize)> {
         assert_eq!(
             ordinary(
                 &mut machine,
-                &fipe::compile::compile(report.unit.as_ref().unwrap())
+                &fipe::check::program(report.unit.as_ref().unwrap())
             ),
             End::Value(Value::Unit)
         );
@@ -3739,7 +3739,7 @@ fn repeated_written_member_ends(body: &str, fuel: u64) -> Vec<(End, usize)> {
         ends.push((
             ordinary(
                 &mut machine,
-                &fipe::compile::compile(report.unit.as_ref().unwrap()),
+                &fipe::check::program(report.unit.as_ref().unwrap()),
             ),
             CALLS.take(),
         ));
@@ -4770,7 +4770,7 @@ mod gate_g {
         let unit = check::check(&ast, &header(), &[], options()).unwrap();
         let mut machine = Machine::new(Some(FUEL));
         let end =
-            ordinary_run(&mut machine, &fipe::compile::compile(&unit), input);
+            ordinary_run(&mut machine, &fipe::check::program(&unit), input);
         let script = (end, CALLS.take(), machine.charged());
         let report = Executable::check_script(
             &text,
@@ -4801,7 +4801,7 @@ mod gate_g {
                 panic!("no file modules are used")
             };
             assert!(report.diagnostics.is_empty(), "{entry}");
-            let program = fipe::compile::compile(report.unit.as_ref().unwrap());
+            let program = fipe::check::program(report.unit.as_ref().unwrap());
             let input = input.filter(|_| index == last);
             end = Some(ordinary_run(&mut machine, &program, input));
             fuel += machine.charged();

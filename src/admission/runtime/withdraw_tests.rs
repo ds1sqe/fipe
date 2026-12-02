@@ -423,7 +423,7 @@ fn session_line_withdraw_rerun_matches_the_ordinary_session() {
             panic!("ordinary line")
         };
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-        let program = crate::compile::compile(report.unit.as_ref().unwrap());
+        let program = crate::check::program(report.unit.as_ref().unwrap());
         let stops = checked(&mut owner, &mut host, &code);
         assert_eq!(
             stops,
@@ -489,7 +489,7 @@ fn many_resource_types_price_the_checked_run_like_the_ordinary_one() {
         panic!("ordinary line")
     };
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-    let program = crate::compile::compile(report.unit.as_ref().unwrap());
+    let program = crate::check::program(report.unit.as_ref().unwrap());
     // The checked catalog seeds every meaning; the legacy cache stays sparse.
     assert!(code.0.catalog.tables.borrow().resource_cache.len() >= 10);
     let fuel = |stops: &[(Run, u64)]| -> Vec<u64> {

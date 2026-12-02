@@ -29,6 +29,7 @@ fn repeated_function_guards_preserve_actual_bound_aliases_and_order() {
     let compiled = crate::compile::admission::compile(
         &unit,
         Rc::new(RunMeter::new(RunLimits::default())),
+        crate::capture::requirements,
     )
     .unwrap();
     let mut machine = Machine::new(None);
@@ -127,7 +128,7 @@ fn repeated_function_guards_preserve_actual_bound_aliases_and_order() {
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     let mut control = Machine::new(None);
     control.begin(&executed);
     let mut first_copy = None;
@@ -615,7 +616,7 @@ fn emitted_guard_mapping(known_receiver: bool) {
         crate::check::Options::default(),
     )
     .unwrap();
-    let executed = crate::compile::compile(&unit);
+    let executed = crate::check::program(&unit);
     let mut control = Machine::new(None);
     control.begin(&executed);
     let mut guarded = false;

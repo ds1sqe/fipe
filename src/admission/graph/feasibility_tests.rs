@@ -10,7 +10,7 @@ fn joining_program() -> crate::mir::Program {
         crate::check::Options::default(),
     )
     .unwrap();
-    let mut program = crate::compile::compile(&unit);
+    let mut program = crate::check::program(&unit);
     let body = &mut program.bodies[program.main];
     body.locals =
         alloc::vec![crate::mir::Local { ty: hir::Type::Unit, slot: None }; 2];
@@ -346,6 +346,7 @@ mod conservative_flow {
             let mut compiled = crate::compile::admission::compile(
                 &unit,
                 Rc::new(RunMeter::new(crate::admission::RunLimits::default())),
+                crate::capture::requirements,
             )
             .unwrap();
             let shapes: Vec<_> = compiled
