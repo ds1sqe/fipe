@@ -23,10 +23,12 @@ fn program(declarations: &Declarations, text: &str) -> fipe::mir::Program {
     compile::compile(&unit)
 }
 fn capture(program: &fipe::mir::Program) -> &Requirements {
-    program
+    (program
         .host_contracts
         .as_deref()
-        .expect("checked producer snapshot")
+        .expect("checked producer snapshot") as &dyn core::any::Any)
+        .downcast_ref::<Requirements>()
+        .unwrap()
 }
 fn source<'a>(
     requirements: &'a Requirements,
@@ -510,6 +512,9 @@ fn withdrawal_prunes_row_contexts_before_slots_are_reused() {
         .as_ref()
         .unwrap()
         .clone();
+    let before = (&*before as &dyn core::any::Any)
+        .downcast_ref::<Requirements>()
+        .unwrap();
     let old_bodies = machine.program().unwrap().bodies.len();
     assert!(!before.rows().is_empty());
     let withdrawn = session.withdraw(line.accepted.unwrap()).unwrap();
@@ -720,6 +725,9 @@ fn withdrawal_preserves_live_prefix_row_contexts() {
         .as_ref()
         .unwrap()
         .clone();
+    let before = (&*before as &dyn core::any::Any)
+        .downcast_ref::<Requirements>()
+        .unwrap();
     assert!(!before.rows().is_empty());
     let prefix_bodies = machine.program().unwrap().bodies.len();
     let Outcome::Done(line) = session.line("host.second") else {

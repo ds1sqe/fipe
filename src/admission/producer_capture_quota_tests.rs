@@ -26,10 +26,9 @@ fn original_selected_contract_capture_keeps_exact_quotas_and_source_tables() {
         alloc::format!("{:?}", checked.program.host_contracts),
         expected
     );
-    assert!(!checked
-        .program
-        .host_contracts
-        .as_ref()
+    assert!(!(checked.program.host_contracts.as_deref().unwrap()
+        as &dyn core::any::Any)
+        .downcast_ref::<crate::capture::Requirements>()
         .unwrap()
         .rows()
         .is_empty());

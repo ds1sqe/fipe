@@ -71,6 +71,7 @@ IMPORTS = {
     "Contracts": "crate::typed::contract::Contracts",
     "UseSite": "crate::typed::contract::UseSite",
     "ContractUse": "crate::typed::contract::ContractUse",
+    "HostContracts": "crate::hir::HostContracts",
     "Forest": "crate::hir::owned::Forest",
 }
 

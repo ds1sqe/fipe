@@ -640,7 +640,7 @@ product_struct!(FrozenHirIndexedRow, crate::hir::IndexedRow, {
 });
 
 product_struct!(FrozenMirProgram, crate::mir::Program, {
-    host_contracts: Option<Rc<crate::capture::Requirements>>,
+    host_contracts: Option<Rc<dyn crate::hir::HostContracts>>,
     tables: Rc<core::cell::RefCell<crate::hir::Tables>>,
     bodies: Vec<crate::mir::Body>,
     receiver_adapters: Vec<crate::mir::ReceiverAdapter>,

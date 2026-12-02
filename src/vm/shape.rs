@@ -424,7 +424,7 @@ type CallUse<'a> = (usize, &'a [(usize, Type)], Option<(usize, usize)>);
 /// Preserve the original operation priority for both witness projection and
 /// source-contract selection at the same physical invocation site.
 pub fn selected_call_use<'a>(
-    requirements: &'a crate::capture::Requirements,
+    requirements: &'a dyn hir::HostContracts,
     site: (usize, usize),
     work: &typework::Work,
 ) -> Result<Option<CallUse<'a>>, crate::value::Reason> {
@@ -537,16 +537,19 @@ fn lowered_witnesses(
     project: &mut impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
 ) -> Result<(), crate::value::Reason> {
     let invalid = || crate::value::Reason::Host("invalid call context".into());
-    let Some(requirements) = &program.host_contracts else {
+    let Some(requirements) = program.host_contracts.as_deref() else {
         return Ok(());
     };
     let body = program.bodies.get(site.0).ok_or_else(invalid)?;
     let tables = program.tables.borrow();
     let selected = selected_call_use(requirements, site, work)?;
     if let Some((selected, bindings, adapter)) = selected {
-        let usage = requirements.uses().get(selected).ok_or_else(|| {
-            crate::value::Reason::Host("invalid invocation source use".into())
-        })?;
+        let meanings =
+            requirements.lowered_meanings(selected).ok_or_else(|| {
+                crate::value::Reason::Host(
+                    "invalid invocation source use".into(),
+                )
+            })?;
         let pattern = if let Some((dispatch, row)) = adapter {
             let row = tables
                 .dispatch
@@ -582,8 +585,8 @@ fn lowered_witnesses(
                 return Err(invalid());
             }
         }
-        work.edges(usage.lowered_meanings.len())?;
-        for ty in &usage.lowered_meanings {
+        work.edges(meanings.len())?;
+        for ty in meanings {
             let bound = Forest(alloc::vec![typework::substitute_bindings(
                 ty, bindings, &tables, work
             )?]);

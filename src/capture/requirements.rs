@@ -786,6 +786,70 @@ impl Requirements {
     }
 }
 
+impl hir::HostContracts for Requirements {
+    fn body_operations(&self, body: usize) -> Option<&[BodyOperation]> {
+        Self::body_operations(self, body)
+    }
+
+    fn lowered_meanings(&self, usage: usize) -> Option<&[hir::Type]> {
+        self.uses()
+            .get(usage)
+            .map(|usage| usage.lowered_meanings.as_slice())
+    }
+
+    fn joined(
+        &self,
+        incoming: Option<&dyn hir::HostContracts>,
+        bodies: &[Option<usize>],
+        size: usize,
+        tables: &hir::Tables,
+    ) -> Option<Rc<dyn hir::HostContracts>> {
+        let incoming = incoming.map(|contracts| {
+            (contracts as &dyn core::any::Any)
+                .downcast_ref::<Self>()
+                .expect("Requirements is the only HostContracts implementation")
+        });
+        Self::joined(Some(self), incoming, bodies, size, tables)
+            .map(|joined| joined as Rc<dyn hir::HostContracts>)
+    }
+
+    fn joined_bounded(
+        &self,
+        incoming: Option<&dyn hir::HostContracts>,
+        bodies: &[Option<usize>],
+        size: usize,
+        tables: &hir::Tables,
+        meter: Rc<RunMeter>,
+    ) -> Result<Option<Rc<dyn hir::HostContracts>>, RunError> {
+        let incoming = incoming.map(|contracts| {
+            (contracts as &dyn core::any::Any)
+                .downcast_ref::<Self>()
+                .expect("Requirements is the only HostContracts implementation")
+        });
+        Ok(Self::joined_bounded(
+            Some(self),
+            incoming,
+            bodies,
+            size,
+            tables,
+            meter,
+        )?
+        .map(|joined| joined as Rc<dyn hir::HostContracts>))
+    }
+
+    fn retain_rows(
+        mut self: Rc<Self>,
+        tables: &hir::Tables,
+    ) -> Rc<dyn hir::HostContracts> {
+        Rc::make_mut(&mut self).retain_rows(tables);
+        self
+    }
+
+    fn empty(&self) -> Rc<dyn hir::HostContracts> {
+        Self::empty()
+    }
+}
+
 #[cfg(test)]
 #[path = "requirements_tests.rs"]
 mod tests;

@@ -29,12 +29,17 @@ fn genuine_checked_defaults_release_both_last_owner_orders() {
             limited.limits = ProducerLimits::default();
             let Outcome::Done(Ok(healthy)) = limited.line(code.source()) else { panic!("healthy after partial preparation limit") };
             assert!(healthy.diagnostics().is_empty() && healthy.executable().is_some());
-            let limited_typed = Rc::downgrade(&healthy.executable().unwrap().0.program.host_contracts.as_ref().unwrap().checked_expressions()[0].typed);
+            let contracts = healthy.executable().unwrap().0.program.host_contracts.as_deref().unwrap();
+            let requirements = (contracts as &dyn core::any::Any)
+                .downcast_ref::<crate::capture::Requirements>().unwrap();
+            let limited_typed = Rc::downgrade(&requirements.checked_expressions()[0].typed);
             drop(limited);
             assert!(limited_typed.upgrade().is_some());
             drop(healthy);
             assert!(limited_typed.upgrade().is_none());
-            let requirements = code.0.program.host_contracts.as_ref().unwrap();
+            let contracts = code.0.program.host_contracts.as_deref().unwrap();
+            let requirements = (contracts as &dyn core::any::Any)
+                .downcast_ref::<crate::capture::Requirements>().unwrap();
             assert!(!requirements.checked_expressions().is_empty());
             let mut copied = Some(requirements.copied(&Copier {
                 meter: Rc::new(RunMeter::new(super::super::RunLimits::default())),

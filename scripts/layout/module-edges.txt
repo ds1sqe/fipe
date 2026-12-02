@@ -126,7 +126,6 @@ limits token
 limits typed
 limits types
 meter token
-mir capture
 mir codec
 mir hir
 mir typed

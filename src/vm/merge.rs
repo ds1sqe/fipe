@@ -304,7 +304,7 @@ impl Prepared {
 }
 const fn skeleton(
     tables: Rc<core::cell::RefCell<crate::hir::Tables>>,
-    host_contracts: Option<Rc<crate::capture::Requirements>>,
+    host_contracts: Option<Rc<dyn crate::hir::HostContracts>>,
 ) -> Program {
     Program {
         tables,
@@ -336,7 +336,10 @@ pub fn prepare(
     meter.nodes(2)?;
     meter.edges(2)?;
     let contracts = if fresh {
-        Some(crate::capture::Requirements::empty())
+        incoming
+            .host_contracts
+            .as_ref()
+            .map(|contracts| contracts.empty())
     } else {
         kept.and_then(|program| program.host_contracts.as_ref().map(Rc::clone))
     };
@@ -434,7 +437,10 @@ pub(super) fn merge_with_map(
         super::release_program(merged);
         *merged = Some(Rc::new(skeleton(
             Rc::clone(&program.tables),
-            Some(crate::capture::Requirements::empty()),
+            program
+                .host_contracts
+                .as_ref()
+                .map(|contracts| contracts.empty()),
         )));
     }
     let kept = Rc::make_mut(merged.as_mut().expect("a program"));
@@ -477,8 +483,8 @@ pub(super) fn forget(program: &mut Program, definitions: usize, tests: usize) {
             _ => false,
         }
     });
-    if let Some(contracts) = &mut program.host_contracts {
-        Rc::make_mut(contracts).retain_rows(&tables);
+    if let Some(contracts) = program.host_contracts.take() {
+        program.host_contracts = Some(contracts.retain_rows(&tables));
     }
     drop(tables);
     program.definitions.truncate(definitions);
@@ -744,22 +750,25 @@ impl<'a> Joining<'a> {
                 self.kept.receiver_adapters.push(adapter);
             }
         }
-        self.kept.host_contracts = match &self.meter {
-            Some(meter) => crate::capture::Requirements::joined_bounded(
-                self.kept.host_contracts.as_deref(),
-                program.host_contracts.as_deref(),
-                &self.bodies,
-                self.kept.bodies.len(),
-                &self.kept.tables.borrow(),
-                Rc::clone(meter),
-            )?,
-            None => crate::capture::Requirements::joined(
-                self.kept.host_contracts.as_deref(),
-                program.host_contracts.as_deref(),
-                &self.bodies,
-                self.kept.bodies.len(),
-                &self.kept.tables.borrow(),
-            ),
+        let kept = self.kept.host_contracts.as_deref();
+        let incoming = program.host_contracts.as_deref();
+        let size = self.kept.bodies.len();
+        self.kept.host_contracts = {
+            let tables = self.kept.tables.borrow();
+            match &self.meter {
+                Some(meter) => kept.map_or(Ok(None), |kept| {
+                    kept.joined_bounded(
+                        incoming,
+                        &self.bodies,
+                        size,
+                        &tables,
+                        Rc::clone(meter),
+                    )
+                })?,
+                None => kept.and_then(|kept| {
+                    kept.joined(incoming, &self.bodies, size, &tables)
+                }),
+            }
         };
         if let Some(meter) = &self.meter {
             meter.work(

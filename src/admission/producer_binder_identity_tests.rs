@@ -18,7 +18,10 @@ fn independent_source_binders_remain_distinct_when_instantiated_equally() {
         report.diagnostics()
     );
     let code = &report.executable().unwrap().0;
-    let requirements = code.program.host_contracts.as_ref().unwrap();
+    let requirements = (code.program.host_contracts.as_deref().unwrap()
+        as &dyn core::any::Any)
+        .downcast_ref::<crate::capture::Requirements>()
+        .unwrap();
     let tables = code.program.tables.borrow();
     for name in ["pair", "stamp"] {
         assert!(requirements.uses().iter().any(|usage| {

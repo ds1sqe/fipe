@@ -27,7 +27,10 @@ fn bounded_requirements_copy_preserves_original_generic_uses() {
         report.diagnostics()
     );
     let executable = report.executable().unwrap();
-    let original = executable.0.program.host_contracts.as_ref().unwrap();
+    let original = (executable.0.program.host_contracts.as_deref().unwrap()
+        as &dyn core::any::Any)
+        .downcast_ref::<crate::capture::Requirements>()
+        .unwrap();
     assert!(original.uses.len() >= 2);
     let tables = executable.0.program.tables.borrow();
     let prelude = crate::value::Prelude::new(&tables);

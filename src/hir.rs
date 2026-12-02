@@ -27,6 +27,7 @@ use alloc::{
     boxed::Box, collections::BTreeMap, rc::Rc, string::String, vec::Vec,
 };
 use core::cell::{Ref, RefCell};
+pub use host::HostContracts;
 pub use tree::{Arm, Form, Kind, Node, Pattern, PatternKind, Supply};
 
 /// A closed transport can supply data at an opaque nominal position. An

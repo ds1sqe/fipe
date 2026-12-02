@@ -33,7 +33,7 @@ pub fn call_contract<'a>(
     {
         return Err(invalid());
     }
-    let Some(requirements) = &program.host_contracts else {
+    let Some(requirements) = program.host_contracts.as_deref() else {
         return Ok(None);
     };
     let work = typework::Work::bounded(Rc::clone(meter));
@@ -42,6 +42,9 @@ pub fn call_contract<'a>(
     let Some((index, _, _)) = selected else {
         return Ok(None);
     };
+    let requirements = (requirements as &dyn core::any::Any)
+        .downcast_ref::<crate::capture::Requirements>()
+        .ok_or_else(invalid)?;
     let usage = requirements.uses().get(index).ok_or_else(invalid)?;
     let source = requirements
         .sources()

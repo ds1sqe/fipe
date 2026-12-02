@@ -1984,9 +1984,9 @@ pub fn thaw_entry<T: Product>(
     input.attach_entry(offset)?;
     Ok((value.take(), next))
 }
-
 include!("schema.rs");
 mod constant;
+mod contracts;
 mod defaults;
 mod known;
 mod tree;

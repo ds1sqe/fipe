@@ -18,7 +18,7 @@ fn source_run_and_code_layouts_are_stable() {
     assert_eq!(core::mem::size_of::<FrozenRun>(), 232);
     assert_eq!(
         core::mem::size_of::<crate::admission::producer::Code>(),
-        328
+        336
     );
     assert_eq!(core::mem::size_of::<FrozenCode>(), 336);
 }

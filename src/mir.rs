@@ -6,7 +6,10 @@
 //! program or into the unit's `hir::Tables`; no name is executable, and
 //! nothing here is a `String`.
 mod codec;
-use crate::{hir, value::Value};
+use crate::{
+    hir::{self, HostContracts},
+    value::Value,
+};
 use alloc::{rc::Rc, vec::Vec};
 use core::cell::RefCell;
 
@@ -15,7 +18,7 @@ use core::cell::RefCell;
 pub struct Program {
     /// Immutable checked Host capture; None denotes a hand-built/missing capture.
     /// Presence is metadata, not admission or protection against Program mutation.
-    pub host_contracts: Option<Rc<crate::capture::Requirements>>,
+    pub host_contracts: Option<Rc<dyn HostContracts>>,
     /// The unit's tables, shared by a session's units.
     pub tables: Rc<RefCell<hir::Tables>>,
     pub bodies: Vec<Body>,
