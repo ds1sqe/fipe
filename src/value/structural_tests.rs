@@ -1,6 +1,5 @@
 use super::*;
-use crate::admission::RunLimits;
-use crate::meter::RunMeter;
+use crate::meter::{RunLimits, RunMeter};
 fn render(
     value: &Value,
     tables: &hir::Tables,

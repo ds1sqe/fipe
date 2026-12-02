@@ -1,5 +1,9 @@
-use super::*;
-use crate::admission::ProducerLimits;
+use crate::{
+    compile::admission::compile,
+    hir,
+    meter::{ProducerLimits, RunMeter},
+};
+use alloc::rc::Rc;
 
 #[test]
 fn original_function_and_value_thunk_capture_shapes() {

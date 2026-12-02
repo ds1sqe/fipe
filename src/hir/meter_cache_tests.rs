@@ -1,5 +1,5 @@
-use super::*;
 use crate::hir::resource_cache::ResourceCache;
+use crate::meter::{RunLimits, RunMeter};
 use alloc::rc::Rc;
 
 #[test]

@@ -1,9 +1,10 @@
-use super::*;
 use crate::{
-    admission::RunLimits,
+    compile::Lowering,
+    hir,
+    meter::{RunBound, RunLimits, RunMeter},
     value::{Packed, Value},
 };
-use alloc::vec;
+use alloc::{rc::Rc, vec, vec::Vec};
 
 #[test]
 fn genuine_prepared_nested_and_packed_constants_keep_quota_boundaries() {
@@ -15,7 +16,7 @@ fn genuine_prepared_nested_and_packed_constants_keep_quota_boundaries() {
             let unit = crate::check::check(&module, &crate::decl::Declarations::new(), &[], crate::check::Options::default()).unwrap();
             let tables = unit.tables();
             let constant = tables.prepared.values().find(|constant| if packed { matches!(constant, hir::Constant::Packed { .. }) } else { matches!(constant, hir::Constant::Tuple(parts) if matches!(parts.first(), Some(hir::Constant::Tuple(_)))) }).expect("genuine compile-prepared container");
-            let expected = super::super::constant_value(constant, None).unwrap();
+            let expected = crate::compile::constant_value(constant, None).unwrap();
             assert_eq!(matches!(expected, Value::Packed(_)), packed);
             if packed {
                 let Value::Packed(value) = &expected else { unreachable!() };
@@ -34,7 +35,7 @@ fn genuine_prepared_nested_and_packed_constants_keep_quota_boundaries() {
             }
             let count = tables.prepared.len();
             let meter = Rc::new(RunMeter::new(RunLimits::default()));
-            let actual = super::super::constant_value(constant, Some(&meter)).unwrap();
+            let actual = crate::compile::constant_value(constant, Some(&meter)).unwrap();
             assert_eq!(actual, expected);
             if let (Value::Packed(actual), hir::Constant::Packed { source, target, .. }) = (&actual, constant) {
                 let (actual_source, actual_target) = actual.roots();
@@ -43,7 +44,7 @@ fn genuine_prepared_nested_and_packed_constants_keep_quota_boundaries() {
             }
             let charges = meter.charges();
             let exact = RunLimits { nodes: charges.nodes, edges: charges.edges, members: charges.members, work: charges.work };
-            assert_eq!(super::super::constant_value(constant, Some(&Rc::new(RunMeter::new(exact)))).unwrap(), expected);
+            assert_eq!(crate::compile::constant_value(constant, Some(&Rc::new(RunMeter::new(exact)))).unwrap(), expected);
             for (limits, bound) in [
                 (RunLimits { nodes: 0, ..exact }, RunBound::Nodes),
                 (RunLimits { nodes: exact.nodes - 1, ..exact }, RunBound::Nodes),
@@ -52,10 +53,10 @@ fn genuine_prepared_nested_and_packed_constants_keep_quota_boundaries() {
                 (RunLimits { work: 0, ..exact }, RunBound::Work),
                 (RunLimits { work: exact.work - 1, ..exact }, RunBound::Work),
             ] {
-                assert!(matches!(super::super::constant_value(constant, Some(&Rc::new(RunMeter::new(limits)))), Err(actual) if actual == bound));
+                assert!(matches!(crate::compile::constant_value(constant, Some(&Rc::new(RunMeter::new(limits)))), Err(actual) if actual == bound));
                 assert_eq!(tables.prepared.len(), count);
             }
-            assert_eq!(super::super::constant_value(constant, Some(&Rc::new(RunMeter::new(RunLimits::default())))).unwrap(), expected);
+            assert_eq!(crate::compile::constant_value(constant, Some(&Rc::new(RunMeter::new(RunLimits::default())))).unwrap(), expected);
         }
 }
 
@@ -70,7 +71,7 @@ fn wide_constant_enqueue_refuses_work_before_extending_children() {
         ..RunLimits::default()
     }));
     assert!(matches!(
-        super::super::constant_value(&constant.0[0], Some(&meter)),
+        crate::compile::constant_value(&constant.0[0], Some(&meter)),
         Err(RunBound::Work)
     ));
     assert_eq!(
@@ -93,7 +94,7 @@ fn dedup_retains_root_float_bits_nested_equality_first_match_and_packed_policy()
     .unwrap();
     let tables = unit.tables();
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let stored = super::super::stored(&tables, false, Some(&meter)).unwrap();
+    let stored = crate::compile::stored(&tables, false, Some(&meter)).unwrap();
     let mut lowering = Lowering::new(&tables, stored, Some(meter)).unwrap();
     let positive = lowering.constant(Value::F64(0.0)).unwrap();
     let negative = lowering.constant(Value::F64(-0.0)).unwrap();

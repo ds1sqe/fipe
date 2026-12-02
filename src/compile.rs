@@ -331,7 +331,7 @@ pub(crate) fn constant_value(
 }
 
 /// Which definitions a line stores, optionally only destructured bindings.
-fn stored(
+pub(crate) fn stored(
     tables: &hir::Tables,
     destructured: bool,
     meter: Option<&crate::meter::RunMeter>,
@@ -423,7 +423,7 @@ enum Pending {
 }
 
 /// The program under construction.
-struct Lowering<'a> {
+pub(crate) struct Lowering<'a> {
     tables: &'a Ref<'a, hir::Tables>,
     /// The prelude's namespace, whose declarations are native.
     prelude: Option<usize>,
@@ -467,7 +467,7 @@ impl Drop for Lowering<'_> {
 }
 
 impl<'a> Lowering<'a> {
-    fn new(
+    pub(crate) fn new(
         tables: &'a Ref<'a, hir::Tables>,
         stored: Vec<bool>,
         meter: Option<Rc<crate::meter::RunMeter>>,
@@ -590,7 +590,7 @@ impl Lowering<'_> {
     fn charge(&self, nodes: usize, edges: usize, work: u64) -> Lowered<()> {
         charge(self.admission_meter.as_ref(), nodes, edges, work)
     }
-    fn copied_type(&self, ty: &hir::Type) -> Lowered<hir::Type> {
+    pub(crate) fn copied_type(&self, ty: &hir::Type) -> Lowered<hir::Type> {
         match &self.admission_meter {
             Some(meter) => Ok(typework::copy_type(ty, meter)?
                 .0
@@ -782,7 +782,7 @@ impl Lowering<'_> {
 
     /// A constant's index, shared when an equal one exists; floats are
     /// equal by their bits, so `-0.0` keeps its sign.
-    fn constant(&mut self, value: Value) -> Lowered<usize> {
+    pub(crate) fn constant(&mut self, value: Value) -> Lowered<usize> {
         if let Err(bound) = self.charge(0, 1, 1) {
             drop(crate::value::resource::Values(alloc::vec![value]));
             return Err(bound);
@@ -803,7 +803,7 @@ impl Lowering<'_> {
 
     /// The number of spots a declaration's type takes.
     /// Original formal places followed by the residual result type.
-    fn signature(
+    pub(crate) fn signature(
         &self,
         mut ty: &hir::Type,
         arity: usize,

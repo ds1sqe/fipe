@@ -891,6 +891,18 @@ fn checked_emit(
 }
 
 #[cfg(test)]
+mod capture_copier_table_tests;
+#[cfg(test)]
+mod compile_admission_invocation_tests;
+#[cfg(test)]
+mod compile_admission_lowering_quota_tests;
+#[cfg(test)]
+mod compile_admission_prepared_constant_tests;
+#[cfg(test)]
+mod compile_admission_selector_quota_tests;
+#[cfg(test)]
+mod compile_admission_tests;
+#[cfg(test)]
 mod vm_fits_tests;
 #[cfg(test)]
 mod vm_natives_tests;

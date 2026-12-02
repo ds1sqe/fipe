@@ -12,6 +12,3 @@ pub struct WithdrawalPreview {
 
 #[cfg(test)]
 mod copy_tests;
-
-#[cfg(test)]
-mod table_tests;

@@ -34,7 +34,7 @@ impl Drop for Requirements {
     }
 }
 impl Requirements {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             sources: Contracts::default(),
             uses: Vec::new(),
@@ -646,7 +646,7 @@ impl Requirements {
         clippy::excessive_nesting,
         reason = "nesting ratchet: restructure when this function is next changed"
     )]
-    fn retain_rows_using(
+    pub(crate) fn retain_rows_using(
         &mut self,
         tables: &hir::Tables,
         meter: Option<&Rc<RunMeter>>,
@@ -850,7 +850,3 @@ impl hir::HostContracts for Requirements {
         Self::empty()
     }
 }
-
-#[cfg(test)]
-#[path = "requirements_tests.rs"]
-mod tests;

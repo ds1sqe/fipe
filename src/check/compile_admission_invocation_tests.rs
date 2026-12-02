@@ -1,4 +1,5 @@
-use super::*;
+use crate::{compile::admission::compile, hir, meter::RunMeter, mir};
+use alloc::{rc::Rc, vec::Vec};
 #[test]
 fn original_generic_calls_retain_each_actual_formal_type() {
     let mut declarations = crate::decl::Declarations::new();
@@ -14,7 +15,7 @@ fn original_generic_calls_retain_each_actual_formal_type() {
     .unwrap();
     let compiled = compile(
         &unit,
-        Rc::new(RunMeter::new(crate::admission::ProducerLimits::default())),
+        Rc::new(RunMeter::new(crate::meter::ProducerLimits::default())),
         crate::capture::requirements,
     )
     .unwrap();

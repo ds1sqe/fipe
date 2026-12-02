@@ -283,10 +283,6 @@ pub fn evaluation(
     super::lower_evaluation(unit, node, contexts, Some(meter), capture)
 }
 
-#[cfg(test)]
-#[path = "admission_tests.rs"]
-mod tests;
-
 impl super::builder::Builder<'_, '_> {
     /// Retain the source-typed formal places before MIR operands erase them.
     pub(super) fn record_actual_call(
@@ -407,24 +403,8 @@ impl super::builder::Builder<'_, '_> {
     }
 }
 
-#[cfg(test)]
-#[path = "admission_invocation_tests.rs"]
-mod invocation_tests;
-
-#[cfg(test)]
-#[path = "admission_lowering_quota_tests.rs"]
-mod lowering_quota_tests;
-
 pub(super) fn drain_records(records: &mut [hir::host::BodyRecord]) {
     for record in records {
         hir::host::drain_operation(&mut record.operation);
     }
 }
-
-#[cfg(test)]
-#[path = "admission_prepared_constant_tests.rs"]
-mod prepared_constant_tests;
-
-#[cfg(test)]
-#[path = "admission_selector_quota_tests.rs"]
-mod selector_quota_tests;

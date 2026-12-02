@@ -1,7 +1,7 @@
 use super::source_types::source_type;
-use crate::admission::ProducerLimits;
+use crate::meter::ProducerLimits;
 use crate::types::SourceTypes;
-use crate::{hir, meter::RunMeter, value::copy::Copier};
+use crate::{hir::tree, meter::RunMeter, value::copy::Copier};
 use alloc::{boxed::Box, rc::Rc};
 
 #[test]
@@ -9,11 +9,11 @@ fn original_ir_pattern_and_source_type_copy_limits() {
     let copier = Copier {
         meter: Rc::new(RunMeter::new(ProducerLimits::default())),
     };
-    let root = hir::Pattern {
+    let root = tree::Pattern {
         span: crate::token::Span::default(),
-        kind: hir::PatternKind::Tuple(alloc::vec![hir::Pattern {
+        kind: tree::PatternKind::Tuple(alloc::vec![tree::Pattern {
             span: crate::token::Span::default(),
-            kind: hir::PatternKind::Slot(1)
+            kind: tree::PatternKind::Slot(1)
         }]),
     };
     assert_eq!(copier.pattern(&root).unwrap(), root);

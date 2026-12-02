@@ -1252,20 +1252,20 @@ fn report_warnings(
     })
 }
 
-#[cfg(test)]
-mod shared_files_tests;
-
-#[cfg(test)]
-#[path = "session/publication_materialization_proof_tests.rs"]
-mod publication_materialization_proof;
-
 /// Each part of [`Session::admission_copy_size`], removed alone, lowers
 /// the size by exactly what it held, worked out from what the test fed.
 #[cfg(test)]
 mod admission_copy_size_tests;
 #[cfg(test)]
+mod compile_dispatch_tests;
+#[cfg(test)]
 #[path = "session/nonowner_discovery_tests.rs"]
 mod nonowner_discovery;
+#[cfg(test)]
+#[path = "session/publication_materialization_proof_tests.rs"]
+mod publication_materialization_proof;
+#[cfg(test)]
+mod shared_files_tests;
 #[cfg(test)]
 mod vm_resource_cache_tests;
 #[cfg(test)]

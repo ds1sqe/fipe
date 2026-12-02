@@ -21,7 +21,7 @@ pub(crate) mod origin;
 pub(crate) mod owned;
 pub(crate) mod resource_cache;
 pub(crate) mod sum;
-mod tree;
+pub(crate) mod tree;
 use crate::token::{Magnitude, Span};
 use alloc::{
     boxed::Box, collections::BTreeMap, rc::Rc, string::String, vec::Vec,
@@ -453,3 +453,6 @@ pub enum Predicate {
         meanings: Vec<Type>,
     },
 }
+
+#[cfg(test)]
+mod meter_cache_tests;

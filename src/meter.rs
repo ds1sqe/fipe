@@ -1,5 +1,5 @@
 //! Inclusive logical accounting shared by independent preparation/event meters.
-mod error;
+pub mod error;
 pub mod interface;
 pub mod transfer;
 
@@ -324,6 +324,3 @@ pub fn copy_text(meter: &RunMeter, text: &str) -> Result<String, RunBound> {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod cache_tests;

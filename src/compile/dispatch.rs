@@ -444,7 +444,3 @@ fn canonical_callable(
     }
     result
 }
-
-#[cfg(test)]
-#[path = "dispatch_tests.rs"]
-mod default_precedence_tests;

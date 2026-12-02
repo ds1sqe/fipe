@@ -37,4 +37,6 @@ pub use crate::typed::contract::{
 };
 
 #[cfg(test)]
+mod capture_requirements_tests;
+#[cfg(test)]
 mod vm_merge_tests;

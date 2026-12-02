@@ -1,7 +1,10 @@
 extern crate std;
-use super::*;
-use crate::admission::RunLimits;
-use alloc::vec;
+use crate::{
+    compile::Lowering,
+    hir::{self, owned::Forest},
+    meter::{RunBound, RunLimits, RunMeter},
+};
+use alloc::{boxed::Box, rc::Rc, vec};
 
 #[test]
 #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
@@ -182,7 +185,7 @@ fn signature_result_refusal_keeps_already_copied_parameter_owned() {
         panic!("actual callable")
     };
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
-    let stored = super::super::stored(&tables, false, Some(&meter)).unwrap();
+    let stored = crate::compile::stored(&tables, false, Some(&meter)).unwrap();
     let lowering =
         Lowering::new(&tables, stored, Some(Rc::clone(&meter))).unwrap();
     drop(Forest(vec![lowering.copied_type(parameter).unwrap()]));
@@ -191,7 +194,7 @@ fn signature_result_refusal_keeps_already_copied_parameter_owned() {
         nodes: prefix,
         ..RunLimits::default()
     }));
-    let stored = super::super::stored(&tables, false, Some(&meter)).unwrap();
+    let stored = crate::compile::stored(&tables, false, Some(&meter)).unwrap();
     let lowering =
         Lowering::new(&tables, stored, Some(Rc::clone(&meter))).unwrap();
     assert!(matches!(

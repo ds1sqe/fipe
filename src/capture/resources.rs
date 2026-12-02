@@ -360,7 +360,3 @@ pub fn data_members(tables: &hir::Tables, members: &[&str]) -> bool {
         false
     })
 }
-
-#[cfg(test)]
-#[path = "resources_tests.rs"]
-mod tests;

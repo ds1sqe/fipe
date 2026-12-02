@@ -1,5 +1,11 @@
-use super::*;
-use crate::{admission::RunLimits, embed::Outcome, vm::Machine};
+use crate::{
+    compile::admission::compile,
+    embed::Outcome,
+    hir,
+    meter::{RunBound, RunLimits, RunMeter},
+    vm::Machine,
+};
+use alloc::{boxed::Box, rc::Rc};
 use core::fmt::Write as _;
 #[test]
 fn guarded_fallbacks_and_overlapping_bindings_keep_original_order() {

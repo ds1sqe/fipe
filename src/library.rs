@@ -374,3 +374,5 @@ fn source_bytes(
 
 #[cfg(test)]
 mod bound_bytes_tests;
+#[cfg(test)]
+mod capture_resources_tests;

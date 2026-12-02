@@ -1,4 +1,4 @@
-use crate::admission::ProducerLimits;
+use crate::meter::ProducerLimits;
 use crate::{
     meter::RunMeter,
     value::copy::{tables::TableCopy, Copier},
