@@ -2,7 +2,7 @@
 mod context;
 pub(crate) mod evaluate;
 mod evaluated_description;
-mod standalone;
+pub(crate) mod standalone;
 pub use context::{
     check_context, check_context_prepared, Context, ContextError, ContextUnit,
 };

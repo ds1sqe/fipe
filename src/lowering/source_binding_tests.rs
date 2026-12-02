@@ -1,4 +1,5 @@
 use super::*;
+use crate::hir::origin::Origin;
 
 #[test]
 fn prelude_identity_follows_namespace_fork_rollback_and_withdraw() {

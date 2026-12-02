@@ -1,6 +1,5 @@
 use super::*;
-use crate::admission::{RunBound, RunLimits};
-use crate::meter::RunMeter;
+use crate::meter::{RunBound, RunLimits, RunMeter};
 use crate::value::copy::tables::Constants;
 use alloc::rc::Rc;
 
@@ -67,7 +66,7 @@ fn exact_big_range_reserves_both_copies_before_preparation() {
         ),
     ] {
         assert!(
-            matches!(known(&value, &program.tables.borrow(), Some(&RunMeter::new(limits))), Err(crate::admission::PrepareError::LimitExceeded { bound: actual }) if actual == bound)
+            matches!(known(&value, &program.tables.borrow(), Some(&RunMeter::new(limits))), Err(crate::meter::error::PrepareError::LimitExceeded { bound: actual }) if actual == bound)
         );
     }
 }

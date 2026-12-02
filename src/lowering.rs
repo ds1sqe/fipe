@@ -48,9 +48,9 @@ pub fn declaration_names(
 pub struct Index {
     instantiation_meter: Option<Rc<crate::meter::RunMeter>>,
     pub(super) fragment_start: Option<usize>,
-    store: session::Store,
+    pub(crate) store: session::Store,
     namespaces: BTreeMap<Origin, usize>,
-    meanings: BTreeMap<TypeName, usize>,
+    pub(crate) meanings: BTreeMap<TypeName, usize>,
     parameters: BTreeMap<(Origin, Parameter), usize>,
     definitions: BTreeMap<(Origin, crate::token::Span), usize>,
     gates: BTreeMap<TypeName, Vec<usize>>,
@@ -107,7 +107,7 @@ impl Index {
         origins
     }
 
-    fn meaning(&mut self, home: &Origin, name: &TypeName) -> usize {
+    pub(crate) fn meaning(&mut self, home: &Origin, name: &TypeName) -> usize {
         let name = TypeName {
             origin: home_origin(home, &name.origin),
             name: name.name.clone(),
@@ -1113,9 +1113,6 @@ fn free_parameters(ty: &hir::Type, parameters: &mut Vec<usize>) {
 
 #[cfg(test)]
 mod source_binding_tests;
-
-#[cfg(test)]
-mod shape_completion_tests;
 
 #[cfg(test)]
 mod declaration_order_tests;

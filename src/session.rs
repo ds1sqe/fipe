@@ -23,7 +23,6 @@ use crate::{
     typed::{files::FileCache, Typed},
 };
 use alloc::{string::String, vec::Vec};
-
 type Lowered = (
     crate::hir::Unit,
     Vec<crate::check::Settled>,
@@ -275,7 +274,6 @@ impl Report {
         &module.entries[first..]
     }
 }
-
 pub use crate::check::Error as Diagnostic;
 
 impl Session {
@@ -1258,6 +1256,8 @@ fn report_warnings(
 mod admission_copy_size_tests;
 #[cfg(test)]
 mod compile_dispatch_tests;
+#[cfg(test)]
+mod lowering_shape_completion_tests;
 #[cfg(test)]
 #[path = "session/nonowner_discovery_tests.rs"]
 mod nonowner_discovery;

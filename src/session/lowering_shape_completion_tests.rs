@@ -1,6 +1,14 @@
-use super::*;
-use crate::typed::files::FileCache;
-use crate::{decl::Declarations, embed::Outcome, lex::lex, parse::parse};
+use crate::{
+    decl::Declarations,
+    embed::Outcome,
+    hir::origin::Origin,
+    lex::lex,
+    lowering::Index,
+    parse::parse,
+    typed::{files::FileCache, Shape},
+    types::{Type, TypeName},
+};
+use alloc::{rc::Rc, vec::Vec};
 
 fn declarations() -> Declarations {
     let mut declarations = Declarations::new();
@@ -169,12 +177,11 @@ fn prepared_role_copy_reservations_have_exact_independent_boundaries() {
             &cache,
         )
         .unwrap();
-    let meter =
-        crate::meter::RunMeter::new(crate::admission::RunLimits::default());
+    let meter = crate::meter::RunMeter::new(crate::meter::RunLimits::default());
     Index::precharge_shape_roles(&prepared, &meter).unwrap();
     let used = meter.charges();
     assert!(used.edges >= 4 && used.work > u64::try_from(used.edges).unwrap());
-    let exact = crate::admission::RunLimits {
+    let exact = crate::meter::RunLimits {
         nodes: used.nodes,
         edges: used.edges,
         members: used.members,
@@ -185,14 +192,11 @@ fn prepared_role_copy_reservations_have_exact_independent_boundaries() {
         &crate::meter::RunMeter::new(exact),
     )
     .unwrap();
-    for bound in [
-        crate::admission::RunBound::Edges,
-        crate::admission::RunBound::Work,
-    ] {
+    for bound in [crate::meter::RunBound::Edges, crate::meter::RunBound::Work] {
         let mut limits = exact;
         match bound {
-            crate::admission::RunBound::Edges => limits.edges -= 1,
-            crate::admission::RunBound::Work => limits.work -= 1,
+            crate::meter::RunBound::Edges => limits.edges -= 1,
+            crate::meter::RunBound::Work => limits.work -= 1,
             _ => unreachable!(),
         }
         assert_eq!(
