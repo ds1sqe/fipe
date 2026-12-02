@@ -44,7 +44,6 @@
 1275 src/session.rs
 1066 src/typed.rs
 2167 src/types.rs
-1001 src/vm.rs
 1250 src/vm/calls.rs
 1027 src/vm/pending.rs
 1453 src/vm/resource.rs

@@ -27,9 +27,9 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls.rs` | `src/vm/step.rs` | `e95d4bf77f8c3b8b` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `src/vm/pending.rs` | `f2ab0a9499e7b4cf` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `src/vm/drive.rs` | `f1123addc054f505` | what an invocation runs |
-| `src/ops/calls.rs` | `src/vm.rs` | `ce48f7cb8815f109` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
+| `src/ops/calls.rs` | `src/vm.rs` | `3ef12908ec1b84cd` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
 | `src/ops/calls.rs` | `src/vm/resource.rs` | `f400ff31ae6cb516` | guarded closure copies and the choice of how to copy each closure meaning |
-| `src/ops/mod.rs` | `src/vm.rs` | `ce48f7cb8815f109` | a Fault at a node; a frame's witnesses substituted in a type |
+| `src/ops/mod.rs` | `src/vm.rs` | `3ef12908ec1b84cd` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `src/vm/step.rs` | `e95d4bf77f8c3b8b` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/mod.rs` | `src/value/typework.rs` | `5d56c6b73873f2e9` | the test for charging the full resource price |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `c9fcd351806e447a` | a row by a witness or a value's tag; a packed receiver unpacked |
@@ -54,14 +54,14 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/fits.rs` | `src/value/resource.rs` | `94982251cf595df1` | proof-independent logical data traversal and visit and edge charges in the native carrier scan |
 | `src/ops/fits.rs` | `src/value/current.rs` | `7a19336c2756fb96` | allocation identities used to memoize receiver and reply fits |
 | `src/abi.rs` | `src/vm/frames.rs` | `e2d7eb8040ba1be3` | a frame's locals as it opens |
-| `src/start.rs` | `src/vm.rs` | `ce48f7cb8815f109` | input fit before main and replacement of its last line with the applied result |
+| `src/start.rs` | `src/vm.rs` | `3ef12908ec1b84cd` | input fit before main and replacement of its last line with the applied result |
 | `src/ops/priced.rs` | `src/vm/resource.rs` | `f400ff31ae6cb516` | the full resource price: type copies, selection, the frozen reply and input expectation |
 | `src/ops/priced.rs` | `src/value/current.rs` | `7a19336c2756fb96` | packed metadata, current type, pack validation |
 | `src/ops/priced.rs` | `src/value/typework.rs` | `5d56c6b73873f2e9` | charged type materialization, equality and substitution used by resource pricing |
 | `src/ops/priced.rs` | `src/vm/fits.rs` | `f4308e7a65ce1718` | a source or retained receiver fitted at the full price |
 | `src/ops/priced.rs` | `src/vm/dispatch.rs` | `c9fcd351806e447a` | charged selection and unpacking, the resource pair |
 | `src/ops/priced.rs` | `src/value/resource.rs` | `94982251cf595df1` | data-only traversal of shared values and its visit and edge charges |
-| `src/ops/priced.rs` | `src/vm.rs` | `ce48f7cb8815f109` | the remaining budget available for resource work |
+| `src/ops/priced.rs` | `src/vm.rs` | `3ef12908ec1b84cd` | the remaining budget available for resource work |
 | `src/ops/priced.rs` | `src/vm/assign.rs` | `562c42a4269bea2b` | validation of a packed field receiver before reading its payload |
 
 ## VM lifecycle/context review (2026-10-23)
@@ -327,15 +327,17 @@ decides is copied:
 - `calls.rs` `bound_types`, `adapter_prefix`, `call_meanings` and
   `admit_receiver_only`, `pending.rs` `supplied_target`: row and
   closure witnesses are charged copies.
-- `priced.rs` copies `select_for`, `unpack_borrowed` and
-  `resource_pair` from `dispatch.rs`, `select`, `concrete` and
-  `matches` from `src/vm/resource.rs`, and `packed_type`,
-  `packed_link`, `validate_current`, `source_link` and
-  `capture_bindings` from `src/value/current.rs`. It also copies
-  `substitute_bindings` from `src/value/typework.rs` and
-  `source_receiver` and `retained_receiver` from `fits.rs`. These
-  functions are used at every selection and unpacking, in the walks'
-  `eq`/`cmp` resource pair, the default walk and `zero`/`read` rows.
+- `priced.rs` copies `select_for` and `resource_pair` from
+  `dispatch.rs` and implements its `unpack_borrowed` as `unpack`.
+  It copies `select`, `concrete` and `matches` from `src/vm/resource.rs`.
+  Its `packed_type` and `packed_link` call the shared `current_type` and
+  `links` methods. It copies `validate_current` and `capture_bindings`
+  from `src/value/current.rs` and implements `substitute_bindings` from
+  `src/value/typework.rs` as `substitute`. It copies `retained_receiver`
+  from `fits.rs`. Its `fit` handles `source_receiver`, with `fit_nominal`
+  calling `opaque` for opaque types. These functions are used at every
+  selection and unpacking, in the walks' `eq`/`cmp` resource pair, the default
+  walk and `zero`/`read` rows.
 - `defaults.rs` `parts` and the default step's part copy.
 - `resource.rs` `Frozen::capture`/`fits` and `vm.rs` `host_shaped`,
   `replied` and `admit_input`: the expectation is frozen and paid

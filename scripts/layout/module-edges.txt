@@ -75,6 +75,9 @@ decl parse
 decl token
 documentation ast
 documentation token
+embed hir
+embed mir
+embed token
 embed value
 format ast
 format documentation

@@ -17,10 +17,10 @@ mod transfer_state;
 mod walked_rows;
 mod witnesses;
 
+use crate::embed::run::borrowed_input_spot;
 use crate::vm::{
-    borrowed_input_spot, calls, defaults, dispatch, fits, globals, merge,
-    natives, pending, release_program, resource, step, Input, Machine, Natives,
-    Stop,
+    calls, defaults, dispatch, fits, globals, merge, natives, pending,
+    release_program, resource, step, Input, Machine, Natives, Stop,
 };
 use aggregates::context_witnesses;
 use aggregates::record_field_types;
