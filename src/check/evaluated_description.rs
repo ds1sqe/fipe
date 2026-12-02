@@ -1,4 +1,4 @@
-//! The words a reader reads for a compile-time diagnostic reason and Fault.
+//! Describes why a compile-time evaluation refuted its test or Faulted.
 
 use super::Evaluated;
 use crate::value;

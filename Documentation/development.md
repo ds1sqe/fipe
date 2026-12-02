@@ -32,7 +32,9 @@ standard-host scripts from the language/conformance examples.
   and runs formatting, Clippy and documentation checks.
   The edges listed in `scripts/layout/module-edges.txt` must form no cycle.
 - `bash scripts/test.sh` runs workspace tests offline. Run `cargo fetch --locked`
-  first if dependencies are missing.
+  first if dependencies are missing. For the whole suite, `scripts/dev.sh run`
+  sets the disk-backed `TMPDIR` required by [Test storage](contributing.md)
+  because some host runtime tests write there and otherwise fail.
 - `bash scripts/ci.sh MODE [debug|release]` runs the CI job described below.
 
 | Test flag | Effect |
