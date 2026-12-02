@@ -5,7 +5,7 @@ pub mod transfer;
 
 pub use error::{Locator, PrepareError, RunError};
 
-use alloc::rc::Rc;
+use alloc::{rc::Rc, string::String};
 use core::cell::Cell;
 
 /// Transfer proof scratch uses bounded logical slots, not allocator telemetry.
@@ -315,6 +315,11 @@ impl RunMeter {
     pub(crate) const fn exhausted(&self) -> Option<RunBound> {
         self.exhausted.get()
     }
+}
+
+pub fn copy_text(meter: &RunMeter, text: &str) -> Result<String, RunBound> {
+    meter.work(u64::try_from(text.len()).map_err(|_| RunBound::Work)?)?;
+    Ok(String::from(text))
 }
 
 #[cfg(test)]

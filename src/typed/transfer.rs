@@ -1,6 +1,7 @@
 //! Accounting before the existing bounded, iterative source-type copier.
 use crate::{
     meter::{
+        copy_text,
         transfer::{
             bounded, invalid, TransferBound, TransferError, TransferMeter,
         },
@@ -9,7 +10,7 @@ use crate::{
     resolve::Origin,
     types::{SourceTypes, Type},
 };
-use alloc::{boxed::Box, string::String, vec::Vec};
+use alloc::{boxed::Box, vec::Vec};
 
 /// Whether `ty` nests at most `limit` levels deep, found without recursion.
 fn nests_within(ty: &Type, limit: usize) -> bool {
@@ -422,9 +423,4 @@ pub fn copy_origin(
         O::File(name) => O::File(copy_text(meter, name)?),
         O::Line(line) => O::Line(*line),
     })
-}
-
-pub fn copy_text(meter: &RunMeter, text: &str) -> Result<String, RunBound> {
-    meter.work(u64::try_from(text.len()).map_err(|_| RunBound::Work)?)?;
-    Ok(String::from(text))
 }

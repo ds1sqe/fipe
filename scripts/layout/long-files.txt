@@ -41,7 +41,7 @@
 1030 src/infer/record.rs
 3765 src/infer/spots.rs
 4038 src/resolve.rs
-1275 src/session.rs
+1274 src/session.rs
 1066 src/typed.rs
 2090 src/types.rs
 1250 src/vm/calls.rs

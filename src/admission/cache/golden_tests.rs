@@ -1,9 +1,9 @@
-use crate::capture::copier::Patterns;
 use crate::codec::{Codec, Writer};
 use crate::decl::Origin;
 use crate::mir::shape::HiddenRole;
 use crate::token::{Magnitude, Span};
 use crate::typed::contract::{ContractUse, Member, SourceContract, UseSite};
+use crate::value::copy::Patterns;
 use crate::{ast, hir, meter::Charges, mir, resolve, typed, types};
 use alloc::{boxed::Box, string::String};
 use alloc::{rc::Rc, vec, vec::Vec};

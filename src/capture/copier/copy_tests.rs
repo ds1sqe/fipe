@@ -1,6 +1,8 @@
-use super::*;
+use super::source_types::source_type;
 use crate::admission::ProducerLimits;
 use crate::types::SourceTypes;
+use crate::{hir, meter::RunMeter, value::copy::Copier};
+use alloc::{boxed::Box, rc::Rc};
 
 #[test]
 fn original_ir_pattern_and_source_type_copy_limits() {
@@ -20,7 +22,7 @@ fn original_ir_pattern_and_source_type_copy_limits() {
         let inner = ty.0.pop().unwrap();
         ty.0.push(crate::types::Type::Not(Box::new(inner)));
     }
-    let projected = copier.source_type(&ty.0[0]).unwrap();
+    let projected = source_type(&copier, &ty.0[0]).unwrap();
     assert_eq!(projected.0.len(), 1);
     drop(projected);
     let short = Copier {
@@ -29,5 +31,5 @@ fn original_ir_pattern_and_source_type_copy_limits() {
             ..ProducerLimits::default()
         })),
     };
-    assert!(short.source_type(&ty.0[0]).is_err());
+    assert!(source_type(&short, &ty.0[0]).is_err());
 }

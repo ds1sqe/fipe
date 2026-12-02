@@ -7,11 +7,11 @@
 //! brought, a definition's, a test's or a global's, is not brought
 //! again. A body's index there never changes while the tables are the
 //! same.
-use crate::capture::copier::Copier;
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::mir::{
     Body, Callee, Operand, Program, Rvalue, Statement, Terminator,
 };
+use crate::value::copy::Copier;
 use crate::value::typework;
 use alloc::{rc::Rc, vec, vec::Vec};
 
@@ -346,7 +346,7 @@ pub fn prepare(
         mapping: Vec::new(),
         fresh,
     };
-    let copier = crate::capture::copier::Copier {
+    let copier = crate::value::copy::Copier {
         meter: Rc::clone(meter),
     };
     if !fresh {
@@ -409,7 +409,7 @@ pub fn prepare(
 }
 fn copy_receiver_context(
     context: Option<&crate::mir::ReceiverContext>,
-    copier: &crate::capture::copier::Copier,
+    copier: &crate::value::copy::Copier,
 ) -> Result<Option<crate::mir::ReceiverContext>, crate::meter::RunBound> {
     let Some(context) = context else {
         return Ok(None);
@@ -710,7 +710,7 @@ impl<'a> Joining<'a> {
                             }
                             copy_receiver_context(
                                 Some(context),
-                                &crate::capture::copier::Copier {
+                                &crate::value::copy::Copier {
                                     meter: Rc::clone(meter),
                                 },
                             )?

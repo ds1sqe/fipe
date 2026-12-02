@@ -33,7 +33,6 @@ artifact codec
 ast codec
 ast token
 capture ast
-capture codec
 capture hir
 capture meter
 capture resolve
@@ -156,6 +155,7 @@ session resolve
 session token
 session typed
 session types
+session value
 typed ast
 typed codec
 typed decl
@@ -170,10 +170,10 @@ types hir
 types parse
 types resolve
 types token
+value codec
 value hir
 value meter
 value token
-vm capture
 vm embed
 vm hir
 vm meter

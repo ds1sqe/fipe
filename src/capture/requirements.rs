@@ -1,10 +1,11 @@
-use super::copier::{tables::drain_row, Copier};
+use super::copier::{source_types, tables};
 use super::{same, Requirements, Use};
 use crate::hir::host::{
     drain_operation, BodyOperation, BodyRecord, BodyUse, Operation, Row,
 };
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::typed::contract::{ContractUse, Contracts, SourceContract, UseSite};
+use crate::value::copy::{tables::drain_row, Copier};
 use crate::{hir, resolve::Origin, typed, types::SourceTypes, value::typework};
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 
@@ -100,12 +101,12 @@ impl Requirements {
             });
         let result = self.uses.len();
         let entry = if let Some(copier) = copier {
-            let origin = copier.origin(origin)?;
+            let origin = source_types::origin(copier, origin)?;
             let mut lowered =
                 crate::hir::owned::Forest(copier.types(meanings)?);
             let mut callable = typework::copy_type(callable, &copier.meter)?;
             // Move the source roots only after every fallible IR copy succeeds.
-            let usage = copier.contract_use(usage)?;
+            let usage = tables::contract_use(copier, usage)?;
             Use {
                 source,
                 origin,
@@ -161,7 +162,9 @@ impl Requirements {
         for checked in &host.checked {
             result.checked.push(typed::DeclaredExpression {
                 origin: match &copier {
-                    Some(copier) => copier.origin(&checked.origin)?,
+                    Some(copier) => {
+                        source_types::origin(copier, &checked.origin)?
+                    }
                     None => checked.origin.clone(),
                 },
                 value: checked.value,
@@ -287,7 +290,7 @@ impl Requirements {
                     at: Locator::default(),
                 }
             })?;
-            result.uses.push(copier.usage(usage, source)?);
+            result.uses.push(tables::usage(copier, usage, source)?);
         }
         meter.nodes(self.bodies.len())?;
         meter.edges(self.bodies.len())?;
@@ -327,7 +330,7 @@ impl Requirements {
         meter.edges(self.checked.len())?;
         for checked in &self.checked {
             result.checked.push(typed::DeclaredExpression {
-                origin: copier.origin(&checked.origin)?,
+                origin: source_types::origin(copier, &checked.origin)?,
                 value: checked.value,
                 resolved: Rc::clone(&checked.resolved),
                 typed: Rc::clone(&checked.typed).into(),
@@ -427,7 +430,8 @@ impl Requirements {
         }
         for usage in &incoming.uses {
             let mut usage = match copier {
-                Some(copier) => copier.usage(
+                Some(copier) => tables::usage(
+                    copier,
                     usage,
                     incoming.sources.get(usage.source).ok_or_else(|| {
                         RunError::InvalidReference {
@@ -546,7 +550,7 @@ impl Requirements {
             copier.meter.edges(incoming.checked.len())?;
             for checked in &incoming.checked {
                 result.checked.push(typed::DeclaredExpression {
-                    origin: copier.origin(&checked.origin)?,
+                    origin: source_types::origin(copier, &checked.origin)?,
                     value: checked.value,
                     resolved: Rc::clone(&checked.resolved),
                     typed: Rc::clone(&checked.typed).into(),

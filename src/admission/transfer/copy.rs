@@ -7,7 +7,7 @@ use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 pub fn pattern(
     meter: &mut TransferMeter,
     root: &crate::hir::Pattern,
-) -> Result<crate::capture::copier::Patterns, TransferError> {
+) -> Result<crate::value::copy::Patterns, TransferError> {
     use crate::hir::PatternKind as P;
     let mut pending = Vec::new();
     meter.grow(&mut pending, 1)?;
@@ -94,11 +94,11 @@ pub fn pattern(
             }
         }
     }
-    let pattern = crate::capture::copier::Copier {
+    let pattern = crate::value::copy::Copier {
         meter: Rc::clone(&meter.run),
     }
     .pattern(root)?;
-    Ok(crate::capture::copier::Patterns(alloc::vec![pattern]))
+    Ok(crate::value::copy::Patterns(alloc::vec![pattern]))
 }
 
 /// Iterative value-DAG heights include paths through already seen aliases.

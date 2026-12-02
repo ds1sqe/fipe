@@ -159,7 +159,7 @@ fn deep_indexed_patterns_use_the_original_iterative_owner() {
                     },
                 };
             }
-            let owner = crate::capture::copier::Patterns(alloc::vec![pattern]);
+            let owner = crate::value::copy::Patterns(alloc::vec![pattern]);
             let mut exact = transfer::new(TransferLimits {
                 depth: 10_001,
                 ..TransferLimits::default()

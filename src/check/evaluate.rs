@@ -926,7 +926,7 @@ fn constant_with_meter(
     value: &Value,
     meter: Option<&crate::meter::RunMeter>,
 ) -> Result<Option<hir::Constant>, crate::meter::RunBound> {
-    use crate::{capture::copier::tables::Constants, meter::RunBound};
+    use crate::{meter::RunBound, value::copy::tables::Constants};
     enum Job<'a> {
         Read(&'a Value),
         Finish(&'a Value, usize),

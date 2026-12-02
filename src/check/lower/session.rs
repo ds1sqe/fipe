@@ -86,8 +86,8 @@ pub struct Mark {
 /// it: what undoes the line.
 #[derive(Clone, Debug)]
 pub struct Journal {
-    mark: Mark,
-    undos: Vec<Undo>,
+    pub mark: Mark,
+    pub undos: Vec<Undo>,
 }
 
 impl Journal {
@@ -105,7 +105,7 @@ impl Journal {
 /// A write a session line made to something that existed before it,
 /// with what was there.
 #[derive(Clone, Debug)]
-enum Undo {
+pub enum Undo {
     Meaning(usize, hir::Meaning),
     SessionMeaning(usize, Option<hir::Type>),
     SlotEntry(usize, hir::Slot),
@@ -577,7 +577,7 @@ impl Store {
 
 /// The original table writes are shared by source withdrawal and its pure plan.
 /// An undo of the index's own collections is handed back unapplied.
-fn restore_table(tables: &mut hir::Tables, undo: Undo) -> Option<Undo> {
+pub fn restore_table(tables: &mut hir::Tables, undo: Undo) -> Option<Undo> {
     match undo {
         Undo::Meaning(index, meaning) => tables.meanings[index] = meaning,
         Undo::SessionMeaning(slot, value) => {
@@ -593,7 +593,7 @@ fn restore_table(tables: &mut hir::Tables, undo: Undo) -> Option<Undo> {
     }
     None
 }
-fn truncate_tables(tables: &mut hir::Tables, mark: &Mark) {
+pub fn truncate_tables(tables: &mut hir::Tables, mark: &Mark) {
     let mut host = HostTables::get_mut(&mut tables.host);
     if let Some(host) = host.as_deref_mut() {
         host.targets.truncate(mark.host_targets);
@@ -619,50 +619,6 @@ fn truncate_tables(tables: &mut hir::Tables, mark: &Mark) {
     tables.slots.truncate(mark.slots);
     tables.session_meanings.truncate(mark.session_meanings);
     tables.prepared.retain(|node, _| *node < mark.nodes);
-}
-
-impl Index {
-    pub(crate) fn admission_preview(
-        &self,
-        journal: &Journal,
-        copier: &crate::capture::copier::Copier,
-    ) -> Result<crate::capture::copier::tables::TableCopy, crate::meter::RunBound>
-    {
-        use crate::capture::copier::tables::TableCopy;
-        let mut preview = TableCopy(copier.tables(&self.tables())?);
-        for undo in journal.undos.iter().rev() {
-            copier.meter.work(1)?;
-            let undo = match undo {
-                Undo::Meaning(index, meaning) => {
-                    Some(Undo::Meaning(*index, copier.meaning(meaning)?))
-                }
-                Undo::SessionMeaning(slot, value) => {
-                    Some(Undo::SessionMeaning(
-                        *slot,
-                        value.as_ref().map(|ty| copier.ty(ty)).transpose()?,
-                    ))
-                }
-                Undo::SlotEntry(index, slot) => {
-                    Some(Undo::SlotEntry(*index, copier.slot(slot)?))
-                }
-                Undo::Node(index, node) => {
-                    Some(Undo::Node(*index, copier.node(node)?))
-                }
-                Undo::Rows(index, rows) => Some(Undo::Rows(*index, *rows)),
-                Undo::Slot(..)
-                | Undo::Shape(..)
-                | Undo::Visible(..)
-                | Undo::SourceModule(..) => None,
-            };
-            if let Some(undo) = undo {
-                if restore_table(&mut preview.0, undo).is_some() {
-                    unreachable!("a planned table restoration");
-                }
-            }
-        }
-        truncate_tables(&mut preview.0, &journal.mark);
-        Ok(preview)
-    }
 }
 
 /// Put a map's entry back as it was: the old value, or no entry.

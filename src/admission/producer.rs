@@ -1,11 +1,11 @@
 //! Source-owned snapshots. Copies use the original representations and VM helpers.
-use crate::capture::copier::{prepare_error, tables::TableCopy, Copier};
 use crate::check::{self, Preparation};
 use crate::embed::{Outcome, Reply, Request};
 use crate::infer::catalog::Interface;
 use crate::meter::{transfer::TransferMeter, RunBound, RunMeter};
 use crate::resolve::sources::SourceContext;
 use crate::session::{self, Session};
+use crate::value::copy::{prepare_error, tables::TableCopy, Copier};
 use crate::{capture::requirements, compile::admission::compile, hir};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};

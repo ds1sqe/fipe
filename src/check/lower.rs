@@ -7,7 +7,7 @@ mod expressions;
 mod gates;
 mod patterns;
 mod session;
-pub use session::Journal;
+pub use session::{restore_table, truncate_tables, Journal, Undo};
 
 use crate::{
     hir,

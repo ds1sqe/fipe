@@ -78,7 +78,7 @@ impl Files {
 /// Accepted lines are joined by a blank line in the session's source,
 /// the text their spans are in.
 mod docs;
-
+mod preview;
 const SEPARATOR: &str = "\n\n";
 
 /// The prelude, the host's declarations, the accepted lines and the file
@@ -480,10 +480,9 @@ impl Session {
         Option<crate::capture::copier::WithdrawalPreview>,
         crate::meter::PrepareError,
     > {
-        use crate::capture::copier::{
-            prepare_error, tables::TableCopy, Copier, WithdrawalPreview,
-        };
+        use crate::capture::copier::WithdrawalPreview;
         use crate::meter::PrepareError;
+        use crate::value::copy::{prepare_error, tables::TableCopy, Copier};
         let Some(last) = checkpoint
             .or(self.last.as_ref())
             .filter(|last| last.serial == line.serial)
@@ -495,7 +494,7 @@ impl Session {
         };
         let tables = match (self.index.as_ref(), last.journal.as_ref()) {
             (Some(index), Some(journal)) => {
-                index.admission_preview(journal, &copier)
+                preview::admission_preview(index, journal, &copier)
             }
             (Some(index), None) => {
                 copier.tables(&index.tables()).map(TableCopy)

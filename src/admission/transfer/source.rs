@@ -407,9 +407,9 @@ tree_product!(
 );
 tree_product!(
     crate::hir::Pattern,
-    crate::capture::copier::Patterns,
+    crate::value::copy::Patterns,
     super::copy::pattern,
-    |root| drop(crate::capture::copier::Patterns(alloc::vec![root]))
+    |root| drop(crate::value::copy::Patterns(alloc::vec![root]))
 );
 
 impl<T: Product> Product for core::cell::RefCell<T> {

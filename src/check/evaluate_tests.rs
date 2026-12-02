@@ -1,7 +1,7 @@
 use super::*;
 use crate::admission::{RunBound, RunLimits};
-use crate::capture::copier::tables::Constants;
 use crate::meter::RunMeter;
+use crate::value::copy::tables::Constants;
 use alloc::rc::Rc;
 
 #[test]
