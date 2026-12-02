@@ -17,7 +17,7 @@ fn genuine_generic_retained_tests_separate_creator_witnesses_and_local_suffixes(
     for name in ["Integer", "String"] {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host",&alloc::format!("pub items: () -> Vec<{name}>\npub after: () -> Integer\npub save: a -> ()")).unwrap();
-        let source=crate::vm::resource::tests::capture::CAPTURE_SOURCE
+        let source=crate::check::vm_resource_capture_tests::CAPTURE_SOURCE
             .replace("type Sorted<T: Ord>: Vec<T> where is_sorted self","type Marker<T> { unit: () }\ntype Sorted<T: Ord>: Vec<T> where { marker: Marker<b> = Marker ()\nis_sorted self }")
             .replace("apply = f x => f x","apply = f x => { host.save f\nf x }");
         let module = crate::parse::parse(crate::lex::lex(&source)).unwrap();

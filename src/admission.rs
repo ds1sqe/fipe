@@ -35,3 +35,6 @@ pub use crate::typed::contract::{
     ContractLink, ContractUse, Member, Named, Place, SourceContract,
     SourceExpression, UseSite,
 };
+
+#[cfg(test)]
+mod vm_merge_tests;

@@ -33,11 +33,11 @@ fn popped_values_stay_owned_through_checked_projection_refusal() {
                     input: None,
                 };
                 let meter = Rc::new(crate::meter::RunMeter::new(
-                    crate::admission::RunLimits {
+                    crate::meter::RunLimits {
                         nodes: 128,
                         edges: 128,
                         work: 128,
-                        ..crate::admission::RunLimits::default()
+                        ..crate::meter::RunLimits::default()
                     },
                 ));
                 let work = typework::Work::bounded(meter);

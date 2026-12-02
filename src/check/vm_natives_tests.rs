@@ -1,7 +1,6 @@
-use super::*;
-use crate::admission::RunLimits;
-use crate::meter::RunMeter;
+use crate::meter::{RunLimits, RunMeter};
 use crate::value::typework;
+use crate::vm::natives::{CheckedNativeError, Native, Natives};
 use alloc::rc::Rc;
 
 #[test]

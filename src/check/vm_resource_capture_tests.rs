@@ -1,5 +1,7 @@
-use super::super::*;
-use crate::value::typework::Work;
+use crate::hir::{self, Type};
+use crate::value::{typework::Work, Reason};
+use crate::vm::resource::{capture_predicate, predicate_meanings, Witnesses};
+use alloc::{rc::Rc, vec, vec::Vec};
 
 // These bytes are the admitted original generic Sorted runtime fixture.
 pub const CAPTURE_SOURCE: &str = "use host\nstep = { (b, Nothing) x => (b, Just x), (b, Just p) x => (if p <= x { b } else { False }, Just x) }\nis_sorted: Ord a => Vec<a> -> Bool = xs => { (b, _) = xs | fold (True, Nothing) step\n b }\ntype Sorted<T: Ord>: Vec<T> where is_sorted self\nkeep: Ord a => Sorted<a> -> Integer = xs => host.after ()\napply = f x => f x\ngo = xs => apply keep xs\ngo (host.items ())\n";
@@ -42,7 +44,7 @@ fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_
         assert_eq!(result.0, expected);
         assert_eq!(ordinary.spent(), fuel);
         let meter = Rc::new(crate::meter::RunMeter::new(
-            crate::admission::RunLimits::default(),
+            crate::meter::RunLimits::default(),
         ));
         let checked = Work::bounded_with_left(Rc::clone(&meter), Some(fuel));
         assert_eq!(
@@ -53,12 +55,12 @@ fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_
         );
         assert_eq!(checked.spent(), fuel);
         if fuel == 0 {
-            assert_eq!(meter.charges(), crate::admission::Charges::default());
+            assert_eq!(meter.charges(), crate::meter::Charges::default());
             continue;
         }
         for guarded in [false, true] {
             let meter = Rc::new(crate::meter::RunMeter::new(
-                crate::admission::RunLimits::default(),
+                crate::meter::RunLimits::default(),
             ));
             let work = if guarded {
                 Work::bounded_with_left(Rc::clone(&meter), Some(fuel - 1))
@@ -77,7 +79,7 @@ fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_
             );
         }
         let used = meter.charges();
-        let exact = crate::admission::RunLimits {
+        let exact = crate::meter::RunLimits {
             nodes: used.nodes,
             edges: used.edges,
             members: used.members,
@@ -91,16 +93,16 @@ fn predicate_witness_dictionary_preserves_empty_repeated_arguments_and_original_
         )
         .unwrap();
         for bound in [
-            crate::admission::RunBound::Nodes,
-            crate::admission::RunBound::Edges,
-            crate::admission::RunBound::Work,
+            crate::meter::RunBound::Nodes,
+            crate::meter::RunBound::Edges,
+            crate::meter::RunBound::Work,
         ] {
             let mut limits = exact;
             match bound {
-                crate::admission::RunBound::Nodes => limits.nodes -= 1,
-                crate::admission::RunBound::Edges => limits.edges -= 1,
-                crate::admission::RunBound::Work => limits.work -= 1,
-                crate::admission::RunBound::Members => unreachable!(),
+                crate::meter::RunBound::Nodes => limits.nodes -= 1,
+                crate::meter::RunBound::Edges => limits.edges -= 1,
+                crate::meter::RunBound::Work => limits.work -= 1,
+                crate::meter::RunBound::Members => unreachable!(),
             }
             let meter = Rc::new(crate::meter::RunMeter::new(limits));
             assert!(matches!(

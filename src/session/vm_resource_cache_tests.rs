@@ -1,4 +1,5 @@
-use super::super::*;
+use crate::value::Value;
+use alloc::{rc::Rc, vec::Vec};
 
 #[test]
 fn unrelated_ordinary_records_do_not_allocate_production_stamps() {

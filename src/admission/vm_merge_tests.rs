@@ -1,5 +1,8 @@
-use super::*;
-use crate::admission::{Limits, ProducerLimits, RunLimits};
+use crate::meter::{
+    interface::Limits, ProducerLimits, RunBound, RunError, RunLimits, RunMeter,
+};
+use crate::vm::merge::{merge_with_map, prepare};
+use alloc::rc::Rc;
 
 #[test]
 #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
@@ -126,6 +129,6 @@ fn prepared_join_reuses_original_mapping_without_mutating_kept_program() {
     assert_eq!(committed.bodies.len(), expected_bodies);
     assert_eq!(committed_mapping, mapping);
     let mut committed = Some(committed);
-    super::super::release_program(&mut committed);
-    super::super::release_program(&mut ordinary);
+    crate::vm::release_program(&mut committed);
+    crate::vm::release_program(&mut ordinary);
 }

@@ -1,6 +1,5 @@
 use super::{tests::shared, *};
-use crate::admission::{RunBound, RunLimits};
-use crate::meter::RunMeter;
+use crate::meter::{RunBound, RunLimits, RunMeter};
 use crate::value::typework;
 use alloc::rc::Rc;
 #[test]

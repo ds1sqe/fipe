@@ -13,7 +13,7 @@ use core::fmt::Write as _;
 
 /// Whether `value` has the shape of `ty`; one value at a time from a
 /// work list, so a deep value grows the list, not the Rust stack.
-pub(super) fn fits(
+pub fn fits(
     value: &Value,
     ty: &hir::Type,
     tables: &hir::Tables,
@@ -28,7 +28,7 @@ enum Mode {
     Source,
     Retained,
 }
-pub(super) fn source_receiver(
+pub fn source_receiver(
     value: &Value,
     ty: &hir::Type,
     tables: &hir::Tables,
@@ -37,7 +37,7 @@ pub(super) fn source_receiver(
 ) -> Result<bool, crate::value::Reason> {
     fit(value, ty, tables, prelude, meter, Mode::Source)
 }
-pub(super) fn retained_receiver(
+pub fn retained_receiver(
     value: &Value,
     ty: &hir::Type,
     field: bool,
@@ -540,7 +540,7 @@ pub(super) fn host_built(
 /// A type in the language's spelling, with an article: `an Integer`,
 /// `a Vec<String>`, `a ()`.
 #[cfg(test)]
-fn named(ty: &hir::Type, tables: &hir::Tables) -> String {
+pub fn named(ty: &hir::Type, tables: &hir::Tables) -> String {
     named_with(ty, tables, &typework::Work::new(None))
         .expect("ordinary type spelling")
 }
@@ -565,7 +565,7 @@ pub(super) fn named_with(
 }
 
 #[cfg(test)]
-fn spell(ty: &hir::Type, tables: &hir::Tables) -> String {
+pub fn spell(ty: &hir::Type, tables: &hir::Tables) -> String {
     spell_with(ty, tables, &typework::Work::new(None))
         .expect("ordinary type spelling")
 }
@@ -710,7 +710,3 @@ fn spell_with(
     }
     Ok(out)
 }
-
-#[cfg(test)]
-#[path = "fits_tests.rs"]
-mod tests;

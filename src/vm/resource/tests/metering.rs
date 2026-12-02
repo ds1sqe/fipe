@@ -281,7 +281,7 @@ fn resource_predicate_resume_pays_nonzero_owed_before_checked_test_body() {
         if finite {
             assert!(matches!(
                 outcome,
-                Err(crate::vm::Fault {
+                Err(crate::embed::run::Fault {
                     reason: Reason::Budget,
                     ..
                 })

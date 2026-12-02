@@ -1,8 +1,8 @@
 use crate::value::typework;
 extern crate std;
 use super::*;
-use crate::meter::RunMeter;
-use crate::{admission::RunLimits, mir, value::resource::Values};
+use crate::meter::{RunLimits, RunMeter};
+use crate::{mir, value::resource::Values};
 
 #[test]
 fn zero_array_and_refused_assembly_release_final_deep_elements() {
@@ -64,7 +64,7 @@ fn zero_array_and_refused_assembly_release_final_deep_elements() {
                     assert!(matches!(result, Err(Reason::Budget)));
                     assert_eq!(
                         meter.exhausted(),
-                        Some(crate::admission::RunBound::Nodes)
+                        Some(crate::meter::RunBound::Nodes)
                     );
                 } else {
                     let value = result.unwrap();

@@ -1,5 +1,6 @@
 extern crate std;
 use super::*;
+use crate::embed::run::Stop;
 use crate::value::resource::Values;
 
 #[test]
@@ -16,9 +17,9 @@ fn original_machine_release_sites_drain_deep_values_after_exhaustion() {
                     value = Value::Tuple(Rc::new(alloc::vec![value]));
                 }
                 let meter = Rc::new(crate::meter::RunMeter::new(
-                    crate::admission::RunLimits {
+                    crate::meter::RunLimits {
                         work: 0,
-                        ..crate::admission::RunLimits::default()
+                        ..crate::meter::RunLimits::default()
                     },
                 ));
                 assert!(meter.work(1).is_err());
@@ -102,7 +103,7 @@ fn original_machine_release_sites_drain_deep_values_after_exhaustion() {
                 assert_eq!(meter.charges(), charges);
                 assert_eq!(
                     meter.exhausted(),
-                    Some(crate::admission::RunBound::Work)
+                    Some(crate::meter::RunBound::Work)
                 );
             }
         })

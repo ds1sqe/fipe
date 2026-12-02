@@ -342,7 +342,7 @@ impl Natives {
     }
 
     /// The native of a declaration; `None` for a host's.
-    pub(super) fn get(&self, op: usize) -> Option<Native> {
+    pub(crate) fn get(&self, op: usize) -> Option<Native> {
         self.table.get(op).copied().flatten()
     }
 
@@ -579,7 +579,3 @@ fn by_label(label: &str, of: Of) -> Option<Native> {
         _ => return None,
     })
 }
-
-#[cfg(test)]
-#[path = "natives_tests.rs"]
-mod checked_table_tests;

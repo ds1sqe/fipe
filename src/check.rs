@@ -889,3 +889,10 @@ fn checked_emit(
     index.capture_instantiations(Some(context.shared_meter()));
     Ok(index.emit_prepared(prepared))
 }
+
+#[cfg(test)]
+mod vm_fits_tests;
+#[cfg(test)]
+mod vm_natives_tests;
+#[cfg(test)]
+pub(crate) mod vm_resource_capture_tests;

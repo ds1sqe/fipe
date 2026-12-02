@@ -16,7 +16,7 @@ source is still hashed, and the drift fixtures of the backend
 | Copy | Source | Hash | What |
 | --- | --- | --- | --- |
 | `src/ops/budget.rs` | `src/vm/budget.rs` | `c37c9e98c5fb117d` | paying nodes and units; every native's size term |
-| `src/ops/natives.rs` | `src/vm/natives.rs` | `7450cc82951e2938` | the natives' table by prelude label and declared type; the members a walk consults |
+| `src/ops/natives.rs` | `src/vm/natives.rs` | `29614e9b316ba62f` | the natives' table by prelude label and declared type; the members a walk consults |
 | `src/ops/immediate.rs` | `src/vm/immediate.rs` | `9bd5f95798d54e91` | what each native does; a Fault where a list function meets a written `Items` value |
 | `src/ops/immediate.rs` | `src/vm/step.rs` | `e95d4bf77f8c3b8b` | a leaf value |
 | `src/ops/slots.rs` | `src/vm/assign.rs` | `562c42a4269bea2b` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
@@ -50,7 +50,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/entries.rs` | `src/vm/entries.rs` | `cbdfc74b98ca9fde` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
 | `src/ops/entries.rs` | `src/vm/step.rs` | `e95d4bf77f8c3b8b` | the `Enter` statement |
 | `src/ops/casts.rs` | `src/vm/casts.rs` | `2bb144514d3aa316` | the casts' rows |
-| `src/ops/fits.rs` | `src/vm/fits.rs` | `f4308e7a65ce1718` | the shape a reply must have, whole |
+| `src/ops/fits.rs` | `src/vm/fits.rs` | `f50c4b83ea7dffca` | the shape a reply must have, whole |
 | `src/ops/fits.rs` | `src/value/resource.rs` | `94982251cf595df1` | proof-independent logical data traversal and visit and edge charges in the native carrier scan |
 | `src/ops/fits.rs` | `src/value/current.rs` | `7a19336c2756fb96` | allocation identities used to memoize receiver and reply fits |
 | `src/abi.rs` | `src/vm/frames.rs` | `e2d7eb8040ba1be3` | a frame's locals as it opens |
@@ -58,7 +58,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/priced.rs` | `src/vm/resource.rs` | `587a570cfb212fdc` | the full resource price: type copies, selection, the frozen reply and input expectation |
 | `src/ops/priced.rs` | `src/value/current.rs` | `7a19336c2756fb96` | packed metadata, current type, pack validation |
 | `src/ops/priced.rs` | `src/value/typework.rs` | `5d56c6b73873f2e9` | charged type materialization, equality and substitution used by resource pricing |
-| `src/ops/priced.rs` | `src/vm/fits.rs` | `f4308e7a65ce1718` | a source or retained receiver fitted at the full price |
+| `src/ops/priced.rs` | `src/vm/fits.rs` | `f50c4b83ea7dffca` | a source or retained receiver fitted at the full price |
 | `src/ops/priced.rs` | `src/vm/dispatch.rs` | `d752f014fb1679fd` | charged selection and unpacking, the resource pair |
 | `src/ops/priced.rs` | `src/value/resource.rs` | `94982251cf595df1` | data-only traversal of shared values and its visit and edge charges |
 | `src/ops/priced.rs` | `src/vm.rs` | `71f76d6764f33b41` | the remaining budget available for resource work |

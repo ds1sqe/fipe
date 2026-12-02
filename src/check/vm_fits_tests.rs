@@ -1,13 +1,14 @@
-use super::*;
-use crate::value::typework;
-use alloc::boxed::Box;
+use crate::hir;
+use crate::value::{typework, Prelude, Value};
+use crate::vm::fits::{fits, named, retained_receiver, source_receiver, spell};
+use alloc::{boxed::Box, vec, vec::Vec};
 
 #[test]
 fn ordinary_fit_does_not_enter_transfer_prepayment() {
     let tables = hir::Tables::default();
     let prelude = Prelude::new(&tables);
     let meter = alloc::rc::Rc::new(crate::meter::RunMeter::new(
-        crate::admission::RunLimits::default(),
+        crate::meter::RunLimits::default(),
     ));
     let work = typework::Work::bounded(alloc::rc::Rc::clone(&meter));
     let value =
@@ -86,7 +87,7 @@ fn an_opaque_type_takes_only_what_its_host_can_build() {
         let show = named(index("Show"));
         let integer = named(prelude.integer.unwrap());
         let work = typework::Work::new(None);
-        let expected = super::super::resource::Frozen::capture(
+        let expected = crate::vm::resource::Frozen::capture(
             &opaque,
             &tables,
             Rc::clone(&prelude),

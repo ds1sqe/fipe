@@ -1263,10 +1263,10 @@ mod publication_materialization_proof;
 /// the size by exactly what it held, worked out from what the test fed.
 #[cfg(test)]
 mod admission_copy_size_tests;
-
 #[cfg(test)]
 #[path = "session/nonowner_discovery_tests.rs"]
 mod nonowner_discovery;
-
+#[cfg(test)]
+mod vm_resource_cache_tests;
 #[cfg(test)]
 mod written_member_tests;

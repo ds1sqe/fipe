@@ -424,7 +424,7 @@ fn copy_receiver_context(
     }))
 }
 
-pub(super) fn merge_with_map(
+pub fn merge_with_map(
     merged: &mut Option<Rc<Program>>,
     program: &Program,
 ) -> (bool, Vec<Option<usize>>) {
@@ -978,7 +978,3 @@ fn each_body(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "merge_tests.rs"]
-mod tests;
