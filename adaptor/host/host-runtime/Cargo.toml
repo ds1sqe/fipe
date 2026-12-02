@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Native lifecycle ownership, scoped work and physical debt"
+include = ["/src/**", "/README.md", "/LICENSE-*"]
 
 [features]
 # With default features off, consumers get only the common engine and clock.

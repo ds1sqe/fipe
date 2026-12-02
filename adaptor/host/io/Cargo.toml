@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Portable native I/O accounting and retained byte ownership"
+include = ["/src/**", "/README.md", "/LICENSE-*"]
 
 [features]
 default = []

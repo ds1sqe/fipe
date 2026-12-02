@@ -1,16 +1,16 @@
 # Publishing Fipe packages
 
 Fipe's Rust packages are one workspace and are distributed independently on
-crates.io. The last published workspace release is `0.2.0-dev.2`, which added nested
-host namespaces and published the tools. The current unpublished workspace version
-is `0.2.3-dev`; source versioning alone does not publish any package.
+crates.io. The last published workspace release is `0.2.2`. It included 15
+packages, with `fipe-io` and `fipe-host-runtime` published for the first time.
+The current unpublished workspace version is `0.2.3-dev`; source versioning
+alone does not publish any package.
 The earlier core prerelease `0.2.0-dev.1` remains available.
 
-The current development source includes a Rust source compatibility change for
-`fipe::value::Guard`, not present in published `0.2.0-dev.2`: its new `Drop`
-implementation can reject owned field moves, destructuring and struct update
-with E0509. See the [embedding migration guidance](api/09-embed.md#opaque-resource-references)
-before updating consumers; the public fields and value/wire representation remain unchanged.
+Release `0.2.1` shipped a `Drop` implementation for `fipe::value::Guard`.
+When updating from `0.2.0-dev.2`, owned field moves, destructuring and struct
+update can fail with E0509. The public fields and value/wire representation
+remain unchanged. See the [embedding migration guidance](api/09-embed.md#opaque-resource-references).
 
 ## Check the release
 
@@ -46,6 +46,17 @@ Cargo publishes in dependency order. The root `fipe` package depends on
 19 pipeline crates. Inspect the current package graph with
 `cargo tree --workspace --edges normal,build --locked`.
 
+For the 15 packages released in `0.2.2`, the current normal and build
+dependencies give the following publish order. Packages on the same line
+can be published in any order once their dependencies are available.
+
+1. `fipe` (after its pipeline crates), `fipe-io`, `tree-sitter-fipe`
+2. `fipe-host-runtime`, `fipe-repl-core`, `fipe-ffi`
+3. `fipe-host`, `fipe-repl`
+4. `fipe-native-core`, `fipe-lsp`, `fipe-dap`
+5. `fipe-llvm`, `fipe-native`, `fipe-native-rt`
+6. `fipe-cli`
+
 `fipe-ffi` uses the native and LLVM packages in its development graph, so
 include those edges when rehearsing the full workspace package set.
 
@@ -55,14 +66,15 @@ the path, while the published manifest uses the registry version. Keep those
 versions in sync. A future release must use a new version for any package
 whose published contents change; crates.io versions cannot be overwritten.
 
-After publication, verify from outside the checkout:
+After publication, substitute the version just published for `VERSION` in
+the following checks. Run them from outside the checkout.
 
 ```sh
-cargo install fipe-cli --version 0.2.0-dev.2 --locked
-cargo install fipe-lsp fipe-dap --version 0.2.0-dev.2 --locked
+cargo install fipe-cli --version VERSION --locked
+cargo install fipe-lsp fipe-dap --version VERSION --locked
 ```
 
-Create a separate Rust project with `fipe = "=0.2.0-dev.2"` and run the README's
+Create a separate Rust project with `fipe = "=VERSION"` and run the README's
 embedding example without path overrides. Native applications also need the
 matching [runtime archive](../adaptor/codegen/native/runtime/README.md).
 
@@ -174,8 +186,7 @@ optional `alias`. Use `local()` and `binding_span()` for the introduced binding.
 `resolve::Import` retains exact module segment spans and a separate alias span
 for navigation; its targets continue to identify original declarations. The REPL AST
 view and tree-sitter import nodes likewise have no version metadata. This
-migration describes implemented changes; the remaining Foundations work is
-still in progress and no publication is implied.
+import syntax shipped in `0.2.1`.
 
 Import dependency discovery now follows earlier aliases. Rust consumers can use
 `resolve::imported_modules` for lexical dependency roots without performing I/O.
