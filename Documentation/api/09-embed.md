@@ -10,9 +10,11 @@ The [practical embedding walkthrough](../embedding.md) covers an independent
 project, pure execution, application-owned effects and the optional Standard
 choice. It targets the unpublished `0.2.3-dev` checkout; its
 registry-only walkthrough has not yet been verified. The checked examples in
-this chapter require the current `0.2.3-dev` checkout, not the published
-`0.2.0-dev.2` baseline. Keep source, documentation and exact package versions
-matched; use a path dependency on this checkout in another repository.
+this chapter are unchanged from published `0.2.2`. The legacy examples
+`embed.rs` and `custom_host.rs` use `compile::compile` in `0.2.2` and
+`check::program` in this checkout. Keep source, documentation and exact
+package versions matched. To use `0.2.3-dev` in another repository, use a
+path dependency on this checkout.
 
 Start with [`examples/embed_checked.rs`](../../examples/embed_checked.rs),
 which checks and admits a pure pipeline with no host members, or

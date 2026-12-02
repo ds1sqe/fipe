@@ -25,7 +25,7 @@ sandbox or permission check. Its current unmarked `Rd<Api>` path contract is not
 the marked `Value::Resource` carrier used by the application example below.
 
 Use matching published Core and Standard versions; do not mix Core 0.2.3-dev with
-Standard 0.2.0-dev.2 or assume a Standard 0.2.3-dev package is available. See
+Standard 0.2.2 or assume a Standard 0.2.3-dev package is available. See
 [layer ownership](architecture.md), the [Standard contract](../adaptor/host/host/README.md)
 and the [support policy](development.md#compatibility-and-support).
 Native/LLVM executables currently reject marked resource programs; the resource

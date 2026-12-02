@@ -47,10 +47,11 @@ Cargo publishes in dependency order. The root `fipe` package depends on
 `cargo tree --workspace --edges normal,build --locked`.
 
 For the 15 packages released in `0.2.2`, the current normal and build
-dependencies give the following publish order. Packages on the same line
+dependencies give the following publish order. It omits the 19 pipeline
+crates, which were outside that release. Packages on the same line
 can be published in any order once their dependencies are available.
 
-1. `fipe` (after its pipeline crates), `fipe-io`, `tree-sitter-fipe`
+1. `fipe`, `fipe-io`, `tree-sitter-fipe`
 2. `fipe-host-runtime`, `fipe-repl-core`, `fipe-ffi`
 3. `fipe-host`, `fipe-repl`
 4. `fipe-native-core`, `fipe-lsp`, `fipe-dap`
