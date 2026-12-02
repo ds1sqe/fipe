@@ -1,3 +1,4 @@
+use crate::capture::copier::Patterns;
 use crate::codec::{Codec, Writer};
 use crate::compile::admission::HiddenRole;
 use crate::decl::Origin;
@@ -17,23 +18,63 @@ fn frontend_rows() {
     assert_eq!(bytes(&Span { start: 3, end: 17 }), [0x03, 0x11]);
     assert_eq!(bytes(&Magnitude::from(0x1234)), [0x01, 0xb4, 0x24]);
     assert_eq!(bytes(&ast::BinaryOp::LessEqual), [0x09]);
+    assert_eq!(bytes(&ast::BinaryOp::GreaterEqual), [0x0b]);
     assert_eq!(
         bytes(&types::Type::Rigid("T".into())),
         [0x03, 0x00, 0x01, 0x54]
+    );
+    assert_eq!(
+        bytes(&types::Type::function(
+            types::Type::Unit,
+            types::Type::Tuple(vec![])
+        )),
+        [0x0c, 0x00, 0x06, 0x00]
     );
     assert_eq!(
         bytes(&UseSite::Access(Span { start: 2, end: 8 }, 3)),
         [0x01, 0x02, 0x08, 0x03]
     );
     assert_eq!(
+        bytes(&UseSite::Default(Span { start: 2, end: 8 }, 3)),
+        [0x05, 0x02, 0x08, 0x03]
+    );
+    assert_eq!(
         bytes(&resolve::Target::Variable("v".into())),
         [0x05, 0x00, 0x01, 0x76]
     );
+    assert_eq!(bytes(&resolve::Target::Word), [0x09]);
     assert_eq!(
         bytes(&Origin::Host("io".into())),
         [0x03, 0x00, 0x02, 0x69, 0x6f]
     );
+    assert_eq!(bytes(&Origin::Line(19)), [0x05, 0x13]);
     assert_eq!(bytes(&typed::lowering::ConversionMode::TryCheck), [0x04]);
+}
+
+#[test]
+fn lowering_rows() {
+    use crate::typed::lowering::{Derived, Mode, Projection, Rebuild};
+
+    assert_eq!(bytes(&Derived::Cmp), [0x01]);
+    assert_eq!(bytes(&Derived::Default), [0x03]);
+    assert_eq!(bytes(&Mode::Family), [0x01]);
+    assert_eq!(bytes(&Mode::Payload), [0x02]);
+    assert_eq!(bytes(&Rebuild::Wrap), [0x01]);
+    assert_eq!(bytes(&Rebuild::Discard), [0x02]);
+
+    // Projection has a frozen transfer product. Its last wire tag is Element.
+    let path = vec![Projection::Payload(7), Projection::Element];
+    let (entry, _) =
+        super::encode(&path, &super::Side::default(), None).unwrap();
+    assert_eq!(
+        entry,
+        [
+            // Header, base and shared node count
+            3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            // Path length, Payload(7), Element
+            2, 3, 7, 4,
+        ]
+    );
 }
 
 #[test]
@@ -43,6 +84,10 @@ fn program_rows() {
         arguments: vec![hir::Type::Parameter(7)],
     };
     assert_eq!(bytes(&ty), [0x04, 0x05, 0x01, 0x01, 0x07]);
+    assert_eq!(
+        bytes(&hir::Type::Sum(vec![hir::Type::Parameter(7)])),
+        [0x0b, 0x01, 0x01, 0x07]
+    );
     let predicate = hir::Predicate::Test {
         index: 11,
         meanings: vec![hir::Type::Session(13)],
@@ -63,6 +108,11 @@ fn program_rows() {
         bytes(&pattern),
         [0x02, 0x13, 0x03, 0x03, 0x05, 0x01, 0x07, 0x0b, 0x01, 0x0d]
     );
+    let patterns = Patterns(vec![hir::Pattern {
+        span: Span { start: 3, end: 7 },
+        kind: hir::PatternKind::Tuple(vec![]),
+    }]);
+    assert_eq!(bytes(&patterns), [0x01, 0x03, 0x07, 0x09, 0x00]);
     assert_eq!(bytes(&mir::Operand::Hidden(23)), [0x04, 0x17]);
     assert_eq!(bytes(&hir::host::BodyUse::Row(29)), [0x01, 0x1d]);
     let role = HiddenRole {
