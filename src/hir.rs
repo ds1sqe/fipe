@@ -21,7 +21,7 @@ pub(crate) mod origin;
 pub(crate) mod owned;
 pub(crate) mod resource_cache;
 pub(crate) mod sum;
-pub(crate) mod tree;
+mod tree;
 use crate::token::{Magnitude, Span};
 use alloc::{
     boxed::Box, collections::BTreeMap, rc::Rc, string::String, vec::Vec,

@@ -2,9 +2,8 @@ use super::*;
 use crate::admission::transfer;
 use crate::infer::catalog::Interface;
 use crate::meter::{
-    error::RunError,
     transfer::{TransferError, TransferLimits},
-    RunBound,
+    RunBound, RunError,
 };
 
 #[test]

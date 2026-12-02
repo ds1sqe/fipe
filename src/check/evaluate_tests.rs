@@ -66,7 +66,7 @@ fn exact_big_range_reserves_both_copies_before_preparation() {
         ),
     ] {
         assert!(
-            matches!(known(&value, &program.tables.borrow(), Some(&RunMeter::new(limits))), Err(crate::meter::error::PrepareError::LimitExceeded { bound: actual }) if actual == bound)
+            matches!(known(&value, &program.tables.borrow(), Some(&RunMeter::new(limits))), Err(crate::meter::PrepareError::LimitExceeded { bound: actual }) if actual == bound)
         );
     }
 }

@@ -23,6 +23,7 @@ use crate::{
     typed::{files::FileCache, Typed},
 };
 use alloc::{string::String, vec::Vec};
+
 type Lowered = (
     crate::hir::Unit,
     Vec<crate::check::Settled>,
@@ -274,6 +275,7 @@ impl Report {
         &module.entries[first..]
     }
 }
+
 pub use crate::check::Error as Diagnostic;
 
 impl Session {

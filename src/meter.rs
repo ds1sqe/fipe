@@ -1,5 +1,5 @@
 //! Inclusive logical accounting shared by independent preparation/event meters.
-pub mod error;
+mod error;
 pub mod interface;
 pub mod transfer;
 
