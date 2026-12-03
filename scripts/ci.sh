@@ -200,9 +200,12 @@ PY
         rm -f "$metadata"
         ;;
     package)
-        # Cargo reuses registry builds by name and version.
-        export CARGO_BUILD_BUILD_DIR="${CARGO_TARGET_DIR:-$PWD/target}/ci-package"
-        rm -rf -- "$CARGO_BUILD_BUILD_DIR"
+        # Cargo reuses registry builds and unpacked sources by path.
+        target_dir=${CARGO_TARGET_DIR:-$PWD/target}
+        mkdir -p -- "$target_dir"
+        rm -rf -- "$target_dir"/ci-package*
+        CARGO_BUILD_BUILD_DIR=$(mktemp -d "$target_dir/ci-package.XXXXXX")
+        export CARGO_BUILD_BUILD_DIR
         fetch
         cargo_ci package --workspace --locked
         archive=$(cargo_ci metadata --no-deps --locked --offline --format-version 1 | python3 -c '
