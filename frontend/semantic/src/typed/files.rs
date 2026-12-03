@@ -22,7 +22,7 @@ pub struct FileCache {
     pub files: RefCell<BTreeMap<String, CheckedFile>>,
     pub values:
         RefCell<BTreeMap<(crate::resolve::Origin, String), DeclaredValue>>,
-    pub(crate) constructors: RefCell<
+    pub constructors: RefCell<
         BTreeMap<(crate::resolve::Origin, crate::token::Span), Constructor>,
     >,
     pub(crate) constructor_uses: RefCell<
@@ -57,9 +57,7 @@ impl core::fmt::Debug for FileCache {
 }
 
 impl FileCache {
-    pub(crate) fn fresh(
-        context: crate::resolve::sources::SourceContext<'_>,
-    ) -> Self {
+    pub fn fresh(context: crate::resolve::sources::SourceContext<'_>) -> Self {
         context
             .prepared
             .cloned()
@@ -99,6 +97,7 @@ impl FileCache {
         }
     }
 
+    #[must_use]
     pub fn with_prepared(prepared: crate::resolve::sources::Prepared) -> Self {
         let mut cache = Self::new();
         cache.prepared = Some(prepared);

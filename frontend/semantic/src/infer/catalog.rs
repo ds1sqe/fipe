@@ -7,9 +7,12 @@ use alloc::{rc::Rc, string::String, vec::Vec};
 /// portable identities, provider membership, transport support or permission.
 #[derive(Clone, Debug)]
 pub struct Interface {
-    pub(crate) members: Rc<crate::typed::contract::Contracts>,
-    pub(crate) projections: Rc<Vec<crate::infer::interface::Projection>>,
-    pub(crate) checked: Rc<Vec<crate::typed::DeclaredExpression>>,
+    #[doc(hidden)]
+    pub members: Rc<crate::typed::contract::Contracts>,
+    #[doc(hidden)]
+    pub projections: Rc<Vec<crate::infer::interface::Projection>>,
+    #[doc(hidden)]
+    pub checked: Rc<Vec<crate::typed::DeclaredExpression>>,
 }
 impl Interface {
     /// Check original source signatures without invoking any Fipe or Host code.
@@ -87,7 +90,8 @@ pub struct ProviderMember {
     selector: usize,
     /// A one-member catalog of this member's projection, compared with
     /// `infer::interface::corresponding`, the checker's own comparison.
-    pub(crate) contract: Interface,
+    #[doc(hidden)]
+    pub contract: Interface,
 }
 impl ProviderMember {
     /// The member's index in the `members()` of the interface it came from.

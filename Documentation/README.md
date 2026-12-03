@@ -51,7 +51,7 @@ claims that every platform or integration has passed qualification.
 
 The [specification index](spec/README.md) defines language rules;
 [open decisions](spec/11-open.md) are unresolved proposals, not implemented features.
-The [prelude source](../prelude/prelude.fipe) lists built-in declarations.
+The [prelude source](../frontend/semantic/prelude/prelude.fipe) lists built-in declarations.
 
 The API chapters follow the processing boundary:
 

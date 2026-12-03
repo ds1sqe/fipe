@@ -26,6 +26,8 @@ impl fmt::Display for Unchecked {
 
 /// The bytes of `b"…"`, which the checker reads as `Vec<U8>` until the
 /// prelude claims the prefix (open.md L1).
+#[doc(hidden)]
+#[must_use]
 pub fn bytes(affixed: &Affixed) -> Option<&[u8]> {
     match &affixed.form {
         Written::Text { value, raw: false }

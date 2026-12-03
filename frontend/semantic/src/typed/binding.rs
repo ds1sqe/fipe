@@ -10,10 +10,10 @@ use alloc::{string::String, vec::Vec};
 /// lines' bindings in this form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Local {
-    pub(crate) owner: Option<Type>,
-    pub(crate) scheme: Scheme,
+    pub owner: Option<Type>,
+    pub scheme: Scheme,
     /// The spot list of a binding whose value is an arm list.
-    pub(crate) heads: Option<Vec<Head>>,
+    pub heads: Option<Vec<Head>>,
 }
 
 /// One head position of an arm list: its name, and whether it defaults.
@@ -34,7 +34,7 @@ crate::codec::codec_struct!(Head {
 impl Head {
     /// Only the authenticated transfer snapshot may copy this checked head.
     /// This preserves source evidence; it grants no construction or run permit.
-    pub(crate) fn transfer_copy(
+    pub fn transfer_copy(
         &self,
         meter: &mut crate::meter::transfer::TransferMeter,
     ) -> Result<Self, crate::meter::transfer::TransferError> {

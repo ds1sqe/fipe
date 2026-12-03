@@ -24,8 +24,10 @@ mod documentation;
 mod imports;
 pub(crate) mod phase;
 mod references;
-pub(crate) mod sources;
-pub(crate) use crate::decl::bytes;
+#[doc(hidden)]
+pub mod sources;
+#[doc(hidden)]
+pub use crate::decl::bytes;
 #[doc(no_inline)]
 pub use crate::decl::{Origin, Unchecked};
 pub(crate) use imports::imported_modules_in;
@@ -102,7 +104,8 @@ impl Resolved {
         clippy::too_many_lines,
         reason = "explicit bounded copy of each private resolution arena"
     )]
-    pub(crate) fn transfer_copy(
+    #[doc(hidden)]
+    pub fn transfer_copy(
         &self,
         meter: &mut crate::meter::transfer::TransferMeter,
     ) -> Result<Self, crate::meter::transfer::TransferError> {
@@ -227,7 +230,8 @@ impl Resolved {
 
     /// Release only a private copied product, including the non-arena target
     /// chains which otherwise have an ordinary recursive field destructor.
-    pub(crate) fn transfer_release(mut self) {
+    #[doc(hidden)]
+    pub fn transfer_release(mut self) {
         for link in &mut self.documentation_links {
             if let Some(target) = link.target.take() {
                 drain_target(target);
@@ -748,7 +752,9 @@ pub(crate) fn resolve_in_at<'a>(
     )
 }
 
-pub(crate) fn resolve_in_sources<'a>(
+#[doc(hidden)]
+#[must_use]
+pub fn resolve_in_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
     sources: sources::SourceContext<'a>,
@@ -762,7 +768,9 @@ pub(crate) fn resolve_in_sources<'a>(
     resolver.run()
 }
 
-pub(crate) fn resolve_context_sources<'a>(
+#[doc(hidden)]
+#[must_use]
+pub fn resolve_context_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
     sources: sources::SourceContext<'a>,
@@ -788,7 +796,9 @@ pub fn resolve_partial_at(
     resolve_in_at(module, declarations, files, None, home)
 }
 
-pub(crate) fn resolve_used_sources<'a>(
+#[doc(hidden)]
+#[must_use]
+pub fn resolve_used_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
     sources: sources::SourceContext<'a>,
@@ -821,7 +831,9 @@ pub fn resolve_prepared_file(
     clippy::excessive_nesting,
     reason = "nesting ratchet: restructure when this function is next changed"
 )]
-pub(crate) fn imported_modules_sources<'a>(
+#[doc(hidden)]
+#[must_use]
+pub fn imported_modules_sources<'a>(
     module: &'a Module,
     declarations: &'a Declarations,
     sources: sources::SourceContext<'a>,
@@ -1481,11 +1493,12 @@ enum ImportMode {
     Scan,
 }
 
-pub(crate) struct Resolver<'a> {
+#[doc(hidden)]
+pub struct Resolver<'a> {
     module: &'a Module,
     declarations: &'a Declarations,
     files: &'a [(String, Module)],
-    pub(crate) sources: sources::SourceContext<'a>,
+    pub sources: sources::SourceContext<'a>,
     resolved: Resolved,
     /// The module frame: items and imports.
     frame: Vec<Defined>,
@@ -1496,7 +1509,7 @@ pub(crate) struct Resolver<'a> {
     /// The file-level bindings after the walk.
     top: Vec<(String, Target)>,
     /// The stem of a used module being checked as one.
-    pub(crate) own: Option<&'a str>,
+    pub own: Option<&'a str>,
     lookup_home: Option<&'a str>,
     /// Checking a whole unit: the file modules its `use` lines reach are
     /// checked as used modules, reported at those lines.
@@ -1534,7 +1547,8 @@ struct Shape {
 }
 
 impl<'a> Resolver<'a> {
-    pub(crate) fn new(
+    #[must_use]
+    pub fn new(
         module: &'a Module,
         declarations: &'a Declarations,
         files: &'a [(String, Module)],
@@ -1887,7 +1901,8 @@ impl<'a> Resolver<'a> {
             .map(Origin::File)
     }
 
-    pub(crate) fn used(&self, module: &Module, home: &str) -> Vec<String> {
+    #[must_use]
+    pub fn used(&self, module: &Module, home: &str) -> Vec<String> {
         imported_modules_sources(
             module,
             self.declarations,
@@ -3907,7 +3922,9 @@ fn test_base(
 }
 
 /// Timing forms are identified by origin, so user declarations may shadow them.
-pub(crate) fn timing(target: Option<&Target>) -> Option<phase::Phase> {
+#[doc(hidden)]
+#[must_use]
+pub fn timing(target: Option<&Target>) -> Option<phase::Phase> {
     match target {
         Some(Target::Type {
             origin: Origin::Prelude,

@@ -52,7 +52,7 @@ struct Delta {
 }
 
 impl Frame {
-    pub(crate) const EMPTY: Self = Self {
+    pub const EMPTY: Self = Self {
         lines: Vec::new(),
         accepted: Accepted::EMPTY,
         locals: BTreeMap::new(),
@@ -60,7 +60,8 @@ impl Frame {
         weak: Subst::from_bindings(Vec::new()),
     };
 
-    pub(crate) fn lines(&self) -> &[Line] {
+    #[must_use]
+    pub fn lines(&self) -> &[Line] {
         &self.lines
     }
 

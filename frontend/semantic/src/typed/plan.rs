@@ -1,4 +1,5 @@
 use super::known::Known;
+#[doc(no_inline)]
 pub use crate::resolve::phase::Phase;
 use crate::token::Magnitude;
 use crate::{resolve::Origin, token::Span};

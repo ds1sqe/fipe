@@ -7,7 +7,8 @@ mod entry;
 mod entry_inputs;
 mod feeds;
 mod holding;
-pub(crate) mod meanings;
+#[doc(hidden)]
+pub mod meanings;
 mod members;
 mod narrow;
 mod operations;

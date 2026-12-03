@@ -3069,11 +3069,12 @@ fn conversion_word(kind: &str) -> bool {
 }
 
 #[derive(Default)]
+#[doc(hidden)]
 pub struct SourceNodes {
-    pub(crate) expressions: alloc::collections::BTreeSet<usize>,
-    pub(crate) patterns: alloc::collections::BTreeSet<usize>,
-    pub(crate) types: alloc::collections::BTreeSet<usize>,
-    pub(crate) sites: alloc::collections::BTreeSet<(usize, usize)>,
+    pub expressions: alloc::collections::BTreeSet<usize>,
+    pub patterns: alloc::collections::BTreeSet<usize>,
+    pub types: alloc::collections::BTreeSet<usize>,
+    pub sites: alloc::collections::BTreeSet<(usize, usize)>,
 }
 enum DefaultNode {
     Expr(ExprId),
@@ -3091,7 +3092,7 @@ impl SourceNodes {
         Self::from_roots(module, roots, core::iter::empty())
     }
 
-    pub(crate) fn from_roots(
+    pub fn from_roots(
         module: &crate::ast::Module,
         expressions: impl IntoIterator<Item = ExprId>,
         patterns: impl IntoIterator<Item = crate::ast::PatternId>,

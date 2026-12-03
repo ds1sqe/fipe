@@ -1,6 +1,7 @@
 use crate::types::{Type, Var};
 use alloc::{boxed::Box, string::String};
 
+#[must_use]
 pub fn meaning(ty: &Type) -> &Type {
     match ty {
         Type::Limited { meaning, .. } => meaning,
@@ -9,10 +10,12 @@ pub fn meaning(ty: &Type) -> &Type {
 }
 
 /// Give a declaration's own stored facts the same canonical binders as its scheme.
+#[must_use]
 pub fn canonical_body_type(ty: &Type, binders: &[(String, Var)]) -> Type {
     unrigid(ty, binders)
 }
 
+#[must_use]
 pub fn unrigid(ty: &Type, fresh: &[(String, Var)]) -> Type {
     match ty {
         Type::Rigid(name) => fresh
@@ -53,6 +56,7 @@ pub fn unrigid(ty: &Type, fresh: &[(String, Var)]) -> Type {
 
 /// The members a prelude word performs on the values it walks, by the
 /// claims of its declaration in `prelude/prelude.fipe`.
+#[must_use]
 pub fn walked_members(word: &str) -> &'static [(&'static str, bool)] {
     match word {
         "show" => &[("show", false)],

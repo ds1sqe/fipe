@@ -1,13 +1,19 @@
 //! The typed tree: a type per expression and a scheme per binding, over
 //! a module and its [`Resolved`](crate::resolve::Resolved) names.
-pub(crate) mod binding;
+#[doc(hidden)]
+pub mod binding;
 pub(crate) mod bindings;
-pub(crate) mod contract;
-pub(crate) mod diagnostic;
-pub(crate) mod files;
+#[doc(hidden)]
+pub mod contract;
+#[doc(hidden)]
+pub mod diagnostic;
+#[doc(hidden)]
+pub mod files;
 pub mod known;
-pub(crate) mod plan;
-pub(crate) mod transfer;
+#[doc(hidden)]
+pub mod plan;
+#[doc(hidden)]
+pub mod transfer;
 #[doc(no_inline)]
 pub use self::plan::{
     Check, Frequency, Holding, Phase, Place, Reason as CheckReason,
@@ -62,12 +68,14 @@ pub struct Typed {
     /// that number.
     pub session_variables: alloc::collections::BTreeMap<u32, usize>,
     /// How many weak variables the session had before this line.
-    pub(crate) weak_before: u32,
+    #[doc(hidden)]
+    pub weak_before: u32,
     /// Scheme-variable positions needed by receiverless members.
     pub hidden: alloc::collections::BTreeMap<(usize, usize), Vec<usize>>,
     /// Binding schemes before session freezing, keyed by declaration span.
     pub schemes: alloc::collections::BTreeMap<(usize, usize), Scheme>,
-    pub(crate) pattern_types: alloc::collections::BTreeMap<usize, Type>,
+    #[doc(hidden)]
+    pub pattern_types: alloc::collections::BTreeMap<usize, Type>,
     /// Generic declaration layouts used by this checked tree.
     pub shapes: Vec<Shape>,
     /// Checked supplied defaults, keyed by receiving call span and spot.
@@ -75,7 +83,8 @@ pub struct Typed {
         alloc::collections::BTreeMap<(usize, usize, usize), DeclaredExpression>,
     /// Checked supplied expressions used by defaults or host constants.
     pub declared: Vec<DeclaredExpression>,
-    pub(crate) constructors: Vec<DeclaredConstructor>,
+    #[doc(hidden)]
+    pub constructors: Vec<DeclaredConstructor>,
     /// Instantiated scheme meanings, in quantified-variable order.
     pub meaning_arguments:
         alloc::collections::BTreeMap<(usize, usize), Vec<Type>>,
@@ -96,21 +105,28 @@ pub struct Typed {
     pub warnings: Vec<Warning>,
     /// Binding decisions keyed by the call or stage span in this module.
     pub bound: alloc::collections::BTreeMap<(usize, usize), Bound>,
-    pub(crate) expressions: Vec<Option<Type>>,
-    pub(crate) bindings: Vec<Option<Scheme>>,
+    #[doc(hidden)]
+    pub expressions: Vec<Option<Type>>,
+    #[doc(hidden)]
+    pub bindings: Vec<Option<Scheme>>,
     /// Obligations left on variables, such as `Ord a`.
     pub unsolved: Vec<Obligation>,
     /// Open entries to be tested when evaluation reaches their places.
     pub checks: Vec<Check>,
-    pub(crate) known: Vec<known::Known>,
-    pub(crate) supplied:
+    #[doc(hidden)]
+    pub known: Vec<known::Known>,
+    #[doc(hidden)]
+    pub supplied:
         alloc::collections::BTreeMap<(usize, usize), Vec<(String, SpotSupply)>>,
-    pub(crate) facts: Vec<((usize, usize), known::Known)>,
+    #[doc(hidden)]
+    pub facts: Vec<((usize, usize), known::Known)>,
     /// Every binding and item by its site, for a session's frame.
-    pub(crate) frozen: Vec<((usize, usize), crate::typed::binding::Local)>,
+    #[doc(hidden)]
+    pub frozen: Vec<((usize, usize), crate::typed::binding::Local)>,
     /// The weak variables after this module: those its frozen
     /// monomorphic types share with the lines after it.
-    pub(crate) weak: Subst,
+    #[doc(hidden)]
+    pub weak: Subst,
 }
 
 // Last-owner cleanup shares one worklist across source contracts and checked defaults.
@@ -128,7 +144,8 @@ enum OwnedMetadata {
 #[derive(Default)]
 struct Teardown(Vec<OwnedMetadata>);
 /// Releases checked expressions; any `Typed` they last own is drained iteratively.
-pub(crate) fn drain_expressions(expressions: &mut Vec<DeclaredExpression>) {
+#[doc(hidden)]
+pub fn drain_expressions(expressions: &mut Vec<DeclaredExpression>) {
     let mut work = Teardown::default();
     for expression in expressions.drain(..) {
         work.expression(expression);
@@ -137,9 +154,8 @@ pub(crate) fn drain_expressions(expressions: &mut Vec<DeclaredExpression>) {
 }
 /// Releases shared checked results; any `Typed` they last own is drained
 /// iteratively.
-pub(crate) fn drain_typed(
-    typed: impl IntoIterator<Item = alloc::rc::Rc<Typed>>,
-) {
+#[doc(hidden)]
+pub fn drain_typed(typed: impl IntoIterator<Item = alloc::rc::Rc<Typed>>) {
     let mut work = Teardown::default();
     work.0.extend(typed.into_iter().map(OwnedMetadata::Typed));
     work.finish();
@@ -800,7 +816,8 @@ impl Drop for TypedLink {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeclaredConstructor {
+#[doc(hidden)]
+pub struct DeclaredConstructor {
     pub dependencies: Vec<(crate::resolve::Origin, crate::token::Span)>,
     pub home: crate::resolve::Origin,
     pub roots: Vec<ExprId>,
@@ -891,7 +908,9 @@ impl Typed {
     /// when it has field expressions or builds a record with a test;
     /// `None` when a written member, tested in its own body, takes its
     /// place.
-    pub(crate) fn derived_body(&self, ty: &Type) -> Option<&DefaultValue> {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn derived_body(&self, ty: &Type) -> Option<&DefaultValue> {
         let mut rows = self
             .dispatch
             .iter()

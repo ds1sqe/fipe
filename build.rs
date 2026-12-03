@@ -51,11 +51,11 @@ fn main() {
         "driver/session/src",
         "driver/analysis/src",
         "driver/admit/src",
-        "prelude",
+        "frontend/semantic/prelude",
         "library",
     ] {
         files(&root.join(directory), &mut paths);
-        if matches!(directory, "prelude" | "library") {
+        if matches!(directory, "frontend/semantic/prelude" | "library") {
             println!("cargo:rerun-if-changed={directory}");
         }
     }

@@ -1132,15 +1132,19 @@ fn fact_printer_distinguishes_unknown_empty_and_exact_parts() {
     let mut unknown = Known::default();
     unknown.range = Some(Range::unknown());
     assert_eq!(unknown.to_string(), "");
-    let mut empty = Known::default();
-    empty.range = Some(Range {
-        lo: End::Finite(1.into()),
-        hi: End::Finite(0.into()),
-    });
+    let empty = Known {
+        range: Some(Range {
+            lo: End::Finite(1.into()),
+            hi: End::Finite(0.into()),
+        }),
+        ..Known::default()
+    };
     assert_eq!(empty.to_string(), "range empty\n");
     let mut text = Known::default();
-    let mut part = Known::default();
-    part.exact = Some("\"fipe\"".into());
+    let part = Known {
+        exact: Some("\"fipe\"".into()),
+        ..Known::default()
+    };
     text.parts.push(("name".into(), part));
     assert_eq!(text.to_string(), "parts name: \"fipe\"\n");
 }

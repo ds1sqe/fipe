@@ -52,9 +52,10 @@ pub enum Type {
 }
 
 #[derive(Default)]
-pub(crate) struct SourceTypes(pub(crate) Vec<Type>);
+#[doc(hidden)]
+pub struct SourceTypes(pub Vec<Type>);
 impl SourceTypes {
-    pub(crate) fn drain(ty: &mut Type) {
+    pub fn drain(ty: &mut Type) {
         drop(Self(alloc::vec![core::mem::replace(ty, Type::Unit)]));
     }
 }
@@ -124,7 +125,8 @@ impl SumTerm for Type {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LengthState {
+#[doc(hidden)]
+pub enum LengthState {
     Settled,
     Ambiguous,
     Inconsistent,
@@ -700,7 +702,8 @@ impl Obligation {
 
 /// A numeric literal whose type is left to a variable or a rigid name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Lit {
+#[doc(hidden)]
+pub enum Lit {
     /// `magnitude` is `None` past `u64`, outside every width.
     Int {
         negative: bool,
@@ -745,7 +748,8 @@ impl Lit {
 pub struct Scheme {
     pub variables: Vec<Var>,
     pub obligations: Vec<Obligation>,
-    pub(crate) literals: Vec<(Type, Lit, Span)>,
+    #[doc(hidden)]
+    pub literals: Vec<(Type, Lit, Span)>,
     pub ty: Type,
 }
 
@@ -830,7 +834,9 @@ impl Scheme {
 }
 
 /// `ty` with each listed variable replaced.
-pub(crate) fn replace(ty: &Type, fresh: &[(Var, Type)]) -> Type {
+#[doc(hidden)]
+#[must_use]
+pub fn replace(ty: &Type, fresh: &[(Var, Type)]) -> Type {
     match ty {
         Type::Var(var) => fresh
             .iter()
@@ -1002,12 +1008,15 @@ impl Subst {
 
     /// Each variable's solution, from `Var(0)`.
     #[must_use]
-    pub(crate) fn bindings(&self) -> &[Option<Type>] {
+    #[doc(hidden)]
+    pub fn bindings(&self) -> &[Option<Type>] {
         &self.bindings
     }
 
     /// Deferred numeric equations, without live trial bookkeeping.
-    pub(crate) fn saved_lengths(&self) -> &[(Type, Type)] {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn saved_lengths(&self) -> &[(Type, Type)] {
         &self.lengths.0
     }
 
@@ -1077,7 +1086,8 @@ impl Subst {
         self.bind(var, value.0.pop().expect("binding type"));
         Ok(())
     }
-    pub(crate) fn fresh_using(
+    #[doc(hidden)]
+    pub fn fresh_using(
         &mut self,
         work: &mut TypeWork<'_>,
     ) -> Result<Var, TypeLimit> {
@@ -1090,7 +1100,8 @@ impl Subst {
         self.bindings.push(None);
         Ok(Var(index))
     }
-    pub(crate) fn apply_using(
+    #[doc(hidden)]
+    pub fn apply_using(
         &self,
         ty: &Type,
         work: &mut TypeWork<'_>,
@@ -1098,7 +1109,8 @@ impl Subst {
         copy_type(ty, Some(self), false, work)
     }
     /// Add an equation; delayed lengths still require `settle_using` before proof.
-    pub(crate) fn unify_using(
+    #[doc(hidden)]
+    pub fn unify_using(
         &mut self,
         expected: &Type,
         actual: &Type,
@@ -1388,7 +1400,8 @@ impl Subst {
             }
         }
     }
-    pub(crate) fn settle_using(
+    #[doc(hidden)]
+    pub fn settle_using(
         &mut self,
         work: &mut TypeWork<'_>,
     ) -> Result<LengthState, TypeLimit> {
@@ -1438,7 +1451,8 @@ impl Subst {
         }
     }
 
-    pub(crate) fn copied_using(
+    #[doc(hidden)]
+    pub fn copied_using(
         &self,
         work: &mut TypeWork<'_>,
     ) -> Result<Self, TypeLimit> {
@@ -1532,7 +1546,8 @@ impl Subst {
         clippy::excessive_nesting,
         reason = "nesting ratchet: restructure when this function is next changed"
     )]
-    pub(crate) fn consistency_step_using(
+    #[doc(hidden)]
+    pub fn consistency_step_using(
         &self,
         numeric: &[Var],
         rigids: &[&str],

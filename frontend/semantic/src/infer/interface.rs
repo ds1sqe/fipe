@@ -205,7 +205,7 @@ impl Projection {
     /// [`Self::transfer_copy`] on the cache's uncharged meter, but with the
     /// atoms already in their stored form, so they are neither copied nor
     /// dropped again before they are written.
-    pub(crate) fn cache_copy(
+    pub fn cache_copy(
         &self,
         meter: &mut TransferMeter,
     ) -> Result<Self, TransferError> {
@@ -234,7 +234,7 @@ impl Projection {
         clippy::too_many_lines,
         reason = "explicit bounded copy of each private projection atom"
     )]
-    pub(crate) fn transfer_copy(
+    pub fn transfer_copy(
         &self,
         meter: &mut TransferMeter,
     ) -> Result<Self, TransferError> {

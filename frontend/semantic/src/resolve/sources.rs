@@ -38,7 +38,7 @@ pub struct Data {
 /// preparation; changing declarations, bodies or rows requires new preparation.
 /// The checked script and session constructors retain the original source context.
 #[derive(Clone, Debug)]
-pub struct Prepared(pub(crate) Rc<Data>);
+pub struct Prepared(#[doc(hidden)] pub Rc<Data>);
 
 impl Prepared {
     /// Original selected descriptors, including their exact source bytes.
@@ -71,13 +71,19 @@ impl Prepared {
         })
     }
 
-    pub(crate) fn modules(&self) -> &[(String, Module)] {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn modules(&self) -> &[(String, Module)] {
         &self.0.modules
     }
-    pub(crate) fn declarations(&self) -> &Declarations {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn declarations(&self) -> &Declarations {
         &self.0.declarations
     }
-    pub(crate) fn context(&self) -> SourceContext<'_> {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn context(&self) -> SourceContext<'_> {
         SourceContext::new(self.modules(), Some(self))
     }
 }
@@ -91,17 +97,20 @@ pub struct SourceContext<'a> {
 }
 
 impl<'a> SourceContext<'a> {
+    #[must_use]
     pub const fn new(
         files: &'a [(String, Module)],
         prepared: Option<&'a Prepared>,
     ) -> Self {
         Self { files, prepared }
     }
+    #[must_use]
     pub const fn raw(files: &'a [(String, Module)]) -> Self {
         Self::new(files, None)
     }
     /// Only a module owning a retained row may change a raw-path decision.
     /// Carry this context through non-owners unchanged for downstream owners.
+    #[must_use]
     pub fn owns_row(self, owner: Option<&str>) -> bool {
         owner.is_some_and(|owner| {
             self.prepared.is_some_and(|prepared| {
@@ -110,6 +119,7 @@ impl<'a> SourceContext<'a> {
         })
     }
 
+    #[must_use]
     pub fn binding(self, owner: Option<&str>, local: &str) -> Option<Origin> {
         let owner = owner?;
         self.prepared?

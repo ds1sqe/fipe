@@ -32,7 +32,8 @@ impl Accepted {
         constructors: BTreeMap::new(),
     };
 
-    pub(crate) fn modules(&self) -> &[Module] {
+    #[doc(hidden)]
+    pub fn modules(&self) -> &[Module] {
         &self.modules
     }
 

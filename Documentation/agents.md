@@ -9,7 +9,7 @@ Fipe syntax from shell, Rust or another language.
 ## Write a script
 
 Start with the [tour](tour/README.md), then use the [specification index](spec/README.md)
-for the relevant rule. The [prelude](../prelude/prelude.fipe) lists built-in
+for the relevant rule. The [prelude](../frontend/semantic/prelude/prelude.fipe) lists built-in
 functions and types; [standard-host declarations](../adaptor/host/host/decl/) list
 filesystem, environment and output operations. A custom embedding can expose
 a different host, so check its declarations before using a command.

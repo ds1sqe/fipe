@@ -85,7 +85,7 @@ impl ContractUse {
 /// The checked source contracts a catalog or capture owns last; private to
 /// those owners, it drains them iteratively.
 #[derive(Clone, Default)]
-pub struct Contracts(pub(crate) Vec<Rc<SourceContract>>);
+pub struct Contracts(pub Vec<Rc<SourceContract>>);
 
 impl core::ops::Deref for Contracts {
     type Target = Vec<Rc<SourceContract>>;
@@ -179,7 +179,9 @@ pub enum UseSite {
     Default(Span, usize),
 }
 impl UseSite {
-    pub(crate) const fn span(self) -> Span {
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn span(self) -> Span {
         match self {
             Self::Callee(s)
             | Self::Access(s, _)

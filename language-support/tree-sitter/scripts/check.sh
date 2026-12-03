@@ -24,7 +24,7 @@ step 'tree-sitter test'
 step "tree-sitter parse -q --stat \
   '$repo'/Documentation/examples/*.fipe \
   '$repo'/Documentation/spec/02-syntax.fipe \
-  '$repo'/prelude/prelude.fipe \
+  '$repo'/frontend/semantic/prelude/prelude.fipe \
   '$repo'/tests/fixtures/opening.fipe \
   '$repo'/tests/fixtures/host/*.fipe"
 step 'python3 scripts/queries.py --check'

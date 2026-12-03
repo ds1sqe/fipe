@@ -7,7 +7,7 @@ use core::{cmp::Ordering, fmt};
 /// A signed exact integer, with canonical positive zero.
 ///
 /// ```
-/// use fipe::typed::known::Integer;
+/// use fipe_semantic::typed::known::Integer;
 /// assert_eq!(Integer::from(3).negated().to_string(), "-3");
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,7 +91,7 @@ impl fmt::Display for Integer {
 /// An interval endpoint, including infinities.
 ///
 /// ```
-/// use fipe::typed::known::End;
+/// use fipe_semantic::typed::known::End;
 /// assert!(End::Negative < End::Positive);
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -150,7 +150,7 @@ impl fmt::Display for End {
 /// An inclusive Integer range; lower greater than upper is empty.
 ///
 /// ```
-/// use fipe::typed::known::Range;
+/// use fipe_semantic::typed::known::Range;
 /// assert!(Range::unknown().contains_zero());
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -349,7 +349,8 @@ impl Range {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Failure {
+#[doc(hidden)]
+pub enum Failure {
     Fault,
     Dependency,
     /// The value never arrives, as a `fault` call's: a join skips it
@@ -360,15 +361,18 @@ pub(crate) enum Failure {
 /// Facts held of a value, independent of its type.
 ///
 /// ```
-/// use fipe::typed::known::Known;
+/// use fipe_semantic::typed::known::Known;
 /// assert_eq!(Known::default().boolean, None);
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Known {
-    pub(crate) failure: Option<Failure>,
-    pub(crate) meaning: Option<crate::types::TypeName>,
+    #[doc(hidden)]
+    pub failure: Option<Failure>,
+    #[doc(hidden)]
+    pub meaning: Option<crate::types::TypeName>,
     pub phase: super::Phase,
-    pub(crate) pure: bool,
+    #[doc(hidden)]
+    pub pure: bool,
     /// A compile demand awaits preparation by the evaluator.
     pub demanded: bool,
     pub holding: Option<super::Holding>,
@@ -382,41 +386,45 @@ pub struct Known {
     pub element: Option<alloc::boxed::Box<Self>>,
     pub constructor: Option<String>,
     /// What is known of a function value (07-checks §What is known 5).
-    pub(crate) function: Option<alloc::boxed::Box<Function>>,
+    #[doc(hidden)]
+    pub function: Option<alloc::boxed::Box<Function>>,
 }
 
 /// What is known of a function: its parameters' limits and its result's
 /// facts, and, when its result is a type variable, where that variable is
 /// fed (07-checks §What is known 5, 6).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Function {
+#[doc(hidden)]
+pub struct Function {
     /// Each parameter's limits as the type that tests them, `None` when
     /// it has none: a call tests its argument against them (rule 8).
-    pub(crate) parameters: Vec<Option<Type>>,
-    pub(crate) result: Known,
+    pub parameters: Vec<Option<Type>>,
+    pub result: Known,
     /// `None` when the result is no variable of the function's scheme or
     /// something may produce it unseen.
-    pub(crate) feeds: Option<Vec<Feed>>,
+    pub feeds: Option<Vec<Feed>>,
     /// Each parameter of a function argument that is a variable of the
     /// scheme, and where that variable goes in: a function value passed
     /// there meets what is known at it (07-checks §What is known 8).
-    pub(crate) takes: Vec<Take>,
+    pub takes: Vec<Take>,
 }
 
 /// A function argument's parameter at a scheme variable, and that
 /// variable's feeds.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Take {
+#[doc(hidden)]
+pub struct Take {
     /// The argument's position.
-    pub(crate) spot: usize,
+    pub spot: usize,
     /// The argument's own parameter at the variable.
-    pub(crate) parameter: usize,
-    pub(crate) feeds: Vec<Feed>,
+    pub parameter: usize,
+    pub feeds: Vec<Feed>,
 }
 
 /// A parameter where the result's type variable goes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Feed {
+#[doc(hidden)]
+pub enum Feed {
     /// The argument at this position is of the variable's type.
     Value(usize),
     /// The argument at this position is a function of this many

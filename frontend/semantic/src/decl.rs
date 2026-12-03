@@ -14,12 +14,14 @@ use alloc::{string::String, vec::Vec};
 
 pub(crate) mod claims;
 pub(crate) mod docs;
-pub(crate) mod origin;
+#[doc(hidden)]
+pub mod origin;
 pub(crate) mod spots;
 pub(crate) mod unchecked;
 pub use crate::hir::origin::Origin;
 pub use spots::Problem as SpotProblem;
-pub(crate) use unchecked::bytes;
+#[doc(hidden)]
+pub use unchecked::bytes;
 pub use unchecked::Unchecked;
 
 pub(crate) const PRELUDE: &str = include_str!("../prelude/prelude.fipe");
@@ -95,7 +97,9 @@ impl Declarations {
     }
 
     /// Complete classification, independent of which meanings a unit reaches.
-    pub(crate) fn has_resources(&self) -> bool {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_resources(&self) -> bool {
         self.commands.iter().chain(&self.modules).any(|namespace| {
             namespace
                 .types

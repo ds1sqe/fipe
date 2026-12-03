@@ -13,6 +13,7 @@ pub struct HostTables {
 }
 
 impl HostTables {
+    #[must_use]
     pub fn read(slot: &HostSlot) -> &Self {
         const EMPTY: &HostTables = &HostTables {
             targets: Vec::new(),
