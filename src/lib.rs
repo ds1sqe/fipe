@@ -72,7 +72,7 @@ mod lowering;
 /// assert!(compile::compile(&unit).host_contracts.is_none());
 /// ```
 pub use fipe_mir::mir;
-pub mod parse;
+pub use fipe_parse::parse;
 pub mod resolve;
 pub mod session;
 pub use fipe_base::token;
