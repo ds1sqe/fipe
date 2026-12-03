@@ -477,7 +477,9 @@ impl Drop for Lowering<'_> {
 
 impl<'a> Lowering<'a> {
     /// # Errors
-    /// Returns the admission bound exceeded by the initial table reservation.
+    /// With a meter, returns `RunBound::Edges` if twice the number of
+    /// definitions plus the number of tests overflows `usize`. Returns
+    /// any bound the meter reports for the initial table reservation.
     pub fn new(
         tables: &'a Ref<'a, hir::Tables>,
         stored: Vec<bool>,
@@ -605,7 +607,7 @@ impl Lowering<'_> {
     /// Returns the admission bound exceeded while copying the type.
     ///
     /// # Panics
-    /// Panics if the type copier returns an empty forest.
+    /// The copier returns one root on success, so taking it cannot panic.
     pub fn copied_type(&self, ty: &hir::Type) -> Lowered<hir::Type> {
         match &self.admission_meter {
             Some(meter) => Ok(typework::copy_type(ty, meter)?
@@ -803,7 +805,8 @@ impl Lowering<'_> {
     /// Returns the admission bound exceeded while comparing or storing the value.
     ///
     /// # Panics
-    /// Panics if the pending constant is missing when it is stored.
+    /// Panics if a comparison visits a resource, function, or meaning
+    /// value in either constant.
     pub fn constant(&mut self, value: Value) -> Lowered<usize> {
         if let Err(bound) = self.charge(0, 1, 1) {
             drop(crate::value::resource::Values(alloc::vec![value]));

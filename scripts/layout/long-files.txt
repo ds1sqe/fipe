@@ -8,7 +8,7 @@
 1939 client/fipe/tests/cli.rs
 2414 client/repl-core/src/lib.rs
 4202 client/repl-core/tests/repl.rs
-1240 compile/src/compile.rs
+1243 compile/src/compile.rs
 1330 language-support/dap/src/debuggee.rs
 1451 language-support/dap/tests/sessions.rs
 1563 language-support/lsp/src/analysis.rs

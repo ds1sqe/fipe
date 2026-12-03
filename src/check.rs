@@ -22,6 +22,8 @@ use alloc::{string::String, vec::Vec};
 ///
 /// # Examples
 ///
+/// The host contracts from `check::program` list the main body's call to `host.echo`.
+///
 /// ```
 /// use fipe::{check, compile, decl::Declarations, lex::lex, parse::parse};
 ///

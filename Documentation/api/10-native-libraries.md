@@ -95,7 +95,7 @@ interface loading settles broader native-resource release support.
 **Rebase B: async and parallel execution.** A separate upstream contract must
 define request identity, multiple outstanding calls, reply matching,
 completion, threading and cancellation. Today's
-[`Request`, `Reply` and `Outcome`](../../src/embed.rs) carry no request IDs;
+[`Request`, `Reply` and `Outcome`](../../program/embed/src/embed.rs) carry no request IDs;
 the scaffold invokes providers synchronously. Async completion, cancellation
 and provider unloading must follow that future contract rather than a private
 adapter scheduler. The two rebases have separate ownership and must be
