@@ -821,7 +821,11 @@ fn run(sources: &[(String, String)]) -> (usize, usize, usize) {
 fn the_corpus_files_parse_as_the_crate_does() {
     let root = root();
     let mut paths = Vec::new();
-    for dir in ["Documentation", "prelude", "tests/fixtures"] {
+    for dir in [
+        "Documentation",
+        "frontend/semantic/prelude",
+        "tests/fixtures",
+    ] {
         files(&root.join(dir), &mut paths);
     }
     assert!(

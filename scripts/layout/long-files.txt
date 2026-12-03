@@ -28,7 +28,7 @@
 1563 language-support/lsp/src/analysis.rs
 1575 language-support/lsp/src/lib.rs
 1210 language-support/lsp/tests/interfaces.rs
-1188 language-support/tree-sitter/tests/oracle.rs
+1192 language-support/tree-sitter/tests/oracle.rs
 1047 library/std/codec/csv.fipe
 1232 library/std/codec/json.fipe
 2297 library/std/codec/yaml.fipe
