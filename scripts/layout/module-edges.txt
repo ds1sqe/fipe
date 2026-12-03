@@ -1,10 +1,8 @@
-admission capture
 admission check
 admission library
 admission session
 analysis check
 artifact codec
-check capture
 codec meter
 codec token
 documentation ast
@@ -25,7 +23,6 @@ limits typed
 limits types
 meter token
 resolve decl
-session capture
 session check
 session library
 typed decl

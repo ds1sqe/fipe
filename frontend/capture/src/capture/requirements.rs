@@ -1,4 +1,4 @@
-use super::copier::{source_types, tables};
+use super::copy::{source_types, tables};
 use super::{same, Requirements, Use};
 use crate::hir::host::{
     drain_operation, BodyOperation, BodyRecord, BodyUse, Operation, Row,
@@ -34,7 +34,9 @@ impl Drop for Requirements {
     }
 }
 impl Requirements {
-    pub(crate) fn new() -> Self {
+    #[must_use]
+    #[doc(hidden)]
+    pub fn new() -> Self {
         Self {
             sources: Contracts::default(),
             uses: Vec::new(),
@@ -136,7 +138,8 @@ impl Requirements {
         clippy::too_many_lines,
         reason = "one metered pass over checked uses, bodies and rows that fills one result"
     )]
-    pub(crate) fn capture(
+    #[doc(hidden)]
+    pub fn capture(
         tables: &hir::Tables,
         bodies: &[Vec<BodyRecord>],
         meter: Option<&Rc<RunMeter>>,
@@ -277,7 +280,8 @@ impl Requirements {
         }
         Ok(result)
     }
-    pub(crate) fn copied(&self, copier: &Copier) -> Result<Self, RunError> {
+    #[doc(hidden)]
+    pub fn copied(&self, copier: &Copier) -> Result<Self, RunError> {
         let meter = &copier.meter;
         meter.nodes(1)?;
         let mut result = Self::new();
@@ -339,7 +343,8 @@ impl Requirements {
         Ok(result)
     }
 
-    pub(crate) fn joined(
+    #[doc(hidden)]
+    pub fn joined(
         kept: Option<&Self>,
         incoming: Option<&Self>,
         bodies: &[Option<usize>],
@@ -350,7 +355,8 @@ impl Requirements {
             .expect("ordinary requirement joining has no proof limit")
     }
 
-    pub(crate) fn joined_bounded(
+    #[doc(hidden)]
+    pub fn joined_bounded(
         kept: Option<&Self>,
         incoming: Option<&Self>,
         bodies: &[Option<usize>],
@@ -569,7 +575,8 @@ impl Requirements {
         Ok(Some(Rc::new(result)))
     }
     /// Rows follow the prospective catalog; source/call records keep fixed code provenance.
-    pub(crate) fn retain_rows(&mut self, tables: &hir::Tables) {
+    #[doc(hidden)]
+    pub fn retain_rows(&mut self, tables: &hir::Tables) {
         self.retain_rows_using(tables, None)
             .expect("ordinary row retention has no proof limit");
     }
@@ -646,7 +653,8 @@ impl Requirements {
         clippy::excessive_nesting,
         reason = "nesting ratchet: restructure when this function is next changed"
     )]
-    pub(crate) fn retain_rows_using(
+    #[doc(hidden)]
+    pub fn retain_rows_using(
         &mut self,
         tables: &hir::Tables,
         meter: Option<&Rc<RunMeter>>,
@@ -782,8 +790,17 @@ impl Requirements {
         Ok(())
     }
 
-    pub(crate) fn empty() -> Rc<Self> {
+    #[must_use]
+    #[doc(hidden)]
+    pub fn empty() -> Rc<Self> {
         Rc::new(Self::new())
+    }
+}
+
+#[doc(hidden)]
+impl Default for Requirements {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

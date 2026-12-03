@@ -8,7 +8,7 @@ pub mod admission;
 pub mod analysis;
 pub use fipe_ast::ast;
 pub use fipe_base::artifact;
-mod capture;
+use fipe_capture::capture;
 pub mod check;
 pub use fipe_ast::documentation;
 use fipe_base::{codec, meter};

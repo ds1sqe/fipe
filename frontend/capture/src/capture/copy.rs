@@ -5,9 +5,9 @@ use crate::value::copy::tables::TableCopy;
 use alloc::{string::String, vec::Vec};
 
 pub struct WithdrawalPreview {
-    pub(crate) tables: TableCopy,
-    pub(crate) files: Vec<(String, crate::ast::Module)>,
-    pub(crate) source: String,
+    pub tables: TableCopy,
+    pub files: Vec<(String, crate::ast::Module)>,
+    pub source: String,
 }
 
 #[cfg(test)]

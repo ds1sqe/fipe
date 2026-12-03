@@ -1,4 +1,4 @@
-pub mod copier;
+pub mod copy;
 mod requirements;
 pub mod resources;
 
@@ -13,6 +13,7 @@ use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 pub struct Host(pub HostTables);
 
 impl Host {
+    #[must_use]
     pub fn into_slot(self) -> HostSlot {
         HostSlot::new(alloc::boxed::Box::new(self))
     }
@@ -138,12 +139,19 @@ pub struct Use {
 /// No membership, transport, authority or safe-execution claim follows from it.
 #[derive(Clone, Debug)]
 pub struct Requirements {
-    pub(crate) sources: Contracts,
-    pub(crate) uses: Vec<Use>,
-    pub(crate) bodies: Vec<Vec<usize>>,
-    pub(crate) operations: Vec<Vec<hir::host::BodyOperation>>,
-    pub(crate) rows: Vec<hir::host::Row>,
-    pub(crate) row_identities: BTreeMap<(usize, usize), hir::DispatchRow>,
+    #[doc(hidden)]
+    pub sources: Contracts,
+    #[doc(hidden)]
+    pub uses: Vec<Use>,
+    #[doc(hidden)]
+    pub bodies: Vec<Vec<usize>>,
+    #[doc(hidden)]
+    pub operations: Vec<Vec<hir::host::BodyOperation>>,
+    #[doc(hidden)]
+    pub rows: Vec<hir::host::Row>,
+    #[doc(hidden)]
+    pub row_identities: BTreeMap<(usize, usize), hir::DispatchRow>,
     /// Actual checked defaults/predicates already consumed by the checker.
-    pub(crate) checked: Vec<typed::DeclaredExpression>,
+    #[doc(hidden)]
+    pub checked: Vec<typed::DeclaredExpression>,
 }

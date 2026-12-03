@@ -326,6 +326,7 @@ fn index_work(
     )
 }
 
+#[must_use]
 pub fn local_meter() -> RunMeter {
     RunMeter::new(RunLimits::default())
 }
