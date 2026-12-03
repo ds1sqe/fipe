@@ -20,6 +20,8 @@ use alloc::{string::String, vec::Vec};
 /// Lower a checked unit and attach its host requirements, which
 /// [`compile::compile`](crate::compile::compile) alone leaves as `None`.
 ///
+/// # Examples
+///
 /// ```
 /// use fipe::{check, compile, decl::Declarations, lex::lex, parse::parse};
 ///
@@ -30,6 +32,16 @@ use alloc::{string::String, vec::Vec};
 /// let program = check::program(&unit);
 /// let contracts = program.host_contracts.as_deref().unwrap();
 /// assert!(!contracts.body_operations(program.main).unwrap().is_empty());
+/// assert!(compile::compile(&unit).host_contracts.is_none());
+/// ```
+///
+/// A program from `check::program` carries its host contracts;
+/// one from `compile::compile` alone does not.
+///
+/// ```
+/// use fipe::{check, compile, hir};
+/// let unit = hir::Unit::default();
+/// assert!(check::program(&unit).host_contracts.is_some());
 /// assert!(compile::compile(&unit).host_contracts.is_none());
 /// ```
 #[must_use]
@@ -510,6 +522,24 @@ fn resolved_stages(
 ///
 /// # Panics
 /// Panics only if a checker invariant is broken, a crate defect.
+///
+/// # Examples
+///
+/// A checked unit indexes its literal.
+///
+/// ```
+/// use fipe::{check, decl::Declarations, hir, lex::lex, parse::parse};
+///
+/// let module = parse(lex("1")).unwrap();
+/// let unit: hir::Unit = check::check(
+///     &module,
+///     &Declarations::new(),
+///     &[],
+///     check::Options::default(),
+/// ).unwrap();
+/// let root = &unit.tables().nodes[unit.main[0]];
+/// assert!(matches!(root.kind, hir::Kind::Literal { .. }));
+/// ```
 pub fn check(
     module: &Module,
     declarations: &Declarations,
