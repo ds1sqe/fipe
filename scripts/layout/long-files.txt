@@ -13,6 +13,9 @@
 4202 client/repl-core/tests/repl.rs
 1243 compile/src/compile.rs
 1069 driver/check/src/check/evaluate.rs
+1047 driver/library/library/std/codec/csv.fipe
+1232 driver/library/library/std/codec/json.fipe
+2297 driver/library/library/std/codec/yaml.fipe
 1085 frontend/format/src/format/documentation.rs
 1120 frontend/lowering/src/lowering.rs
 1821 frontend/lowering/src/lowering/emit.rs
@@ -36,9 +39,6 @@
 1575 language-support/lsp/src/lib.rs
 1210 language-support/lsp/tests/interfaces.rs
 1192 language-support/tree-sitter/tests/oracle.rs
-1047 library/std/codec/csv.fipe
-1232 library/std/codec/json.fipe
-2297 library/std/codec/yaml.fipe
 1310 runtime/native/src/ops/calls.rs
 1901 runtime/native/src/ops/priced.rs
 1314 src/admission/cache/tests.rs

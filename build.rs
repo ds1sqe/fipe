@@ -52,10 +52,13 @@ fn main() {
         "driver/analysis/src",
         "driver/admit/src",
         "frontend/semantic/prelude",
-        "library",
+        "driver/library/library",
     ] {
         files(&root.join(directory), &mut paths);
-        if matches!(directory, "frontend/semantic/prelude" | "library") {
+        if matches!(
+            directory,
+            "frontend/semantic/prelude" | "driver/library/library"
+        ) {
             println!("cargo:rerun-if-changed={directory}");
         }
     }

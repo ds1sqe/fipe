@@ -1,4 +1,3 @@
-admission library
 admission session
 artifact codec
 codec meter
@@ -20,7 +19,6 @@ limits typed
 limits types
 meter token
 resolve decl
-session library
 typed decl
 typed resolve
 typed types

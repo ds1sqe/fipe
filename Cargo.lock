@@ -246,9 +246,13 @@ dependencies = [
  "fipe-ast",
  "fipe-base",
  "fipe-check",
+ "fipe-embed",
+ "fipe-hir",
  "fipe-lex",
+ "fipe-lowering",
  "fipe-parse",
  "fipe-semantic",
+ "fipe-value",
 ]
 
 [[package]]

@@ -245,13 +245,13 @@ print(pathlib.Path(m["target_directory"]) / "package" / ("fipe-" + core["version
 ' <<<"$metadata")
         mkdir "$work/core"
         tar -xzf "$archive" --strip-components=1 -C "$work/core"
-        cmp library/std/env.fipe "$work/core/library/std/env.fipe"
         env_consumer "$work"
         for crate in "${pipeline[@]}"; do
             mkdir "$work/$crate"
             tar -xzf "${archive%/*}/$crate-${archive##*/fipe-}" --strip-components=1 -C "$work/$crate"
             printf '%s = { path = "../%s" }\n' "$crate" "$crate" >>"$work/consumer/Cargo.toml"
         done
+        cmp driver/library/library/std/env.fipe "$work/fipe-library/library/std/env.fipe"
         cargo_ci test --manifest-path "$work/consumer/Cargo.toml" --locked --offline
         cargo_ci run --manifest-path "$work/consumer/Cargo.toml" --locked --offline \
             --example args -- PROCESS_ONLY --not-script
