@@ -9,6 +9,7 @@
 2414 client/repl-core/src/lib.rs
 4202 client/repl-core/tests/repl.rs
 1243 compile/src/compile.rs
+1085 frontend/format/src/format/documentation.rs
 1330 language-support/dap/src/debuggee.rs
 1451 language-support/dap/tests/sessions.rs
 1563 language-support/lsp/src/analysis.rs
@@ -27,7 +28,6 @@
 2595 src/admission/transfer/source.rs
 1069 src/check/evaluate.rs
 1167 src/decl/claims.rs
-1085 src/format/documentation.rs
 2689 src/infer.rs
 1015 src/infer/bind.rs
 1967 src/infer/claims.rs

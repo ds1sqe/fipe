@@ -15,7 +15,7 @@ pub use fipe_compile::compile;
 pub mod decl;
 pub use fipe_ast::documentation;
 pub use fipe_embed::embed;
-pub mod format;
+pub use fipe_format::format;
 mod frame;
 pub use fipe_hir::hir;
 pub mod infer;
