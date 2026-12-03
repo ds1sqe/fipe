@@ -24,7 +24,7 @@ pub enum Reason {
     /// A list element ended at a line break that no comma carries over.
     CommaBeforeLineBreak,
     NestingLimit,
-    /// An expression deeper than [`MAX_DEPTH`](crate::parse::MAX_DEPTH).
+    /// An expression deeper than `parse::MAX_DEPTH`.
     DepthLimit,
     /// A second top-level `=`: a binding's value is not a binding.
     BindingValue,

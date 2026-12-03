@@ -499,6 +499,8 @@ fn parameter_name(module: &Module, mut pattern: PatternId) -> Option<&str> {
 }
 
 /// Split raw definition text, preserving unrelated prose and return entries.
+#[doc(hidden)]
+#[must_use]
 pub fn definition_parts(text: &Text) -> Vec<(Option<String>, Cow<'_, Text>)> {
     // The ownership pass collects heads, never parent-body links or examples.
     let parsed = super::read(text, true, false);
@@ -610,6 +612,8 @@ impl core::fmt::Display for IssueReason {
     }
 }
 
+#[doc(hidden)]
+#[must_use]
 pub fn labels(module: &Module, mut ty: TypeId) -> Vec<Option<String>> {
     if let Some(TypeKind::Qualified { ty: inner, .. }) =
         module.ty(ty).map(|node| &node.kind)

@@ -6,6 +6,11 @@ use crate::token::Span;
 use alloc::{string::String, vec::Vec};
 
 /// Decode only an already validated block in an actual lambda header.
+///
+/// # Panics
+/// Panics if a line span cannot slice the text at UTF-8 boundaries or if
+/// its source offset overflows when skipping the header prefix.
+#[doc(hidden)]
 pub fn header(raw: &Text) -> Vec<ParameterDocumentation> {
     let mut result: Vec<ParameterDocumentation> = Vec::new();
     let mut named = None;

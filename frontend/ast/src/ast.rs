@@ -2,22 +2,23 @@
 
 mod codec;
 pub(crate) mod documentation;
-pub(crate) mod syntax;
+#[doc(hidden)]
+pub mod syntax;
 
 use crate::token::{Affixed, Magnitude, Span};
 use alloc::{boxed::Box, string::String, vec::Vec};
 
 /// A reference to an expression in its originating module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ExprId(pub(crate) usize);
+pub struct ExprId(#[doc(hidden)] pub usize);
 
 /// A reference to a pattern in its originating module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PatternId(pub(crate) usize);
+pub struct PatternId(#[doc(hidden)] pub usize);
 
 /// A reference to type syntax in its originating module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TypeId(pub(crate) usize);
+pub struct TypeId(#[doc(hidden)] pub usize);
 
 /// A parsed file: valid when it has no error node; no name or type has
 /// been resolved.
@@ -34,14 +35,19 @@ pub struct Module {
     /// The diagnostics behind `malformed`; a module with any is not a
     /// compilation unit.
     pub errors: Vec<syntax::Error>,
-    pub(crate) expressions: Vec<Expr>,
-    pub(crate) patterns: Vec<Pattern>,
-    pub(crate) types: Vec<Type>,
+    #[doc(hidden)]
+    pub expressions: Vec<Expr>,
+    #[doc(hidden)]
+    pub patterns: Vec<Pattern>,
+    #[doc(hidden)]
+    pub types: Vec<Type>,
 }
 
 impl Module {
     /// Syntax classification only: a file containing this header is not a Host.
-    pub(crate) fn resource_declarations(&self) -> bool {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn resource_declarations(&self) -> bool {
         self.entries.iter().any(|entry| {
             matches!(
                 entry,
@@ -53,7 +59,9 @@ impl Module {
         })
     }
 
-    pub(crate) fn claim_member(&self, site: Span) -> bool {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn claim_member(&self, site: Span) -> bool {
         self.entries.iter().any(|e| matches!(e, Entry::Item(item) if matches!(item.kind, ItemKind::Impl { claim: Some(_), .. }) && item.span.start <= site.start && site.end <= item.span.end))
     }
     #[must_use]

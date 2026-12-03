@@ -12,7 +12,8 @@ pub struct Block<'a> {
 }
 
 impl Text {
-    pub(crate) fn push_line(&mut self, value: &str, source: Span) {
+    #[doc(hidden)]
+    pub fn push_line(&mut self, value: &str, source: Span) {
         if !self.lines.is_empty() {
             self.text.push('\n');
         }

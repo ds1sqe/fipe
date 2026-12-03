@@ -5,13 +5,15 @@ use alloc::{collections::BTreeMap, vec::Vec};
 
 mod logical;
 mod owners;
-pub(crate) use logical::{definition_parts, labels};
+#[doc(hidden)]
+pub use logical::{definition_parts, labels};
 pub use logical::{Issue, IssueReason, LogicalBlock, Parameter};
 mod header;
 pub use crate::ast::documentation::{
     Line, ParameterDocumentation, ParameterStyle, ParameterTarget, Text,
 };
-pub(crate) use header::header;
+#[doc(hidden)]
+pub use header::header;
 mod source;
 pub use source::Block;
 
@@ -212,7 +214,9 @@ fn closes(line: &str, marker: u8, length: usize) -> bool {
     count >= length && line[count..].trim().is_empty()
 }
 
-pub(crate) fn head(line: &str) -> Option<(Kind<'_>, &str)> {
+#[doc(hidden)]
+#[must_use]
+pub fn head(line: &str) -> Option<(Kind<'_>, &str)> {
     if let Some(description) = line.strip_prefix("->") {
         return description_body(description).map(|body| (Kind::Return, body));
     }
@@ -296,7 +300,9 @@ fn links<'a>(
 }
 
 // Index matching backtick runs once, including escaped runs that can close code.
-pub(crate) fn code_spans(bytes: &[u8]) -> Vec<Span> {
+#[doc(hidden)]
+#[must_use]
+pub fn code_spans(bytes: &[u8]) -> Vec<Span> {
     let mut runs = Vec::new();
     let mut at = 0;
     let mut escaped = false;
@@ -342,7 +348,9 @@ fn symbol_name(name: &str) -> bool {
     })
 }
 
-pub(crate) fn markdown_links(
+#[doc(hidden)]
+#[must_use]
+pub fn markdown_links(
     bytes: &[u8],
     candidates: &[Span],
 ) -> (Vec<(usize, usize)>, Vec<Span>) {

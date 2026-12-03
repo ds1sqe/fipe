@@ -6,14 +6,14 @@ extern crate alloc;
 
 pub mod admission;
 pub mod analysis;
+pub use fipe_ast::ast;
 pub use fipe_base::artifact;
-pub mod ast;
 mod capture;
 pub mod check;
 use fipe_base::{codec, meter};
 pub mod compile;
 pub mod decl;
-pub mod documentation;
+pub use fipe_ast::documentation;
 pub mod embed;
 pub mod format;
 mod frame;
