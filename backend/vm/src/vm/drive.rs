@@ -12,18 +12,14 @@ use alloc::vec::Vec;
 
 /// Where a native frame answers, its call site, and its call's result
 /// type.
-pub(super) struct Start {
+pub struct Start {
     back: Return,
     node: usize,
     result: Option<super::shape::InvocationShape>,
 }
 
 impl Start {
-    pub(super) fn new(
-        back: Return,
-        node: usize,
-        result: Option<hir::Type>,
-    ) -> Self {
+    pub fn new(back: Return, node: usize, result: Option<hir::Type>) -> Self {
         Self {
             back,
             node,
@@ -119,7 +115,8 @@ impl Machine {
 
     /// Move the top native frame: start it, or give it the value it
     /// waited for; push what it calls, or pop it with its result.
-    pub(super) fn resume(
+    #[doc(hidden)]
+    pub fn resume(
         &mut self,
         program: &mir::Program,
         returned: Option<Value>,
@@ -177,7 +174,8 @@ impl Machine {
     }
 
     /// Start a native frame whose first move is now.
-    pub(super) fn start(
+    #[doc(hidden)]
+    pub fn start(
         &mut self,
         program: &mir::Program,
         pending: Pending,
@@ -195,7 +193,8 @@ impl Machine {
     }
 
     /// Push what a native asked for.
-    pub(super) fn invoke(
+    #[doc(hidden)]
+    pub fn invoke(
         &mut self,
         program: &mir::Program,
         invoke: Invoke,

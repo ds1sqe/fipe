@@ -144,7 +144,8 @@ impl Walk {
         self
     }
 
-    pub(super) fn default(ty: hir::Type) -> Self {
+    #[must_use]
+    pub fn default(ty: hir::Type) -> Self {
         Self::Default {
             work: alloc::vec![Build {
                 shape: Shape::Top,

@@ -11,27 +11,44 @@
 //! shared tables.
 mod assign;
 mod budget;
-pub(crate) mod calls;
+#[doc(hidden)]
+pub mod calls;
 mod casts;
-pub(crate) mod defaults;
-pub(crate) mod dispatch;
-mod drive;
+#[doc(hidden)]
+pub mod defaults;
+#[doc(hidden)]
+pub mod dispatch;
+#[doc(hidden)]
+pub mod drive;
 mod entries;
-pub(crate) mod fits;
-mod frames;
-pub(crate) mod globals;
+#[doc(hidden)]
+pub mod fits;
+#[doc(hidden)]
+pub mod frames;
+#[doc(hidden)]
+pub mod globals;
 mod immediate;
-pub(crate) mod merge;
-pub(crate) mod natives;
+#[doc(hidden)]
+pub mod merge;
+#[doc(hidden)]
+pub mod natives;
 mod order;
-pub(crate) mod pending;
-mod predicates;
-pub(crate) mod resource;
-pub(crate) mod retained;
-pub(crate) mod shape;
-pub(crate) mod step;
-pub(crate) mod stepping;
-mod walk;
+#[doc(hidden)]
+pub mod pending;
+#[doc(hidden)]
+pub mod predicates;
+#[doc(hidden)]
+pub mod resource;
+#[doc(hidden)]
+pub mod retained;
+#[doc(hidden)]
+pub mod shape;
+#[doc(hidden)]
+pub mod step;
+#[doc(hidden)]
+pub mod stepping;
+#[doc(hidden)]
+pub mod walk;
 
 pub use crate::embed::run::{input_spot, Fault, InputError, Observation, Stop};
 use crate::{
@@ -47,7 +64,8 @@ pub use natives::Natives;
 /// Host input over the run in progress: owed to the function the last
 /// line of node `line` makes, or applied to it.
 #[derive(Debug)]
-pub(crate) enum Input {
+#[doc(hidden)]
+pub enum Input {
     Owed { value: Value, line: usize },
     Applied { line: usize },
 }
@@ -55,62 +73,72 @@ pub(crate) enum Input {
 /// Which body of a run is in progress: a module's init, by its
 /// position in `Program.inits`, or the main.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Stage {
+#[doc(hidden)]
+pub enum Stage {
     Init(usize),
     Main,
 }
 
 #[derive(Debug)]
-pub(crate) struct EnvironmentEntry {
-    pub(crate) key: usize,
-    pub(crate) value: Value,
+#[doc(hidden)]
+pub struct EnvironmentEntry {
+    pub key: usize,
+    pub value: Value,
     /// Original live frame index, body and With node; absent in legacy mode.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "read only by the test-only `vm::retained::visit_environment`"
-        )
-    )]
-    pub(crate) origin: Option<(usize, usize, usize)>,
+    pub origin: Option<(usize, usize, usize)>,
 }
 
 /// The machine of one session.
 #[derive(Debug)]
 pub struct Machine {
     /// Each value definition's stored value, by definition index.
-    pub(crate) globals: Vec<Option<Value>>,
+    #[doc(hidden)]
+    pub globals: Vec<Option<Value>>,
     /// Which modules ran their init body, by module index.
-    pub(crate) initialized: Vec<bool>,
+    #[doc(hidden)]
+    pub initialized: Vec<bool>,
     /// The units each run may spend; `None` is unbounded.
     budget: Option<u64>,
     charged: u64,
-    pub(crate) ordinary_resources: bool,
-    pub(crate) admission_meter: Option<Rc<crate::meter::RunMeter>>,
-    pub(crate) admission_shapes: Vec<Option<Rc<crate::mir::shape::BodyShape>>>,
-    pub(crate) frames: frames::Frames,
+    #[doc(hidden)]
+    pub ordinary_resources: bool,
+    #[doc(hidden)]
+    pub admission_meter: Option<Rc<crate::meter::RunMeter>>,
+    #[doc(hidden)]
+    pub admission_shapes: Vec<Option<Rc<crate::mir::shape::BodyShape>>>,
+    #[doc(hidden)]
+    pub frames: frames::Frames,
     /// The natives, chosen once per tables; rebuilt when the tables grew.
-    pub(crate) natives: Option<(usize, Rc<Natives>)>,
+    #[doc(hidden)]
+    pub natives: Option<(usize, Rc<Natives>)>,
     /// The prelude's meanings, found once per tables.
-    pub(crate) prelude: Option<(usize, Rc<Prelude>)>,
+    #[doc(hidden)]
+    pub prelude: Option<(usize, Rc<Prelude>)>,
     /// The body of the run in progress; `None` between runs.
-    pub(crate) stage: Option<Stage>,
+    #[doc(hidden)]
+    pub stage: Option<Stage>,
     /// The host call an owed reply answers.
-    pub(crate) waiting: Option<Owed>,
+    #[doc(hidden)]
+    pub waiting: Option<Owed>,
     /// The `with` keys and values open, outermost first.
-    pub(crate) environment: Vec<EnvironmentEntry>,
+    #[doc(hidden)]
+    pub environment: Vec<EnvironmentEntry>,
     /// Every program run so far, joined: the bodies frames and function
     /// values index.
-    pub(crate) program: Option<Rc<mir::Program>>,
+    #[doc(hidden)]
+    pub program: Option<Rc<mir::Program>>,
     /// Whether the run in progress was begun stepped.
-    pub(crate) stepping: bool,
+    #[doc(hidden)]
+    pub stepping: bool,
     /// The stops a stepped run reached and has not handed out yet.
-    pub(crate) stops: VecDeque<Stop>,
+    #[doc(hidden)]
+    pub stops: VecDeque<Stop>,
     /// Each main expression line's value in the run in progress or the
     /// last one, with the line's IR node.
     lines: Vec<(usize, Value)>,
     /// The host input of the run in progress, if it takes one.
-    pub(crate) input: Option<Input>,
+    #[doc(hidden)]
+    pub input: Option<Input>,
     retained_entry: Option<retained::RetainedCall>,
 }
 
@@ -132,7 +160,8 @@ impl Drop for Machine {
     }
 }
 
-pub(crate) fn release_program(program: &mut Option<Rc<mir::Program>>) {
+#[doc(hidden)]
+pub fn release_program(program: &mut Option<Rc<mir::Program>>) {
     if let Some(mut program) = program.take() {
         if Rc::strong_count(&program) == 1 {
             crate::mir::shape::drain_program(Rc::make_mut(&mut program));
@@ -142,7 +171,8 @@ pub(crate) fn release_program(program: &mut Option<Rc<mir::Program>>) {
 
 /// What a frame's caller does with the returned value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Return {
+#[doc(hidden)]
+pub enum Return {
     /// Write the local of the body frame below and continue there.
     Into {
         dest: usize,
@@ -172,16 +202,18 @@ pub(crate) enum Return {
 /// A host call waiting on its reply: where the value goes, the call's
 /// node, and the type its declaration gives the value at this call.
 #[derive(Debug)]
-pub(crate) struct Owed {
+#[doc(hidden)]
+pub struct Owed {
     back: Return,
-    pub(crate) expected: resource::Frozen,
-    pub(crate) shape: Option<shape::InvocationShape>,
-    pub(crate) refused: bool,
-    pub(crate) site: Fault,
+    pub expected: resource::Frozen,
+    pub shape: Option<shape::InvocationShape>,
+    pub refused: bool,
+    pub site: Fault,
 }
 
 /// What a step decided.
-pub(crate) enum Flow {
+#[doc(hidden)]
+pub enum Flow {
     /// Keep stepping.
     Continue,
     /// The last frame returned this value.
@@ -393,7 +425,8 @@ impl Machine {
         Ok(self.advance(&program))
     }
 
-    pub(crate) fn admit_input(
+    #[doc(hidden)]
+    pub fn admit_input(
         &mut self,
         program: &mir::Program,
         input: &Value,
@@ -417,7 +450,8 @@ impl Machine {
     }
 
     /// Join a run's program, size the machine to it and reset the run.
-    fn open(&mut self, program: &mir::Program) -> Rc<mir::Program> {
+    #[doc(hidden)]
+    pub fn open(&mut self, program: &mir::Program) -> Rc<mir::Program> {
         self.open_prepared(program, |_, _, _| {
             Ok::<(), core::convert::Infallible>(())
         })
@@ -452,7 +486,8 @@ impl Machine {
         self.admission_meter.is_some() || !self.admission_shapes.is_empty()
     }
 
-    pub(crate) fn reset_run(&mut self) {
+    #[doc(hidden)]
+    pub fn reset_run(&mut self) {
         self.retained_entry = None;
         self.charged = 0;
         self.frames.clear();
@@ -480,7 +515,9 @@ impl Machine {
         self.program.as_deref()
     }
 
-    pub(crate) fn joined(&self) -> Rc<mir::Program> {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn joined(&self) -> Rc<mir::Program> {
         Rc::clone(self.program.as_ref().expect("a program ran"))
     }
 
@@ -505,7 +542,8 @@ impl Machine {
     }
 
     /// The owed call's reply delivered, or the Fault it makes.
-    fn replied(
+    #[doc(hidden)]
+    pub fn replied(
         &mut self,
         program: &mir::Program,
         reply: Reply,
@@ -548,7 +586,8 @@ impl Machine {
 
     /// Step the run until it ends or asks the host; each body of the
     /// stage in turn, from an empty frame stack.
-    pub(crate) fn advance(
+    #[doc(hidden)]
+    pub fn advance(
         &mut self,
         program: &mir::Program,
     ) -> Outcome<Result<Value, Fault>> {
@@ -644,7 +683,8 @@ impl Machine {
         }
     }
 
-    pub(crate) fn end(&mut self) {
+    #[doc(hidden)]
+    pub fn end(&mut self) {
         self.retained_entry = None;
         self.frames.clear();
         self.clear_environment();
@@ -739,7 +779,9 @@ impl Machine {
         }))
     }
 
-    pub(crate) fn resource_work(&self) -> typework::Work {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn resource_work(&self) -> typework::Work {
         let left = self.budget.map(|limit| limit.saturating_sub(self.charged));
         self.admission_meter
             .as_ref()
@@ -831,16 +873,16 @@ impl Machine {
         Rc::clone(&self.natives.as_ref().expect("prepared").1)
     }
 
-    pub(crate) fn prelude(&self) -> Rc<Prelude> {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn prelude(&self) -> Rc<Prelude> {
         Rc::clone(&self.prelude.as_ref().expect("prepared").1)
     }
 
     /// A Fault at a node, located in the node's source.
-    pub(crate) fn fault(
-        program: &mir::Program,
-        node: usize,
-        reason: Reason,
-    ) -> Fault {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn fault(program: &mir::Program, node: usize, reason: Reason) -> Fault {
         let tables = program.tables.borrow();
         let node = &tables.nodes[node];
         Fault {

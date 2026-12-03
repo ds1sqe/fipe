@@ -426,7 +426,9 @@ fn paired_operand<'a>(
 }
 /// A paired operand whose receiver was constructed, not an actual value, so it
 /// is never a package: the preflight, source and fit checks `unpack_borrowed`
-/// makes for that operand. With no receiver value there is no `resource_pair`
+/// makes for that operand.
+///
+/// With no receiver value there is no `resource_pair`
 /// check and no `eq` package source-type check, so an operand those would
 /// reject is kept: the graph may over-enter the row, never under-enter it.
 pub fn constructed_pair<'a>(

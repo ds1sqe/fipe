@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 /// What the run's verdict becomes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum After {
+pub enum After {
     /// The Bool itself, for a `Test` terminator's branch.
     Branch,
     /// The value on a pass; a `Cast` Fault or an `Err LimitError` on a
@@ -66,7 +66,7 @@ enum Kind {
 }
 
 impl Run {
-    pub(super) fn owned(
+    pub fn owned(
         predicate: crate::hir::owned::Predicates,
         values: Vec<Value>,
         after: After,

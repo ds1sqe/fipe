@@ -308,7 +308,7 @@ fn capture_templates(
 }
 
 impl Frozen {
-    pub(crate) fn capture(
+    pub fn capture(
         ty: &Type,
         tables: &hir::Tables,
         prelude: Rc<Prelude>,
@@ -574,7 +574,7 @@ impl Frozen {
         Ok(result)
     }
 
-    pub(crate) fn direct(
+    pub fn direct(
         &self,
     ) -> Result<ResourceType, crate::value::resource::ResourceError> {
         self.direct
@@ -700,7 +700,7 @@ const fn projection_error(reason: &Reason) -> ResourceError {
 }
 
 impl Frozen {
-    pub(crate) fn project(
+    pub fn project(
         &self,
         path: &[ResourceStep],
         work: &Work,
@@ -813,7 +813,8 @@ impl Frozen {
     pub(super) fn mismatch(&self) -> Reason {
         self.misfit("reply")
     }
-    pub(crate) fn input_mismatch(&self) -> Reason {
+    #[must_use]
+    pub fn input_mismatch(&self) -> Reason {
         self.misfit("input")
     }
     fn misfit(&self, subject: &str) -> Reason {
@@ -941,7 +942,7 @@ impl Frozen {
         Ok(true)
     }
 
-    pub(crate) fn fits(
+    pub fn fits(
         &self,
         value: &Value,
         tables: &hir::Tables,

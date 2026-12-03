@@ -8,28 +8,32 @@ use alloc::{rc::Rc, vec::Vec};
 /// Parameters precede the result; remaining roots are the selected witnesses.
 #[derive(Debug)]
 pub struct InvocationShape {
-    pub(crate) types: Forest,
-    pub(crate) arity: usize,
-    pub(crate) instantiation: Option<hir::Instantiation>,
+    pub types: Forest,
+    pub arity: usize,
+    pub instantiation: Option<hir::Instantiation>,
 }
 impl InvocationShape {
-    pub(crate) fn result_only(result: Type) -> Self {
+    #[must_use]
+    pub fn result_only(result: Type) -> Self {
         Self {
             types: Forest(alloc::vec![result]),
             arity: 0,
             instantiation: None,
         }
     }
-    pub(crate) fn parameters(&self) -> &[Type] {
+    #[must_use]
+    pub fn parameters(&self) -> &[Type] {
         &self.types.0[..self.arity]
     }
-    pub(crate) fn result(&self) -> &Type {
+    #[must_use]
+    pub fn result(&self) -> &Type {
         &self.types.0[self.arity]
     }
-    pub(crate) fn witnesses(&self) -> &[Type] {
+    #[must_use]
+    pub fn witnesses(&self) -> &[Type] {
         &self.types.0[self.arity + 1..]
     }
-    pub(crate) fn selected(
+    pub fn selected(
         row: &hir::DispatchRow,
         bindings: &[(usize, Type)],
         arity: usize,
@@ -113,7 +117,7 @@ impl super::Machine {
 }
 
 impl InvocationShape {
-    pub(crate) fn callable(
+    pub fn callable(
         &self,
         work: &typework::Work,
         tables: &hir::Tables,
@@ -149,7 +153,7 @@ impl InvocationShape {
 }
 
 impl InvocationShape {
-    pub(crate) fn from_callable(
+    pub fn from_callable(
         callable: &Type,
         arity: usize,
         tables: &hir::Tables,
@@ -185,7 +189,7 @@ impl InvocationShape {
         })
     }
 
-    pub(crate) fn remainder(
+    pub fn remainder(
         &self,
         applied: usize,
         tables: &hir::Tables,
@@ -216,7 +220,7 @@ impl InvocationShape {
 }
 
 impl InvocationShape {
-    pub(crate) fn row(
+    pub fn row(
         location: (usize, usize),
         selected: (&hir::DispatchRow, &[(usize, Type)]),
         arity: usize,

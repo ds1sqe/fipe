@@ -1,7 +1,7 @@
 //! The natives: the prelude's operations, chosen once per tables by
 //! label and, where a label is shared, by the declared type. One that
 //! needs no call computes at once; one that calls back is a state in a
-//! native frame, moved by [`Pending::step`].
+//! native frame, moved by `Pending::step`.
 use super::calls::Invoke;
 use crate::{
     hir, mir,
@@ -34,13 +34,15 @@ pub enum Callback {
     Sort,
 }
 impl Callback {
-    pub(crate) const fn parameter(self) -> usize {
+    #[must_use]
+    pub const fn parameter(self) -> usize {
         match self {
             Self::Fold => 1,
             _ => 0,
         }
     }
-    pub(crate) const fn arity(self) -> usize {
+    #[must_use]
+    pub const fn arity(self) -> usize {
         match self {
             Self::Fold => 2,
             _ => 1,
@@ -221,22 +223,23 @@ pub enum Native {
 /// The dispatch members a walk by tag consults, by index.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Members {
-    pub(crate) eq: Option<usize>,
-    pub(crate) cmp: Option<usize>,
-    pub(crate) show: Option<usize>,
-    pub(crate) default: Option<usize>,
-    pub(crate) add: Option<usize>,
-    pub(crate) zero: Option<usize>,
-    pub(crate) len: Option<usize>,
-    pub(crate) read: Option<usize>,
-    pub(crate) concat: Option<usize>,
+    pub eq: Option<usize>,
+    pub cmp: Option<usize>,
+    pub show: Option<usize>,
+    pub default: Option<usize>,
+    pub add: Option<usize>,
+    pub zero: Option<usize>,
+    pub len: Option<usize>,
+    pub read: Option<usize>,
+    pub concat: Option<usize>,
 }
 
 /// The natives of one tables, by declaration index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Natives {
     table: Vec<Option<Native>>,
-    pub(crate) members: Members,
+    #[doc(hidden)]
+    pub members: Members,
     pub(super) dispatches: usize,
     checked: bool,
 }
@@ -253,7 +256,8 @@ impl Natives {
     /// Construct only the reached intrinsic subset after source correspondence.
     /// Unused declarations are deliberately left uninstalled; runtime uses this
     /// exact table rather than subsequently invoking the legacy eager constructor.
-    pub(crate) fn checked(
+    #[doc(hidden)]
+    pub fn checked(
         tables: &hir::Tables,
         used: &[usize],
         work: &typework::Work,
@@ -281,7 +285,8 @@ impl Natives {
         })
     }
 
-    pub(crate) fn checked_one(
+    #[doc(hidden)]
+    pub fn checked_one(
         tables: &hir::Tables,
         index: usize,
         work: &typework::Work,
@@ -342,7 +347,9 @@ impl Natives {
     }
 
     /// The native of a declaration; `None` for a host's.
-    pub(crate) fn get(&self, op: usize) -> Option<Native> {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn get(&self, op: usize) -> Option<Native> {
         self.table.get(op).copied().flatten()
     }
 
@@ -490,7 +497,8 @@ fn choose(declaration: &hir::Declaration, tables: &hir::Tables) -> Native {
 }
 
 impl Native {
-    pub(crate) const fn callback(self) -> Option<Callback> {
+    #[must_use]
+    pub const fn callback(self) -> Option<Callback> {
         match self {
             Self::Map => Some(Callback::Map),
             Self::Then => Some(Callback::Then),

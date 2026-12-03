@@ -15,10 +15,10 @@ use alloc::{rc::Rc, vec::Vec};
 /// A checked entry consumed after its selected initializers, in place of main.
 #[derive(Debug)]
 pub struct RetainedCall {
-    pub(crate) root: crate::value::Value,
-    pub(crate) input: Option<crate::value::Value>,
-    pub(crate) shape: InvocationShape,
-    pub(crate) modules: alloc::vec::Vec<bool>,
+    pub root: crate::value::Value,
+    pub input: Option<crate::value::Value>,
+    pub shape: InvocationShape,
+    pub modules: alloc::vec::Vec<bool>,
 }
 impl RetainedCall {
     pub(super) fn allows_module(&self, module: usize) -> bool {
@@ -38,7 +38,11 @@ impl Drop for RetainedCall {
 }
 
 impl super::Machine {
-    pub(crate) fn install_prepared(
+    /// For a fresh install, clear globals and initialization flags. Replace
+    /// the program and caches, disable ordinary resources, install shapes and
+    /// clear the meter, then prepare the tables and reset the run to init zero.
+    #[doc(hidden)]
+    pub fn install_prepared(
         &mut self,
         program: &Rc<Program>,
         fresh: bool,
@@ -62,7 +66,10 @@ impl super::Machine {
         self.reset_run();
     }
 
-    pub(crate) fn restore_transfer(
+    /// Install the program, globals, initialization flags and shapes in that
+    /// order, preserving the rest of the machine.
+    #[doc(hidden)]
+    pub fn restore_transfer(
         &mut self,
         program: &Rc<Program>,
         globals: Vec<Option<crate::value::Value>>,
@@ -75,7 +82,9 @@ impl super::Machine {
         self.admission_shapes = shapes;
     }
 
-    pub(crate) fn begin_retained(&mut self, call: RetainedCall) {
+    /// Store the call and enable stepping, leaving the call pending until entry.
+    #[doc(hidden)]
+    pub fn begin_retained(&mut self, call: RetainedCall) {
         self.retained_entry = Some(call);
         self.stepping = true;
     }
@@ -198,7 +207,6 @@ fn visit_transfer_values<'a>(
 
 /// Stream the original With value's type, instantiated in its still-live owner.
 /// This is provenance projection, not graph, membership or transport admission.
-#[cfg(test)]
 pub fn visit_environment<'a>(
     machine: &'a super::Machine,
     program: &crate::mir::Program,

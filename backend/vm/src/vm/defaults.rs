@@ -83,6 +83,7 @@ fn written(
     )
 }
 
+#[must_use]
 pub fn array_length(length: &hir::Type) -> Option<usize> {
     let hir::Type::Number(length) = length else {
         return None;

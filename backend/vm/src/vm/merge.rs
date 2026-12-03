@@ -272,8 +272,8 @@ fn mir_terminator(
 /// and chooses fresh versus reuse before this bounded preparation.
 pub struct Prepared {
     program: Option<Program>,
-    pub(crate) mapping: Vec<Option<usize>>,
-    pub(crate) fresh: bool,
+    pub mapping: Vec<Option<usize>>,
+    pub fresh: bool,
 }
 impl Drop for Prepared {
     fn drop(&mut self) {
@@ -283,12 +283,12 @@ impl Drop for Prepared {
     }
 }
 impl Prepared {
-    pub(crate) const fn program(&self) -> &Program {
+    #[must_use]
+    pub const fn program(&self) -> &Program {
         self.program.as_ref().expect("unpublished prepared program")
     }
-    pub(crate) fn into_parts(
-        mut self,
-    ) -> (Rc<Program>, Vec<Option<usize>>, bool) {
+    #[must_use]
+    pub fn into_parts(mut self) -> (Rc<Program>, Vec<Option<usize>>, bool) {
         (
             Rc::new(
                 self.program

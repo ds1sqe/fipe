@@ -113,10 +113,8 @@ impl Machine {
     }
 
     /// Hand out what a step ended with, after the stops it queued.
-    pub(crate) fn queue(
-        &mut self,
-        settled: Option<Outcome<Result<Value, Fault>>>,
-    ) {
+    #[doc(hidden)]
+    pub fn queue(&mut self, settled: Option<Outcome<Result<Value, Fault>>>) {
         match settled {
             None => {}
             Some(Outcome::Request(request)) => {
@@ -194,10 +192,8 @@ impl Machine {
 
 impl Machine {
     /// Push the stage's next body as a fresh frame.
-    pub(crate) fn enter_next(
-        &mut self,
-        program: &mir::Program,
-    ) -> Result<(), Fault> {
+    #[doc(hidden)]
+    pub fn enter_next(&mut self, program: &mir::Program) -> Result<(), Fault> {
         let fault = |reason| {
             Self::fault(program, program.bodies[program.main].node, reason)
         };
@@ -393,6 +389,7 @@ impl From<crate::value::Reason> for SpecializationError {
     }
 }
 
+#[doc(hidden)]
 impl From<SpecializationError> for crate::value::Reason {
     fn from(error: SpecializationError) -> Self {
         match error {

@@ -12,6 +12,7 @@ use crate::{
 };
 use alloc::{rc::Rc, vec::Vec};
 
+#[must_use]
 pub fn switch_key(value: &Value) -> Option<usize> {
     match value {
         Value::Record(record) => Some(record.constructor),
@@ -28,10 +29,8 @@ pub fn switch_key(value: &Value) -> Option<usize> {
 
 impl Machine {
     /// One step of the top frame.
-    pub(crate) fn step(
-        &mut self,
-        program: &mir::Program,
-    ) -> Result<Flow, Fault> {
+    #[doc(hidden)]
+    pub fn step(&mut self, program: &mir::Program) -> Result<Flow, Fault> {
         match self.frames.last() {
             Some(Frame::Body(_)) => self.step_body(program),
             Some(Frame::Native(_)) => self.resume(program, None),
@@ -202,7 +201,8 @@ impl Machine {
     }
 
     /// Read an operand in the top body frame.
-    pub(super) fn operand(
+    #[doc(hidden)]
+    pub fn operand(
         &mut self,
         program: &mir::Program,
         operand: Operand,

@@ -4,6 +4,9 @@
 1031 adaptor/host/host/src/lib.rs
 2033 backend/native-core/src/codec.rs
 5652 backend/native/tests/equivalence.rs
+1252 backend/vm/src/vm/calls.rs
+1027 backend/vm/src/vm/pending.rs
+1453 backend/vm/src/vm/resource.rs
 1356 client/fipe/src/doc.rs
 1939 client/fipe/tests/cli.rs
 2414 client/repl-core/src/lib.rs
@@ -44,9 +47,6 @@
 1819 src/lowering/emit.rs
 1207 src/lowering/expressions.rs
 1275 src/session.rs
-1250 src/vm/calls.rs
-1027 src/vm/pending.rs
-1452 src/vm/resource.rs
 1135 tests/admission_incomplete.rs
 1629 tests/admission_transfer.rs
 1143 tests/check/binding.rs

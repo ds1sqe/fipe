@@ -1,9 +1,12 @@
-use super::super::*;
+use crate::hir::{self, Type};
 use crate::value::current::{
-    capture_bindings, current, data_only, packed_link, packed_type,
-    validate_current,
+    capture_bindings, current, packed_link, packed_type, validate_current,
 };
+use crate::value::resource::ResourceType;
 use crate::value::typework::Work;
+use crate::value::{Reason, Value};
+use crate::vm::resource::Frozen;
+use alloc::{rc::Rc, vec};
 
 #[test]
 fn current_type_is_the_vm_current_at_its_price() {
@@ -187,35 +190,6 @@ fn pack_current_is_the_vm_pack_at_its_price() {
         mismatched.err(),
         Some(Reason::Host("packed layers do not agree".into()))
     );
-}
-#[test]
-fn resource_data_scan_meters_shared_allocations_without_expanding_paths() {
-    let mut value = Value::Tuple(Rc::new(vec![Value::Int(7)]));
-    for _ in 0..32 {
-        value = Value::Tuple(Rc::new(vec![value.clone(), value]));
-    }
-    // Thirty-three shared allocations represent billions of value paths.
-    let work = Work::new(Some(512));
-    assert!(data_only(&value, &work).unwrap());
-    assert!(work.spent() < 512);
-    let exact = Work::new(Some(work.spent()));
-    assert!(data_only(&value, &exact).unwrap());
-    let short = Work::new(Some(work.spent() - 1));
-    assert!(matches!(data_only(&value, &short), Err(Reason::Budget)));
-    assert_eq!(short.spent(), work.spent() - 1);
-    let ty = ResourceType(Rc::new(Descriptor {
-        root: Forest(vec![Type::Meaning {
-            index: 0,
-            arguments: vec![],
-        }]),
-        stamps: vec![Rc::new(())],
-    }));
-    let alias = crate::value::resource::ResourceDomain::new()
-        .issue(&ty, Rc::from(&b"hidden"[..]));
-    // LIFO visits the shared ordinary subtree before the hidden reference.
-    let hidden = Value::Tuple(Rc::new(vec![alias, value]));
-    let work = Work::new(Some(512));
-    assert!(!data_only(&hidden, &work).unwrap());
 }
 fn nonzero_then_test_program() -> (crate::mir::Program, usize) {
     let mut host = crate::decl::Declarations::new();

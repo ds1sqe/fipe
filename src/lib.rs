@@ -35,4 +35,4 @@ pub use fipe_value::value;
 /// lines rely on values and member bodies delivered by earlier runs.
 /// Lines may be checked ahead of their runs.
 ///
-pub mod vm;
+pub use fipe_vm::vm;

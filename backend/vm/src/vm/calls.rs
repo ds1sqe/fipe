@@ -16,6 +16,7 @@ use crate::{
 };
 use alloc::{format, rc::Rc, vec::Vec};
 
+#[must_use]
 pub const fn receiver_row(receiver: hir::Type) -> hir::DispatchRow {
     hir::DispatchRow {
         input_contract: None,
@@ -965,7 +966,8 @@ impl Machine {
     /// Eval/apply: fewer arguments than the closure still needs fill it
     /// into a new closure; equal enter its body; more enter with the
     /// first and apply the rest to the result.
-    pub(super) fn call_value(
+    #[doc(hidden)]
+    pub fn call_value(
         &mut self,
         program: &mir::Program,
         function: &Value,

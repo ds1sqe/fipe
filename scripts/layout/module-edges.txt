@@ -3,12 +3,10 @@ admission check
 admission library
 admission lowering
 admission session
-admission vm
 analysis check
 artifact codec
 check capture
 check lowering
-check vm
 codec meter
 codec token
 documentation ast
