@@ -40,7 +40,9 @@ impl Drop for RetainedCall {
 impl super::Machine {
     /// For a fresh install, clear globals and initialization flags. Replace
     /// the program and caches, disable ordinary resources, install shapes and
-    /// clear the meter, then prepare the tables and reset the run to init zero.
+    /// clear the meter. Then grow the globals and initialization flags to the
+    /// tables, rebuild the natives if their dispatch count differs from the
+    /// tables', and reset the run to init zero.
     #[doc(hidden)]
     pub fn install_prepared(
         &mut self,

@@ -31,8 +31,4 @@ pub use fipe_base::token;
 pub use fipe_semantic::typed;
 pub use fipe_semantic::types;
 pub use fipe_value::value;
-/// Run accepted session lines in order on the same [`vm::Machine`]: later
-/// lines rely on values and member bodies delivered by earlier runs.
-/// Lines may be checked ahead of their runs.
-///
 pub use fipe_vm::vm;

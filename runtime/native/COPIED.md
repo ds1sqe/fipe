@@ -27,9 +27,9 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | a call terminator: its witnesses and result type substituted |
 | `src/ops/calls.rs` | `backend/vm/src/vm/pending.rs` | `f8a2f7cebd0efad0` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `backend/vm/src/vm/drive.rs` | `5810c0e6e9f474d7` | what an invocation runs |
-| `src/ops/calls.rs` | `backend/vm/src/vm.rs` | `cc6f1b0b924ca206` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
+| `src/ops/calls.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
 | `src/ops/calls.rs` | `backend/vm/src/vm/resource.rs` | `ed958e5e13f30f3a` | guarded closure copies and the choice of how to copy each closure meaning |
-| `src/ops/mod.rs` | `backend/vm/src/vm.rs` | `cc6f1b0b924ca206` | a Fault at a node; a frame's witnesses substituted in a type |
+| `src/ops/mod.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/mod.rs` | `program/value/src/value/typework.rs` | `628c9853e375c49d` | the test for charging the full resource price |
 | `src/ops/dispatch.rs` | `backend/vm/src/vm/dispatch.rs` | `b9e35dd812af460d` | a row by a witness or a value's tag; a packed receiver unpacked |
@@ -54,14 +54,14 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/fits.rs` | `program/value/src/value/resource.rs` | `dadcbe6b2c54dbcb` | proof-independent logical data traversal and visit and edge charges in the native carrier scan |
 | `src/ops/fits.rs` | `program/value/src/value/current.rs` | `a841cbc1e45aa7c2` | allocation identities used to memoize receiver and reply fits |
 | `src/abi.rs` | `backend/vm/src/vm/frames.rs` | `7a9c3a3d66fa6e3f` | a frame's locals as it opens |
-| `src/start.rs` | `backend/vm/src/vm.rs` | `cc6f1b0b924ca206` | input fit before main and replacement of its last line with the applied result |
+| `src/start.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | input fit before main and replacement of its last line with the applied result |
 | `src/ops/priced.rs` | `backend/vm/src/vm/resource.rs` | `ed958e5e13f30f3a` | the full resource price: type copies, selection, the frozen reply and input expectation |
 | `src/ops/priced.rs` | `program/value/src/value/current.rs` | `a841cbc1e45aa7c2` | packed metadata, current type, pack validation |
 | `src/ops/priced.rs` | `program/value/src/value/typework.rs` | `628c9853e375c49d` | charged type materialization, equality and substitution used by resource pricing |
 | `src/ops/priced.rs` | `backend/vm/src/vm/fits.rs` | `3059776dfe83a1a6` | a source or retained receiver fitted at the full price |
 | `src/ops/priced.rs` | `backend/vm/src/vm/dispatch.rs` | `b9e35dd812af460d` | charged selection and unpacking, the resource pair |
 | `src/ops/priced.rs` | `program/value/src/value/resource.rs` | `dadcbe6b2c54dbcb` | data-only traversal of shared values and its visit and edge charges |
-| `src/ops/priced.rs` | `backend/vm/src/vm.rs` | `cc6f1b0b924ca206` | the remaining budget available for resource work |
+| `src/ops/priced.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | the remaining budget available for resource work |
 | `src/ops/priced.rs` | `backend/vm/src/vm/assign.rs` | `562c42a4269bea2b` | validation of a packed field receiver before reading its payload |
 
 ## VM lifecycle/context review (2026-10-23)

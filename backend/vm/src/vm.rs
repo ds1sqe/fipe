@@ -1,3 +1,7 @@
+//! Run accepted session lines in order on the same [`vm::Machine`](Machine): later
+//! lines rely on values and member bodies delivered by earlier runs.
+//! Lines may be checked ahead of their runs.
+//!
 //! The machine: an interpreter over [`mir::Program`], the first backend
 //! and the oracle the others must equal.
 //!
