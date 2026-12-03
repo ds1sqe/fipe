@@ -241,6 +241,8 @@ fn unify(
     Ok(true)
 }
 
+/// Select a dispatch row without inspecting type arguments.
+///
 /// The row of `member` for a value known only by its tag, the head
 /// meaning of its type: the first row whose receiver is that meaning,
 /// a field row winning and written members preceding derived fallbacks;
@@ -295,6 +297,7 @@ pub fn select_by_head_with_work<E>(
 
 /// Whether a type names no parameter and no unfixed session meaning,
 /// so a dispatch on it is decided at compile time.
+#[must_use]
 pub fn concrete(ty: &Type) -> bool {
     unbound(ty, &[], None)
         .expect("ordinary classifier has no admission quota")
@@ -368,6 +371,7 @@ pub fn unbound(
 }
 
 /// A type with each parameter replaced by its binding.
+#[must_use]
 pub fn substitute(ty: &Type, bindings: &[(usize, Type)]) -> Type {
     map(ty, &|ty| match ty {
         Type::Parameter(parameter) => bindings

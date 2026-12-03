@@ -6,9 +6,9 @@ use alloc::vec::Vec;
 /// Roles supplement a hidden witness's type; a length is not an arbitrary meaning.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HiddenRole {
-    pub(crate) length: bool,
-    pub(crate) receiver: bool,
-    pub(crate) callable: bool,
+    pub length: bool,
+    pub receiver: bool,
+    pub callable: bool,
 }
 
 codec_struct!(HiddenRole {
@@ -18,9 +18,9 @@ codec_struct!(HiddenRole {
 });
 
 pub struct CallShape {
-    pub(crate) block: usize,
-    pub(crate) parameters: Forest,
-    pub(crate) instantiation: Option<hir::Instantiation>,
+    pub block: usize,
+    pub parameters: Forest,
+    pub instantiation: Option<hir::Instantiation>,
 }
 impl core::fmt::Debug for CallShape {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -36,17 +36,17 @@ impl core::fmt::Debug for CallShape {
 /// Keeping syntax in Forest also makes failed preparation destroy it iteratively.
 #[derive(Debug)]
 pub struct BodyShape {
-    pub(crate) source_node: usize,
-    pub(crate) owner: Option<hir::InstantiationTarget>,
+    pub source_node: usize,
+    pub owner: Option<hir::InstantiationTarget>,
     /// Checked evidence only; these never select stored versus generic evaluation.
-    pub(crate) parameters: Vec<usize>,
+    pub parameters: Vec<usize>,
     /// Leading suffix binders come from captured places, before own open binders.
-    pub(crate) creator: usize,
-    pub(crate) captures: Forest,
-    pub(crate) callable: Forest,
-    pub(crate) roles: Vec<HiddenRole>,
-    pub(crate) calls: Vec<CallShape>,
-    pub(crate) creations: Vec<((usize, usize), hir::Instantiation)>,
+    pub creator: usize,
+    pub captures: Forest,
+    pub callable: Forest,
+    pub roles: Vec<HiddenRole>,
+    pub calls: Vec<CallShape>,
+    pub creations: Vec<((usize, usize), hir::Instantiation)>,
 }
 
 pub fn drain_program(program: &mut mir::Program) {

@@ -33,7 +33,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/mod.rs` | `src/vm/step.rs` | `e95d4bf77f8c3b8b` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/mod.rs` | `program/value/src/value/typework.rs` | `628c9853e375c49d` | the test for charging the full resource price |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `d752f014fb1679fd` | a row by a witness or a value's tag; a packed receiver unpacked |
-| `src/ops/dispatch.rs` | `src/mir/dispatch.rs` | `fd3342c43e7cf879` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
+| `src/ops/dispatch.rs` | `program/mir/src/mir/dispatch.rs` | `c1fc2a1f6b8c0850` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/dispatch.rs` | `program/hir/src/hir/owned.rs` | `8a2b316b4a4fa597` | iterative destruction and structural equality of owned types |
 | `src/ops/walk.rs` | `src/vm/walk.rs` | `7b985980ce75bfd8` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
 | `src/ops/walk.rs` | `src/vm/defaults.rs` | `d4b21c22327f17a8` | the default of a type, a written `default` where met |

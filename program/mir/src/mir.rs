@@ -6,8 +6,10 @@
 //! program or into the unit's `hir::Tables`; no name is executable, and
 //! nothing here is a `String`.
 mod codec;
-pub(crate) mod dispatch;
-pub(crate) mod shape;
+#[doc(hidden)]
+pub mod dispatch;
+#[doc(hidden)]
+pub mod shape;
 use crate::{
     hir::{self, HostContracts},
     value::Value,
@@ -21,13 +23,6 @@ pub struct Program {
     /// Immutable host requirements attached by `check::program`.
     /// Calling `compile::compile` alone leaves this field empty.
     /// Presence is metadata, not admission or protection against Program mutation.
-    ///
-    /// ```
-    /// use fipe::{check, compile, hir};
-    /// let unit = hir::Unit::default();
-    /// assert!(check::program(&unit).host_contracts.is_some());
-    /// assert!(compile::compile(&unit).host_contracts.is_none());
-    /// ```
     pub host_contracts: Option<Rc<dyn HostContracts>>,
     /// The unit's tables, shared by a session's units.
     pub tables: Rc<RefCell<hir::Tables>>,
@@ -175,7 +170,7 @@ pub enum Statement {
     /// Close the environment the matching `Push` opened.
     Pop,
     /// A main line's value, kept for the host in line order
-    /// ([`crate::vm::Machine::lines`]); its node is the line.
+    /// (`vm::Machine::lines`); its node is the line.
     Line(Operand),
 }
 

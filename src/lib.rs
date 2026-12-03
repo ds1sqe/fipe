@@ -52,7 +52,16 @@ pub use fipe_lex::lex;
 pub mod library;
 pub mod limits;
 mod lowering;
-pub mod mir;
+/// A program from `check::program` carries its host contracts;
+/// one from `compile::compile` alone does not.
+///
+/// ```
+/// use fipe::{check, compile, hir};
+/// let unit = hir::Unit::default();
+/// assert!(check::program(&unit).host_contracts.is_some());
+/// assert!(compile::compile(&unit).host_contracts.is_none());
+/// ```
+pub use fipe_mir::mir;
 pub mod parse;
 pub mod resolve;
 pub mod session;

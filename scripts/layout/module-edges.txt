@@ -6,7 +6,6 @@ admission embed
 admission infer
 admission library
 admission lowering
-admission mir
 admission parse
 admission resolve
 admission session
@@ -29,16 +28,13 @@ check embed
 check frame
 check infer
 check lowering
-check mir
 check resolve
 check typed
 check vm
 codec meter
 codec token
-compile mir
 decl parse
 documentation ast
-embed mir
 format parse
 frame resolve
 frame typed
@@ -87,4 +83,3 @@ typed types
 types parse
 types resolve
 vm embed
-vm mir
