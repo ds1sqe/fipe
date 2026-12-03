@@ -17,6 +17,11 @@ pub use fipe_ast::documentation;
 pub mod embed;
 pub mod format;
 mod frame;
+/// Checked, indexed input to a backend. Names here are display labels;
+/// every executable reference is a table index or a value slot.
+///
+/// # Examples
+///
 /// A checked unit indexes its literal.
 ///
 /// ```
@@ -52,6 +57,11 @@ pub use fipe_lex::lex;
 pub mod library;
 pub mod limits;
 mod lowering;
+/// The graph below the checked unit, the one contract every backend
+/// consumes.
+///
+/// # Examples
+///
 /// A program from `check::program` carries its host contracts;
 /// one from `compile::compile` alone does not.
 ///
