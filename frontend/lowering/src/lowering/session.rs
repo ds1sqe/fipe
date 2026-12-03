@@ -11,6 +11,7 @@ impl Index {
     }
 
     /// Queries own a copy of the tables and cannot update accepted units.
+    #[must_use]
     pub fn fork(&self) -> Self {
         Self {
             store: self.store.fork(),
@@ -47,7 +48,7 @@ impl Index {
         self.weak_before.remove(&origin);
     }
 
-    pub(crate) fn take_written_members(&mut self) -> Vec<usize> {
+    pub fn take_written_members(&mut self) -> Vec<usize> {
         self.store.written_members.take().unwrap_or_default()
     }
 }
@@ -92,11 +93,13 @@ pub struct Journal {
 
 impl Journal {
     /// How many value definitions and modules stood before the line.
+    #[must_use]
     pub const fn before(&self) -> (usize, usize) {
         (self.mark.definitions, self.mark.modules)
     }
 
     /// How many limit tests stood before the line.
+    #[must_use]
     pub const fn tests_before(&self) -> usize {
         self.mark.tests
     }

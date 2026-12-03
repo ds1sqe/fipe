@@ -1,12 +1,10 @@
 admission capture
 admission check
 admission library
-admission lowering
 admission session
 analysis check
 artifact codec
 check capture
-check lowering
 codec meter
 codec token
 documentation ast
@@ -30,7 +28,6 @@ resolve decl
 session capture
 session check
 session library
-session lowering
 typed decl
 typed resolve
 typed types

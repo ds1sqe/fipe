@@ -42,7 +42,8 @@ impl Index {
             .collect()
     }
 
-    pub(super) fn contribution(
+    #[must_use]
+    pub fn contribution(
         source: &Source<'_>,
         inputs: &[DefinitionInput],
         mut roots: Vec<crate::ast::ExprId>,
@@ -478,7 +479,7 @@ impl Index {
         }
     }
 
-    pub(crate) fn prepare<'a>(
+    pub fn prepare<'a>(
         &self,
         (module, home): (&'a crate::ast::Module, Origin),
         resolved: crate::resolve::Resolved,
@@ -607,7 +608,7 @@ impl Index {
         scopes
     }
 
-    pub(crate) fn emit_prepared(&mut self, prepared: Prepared<'_>) -> Unit {
+    pub fn emit_prepared(&mut self, prepared: Prepared<'_>) -> Unit {
         let Prepared {
             sources,
             definitions,
@@ -1508,6 +1509,7 @@ fn source_owner(
     Some(Rc::new(owner(declarations, files, origin).clone()))
 }
 
+#[must_use]
 pub fn file_order(
     resolved: &crate::resolve::Resolved,
     declarations: &crate::decl::Declarations,

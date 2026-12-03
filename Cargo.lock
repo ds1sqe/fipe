@@ -264,6 +264,8 @@ dependencies = [
  "fipe-ast",
  "fipe-base",
  "fipe-hir",
+ "fipe-lex",
+ "fipe-parse",
  "fipe-semantic",
 ]
 

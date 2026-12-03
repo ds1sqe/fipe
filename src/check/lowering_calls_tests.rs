@@ -1,7 +1,7 @@
 use crate::typed::files::FileCache;
 extern crate std;
-use super::*;
-use crate::hir::origin::Origin;
+use crate::hir::{self, origin::Origin};
+use alloc::vec::Vec;
 
 const MAIN: &str = "use host\nuse methods\nget = m => m.op\nf = get (methods.M 7)\nhost.after ()\nf (host.arg ())\n";
 const RECOVERABLE: &str = "pub type Tagged<T>: Integer where self < 10\npub type M<T> { pub token: T }\nimpl M { op: Tagged<T> -> (self: Self) -> Integer }\n";

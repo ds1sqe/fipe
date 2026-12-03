@@ -14,5 +14,9 @@ fipe-hir.workspace = true
 fipe-ast.workspace = true
 fipe-semantic.workspace = true
 
+[dev-dependencies]
+fipe-lex.workspace = true
+fipe-parse.workspace = true
+
 [lints]
 workspace = true

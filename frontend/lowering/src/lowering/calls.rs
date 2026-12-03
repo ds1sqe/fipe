@@ -766,7 +766,3 @@ fn declaration_arity(
     }
     arity
 }
-
-#[cfg(test)]
-#[path = "calls_tests.rs"]
-mod declared_row_binding_probe;

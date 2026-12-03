@@ -4,7 +4,7 @@ use super::{
 };
 
 impl Index {
-    pub(super) fn source_predicate(
+    pub fn source_predicate(
         &mut self,
         source: &Source<'_>,
         ty: &Type,

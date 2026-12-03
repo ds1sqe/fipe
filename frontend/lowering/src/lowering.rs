@@ -47,10 +47,10 @@ pub fn declaration_names(
 #[derive(Clone, Debug, Default)]
 pub struct Index {
     instantiation_meter: Option<Rc<crate::meter::RunMeter>>,
-    pub(super) fragment_start: Option<usize>,
-    pub(crate) store: session::Store,
+    pub fragment_start: Option<usize>,
+    pub store: session::Store,
     namespaces: BTreeMap<Origin, usize>,
-    pub(crate) meanings: BTreeMap<TypeName, usize>,
+    pub meanings: BTreeMap<TypeName, usize>,
     parameters: BTreeMap<(Origin, Parameter), usize>,
     definitions: BTreeMap<(Origin, crate::token::Span), usize>,
     gates: BTreeMap<TypeName, Vec<usize>>,
@@ -78,6 +78,7 @@ enum Parameter {
 
 impl Index {
     /// The session's tables, for reading.
+    #[must_use]
     pub fn tables(&self) -> core::cell::Ref<'_, hir::Tables> {
         self.store.tables()
     }
@@ -99,7 +100,8 @@ impl Index {
         index
     }
 
-    pub(crate) fn origins(&self) -> Vec<Origin> {
+    #[must_use]
+    pub fn origins(&self) -> Vec<Origin> {
         let mut origins = alloc::vec![Origin::This; self.namespaces.len()];
         for (origin, index) in &self.namespaces {
             origins[*index] = origin.clone();
@@ -107,7 +109,7 @@ impl Index {
         origins
     }
 
-    pub(crate) fn meaning(&mut self, home: &Origin, name: &TypeName) -> usize {
+    pub fn meaning(&mut self, home: &Origin, name: &TypeName) -> usize {
         let name = TypeName {
             origin: home_origin(home, &name.origin),
             name: name.name.clone(),
@@ -140,7 +142,7 @@ impl Index {
         self.type_in(home, home, ty)
     }
 
-    fn source_ty(&mut self, source: &Source<'_>, ty: &Type) -> hir::Type {
+    pub fn source_ty(&mut self, source: &Source<'_>, ty: &Type) -> hir::Type {
         self.type_in(&source.type_home, &source.parameters_home, ty)
     }
 
@@ -422,7 +424,7 @@ impl Index {
         Ok(done.0.pop().expect("one lowered source type"))
     }
 
-    pub(crate) fn capture_instantiations(
+    pub fn capture_instantiations(
         &mut self,
         meter: Option<Rc<crate::meter::RunMeter>>,
     ) {
@@ -532,7 +534,7 @@ impl Index {
         node
     }
 
-    pub(crate) fn precharge_shape_roles(
+    pub fn precharge_shape_roles(
         prepared: &Prepared<'_>,
         meter: &crate::meter::RunMeter,
     ) -> Result<(), crate::meter::RunBound> {
@@ -697,20 +699,20 @@ impl<'a> TypeInput<'a> {
 }
 
 #[derive(Clone)]
-struct Source<'a> {
-    initializes_file: bool,
-    declarations: &'a crate::decl::Declarations,
-    files: &'a [(String, crate::ast::Module)],
-    module: Rc<crate::ast::Module>,
-    resolved: Rc<crate::resolve::Resolved>,
-    typed: Rc<crate::typed::Typed>,
-    home: Origin,
-    parameters_home: Origin,
+pub struct Source<'a> {
+    pub initializes_file: bool,
+    pub declarations: &'a crate::decl::Declarations,
+    pub files: &'a [(String, crate::ast::Module)],
+    pub module: Rc<crate::ast::Module>,
+    pub resolved: Rc<crate::resolve::Resolved>,
+    pub typed: Rc<crate::typed::Typed>,
+    pub home: Origin,
+    pub parameters_home: Origin,
     /// The origin a `This` type name in `typed` denotes: `home`, except
     /// in a written default instantiated from another module, whose
     /// solved types name the caller's declarations as the caller does.
-    type_home: Origin,
-    roots: Vec<crate::ast::ExprId>,
+    pub type_home: Origin,
+    pub roots: Vec<crate::ast::ExprId>,
 }
 
 impl Source<'_> {
@@ -729,16 +731,16 @@ impl Source<'_> {
 
 /// A source closure prepared without changing the session's runtime index.
 pub struct Prepared<'a> {
-    sources: Vec<Source<'a>>,
+    pub sources: Vec<Source<'a>>,
     definitions: Vec<Vec<DefinitionInput>>,
     contributions: Vec<Contribution>,
 }
 
-struct Contribution {
+pub struct Contribution {
     nodes: crate::infer::SourceNodes,
-    owned: alloc::collections::BTreeSet<crate::token::Span>,
+    pub owned: alloc::collections::BTreeSet<crate::token::Span>,
     lexical: bool,
-    replay: bool,
+    pub replay: bool,
 }
 
 struct Readiness<'a, 'module> {
@@ -748,7 +750,7 @@ struct Readiness<'a, 'module> {
     definitions: &'a alloc::collections::BTreeSet<(Origin, crate::token::Span)>,
 }
 
-struct DefinitionInput {
+pub struct DefinitionInput {
     site: crate::token::Span,
     body_span: crate::token::Span,
     label: String,
@@ -757,12 +759,12 @@ struct DefinitionInput {
     fill: bool,
 }
 
-struct Scope {
+pub struct Scope {
     receiving_calls: RefCell<BTreeMap<crate::token::Span, usize>>,
     payload_casts: BTreeMap<usize, (crate::token::Span, crate::ast::ExprId)>,
     receivers: RefCell<BTreeMap<crate::token::Span, usize>>,
     nodes: Vec<Option<usize>>,
-    slots: BTreeMap<crate::token::Span, usize>,
+    pub slots: BTreeMap<crate::token::Span, usize>,
 }
 
 impl Index {
@@ -805,7 +807,7 @@ impl Index {
         })
     }
 
-    fn reserve(
+    pub fn reserve(
         &mut self,
         source: &Source<'_>,
         contribution: &Contribution,

@@ -938,6 +938,10 @@ mod compile_admission_tests;
 #[cfg(test)]
 mod infer_test_tests;
 #[cfg(test)]
+mod lowering_calls_tests;
+#[cfg(test)]
+mod lowering_source_binding_tests;
+#[cfg(test)]
 mod typed_same_owner_done_tests;
 #[cfg(test)]
 mod vm_fits_tests;
