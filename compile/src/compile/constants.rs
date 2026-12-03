@@ -150,6 +150,7 @@ impl Builder<'_, '_> {
 
 /// Whether a literal node runs its reader, a program's or a prelude
 /// reader whose value is not finite, rather than being a constant now.
+#[doc(hidden)]
 pub fn runs_reader(tables: &hir::Tables, node: usize) -> bool {
     let hir::Kind::Literal {
         form,
@@ -164,6 +165,7 @@ pub fn runs_reader(tables: &hir::Tables, node: usize) -> bool {
 
 /// Whether a literal node's reader is a host's declaration, an effect
 /// that runs when the literal does.
+#[doc(hidden)]
 pub fn host_reader(tables: &hir::Tables, node: usize) -> bool {
     let hir::Kind::Literal {
         reader: Some(reader),
@@ -178,6 +180,7 @@ pub fn host_reader(tables: &hir::Tables, node: usize) -> bool {
 
 /// Whether an operation node names a declaration of the prelude, by name
 /// or selected by a concrete meaning: native code, never the host's.
+#[doc(hidden)]
 pub fn prelude_operation(tables: &hir::Tables, node: usize) -> bool {
     let prelude = tables.prelude_namespace;
     prelude_declaration(tables, node).is_some_and(|index| {

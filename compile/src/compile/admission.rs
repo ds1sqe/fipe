@@ -188,8 +188,8 @@ fn complete_shape(
 }
 
 pub struct Compiled {
-    pub(crate) program: mir::Program,
-    pub(crate) shapes: Vec<Rc<BodyShape>>,
+    pub program: mir::Program,
+    pub shapes: Vec<Rc<BodyShape>>,
 }
 
 /// Called only inside the source-owning admission producer, before Unit escapes.

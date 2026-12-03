@@ -11,7 +11,7 @@ pub use fipe_base::artifact;
 mod capture;
 pub mod check;
 use fipe_base::{codec, meter};
-pub mod compile;
+pub use fipe_compile::compile;
 pub mod decl;
 pub use fipe_ast::documentation;
 pub use fipe_embed::embed;

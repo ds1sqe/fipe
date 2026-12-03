@@ -5,7 +5,8 @@
 //! from the unit's main is lowered once; a definition's body is shared
 //! by every reference and every row that targets it.
 mod adapters;
-pub(crate) mod admission;
+#[doc(hidden)]
+pub mod admission;
 mod bodies;
 mod builder;
 mod calls;
@@ -31,7 +32,8 @@ use crate::{
 };
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 use builder::Builder;
-pub(crate) use constants::{host_reader, prelude_operation, runs_reader};
+#[doc(hidden)]
+pub use constants::{host_reader, prelude_operation, runs_reader};
 use core::cell::{Cell, Ref};
 use patterns::build_function;
 
@@ -47,7 +49,8 @@ type Lowered<T> = Result<T, crate::meter::RunBound>;
 /// Lower a checked unit to MIR with no attached host requirements.
 ///
 /// ```
-/// use fipe::{compile, hir};
+/// use fipe_compile::compile;
+/// use fipe_hir::hir;
 ///
 /// assert!(compile::compile(&hir::Unit::default()).host_contracts.is_none());
 /// ```
@@ -59,14 +62,16 @@ pub fn compile(unit: &hir::Unit) -> mir::Program {
     program::lower(unit, None)
 }
 
-pub(crate) fn compile_with(unit: &hir::Unit, capture: Capture) -> mir::Program {
+#[doc(hidden)]
+pub fn compile_with(unit: &hir::Unit, capture: Capture) -> mir::Program {
     program::lower(unit, Some(capture))
 }
 
 /// What one node of a unit reads that a program made of it alone does
 /// not hold, so the compile phase cannot evaluate the node by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Unavailable {
+#[doc(hidden)]
+pub enum Unavailable {
     /// A contextual evaluation requested a Host effect; it was not answered.
     Host(usize),
     /// A target needs an intervening conditional environment.
@@ -89,7 +94,8 @@ pub(crate) enum Unavailable {
 ///
 /// # Panics
 /// Panics only if a checker invariant is broken, a crate defect.
-pub(crate) fn evaluation(
+#[doc(hidden)]
+pub fn evaluation(
     unit: &hir::Unit,
     node: usize,
     capture: Capture,
@@ -164,7 +170,8 @@ fn lower_evaluation(
     clippy::excessive_nesting,
     reason = "nesting ratchet: restructure when this function is next changed"
 )]
-pub(crate) fn constant_value(
+#[doc(hidden)]
+pub fn constant_value(
     root: &hir::Constant,
     meter: Option<&Rc<crate::meter::RunMeter>>,
 ) -> Lowered<Value> {
@@ -331,7 +338,8 @@ pub(crate) fn constant_value(
 }
 
 /// Which definitions a line stores, optionally only destructured bindings.
-pub(crate) fn stored(
+#[doc(hidden)]
+pub fn stored(
     tables: &hir::Tables,
     destructured: bool,
     meter: Option<&crate::meter::RunMeter>,
@@ -423,7 +431,8 @@ enum Pending {
 }
 
 /// The program under construction.
-pub(crate) struct Lowering<'a> {
+#[doc(hidden)]
+pub struct Lowering<'a> {
     tables: &'a Ref<'a, hir::Tables>,
     /// The prelude's namespace, whose declarations are native.
     prelude: Option<usize>,
@@ -467,7 +476,9 @@ impl Drop for Lowering<'_> {
 }
 
 impl<'a> Lowering<'a> {
-    pub(crate) fn new(
+    /// # Errors
+    /// Returns the admission bound exceeded by the initial table reservation.
+    pub fn new(
         tables: &'a Ref<'a, hir::Tables>,
         stored: Vec<bool>,
         meter: Option<Rc<crate::meter::RunMeter>>,
@@ -590,7 +601,12 @@ impl Lowering<'_> {
     fn charge(&self, nodes: usize, edges: usize, work: u64) -> Lowered<()> {
         charge(self.admission_meter.as_ref(), nodes, edges, work)
     }
-    pub(crate) fn copied_type(&self, ty: &hir::Type) -> Lowered<hir::Type> {
+    /// # Errors
+    /// Returns the admission bound exceeded while copying the type.
+    ///
+    /// # Panics
+    /// Panics if the type copier returns an empty forest.
+    pub fn copied_type(&self, ty: &hir::Type) -> Lowered<hir::Type> {
         match &self.admission_meter {
             Some(meter) => Ok(typework::copy_type(ty, meter)?
                 .0
@@ -782,7 +798,13 @@ impl Lowering<'_> {
 
     /// A constant's index, shared when an equal one exists; floats are
     /// equal by their bits, so `-0.0` keeps its sign.
-    pub(crate) fn constant(&mut self, value: Value) -> Lowered<usize> {
+    ///
+    /// # Errors
+    /// Returns the admission bound exceeded while comparing or storing the value.
+    ///
+    /// # Panics
+    /// Panics if the pending constant is missing when it is stored.
+    pub fn constant(&mut self, value: Value) -> Lowered<usize> {
         if let Err(bound) = self.charge(0, 1, 1) {
             drop(crate::value::resource::Values(alloc::vec![value]));
             return Err(bound);
@@ -803,7 +825,13 @@ impl Lowering<'_> {
 
     /// The number of spots a declaration's type takes.
     /// Original formal places followed by the residual result type.
-    pub(crate) fn signature(
+    ///
+    /// # Errors
+    /// Returns the admission bound exceeded while copying the signature.
+    ///
+    /// # Panics
+    /// Panics if the callable has fewer parameters than its recorded arity.
+    pub fn signature(
         &self,
         mut ty: &hir::Type,
         arity: usize,
@@ -1062,7 +1090,8 @@ impl Lowering<'_> {
 }
 
 /// Actual marked scopes around an adapter, outermost first.
-pub(crate) fn marked_contexts(
+#[doc(hidden)]
+pub fn marked_contexts(
     tables: &hir::Tables,
     node: usize,
 ) -> Result<Vec<usize>, Unavailable> {
@@ -1200,7 +1229,8 @@ fn executable_contains(
     None
 }
 
-pub(crate) fn contextual_evaluation(
+#[doc(hidden)]
+pub fn contextual_evaluation(
     unit: &hir::Unit,
     node: usize,
     contexts: &[usize],

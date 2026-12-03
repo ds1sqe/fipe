@@ -1,6 +1,5 @@
 admission capture
 admission check
-admission compile
 admission decl
 admission infer
 admission library
@@ -20,7 +19,6 @@ capture resolve
 capture typed
 capture types
 check capture
-check compile
 check decl
 check frame
 check infer
