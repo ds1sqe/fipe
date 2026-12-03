@@ -2,7 +2,8 @@
 //! [`Request`] returned to the driver, every answer a [`Reply`] passed
 //! back. `Documentation/api/09-embed.md` owns the protocol.
 
-pub(crate) mod run;
+#[doc(hidden)]
+pub mod run;
 
 use crate::value::Value;
 use alloc::{string::String, vec::Vec};

@@ -14,7 +14,7 @@ use fipe_base::{codec, meter};
 pub mod compile;
 pub mod decl;
 pub use fipe_ast::documentation;
-pub mod embed;
+pub use fipe_embed::embed;
 pub mod format;
 mod frame;
 /// Checked, indexed input to a backend. Names here are display labels;
