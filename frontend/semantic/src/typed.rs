@@ -5,8 +5,7 @@ pub mod binding;
 pub(crate) mod bindings;
 #[doc(hidden)]
 pub mod contract;
-#[doc(hidden)]
-pub mod diagnostic;
+pub(crate) mod diagnostic;
 #[doc(hidden)]
 pub mod files;
 pub mod known;

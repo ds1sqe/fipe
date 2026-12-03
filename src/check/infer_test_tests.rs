@@ -18,6 +18,6 @@ fn invalid_declared_row_input_test_is_a_check_error() {
     )
     .unwrap_err();
     assert!(errors.iter().any(|error| matches!(error,
-        crate::check::Error::Type(crate::typed::diagnostic::Error { reason: crate::typed::diagnostic::Reason::DeclarationValue { name, origin, .. }, .. })
+        crate::check::Error::Type(crate::infer::Error { reason: crate::infer::Reason::DeclarationValue { name, origin, .. }, .. })
         if name == "Tagged" && *origin == Origin::Host("methods".into()))));
 }
