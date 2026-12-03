@@ -49,6 +49,7 @@ pub enum TermKind<'a> {
     Other(usize),
 }
 
+#[doc(hidden)]
 pub trait SumTerm: Sized {
     fn classify(&self) -> TermKind<'_>;
     fn into_parts(self) -> Vec<Self>;

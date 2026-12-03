@@ -17,6 +17,7 @@ use alloc::{
     vec,
     vec::Vec,
 };
+
 pub(crate) mod accepted;
 mod bindings;
 mod documentation;

@@ -1,5 +1,4 @@
-//! SHA-256 (FIPS 180-4). The build script includes this file by `#[path]`
-//! to compute the build id, so it names nothing outside `core`.
+//! SHA-256 (FIPS 180-4), used by the build script to compute the build id.
 
 const K: [u32; 64] = [
     0x428a_2f98,

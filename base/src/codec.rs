@@ -244,6 +244,7 @@ impl<'a> Reader<'a> {
 }
 
 /// One byte form per owned value. `get` accepts exactly what `put` writes.
+#[doc(hidden)]
 pub trait Codec: Sized {
     /// Appends the encoded value to the stream.
     fn put(&self, out: &mut Writer);

@@ -40,8 +40,8 @@
 1118 src/lowering.rs
 1819 src/lowering/emit.rs
 1207 src/lowering/expressions.rs
-4032 src/resolve.rs
-1274 src/session.rs
+4033 src/resolve.rs
+1275 src/session.rs
 1062 src/typed.rs
 2090 src/types.rs
 1250 src/vm/calls.rs

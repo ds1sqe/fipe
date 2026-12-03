@@ -5,10 +5,7 @@ use fipe::artifact::{
     ArtifactError, ArtifactLimits, Export, InterfaceArtifact, Member,
     MemberKind, Source, SourceOrigin,
 };
-
-// The build script includes the same file; it names only `core`.
-#[path = "../base/src/codec/sha256.rs"]
-mod sha256;
+use fipe_base::codec::sha256;
 
 /// The frozen empty fixture: package `p`, revision 1, nothing else.
 const EMPTY: &str =

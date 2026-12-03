@@ -24,6 +24,7 @@ use crate::{
     typed::{files::FileCache, Typed},
 };
 use alloc::{string::String, vec::Vec};
+
 type Lowered = (
     crate::hir::Unit,
     Vec<crate::check::Settled>,
