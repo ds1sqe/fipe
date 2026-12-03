@@ -48,7 +48,7 @@ mod frame;
 /// ```
 pub use fipe_hir::hir;
 pub mod infer;
-pub mod lex;
+pub use fipe_lex::lex;
 pub mod library;
 pub mod limits;
 mod lowering;

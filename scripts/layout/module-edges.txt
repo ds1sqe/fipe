@@ -4,7 +4,6 @@ admission compile
 admission decl
 admission embed
 admission infer
-admission lex
 admission library
 admission lowering
 admission mir
@@ -37,18 +36,15 @@ check vm
 codec meter
 codec token
 compile mir
-decl lex
 decl parse
 documentation ast
 embed mir
-format lex
 format parse
 frame resolve
 frame typed
 frame types
 infer decl
 infer frame
-infer lex
 infer limits
 infer parse
 infer resolve
@@ -56,7 +52,6 @@ infer typed
 infer types
 library check
 library decl
-library lex
 library parse
 library resolve
 limits decl
@@ -72,7 +67,6 @@ lowering resolve
 lowering typed
 lowering types
 meter token
-parse lex
 resolve decl
 resolve parse
 session capture
@@ -81,7 +75,6 @@ session decl
 session embed
 session frame
 session infer
-session lex
 session library
 session lowering
 session parse

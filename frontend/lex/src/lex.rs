@@ -8,7 +8,8 @@ use core::{iter::Peekable, str::CharIndices};
 mod quoted;
 mod word;
 
-pub(crate) use word::name as name_parts;
+#[doc(hidden)]
+pub use word::name as name_parts;
 
 /// Successful tokens and all lexical diagnostics, in source order.
 ///
