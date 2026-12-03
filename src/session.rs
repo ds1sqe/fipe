@@ -9,6 +9,7 @@
 //! The checked path can still refuse some retained
 //! collection, repeated-call and generic written-member shapes.
 
+#[doc(no_inline)]
 pub use crate::hir::Withdrawn;
 use crate::{
     ast::{syntax, Entry, ExprKind, Module},
@@ -23,7 +24,6 @@ use crate::{
     typed::{files::FileCache, Typed},
 };
 use alloc::{string::String, vec::Vec};
-
 type Lowered = (
     crate::hir::Unit,
     Vec<crate::check::Settled>,

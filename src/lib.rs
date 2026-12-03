@@ -17,7 +17,36 @@ pub mod documentation;
 pub mod embed;
 pub mod format;
 mod frame;
-pub mod hir;
+/// A checked unit indexes its literal.
+///
+/// ```
+/// use fipe::{check, decl::Declarations, hir, lex::lex, parse::parse};
+///
+/// let module = parse(lex("1")).unwrap();
+/// let unit: hir::Unit = check::check(
+///     &module,
+///     &Declarations::new(),
+///     &[],
+///     check::Options::default(),
+/// ).unwrap();
+/// let root = &unit.tables().nodes[unit.main[0]];
+/// assert!(matches!(root.kind, hir::Kind::Literal { .. }));
+/// ```
+///
+/// A checked program carries its host contracts.
+///
+/// ```
+/// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
+///
+/// let mut declarations = Declarations::new();
+/// declarations.module("host", "pub echo: Integer -> Integer").unwrap();
+/// let module = parse(lex("use host\nhost.echo 7")).unwrap();
+/// let unit = check::check(&module, &declarations, &[], check::Options::default()).unwrap();
+/// let program = check::program(&unit);
+/// let contracts = program.host_contracts.as_deref().unwrap();
+/// assert!(!contracts.body_operations(program.main).unwrap().is_empty());
+/// ```
+pub use fipe_hir::hir;
 pub mod infer;
 pub mod lex;
 pub mod library;

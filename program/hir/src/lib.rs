@@ -4,3 +4,7 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+
+use fipe_base::{codec, meter, token};
+
+pub mod hir;

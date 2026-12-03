@@ -7,14 +7,14 @@ use core::{
 /// Nominal identities indexed both ways, so a lookup never scans.
 #[derive(Clone, Default)]
 pub struct Store {
-    pub(crate) by_meaning: BTreeMap<usize, Rc<()>>,
+    pub by_meaning: BTreeMap<usize, Rc<()>>,
     /// Keyed by the address of a stamp that `by_meaning` keeps alive, so a
     /// key address is never reused while it is a key. Never iterate this
     /// map: its order is allocation order.
-    pub(crate) by_stamp: BTreeMap<*const (), usize>,
+    pub by_stamp: BTreeMap<*const (), usize>,
 }
 impl Store {
-    pub(crate) fn insert(&mut self, index: usize, stamp: Rc<()>) {
+    pub fn insert(&mut self, index: usize, stamp: Rc<()>) {
         self.by_stamp.insert(Rc::as_ptr(&stamp), index);
         self.by_meaning.insert(index, stamp);
     }
@@ -23,13 +23,14 @@ impl Store {
 /// Sparse nominal identities. Copying Tables deliberately starts a fresh context.
 /// An empty cache allocates nothing.
 #[derive(Default)]
-pub struct ResourceCache(pub(crate) RefCell<Option<Rc<Store>>>);
+pub struct ResourceCache(pub RefCell<Option<Rc<Store>>>);
 
 /// The identities a cache held when a pending expectation was captured.
 #[derive(Default)]
 pub struct Issued(Option<Rc<Store>>);
 impl Issued {
-    pub(crate) fn contains(&self, stamp: &Rc<()>) -> bool {
+    #[must_use]
+    pub fn contains(&self, stamp: &Rc<()>) -> bool {
         self.0.as_ref().is_some_and(|store| {
             store.by_stamp.contains_key(&Rc::as_ptr(stamp))
         })
@@ -39,7 +40,7 @@ impl Issued {
 impl ResourceCache {
     /// Only the authenticated transfer exporter may inspect these existing
     /// identities. Unlike `stamp`/`preserving_copy`, this never seeds the source.
-    pub(crate) fn transfer_snapshot(
+    pub fn transfer_snapshot(
         &self,
         meanings: usize,
         meter: &mut crate::meter::transfer::TransferMeter,
@@ -97,7 +98,7 @@ impl fmt::Debug for ResourceCache {
 impl ResourceCache {
     /// Seed the original context before publishing a private immutable snapshot.
     /// The complete reservation precedes even the temporary index and cache writes.
-    pub(crate) fn preserving_copy(
+    pub fn preserving_copy(
         &self,
         meanings: usize,
         meter: &crate::meter::RunMeter,
@@ -136,10 +137,14 @@ impl ResourceCache {
     fn read<T>(&self, f: impl FnOnce(&Store) -> T) -> Option<T> {
         self.0.borrow().as_deref().map(f)
     }
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.read(|store| store.by_meaning.len()).unwrap_or(0)
     }
-    pub(crate) fn stamp(&self, index: usize) -> Rc<()> {
+    /// Returns whether the cache holds no nominal identities.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn stamp(&self, index: usize) -> Rc<()> {
         if let Some(stamp) = self
             .read(|store| store.by_meaning.get(&index).cloned())
             .flatten()
@@ -150,14 +155,14 @@ impl ResourceCache {
         self.store().insert(index, Rc::clone(&stamp));
         stamp
     }
-    pub(crate) fn index(&self, stamp: &Rc<()>) -> Option<usize> {
+    pub fn index(&self, stamp: &Rc<()>) -> Option<usize> {
         self.read(|store| store.by_stamp.get(&Rc::as_ptr(stamp)).copied())
             .flatten()
     }
-    pub(crate) fn issued(&self) -> Issued {
+    pub fn issued(&self) -> Issued {
         Issued(self.0.borrow().clone())
     }
-    pub(crate) fn truncate(&self, length: usize) {
+    pub fn truncate(&self, length: usize) {
         let retiring =
             |store: &Store| store.by_meaning.range(length..).next().is_some();
         if self.read(retiring) != Some(true) {

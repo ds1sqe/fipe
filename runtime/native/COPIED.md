@@ -34,7 +34,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/mod.rs` | `src/value/typework.rs` | `5d56c6b73873f2e9` | the test for charging the full resource price |
 | `src/ops/dispatch.rs` | `src/vm/dispatch.rs` | `d752f014fb1679fd` | a row by a witness or a value's tag; a packed receiver unpacked |
 | `src/ops/dispatch.rs` | `src/mir/dispatch.rs` | `fd3342c43e7cf879` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
-| `src/ops/dispatch.rs` | `src/hir/owned.rs` | `fac58e4e15262f37` | iterative destruction and structural equality of owned types |
+| `src/ops/dispatch.rs` | `program/hir/src/hir/owned.rs` | `8a2b316b4a4fa597` | iterative destruction and structural equality of owned types |
 | `src/ops/walk.rs` | `src/vm/walk.rs` | `7b985980ce75bfd8` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
 | `src/ops/walk.rs` | `src/vm/defaults.rs` | `d4b21c22327f17a8` | the default of a type, a written `default` where met |
 | `src/ops/walk.rs` | `src/vm/pending.rs` | `f8a2f7cebd0efad0` | a written row by a type or a value's tag, and its call |
@@ -42,7 +42,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/higher.rs` | `src/vm/order.rs` | `de852092a5a2aaf5` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `src/vm/predicates.rs` | `1392c11903e2bddc` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
 | `src/ops/predicates.rs` | `src/value/typework.rs` | `5d56c6b73873f2e9` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
-| `src/ops/predicates.rs` | `src/hir/owned.rs` | `fac58e4e15262f37` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
+| `src/ops/predicates.rs` | `program/hir/src/hir/owned.rs` | `8a2b316b4a4fa597` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/predicates.rs` | `src/vm/resource.rs` | `587a570cfb212fdc` | predicate witness snapshots and copies of guards and guard lists |
 | `src/ops/predicates.rs` | `src/vm/step.rs` | `e95d4bf77f8c3b8b` | witness capture and root snapshot before running a Test terminator |
 | `src/ops/predicates.rs` | `src/vm/assign.rs` | `562c42a4269bea2b` | witness capture and root snapshot for a checked conversion |

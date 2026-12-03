@@ -17,7 +17,6 @@ use alloc::{
     vec,
     vec::Vec,
 };
-
 pub(crate) mod accepted;
 mod bindings;
 mod documentation;
@@ -26,6 +25,7 @@ pub(crate) mod phase;
 mod references;
 pub(crate) mod sources;
 pub(crate) use crate::decl::bytes;
+#[doc(no_inline)]
 pub use crate::decl::{Origin, Unchecked};
 pub(crate) use imports::imported_modules_in;
 pub use imports::{imported_modules, imported_modules_after, module_key};

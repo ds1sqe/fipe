@@ -8,6 +8,7 @@ pub struct TypeWork<'a> {
     pub charge: Option<&'a mut dyn FnMut(usize, usize, u64) -> Result<(), ()>>,
 }
 impl<'a> TypeWork<'a> {
+    #[must_use]
     pub fn ordinary() -> Self {
         Self { charge: None }
     }

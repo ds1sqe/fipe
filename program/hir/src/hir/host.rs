@@ -53,6 +53,7 @@ pub trait HostSide: Any + fmt::Debug {
 pub struct HostSlot(Option<Box<dyn HostSide>>);
 
 impl HostSlot {
+    #[must_use]
     pub fn new(side: Box<dyn HostSide>) -> Self {
         Self(Some(side))
     }
@@ -165,18 +166,6 @@ impl fmt::Debug for HostSlot {
 }
 
 /// Checked host operations and their lowered witnesses for a program's bodies.
-///
-/// ```
-/// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
-///
-/// let mut declarations = Declarations::new();
-/// declarations.module("host", "pub echo: Integer -> Integer").unwrap();
-/// let module = parse(lex("use host\nhost.echo 7")).unwrap();
-/// let unit = check::check(&module, &declarations, &[], check::Options::default()).unwrap();
-/// let program = check::program(&unit);
-/// let contracts = program.host_contracts.as_deref().unwrap();
-/// assert!(!contracts.body_operations(program.main).unwrap().is_empty());
-/// ```
 pub trait HostContracts: core::any::Any + core::fmt::Debug {
     /// Selected and potential host operations within a body.
     fn body_operations(&self, body: usize) -> Option<&[BodyOperation]>;

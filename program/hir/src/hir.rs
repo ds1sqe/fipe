@@ -1,26 +1,17 @@
 //! Checked, indexed input to a backend. Names here are display labels;
 //! every executable reference is a table index or a value slot.
-//!
-//! ```
-//! use fipe::{check, decl::Declarations, hir, lex::lex, parse::parse};
-//!
-//! let module = parse(lex("1")).unwrap();
-//! let unit: hir::Unit = check::check(
-//!     &module,
-//!     &Declarations::new(),
-//!     &[],
-//!     check::Options::default(),
-//! ).unwrap();
-//! let root = &unit.tables().nodes[unit.main[0]];
-//! assert!(matches!(root.kind, hir::Kind::Literal { .. }));
-//! ```
 mod codec;
-pub(crate) mod host;
+#[doc(hidden)]
+pub mod host;
 mod lowering;
-pub(crate) mod origin;
-pub(crate) mod owned;
-pub(crate) mod resource_cache;
-pub(crate) mod sum;
+#[doc(hidden)]
+pub mod origin;
+#[doc(hidden)]
+pub mod owned;
+#[doc(hidden)]
+pub mod resource_cache;
+#[doc(hidden)]
+pub mod sum;
 mod tree;
 use crate::token::{Magnitude, Span};
 use alloc::{
@@ -35,7 +26,8 @@ pub use tree::{Arm, Form, Kind, Node, Pattern, PatternKind, Supply};
 /// arbitrary Value provider can also return a packed value there. Carried
 /// marks a resource meaning at closed positions only; it is priced in full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Ingress {
+#[doc(hidden)]
+pub enum Ingress {
     Ordinary,
     Data,
     Carried,
@@ -43,22 +35,26 @@ pub(crate) enum Ingress {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Assessment {
-    pub(crate) ingress: Ingress,
-    pub(crate) namespace: usize,
-    pub(crate) span: Span,
+#[doc(hidden)]
+pub struct Assessment {
+    pub ingress: Ingress,
+    pub namespace: usize,
+    pub span: Span,
 }
 
 /// One compilation unit. Session units share append-only indexed tables.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unit {
-    pub(crate) tables: Rc<RefCell<Tables>>,
+    #[doc(hidden)]
+    pub tables: Rc<RefCell<Tables>>,
     /// Computed only by whole-file checking, before the unit escapes.
-    pub(crate) assessment: Option<Assessment>,
+    #[doc(hidden)]
+    pub assessment: Option<Assessment>,
     /// Member definitions added by this session line, delivered even when
     /// only a callable stored by an earlier line can select them. Shared with
     /// source executables for re-targeting; never included in transfer packets.
-    pub(crate) written_members: Option<Rc<Vec<usize>>>,
+    #[doc(hidden)]
+    pub written_members: Option<Rc<Vec<usize>>>,
     pub parameters: Vec<usize>,
     pub main: Vec<usize>,
     /// Actual executable open entries. Caller diagnostic projections remain
@@ -78,20 +74,26 @@ impl Unit {
 }
 
 /// What a withdrawn line had added to the tables: the values and module
-/// inits a machine forgets with [`crate::vm::Machine::withdraw`].
+/// inits a machine forgets with `vm::Machine::withdraw`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Withdrawn {
-    pub(crate) definitions: usize,
-    pub(crate) modules: usize,
-    pub(crate) tests: usize,
+    #[doc(hidden)]
+    pub definitions: usize,
+    #[doc(hidden)]
+    pub modules: usize,
+    #[doc(hidden)]
+    pub tests: usize,
 }
 
 /// Indexed data consumed by a backend without source trees.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tables {
-    pub(crate) instantiations: Vec<Instantiation>,
-    pub(crate) host: crate::hir::host::HostSlot,
-    pub(crate) resource_cache: crate::hir::resource_cache::ResourceCache,
+    #[doc(hidden)]
+    pub instantiations: Vec<Instantiation>,
+    #[doc(hidden)]
+    pub host: crate::hir::host::HostSlot,
+    #[doc(hidden)]
+    pub resource_cache: crate::hir::resource_cache::ResourceCache,
     /// Any marked Host declaration, including private and unused types.
     pub has_resources: bool,
     /// Display labels; native authority comes from `prelude_namespace`.
@@ -119,22 +121,25 @@ pub struct Tables {
 
 /// Original source use evidence; it never changes hidden-driven evaluation.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Instantiation {
-    pub(crate) node: usize,
-    pub(crate) target: InstantiationTarget,
-    pub(crate) row: Option<(usize, usize)>,
-    pub(crate) bindings: Rc<InstantiationBindings>,
+#[doc(hidden)]
+pub struct Instantiation {
+    pub node: usize,
+    pub target: InstantiationTarget,
+    pub row: Option<(usize, usize)>,
+    pub bindings: Rc<InstantiationBindings>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum InstantiationTarget {
+#[doc(hidden)]
+pub enum InstantiationTarget {
     Slot(usize),
     Definition(usize),
 }
 /// Shared immutable roots make ordinary index forks shallow at this seam.
 #[derive(Default)]
-pub(crate) struct InstantiationBindings {
-    pub(crate) parameters: Vec<usize>,
-    pub(crate) arguments: crate::hir::owned::Forest,
+#[doc(hidden)]
+pub struct InstantiationBindings {
+    pub parameters: Vec<usize>,
+    pub arguments: crate::hir::owned::Forest,
 }
 impl core::fmt::Debug for InstantiationBindings {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

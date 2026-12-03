@@ -4,9 +4,9 @@ use core::fmt;
 
 /// An owned type forest that always destroys recursive syntax iteratively.
 #[derive(Default)]
-pub struct Forest(pub(crate) Vec<Type>);
+pub struct Forest(pub Vec<Type>);
 impl Forest {
-    pub(crate) fn drain(ty: &mut Type) {
+    pub fn drain(ty: &mut Type) {
         drop(Self(alloc::vec![core::mem::replace(ty, Type::Unit)]));
     }
 }
@@ -46,6 +46,7 @@ fn drain(ty: Type, work: &mut Vec<Type>) {
 }
 
 /// Descriptive equality of type syntax, independent of any private authority.
+#[must_use]
 pub fn type_equal(a: &Type, b: &Type) -> bool {
     let mut pending = alloc::vec![(a, b)];
     while let Some((a, b)) = pending.pop() {
@@ -111,9 +112,9 @@ pub fn type_equal(a: &Type, b: &Type) -> bool {
 
 /// Owned predicate syntax, always destroyed without recursive tree drops.
 #[derive(Default)]
-pub struct Predicates(pub(crate) Vec<crate::hir::Predicate>);
+pub struct Predicates(pub Vec<crate::hir::Predicate>);
 impl Predicates {
-    pub(crate) fn drain(predicate: &mut crate::hir::Predicate) {
+    pub fn drain(predicate: &mut crate::hir::Predicate) {
         drop(Self(alloc::vec![core::mem::replace(
             predicate,
             crate::hir::Predicate::All(Vec::new())
