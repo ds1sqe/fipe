@@ -34,7 +34,8 @@ pub enum NativeRoute {
 #[derive(Debug)]
 pub struct Standalone {
     program: Program,
-    pub(crate) assessment: Cell<Option<Assessment>>,
+    #[doc(hidden)]
+    pub assessment: Cell<Option<Assessment>>,
     escaped: Cell<bool>,
     marked: bool,
     native_route: Cell<Option<(&'static [&'static str], bool)>>,
@@ -235,7 +236,8 @@ impl DerefMut for Standalone {
 /// A fresh machine tied to one standalone program and reply transport.
 pub struct Execution<'a> {
     program: &'a Program,
-    pub(crate) machine: Machine,
+    #[doc(hidden)]
+    pub machine: Machine,
     data: bool,
 }
 impl Execution<'_> {

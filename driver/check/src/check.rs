@@ -1,6 +1,7 @@
 //! Shared checking diagnostics and policies for files and sessions.
 mod context;
-pub(crate) mod evaluate;
+#[doc(hidden)]
+pub mod evaluate;
 mod evaluated_description;
 pub(crate) mod standalone;
 pub use context::{
@@ -26,7 +27,11 @@ use alloc::{string::String, vec::Vec};
 /// `host.echo`.
 ///
 /// ```
-/// use fipe::{check, compile, decl::Declarations, lex::lex, parse::parse};
+/// use fipe_check::check;
+/// use fipe_compile::compile;
+/// use fipe_semantic::decl::Declarations;
+/// use fipe_lex::lex::lex;
+/// use fipe_parse::parse::parse;
 ///
 /// let mut declarations = Declarations::new();
 /// declarations.module("host", "pub echo: Integer -> Integer").unwrap();
@@ -42,7 +47,9 @@ use alloc::{string::String, vec::Vec};
 /// one from `compile::compile` alone does not.
 ///
 /// ```
-/// use fipe::{check, compile, hir};
+/// use fipe_check::check;
+/// use fipe_compile::compile;
+/// use fipe_hir::hir;
 /// let unit = hir::Unit::default();
 /// assert!(check::program(&unit).host_contracts.is_some());
 /// assert!(compile::compile(&unit).host_contracts.is_none());
@@ -142,7 +149,9 @@ pub enum Error {
 
 /// The strict-session errors of open entries: before the compile phase
 /// those it does not decide, after it (`phase`) those it left open.
-pub(crate) fn open_errors(
+#[doc(hidden)]
+#[must_use]
+pub fn open_errors(
     checks: &[crate::typed::Check],
     strict: bool,
     offset: usize,
@@ -178,7 +187,8 @@ pub(crate) fn open_errors(
 
 /// A loaded file module's own diagnostics. A type error inside an
 /// entry that failed to resolve is a consequence and is dropped.
-pub(crate) fn file_errors(
+#[doc(hidden)]
+pub fn file_errors(
     stem: &str,
     declarations: &Declarations,
     files: &[(String, Module)],
@@ -232,7 +242,9 @@ fn entry_span(module: &Module, entry: &Entry) -> Span {
 /// A span of the combined text moved into the line's text; one that
 /// starts before the line, which only the line can have caused, is
 /// placed at its start.
-pub(crate) const fn local(span: Span, offset: usize) -> Span {
+#[doc(hidden)]
+#[must_use]
+pub const fn local(span: Span, offset: usize) -> Span {
     Span {
         start: span.start.saturating_sub(offset),
         end: span.end.saturating_sub(offset),
@@ -254,10 +266,9 @@ fn strict_error(check: &crate::typed::Check, offset: usize) -> infer::Error {
 
 /// The values a binding's place demands at compile time, by span: the
 /// compile phase prepares each.
-pub(crate) fn demands(
-    module: &Module,
-    typed: &crate::typed::Typed,
-) -> Vec<Span> {
+#[doc(hidden)]
+#[must_use]
+pub fn demands(module: &Module, typed: &crate::typed::Typed) -> Vec<Span> {
     module
         .expressions
         .iter()
@@ -278,7 +289,8 @@ pub(crate) fn demands(
 /// file's typing: a proved entry leaves its checks and is returned
 /// settled; an exhausted one stays open with that reason; a prepared
 /// value is exact from then on, in its expression and its binding.
-pub(crate) fn settle(
+#[doc(hidden)]
+pub fn settle(
     typed: &mut crate::typed::Typed,
     module: &Module,
     phase: &evaluate::Phase,
@@ -367,7 +379,8 @@ fn exact_from_now(
 /// `Compile (test)`: such a test is settled at compile time, else it is
 /// a check error (`07-checks.md` §Modes). `timed` tells whether the
 /// test at a limit's span, in its module, is written so.
-pub(crate) fn unsettled(
+#[doc(hidden)]
+pub fn unsettled(
     typed: &crate::typed::Typed,
     timed: impl Fn(&resolve::Origin, Span) -> bool,
     offset: usize,
@@ -396,7 +409,9 @@ pub(crate) fn unsettled(
 }
 
 /// Whether the expression at `span` is written `Compile (…)`.
-pub(crate) fn timed_compile(
+#[doc(hidden)]
+#[must_use]
+pub fn timed_compile(
     module: &Module,
     resolved: &resolve::Resolved,
     span: Span,
@@ -422,13 +437,15 @@ const fn compile_phase(check: &crate::typed::Check) -> bool {
 }
 
 /// Checked source retained for tools; an IR unit is emitted only without errors.
-pub(crate) struct Checked {
+#[doc(hidden)]
+pub struct Checked {
     pub resolved: Option<resolve::Resolved>,
     pub typed: Option<crate::typed::Typed>,
     pub diagnostics: Vec<Error>,
 }
 
-pub(crate) fn stages(
+#[doc(hidden)]
+pub fn stages(
     module: &Module,
     declarations: &Declarations,
     files: &[(String, Module)],
@@ -531,7 +548,11 @@ fn resolved_stages(
 /// A checked unit indexes its literal.
 ///
 /// ```
-/// use fipe::{check, decl::Declarations, hir, lex::lex, parse::parse};
+/// use fipe_check::check;
+/// use fipe_semantic::decl::Declarations;
+/// use fipe_hir::hir;
+/// use fipe_lex::lex::lex;
+/// use fipe_parse::parse::parse;
 ///
 /// let module = parse(lex("1")).unwrap();
 /// let unit: hir::Unit = check::check(
@@ -682,7 +703,8 @@ fn check_with_cache(
     .map(|context| context.unit)
 }
 
-pub(crate) trait Preparation {
+#[doc(hidden)]
+pub trait Preparation {
     fn meter(&self) -> &crate::meter::RunMeter;
     fn shared_meter(&self) -> alloc::rc::Rc<crate::meter::RunMeter>;
     fn is_failed(&self) -> bool;
@@ -705,7 +727,8 @@ pub(crate) trait Preparation {
 /// [`check_at`] inside the guarded producer's private checking boundary:
 /// the compile phase evaluates under `context`, and the unit's lowering
 /// pays its meter. Also returns the checked source's warnings.
-pub(crate) fn check_at_checked(
+#[doc(hidden)]
+pub fn check_at_checked(
     module: &Module,
     declarations: &Declarations,
     sources: crate::resolve::sources::SourceContext<'_>,
@@ -745,7 +768,9 @@ pub(crate) fn check_at_checked(
 }
 
 /// Lowering writes checked host data into the side installed by its driver.
-pub(crate) fn host_index() -> lowering::Index {
+#[doc(hidden)]
+#[must_use]
+pub fn host_index() -> lowering::Index {
     let index = lowering::Index::default();
     index.install_host(crate::capture::Host::default().into_slot());
     index

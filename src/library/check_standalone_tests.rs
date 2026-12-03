@@ -1,8 +1,5 @@
 use crate::{
-    check::{
-        self,
-        standalone::{NativeRoute, Standalone},
-    },
+    check::{self, NativeRoute, Standalone},
     decl::Declarations,
     embed::{
         run::Fault,

@@ -277,6 +277,7 @@ impl Report {
     }
 }
 
+#[doc(no_inline)]
 pub use crate::check::Error as Diagnostic;
 
 impl Session {
