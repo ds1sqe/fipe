@@ -85,15 +85,14 @@ pub enum Unavailable {
 }
 
 /// Lower one node of a unit as the main of a program, for the compile
-/// phase: no module runs its init, and a value definition a line binds
-/// to a name is computed from its body on first read, as a global no
-/// line stores is.
+/// phase, without running module inits. A simple name binding outside
+/// the node can supply its value from the definition's body.
 ///
 /// # Errors
-/// What the node reads from outside itself, when it reads any.
+/// Returns the first unavailable dependency found while lowering the node.
 ///
 /// # Panics
-/// Panics only if a checker invariant is broken, a crate defect.
+/// Panics if a checker invariant is broken or `capture` returns a bound.
 #[doc(hidden)]
 pub fn evaluation(
     unit: &hir::Unit,
@@ -337,7 +336,7 @@ pub fn constant_value(
     Ok(done.0.pop().expect("one prepared value"))
 }
 
-/// Which definitions a line stores, optionally only destructured bindings.
+/// Which definitions a line binds, optionally only destructured bindings.
 #[doc(hidden)]
 pub fn stored(
     tables: &hir::Tables,
@@ -445,9 +444,9 @@ pub struct Lowering<'a> {
     receiver_contexts: Vec<Option<mir::ReceiverContext>>,
     definitions: Vec<Option<usize>>,
     tests: Vec<Option<usize>>,
-    /// The body of each value definition no line stores.
+    /// Reserved bodies for unstored globals and generic value definitions.
     globals: Vec<Option<usize>>,
-    /// Which value definitions a line stores.
+    /// Definitions bound by lines, only destructured ones during evaluation.
     stored: Vec<bool>,
     /// Bodies whose index is reserved but not yet lowered.
     pending: Vec<Pending>,
@@ -457,7 +456,7 @@ pub struct Lowering<'a> {
     local_functions: BTreeMap<usize, (usize, Vec<usize>)>,
     /// Lowering one node for the compile phase.
     evaluating: bool,
-    /// The first thing the evaluated node reads from outside itself.
+    /// The first unavailable dependency found while lowering the node.
     unavailable: Cell<Option<Unavailable>>,
 }
 
@@ -540,8 +539,8 @@ impl<'a> Lowering<'a> {
 }
 
 impl Lowering<'_> {
-    /// The body lowered for a definition with spots, reserved on first
-    /// use; `None` for a value definition, a global.
+    /// The body of a function definition, reserved on first use, or
+    /// `None` for a value definition.
     fn function_body(&mut self, definition: usize) -> Lowered<Option<usize>> {
         Ok({
             if let Some(body) = self.definitions[definition] {
@@ -607,13 +606,13 @@ impl Lowering<'_> {
     /// Returns the admission bound exceeded while copying the type.
     ///
     /// # Panics
-    /// The copier returns one root on success, so taking it cannot panic.
+    /// Panics only if the copier returns an empty forest on success.
     pub fn copied_type(&self, ty: &hir::Type) -> Lowered<hir::Type> {
         match &self.admission_meter {
             Some(meter) => Ok(typework::copy_type(ty, meter)?
                 .0
                 .pop()
-                .expect("one copied type")),
+                .expect("the copier returns one root on success")),
             None => Ok(ty.clone()),
         }
     }
@@ -784,7 +783,7 @@ impl Lowering<'_> {
         self.bodies.len() - 1
     }
 
-    /// A definition's body is the function below its single-part blocks.
+    /// The first node below any enclosing single-part blocks.
     fn unwrapped(&self, mut node: usize) -> usize {
         while let hir::Kind::Block(parts) = &self.tables.nodes[node].kind {
             let [part] = parts.as_slice() else { break };
@@ -798,8 +797,8 @@ impl Lowering<'_> {
         Some(self.tables.declarations[declaration].namespace) == self.prelude
     }
 
-    /// A constant's index, shared when an equal one exists; floats are
-    /// equal by their bits, so `-0.0` keeps its sign.
+    /// A constant's index, reused when the comparison finds a match.
+    /// Root floats compare by bits and nested floats by value.
     ///
     /// # Errors
     /// Returns the admission bound exceeded while comparing or storing the value.
@@ -826,7 +825,7 @@ impl Lowering<'_> {
         Ok(index)
     }
 
-    /// The number of spots a declaration's type takes.
+    /// Copies the first `arity` parameter types and the remaining result type.
     /// Original formal places followed by the residual result type.
     ///
     /// # Errors
@@ -854,6 +853,7 @@ impl Lowering<'_> {
         })
     }
 
+    /// Counts a curried type's parameters by following its function results.
     fn arity(ty: &hir::Type) -> usize {
         let mut count = 0;
         let mut ty = ty;
@@ -1041,7 +1041,7 @@ impl Lowering<'_> {
     }
 
     /// A value definition read as a global: when no line stores it, a
-    /// body computing it, reserved on first read.
+    /// body computing it, reserved when first reached.
     pub(super) fn reach_global(&mut self, definition: usize) {
         if self.stored[definition] && self.evaluating {
             self.unavailable(Unavailable::Stored(definition));
