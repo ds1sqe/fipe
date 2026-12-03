@@ -200,21 +200,49 @@ PY
         rm -f "$metadata"
         ;;
     package)
-        # Cargo reuses registry builds and unpacked sources by path.
         target_dir=${CARGO_TARGET_DIR:-$PWD/target}
-        mkdir -p -- "$target_dir"
-        rm -rf -- "$target_dir"/ci-package*
-        CARGO_BUILD_BUILD_DIR=$(mktemp -d "$target_dir/ci-package.XXXXXX")
+        cargo_home=${CARGO_HOME:-$HOME/.cargo}
+        registry=$cargo_home/registry/src
+        mkdir -p -- "$target_dir" "$cargo_home"
+        # Overlapping package stages would see each other's new registry sources.
+        exec 9<"$cargo_home"
+        flock -x 9
+        shopt -s nullglob
+        before=("$registry"/-*)
+        metadata=$(cargo_ci metadata --no-deps --locked --offline --format-version 1)
+        work=$(mktemp -d -- "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fipe-env-package.XXXXXX")
+        CARGO_BUILD_BUILD_DIR=
+        cleanup_package() {
+            rm -rf -- "$work" "$CARGO_BUILD_BUILD_DIR"
+            python3 -c '
+import json, shutil, sys
+from pathlib import Path
+
+_, _, root, *before = sys.argv
+existing = set(map(Path, before))
+m = json.load(sys.stdin)
+members = {p["name"] + "-" + p["version"] for p in m["packages"]
+           if p["id"] in m["workspace_members"]}
+for path in Path(root).glob("-*"):
+    if path in existing or path.is_symlink() or not path.is_dir():
+        continue
+    if all(p.name in members and not p.is_symlink() and p.is_dir() for p in path.iterdir()):
+        shutil.rmtree(path)
+    else:
+        print(f"Leaving {path}: contains a foreign entry", file=sys.stderr)
+' -- "$registry" "${before[@]}" <<<"$metadata"
+        }
+        trap cleanup_package EXIT
+        CARGO_BUILD_BUILD_DIR=$(mktemp -d -- "$target_dir/ci-package.XXXXXX")
         export CARGO_BUILD_BUILD_DIR
         fetch
         cargo_ci package --workspace --locked
-        archive=$(cargo_ci metadata --no-deps --locked --offline --format-version 1 | python3 -c '
+        archive=$(python3 -c '
 import json, pathlib, sys
 m = json.load(sys.stdin)
 core = next(p for p in m["packages"] if p["name"] == "fipe")
 print(pathlib.Path(m["target_directory"]) / "package" / ("fipe-" + core["version"] + ".crate"))
-')
-        work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fipe-env-package.XXXXXX")
+' <<<"$metadata")
         mkdir "$work/core"
         tar -xzf "$archive" --strip-components=1 -C "$work/core"
         cmp library/std/env.fipe "$work/core/library/std/env.fipe"
