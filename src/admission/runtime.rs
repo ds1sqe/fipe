@@ -315,7 +315,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             }
             .into());
         }
-        let run_meter = Rc::clone(&meter.run);
+        let run_meter = Rc::clone(meter.run());
         let latest = origin
             .0
             .owner
@@ -514,7 +514,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             coverage: Some(Rc::clone(&coverage)),
             root: None,
         });
-        let run_meter = Rc::clone(&meter.run);
+        let run_meter = Rc::clone(meter.run());
         let prepared = vm::prepare_root(
             &machine.machine,
             &code,
@@ -558,7 +558,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             return Err(RunError::InvalidCall.into());
         }
         let program = self.machine.program().ok_or(RunError::InvalidCall)?;
-        let run_meter = Rc::clone(&meter.run);
+        let run_meter = Rc::clone(meter.run());
         let latest = installed
             .code
             .0
@@ -603,7 +603,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     ) -> Result<Self, super::TransferError> {
         use super::transfer::source::Global;
         use crate::admission::machine as vm;
-        let run_meter = Rc::clone(&meter.run);
+        let run_meter = Rc::clone(meter.run());
         let latest = code
             .0
             .owner

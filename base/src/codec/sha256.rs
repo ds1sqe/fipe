@@ -76,7 +76,13 @@ pub struct Sha256 {
     filled: usize,
     length: u64,
 }
+impl Default for Sha256 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl Sha256 {
+    /// Starts the SHA-256 digest of an empty message.
     pub const fn new() -> Self {
         Self {
             state: [
@@ -94,6 +100,7 @@ impl Sha256 {
             length: 0,
         }
     }
+    /// Appends bytes to the message being hashed.
     pub fn update(&mut self, mut bytes: &[u8]) {
         self.length = self.length.wrapping_add(bytes.len() as u64);
         while !bytes.is_empty() {
@@ -108,6 +115,7 @@ impl Sha256 {
             }
         }
     }
+    /// Pads the message and returns its 32-byte digest.
     pub fn finish(mut self) -> [u8; 32] {
         let bits = self.length.wrapping_mul(8);
         self.update(&[0x80]);

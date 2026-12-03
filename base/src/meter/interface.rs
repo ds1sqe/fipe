@@ -39,6 +39,7 @@ pub enum Error {
     LimitExceeded { bound: Bound },
 }
 
+/// Tracks the logical costs of checking an interface, optionally against a shared run quota.
 pub struct InterfaceMeter {
     limits: Limits,
     modules: usize,
@@ -48,8 +49,9 @@ pub struct InterfaceMeter {
     run: Option<Rc<super::RunMeter>>,
 }
 impl InterfaceMeter {
-    #[cfg(test)]
-    pub(crate) const fn usage(&self) -> Limits {
+    /// Returns the logical usage accumulated by this interface check.
+    #[doc(hidden)]
+    pub const fn usage(&self) -> Limits {
         Limits {
             modules: self.modules,
             members: self.members,
@@ -57,7 +59,8 @@ impl InterfaceMeter {
             work: self.work,
         }
     }
-    pub(crate) const fn new(limits: Limits) -> Self {
+    /// Starts an interface check with fresh counters.
+    pub const fn new(limits: Limits) -> Self {
         Self {
             limits,
             modules: 0,
@@ -67,7 +70,8 @@ impl InterfaceMeter {
             run: None,
         }
     }
-    pub(crate) fn with_run(limits: Limits, run: Rc<super::RunMeter>) -> Self {
+    /// Starts an interface check that also charges the supplied run meter.
+    pub fn with_run(limits: Limits, run: Rc<super::RunMeter>) -> Self {
         Self {
             run: Some(run),
             ..Self::new(limits)
@@ -99,7 +103,8 @@ impl InterfaceMeter {
             .ok_or(Error::LimitExceeded { bound })?;
         Ok(())
     }
-    pub(crate) fn modules(&mut self, n: usize) -> Result<(), Error> {
+    /// Charges explicit module contexts and their cost on the shared run meter.
+    pub fn modules(&mut self, n: usize) -> Result<(), Error> {
         self.charge_run(super::Charges {
             nodes: n,
             edges: n,
@@ -108,14 +113,16 @@ impl InterfaceMeter {
         })?;
         Self::count(&mut self.modules, n, self.limits.modules, Bound::Modules)
     }
-    pub(crate) fn members(&mut self, n: usize) -> Result<(), Error> {
+    /// Charges catalog member visits.
+    pub fn members(&mut self, n: usize) -> Result<(), Error> {
         self.charge_run(super::Charges {
             members: n,
             ..super::Charges::default()
         })?;
         Self::count(&mut self.members, n, self.limits.members, Bound::Members)
     }
-    pub(crate) fn nodes(&mut self, n: usize) -> Result<(), Error> {
+    /// Charges interface node visits and their work.
+    pub fn nodes(&mut self, n: usize) -> Result<(), Error> {
         self.charge_run(super::Charges {
             nodes: n,
             edges: n,
@@ -124,7 +131,8 @@ impl InterfaceMeter {
         Self::count(&mut self.nodes, n, self.limits.nodes, Bound::Nodes)?;
         self.work(n as u64)
     }
-    pub(crate) fn work(&mut self, n: u64) -> Result<(), Error> {
+    /// Charges logical work to the interface and any shared run meter.
+    pub fn work(&mut self, n: u64) -> Result<(), Error> {
         self.charge_run(super::Charges {
             work: n,
             ..super::Charges::default()

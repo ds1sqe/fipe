@@ -95,7 +95,7 @@ pub fn pattern(
         }
     }
     let pattern = crate::value::copy::Copier {
-        meter: Rc::clone(&meter.run),
+        meter: Rc::clone(meter.run()),
     }
     .pattern(root)?;
     Ok(crate::value::copy::Patterns(alloc::vec![pattern]))
@@ -224,7 +224,7 @@ pub fn ir_type(
     source: &crate::hir::Type,
 ) -> Result<crate::hir::owned::Forest, TransferError> {
     reserve_ir_type(meter, source)?;
-    Ok(typework::copy_type(source, &Rc::clone(&meter.run))?)
+    Ok(typework::copy_type(source, &Rc::clone(meter.run()))?)
 }
 
 fn reserve_ir_type(
@@ -321,7 +321,7 @@ pub fn predicate(
     source: &crate::hir::Predicate,
 ) -> Result<crate::hir::owned::Predicates, TransferError> {
     reserve_predicate(meter, source)?;
-    Ok(typework::copy_predicate(source, &Rc::clone(&meter.run))?)
+    Ok(typework::copy_predicate(source, &Rc::clone(meter.run()))?)
 }
 
 fn reserve_predicate(

@@ -178,7 +178,7 @@ fn pending_initializer_runs_once_before_root_and_never_source_main() {
         &[function.body, init],
         crate::admission::machine::ReferenceOrigins::Bodies(&original.owners),
         &original.catalog,
-        &Rc::clone(&meter.run),
+        &Rc::clone(meter.run()),
     )
     .unwrap();
     let coverage = crate::admission::machine::transfer_dependencies(

@@ -2,10 +2,9 @@
 use super::{CheckedMachine, Locator, Profile, RunError, RunLimits};
 use crate::hir::owned::Meaning;
 use crate::meter::transfer::{
-    bounded, invalid, TransferBound, TransferCharges, TransferError,
-    TransferLimits, TransferMeter,
+    invalid, TransferBound, TransferCharges, TransferError, TransferLimits,
+    TransferMeter,
 };
-use crate::meter::RunMeter;
 use crate::value::{BigInt, Closure, Packed, Record, Value};
 use alloc::{
     rc::{Rc, Weak},
@@ -89,9 +88,9 @@ impl Contents {
 }
 impl TransferPacket {
     const fn matches_content(&self, meter: &TransferMeter) -> bool {
-        self.charges.bytes == meter.used.bytes
-            && self.charges.payload == meter.used.payload
-            && self.charges.depth == meter.used.depth
+        self.charges.bytes == meter.used().bytes
+            && self.charges.payload == meter.used().payload
+            && self.charges.depth == meter.used().depth
     }
 
     /// Inspect logical export costs without exposing mutable snapshot data or
@@ -181,27 +180,7 @@ fn canonical_big(negative: bool, magnitude: &crate::token::Magnitude) -> bool {
 }
 
 pub fn new(limits: TransferLimits) -> Result<TransferMeter, TransferError> {
-    let allocation = core::mem::size_of::<RunMeter>()
-        + core::mem::size_of::<crate::meter::TransferAllocations>()
-        + 4 * core::mem::size_of::<usize>();
-    if allocation > limits.allocations {
-        return Err(bounded(TransferBound::Allocations));
-    }
-    let allocations =
-        Rc::new(crate::meter::TransferAllocations::new(limits.allocations));
-    let mut meter = TransferMeter {
-        run: Rc::new(RunMeter::for_transfer(
-            limits.run,
-            Rc::clone(&allocations),
-        )),
-        limits,
-        used: TransferCharges::default(),
-        inspecting: false,
-        data_only: false,
-        trusted: false,
-        allocations,
-    };
-    meter.add(TransferBound::Allocations, allocation)?;
+    let mut meter = TransferMeter::new(limits)?;
     // Iterative root/failure guards start with a Value worklist.
     meter.allocation::<Value>(4)?;
     meter.add(TransferBound::Roots, 1)?;
@@ -341,7 +320,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         meter.observe(|meter| {
             Ok(crate::vm::retained::visit_values(
                 &root.value,
-                &meter.run,
+                meter.run(),
                 |value| {
                     source |= matches!(
                         value,

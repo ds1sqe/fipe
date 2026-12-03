@@ -4,7 +4,9 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 
 mod display;
-pub(crate) mod lexical;
+/// Diagnostic categories shared by the lexer and syntax tree.
+#[doc(hidden)]
+pub mod lexical;
 mod magnitude;
 
 pub use magnitude::Magnitude;
@@ -17,7 +19,8 @@ pub struct Span {
 }
 
 /// Whether `inner` lies inside `outer`.
-pub(crate) const fn within(inner: Span, outer: Span) -> bool {
+#[doc(hidden)]
+pub const fn within(inner: Span, outer: Span) -> bool {
     outer.start <= inner.start && inner.end <= outer.end
 }
 

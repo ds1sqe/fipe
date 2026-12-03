@@ -122,11 +122,13 @@ impl From<super::RunBound> for TransferError {
     }
 }
 
+/// Reports an invalid packet with the default locator.
 pub fn invalid() -> TransferError {
     TransferError::InvalidPacket {
         at: Locator::default(),
     }
 }
+/// Reports exhaustion of a transfer quota with the default locator.
 pub fn bounded(bound: TransferBound) -> TransferError {
     TransferError::LimitExceeded {
         bound,
@@ -134,6 +136,7 @@ pub fn bounded(bound: TransferBound) -> TransferError {
     }
 }
 
+/// Accounts for one graph transfer and its shared run and allocation costs.
 pub struct TransferMeter {
     pub(crate) run: Rc<RunMeter>,
     pub(crate) limits: TransferLimits,
@@ -148,12 +151,112 @@ pub struct TransferMeter {
     pub(crate) allocations: Rc<crate::meter::TransferAllocations>,
 }
 impl TransferMeter {
+    /// Creates a transfer meter and charges the layout of its shared
+    /// counters.
+    ///
+    /// ```
+    /// use fipe_base::meter::transfer::{TransferLimits, TransferMeter};
+    ///
+    /// let meter = TransferMeter::new(TransferLimits::default()).unwrap();
+    /// assert!(meter.finish().allocations > 0);
+    /// ```
+    pub fn new(limits: TransferLimits) -> Result<Self, TransferError> {
+        let allocation = core::mem::size_of::<RunMeter>()
+            + core::mem::size_of::<crate::meter::TransferAllocations>()
+            + 4 * core::mem::size_of::<usize>();
+        if allocation > limits.allocations {
+            return Err(bounded(TransferBound::Allocations));
+        }
+        let allocations =
+            Rc::new(crate::meter::TransferAllocations::new(limits.allocations));
+        let mut meter = Self {
+            run: Rc::new(RunMeter::for_transfer(
+                limits.run,
+                Rc::clone(&allocations),
+            )),
+            limits,
+            used: TransferCharges::default(),
+            inspecting: false,
+            data_only: false,
+            trusted: false,
+            allocations,
+        };
+        meter.add(TransferBound::Allocations, allocation)?;
+        Ok(meter)
+    }
+
+    /// Borrows the run meter shared by operations in this transfer.
+    ///
+    /// ```
+    /// use fipe_base::meter::transfer::{TransferLimits, TransferMeter};
+    ///
+    /// let meter = TransferMeter::new(TransferLimits::default()).unwrap();
+    /// assert!(meter.run().is_transfer());
+    /// ```
+    pub const fn run(&self) -> &Rc<RunMeter> {
+        &self.run
+    }
+
+    /// Returns the transfer counters before the shared run and allocation
+    /// totals are collected by `finish`.
+    ///
+    /// ```
+    /// use fipe_base::meter::transfer::{TransferLimits, TransferMeter};
+    ///
+    /// let meter = TransferMeter::new(TransferLimits::default()).unwrap();
+    /// assert_eq!(meter.used().roots, 0);
+    /// ```
+    pub const fn used(&self) -> TransferCharges {
+        self.used
+    }
+
+    /// Reports whether trusted-cache accounting is enabled.
+    ///
+    /// ```
+    /// use fipe_base::meter::transfer::{TransferLimits, TransferMeter};
+    ///
+    /// let meter = TransferMeter::new(TransferLimits::default()).unwrap();
+    /// assert!(!meter.is_trusted());
+    /// assert!(meter.trusted().is_trusted());
+    /// ```
+    pub const fn is_trusted(&self) -> bool {
+        self.trusted
+    }
+
+    /// Reports whether this transfer uses data-only accounting.
+    ///
+    /// ```
+    /// use fipe_base::meter::transfer::{TransferLimits, TransferMeter};
+    ///
+    /// let meter = TransferMeter::new(TransferLimits::default()).unwrap();
+    /// assert!(!meter.data_only());
+    /// ```
+    pub const fn data_only(&self) -> bool {
+        self.data_only
+    }
+
+    /// Enables data-only accounting. Once enabled, it stays enabled for the
+    /// rest of this transfer.
+    ///
+    /// ```
+    /// use fipe_base::meter::transfer::{TransferLimits, TransferMeter};
+    ///
+    /// let mut meter = TransferMeter::new(TransferLimits::default()).unwrap();
+    /// meter.set_data_only();
+    /// assert!(meter.data_only());
+    /// ```
+    pub const fn set_data_only(&mut self) {
+        self.data_only = true;
+    }
+
     /// This meter, charging no transfer quota from now on.
-    pub(crate) const fn trusted(mut self) -> Self {
+    #[must_use]
+    pub const fn trusted(mut self) -> Self {
         self.trusted = true;
         self
     }
-    pub(crate) fn add(
+    /// Charges an additive quota. Use `depth` to record a path maximum.
+    pub fn add(
         &mut self,
         bound: TransferBound,
         count: usize,
@@ -189,26 +292,23 @@ impl TransferMeter {
             .ok_or_else(|| bounded(bound))?;
         Ok(())
     }
-    pub(crate) fn depth(&mut self, depth: usize) -> Result<(), TransferError> {
+    /// Checks the path depth and records the greatest depth seen.
+    pub fn depth(&mut self, depth: usize) -> Result<(), TransferError> {
         if depth > self.limits.depth {
             return Err(bounded(TransferBound::Depth));
         }
         self.used.depth = self.used.depth.max(depth);
         Ok(())
     }
-    pub(crate) fn allocation<T>(
-        &mut self,
-        count: usize,
-    ) -> Result<(), TransferError> {
+    /// Charges the allocation layout of `count` elements of `T`.
+    pub fn allocation<T>(&mut self, count: usize) -> Result<(), TransferError> {
         let bytes = core::mem::size_of::<T>()
             .checked_mul(count)
             .ok_or_else(|| bounded(TransferBound::Allocations))?;
         self.add(TransferBound::Allocations, bytes)
     }
-    pub(crate) fn payload<T>(
-        &mut self,
-        count: usize,
-    ) -> Result<(), TransferError> {
+    /// Charges the payload layout of `count` elements of `T`.
+    pub fn payload<T>(&mut self, count: usize) -> Result<(), TransferError> {
         self.add(
             TransferBound::Payload,
             core::mem::size_of::<T>()
@@ -216,7 +316,8 @@ impl TransferMeter {
                 .ok_or_else(|| bounded(TransferBound::Payload))?,
         )
     }
-    pub(crate) fn inspect<T>(
+    /// Runs an inspection with byte and payload charges suspended.
+    pub fn inspect<T>(
         &mut self,
         inspect: impl FnOnce(&mut Self) -> Result<T, TransferError>,
     ) -> Result<T, TransferError> {
@@ -226,7 +327,8 @@ impl TransferMeter {
         self.inspecting = previous;
         result
     }
-    pub(crate) fn observe<T>(
+    /// Runs an operation while observing run reservations for transfer scratch allocations.
+    pub fn observe<T>(
         &mut self,
         operation: impl FnOnce(&mut Self) -> Result<T, TransferError>,
     ) -> Result<T, TransferError> {
@@ -249,17 +351,16 @@ impl TransferMeter {
             result
         }
     }
-    pub(crate) fn identity_work(
-        &self,
-        length: usize,
-    ) -> Result<(), TransferError> {
+    /// Charges lookup work for an identity table of the given length.
+    pub fn identity_work(&self, length: usize) -> Result<(), TransferError> {
         if self.trusted {
             return Ok(());
         }
         self.run.transfer_identity_work(length)?;
         Ok(())
     }
-    pub(crate) fn identity_insert<K, V>(
+    /// Prepays the lookup and a full tree node for a new identity.
+    pub fn identity_insert<K, V>(
         &mut self,
         length: usize,
     ) -> Result<(), TransferError> {
@@ -269,7 +370,8 @@ impl TransferMeter {
         self.allocation::<(K, V, usize, usize)>(16)
     }
 
-    pub(crate) fn grow<T>(
+    /// Grows a vector after reserving space and the work of moving its contents.
+    pub fn grow<T>(
         &mut self,
         values: &mut Vec<T>,
         additional: usize,
@@ -295,7 +397,8 @@ impl TransferMeter {
         }
         Ok(())
     }
-    pub(crate) fn work(&self, amount: usize) -> Result<(), TransferError> {
+    /// Charges logical work whose storage is accounted for separately.
+    pub fn work(&self, amount: usize) -> Result<(), TransferError> {
         if self.trusted {
             return Ok(());
         }
@@ -305,13 +408,15 @@ impl TransferMeter {
         })?;
         Ok(())
     }
-    pub(crate) fn finish(mut self) -> TransferCharges {
+    /// Collects the final counters, including shared run and allocation charges.
+    pub fn finish(mut self) -> TransferCharges {
         self.used.run = self.run.charges();
         self.used.allocations = self.allocations.used.get();
         self.used
     }
 
-    pub(crate) fn node(&self) -> Result<(), TransferError> {
+    /// Charges a graph node and its work unit.
+    pub fn node(&self) -> Result<(), TransferError> {
         if self.trusted {
             return Ok(());
         }
@@ -323,7 +428,8 @@ impl TransferMeter {
         Ok(())
     }
 
-    pub(crate) fn edges(&self, count: usize) -> Result<(), TransferError> {
+    /// Charges graph edges and their work units.
+    pub fn edges(&self, count: usize) -> Result<(), TransferError> {
         if self.trusted {
             return Ok(());
         }
@@ -335,7 +441,8 @@ impl TransferMeter {
         Ok(())
     }
 
-    pub(crate) fn scalars<T: Copy>(
+    /// Copies scalar elements after charging edges, work, packet bytes and storage.
+    pub fn scalars<T: Copy>(
         &mut self,
         values: &[T],
     ) -> Result<Vec<T>, TransferError> {
@@ -352,7 +459,8 @@ impl TransferMeter {
         Ok(values.to_vec())
     }
 
-    pub(crate) fn magnitude(
+    /// Copies an integer magnitude after charging its limb storage and work.
+    pub fn magnitude(
         &mut self,
         value: &crate::token::Magnitude,
     ) -> Result<crate::token::Magnitude, TransferError> {
@@ -371,18 +479,14 @@ impl TransferMeter {
         Ok(value.clone())
     }
 
-    pub(crate) fn text(
-        &mut self,
-        value: &str,
-    ) -> Result<String, TransferError> {
+    /// Copies text after reserving its transfer costs.
+    pub fn text(&mut self, value: &str) -> Result<String, TransferError> {
         self.reserve_text(value)?;
         Ok(String::from(value))
     }
 
-    pub(crate) fn reserve_text(
-        &mut self,
-        value: &str,
-    ) -> Result<(), TransferError> {
+    /// Reserves work, packet bytes, payload and allocation for a text copy.
+    pub fn reserve_text(&mut self, value: &str) -> Result<(), TransferError> {
         self.work(value.len())?;
         self.add(
             TransferBound::Bytes,
@@ -393,3 +497,7 @@ impl TransferMeter {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "transfer_tests.rs"]
+mod tests;

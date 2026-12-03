@@ -100,7 +100,7 @@ macro_rules! copied_scalar {
         impl Product for $ty {
             type Owned = Self;
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self> {
-                if !out.meter.data_only {
+                if !out.meter.data_only() {
                     out.meter.work(1)?;
                 }
                 let $value = self;
@@ -108,7 +108,7 @@ macro_rules! copied_scalar {
                 Ok(*self)
             }
             fn thaw(value: &mut Self, input: &mut Import<'_>) -> Result<Self> {
-                if !input.meter.data_only {
+                if !input.meter.data_only() {
                     input.meter.work(1)?;
                 }
                 let $value = &*value;
@@ -808,13 +808,13 @@ macro_rules! product_struct {
             type Owned = $frozen;
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
                 out.product(|out| {
-                    if !out.meter.data_only { out.meter.node()?; }
+                    if !out.meter.data_only() { out.meter.node()?; }
                     Ok($frozen { $($field: self.$field.freeze(out)?,)* })
                 })
             }
             fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
                 input.product(|input| {
-                    if !input.meter.data_only { input.meter.node()?; }
+                    if !input.meter.data_only() { input.meter.node()?; }
                     $(let mut $field = Owner::new(<$ty as Product>::thaw(&mut value.$field, input)?);)*
                     Ok(Self { $($field: $field.take(),)* $($($omitted: Default::default(),)+)? })
                 })
@@ -987,7 +987,7 @@ macro_rules! registry {
             }
             fn thaw(&mut self, input: &mut Import<'_>) -> Result<Local> {
                 if let Self::Big(value) = self {
-                    if !input.meter.data_only { input.meter.work(1)?; }
+                    if !input.meter.data_only() { input.meter.work(1)?; }
                     if !super::canonical_big(value.negative, &value.magnitude) {
                         return Err(invalid());
                     }
@@ -1031,7 +1031,7 @@ macro_rules! registry {
             type Owned = Ref<$original>;
             fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
                 let key = (Kind::$kind, Rc::as_ptr(self) as usize);
-                if !out.meter.data_only { out.meter.edges(1)?; }
+                if !out.meter.data_only() { out.meter.edges(1)?; }
                 out.meter.add(TransferBound::Bytes, 8)?;
                 if let Some(index) = out.find(key)? { return Ok(Ref(index, PhantomData)); }
                 let index = out.reserve(key)?;
@@ -1039,7 +1039,7 @@ macro_rules! registry {
                 Ok(Ref(index, PhantomData))
             }
             fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
-                if !input.meter.data_only { input.meter.edges(1)?; }
+                if !input.meter.data_only() { input.meter.edges(1)?; }
                 input.meter.add(TransferBound::Bytes, 8)?;
                 match input.locals.get(value.0) { Some(Local::$kind(value)) => Ok(Rc::clone(value)), _ => Err(invalid()) }
             }
@@ -1161,7 +1161,7 @@ impl<'m> Export<'m> {
         // Leaf payloads cannot enqueue another identity. Copy them immediately
         // so a wide collection of strings needs no second queue of Rc owners.
         if matches!(value, Pending::Text(_))
-            || (self.meter.data_only && matches!(value, Pending::Big(_)))
+            || (self.meter.data_only() && matches!(value, Pending::Big(_)))
         {
             let node = value.freeze(self)?;
             self.set(index, node);
@@ -1471,7 +1471,7 @@ impl<F> Graph<F> {
             let index = offset + index;
             // Data references already resolve against this child-first prefix
             // during Value::thaw. Source products can contain opaque ordinals.
-            if !input.meter.data_only {
+            if !input.meter.data_only() {
                 node.refs(&mut |child| {
                     input.meter.work(1)?;
                     let Some(child) = child else {
@@ -1630,7 +1630,7 @@ impl Data {
         meter: &mut TransferMeter,
     ) -> Result<Self> {
         use crate::value::Value;
-        meter.data_only = true;
+        meter.set_data_only();
         meter.payload::<Value>(1)?;
         meter.edges(1)?; // the root occurrence
         let mut out = Export::new(meter);
@@ -1683,10 +1683,10 @@ impl Data {
         &mut self,
         meter: &mut TransferMeter,
     ) -> Result<crate::value::Value> {
-        meter.data_only = true;
+        meter.set_data_only();
         meter.edges(1)?;
         meter.payload::<crate::value::Value>(1)?;
-        meter.run.nodes(self.nodes.len())?;
+        meter.run().nodes(self.nodes.len())?;
         self.data_depth(meter)?;
         // transfer::new already reserved the root cleanup worklist.
         let mut input = self.import(meter)?;

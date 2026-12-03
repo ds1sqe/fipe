@@ -1,6 +1,8 @@
 //! Inclusive logical accounting shared by independent preparation/event meters.
 mod error;
+/// Limits and charges for checking interfaces against declarations.
 pub mod interface;
+/// Quotas and accounting for transfers of owned graphs.
 pub mod transfer;
 
 pub use error::{Locator, PrepareError, RunError};
@@ -11,6 +13,7 @@ use core::cell::Cell;
 /// Transfer proof scratch uses bounded logical slots, not allocator telemetry.
 pub const TRANSFER_SCRATCH_SLOT: usize = 512;
 
+/// Tracks cumulative allocation reservations shared by a transfer and its proof callbacks.
 #[derive(Debug)]
 pub struct TransferAllocations {
     limit: usize,
@@ -113,6 +116,7 @@ pub struct Charges {
     pub work: u64,
 }
 
+/// Accumulates run charges and remembers the first refused bound.
 #[derive(Debug)]
 pub struct RunMeter {
     limits: RunLimits,
@@ -121,7 +125,8 @@ pub struct RunMeter {
     transfer_allocations: Option<Rc<TransferAllocations>>,
 }
 impl RunMeter {
-    pub(crate) const fn new(limits: RunLimits) -> Self {
+    /// Starts an independent run meter with all counters at zero.
+    pub const fn new(limits: RunLimits) -> Self {
         Self {
             limits,
             charges: Cell::new(Charges {
@@ -143,14 +148,12 @@ impl RunMeter {
             ..Self::new(limits)
         }
     }
-    pub(crate) const fn is_transfer(&self) -> bool {
+    /// Returns whether this run shares a transfer allocation ledger.
+    pub const fn is_transfer(&self) -> bool {
         self.transfer_allocations.is_some()
     }
     /// Counter work whose allocations have separate layout reservations.
-    pub(crate) fn transfer_charge(
-        &self,
-        amount: Charges,
-    ) -> Result<(), RunBound> {
+    pub fn transfer_charge(&self, amount: Charges) -> Result<(), RunBound> {
         let previous = self
             .transfer_allocations
             .as_ref()
@@ -163,10 +166,8 @@ impl RunMeter {
         }
         result
     }
-    pub(crate) fn transfer_allocation<T>(
-        &self,
-        count: usize,
-    ) -> Result<(), RunBound> {
+    /// Reserves the layout of `count` elements of `T` on the attached transfer ledger, if any.
+    pub fn transfer_allocation<T>(&self, count: usize) -> Result<(), RunBound> {
         if let Some(allocations) = &self.transfer_allocations {
             let bytes = core::mem::size_of::<T>()
                 .checked_mul(count)
@@ -180,7 +181,8 @@ impl RunMeter {
         }
         Ok(())
     }
-    pub(crate) fn transfer_identity_work(
+    /// Charges logarithmic lookup work for an identity table of this length.
+    pub fn transfer_identity_work(
         &self,
         length: usize,
     ) -> Result<(), RunBound> {
@@ -192,7 +194,8 @@ impl RunMeter {
             ..Charges::default()
         })
     }
-    pub(crate) fn transfer_grow<T>(
+    /// Reserves vector capacity, charging transfer storage and the work of moving existing elements.
+    pub fn transfer_grow<T>(
         &self,
         values: &mut alloc::vec::Vec<T>,
         additional: usize,
@@ -221,12 +224,12 @@ impl RunMeter {
 
     /// Whether `reserve(amount)` would succeed. Unlike a failed reserve,
     /// a misfit leaves the meter usable.
-    pub(crate) fn fits(&self, amount: Charges) -> bool {
+    pub fn fits(&self, amount: Charges) -> bool {
         self.exhausted.get().is_none() && self.proposed(amount).is_ok()
     }
 
     /// Reserve every counter atomically, before the operation or allocation.
-    pub(crate) fn reserve(&self, amount: Charges) -> Result<(), RunBound> {
+    pub fn reserve(&self, amount: Charges) -> Result<(), RunBound> {
         if let Some(bound) = self.exhausted.get() {
             return Err(bound);
         }
@@ -277,46 +280,54 @@ impl RunMeter {
                 .ok_or(RunBound::Work)?,
         })
     }
-    pub(crate) fn refuse(&self, bound: RunBound) -> RunBound {
+    /// Records a refusal and returns the first bound that exhausted the meter.
+    pub fn refuse(&self, bound: RunBound) -> RunBound {
         let bound = self.exhausted.get().unwrap_or(bound);
         self.exhausted.set(Some(bound));
         bound
     }
-    pub(crate) fn work(&self, work: u64) -> Result<(), RunBound> {
+    /// Reserves logical work units.
+    pub fn work(&self, work: u64) -> Result<(), RunBound> {
         self.reserve(Charges {
             work,
             ..Charges::default()
         })
     }
-    pub(crate) fn nodes(&self, nodes: usize) -> Result<(), RunBound> {
+    /// Reserves nodes and one work unit per node.
+    pub fn nodes(&self, nodes: usize) -> Result<(), RunBound> {
         self.reserve(Charges {
             nodes,
             work: u64::try_from(nodes).unwrap_or(u64::MAX),
             ..Charges::default()
         })
     }
-    pub(crate) fn edges(&self, edges: usize) -> Result<(), RunBound> {
+    /// Reserves edges and one work unit per edge.
+    pub fn edges(&self, edges: usize) -> Result<(), RunBound> {
         self.reserve(Charges {
             edges,
             work: u64::try_from(edges).unwrap_or(u64::MAX),
             ..Charges::default()
         })
     }
-    pub(crate) fn members(&self, members: usize) -> Result<(), RunBound> {
+    /// Reserves member visits and one work unit per visit.
+    pub fn members(&self, members: usize) -> Result<(), RunBound> {
         self.reserve(Charges {
             members,
             work: u64::try_from(members).unwrap_or(u64::MAX),
             ..Charges::default()
         })
     }
-    pub(crate) const fn charges(&self) -> Charges {
+    /// Returns the accumulated successful reservations.
+    pub const fn charges(&self) -> Charges {
         self.charges.get()
     }
-    pub(crate) const fn exhausted(&self) -> Option<RunBound> {
+    /// Returns the first refused bound, if a reservation has failed.
+    pub const fn exhausted(&self) -> Option<RunBound> {
         self.exhausted.get()
     }
 }
 
+/// Copies text after reserving one work unit per byte.
 pub fn copy_text(meter: &RunMeter, text: &str) -> Result<String, RunBound> {
     meter.work(u64::try_from(text.len()).map_err(|_| RunBound::Work)?)?;
     Ok(String::from(text))

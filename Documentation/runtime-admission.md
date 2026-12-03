@@ -814,8 +814,8 @@ Too small a limit gives `LimitExceeded`, never `InvalidProfile`.
 These are logical quotas. They do not bound CPU time, heap, stack depth or
 latency.
 
-Sources: [`RunLimits`](../src/meter.rs),
-[`RunMeter::reserve`](../src/meter.rs),
+Sources: [`RunLimits`](../base/src/meter.rs),
+[`RunMeter::reserve`](../base/src/meter.rs),
 [`CheckedSession::line`](../src/admission/producer.rs),
 [`lookup`](../src/admission/runtime.rs).
 

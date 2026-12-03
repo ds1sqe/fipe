@@ -1,6 +1,8 @@
-//! A total byte codec for frozen transfer graphs. Numbers and lengths are
-//! LEB128, strings are interned per entry in first-use order, and every
-//! read is bounds-checked: malformed input is an error, never a panic.
+//! A total byte codec for frozen transfer graphs.
+//!
+//! Numbers and lengths are LEB128, strings are interned per entry in
+//! first-use order, and every read is bounds-checked: malformed input is
+//! an error, never a panic.
 mod contract;
 pub mod sha256;
 
@@ -31,8 +33,11 @@ pub enum DecodeError {
     Thaw(crate::meter::transfer::TransferError),
 }
 
+/// Result of decoding a value from a frozen transfer graph.
 pub type Result<T> = core::result::Result<T, DecodeError>;
 
+/// Encodes values into one byte stream with a shared table of strings.
+#[derive(Default)]
 pub struct Writer {
     bytes: Vec<u8>,
     depth: usize,
@@ -45,6 +50,7 @@ pub struct Writer {
     slots: Vec<usize>,
 }
 impl Writer {
+    /// Starts an empty stream with no interned strings.
     pub const fn new() -> Self {
         Self {
             bytes: Vec::new(),
@@ -54,9 +60,11 @@ impl Writer {
             slots: Vec::new(),
         }
     }
+    /// Appends one literal byte.
     pub fn byte(&mut self, value: u8) {
         self.bytes.push(value);
     }
+    /// Writes an unsigned integer in its shortest LEB128 encoding.
     pub fn uint(&mut self, mut value: u64) {
         loop {
             let low = value.to_le_bytes()[0] & 0x7f;
@@ -68,6 +76,7 @@ impl Writer {
             self.bytes.push(low | 0x80);
         }
     }
+    /// Encodes a nested value, marking the stream as failed at the depth limit.
     pub fn nest(&mut self, put: impl FnOnce(&mut Self)) {
         if self.depth >= DEPTH {
             self.failed = true;
@@ -137,12 +146,14 @@ fn text_hash(text: &str) -> usize {
     (hash ^ (hash >> 32)) as usize
 }
 
+/// Decodes values in order and remembers previously decoded strings.
 pub struct Reader<'a> {
     bytes: &'a [u8],
     depth: usize,
     strings: Vec<String>,
 }
 impl<'a> Reader<'a> {
+    /// Starts reading at the first byte with an empty string table.
     pub const fn new(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
@@ -150,9 +161,11 @@ impl<'a> Reader<'a> {
             strings: Vec::new(),
         }
     }
+    /// Returns whether the input has been consumed completely.
     pub const fn is_empty(&self) -> bool {
         self.bytes.is_empty()
     }
+    /// Consumes the next literal byte.
     pub fn byte(&mut self) -> Result<u8> {
         let (&first, rest) =
             self.bytes.split_first().ok_or(DecodeError::Truncated)?;
@@ -178,6 +191,7 @@ impl<'a> Reader<'a> {
         }
         Err(DecodeError::Malformed)
     }
+    /// Decodes an unsigned integer that fits the platform's index size.
     pub fn size(&mut self) -> Result<usize> {
         usize::try_from(self.uint()?).map_err(|_| DecodeError::Malformed)
     }
@@ -189,6 +203,7 @@ impl<'a> Reader<'a> {
         }
         Ok(length)
     }
+    /// Decodes a nested value within the codec's depth limit.
     pub fn nest<T>(
         &mut self,
         get: impl FnOnce(&mut Self) -> Result<T>,
@@ -208,6 +223,7 @@ impl<'a> Reader<'a> {
         self.bytes = rest;
         Ok(bytes)
     }
+    /// Reads an interned string reference or introduces a UTF-8 string.
     pub fn text(&mut self) -> Result<String> {
         let index = self.size()?;
         if index > 0 {
@@ -229,6 +245,7 @@ impl<'a> Reader<'a> {
 
 /// One byte form per owned value. `get` accepts exactly what `put` writes.
 pub trait Codec: Sized {
+    /// Appends the encoded value to the stream.
     fn put(&self, out: &mut Writer);
     /// # Errors
     ///
@@ -361,6 +378,8 @@ tuple!(A:0, B:1, C:2, D:3);
 
 /// Fields in declaration order. Fields after `;` are not encoded and decode
 /// as their default; a new field fails to compile until it is listed.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! codec_struct {
     ($ty:path { $($field:tt),* $(,)? $(; $($skipped:ident),+)? }) => {
         impl $crate::codec::Codec for $ty {
@@ -382,10 +401,14 @@ macro_rules! codec_struct {
         }
     };
 }
-pub(crate) use codec_struct;
+/// Implements the codec for a struct in the listed field order.
+#[doc(hidden)]
+pub use crate::codec_struct;
 
 /// Variants in declaration order; the tag is the variant's position. The
 /// encoder's match is exhaustive, so a new variant fails to compile.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! codec_enum {
     ($ty:path { $($variant:ident $(($($item:ident),+))? $({$($field:ident),+})?),+ $(,)? }) => {
         impl $crate::codec::Codec for $ty {
@@ -426,4 +449,6 @@ macro_rules! codec_enum {
         }
     };
 }
-pub(crate) use codec_enum;
+/// Implements the codec for an enum using its variant order as tags.
+#[doc(hidden)]
+pub use crate::codec_enum;

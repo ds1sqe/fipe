@@ -28,7 +28,7 @@ pub fn source_type(
     meter: &mut TransferMeter,
     source: &Type,
 ) -> Result<SourceTypes, TransferError> {
-    if meter.trusted {
+    if meter.is_trusted() {
         // A cache entry charges nothing, and its codec refuses a type
         // nested past its bound, so a deeper one is refused here and
         // a recursive clone of a shallower one cannot exhaust the stack.
@@ -38,7 +38,7 @@ pub fn source_type(
     }
     reserve_source_type(meter, source)?;
     // The original copier independently reserves graph and work charges.
-    copy_source_type(&meter.run, source).map_err(TransferError::from)
+    copy_source_type(meter.run(), source).map_err(TransferError::from)
 }
 
 pub fn substitution(
@@ -71,7 +71,7 @@ pub fn substitution(
     let mut failure = None;
     let mut charge = |nodes: usize, edges: usize, work: u64| {
         meter
-            .run
+            .run()
             .reserve(crate::meter::Charges {
                 nodes,
                 edges,
