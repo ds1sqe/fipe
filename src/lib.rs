@@ -5,7 +5,7 @@
 extern crate alloc;
 
 pub mod admission;
-pub mod analysis;
+pub use fipe_analysis::analysis;
 pub use fipe_ast::ast;
 pub use fipe_ast::documentation;
 pub use fipe_base::artifact;
