@@ -5,6 +5,7 @@ mod docs;
 use common::pipeline::module;
 use fipe::{
     ast::{Entry, ExprId, ExprKind, Literal, Module},
+    decl::prelude_source,
     lex::lex,
     parse::{parse, Error},
     token::Source,
@@ -65,7 +66,7 @@ fn opening_module_and_formal_corpus_parse() {
     let corpus = include_str!("../Documentation/spec/02-syntax.fipe");
     let parsed = module(corpus);
     assert_eq!(Source::new(corpus).slice(parsed.span), Some(corpus));
-    let prelude = include_str!("../prelude/prelude.fipe");
+    let prelude = prelude_source();
     let parsed = module(prelude);
     assert_eq!(Source::new(prelude).slice(parsed.span), Some(prelude));
     assert!(parsed.entries.len() > 40);

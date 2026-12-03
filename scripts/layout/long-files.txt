@@ -23,7 +23,7 @@
 1901 runtime/native/src/ops/priced.rs
 1314 src/admission/cache/tests.rs
 9365 src/admission/graph.rs
-2552 src/admission/producer.rs
+2591 src/admission/producer.rs
 2999 src/admission/runtime.rs
 2595 src/admission/transfer/source.rs
 1069 src/check/evaluate.rs

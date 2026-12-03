@@ -332,7 +332,7 @@ struct LexicalContext {
 
 /// Everything inference changes. A trial reading ([`trial`]) journals
 /// its writes and is kept or restored.
-struct State {
+pub(crate) struct State {
     lexical_owner: LexicalOwner,
     lexical_resolved: Option<Rc<Resolved>>,
     lexical_frames: Vec<Rc<LexicalContext>>,
@@ -361,7 +361,7 @@ struct State {
     selected: BTreeMap<(usize, usize), crate::typed::Selected>,
     meaning_arguments: BTreeMap<(usize, usize), Vec<Type>>,
     main_lifts: Vec<bind::Lift>,
-    callee_types: BTreeMap<(usize, usize), Type>,
+    pub(crate) callee_types: BTreeMap<(usize, usize), Type>,
     rebuild_types: BTreeMap<(usize, usize), Type>,
     rebuilds: BTreeMap<(usize, usize), crate::hir::Rebuild>,
     modes: BTreeMap<(usize, usize), crate::hir::Mode>,
@@ -850,10 +850,10 @@ enum Key {
 
 /// One spot of a callee.
 #[derive(Clone, Debug)]
-struct Slot {
+pub(crate) struct Slot {
     place_kind: crate::typed::Place,
     name: Option<String>,
-    ty: Type,
+    pub(crate) ty: Type,
     default: bool,
     /// A declared default and the spot's name, in the callee's home.
     value: Option<ExprId>,
@@ -869,21 +869,21 @@ struct ContractBindingUse {
 
 /// A value about to be applied.
 #[derive(Clone, Debug)]
-struct Callee {
+pub(crate) struct Callee {
     source_contract: Option<Rc<SourceContract>>,
     contract_binding: Option<ContractBindingUse>,
     owner: Option<Type>,
-    selected: Option<crate::typed::Selected>,
+    pub(crate) selected: Option<crate::typed::Selected>,
     meanings: Vec<Type>,
     /// The whole type without a spot list; the result with one.
-    ty: Type,
-    spots: Option<Vec<Slot>>,
+    pub(crate) ty: Type,
+    pub(crate) spots: Option<Vec<Slot>>,
     /// The slot a dot fills with its head.
-    self_slot: Option<usize>,
+    pub(crate) self_slot: Option<usize>,
     /// A slot filled before application, by a dot.
     supplied: Option<(usize, Type, Span)>,
     /// Declared type parameters in order, for `name<τ…>`.
-    parameters: Vec<Type>,
+    pub(crate) parameters: Vec<Type>,
     /// The declaring module of a callee declared elsewhere.
     home: Option<Origin>,
     conversion: Option<(Type, String)>,
@@ -912,7 +912,7 @@ impl Callee {
     }
 
     /// The function type of every spot, then the result.
-    fn whole(&self) -> Type {
+    pub(crate) fn whole(&self) -> Type {
         self.spots
             .iter()
             .flatten()
@@ -952,7 +952,7 @@ impl Expected {
     }
 }
 
-struct Infer<'a> {
+pub(crate) struct Infer<'a> {
     capture_contracts: bool,
     /// Only the private original-context projector captures Prelude contracts.
     capture_intrinsics: bool,
@@ -974,13 +974,13 @@ struct Infer<'a> {
     /// The session's weak variables, `Var(0)` up to this: free in every
     /// line after the one that left them.
     weak: u32,
-    state: State,
+    pub(crate) state: State,
     items: Vec<Item>,
     /// The item groups, one per impl in order.
     groups: Vec<Group>,
     /// `Self` inside an impl body.
     self_type: Option<Type>,
-    declared_home: Option<Origin>,
+    pub(crate) declared_home: Option<Origin>,
     /// This expression's module is a completed File, with names local to it.
     checked_file_scope: Option<String>,
     /// A Prelude, command or Host expression typed for its caller: it
@@ -1142,7 +1142,7 @@ impl Infer<'_> {
 
     /// The impl members of this module, known before their lines: one
     /// group per impl, in order.
-    fn declare(&mut self) {
+    pub(crate) fn declare(&mut self) {
         let module = self.module;
         for entry in &module.entries {
             if let Entry::Item(item) = entry {
@@ -1162,7 +1162,7 @@ impl Infer<'_> {
         }
     }
 
-    fn declare_source_bindings(&mut self) {
+    pub(crate) fn declare_source_bindings(&mut self) {
         for entry in &self.module.entries {
             let Entry::Line(id) = entry else { continue };
             let ExprKind::Bind {
@@ -1627,7 +1627,7 @@ impl Infer<'_> {
         }
     }
 
-    fn finish(mut self) -> (Typed, Vec<Error>) {
+    pub(crate) fn finish(mut self) -> (Typed, Vec<Error>) {
         self.check_conversions();
         self.dots();
         self.default_literals(0, &[], &[]);
@@ -2344,7 +2344,7 @@ fn is_prelude(ty: &Type, name: &str) -> bool {
         if n.origin == Origin::Prelude && n.name == name)
 }
 
-fn last(name: &Name) -> String {
+pub(crate) fn last(name: &Name) -> String {
     name.segments.last().cloned().unwrap_or_default()
 }
 
@@ -2353,7 +2353,7 @@ fn item_span(arms: &[Arm]) -> Span {
 }
 
 impl<'a> Infer<'a> {
-    fn new(
+    pub(crate) fn new(
         module: &'a Module,
         resolved: &'a Resolved,
         declarations: &'a Declarations,
@@ -2682,8 +2682,3 @@ impl<'a> Infer<'a> {
         }
     }
 }
-
-// Proof-only preparation; a live binding adoption caller is not implemented.
-#[cfg(test)]
-#[path = "infer/publication_proof_tests.rs"]
-pub(crate) mod publication_proof;

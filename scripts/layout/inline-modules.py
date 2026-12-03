@@ -98,9 +98,6 @@ def group_names(code, start):
 
 
 def module_edges(path, src, code, modules):
-    # limits/mod.rs mounts this file with #[path = "../coverage.rs"].
-    if path == Path("src/coverage.rs"):
-        path = Path("src/limits/coverage.rs")
     parts = path.relative_to(src).with_suffix("").parts
     owner = parts[0]
     if owner not in modules:

@@ -231,12 +231,9 @@ mv src/a/x.rs src/a/x/mod.rs
 echo 'use super::super::{b::X, c};' > src/a/x/mod.rs
 printf 'a b\na c\n' > "$edges"
 expect pass "super chain to group from nested mod.rs"
-printf 'a b\na c\nlimits b\n' > "$edges"
-echo 'use super::y; use super::super::b;' > src/coverage.rs
-expect pass "coverage belongs to limits at depth two"
-echo 'limits b' >> "$edges"
+echo 'a c' >> "$edges"
 expect fail "duplicate module edge"
-printf 'a c\na b\nlimits b\n' > "$edges"
+printf 'a c\na b\n' > "$edges"
 expect fail "unsorted module edges"
 
 base

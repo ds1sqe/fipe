@@ -30,7 +30,7 @@ impl Interface {
         &self.members
     }
     /// The member at `selector` as a [`ProviderMember`] an
-    /// [`Entry`](crate::admission::Entry) can be built for, or `None` when it is out of
+    /// `admission::Entry` can be built for, or `None` when it is out of
     /// range, written Fipe code, or not from a Host or `commands` module.
     #[must_use]
     pub fn provider(&self, selector: usize) -> Option<ProviderMember> {
@@ -80,7 +80,7 @@ impl Interface {
 ///
 /// It holds its selector there and its full declared contract, ranges and
 /// `where` refinements included. Only [`Interface::provider`] makes one, so
-/// an [`Entry`](crate::admission::Entry) built for it records exactly the member it
+/// an `admission::Entry` built for it records exactly the member it
 /// serves.
 #[derive(Clone, Debug)]
 pub struct ProviderMember {

@@ -39,8 +39,6 @@ pub use crate::typed::contract::{
 #[cfg(test)]
 mod capture_requirements_tests;
 #[cfg(test)]
-mod infer_interface_startup_charge_tests;
-#[cfg(test)]
 mod resolve_transfer_resolved_tests;
 #[cfg(test)]
 mod typed_binding_transfer_head_tests;

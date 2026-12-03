@@ -540,13 +540,6 @@ pub fn check_context_bounded(
     check_mode(declarations, context, limits, true, Some(run))
 }
 
-#[cfg(test)]
-extern crate std;
-#[cfg(test)]
-std::thread_local! {
-    pub(crate) static BYPASS_RESOLUTION: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
-}
-
 fn check_mode(
     declarations: &Declarations,
     context: SourceContext<'_>,
@@ -554,12 +547,6 @@ fn check_mode(
     capture_intrinsics: bool,
     run: Option<Rc<crate::meter::RunMeter>>,
 ) -> Result<Interface, Error> {
-    #[cfg(test)]
-    let mut probes = Probes {
-        bypass: BYPASS_RESOLUTION.with(core::cell::Cell::get),
-        ..Probes::default()
-    };
-    #[cfg(not(test))]
     let mut probes = Probes::default();
     check_with(
         declarations,

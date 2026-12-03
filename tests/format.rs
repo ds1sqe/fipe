@@ -179,18 +179,21 @@ fn grouped_function_types_and_public_fields_participate_in_alignment() {
 #[test]
 fn optional_layouts_preserve_the_real_examples_and_prelude() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut paths: Vec<_> =
-        std::fs::read_dir(root.join("Documentation/examples"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == "fipe")
-            })
-            .collect();
-    paths.push(root.join("prelude/prelude.fipe"));
-    for path in paths {
-        let source = std::fs::read_to_string(&path).unwrap();
+    let examples = std::fs::read_dir(root.join("Documentation/examples"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "fipe")
+        })
+        .map(|path| {
+            let text = std::fs::read_to_string(&path).unwrap();
+            (path, text)
+        });
+    for (path, source) in examples.chain(core::iter::once((
+        "prelude".into(),
+        fipe::decl::prelude_source().into(),
+    ))) {
         for (body, pipes) in [("expanded", "indented"), ("compact", "inline")] {
             let mut options = existing::Options::default();
             for (key, value) in [

@@ -1,6 +1,13 @@
-use super::*;
-use crate::ast::{ImplMember, TypeKind};
-use crate::typed::files::FileCache;
+use crate::{
+    ast::{Entry, ImplMember, ItemKind, Module, Name, TypeKind},
+    decl::Declarations,
+    infer::{last, Callee, Error, Infer},
+    resolve::Origin,
+    token::Span,
+    typed::files::FileCache,
+    types::Type,
+};
+use alloc::vec::Vec;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -175,7 +182,7 @@ pub fn check(
     let mut checked = Vec::new();
     let mut refused = None;
     for member in members {
-        let candidates = infer.publication_members(
+        let candidates = infer.supplied_members(
             &origin,
             &last(name),
             &owner,

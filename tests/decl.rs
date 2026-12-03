@@ -2,7 +2,7 @@ mod common;
 
 use common::host::host;
 use fipe::{
-    decl::{Declarations, Kind, Namespace, Reason},
+    decl::{prelude_source, Declarations, Kind, Namespace, Reason},
     resolve::Unchecked,
     token::Source,
 };
@@ -59,7 +59,7 @@ fn prelude_declares_the_language_names() {
     };
     assert!(spots[0].default.is_some() && spots[1].default.is_some());
     assert!(spots[2].default.is_none());
-    let text = include_str!("../prelude/prelude.fipe");
+    let text = prelude_source();
     assert_eq!(
         Source::new(text).slice(prelude.module.ty(*result).unwrap().span),
         Some("Vec<a>")

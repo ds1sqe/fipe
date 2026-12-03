@@ -3,37 +3,38 @@ use crate::hir::origin::Origin;
 
 #[test]
 fn projector_rechecks_a_bound_file_and_its_expression() {
-    use crate::{
-        library::{self, Source},
-        resolve::sources::Binding,
-    };
+    use crate::resolve::sources::{Data, OwnedBinding, OwnedSource, Prepared};
     let declarations = Declarations::new();
-    let input = library::prepare_bound(
-        &[
-            Source {
-                name: "owner",
-                text: "use leaf.n\npub answer = n",
-                dependencies: &["target"],
-            },
-            Source {
-                name: "target",
-                text: "pub n = 7",
-                dependencies: &[],
-            },
-        ],
-        &["owner"],
-        &declarations,
-        library::Limits {
-            modules: 2,
-            source_bytes: 1000,
+    let sources = vec![
+        OwnedSource {
+            name: "target".into(),
+            text: "pub n = 7".into(),
+            dependencies: vec![],
         },
-        &[Binding {
-            owner: "owner",
-            local: "leaf",
-            target: "target",
+        OwnedSource {
+            name: "owner".into(),
+            text: "use leaf.n\npub answer = n".into(),
+            dependencies: vec!["target".into()],
+        },
+    ];
+    let modules = sources
+        .iter()
+        .map(|source| {
+            let module =
+                crate::parse::parse(crate::lex::lex(&source.text)).unwrap();
+            (source.name.clone(), module)
+        })
+        .collect();
+    let input = Prepared(Rc::new(Data {
+        modules,
+        sources,
+        bindings: vec![OwnedBinding {
+            owner: "owner".into(),
+            local: "leaf".into(),
+            target: "target".into(),
         }],
-    )
-    .unwrap();
+        declarations: declarations.clone(),
+    }));
     let mut meter = InterfaceMeter::new(Limits::default());
     let mut probes = Probes::default();
     let mut projector = Projector::new(

@@ -1,7 +1,10 @@
+#[cfg(test)]
+#[path = "publication_proof_tests.rs"]
+mod publication_proof;
+
 use super::*;
 use crate::ast::ItemKind;
 use crate::{
-    infer::publication_proof::{self, Checked, Failure, Refusal},
     typed::files::{DeclaredValue, FileCache},
     value::{
         resource::{ResourceDomain, ResourceType},
@@ -14,6 +17,7 @@ use alloc::{
     format,
     rc::Rc,
 };
+use publication_proof::{Checked, Failure, Refusal};
 
 const STRING_VIEW: &str =
     "pub type resource View\nimpl View {\n name: (self: Self) -> String\n}";

@@ -1,7 +1,6 @@
 //! Static facts and entry checks over the typed tree; never unification.
 use crate::hir::Projection;
 mod conditions;
-#[path = "../coverage.rs"]
 mod coverage;
 mod defaults;
 mod entry;

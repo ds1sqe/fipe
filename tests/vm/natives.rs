@@ -1,6 +1,6 @@
 use super::run::shown;
 use super::{check, lex, parse, Declarations};
-use fipe::vm::Natives;
+use fipe::{decl::prelude_source, vm::Natives};
 
 /// The labels the prelude declares: its words and its members.
 #[expect(
@@ -11,7 +11,7 @@ fn prelude_labels() -> Vec<String> {
     let mut labels = Vec::new();
     let mut in_impl = false;
     let mut in_type = false;
-    for line in include_str!("../../prelude/prelude.fipe").lines() {
+    for line in prelude_source().lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('#') || trimmed.is_empty() {
             continue;

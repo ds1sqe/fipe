@@ -888,6 +888,18 @@ impl Executable {
     /// valid interface; `LimitExceeded` when checking, lowering or
     /// compiling exceeds `limits`; `InvalidSource` when the checked
     /// source names an incompatible intrinsic.
+    ///
+    /// # Examples
+    ///
+    /// The raw script checker expects source texts in its third argument.
+    ///
+    /// ```compile_fail,E0308
+    /// use fipe::{admission::Executable, decl::Declarations, library::Prepared};
+    /// fn check(input: Prepared) {
+    ///     let _ = Executable::check_script("1", "main", input, &Declarations::new(),
+    ///         Default::default(), Default::default(), Default::default());
+    /// }
+    /// ```
     pub fn check_script(
         source: &str,
         home: &str,
@@ -917,6 +929,21 @@ impl Executable {
     ///
     /// As for [`Self::check_script`]. A raw stem equal to a selected
     /// prepared source is refused with `InvalidSource` before parsing.
+    ///
+    /// # Examples
+    ///
+    /// The checked script and session constructors retain the original source context.
+    ///
+    /// ```
+    /// use fipe::{admission::{CheckedSession, Executable}, library::Prepared};
+    /// fn check(input: Prepared) -> Result<(), fipe::admission::PrepareError> {
+    ///     Executable::check_prepared_script("1", "main", vec![], &input,
+    ///         Default::default(), Default::default(), Default::default())?;
+    ///     CheckedSession::with_prepared(input, Default::default(),
+    ///         Default::default(), Default::default())?;
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn check_prepared_script(
         source: &str,
         home: &str,
@@ -1554,6 +1581,18 @@ impl CheckedSession {
     ///
     /// `InvalidDeclarations` when the host declarations do not form a valid
     /// interface, or `LimitExceeded` when checking them exceeds `limits`.
+    ///
+    /// # Examples
+    ///
+    /// The raw session constructor expects declarations in its first argument.
+    ///
+    /// ```compile_fail,E0308
+    /// use fipe::{admission::CheckedSession, library::Prepared};
+    /// fn session(input: Prepared) {
+    ///     let _ = CheckedSession::new(input, Default::default(),
+    ///         Default::default(), Default::default());
+    /// }
+    /// ```
     pub fn new(
         declarations: crate::decl::Declarations,
         options: check::Options,
