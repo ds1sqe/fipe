@@ -7,14 +7,17 @@
 //! its tag. Each returns a [`Reason`] where the language Faults.
 pub mod arith;
 mod codec;
-pub(crate) mod copy;
-pub(crate) mod current;
+#[doc(hidden)]
+pub mod copy;
+#[doc(hidden)]
+pub mod current;
 mod fault_description;
 pub mod float;
 pub mod resource;
 pub mod structural;
 pub mod text;
-pub(crate) mod typework;
+#[doc(hidden)]
+pub mod typework;
 
 use crate::{hir, token::Magnitude};
 use alloc::{rc::Rc, string::String, vec::Vec};
@@ -98,14 +101,17 @@ pub struct Packed {
     association: Option<Rc<PackAssociation>>,
 }
 #[derive(Debug)]
-pub(crate) struct PackAssociation {
-    pub(crate) bindings: Vec<(usize, Rc<()>)>,
+#[doc(hidden)]
+pub struct PackAssociation {
+    pub bindings: Vec<(usize, Rc<()>)>,
 }
 impl Packed {
     /// Only authenticated transfer reconstruction may restore these already
     /// validated roots and their shared association. This mints no resource or
     /// checked association from descriptive type equality.
-    pub(crate) const fn transfer_roots(
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn transfer_roots(
         source: Rc<Meaning>,
         target: Rc<Meaning>,
         value: Value,
@@ -134,7 +140,9 @@ impl Packed {
             value,
         )
     }
-    pub(crate) fn data_roots(
+    #[doc(hidden)]
+    #[must_use]
+    pub fn data_roots(
         source: Rc<Meaning>,
         target: Rc<Meaning>,
         value: &Value,
@@ -146,7 +154,8 @@ impl Packed {
         })
         .unwrap_or_else(|never| match never {})
     }
-    pub(crate) fn data_roots_with<E>(
+    #[doc(hidden)]
+    pub fn data_roots_with<E>(
         source: Rc<Meaning>,
         target: Rc<Meaning>,
         value: &Value,
@@ -178,13 +187,19 @@ impl Packed {
     pub const fn value(&self) -> &Value {
         &self.value
     }
-    pub(crate) fn roots(&self) -> (Rc<Meaning>, Rc<Meaning>) {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn roots(&self) -> (Rc<Meaning>, Rc<Meaning>) {
         (Rc::clone(&self.source), Rc::clone(&self.target))
     }
-    pub(crate) fn association(&self) -> Option<&PackAssociation> {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn association(&self) -> Option<&PackAssociation> {
         self.association.as_deref()
     }
-    pub(crate) fn checked(
+    #[doc(hidden)]
+    #[must_use]
+    pub fn checked(
         source: hir::Type,
         target: hir::Type,
         value: Value,

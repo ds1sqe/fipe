@@ -9,16 +9,17 @@ use core::fmt;
 
 /// Iteratively release only last-owned value containers; shared aliases stay intact.
 #[derive(Default)]
-pub(crate) struct Values(pub(crate) Vec<Value>);
+#[doc(hidden)]
+pub struct Values(pub Vec<Value>);
 impl Values {
-    pub(crate) fn take(&mut self, index: usize) -> Value {
+    pub fn take(&mut self, index: usize) -> Value {
         core::mem::replace(&mut self.0[index], Value::Unit)
     }
-    pub(crate) fn drain(value: Value) {
+    pub fn drain(value: Value) {
         drop(Self(alloc::vec![value]));
     }
     /// Drain a final container field without cloning any strong alias.
-    pub(crate) fn shared(values: &mut Rc<Vec<Value>>) {
+    pub fn shared(values: &mut Rc<Vec<Value>>) {
         if Rc::strong_count(values) == 1 {
             // make_mut only detaches Weak pointers here; the Vec is moved, not cloned.
             drop(Self(core::mem::take(Rc::make_mut(values))));
@@ -114,7 +115,7 @@ impl fmt::Debug for ResourceDomain {
 
 /// An exact checked resource type, independent of later table mutation.
 #[derive(Clone)]
-pub struct ResourceType(pub(crate) Rc<Descriptor>);
+pub struct ResourceType(#[doc(hidden)] pub Rc<Descriptor>);
 /// A pointer-like reference whose hidden entry key is interpreted only by its Host.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ResourceRef {
@@ -195,9 +196,10 @@ impl fmt::Display for ResourceError {
     }
 }
 impl core::error::Error for ResourceError {}
-pub(crate) struct Descriptor {
-    pub(crate) root: Forest,
-    pub(crate) stamps: Vec<Rc<()>>,
+#[doc(hidden)]
+pub struct Descriptor {
+    pub root: Forest,
+    pub stamps: Vec<Rc<()>>,
 }
 impl ResourceType {
     /// Find an already materialized, marked, zero-parameter checked type.
@@ -312,7 +314,8 @@ impl PartialEq for ResourceType {
 impl Eq for ResourceType {}
 
 /// Borrowed memo traversal, shared by trusted data construction and VM admission.
-pub(crate) fn data_only<E>(
+#[doc(hidden)]
+pub fn data_only<E>(
     value: &Value,
     pay: &mut impl FnMut(u64) -> Result<(), E>,
 ) -> Result<bool, E> {
@@ -328,7 +331,8 @@ pub(crate) fn logical_data_only<E>(
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum DataCharge {
+#[doc(hidden)]
+pub enum DataCharge {
     Visit,
     Allocation,
     Edges,
@@ -356,7 +360,8 @@ fn scan_data<E>(
 
 /// The same structural scan with explicit accounting before visited/queue growth.
 /// Bounded visits use scalar allocation keys and paid lookups, never Value Eq.
-pub(crate) fn bounded_data_only<E>(
+#[doc(hidden)]
+pub fn bounded_data_only<E>(
     value: &Value,
     charge: &mut impl FnMut(DataCharge, u64) -> Result<(), E>,
     logical: bool,
@@ -377,7 +382,8 @@ fn scan_data_mode<E>(
 
 /// Visit transparent Core values, including Packed payloads and closure fields.
 /// Native resource payloads remain opaque. This shares the data-domain worklist.
-pub(crate) fn bounded_values<'a, E>(
+#[doc(hidden)]
+pub fn bounded_values<'a, E>(
     value: &'a Value,
     charge: &mut impl FnMut(DataCharge, u64) -> Result<(), E>,
     visit: &mut impl FnMut(&'a Value) -> Result<(), E>,

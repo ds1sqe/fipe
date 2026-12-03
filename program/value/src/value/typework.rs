@@ -13,6 +13,7 @@ pub struct Work {
     ordinary_resources: bool,
 }
 impl Work {
+    #[must_use]
     pub const fn new(left: Option<u64>) -> Self {
         Self {
             left: Cell::new(left),
@@ -35,6 +36,7 @@ impl Work {
             ordinary_resources: false,
         }
     }
+    #[must_use]
     pub const fn with_pricing(mut self, ordinary: bool) -> Self {
         self.ordinary_resources = ordinary;
         self
@@ -60,6 +62,7 @@ impl Work {
         self.admission.is_some()
     }
     /// Proof quotas are shared, while original VM fuel remains independent.
+    #[must_use]
     pub fn independent(&self) -> Self {
         self.admission
             .as_ref()

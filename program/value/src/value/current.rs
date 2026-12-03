@@ -113,6 +113,7 @@ pub fn data_charge(
     }
 }
 
+#[must_use]
 pub fn allocation(value: &Value) -> Option<(u8, usize)> {
     Some(match value {
         Value::Seq(x) => (0, Rc::as_ptr(x) as usize),

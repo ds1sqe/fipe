@@ -24,16 +24,16 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../../../program/hir/src/hir/owned.rs"),
     ),
     (
-        "src/value/current.rs",
-        include_str!("../../../src/value/current.rs"),
+        "program/value/src/value/current.rs",
+        include_str!("../../../program/value/src/value/current.rs"),
     ),
     (
-        "src/value/resource.rs",
-        include_str!("../../../src/value/resource.rs"),
+        "program/value/src/value/resource.rs",
+        include_str!("../../../program/value/src/value/resource.rs"),
     ),
     (
-        "src/value/typework.rs",
-        include_str!("../../../src/value/typework.rs"),
+        "program/value/src/value/typework.rs",
+        include_str!("../../../program/value/src/value/typework.rs"),
     ),
     (
         "src/vm/assign.rs",

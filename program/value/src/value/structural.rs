@@ -149,7 +149,8 @@ pub fn show<'a>(value: &'a Value, tables: &'a hir::Tables) -> String {
 
 /// The same spelling with reservations before traversal, temporary formatting,
 /// and output growth. The caller supplies its preparation or event meter.
-pub(crate) fn show_with<'a>(
+#[doc(hidden)]
+pub fn show_with<'a>(
     value: &'a Value,
     tables: &'a hir::Tables,
     charge: &mut impl FnMut(crate::meter::Charges) -> Result<(), Reason>,
@@ -323,7 +324,8 @@ fn show_impl<'a>(
 
 /// The leaf constructed by structural defaulting, after VM row selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DefaultLeaf {
+#[doc(hidden)]
+pub enum DefaultLeaf {
     Unit,
     Integer,
     F32,
@@ -333,7 +335,8 @@ pub(crate) enum DefaultLeaf {
     Record { meaning: usize, constructor: usize },
 }
 
-pub(crate) fn default_leaf(
+#[doc(hidden)]
+pub fn default_leaf(
     ty: &hir::Type,
     tables: &hir::Tables,
     prelude: &Prelude,
@@ -452,10 +455,9 @@ pub fn default(
 }
 
 /// Legacy nominal ordering, or payload ordering for one structural source.
-pub(crate) fn packed_order(
-    a: &super::Packed,
-    b: &super::Packed,
-) -> Option<Ordering> {
+#[doc(hidden)]
+#[must_use]
+pub fn packed_order(a: &super::Packed, b: &super::Packed) -> Option<Ordering> {
     match (a.source_type(), b.source_type()) {
         (
             hir::Type::Meaning { index: a, .. },

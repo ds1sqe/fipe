@@ -8,7 +8,7 @@ use crate::value::typework;
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 
 impl Copier {
-    pub(crate) fn meaning(
+    pub fn meaning(
         &self,
         meaning: &hir::Meaning,
     ) -> Result<hir::Meaning, RunBound> {
@@ -47,7 +47,7 @@ impl Copier {
         }
         Ok(owner.0.meanings.pop().expect("one meaning"))
     }
-    pub(crate) fn slot(&self, slot: &hir::Slot) -> Result<hir::Slot, RunBound> {
+    pub fn slot(&self, slot: &hir::Slot) -> Result<hir::Slot, RunBound> {
         self.meter.nodes(1)?;
         let parameters = self.scalars(&slot.parameters)?;
         let hidden = self.scalars(&slot.hidden)?;
@@ -59,7 +59,7 @@ impl Copier {
             name: slot.name,
         })
     }
-    pub(crate) fn node(&self, node: &hir::Node) -> Result<hir::Node, RunBound> {
+    pub fn node(&self, node: &hir::Node) -> Result<hir::Node, RunBound> {
         self.meter.nodes(1)?;
         let mut ty = typework::copy_type(&node.ty, &self.meter)?;
         let kind = self.kind(&node.kind)?;
@@ -77,7 +77,7 @@ impl Copier {
         clippy::too_many_lines,
         reason = "copies every table field in declaration order under one meter"
     )]
-    pub(crate) fn tables(
+    pub fn tables(
         &self,
         original: &hir::Tables,
     ) -> Result<hir::Tables, RunBound> {
@@ -220,7 +220,7 @@ impl Copier {
 }
 
 #[derive(Default)]
-pub struct Constants(pub(crate) Vec<hir::Constant>);
+pub struct Constants(pub Vec<hir::Constant>);
 impl Drop for Constants {
     fn drop(&mut self) {
         while let Some(constant) = self.0.pop() {
@@ -355,7 +355,7 @@ impl Copier {
 
 /// Own partially built tables until every fallible reservation succeeds.
 /// Any failed deep copy destroys its accumulated recursive syntax iteratively.
-pub struct TableCopy(pub(crate) hir::Tables);
+pub struct TableCopy(pub hir::Tables);
 impl Drop for TableCopy {
     fn drop(&mut self) {
         let tables = &mut self.0;

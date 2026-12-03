@@ -17,10 +17,10 @@ pub fn prepare_error(error: Error, meter: &RunMeter) -> PrepareError {
 }
 
 pub struct Copier {
-    pub(crate) meter: Rc<RunMeter>,
+    pub meter: Rc<RunMeter>,
 }
 impl Copier {
-    pub(crate) fn operation(
+    pub fn operation(
         &self,
         operation: &hir::host::Operation,
     ) -> Result<hir::host::Operation, RunBound> {
@@ -52,13 +52,13 @@ impl Copier {
                 .collect(),
         })
     }
-    pub(crate) fn ty(&self, ty: &hir::Type) -> Result<hir::Type, RunBound> {
+    pub fn ty(&self, ty: &hir::Type) -> Result<hir::Type, RunBound> {
         Ok(typework::copy_type(ty, &self.meter)?
             .0
             .pop()
             .expect("one copied type"))
     }
-    pub(crate) fn types(
+    pub fn types(
         &self,
         types: &[hir::Type],
     ) -> Result<Vec<hir::Type>, RunBound> {
@@ -81,14 +81,11 @@ impl Copier {
     fn text(&self, text: &str) -> Result<String, RunBound> {
         crate::meter::copy_text(&self.meter, text)
     }
-    pub(crate) fn scalars<T: Clone>(
-        &self,
-        values: &[T],
-    ) -> Result<Vec<T>, RunBound> {
+    pub fn scalars<T: Clone>(&self, values: &[T]) -> Result<Vec<T>, RunBound> {
         self.meter.edges(values.len())?;
         Ok(values.to_vec())
     }
-    pub(crate) fn implementation(
+    pub fn implementation(
         &self,
         target: &hir::Implementation,
     ) -> Result<hir::Implementation, RunBound> {
@@ -114,7 +111,7 @@ impl Copier {
             }
         })
     }
-    pub(crate) fn row(
+    pub fn row(
         &self,
         row: &hir::DispatchRow,
     ) -> Result<hir::DispatchRow, RunBound> {
@@ -187,7 +184,7 @@ impl Copier {
         clippy::too_many_lines,
         reason = "one worklist copy with an arm per pattern variant"
     )]
-    pub(crate) fn pattern(
+    pub fn pattern(
         &self,
         root: &hir::Pattern,
     ) -> Result<hir::Pattern, RunBound> {
@@ -562,7 +559,7 @@ impl Drop for Arms {
 }
 
 #[derive(Default)]
-pub struct Patterns(pub(crate) Vec<hir::Pattern>);
+pub struct Patterns(pub Vec<hir::Pattern>);
 impl Drop for Patterns {
     fn drop(&mut self) {
         while let Some(pattern) = self.0.pop() {
