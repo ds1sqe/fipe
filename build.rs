@@ -2,8 +2,7 @@
 //! build configuration. Cache entries carry it, so an entry from
 //! another source tree, compiler, target, profile, flag set or feature set
 //! misses.
-#[path = "base/src/codec/sha256.rs"]
-mod sha256;
+use fipe_base::codec::sha256;
 
 use std::{env, fs, path::Path, process::Command};
 

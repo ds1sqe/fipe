@@ -35,6 +35,9 @@ fipe-session.workspace = true
 fipe-analysis.workspace = true
 fipe-admit.workspace = true
 
+[build-dependencies]
+fipe-base.workspace = true
+
 [lints]
 workspace = true
 
