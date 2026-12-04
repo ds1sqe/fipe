@@ -13,9 +13,9 @@
 //! backend's equivalence suite runs on either object.
 #![forbid(unsafe_code)]
 
-use fipe::{
-    hir,
-    mir::{self, Callee, Operand, Program, Rvalue, Statement, Terminator},
+use fipe_hir::hir;
+use fipe_mir::mir::{
+    self, Callee, Operand, Program, Rvalue, Statement, Terminator,
 };
 use std::{fmt, fmt::Write as _, io, path::Path, process::Command};
 
@@ -54,7 +54,10 @@ declare i32 @rt_init(i64)
 /// # Examples
 ///
 /// ```
-/// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
+/// use fipe_check::check;
+/// use fipe_semantic::decl::Declarations;
+/// use fipe_lex::lex::lex;
+/// use fipe_parse::parse::parse;
 /// use fipe_native::codec::NativeInput;
 /// use fipe_codegen_llvm::module;
 ///

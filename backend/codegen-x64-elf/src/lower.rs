@@ -14,9 +14,9 @@ use crate::{
     elf::{Object, Relocation, RelocationKind, Section, Symbol},
     x64::{self, Cond, Function, Inst, Label, Reg},
 };
-use fipe::{
-    hir,
-    mir::{self, Callee, Operand, Program, Rvalue, Statement, Terminator},
+use fipe_hir::hir;
+use fipe_mir::mir::{
+    self, Callee, Operand, Program, Rvalue, Statement, Terminator,
 };
 use std::fmt::Write;
 
@@ -32,7 +32,10 @@ const SLOT: i32 = 16;
 /// # Examples
 ///
 /// ```
-/// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
+/// use fipe_check::check;
+/// use fipe_semantic::decl::Declarations;
+/// use fipe_lex::lex::lex;
+/// use fipe_parse::parse::parse;
 /// use fipe_native::codec::NativeInput;
 /// use fipe_codegen_x64_elf::lower::lower;
 ///
@@ -106,7 +109,10 @@ fn main(program: &Program) -> Function {
 /// # Examples
 ///
 /// ```
-/// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
+/// use fipe_check::check;
+/// use fipe_semantic::decl::Declarations;
+/// use fipe_lex::lex::lex;
+/// use fipe_parse::parse::parse;
 /// use fipe_native::codec::NativeInput;
 /// use fipe_codegen_x64_elf::lower::object;
 ///
@@ -169,7 +175,10 @@ pub fn object(program: &Program, unit: &[u8]) -> Object {
 /// # Examples
 ///
 /// ```
-/// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
+/// use fipe_check::check;
+/// use fipe_semantic::decl::Declarations;
+/// use fipe_lex::lex::lex;
+/// use fipe_parse::parse::parse;
 /// use fipe_native::codec::NativeInput;
 /// use fipe_codegen_x64_elf::lower::listing;
 ///

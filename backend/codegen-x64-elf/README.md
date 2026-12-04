@@ -8,8 +8,9 @@ against the runtime (`fipe-native-runtime`, in `../../runtime/native/`), which h
 value operations the machine code calls. The VM is the oracle: a
 native run's observation and charged units equal the VM's.
 
-Both packages depend on `fipe` and use `fipe-codegen-core` for operand
-layout. The [native driver](../../runtime/native-unit/README.md) owns the
+The backend depends on `fipe-hir` and `fipe-mir`, and the runtime depends
+on `fipe`. Both packages use `fipe-codegen-core` for operand layout.
+The [native driver](../../runtime/native-unit/README.md) owns the
 unit codec and the `fipe-native build` command. The core language crate
 depends on neither backend nor runtime. Target: x86-64 Linux, SysV ABI. Toolchain: Rust 1.98.1 or newer
 and `cc` (GCC or Clang) with libc.
@@ -109,7 +110,7 @@ In a payload:
 
 Indices (declarations, `with` keys, meanings, constructors,
 namespaces, nodes) are positions in the checked program's tables
-(`fipe::hir::Tables`); a host built on the `fipe` crate compiles the
+(`fipe_hir::hir::Tables`). A host built on the `fipe` crate compiles the
 same unit to read them.
 
 **Value**, a tag number then its payload:

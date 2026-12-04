@@ -1,11 +1,15 @@
 //! The IR module of a program: its functions and data, and an object
 //! `clang` compiles from it. Equivalence with the VM is the native
 //! backend's suite, run with `FIPE_BACKEND=llvm` (README §Checks).
-use fipe::{check, decl::Declarations, lex::lex, parse::parse};
+use fipe_check::check;
+use fipe_lex::lex::lex;
+use fipe_mir::mir;
 use fipe_native::codec::NativeInput;
+use fipe_parse::parse::parse;
+use fipe_semantic::decl::Declarations;
 use std::path::Path;
 
-fn program(source: &str) -> fipe::mir::Program {
+fn program(source: &str) -> mir::Program {
     let module = parse(lex(source)).unwrap();
     let unit = check::check(
         &module,
@@ -14,7 +18,7 @@ fn program(source: &str) -> fipe::mir::Program {
         check::Options::default(),
     )
     .unwrap();
-    fipe::check::program(&unit)
+    check::program(&unit)
 }
 
 #[test]
@@ -59,7 +63,7 @@ fn resource_program_module_refuses_private_unused_declarations() {
     let checked =
         check::check(&main, &declarations, &[], check::Options::default())
             .unwrap();
-    let program = fipe::check::program(&checked);
+    let program = check::program(&checked);
     assert!(program.tables.borrow().has_resources);
     assert!(program
         .tables

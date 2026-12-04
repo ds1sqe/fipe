@@ -1,6 +1,13 @@
 //! Compiler-owned transport and VM prices with unused resource declarations.
-use fipe::embed::{Outcome, Reply};
+use fipe_check::check;
+use fipe_embed::embed::{Outcome, Reply};
+use fipe_lex::lex;
+use fipe_library::library;
+use fipe_mir::mir;
 use fipe_native::codec::{Frame, Unit};
+use fipe_parse::parse;
+use fipe_semantic::decl;
+use fipe_value::value;
 use std::{
     io::{Read, Write},
     path::Path,
@@ -16,7 +23,7 @@ fn header(directory: &str, time: bool) -> Vec<(String, String)> {
     .unwrap();
     if time {
         host.extend(
-            fipe::library::time::DECLARATIONS
+            library::time::DECLARATIONS
                 .iter()
                 .map(|(name, source)| (name.to_string(), source.to_string())),
         );
@@ -25,7 +32,7 @@ fn header(directory: &str, time: bool) -> Vec<(String, String)> {
 }
 
 fn vm(
-    program: &fipe::check::Standalone,
+    program: &check::Standalone,
     budget: Option<u64>,
 ) -> (String, u64, usize) {
     program.with_data_machine(budget, |_, machine| {
@@ -174,13 +181,13 @@ fn standalone_emitters_check_transport() {
         .is_ok());
     let source = "use api\napi.get ()";
     let (_, text) = &host[0];
-    let mut declarations = fipe::decl::Declarations::new();
+    let mut declarations = decl::Declarations::new();
     declarations.module("api", text).unwrap();
-    let code = fipe::check::Standalone::check(
-        &fipe::parse::parse(fipe::lex::lex(source)).unwrap(),
+    let code = check::Standalone::check(
+        &parse::parse(lex::lex(source)).unwrap(),
         &declarations,
         &[],
-        fipe::check::Options::default(),
+        check::Options::default(),
         None,
     )
     .unwrap();
@@ -259,7 +266,7 @@ fn carried_drift_fixtures_pay_the_full_price_natively() {
             let code = unit.standalone().unwrap();
             assert_eq!(
                 code.native_route(&[]),
-                Ok(fipe::check::NativeRoute::Carried),
+                Ok(check::NativeRoute::Carried),
                 "{name}"
             );
             assert_eq!(vm(&code, None).1, expected, "{name}");
@@ -281,9 +288,9 @@ fn carried_drift_fixtures_pay_the_full_price_natively() {
         let replies = if name == "functions" {
             checked.inspect(|program| {
                 let tables = program.tables.borrow();
-                let prelude = fipe::value::Prelude::new(&tables);
-                let read = prelude.ok(fipe::value::Value::text("./"));
-                vec![read, fipe::value::Value::seq(Vec::new())]
+                let prelude = value::Prelude::new(&tables);
+                let read = prelude.ok(value::Value::text("./"));
+                vec![read, value::Value::seq(Vec::new())]
             })
         } else {
             Vec::new()
@@ -318,9 +325,9 @@ fn carried_drift_fixtures_pay_the_full_price_natively() {
 /// The VM's full charge for `program` under the std host's answers:
 /// `input` applied to the last line, each host call answered in turn.
 fn answered(
-    program: &fipe::check::Standalone,
-    input: Option<fipe::value::Value>,
-    mut replies: Vec<fipe::value::Value>,
+    program: &check::Standalone,
+    input: Option<value::Value>,
+    mut replies: Vec<value::Value>,
 ) -> u64 {
     program.with_machine(None, |_, machine| {
         let mut outcome = machine.start(input).unwrap();
@@ -340,7 +347,7 @@ fn answered(
 /// full price natively, for a data member's reply and the std input.
 #[test]
 fn carried_replies_and_input_pay_the_full_price_natively() {
-    use fipe::value::Value;
+    use fipe_value::value::Value;
     let header = header("../../adaptor/host/host/decl", true);
     let replies = "use cli\nf: time_types.Instant -> Integer = _ => 1\n\
         (cli.args, cli.env \"FIPE_UNSET_PROBE\")\n";
@@ -350,13 +357,10 @@ fn carried_replies_and_input_pay_the_full_price_natively() {
         let (unit, code) =
             Unit::new_checked(main, header.clone(), vec![]).unwrap();
         let checked = unit.standalone().unwrap();
-        assert_eq!(
-            checked.native_route(&[]),
-            Ok(fipe::check::NativeRoute::Carried)
-        );
+        assert_eq!(checked.native_route(&[]), Ok(check::NativeRoute::Carried));
         let price = checked.inspect(|program| {
             let tables = program.tables.borrow();
-            let prelude = fipe::value::Prelude::new(&tables);
+            let prelude = value::Prelude::new(&tables);
             if name == "replies" {
                 vec![Value::seq(Vec::new()), prelude.nothing()]
             } else {
@@ -394,7 +398,7 @@ fn carried_replies_and_input_pay_the_full_price_natively() {
 /// the host, at the VM's full price natively.
 #[test]
 fn issued_resources_run_natively_at_the_vm_price() {
-    use fipe::value::{
+    use fipe_value::value::{
         resource::{ResourceDomain, ResourceType},
         Value,
     };
@@ -417,20 +421,14 @@ fn issued_resources_run_natively_at_the_vm_price() {
         let (unit, code) =
             Unit::new_checked(main, header.clone(), vec![]).unwrap();
         let checked = unit.standalone().unwrap();
-        assert_eq!(
-            checked.native_route(&[]),
-            Ok(fipe::check::NativeRoute::Carried)
-        );
+        assert_eq!(checked.native_route(&[]), Ok(check::NativeRoute::Carried));
         let packs = checked.inspect(|program| {
             program.bodies.iter().any(|body| {
                 body.blocks.iter().any(|block| {
                     block.statements.iter().any(|statement| {
                         matches!(
                             statement,
-                            fipe::mir::Statement::Assign(
-                                _,
-                                fipe::mir::Rvalue::Pack { .. }
-                            )
+                            mir::Statement::Assign(_, mir::Rvalue::Pack { .. })
                         )
                     })
                 })
@@ -450,7 +448,7 @@ fn issued_resources_run_natively_at_the_vm_price() {
                     }
                     Outcome::Request(_) => {
                         let tables = program.tables.borrow();
-                        let prelude = fipe::value::Prelude::new(&tables);
+                        let prelude = value::Prelude::new(&tables);
                         let reply = if calls == 0 {
                             let ty = ResourceType::registered(
                                 &tables,

@@ -165,19 +165,36 @@ dependencies = [
 name = "fipe-codegen-llvm"
 version = "0.2.3-dev"
 dependencies = [
- "fipe",
+ "fipe-check",
  "fipe-codegen-core",
+ "fipe-hir",
+ "fipe-lex",
+ "fipe-mir",
  "fipe-native",
+ "fipe-parse",
+ "fipe-semantic",
 ]
 
 [[package]]
 name = "fipe-codegen-x64-elf"
 version = "0.2.3-dev"
 dependencies = [
- "fipe",
+ "fipe-ast",
+ "fipe-base",
+ "fipe-check",
  "fipe-codegen-core",
  "fipe-codegen-llvm",
+ "fipe-embed",
+ "fipe-hir",
+ "fipe-lex",
+ "fipe-library",
+ "fipe-mir",
  "fipe-native",
+ "fipe-parse",
+ "fipe-semantic",
+ "fipe-session",
+ "fipe-value",
+ "fipe-vm",
 ]
 
 [[package]]

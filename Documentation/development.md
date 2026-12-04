@@ -161,10 +161,10 @@ reviewed delivery requires explicit authorization.
 
 ## Package boundaries
 
-`fipe` owns language rules and depends only on its pipeline crates. Hosts
-and tools depend on it. `fipe-native` holds the native unit codec and the
-`fipe-native build` binary. Both code generators and the native runtime
-use `fipe-codegen-core` for operand layout.
+`fipe` owns language rules and depends only on its pipeline crates.
+`fipe-host` and `fipe-cli` depend on it. `fipe-native` holds the native
+unit codec and the `fipe-native build` binary. Both code generators and
+the native runtime use `fipe-codegen-core` for operand layout.
 
 A published package must contain everything needed to compile it. In any file
 the archive ships, `#[path]`, `include!` and `include_str!` must stay within the

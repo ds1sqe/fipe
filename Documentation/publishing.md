@@ -57,13 +57,13 @@ packages. Packages on the same line can be published in any order.
 3. `fipe-lex`, `fipe-value`
 4. `fipe-mir`, `fipe-parse`
 5. `fipe-codegen-core`, `fipe-compile`, `fipe-embed`, `fipe-format`, `fipe-semantic`
-6. `fipe-capture`, `fipe-lowering`, `fipe-program`, `fipe-vm`
+6. `fipe-capture`, `fipe-codegen-llvm`, `fipe-codegen-x64-elf`, `fipe-lowering`, `fipe-program`, `fipe-vm`
 7. `fipe-check`
 8. `fipe-analysis`, `fipe-library`
 9. `fipe-session`
 10. `fipe-admit`
 11. `fipe`
-12. `fipe-codegen-llvm`, `fipe-codegen-x64-elf`, `fipe-ffi`, `fipe-host-runtime`, `fipe-repl-core`
+12. `fipe-ffi`, `fipe-host-runtime`, `fipe-repl-core`
 13. `fipe-host`, `fipe-repl`
 14. `fipe-dap`, `fipe-lsp`, `fipe-native`
 15. `fipe-cli`, `fipe-native-runtime`

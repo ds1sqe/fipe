@@ -10,10 +10,15 @@ include = ["/src/**", "/build.rs", "/README.md", "/LICENSE-*", "/Cargo.lock"]
 
 [dependencies]
 fipe-codegen-core.workspace = true
-fipe.workspace = true
+fipe-hir.workspace = true
+fipe-mir.workspace = true
 
 [dev-dependencies]
 fipe-native = { path = "../../runtime/native-unit" }
+fipe-check.workspace = true
+fipe-lex.workspace = true
+fipe-parse.workspace = true
+fipe-semantic.workspace = true
 
 [lints]
 workspace = true

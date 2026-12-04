@@ -5,6 +5,7 @@ mod runtime;
 pub use runtime::runtime;
 
 use fipe_codegen_x64_elf::{elf, link, lower};
+use fipe_mir::mir;
 use fipe_native::codec::{self, NativeInput, Recorded, Unit};
 use std::{
     path::{Path, PathBuf},
@@ -60,10 +61,7 @@ pub fn executable(
 }
 
 /// Raw MIR with resources must receive the same refusal at each native entry.
-pub fn assert_native_emitters_refuse(
-    program: &fipe::mir::Program,
-    expected: &str,
-) {
+pub fn assert_native_emitters_refuse(program: &mir::Program, expected: &str) {
     assert_eq!(
         program.with_native_transport(lower::lower).unwrap_err(),
         expected

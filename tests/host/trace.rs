@@ -3,13 +3,12 @@
 //! as line:column in the source it names; then each host call with its
 //! arguments, the `with` environment open at the call and the reply, in
 //! order; then the success and error output, each as one quoted line.
-use fipe::{
-    embed::{Reply, Request},
-    hir::Tables,
-    token::Source,
-    value::structural::show,
-    vm::{Fault, Observation},
-};
+use fipe_base::token::Source;
+use fipe_embed::embed::{Reply, Request};
+use fipe_hir::hir::Tables;
+use fipe_semantic::decl;
+use fipe_value::value::structural::show;
+use fipe_vm::vm::{Fault, Observation};
 use std::fmt::Write as _;
 
 /// The text of each source a Fault may name, by namespace: the
@@ -29,7 +28,7 @@ impl<'a> Sources<'a> {
 
     fn text(&self, namespace: &str) -> &str {
         if namespace == "prelude" {
-            return fipe::decl::prelude_source();
+            return decl::prelude_source();
         }
         let host = [
             ("commands", include_str!("../fixtures/host/commands.fipe")),

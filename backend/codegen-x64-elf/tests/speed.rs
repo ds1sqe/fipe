@@ -4,8 +4,10 @@
 //! run it by hand in release:
 //! `cargo test --release --locked --offline --test speed -- --ignored
 //! --nocapture`.
-use fipe::{embed::Outcome, value::structural::show, vm::Machine};
+use fipe_embed::embed::Outcome;
 use fipe_native::codec::Unit;
+use fipe_value::value::structural::show;
+use fipe_vm::vm::Machine;
 use std::{
     process::Command,
     time::{Duration, Instant},

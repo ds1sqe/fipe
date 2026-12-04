@@ -6,11 +6,10 @@
 //! they are typed values of the host's declared types (records of
 //! `Entry`, outcomes); a text format would need a value reader of its
 //! own.
-use fipe::{
-    embed::Request,
-    hir::{self, Tables},
-    value::{Prelude, Record, Value},
-};
+use fipe_embed::embed::Request;
+use fipe_hir::hir::{self, Tables};
+use fipe_value::value;
+use fipe_value::value::{Prelude, Record, Value};
 use std::rc::Rc;
 
 /// A listed entry: its name, size and age in seconds.
@@ -179,9 +178,7 @@ impl Host {
                 value => (&mut self.success, value),
             };
             if *value != Value::Unit {
-                out.extend(
-                    fipe::value::structural::show(value, tables).bytes(),
-                );
+                out.extend(value::structural::show(value, tables).bytes());
                 out.push(b'\n');
             }
         }
