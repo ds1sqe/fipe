@@ -3,14 +3,13 @@ name = "fipe-codegen-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Shared formats and operand layout for Fipe native backends"
+description = "Operand layout shared by the Fipe code generators and native runtime"
 license.workspace = true
 repository.workspace = true
 include = ["/src/**", "/build.rs", "/README.md", "/LICENSE-*", "/Cargo.lock"]
 
 [dependencies]
-fipe.workspace = true
-fipe-host.workspace = true
+fipe-mir.workspace = true
 
 [lints]
 workspace = true

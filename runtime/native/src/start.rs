@@ -10,7 +10,6 @@
 //! is host input when the last line takes it, and the output follows
 //! the std host's sink policy and exit codes.
 use crate::{
-    codec::{self, Frame},
     host::Host,
     ops::{self, State},
 };
@@ -19,6 +18,7 @@ use fipe::{
     mir::Program,
     value::Value,
 };
+use fipe_native::codec::{self, Frame};
 use std::{cell::RefCell, thread};
 
 const STACK: usize = 256 << 20;

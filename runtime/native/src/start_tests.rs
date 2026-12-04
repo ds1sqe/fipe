@@ -1,5 +1,5 @@
 use super::*;
-use crate::codec::{NativeInput, Unit};
+use fipe_native::codec::{NativeInput, Unit};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 // Each module needs its own counter when startup tests run in parallel.

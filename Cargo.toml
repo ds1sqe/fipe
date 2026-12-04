@@ -106,7 +106,7 @@ fipe-library = { version = "=0.2.3-dev", path = "driver/library" }
 fipe-session = { version = "=0.2.3-dev", path = "driver/session" }
 fipe-analysis = { version = "=0.2.3-dev", path = "driver/analysis" }
 fipe-admit = { version = "=0.2.3-dev", path = "driver/admit" }
-fipe-native-unit = { version = "=0.2.3-dev", path = "runtime/native-unit" }
+fipe-native = { version = "=0.2.3-dev", path = "runtime/native-unit" }
 fipe = { version = "=0.2.3-dev", path = "." }
 fipe-host = { version = "=0.2.3-dev", path = "adaptor/host/host" }
 fipe-codegen-core = { version = "=0.2.3-dev", path = "backend/codegen-core" }

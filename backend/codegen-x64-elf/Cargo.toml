@@ -8,15 +8,12 @@ license.workspace = true
 repository.workspace = true
 include = ["/src/**", "/build.rs", "/README.md", "/LICENSE-*", "/Cargo.lock"]
 
-[[bin]]
-name = "fipe-native"
-path = "src/main.rs"
-
 [dependencies]
 fipe-codegen-core.workspace = true
 fipe.workspace = true
 
 [dev-dependencies]
+fipe-native = { path = "../../runtime/native-unit" }
 fipe-codegen-llvm.workspace = true
 
 [lints]

@@ -15,6 +15,7 @@ crate-type = ["staticlib", "rlib"]
 fipe-codegen-core.workspace = true
 fipe.workspace = true
 fipe-host.workspace = true
+fipe-native.workspace = true
 
 [lints.clippy]
 excessive_nesting = "warn"

@@ -253,6 +253,18 @@ expect fail "duplicate module name across crates"
 grep -Fq 'module m declared in both program/hir/src/lib.rs and src/lib.rs' "$work/out" ||
     { echo "FAIL duplicate module: expected m and both crates" >&2; cat "$work/out"; exit 1; }
 
+base
+mkdir -p runtime/native-unit/src
+echo 'pub mod m;' > runtime/native-unit/src/lib.rs
+expect pass "native driver may share a module name with the facade"
+
+base
+mkdir -p program/hir/src frontend/lex/src
+echo 'pub mod shared;' > program/hir/src/lib.rs
+echo 'pub mod shared;' > frontend/lex/src/lib.rs
+expect fail "duplicate module name across pipeline crates"
+grep -Fq 'module shared declared in both frontend/lex/src/lib.rs and program/hir/src/lib.rs' "$work/out"
+
 # Lists: no duplicate, unsorted lists.
 base; echo '1200 src/big.rs' >> scripts/layout/long-files.txt; expect fail "duplicate long entry"
 base; echo 'src/old.rs' >> scripts/layout/inline-tests.txt; expect fail "duplicate inline entry"

@@ -2,7 +2,6 @@
 1005 adaptor/host/host-runtime/src/work/native_io.rs
 1097 adaptor/host/host-runtime/tests/engine_clock.rs
 1031 adaptor/host/host/src/lib.rs
-2033 backend/codegen-core/src/codec.rs
 5653 backend/codegen-x64-elf/tests/equivalence.rs
 1252 backend/vm/src/vm/calls.rs
 1027 backend/vm/src/vm/pending.rs
@@ -45,6 +44,7 @@
 1575 language-support/lsp/src/lib.rs
 1210 language-support/lsp/tests/interfaces.rs
 1192 language-support/tree-sitter/tests/oracle.rs
+2033 runtime/native-unit/src/codec.rs
 1310 runtime/native/src/ops/calls.rs
 1901 runtime/native/src/ops/priced.rs
 1135 tests/admission_incomplete.rs

@@ -33,7 +33,7 @@ const SLOT: i32 = 16;
 ///
 /// ```
 /// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
-/// use fipe_codegen_x64_elf::codec::NativeInput;
+/// use fipe_native::codec::NativeInput;
 /// use fipe_codegen_x64_elf::lower::lower;
 ///
 /// let source = parse(lex("True")).unwrap();
@@ -107,7 +107,7 @@ fn main(program: &Program) -> Function {
 ///
 /// ```
 /// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
-/// use fipe_codegen_x64_elf::codec::NativeInput;
+/// use fipe_native::codec::NativeInput;
 /// use fipe_codegen_x64_elf::lower::object;
 ///
 /// let source = parse(lex("True")).unwrap();
@@ -170,7 +170,7 @@ pub fn object(program: &Program, unit: &[u8]) -> Object {
 ///
 /// ```
 /// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
-/// use fipe_codegen_x64_elf::codec::NativeInput;
+/// use fipe_native::codec::NativeInput;
 /// use fipe_codegen_x64_elf::lower::listing;
 ///
 /// let source = parse(lex("True")).unwrap();

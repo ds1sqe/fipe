@@ -55,7 +55,7 @@ declare i32 @rt_init(i64)
 ///
 /// ```
 /// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
-/// use fipe_codegen_core::codec::NativeInput;
+/// use fipe_native::codec::NativeInput;
 /// use fipe_codegen_llvm::module;
 ///
 /// let source = parse(lex("True")).unwrap();

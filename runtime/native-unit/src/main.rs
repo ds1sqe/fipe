@@ -8,10 +8,8 @@
 //! `FIPE_NATIVE_RUNTIME` names. The executable carries the cache entries of
 //! its check, which startup reuses.
 
-use fipe_codegen_x64_elf::{
-    codec::{self, NativeInput, Recorded, Unit},
-    elf, host_declarations, link, lower,
-};
+use fipe_codegen_x64_elf::{elf, host_declarations, link, lower};
+use fipe_native::codec::{self, NativeInput, Recorded, Unit};
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,

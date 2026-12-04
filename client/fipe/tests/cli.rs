@@ -433,7 +433,7 @@ fn carried_written_rows_pay_one_price_on_every_machine() {
         ("dispatch", dispatch, 281),
     ] {
         let main = format!("{CARRIED}{body}");
-        let (unit, _) = fipe_codegen_x64_elf::codec::Unit::new_checked(
+        let (unit, _) = fipe_native::codec::Unit::new_checked(
             &main,
             header.clone(),
             vec![],

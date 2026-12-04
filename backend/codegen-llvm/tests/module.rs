@@ -2,7 +2,7 @@
 //! `clang` compiles from it. Equivalence with the VM is the native
 //! backend's suite, run with `FIPE_BACKEND=llvm` (README §Checks).
 use fipe::{check, decl::Declarations, lex::lex, parse::parse};
-use fipe_codegen_core::codec::NativeInput;
+use fipe_native::codec::NativeInput;
 use std::path::Path;
 
 fn program(source: &str) -> fipe::mir::Program {

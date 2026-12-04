@@ -8,8 +8,8 @@
 //! the run's result, as the placeholder [`function`], which shows as
 //! `<function>`; in a request or a reply it is [`Error::Opaque`].
 //!
-//! Both backends and the runtime use this crate, so each format has
-//! one implementation.
+//! The build commands, native runtime and code generator tests use
+//! these formats.
 use fipe::{
     admission::{Executable, Limits, PrepareError, ProducerLimits, Store},
     check::{self, NativeRoute, Standalone},

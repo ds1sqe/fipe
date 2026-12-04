@@ -14,7 +14,7 @@ cd "$root" || exit 1
 # The crate depends on nothing; each package only on path packages.
 [ "$(cargo tree --offline --prefix none | wc -l)" -eq 1 ]
 probe "crate: cargo tree lists the crate alone" $?
-for package in backend/codegen-x64-elf runtime/native; do
+for package in backend/codegen-x64-elf runtime/native-unit runtime/native; do
     ! (cd "$package" && cargo tree --offline --prefix none) \
         | grep -v ' (/' | grep -q .
     probe "$package: cargo tree lists only path packages" $?
@@ -27,13 +27,14 @@ cargo check --locked --offline --quiet --lib --no-default-features \
     --target x86_64-unknown-none
 probe "crate: no_std check" $?
 
-# Unsafe only in the runtime's abi.rs, besides the two root lint lines
+# Unsafe only in the runtime's abi.rs, besides the crate root lint lines
 # (Rust sources only: this script names the words too).
 grep -q '^unsafe_code = "forbid"' Cargo.toml
 probe "crate: forbids unsafe" $?
-! rg -n -t rust 'unsafe|no_mangle|extern "C"' backend/codegen-x64-elf runtime/native \
+! rg -n -t rust 'unsafe|no_mangle|extern "C"' backend/codegen-x64-elf runtime/native-unit runtime/native \
     | grep -v '^runtime/native/src/abi.rs:' \
     | grep -v -x 'backend/codegen-x64-elf/src/lib.rs:[0-9]*:#!\[forbid(unsafe_code)\]' \
+    | grep -v -x 'runtime/native-unit/src/lib.rs:[0-9]*:#!\[forbid(unsafe_code)\]' \
     | grep -v -x \
         'runtime/native/src/lib.rs:[0-9]*:#!\[deny(unsafe_code)\]' \
     | grep .

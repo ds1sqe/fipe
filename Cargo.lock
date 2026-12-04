@@ -152,6 +152,7 @@ dependencies = [
  "fipe-codegen-llvm",
  "fipe-codegen-x64-elf",
  "fipe-host",
+ "fipe-native",
  "fipe-repl",
 ]
 
@@ -159,8 +160,7 @@ dependencies = [
 name = "fipe-codegen-core"
 version = "0.2.3-dev"
 dependencies = [
- "fipe",
- "fipe-host",
+ "fipe-mir",
 ]
 
 [[package]]
@@ -169,6 +169,7 @@ version = "0.2.3-dev"
 dependencies = [
  "fipe",
  "fipe-codegen-core",
+ "fipe-native",
 ]
 
 [[package]]
@@ -178,6 +179,7 @@ dependencies = [
  "fipe",
  "fipe-codegen-core",
  "fipe-codegen-llvm",
+ "fipe-native",
 ]
 
 [[package]]
@@ -313,17 +315,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "fipe-native"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe",
+ "fipe-codegen-x64-elf",
+ "fipe-host",
+]
+
+[[package]]
 name = "fipe-native-runtime"
 version = "0.2.3-dev"
 dependencies = [
  "fipe",
  "fipe-codegen-core",
  "fipe-host",
+ "fipe-native",
 ]
-
-[[package]]
-name = "fipe-native-unit"
-version = "0.2.3-dev"
 
 [[package]]
 name = "fipe-parse"

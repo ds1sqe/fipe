@@ -8,8 +8,10 @@ against the runtime (`fipe-native-runtime`, in `../../runtime/native/`), which h
 value operations the machine code calls. The VM is the oracle: a
 native run's observation and charged units equal the VM's.
 
-Both packages depend on `fipe` and share formats through `fipe-codegen-core`;
-the core language crate depends on neither backend nor runtime. Target: x86-64 Linux, SysV ABI. Toolchain: Rust 1.98.1 or newer
+Both packages depend on `fipe` and use `fipe-codegen-core` for operand
+layout. The [native driver](../../runtime/native-unit/README.md) owns the
+unit codec and the `fipe-native build` command. The core language crate
+depends on neither backend nor runtime. Target: x86-64 Linux, SysV ABI. Toolchain: Rust 1.98.1 or newer
 and `cc` (GCC or Clang) with libc.
 
 ## Build
@@ -24,8 +26,7 @@ export FIPE_NATIVE_RUNTIME=$PWD/target/release/libfipe_native_runtime.a
 Then compile a program:
 
 ```sh
-cd backend/codegen-x64-elf
-cargo run --release --locked --offline -- \
+cargo run -p fipe-native --release --locked --offline -- \
     build file.fipe -o exe [--host DIR] [--module FILE]... [--object]
 ```
 
@@ -203,7 +204,7 @@ call.
 A small host in Python (`host.py`) for the scalar/unshared subset: it answers
 every call with the integer 8080 and prints each main line and the result.
 This example deliberately refuses Packed and shared-container tags 11/12; use
-the full Rust `fipe_codegen_x64_elf::codec` for the complete protocol. Retired tag 9 is
+the full Rust `fipe_native::codec` for the complete protocol. Retired tag 9 is
 always rejected, not interpreted as an old Packed value. `python3 host.py exe`
 runs `tests/fixtures/first.fipe` built with `--host
 ../../tests/fixtures/host`.
@@ -324,7 +325,7 @@ in `tests/golden/`.
 on objects from the LLVM backend ([`backend/codegen-llvm`](../codegen-llvm/README.md)),
 which links this runtime.
 
-From each of `backend/codegen-x64-elf` and `runtime/native`: `cargo fmt
+From `backend/codegen-x64-elf`, `runtime/native-unit` and `runtime/native`, run `cargo fmt
 --check`, `cargo test --locked --offline` (also `--release`), `cargo
 clippy --locked --offline --all-targets -- -D warnings -D clippy::all
 -D clippy::pedantic -D clippy::nursery`, `cargo doc`. Then

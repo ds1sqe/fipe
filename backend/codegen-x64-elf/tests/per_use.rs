@@ -1,6 +1,6 @@
 //! Compiler-owned transport and VM prices with unused resource declarations.
 use fipe::embed::{Outcome, Reply};
-use fipe_codegen_x64_elf::codec::{Frame, Unit};
+use fipe_native::codec::{Frame, Unit};
 use std::{
     io::{Read, Write},
     path::Path,
@@ -64,7 +64,7 @@ fn not_admitted(executable: &Path) -> Vec<u8> {
 fn native(
     name: &str,
     unit: &Unit,
-    program: &impl fipe_codegen_x64_elf::codec::NativeInput,
+    program: &impl fipe_native::codec::NativeInput,
 ) -> (String, u64, usize) {
     let executable = common::executable(name, unit, program);
     let mut child = Command::new("sh")
@@ -90,10 +90,9 @@ fn native(
         match Frame::decode(&payload).unwrap() {
             Frame::Call { .. } => {
                 calls += 1;
-                let bytes = fipe_codegen_x64_elf::codec::encode_reply(&Err(
-                    "probe".into(),
-                ))
-                .unwrap();
+                let bytes =
+                    fipe_native::codec::encode_reply(&Err("probe".into()))
+                        .unwrap();
                 replies
                     .write_all(&(bytes.len() as u64).to_le_bytes())
                     .unwrap();
@@ -158,7 +157,8 @@ fn drift_prices_survive_an_unused_time_header() {
 
 #[test]
 fn standalone_emitters_check_transport() {
-    use fipe_codegen_x64_elf::{codec::NativeInput, lower};
+    use fipe_codegen_x64_elf::lower;
+    use fipe_native::codec::NativeInput;
     let host = vec![(
         "api".into(),
         "pub type resource Table\npub get: () -> Eq".into(),

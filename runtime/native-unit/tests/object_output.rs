@@ -1,8 +1,6 @@
 //! The standalone binary's actual object sink, including replacement and errors.
-use fipe_codegen_x64_elf::{
-    codec::{NativeInput, Unit},
-    elf, lower,
-};
+use fipe_codegen_x64_elf::{elf, lower};
+use fipe_native::codec::{NativeInput, Unit};
 use std::{fs, path::Path, process::Command};
 mod common;
 

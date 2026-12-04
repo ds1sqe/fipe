@@ -162,9 +162,9 @@ reviewed delivery requires explicit authorization.
 ## Package boundaries
 
 `fipe` owns language rules and depends only on its pipeline crates. Hosts
-and tools depend on it. `fipe-codegen-core` owns the shared
-native byte formats and operand layout. Both backends and the runtime use
-it. The x86-64 backend re-exports the codec as `fipe_codegen_x64_elf::codec`.
+and tools depend on it. `fipe-native` holds the native unit codec and the
+`fipe-native build` binary. Both code generators and the native runtime
+use `fipe-codegen-core` for operand layout.
 
 A published package must contain everything needed to compile it. Refer to
 another crate through a versioned dependency, not a relative `include_str!`

@@ -238,6 +238,9 @@ for lib in sorted(production):
         continue
     root_code = mask_literals_and_comments(lib.read_text(encoding="utf-8"))
     modules[lib.parent] = set(re.findall(r"\bmod\s+(?:r#)?(\w+)\s*;", root_code))
+    # The facade's re-exported modules share one namespace. It does not re-export fipe-native.
+    if lib == Path("runtime/native-unit/src/lib.rs"):
+        continue
     for name in sorted(modules[lib.parent]):
         if name in owners:
             print("duplicate", name, "declared in both", owners[name], "and", lib)

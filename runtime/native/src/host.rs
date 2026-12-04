@@ -11,7 +11,6 @@
 //! arguments after the program's name are `cli.args`; under Standard
 //! they are granted to `env.args`. The output goes to the standard
 //! streams.
-use crate::codec::{self, Frame};
 use fipe::{
     admission::{CheckedMachine, ExternalCall, RunLimits, Store},
     embed::{Reply, Request},
@@ -19,6 +18,7 @@ use fipe::{
     value::Value,
 };
 use fipe_host::{EnvGrants, Environment, Policy, SourceProfile, TimeGroups};
+use fipe_native::codec::{self, Frame};
 use std::{
     fmt,
     fs::{File, OpenOptions},

@@ -52,14 +52,12 @@ mod doctest;
 mod format;
 
 use fipe::admission::Executable;
-use fipe_codegen_x64_elf::{
-    codec::{self, Envelope, NativeInput, Recorded, Unit},
-    elf, link, lower,
-};
+use fipe_codegen_x64_elf::{elf, link, lower};
 use fipe_host::{
     cache::Cache, load, load_checked_cached, load_checked_in, EnvGrants,
     Environment, Host, LoadError, Policy, SourceProfile,
 };
+use fipe_native::codec::{self, Envelope, NativeInput, Recorded, Unit};
 use std::{
     ffi::OsString,
     fs,

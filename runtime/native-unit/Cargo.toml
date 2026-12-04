@@ -1,12 +1,17 @@
 [package]
-name = "fipe-native-unit"
+name = "fipe-native"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The native unit codec"
-include = ["/src/**", "/LICENSE-*"]
+description = "The native unit codec and the fipe-native build command"
+include = ["/src/**", "/README.md", "/LICENSE-*"]
+
+[dependencies]
+fipe.workspace = true
+fipe-host.workspace = true
+fipe-codegen-x64-elf.workspace = true
 
 [lints]
 workspace = true

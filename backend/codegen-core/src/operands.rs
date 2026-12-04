@@ -1,7 +1,7 @@
 //! Which operands the generated code reads into consecutive slots for a
 //! site the runtime performs. Both backends and the runtime use these
 //! functions to agree on the count.
-use fipe::mir::{Callee, Operand, Rvalue, Witness};
+use fipe_mir::mir::{Callee, Operand, Rvalue, Witness};
 
 /// The operands of an assignment the runtime computes, in order; `None`
 /// for a use or a field read, which the generated code performs itself.

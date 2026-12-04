@@ -3,7 +3,6 @@
 //! against the runtime `libfipe_native_runtime.a`.
 #![forbid(unsafe_code)]
 
-pub use fipe_codegen_core::codec;
 pub mod elf;
 pub mod link;
 pub mod lower;

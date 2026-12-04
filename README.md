@@ -173,7 +173,8 @@ See the [embedding API](Documentation/api/09-embed.md) for sessions and stepping
 | [`fipe-codegen-x64-elf`](backend/codegen-x64-elf/README.md) / [`fipe-native-runtime`](runtime/native/README.md) | Generate x86-64 Linux executables / supply their runtime |
 | [`fipe-codegen-llvm`](backend/codegen-llvm/README.md) | Generate LLVM IR and compile it with Clang |
 | [`fipe-ffi`](adaptor/host/ffi/README.md) | Experimental scalar-provider adapter; current checkout VM proof only |
-| [`fipe-codegen-core`](backend/codegen-core/README.md) | Shared native formats and operand layout |
+| [`fipe-codegen-core`](backend/codegen-core/README.md) | Shared operand layout |
+| [`fipe-native`](runtime/native-unit/README.md) | Native unit codec and `fipe-native build` command |
 | [`fipe-lsp`](language-support/lsp/README.md) / [`fipe-dap`](language-support/dap/README.md) | Editor language features / debugging |
 | [`tree-sitter-fipe`](language-support/tree-sitter/README.md) | Syntax trees and highlighting |
 

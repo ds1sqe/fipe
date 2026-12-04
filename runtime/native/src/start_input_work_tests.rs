@@ -1,5 +1,5 @@
 use super::*;
-use crate::codec::Unit;
+use fipe_native::codec::Unit;
 use std::{
     rc::Rc,
     sync::atomic::{AtomicBool, Ordering},

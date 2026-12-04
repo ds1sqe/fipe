@@ -1,5 +1,4 @@
-//! Shared formats and operand layout for Fipe native backends and runtime.
+//! Operand layout shared by the Fipe code generators and native runtime.
 #![forbid(unsafe_code)]
 
-pub mod codec;
 pub mod operands;

@@ -1,6 +1,5 @@
-//! The native unit codec.
+//! The native unit codec used by the `fipe-native build` command.
 
-#![no_std]
 #![forbid(unsafe_code)]
 
-extern crate alloc;
+pub mod codec;

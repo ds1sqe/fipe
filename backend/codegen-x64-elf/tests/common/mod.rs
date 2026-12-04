@@ -4,10 +4,8 @@
 mod runtime;
 pub use runtime::runtime;
 
-use fipe_codegen_x64_elf::{
-    codec::{self, NativeInput, Recorded, Unit},
-    elf, link, lower,
-};
+use fipe_codegen_x64_elf::{elf, link, lower};
+use fipe_native::codec::{self, NativeInput, Recorded, Unit};
 use std::{
     path::{Path, PathBuf},
     process::Command,

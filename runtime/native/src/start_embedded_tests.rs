@@ -1,6 +1,6 @@
 use super::*;
-use crate::codec::Unit;
 use fipe_host::SourceProfile;
+use fipe_native::codec::Unit;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 super::tests::counted_generated!();

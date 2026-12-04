@@ -16,6 +16,7 @@ doc = false
 [dependencies]
 fipe.workspace = true
 fipe-host.workspace = true
+fipe-native.workspace = true
 fipe-codegen-llvm.workspace = true
 fipe-codegen-x64-elf.workspace = true
 fipe-repl.workspace = true

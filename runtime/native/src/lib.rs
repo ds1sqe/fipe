@@ -6,7 +6,6 @@
 #![cfg_attr(test, allow(dead_code))]
 
 mod abi;
-pub use fipe_codegen_core::codec;
 mod host;
 mod ops;
 mod start;

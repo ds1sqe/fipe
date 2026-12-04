@@ -12,10 +12,10 @@ use fipe::{
     vm::{Fault, Machine, Observation},
 };
 use fipe_codegen_x64_elf::{
-    codec::{self, Frame, NativeInput, Unit},
     host_declarations,
     lower::{listing, lower, object},
 };
+use fipe_native::codec::{self, Frame, NativeInput, Unit};
 use std::{
     io::{Read, Write},
     path::Path,

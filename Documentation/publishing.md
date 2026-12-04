@@ -46,24 +46,38 @@ Cargo publishes in dependency order. The root `fipe` package depends on
 19 pipeline crates. Inspect the current package graph with
 `cargo tree --workspace --edges normal,build --locked`.
 
-For the 15 packages released in `0.2.2`, the current normal and build
-dependencies give the following publish order. It omits the 19 pipeline
-crates, which were outside that release. Packages on the same line
-can be published in any order once their dependencies are available.
+The normal and build dependencies give this order for the 36 workspace
+packages. Packages on the same line can be published in any order.
 
-1. `fipe`, `fipe-io`, `tree-sitter-fipe`
-2. `fipe-host-runtime`, `fipe-repl-core`, `fipe-ffi`
-3. `fipe-host`, `fipe-repl`
-4. `fipe-codegen-core`, `fipe-lsp`, `fipe-dap`
-5. `fipe-codegen-llvm`, `fipe-codegen-x64-elf`, `fipe-native-runtime`
-6. `fipe-cli`
+1. `fipe-base`, `fipe-io`, `tree-sitter-fipe`
+2. `fipe-ast`, `fipe-hir`
+3. `fipe-lex`, `fipe-value`
+4. `fipe-mir`, `fipe-parse`
+5. `fipe-codegen-core`, `fipe-compile`, `fipe-embed`, `fipe-format`, `fipe-semantic`
+6. `fipe-capture`, `fipe-lowering`, `fipe-program`, `fipe-vm`
+7. `fipe-check`
+8. `fipe-analysis`, `fipe-library`
+9. `fipe-session`
+10. `fipe-admit`
+11. `fipe`
+12. `fipe-codegen-llvm`, `fipe-codegen-x64-elf`, `fipe-ffi`, `fipe-host-runtime`, `fipe-repl-core`
+13. `fipe-host`, `fipe-repl`
+14. `fipe-dap`, `fipe-lsp`, `fipe-native`
+15. `fipe-cli`, `fipe-native-runtime`
 
 `fipe-ffi` uses the native and LLVM packages in its development graph, so
 include those edges when rehearsing the full workspace package set.
 
-`fipe-codegen-x64-elf` also uses `fipe-codegen-llvm` in its development tests. Every internal
-Cargo dependency carries an exact version and a local path: the checkout uses
-the path, while the published manifest uses the registry version. Keep those
+`fipe-codegen-x64-elf` and `fipe-codegen-llvm` name `fipe-native` as a
+path-only dev-dependency because `fipe-native` depends on `fipe-codegen-x64-elf`
+and a versioned dev-dependency would create a publish cycle. Cargo omits
+`fipe-native` from both published manifests, so neither code generator's archive
+can run its tests and doc-tests that need the codec. `fipe-codegen-x64-elf` also uses
+`fipe-codegen-llvm` in its development tests.
+
+Apart from this exception, each internal Cargo dependency carries an exact
+version and a local path. The checkout uses the path, and the published
+manifest uses the registry version. Keep those
 versions in sync. A future release must use a new version for any package
 whose published contents change; crates.io versions cannot be overwritten.
 
