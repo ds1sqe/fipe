@@ -44,7 +44,7 @@
 1563 language-support/lsp/src/analysis.rs
 1575 language-support/lsp/src/lib.rs
 1210 language-support/lsp/tests/interfaces.rs
-1192 language-support/tree-sitter/tests/oracle.rs
+1190 language-support/tree-sitter/tests/oracle.rs
 2033 runtime/native-unit/src/codec.rs
 1310 runtime/native/src/ops/calls.rs
 1901 runtime/native/src/ops/priced.rs

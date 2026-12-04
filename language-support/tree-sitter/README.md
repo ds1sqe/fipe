@@ -4,12 +4,12 @@ A [tree-sitter](https://tree-sitter.github.io/) grammar for Fipe, with
 highlight, fold, indent, locals and injection queries. It mirrors
 `Documentation/spec/01-lexical.ebnf` and `02-syntax.ebnf` in this
 repository; contextual `type resource Table` keeps `resource` available
-as an ordinary name elsewhere. Those chapters are normative, and the
-language's own parser
-(the `fipe` crate) is the oracle the tests compare against.
+as an ordinary name elsewhere. Those chapters are normative. The Rust
+tests compare tokens and comment spans with `fipe-lex` and syntax trees
+with `fipe-parse`.
 
-The crate does not depend on this package. The package uses the crate
-only in its Rust tests, by path.
+The grammar names `fipe-ast`, `fipe-base`, `fipe-lex` and `fipe-parse` as
+dev-dependencies.
 
 ## Layout
 
@@ -22,7 +22,7 @@ only in its Rust tests, by path.
 | `editors/helix/` | a `languages.toml` stanza and the queries in Helix names, derived by `scripts/queries.py` |
 | `editors/nvim/` | a Neovim snippet and the headless smoke |
 | `test/corpus/`, `test/highlight/` | `tree-sitter test` cases and capture assertions |
-| `tests/lexical.rs`, `tests/oracle.rs` | the comparison with `fipe::lex` and `fipe::parse` |
+| `tests/lexical.rs`, `tests/oracle.rs` | the comparison with `fipe_lex::lex` and `fipe_parse::parse` |
 | `scripts/check.sh` | every check of the package |
 
 ## Neovim

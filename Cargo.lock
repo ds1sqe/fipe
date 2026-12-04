@@ -659,7 +659,10 @@ name = "tree-sitter-fipe"
 version = "0.2.3-dev"
 dependencies = [
  "cc",
- "fipe",
+ "fipe-ast",
+ "fipe-base",
+ "fipe-lex",
+ "fipe-parse",
  "tree-sitter",
  "tree-sitter-language",
 ]

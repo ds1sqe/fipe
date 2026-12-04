@@ -32,7 +32,10 @@ tree-sitter-language = "0.1"
 cc = "1.2"
 
 [dev-dependencies]
-fipe.workspace = true
+fipe-ast.workspace = true
+fipe-base.workspace = true
+fipe-lex.workspace = true
+fipe-parse.workspace = true
 tree-sitter = "0.25.10"
 
 [lints.clippy]

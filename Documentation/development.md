@@ -161,10 +161,16 @@ reviewed delivery requires explicit authorization.
 
 ## Package boundaries
 
-`fipe` owns language rules and depends only on its pipeline crates.
-`fipe-host` and `fipe-cli` depend on it. `fipe-native` holds the native
-unit codec and the `fipe-native build` binary. Both code generators and
-the native runtime use `fipe-codegen-core` for operand layout.
+The `fipe` facade re-exports modules from its pipeline crates.
+`fipe-cli`, `fipe-dap`, `fipe-ffi`, `fipe-host`, `fipe-host-runtime`,
+`fipe-lsp`, `fipe-native`, `fipe-native-runtime`, `fipe-repl` and
+`fipe-repl-core` depend directly on `fipe`. The `fipe-program` facade,
+`fipe-codegen-core` and both code generators name pipeline crates directly,
+as do the Rust tests in `tree-sitter-fipe`.
+
+`fipe-native` holds the native unit codec and the `fipe-native build`
+binary. Both code generators and the native runtime use `fipe-codegen-core`
+for operand layout.
 
 A published package must contain everything needed to compile it. In any file
 the archive ships, `#[path]`, `include!` and `include_str!` must stay within the

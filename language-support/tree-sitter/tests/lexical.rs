@@ -1,16 +1,16 @@
-//! The grammar's leaves against `fipe::lex`: for every source the crate
-//! lexes without a diagnostic, the tree's tokens are the crate's, as
-//! (kind, byte span), and so are the comment spans. Newlines are hidden
-//! in the tree, which settles continuation itself, and are left out on
-//! both sides. A source the crate parses must have no error node; a
-//! lexical row that is no well-formed line is compared through the
-//! tokens of its error nodes.
+//! The grammar's leaves against `fipe_lex::lex`: for every source the crate
+//! lexes without a diagnostic, the tree's tokens are the crate's, as (kind,
+//! byte span), and so are the comment spans. Newlines are hidden in the tree,
+//! which settles continuation itself, and are left out on both sides. A source
+//! the crate parses must have no error node; a lexical row that is no
+//! well-formed line is compared through the tokens of its error nodes.
 
 mod common;
 
 use common::{files, root};
-use fipe::lex::lex;
-use fipe::token::{Kind, Written};
+use fipe_base::token::{Kind, Written};
+use fipe_lex::lex::lex;
+use fipe_parse::parse;
 
 type Tokens = Vec<(String, usize, usize)>;
 type Spans = Vec<(usize, usize)>;
@@ -134,7 +134,7 @@ fn compare(label: &str, text: &str) -> bool {
     let Some(expected) = expected(text) else {
         return false;
     };
-    let strict = fipe::parse::parse(lex(text)).is_ok();
+    let strict = parse::parse(lex(text)).is_ok();
     let found = grammar(text, strict)
         .unwrap_or_else(|error| panic!("{label}: {error}\n{text}"));
     if found.0 != expected.0 {

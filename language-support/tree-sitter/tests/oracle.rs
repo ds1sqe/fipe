@@ -1,4 +1,4 @@
-//! The grammar's trees against `fipe::parse`: for every source the crate
+//! The grammar's trees against `fipe_parse::parse`: for every source the crate
 //! accepts, the named nodes of the stated kinds agree by kind and byte
 //! span; binary operators and pipes agree by operator span, so nesting
 //! direction is not asserted. For a source the crate rejects, the tree
@@ -8,13 +8,14 @@
 mod common;
 
 use common::{files, root};
-use fipe::ast::{
-    ArgumentKind, Arm, Entry, ExprId, ExprKind, ImplMember, ItemKind, Limit,
-    Literal, Member, Module, Name, PatternId, PatternKind, TypeId, TypeKind,
+use fipe_ast::ast::{
+    self, ArgumentKind, Arm, Entry, ExprId, ExprKind, ImplMember, ItemKind,
+    Limit, Literal, Member, Module, Name, PatternId, PatternKind, TypeId,
+    TypeKind,
 };
-use fipe::lex::lex;
-use fipe::parse::parse;
-use fipe::token::Written;
+use fipe_base::token::{self, Written};
+use fipe_lex::lex::lex;
+use fipe_parse::parse::parse;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -30,7 +31,7 @@ struct Crate<'a> {
 }
 
 impl Crate<'_> {
-    fn push(&mut self, kind: &'static str, span: fipe::token::Span) {
+    fn push(&mut self, kind: &'static str, span: token::Span) {
         self.nodes.push((kind, span.start, span.end));
     }
 
@@ -43,7 +44,7 @@ impl Crate<'_> {
         self.push(kind, name.span);
     }
 
-    fn literal(&mut self, literal: &Literal, span: fipe::token::Span) {
+    fn literal(&mut self, literal: &Literal, span: token::Span) {
         let kind = match literal {
             Literal::Unit => "unit",
             Literal::Int { .. } => "integer",
@@ -78,7 +79,7 @@ impl Crate<'_> {
         }
     }
 
-    fn fields(&mut self, fields: &[fipe::ast::Field]) {
+    fn fields(&mut self, fields: &[ast::Field]) {
         for field in fields {
             self.field(field);
         }
@@ -203,7 +204,7 @@ impl Crate<'_> {
     fn operator(
         &mut self,
         kind: &'static str,
-        operator: fipe::token::Span,
+        operator: token::Span,
         operands: &[ExprId],
     ) {
         self.push(kind, operator);
@@ -212,9 +213,9 @@ impl Crate<'_> {
 
     fn record(
         &mut self,
-        span: fipe::token::Span,
+        span: token::Span,
         name: &Name,
-        fields: &[fipe::ast::FieldValue],
+        fields: &[ast::FieldValue],
     ) {
         self.push("record", span);
         self.name(name);
@@ -233,9 +234,9 @@ impl Crate<'_> {
 
     fn call(
         &mut self,
-        span: fipe::token::Span,
+        span: token::Span,
         callee: ExprId,
-        arguments: &[fipe::ast::Argument],
+        arguments: &[ast::Argument],
     ) {
         self.push("call", span);
         self.expr(callee);
@@ -350,14 +351,11 @@ impl Crate<'_> {
                 for constraint in constraints {
                     self.push("constraint", constraint.span);
                     match &constraint.kind {
-                        fipe::ast::ConstraintKind::Named {
-                            class,
-                            variable,
-                        } => {
+                        ast::ConstraintKind::Named { class, variable } => {
                             self.ty(*class);
                             self.name(variable);
                         }
-                        fipe::ast::ConstraintKind::Member { member, ty } => {
+                        ast::ConstraintKind::Member { member, ty } => {
                             self.name(member);
                             self.ty(*ty);
                         }
@@ -376,7 +374,7 @@ impl Crate<'_> {
         }
     }
 
-    fn field(&mut self, field: &fipe::ast::Field) {
+    fn field(&mut self, field: &ast::Field) {
         self.push("field_declaration", field.span);
         self.name(&field.name);
         self.ty(field.ty);
@@ -385,7 +383,7 @@ impl Crate<'_> {
         }
     }
 
-    fn import_names(&mut self, names: &[fipe::ast::ImportName]) {
+    fn import_names(&mut self, names: &[ast::ImportName]) {
         let mut written = Vec::new();
         for import in names {
             let mut path: Option<Name> = None;
@@ -1112,7 +1110,7 @@ fn resource_headers_match_core_flags_and_name_spans() {
             .entries
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Item(fipe::ast::Item {
+                Entry::Item(ast::Item {
                     kind: ItemKind::Type { resource, name, .. },
                     ..
                 }) => Some((*resource, name.span.start, name.span.end)),
