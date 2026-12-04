@@ -4,11 +4,9 @@
 //! function value meeting a function entry in a local is not tested but
 //! rebuilt with guards, which each of its calls tests.
 use super::{predicates, Ctx, Faulted, Frame, Site};
-use fipe::{
-    hir::{self, Projection},
-    mir::{Operand, Statement},
-    value::{Closure, Guard, Value},
-};
+use fipe_hir::hir::{self, Projection};
+use fipe_mir::mir::{Operand, Statement};
+use fipe_value::value::{Closure, Guard, Value};
 use std::rc::Rc;
 
 /// The site's `Enter` of `value`: the guarded function to put in its
@@ -232,7 +230,7 @@ pub(super) fn admitted_binding(
     node: usize,
 ) -> Result<Value, Faulted> {
     use super::{fail, pay};
-    use fipe::value::Reason;
+    use fipe_value::value::Reason;
     let mut current = callee.clone();
     let mut relative = spot;
     let mut path: Vec<(Rc<Closure>, usize)> = Vec::new();

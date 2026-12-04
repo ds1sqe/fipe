@@ -39,15 +39,15 @@ fn resource_value_boundary_memo_counts_stored_edges_without_owned_copies() {
     let unit =
         check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let ty = fipe::value::resource::ResourceType::registered(
+    let ty = value::resource::ResourceType::registered(
         &unit.tables(),
         "csv",
         "Table",
     )
     .unwrap();
-    let resource = fipe::value::resource::ResourceDomain::new()
+    let resource = value::resource::ResourceDomain::new()
         .issue(&ty, Rc::from(&b"memo-private-entry"[..]));
-    let hidden = Value::Function(Rc::new(Closure {
+    let hidden = Value::Function(Rc::new(value::Closure {
         body: usize::MAX,
         captures: vec![resource],
         meanings: vec![],

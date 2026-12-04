@@ -9,12 +9,10 @@ use super::{
     Ctx, Faulted, Frame, Site,
 };
 use crate::start;
-use fipe::{
-    embed::Request,
-    hir,
-    mir::{Callee, Operand, Terminator, Witness},
-    value::{Closure, Guard, Reason, Value},
-};
+use fipe_embed::embed::Request;
+use fipe_hir::hir;
+use fipe_mir::mir::{self, Callee, Operand, Terminator, Witness};
+use fipe_value::value::{self, Closure, Guard, Reason, Value};
 use std::rc::Rc;
 
 /// What an operation asks the program to run (`calls::Invoke`).
@@ -81,9 +79,7 @@ pub fn enter(
     let hidden: Vec<Value> = meanings
         .iter()
         .map(|ty| {
-            Value::Meaning(Rc::new(fipe::value::Meaning::new(dispatch::copy(
-                ty,
-            ))))
+            Value::Meaning(Rc::new(value::Meaning::new(dispatch::copy(ty))))
         })
         .collect();
     crate::abi::invoke(body, args, captures, &hidden)
@@ -275,7 +271,7 @@ fn dispatched(
 /// Keep the selected table borrow and temporary guards through adapter invocation.
 fn adapter_call(
     ctx: &Ctx,
-    adapter: &fipe::mir::ReceiverAdapter,
+    adapter: &mir::ReceiverAdapter,
     selected: &dispatch::Selected,
     transported: &mut dispatch::Types,
     mut args: Vec<Value>,
@@ -663,8 +659,8 @@ pub(super) fn admit_receiver(
             0,
             (&row, &[]),
             (
-                context.comparison == fipe::mir::ReceiverComparison::Eq,
-                context.comparison == fipe::mir::ReceiverComparison::Cmp,
+                context.comparison == mir::ReceiverComparison::Eq,
+                context.comparison == mir::ReceiverComparison::Cmp,
             ),
             node,
         );
@@ -820,7 +816,7 @@ pub fn call_value(
 fn priced_meanings(
     ctx: &Ctx,
     closure: &Closure,
-    protocol: Option<&fipe::mir::ReceiverResult>,
+    protocol: Option<&mir::ReceiverResult>,
     node: usize,
 ) -> Result<dispatch::Types, Faulted> {
     let mut copied = dispatch::Types::default();

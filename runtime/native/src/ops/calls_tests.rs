@@ -1,22 +1,27 @@
 use super::*;
 use crate::{host::Host, ops::State};
+use fipe_base::token;
+use fipe_check::check;
+use fipe_lex::lex;
+use fipe_parse::parse;
+use fipe_semantic::decl;
 
 #[test]
 fn dynamic_value_members_use_the_same_global_as_static_reads() {
-    let ast = fipe::parse::parse(fipe::lex::lex(
+    let ast = parse::parse(lex::lex(
         "type Leaf: Default { n: Integer = 5 }\n\
              impl Leaf: Default { default = Leaf 73 }\n\
              (Leaf.default).n",
     ))
     .unwrap();
-    let unit = fipe::check::check(
+    let unit = check::check(
         &ast,
-        &fipe::decl::Declarations::new(),
+        &decl::Declarations::new(),
         &[],
-        fipe::check::Options::default(),
+        check::Options::default(),
     )
     .unwrap();
-    let program = fipe::check::program(&unit);
+    let program = check::program(&unit);
     let definition = program
         .globals
         .iter()
@@ -100,7 +105,7 @@ fn source(body: usize, with_guards: bool) -> Closure {
 }
 
 fn copied(
-    program: &fipe::mir::Program,
+    program: &mir::Program,
     source: &Closure,
     budget: Option<u64>,
 ) -> (Result<Closure, Faulted>, State) {
@@ -110,7 +115,7 @@ fn copied(
     })
 }
 
-fn guard_cost(program: &fipe::mir::Program, guard: &Guard) -> u64 {
+fn guard_cost(program: &mir::Program, guard: &Guard) -> u64 {
     let state = State::new(program.clone(), None, Host::unreached());
     let (copy, state) = start::test_with_state(state, || {
         predicates::copy_guard(&Ctx::get(), guard, 0)
@@ -128,11 +133,11 @@ fn guarded_copy_late_budget_failure_drains_deep_owned_forests() {
             let mut tables = hir::Tables::default();
             tables.nodes.push(hir::Node {
                 namespace: 0,
-                span: fipe::token::Span::default(),
+                span: token::Span::default(),
                 ty: hir::Type::Unit,
                 kind: hir::Kind::Tuple(Vec::new()),
             });
-            let program = fipe::mir::Program {
+            let program = mir::Program {
                 host_contracts: None,
                 tables: Rc::new(std::cell::RefCell::new(tables)),
                 bodies: Vec::new(),
@@ -200,14 +205,11 @@ fn guarded_copy_late_budget_failure_drains_deep_owned_forests() {
         .unwrap();
 }
 
-fn session_copy_program(
-    fixed: bool,
-    integer: &hir::Type,
-) -> fipe::mir::Program {
+fn session_copy_program(fixed: bool, integer: &hir::Type) -> mir::Program {
     let mut tables = hir::Tables::default();
     tables.nodes.push(hir::Node {
         namespace: 0,
-        span: fipe::token::Span::default(),
+        span: token::Span::default(),
         ty: hir::Type::Unit,
         kind: hir::Kind::Tuple(Vec::new()),
     });
@@ -232,7 +234,7 @@ fn session_copy_program(
     tables
         .session_meanings
         .push(fixed.then_some(integer.clone()));
-    fipe::mir::Program {
+    mir::Program {
         host_contracts: None,
         tables: Rc::new(std::cell::RefCell::new(tables)),
         bodies: Vec::new(),

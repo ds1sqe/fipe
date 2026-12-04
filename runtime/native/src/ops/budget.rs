@@ -3,10 +3,8 @@
 //! cannot be paid Faults `Budget` at the first node that cannot be
 //! paid.
 use super::{fault, natives::Native, State};
-use fipe::{
-    value::{Reason, Value},
-    vm::Fault,
-};
+use fipe_value::value::{Reason, Value};
+use fipe_vm::vm::Fault;
 
 impl State {
     /// Pay one unit per node, in order; the Fault is at the first node

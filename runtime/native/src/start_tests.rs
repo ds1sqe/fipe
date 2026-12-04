@@ -1,5 +1,9 @@
 use super::*;
+use fipe_check::check;
+use fipe_lex::lex;
 use fipe_native::codec::{NativeInput, Unit};
+use fipe_parse::parse;
+use fipe_semantic::decl;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 // Each module needs its own counter when startup tests run in parallel.
@@ -19,17 +23,13 @@ pub(super) use counted_generated;
 counted_generated!();
 
 fn raw_unit(source: &str, header: &str) -> Unit {
-    let mut declarations = fipe::decl::Declarations::new();
+    let mut declarations = decl::Declarations::new();
     declarations.module("private", header).unwrap();
-    let main = fipe::parse::parse(fipe::lex::lex(source)).unwrap();
-    let checked = fipe::check::check(
-        &main,
-        &declarations,
-        &[],
-        fipe::check::Options::default(),
-    )
-    .unwrap();
-    let program = fipe::check::program(&checked);
+    let main = parse::parse(lex::lex(source)).unwrap();
+    let checked =
+        check::check(&main, &declarations, &[], check::Options::default())
+            .unwrap();
+    let program = check::program(&checked);
     Unit {
         sources: vec![
             ("main".into(), source.into()),

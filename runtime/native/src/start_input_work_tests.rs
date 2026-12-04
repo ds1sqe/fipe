@@ -1,5 +1,6 @@
 use super::*;
 use fipe_native::codec::Unit;
+use fipe_value::value;
 use std::{
     rc::Rc,
     sync::atomic::{AtomicBool, Ordering},
@@ -19,7 +20,7 @@ fn data_scan_budget_fails_before_main_entry_or_line_effects() {
     )
     .unwrap();
     let line = program.bodies[program.main].node;
-    let spot = fipe::vm::input_spot(&program).unwrap();
+    let spot = vm::input_spot(&program).unwrap();
     let input = Value::Tuple(Rc::new(vec![Value::Int(7), Value::Int(8)]));
     // The carrier scan's 5 units, then the fit's lookup of the pair
     // and `host_built`'s visit of it.
@@ -35,8 +36,8 @@ fn data_scan_budget_fails_before_main_entry_or_line_effects() {
         let state = STATE.take().unwrap();
         assert!(matches!(
             result,
-            Err(fipe::vm::Fault {
-                reason: fipe::value::Reason::Budget,
+            Err(vm::Fault {
+                reason: value::Reason::Budget,
                 ..
             })
         ));

@@ -11,10 +11,8 @@ use super::{
     natives::{of_type, Of},
     walk, Ctx, Faulted,
 };
-use fipe::{
-    hir,
-    value::{arith, float, structural, Reason, Record, Value},
-};
+use fipe_hir::hir;
+use fipe_value::value::{arith, float, structural, Reason, Record, Value};
 use std::{cmp::Ordering, rc::Rc};
 
 /// `map` over a sequence, a `Maybe` or a `Result`: the function of each

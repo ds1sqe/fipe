@@ -5,9 +5,9 @@
 use super::{
     calls, fail, higher, natives::Native, natives::Of, walk, Ctx, Faulted,
 };
-use fipe::{
-    hir,
-    value::{arith, float, structural, text, Prelude, Reason, Value},
+use fipe_hir::hir;
+use fipe_value::value::{
+    arith, float, structural, text, Prelude, Reason, Value,
 };
 use std::rc::Rc;
 

@@ -162,9 +162,9 @@ reviewed delivery requires explicit authorization.
 ## Package boundaries
 
 The `fipe` facade re-exports modules from its pipeline crates.
-`fipe-ffi`, `fipe-host`, `fipe-host-runtime`, `fipe-native` and
-`fipe-native-runtime` depend directly on `fipe`. The `fipe-program` facade,
-`fipe-codegen-core`, both code generators, `fipe-cli`, `fipe-dap`, `fipe-lsp`,
+`fipe-ffi`, `fipe-host` and `fipe-host-runtime` depend directly on `fipe`.
+The `fipe-program` facade, `fipe-codegen-core`, both code generators,
+`fipe-cli`, `fipe-dap`, `fipe-lsp`, `fipe-native`, `fipe-native-runtime`,
 `fipe-repl` and `fipe-repl-core` name pipeline crates directly, as do the Rust
 tests in `tree-sitter-fipe`.
 

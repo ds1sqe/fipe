@@ -2,7 +2,9 @@ use super::*;
 
 #[test]
 fn session_default_precedence_is_shared_by_both_native_selectors() {
-    use fipe::{decl::Declarations, embed::Outcome, session::Session};
+    use fipe_embed::embed::Outcome;
+    use fipe_semantic::decl::Declarations;
+    use fipe_session::session::Session;
 
     let mut session = Session::new(Declarations::new());
     let mut checks = 0;

@@ -6,10 +6,8 @@
 //! any such data the Host could build.
 //! Ordinary shape checking is copied from `src/vm/fits.rs`; native execution
 //! remains resource-free, including a function's captures and filled spots.
-use fipe::{
-    hir,
-    value::{Meaning, Prelude, Reason, Value},
-};
+use fipe_hir::hir;
+use fipe_value::value::{Meaning, Prelude, Reason, Value};
 use std::rc::Rc;
 
 /// Borrowed traversal: shared immutable allocations are expanded once.

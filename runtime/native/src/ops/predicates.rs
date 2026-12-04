@@ -4,11 +4,9 @@
 //! costs one unit, paid where the VM's run owes it, before the call or
 //! the verdict that follows.
 use super::{calls, dispatch, fail, pay, Ctx, Faulted, Frame, Site};
-use fipe::{
-    hir::{self, Predicate, Type},
-    mir::Terminator,
-    value::{structural, Reason, Value},
-};
+use fipe_hir::hir::{self, Predicate, Type};
+use fipe_mir::mir::Terminator;
+use fipe_value::value::{self, structural, Reason, Value};
 use std::rc::Rc;
 
 /// Whether `value` passes `predicate`, at `node`: a `Test`
@@ -161,12 +159,12 @@ fn nonzero(value: &Value) -> bool {
     }
 }
 
-pub(super) type Witnesses = Rc<[(usize, Rc<fipe::value::Meaning>)]>;
+pub(super) type Witnesses = Rc<[(usize, Rc<value::Meaning>)]>;
 pub(super) fn capture_predicate(
     predicate: &hir::Predicate,
     entry: bool,
     hidden: &[usize],
-    meanings: &[Rc<fipe::value::Meaning>],
+    meanings: &[Rc<value::Meaning>],
     ctx: &Ctx,
     node: usize,
 ) -> Result<Witnesses, Faulted> {
@@ -212,7 +210,7 @@ fn capture_predicate_with<'a>(
     }
     pay(1, node)?;
     let mut jobs = vec![Job::Predicate(predicate, entry)];
-    let mut captured: Vec<(usize, Rc<fipe::value::Meaning>)> = Vec::new();
+    let mut captured: Vec<(usize, Rc<value::Meaning>)> = Vec::new();
     while let Some(job) = jobs.pop() {
         pay(1, node)?;
         match job {
@@ -331,7 +329,7 @@ fn capture_parameter<'a>(
     meaning_at: &impl Fn(usize) -> Option<&'a Type>,
     ctx: &Ctx,
     node: usize,
-    captured: &mut Vec<(usize, Rc<fipe::value::Meaning>)>,
+    captured: &mut Vec<(usize, Rc<value::Meaning>)>,
 ) -> Result<(), Faulted> {
     pay(u64::try_from(captured.len()).unwrap_or(u64::MAX), node)?;
     if captured.iter().any(|(id, _)| *id == parameter) {
@@ -350,7 +348,7 @@ fn capture_parameter<'a>(
         calls::copied_predicate_type(ctx, actual, &[], true, node)?;
     pay(1, node)?;
     let actual = copied.0.pop().expect("one captured witness");
-    captured.push((parameter, Rc::new(fipe::value::Meaning::new(actual))));
+    captured.push((parameter, Rc::new(value::Meaning::new(actual))));
     Ok(())
 }
 
@@ -392,12 +390,12 @@ pub(super) fn prepare_predicate(
 }
 pub(super) fn copy_guard(
     ctx: &Ctx,
-    guard: &fipe::value::Guard,
+    guard: &value::Guard,
     node: usize,
-) -> Result<fipe::value::Guard, Faulted> {
+) -> Result<value::Guard, Faulted> {
     pay(2, node)?;
     let mut predicate = copy_predicate(ctx, &guard.predicate, node)?;
-    Ok(fipe::value::Guard {
+    Ok(value::Guard {
         spot: guard.spot,
         entry: guard.entry,
         predicate: predicate.0.pop().expect("guard predicate"),
@@ -406,9 +404,9 @@ pub(super) fn copy_guard(
 }
 pub(super) fn copy_guards(
     ctx: &Ctx,
-    guards: &[fipe::value::Guard],
+    guards: &[value::Guard],
     node: usize,
-) -> Result<Vec<fipe::value::Guard>, Faulted> {
+) -> Result<Vec<value::Guard>, Faulted> {
     pay(u64::try_from(guards.len()).unwrap_or(u64::MAX), node)?;
     let mut copied = Vec::with_capacity(guards.len());
     for guard in guards {

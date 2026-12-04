@@ -12,10 +12,24 @@ include = ["/src/**", "/build.rs", "/README.md", "/COPIED.md", "/LICENSE-*", "/C
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+fipe-admit.workspace = true
+fipe-base.workspace = true
 fipe-codegen-core.workspace = true
-fipe.workspace = true
+fipe-embed.workspace = true
+fipe-hir.workspace = true
 fipe-host.workspace = true
+fipe-mir.workspace = true
 fipe-native.workspace = true
+fipe-value.workspace = true
+fipe-vm.workspace = true
+
+[dev-dependencies]
+fipe-check.workspace = true
+fipe-lex.workspace = true
+fipe-library.workspace = true
+fipe-parse.workspace = true
+fipe-semantic.workspace = true
+fipe-session.workspace = true
 
 [lints.clippy]
 excessive_nesting = "warn"

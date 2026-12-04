@@ -29,12 +29,10 @@ pub use predicates::branch;
 pub use slots::{assign, field, field_priced, global, switch_key};
 
 use crate::{host::Host, start};
-use fipe::{
-    hir,
-    mir::{self, Program, Statement},
-    value::{Prelude, Reason, Value},
-    vm::Fault,
-};
+use fipe_hir::hir;
+use fipe_mir::mir::{self, Program, Statement};
+use fipe_value::value::{self, Prelude, Reason, Value};
+use fipe_vm::vm::Fault;
 use std::{cell::Ref, rc::Rc};
 
 /// A run that Faulted; the Fault is in [`State::fault`].
@@ -234,7 +232,7 @@ impl Ctx {
 /// witnesses, read from the `hidden` slots it was entered with.
 struct Frame {
     body: usize,
-    meanings: Vec<Rc<fipe::value::Meaning>>,
+    meanings: Vec<Rc<value::Meaning>>,
 }
 
 impl Frame {

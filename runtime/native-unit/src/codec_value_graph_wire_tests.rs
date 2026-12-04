@@ -227,7 +227,7 @@ fn depth_bound_and_partial_value_type_cleanup_are_stack_bounded() {
             for _ in 0..4096 {
                 ty = hir::Type::Not(Box::new(ty));
             }
-            let ty = fipe::value::Meaning::new(ty);
+            let ty = value::Meaning::new(ty);
             type_into(&mut partial, ty.as_type());
             assert!(matches!(decode_reply(&partial), Err(Error::Short)));
         })

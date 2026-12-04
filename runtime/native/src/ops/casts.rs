@@ -1,11 +1,9 @@
 //! The casts' rows, copied from `src/vm/casts.rs`: a number exact or
 //! `NotExact`, a reader's result unwrapped, text to bytes, and the rows
 //! that pass the value.
-use fipe::{
-    hir,
-    token::Magnitude,
-    value::{arith, float, Prelude, Reason, Value},
-};
+use fipe_base::token::Magnitude;
+use fipe_hir::hir;
+use fipe_value::value::{self, arith, float, Prelude, Reason, Value};
 
 /// A cast by its row to the target type.
 ///
@@ -39,7 +37,7 @@ fn bytes_at(to: &hir::Type, value: Value, prelude: &Prelude) -> Value {
         (Value::Text(_), hir::Type::Meaning { index, .. })
             if Some(*index) == prelude.vec =>
         {
-            fipe::value::text::bytes(&value)
+            value::text::bytes(&value)
         }
         _ => value,
     }

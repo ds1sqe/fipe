@@ -12,7 +12,7 @@ use crate::{
     ops::{self, Faulted, Site},
     start,
 };
-use fipe::value::Value;
+use fipe_value::value::Value;
 use std::{ffi::c_void, mem, process};
 
 /// The status of an export that succeeded.

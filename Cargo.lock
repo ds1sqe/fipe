@@ -364,19 +364,43 @@ dependencies = [
 name = "fipe-native"
 version = "0.2.3-dev"
 dependencies = [
- "fipe",
+ "fipe-admit",
+ "fipe-ast",
+ "fipe-base",
+ "fipe-check",
  "fipe-codegen-x64-elf",
+ "fipe-embed",
+ "fipe-hir",
  "fipe-host",
+ "fipe-lex",
+ "fipe-library",
+ "fipe-mir",
+ "fipe-parse",
+ "fipe-semantic",
+ "fipe-value",
+ "fipe-vm",
 ]
 
 [[package]]
 name = "fipe-native-runtime"
 version = "0.2.3-dev"
 dependencies = [
- "fipe",
+ "fipe-admit",
+ "fipe-base",
+ "fipe-check",
  "fipe-codegen-core",
+ "fipe-embed",
+ "fipe-hir",
  "fipe-host",
+ "fipe-lex",
+ "fipe-library",
+ "fipe-mir",
  "fipe-native",
+ "fipe-parse",
+ "fipe-semantic",
+ "fipe-session",
+ "fipe-value",
+ "fipe-vm",
 ]
 
 [[package]]

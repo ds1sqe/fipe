@@ -80,7 +80,7 @@ fn nested_wide_headers_cannot_reuse_their_siblings_byte_quota() {
     for _ in 0..64 {
         number(&mut valid, 0);
     }
-    let root = fipe::value::Meaning::new(Reader(&valid).type_root().unwrap());
+    let root = value::Meaning::new(Reader(&valid).type_root().unwrap());
     assert!(
         matches!(root.as_type(),hir::Type::Tuple(parts) if parts.len()==64)
     );
@@ -95,12 +95,11 @@ fn deep_complete_and_partial_type_roots_drop_iteratively() {
             for _ in 0..4096 {
                 root = hir::Type::Not(Box::new(root));
             }
-            let root = fipe::value::Meaning::new(root);
+            let root = value::Meaning::new(root);
             let mut encoded = Vec::new();
             type_into(&mut encoded, root.as_type());
-            let decoded = fipe::value::Meaning::new(
-                Reader(&encoded).type_root().unwrap(),
-            );
+            let decoded =
+                value::Meaning::new(Reader(&encoded).type_root().unwrap());
             let mut work = vec![decoded.as_type()];
             let mut nodes = 0;
             while let Some(ty) = work.pop() {

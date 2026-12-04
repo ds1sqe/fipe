@@ -4,10 +4,8 @@
 //! `src/vm/dispatch.rs` (a row by a witness or by a value's tag, a
 //! packed receiver unpacked).
 use super::Ctx;
-use fipe::{
-    hir::{self, Type},
-    value::{Prelude, Value},
-};
+use fipe_hir::hir::{self, Type};
+use fipe_value::value::{self, Prelude, Value};
 use std::rc::Rc;
 
 /// A selected row and the row's parameters bound by the match.
@@ -226,7 +224,7 @@ pub(super) fn frame_type(
     tables: &hir::Tables,
     ty: &Type,
     parameters: &[usize],
-    arguments: &[Rc<fipe::value::Meaning>],
+    arguments: &[Rc<value::Meaning>],
 ) -> Type {
     let bindings: Vec<_> = parameters
         .iter()
@@ -265,10 +263,9 @@ fn exposed<'a>(
     field: bool,
     tables: &hir::Tables,
     prelude: &Prelude,
-) -> Result<&'a Value, fipe::value::Reason> {
-    let invalid = || {
-        fipe::value::Reason::Message("invalid packed receiver metadata".into())
-    };
+) -> Result<&'a Value, value::Reason> {
+    let invalid =
+        || value::Reason::Message("invalid packed receiver metadata".into());
     let mut value = value;
     let mut opened = None;
     while let Value::Packed(packed) = value {
@@ -420,16 +417,14 @@ pub fn unpack(
     eq: bool,
     cmp: bool,
     ctx: &Ctx,
-) -> Result<bool, fipe::value::Reason> {
+) -> Result<bool, value::Reason> {
     let Some(value @ Value::Packed(_)) = args.get(spot) else {
         return Ok(true);
     };
     let tables = ctx.tables();
     let prelude = &ctx.prelude;
     if !packed_indices(value, &tables) {
-        return Err(fipe::value::Reason::Message(
-            "invalid packed type index".into(),
-        ));
+        return Err(value::Reason::Message("invalid packed type index".into()));
     }
     let receiver = Types(vec![substitute(&row.receiver, bindings)]);
     let field = matches!(row.target, hir::Implementation::Field(_));
@@ -443,7 +438,7 @@ pub fn unpack(
             }
             if let Value::Packed(packed) = other {
                 if !packed_indices(other, &tables) {
-                    return Err(fipe::value::Reason::Message(
+                    return Err(value::Reason::Message(
                         "invalid packed type index".into(),
                     ));
                 }
@@ -462,12 +457,12 @@ pub fn unpack(
                             &tables,
                             prelude,
                         ) {
-                            return Err(fipe::value::Reason::Message(
+                            return Err(value::Reason::Message(
                                 "invalid packed comparison operand".into(),
                             ));
                         }
                         if cmp {
-                            return Err(fipe::value::Reason::Message(
+                            return Err(value::Reason::Message(
                                 "incompatible packed ordering types".into(),
                             ));
                         }

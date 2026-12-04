@@ -7,11 +7,9 @@ use super::{
     Site,
 };
 use crate::start;
-use fipe::{
-    hir,
-    mir::{self, Rvalue, Statement},
-    value::{Closure, Packed, Reason, Record, Value},
-};
+use fipe_hir::hir;
+use fipe_mir::mir::{self, Rvalue, Statement};
+use fipe_value::value::{self, Closure, Packed, Reason, Record, Value};
 use std::rc::Rc;
 
 /// The value of the site's `Assign` of an rvalue the runtime computes,
@@ -286,7 +284,7 @@ pub fn field(value: &Value, index: usize) -> Value {
         Value::Record(record) => record.fields[index].clone(),
         Value::Tuple(parts) | Value::Seq(parts) => parts[index].clone(),
         Value::Packed(packed) => packed.value().clone(),
-        Value::Text(_) => fipe::value::text::bytes(value),
+        Value::Text(_) => value::text::bytes(value),
         other => unreachable!("a field of {other:?}"),
     }
 }

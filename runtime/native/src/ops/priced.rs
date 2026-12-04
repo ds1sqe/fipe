@@ -24,10 +24,9 @@ use super::{
     fail, pay, Ctx, Faulted,
 };
 use crate::start;
-use fipe::{
-    hir::{self, Type},
-    value::{resource::ResourceRef, Packed, Prelude, Reason, Value},
-};
+use fipe_base::token;
+use fipe_hir::hir::{self, Type};
+use fipe_value::value::{self, Packed, Prelude, Reason, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn units(count: usize) -> u64 {
@@ -55,7 +54,7 @@ pub(super) fn left() -> Option<u64> {
 /// `resource::current`: a resource value's type over the run's meanings,
 /// paid as the VM pays it, within what the run may still spend.
 fn current(
-    reference: &ResourceRef,
+    reference: &value::resource::ResourceRef,
     tables: &hir::Tables,
     node: usize,
 ) -> Result<Type, Faulted> {
@@ -209,7 +208,7 @@ fn children<'a>(
     Ok(())
 }
 
-fn limbs(a: &fipe::token::Magnitude, b: &fipe::token::Magnitude) -> u64 {
+fn limbs(a: &token::Magnitude, b: &token::Magnitude) -> u64 {
     units(a.bit_length().max(b.bit_length()).div_ceil(64))
 }
 

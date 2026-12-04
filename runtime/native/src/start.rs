@@ -1,5 +1,5 @@
 //! Startup: the unit or envelope the executable carries is checked
-//! again with `fipe`, reusing the cache entries it carries beside them,
+//! again with `fipe-admit`, reusing the cache entries it carries beside them,
 //! the fingerprint of the program it joins compared with the one
 //! recorded, and the program runs on a thread of its own,
 //! whose stack (`FIPE_STACK` bytes, 256 MiB by default) holds its
@@ -13,12 +13,12 @@ use crate::{
     host::Host,
     ops::{self, State},
 };
-use fipe::{
-    admit::{AcquireError, RunError, RunLimits},
-    mir::Program,
-    value::Value,
-};
+use fipe_admit::admit::{self, AcquireError, RunError, RunLimits};
+use fipe_hir::hir;
+use fipe_mir::mir::Program;
 use fipe_native::codec::{self, Frame};
+use fipe_value::value::Value;
+use fipe_vm::vm;
 use std::{cell::RefCell, thread};
 
 const STACK: usize = 256 << 20;
@@ -83,7 +83,7 @@ fn started_on(
     run: fn(&mut Value) -> u32,
     open: fn(
         fipe_host::SourceProfile,
-        Option<&dyn fipe::admit::Store>,
+        Option<&dyn admit::Store>,
     ) -> Result<Host, String>,
 ) -> i32 {
     let codec::Rebuilt {
@@ -102,9 +102,7 @@ fn started_on(
     let budget = std::env::var("FIPE_BUDGET")
         .ok()
         .and_then(|units| units.parse().ok());
-    let store = entries
-        .as_ref()
-        .map(|entries| entries as &dyn fipe::admit::Store);
+    let store = entries.as_ref().map(|entries| entries as &dyn admit::Store);
     let mut host = match open(profile, store) {
         Ok(host) => host,
         Err(error) => {
@@ -142,7 +140,7 @@ fn started_on(
         }
     };
     let line = program.bodies[program.main].node;
-    let spot = fipe::vm::input_spot(&program).ok();
+    let spot = vm::input_spot(&program).ok();
     let mut state = State::new(program, budget, host);
     state.ordinary_resources = ordinary;
     STATE.set(Some(state));
@@ -195,7 +193,7 @@ pub fn test_started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
 /// exit code of a refusal, written before any effect.
 fn admitted(
     machine: &mut crate::host::Machine,
-    code: &fipe::admit::Executable,
+    code: &admit::Executable,
     program: &Program,
     sources: &[(String, String)],
 ) -> Result<(Program, Option<Value>, bool), i32> {
@@ -209,7 +207,7 @@ fn admitted(
             return Err(refused(program, sources, &reason));
         }
         Err(AcquireError::Refused(RunError::InputArity { spots })) => {
-            let reason = fipe::vm::InputError { spots }.to_string();
+            let reason = vm::InputError { spots }.to_string();
             return Err(refused(program, sources, &reason));
         }
         Err(AcquireError::Refused(error)) => {
@@ -254,9 +252,9 @@ fn refused(
 fn ran(
     run: fn(&mut Value) -> u32,
     input: Option<Value>,
-    spot: Option<&fipe::hir::Type>,
+    spot: Option<&hir::Type>,
     line: usize,
-) -> Result<Value, fipe::vm::Fault> {
+) -> Result<Value, vm::Fault> {
     let misfit = input
         .as_ref()
         .zip(spot)
@@ -294,7 +292,7 @@ fn applied(
     function: &Value,
     input: Value,
     line: usize,
-) -> Result<Value, fipe::vm::Fault> {
+) -> Result<Value, vm::Fault> {
     STATE.with_borrow_mut(|state| {
         let state = state.as_mut().expect("the run's state");
         if state.lines.last().is_some_and(|(node, _)| *node == line) {

@@ -2,7 +2,7 @@
 //! operations, chosen once per tables by label and, where a label is
 //! shared, by the declared type; and the dispatch members a walk by tag
 //! consults.
-use fipe::hir;
+use fipe_hir::hir;
 
 /// The meaning a shared label is declared for, where the value alone
 /// cannot tell.

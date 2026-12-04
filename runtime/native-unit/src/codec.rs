@@ -10,21 +10,20 @@
 //!
 //! The build commands, native runtime and code generator tests use
 //! these formats.
-use fipe::{
-    admit::{Executable, Limits, PrepareError, ProducerLimits, Store},
-    check::{self, NativeRoute, Standalone},
-    decl::Declarations,
-    embed::Request,
-    hir,
-    lex::lex,
-    library,
-    mir::Program,
-    parse::parse,
-    token::{Magnitude, Span},
-    value::{float::Float, BigInt, Closure, Packed, Reason, Record, Value},
-    vm::Fault,
-};
+use fipe_admit::admit::{self, Executable, Limits, PrepareError, Store};
+use fipe_ast::ast;
+use fipe_base::token::{Magnitude, Span};
+use fipe_check::check::{self, NativeRoute, Standalone};
+use fipe_embed::embed::Request;
+use fipe_hir::hir;
 pub use fipe_host::SourceProfile;
+use fipe_lex::lex::lex;
+use fipe_library::library;
+use fipe_mir::mir::{self, Program};
+use fipe_parse::parse::parse;
+use fipe_semantic::decl::Declarations;
+use fipe_value::value::{self, float::Float, Packed, Reason, Record, Value};
+use fipe_vm::vm::Fault;
 use std::{collections::BTreeMap, fmt, rc::Rc};
 
 /// Why bytes do not decode, or a value does not cross the pipe.
@@ -74,10 +73,11 @@ pub fn ensure_resource_free(program: &Program) -> Result<(), String> {
 }
 
 mod sealed {
+    use super::{admit, check, mir};
     pub trait Input {}
-    impl Input for fipe::mir::Program {}
-    impl Input for fipe::check::Standalone {}
-    impl Input for fipe::admit::Executable {}
+    impl Input for mir::Program {}
+    impl Input for check::Standalone {}
+    impl Input for admit::Executable {}
 }
 
 /// A backend can emit raw legacy MIR or a compiler-owned checked artifact.
@@ -123,7 +123,7 @@ impl NativeInput for Standalone {
         })
     }
 }
-/// The join a [`fipe::admit::CheckedMachine`] installs for the code,
+/// The join a [`admit::CheckedMachine`] installs for the code,
 /// which the native std host admits and runs; see
 /// [`Executable::for_native`]. Its refusal does not name the namespace,
 /// as only the code's own tables do; [`Unit::compile_checked`] and
@@ -319,7 +319,7 @@ impl Unit {
         let (declarations, main) = self.declarations()?;
         let (files, options) = (self.files.clone(), check::Options::default());
         let (interface, limits) =
-            (Limits::default(), ProducerLimits::default());
+            (Limits::default(), admit::ProducerLimits::default());
         let report = match store {
             Some(store) => Executable::check_script_cached(
                 main,
@@ -419,7 +419,7 @@ impl Unit {
 
 /// The code of a checked script, or its diagnostics as `main: ...`.
 fn executable(
-    report: Result<fipe::admit::CheckedReport, fipe::admit::PrepareError>,
+    report: Result<admit::CheckedReport, admit::PrepareError>,
 ) -> Result<Executable, String> {
     let report = report.map_err(|error| format!("main: {error:?}"))?;
     if !report.diagnostics().is_empty() {
@@ -430,13 +430,13 @@ fn executable(
         .ok_or_else(|| String::from("main: no executable"))
 }
 
-fn parsed(name: &str, text: &str) -> Result<fipe::ast::Module, String> {
+fn parsed(name: &str, text: &str) -> Result<ast::Module, String> {
     parse(lex(text)).map_err(|errors| format!("{name}: {errors:?}"))
 }
 
 fn parsed_files(
     files: &[(String, String)],
-) -> Result<Vec<(String, fipe::ast::Module)>, String> {
+) -> Result<Vec<(String, ast::Module)>, String> {
     files
         .iter()
         .map(|(stem, text)| Ok((stem.clone(), parsed(stem, text)?)))
@@ -567,7 +567,7 @@ impl Envelope {
     ) -> Result<(Executable, u64), String> {
         let (files, options) = (self.files.clone(), check::Options::default());
         let (interface, limits) =
-            (Limits::default(), ProducerLimits::default());
+            (Limits::default(), admit::ProducerLimits::default());
         let report = match store {
             Some(store) => {
                 let declarations = self.declarations()?;
@@ -1029,7 +1029,7 @@ pub fn fnv(bytes: &[u8]) -> u64 {
 /// closure of no body, which only shows, as `<function>`.
 #[must_use]
 pub fn function() -> Value {
-    Value::Function(Rc::new(Closure {
+    Value::Function(Rc::new(value::Closure {
         body: usize::MAX,
         captures: Vec::new(),
         meanings: Vec::new(),
@@ -1614,7 +1614,7 @@ impl<'r, 'a> ValueReader<'r, 'a> {
                 let negative = self.input.number()? != 0;
                 let magnitude = Magnitude::parse(&self.input.text()?, 10)
                     .ok_or(Error::Malformed)?;
-                Value::Big(Rc::new(BigInt {
+                Value::Big(Rc::new(value::BigInt {
                     negative,
                     magnitude,
                 }))

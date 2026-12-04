@@ -1,4 +1,9 @@
 use super::*;
+use fipe_check::check;
+use fipe_lex::lex;
+use fipe_parse::parse;
+use fipe_semantic::decl;
+use fipe_value::value;
 
 fn fits(
     value: &Value,
@@ -10,31 +15,25 @@ fn fits(
 }
 
 fn genuine_resource() -> Value {
-    let mut declarations = fipe::decl::Declarations::new();
+    let mut declarations = decl::Declarations::new();
     declarations
         .module("csv", "pub type resource Table\npub get: Table")
         .unwrap();
-    let module =
-        fipe::parse::parse(fipe::lex::lex("use csv\nf = _ => csv.get"))
+    let module = parse::parse(lex::lex("use csv\nf = _ => csv.get")).unwrap();
+    let unit =
+        check::check(&module, &declarations, &[], check::Options::default())
             .unwrap();
-    let unit = fipe::check::check(
-        &module,
-        &declarations,
-        &[],
-        fipe::check::Options::default(),
-    )
-    .unwrap();
-    let ty = fipe::value::resource::ResourceType::registered(
+    let ty = value::resource::ResourceType::registered(
         &unit.tables(),
         "csv",
         "Table",
     )
     .unwrap();
-    fipe::value::resource::ResourceDomain::new()
+    value::resource::ResourceDomain::new()
         .issue(&ty, Rc::from(&b"private-native-refusal"[..]))
 }
 fn closure(captures: Vec<Value>, filled: Vec<Value>) -> Value {
-    Value::Function(Rc::new(fipe::value::Closure {
+    Value::Function(Rc::new(value::Closure {
         body: usize::MAX,
         captures,
         meanings: vec![],
@@ -63,7 +62,7 @@ fn native_refusal(_out: &mut Value) -> u32 {
             resource.clone(),
             Value::seq(vec![resource.clone()]),
             Value::Tuple(Rc::new(vec![resource.clone()])),
-            Value::Record(Rc::new(fipe::value::Record {
+            Value::Record(Rc::new(value::Record {
                 meaning: opaque,
                 constructor: 0,
                 fields: vec![resource.clone()],
@@ -73,7 +72,7 @@ fn native_refusal(_out: &mut Value) -> u32 {
         }
         assert!(fits(&Value::Int(7), &ty, &tables, &ctx.prelude));
     }
-    assert!(fipe::value::Packed::from_data(
+    assert!(value::Packed::from_data(
         hir::Type::Unit,
         hir::Type::Parameter(0),
         &resource

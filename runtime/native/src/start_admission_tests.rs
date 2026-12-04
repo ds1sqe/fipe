@@ -1,9 +1,7 @@
 use super::*;
-use fipe::{
-    embed::Request,
-    mir::{Callee, Terminator},
-};
+use fipe_embed::embed::Request;
 use fipe_host::SourceProfile;
+use fipe_mir::mir::{Callee, Terminator};
 use fipe_native::codec::Unit;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -119,8 +117,8 @@ fn a_forged_call_reaches_no_handler() {
     // handler would issue, and a projection price, what the engine
     // chose.
     let forged_results = [
-        fipe::hir::Type::Unit,
-        fipe::hir::Type::Tuple(vec![result.clone(), result.clone()]),
+        hir::Type::Unit,
+        hir::Type::Tuple(vec![result.clone(), result.clone()]),
     ];
     for forged in &forged_results {
         let reply =

@@ -9,7 +9,8 @@ value operations the machine code calls. The VM is the oracle: a
 native run's observation and charged units equal the VM's.
 
 The backend depends on `fipe-hir` and `fipe-mir`, and the runtime depends
-on `fipe`. Both packages use `fipe-codegen-core` for operand layout.
+directly on the pipeline crates it uses. Both packages use `fipe-codegen-core`
+for operand layout.
 The [native driver](../../runtime/native-unit/README.md) owns the
 unit codec and the `fipe-native build` command. The core language crate
 depends on neither backend nor runtime. Target: x86-64 Linux, SysV ABI. Toolchain: Rust 1.98.1 or newer
@@ -41,7 +42,7 @@ cargo run -p fipe-native --release --locked --offline -- \
 
 The link is `cc exe.o libfipe_native_runtime.a -lgcc_s -lutil -lrt -lpthread
 -lm -ldl -lc -o exe`. The executable carries the program's sources and
-checks them again with `fipe` at startup; it refuses to run (exit 2)
+checks them again with `fipe-admit` at startup; it refuses to run (exit 2)
 when they no longer compile to the program it was built from. It also
 carries the compilation cache entries of the build's check and of the
 std host's interface (about 1.8 MB), and startup reuses them, as
@@ -110,8 +111,8 @@ In a payload:
 
 Indices (declarations, `with` keys, meanings, constructors,
 namespaces, nodes) are positions in the checked program's tables
-(`fipe_hir::hir::Tables`). A host built on the `fipe` crate compiles the
-same unit to read them.
+(`fipe_hir::hir::Tables`). A host built on the pipeline crates compiles
+the same unit to read them.
 
 **Value**, a tag number then its payload:
 
@@ -293,7 +294,7 @@ print('result', result, '| charged', charged, '| exit', os.waitstatus_to_exitcod
 ```
 
 `tests/equivalence.rs` is the conformance host written against the
-crate.
+pipeline crates.
 
 ## Equivalence and drift
 
@@ -308,7 +309,7 @@ byte. A function in a result compares as the IPC channel carries it.
 
 The runtime copies the VM operations it calls: one VM family per file
 of `../../runtime/native/src/ops/`, each listed in `../../runtime/native/COPIED.md` with its
-source file in the crate and that file's FNV-1a hash.
+source file in one of the pipeline crates and that file's FNV-1a hash.
 `../../runtime/native/tests/drift.rs` fails when a source changes. Review the copy against the
 change, then re-bless the ledger:
 

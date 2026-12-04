@@ -1,25 +1,26 @@
 use super::*;
-use fipe::value::resource::{ResourceDomain, ResourceType};
+use fipe_check::check;
+use fipe_lex::lex;
+use fipe_library::library;
+use fipe_parse::parse;
+use fipe_semantic::decl;
+use fipe_value::value::resource::{ResourceDomain, ResourceType};
 use std::rc::Rc;
 
 /// An `Instant` of another check's tables: none of its identities is
 /// the run's.
 fn foreign() -> Value {
-    let mut declarations = fipe::decl::Declarations::new();
-    for (name, text) in fipe::library::time::DECLARATIONS {
+    let mut declarations = decl::Declarations::new();
+    for (name, text) in library::time::DECLARATIONS {
         declarations.module(name, text).unwrap();
     }
-    let module = fipe::parse::parse(fipe::lex::lex(
+    let module = parse::parse(lex::lex(
         "use time_types\nf: time_types.Instant -> Integer = _ => 1\n1",
     ))
     .unwrap();
-    let unit = fipe::check::check(
-        &module,
-        &declarations,
-        &[],
-        fipe::check::Options::default(),
-    )
-    .unwrap();
+    let unit =
+        check::check(&module, &declarations, &[], check::Options::default())
+            .unwrap();
     let ty = ResourceType::registered(&unit.tables(), "time_types", "Instant")
         .unwrap();
     ResourceDomain::new().issue(&ty, Rc::from(&b"foreign"[..]))
@@ -136,7 +137,7 @@ fn opaque_fits(out: &mut Value) -> u32 {
             .unwrap()
     };
     let record = |label: &str, fields: usize| {
-        Value::Record(Rc::new(fipe::value::Record {
+        Value::Record(Rc::new(value::Record {
             meaning: index(label),
             constructor: 0,
             fields: vec![Value::Int(1); fields],
@@ -153,7 +154,7 @@ fn opaque_fits(out: &mut Value) -> u32 {
     };
     let packed = |source, target, payload: Value| {
         Value::Packed(Rc::new(
-            fipe::value::Packed::from_data(source, target, &payload).unwrap(),
+            value::Packed::from_data(source, target, &payload).unwrap(),
         ))
     };
     let show = Type::Meaning {

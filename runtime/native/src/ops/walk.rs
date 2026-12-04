@@ -6,9 +6,9 @@
 //! written member and resumes with its answer, the walk calls machine
 //! code and continues with the value it returns.
 use super::{calls, dispatch, fail, priced, Ctx, Faulted};
-use fipe::{
-    hir,
-    value::{arith, float, structural, text, Reason, Record, Value},
+use fipe_hir::hir;
+use fipe_value::value::{
+    arith, float, structural, text, Reason, Record, Value,
 };
 use std::{cmp::Ordering, rc::Rc};
 
