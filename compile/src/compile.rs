@@ -1,9 +1,13 @@
 //! Lowering a checked unit to its MIR program.
 //!
-//! The checker recorded every choice, so lowering cannot fail: it panics
-//! only on a checker invariant, a crate defect. Every body reachable
-//! from the unit's main is lowered once; a definition's body is shared
-//! by every reference and every row that targets it.
+//! The checker recorded every choice, so `compile` lowers the whole unit
+//! without a run meter and returns its MIR program directly. A broken
+//! checker invariant can cause a panic. Metered lowering returns
+//! `RunBound` if a charge overflows or the meter refuses it. Compile-time
+//! evaluation can also return `Unavailable` when a node needs a value
+//! it cannot obtain on its own. Every body reachable from the unit's
+//! main is lowered once; a definition's body is shared by every reference
+//! and every row that targets it.
 mod adapters;
 #[doc(hidden)]
 pub mod admission;

@@ -427,8 +427,9 @@ impl Session {
             .collect()
     }
 
-    /// Private access for the source-owning checked boundary. A public Report or
-    /// checked diagnostic view must never expose this session's indexed alias.
+    /// Internal access for the source-owning checked boundary in `fipe-admit`.
+    /// A public Report or checked diagnostic view must never expose this
+    /// session's indexed alias.
     #[doc(hidden)]
     pub fn admission_tables(
         &self,

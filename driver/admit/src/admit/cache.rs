@@ -202,9 +202,11 @@ fn debug_digest(value: &impl core::fmt::Debug) -> Digest {
     feed.0.finish()
 }
 
-/// This build: the build script's digest of the crate's sources, compiler,
-/// target, profile, flags, cfg and features, plus the configuration it
-/// cannot see.
+/// This build: the build script's digest of production sources for the
+/// pipeline crates and `fipe-program`, the prelude, the standard library
+/// and the root manifest (the package's own production sources and manifest
+/// in an archive), compiler, target, profile, flags, cfg and features,
+/// plus the configuration it cannot see.
 fn build() -> Digest {
     let mut digest = Sha256::new();
     digest.update(env!("FIPE_BUILD_ID").as_bytes());

@@ -11,7 +11,7 @@
 1939 client/fipe/tests/cli.rs
 2414 client/repl-core/src/lib.rs
 4202 client/repl-core/tests/repl.rs
-1243 compile/src/compile.rs
+1247 compile/src/compile.rs
 1314 driver/admit/src/admit/cache/tests.rs
 9365 driver/admit/src/admit/graph.rs
 2595 driver/admit/src/admit/producer.rs
@@ -21,7 +21,7 @@
 1047 driver/library/library/std/codec/csv.fipe
 1232 driver/library/library/std/codec/json.fipe
 2297 driver/library/library/std/codec/yaml.fipe
-1289 driver/session/src/session.rs
+1290 driver/session/src/session.rs
 1085 frontend/format/src/format/documentation.rs
 1120 frontend/lowering/src/lowering.rs
 1821 frontend/lowering/src/lowering/emit.rs

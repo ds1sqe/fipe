@@ -44,8 +44,9 @@ Then, for this release:
 cargo publish --workspace --locked
 ```
 
-Cargo publishes in dependency order. The root `fipe` package depends on
-19 pipeline crates. Inspect the current package graph with
+Cargo publishes in dependency order. The root `fipe` package depends on 17
+of the 19 pipeline crates directly and on the other two through them.
+Inspect the current package graph with
 `cargo tree --workspace --edges normal,build --locked`.
 
 The normal and build dependencies give this order for the 36 workspace
