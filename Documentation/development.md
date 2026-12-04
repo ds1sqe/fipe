@@ -42,7 +42,7 @@ standard-host scripts from the language/conformance examples.
 | --- | --- |
 | `--unit` | Run library and binary unit tests. |
 | `--integration` | Run all matching integration targets, including `four_paths` and `equivalence` when their packages are selected. |
-| `--cross` | Run only `fipe`'s `four_paths` and `fipe-native`'s `equivalence`, regardless of package selection. |
+| `--cross` | Run only `fipe`'s `four_paths` and `fipe-codegen-x64-elf`'s `equivalence`, regardless of package selection. |
 | `--doc` | Run library doctests. |
 | `-p PACKAGE` | Select a package. Repeat to select several. The default is the workspace. |
 | `--release` | Use the release profile. |
@@ -87,7 +87,7 @@ cargo check -p fipe --lib --no-default-features --locked \
 ```
 
 Native equivalence tests also run against LLVM with
-`FIPE_BACKEND=llvm cargo test -p fipe-native --test equivalence --locked`.
+`FIPE_BACKEND=llvm cargo test -p fipe-codegen-x64-elf --test equivalence --locked`.
 The editor packages document their own editor-dependent smoke checks.
 
 ## Worktrees with a warm cache
@@ -162,9 +162,9 @@ reviewed delivery requires explicit authorization.
 ## Package boundaries
 
 `fipe` owns language rules and depends only on its pipeline crates. Hosts
-and tools depend on it. `fipe-native-core` owns the shared
+and tools depend on it. `fipe-codegen-core` owns the shared
 native byte formats and operand layout. Both backends and the runtime use
-it, and `fipe-native::codec` preserves the existing public import path.
+it. The x86-64 backend re-exports the codec as `fipe_codegen_x64_elf::codec`.
 
 A published package must contain everything needed to compile it. Refer to
 another crate through a versioned dependency, not a relative `include_str!`
@@ -206,7 +206,7 @@ already passed runtime tests. Other architectures, libc variants and Windows
 GNU targets are not qualified by these rows. The std REPL needs real terminal
 and cooked-input checks on each OS; Unix `stty` behavior does not establish
 Windows interactive behavior. Core and REPL-core do not depend on Standard;
-native-core and the native runtime do not share that `no_std` promise.
+`fipe-codegen-core` and the native runtime do not share that `no_std` promise.
 
 Native generated artifacts and runtime archives require the **exact same Fipe
 version** as the compiler. This is a pairing requirement, not a claim that every

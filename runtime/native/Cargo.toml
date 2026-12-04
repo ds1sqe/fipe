@@ -1,5 +1,5 @@
 [package]
-name = "fipe-native-rt"
+name = "fipe-native-runtime"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,7 @@ include = ["/src/**", "/build.rs", "/README.md", "/COPIED.md", "/LICENSE-*", "/C
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-fipe-native-core.workspace = true
+fipe-codegen-core.workspace = true
 fipe.workspace = true
 fipe-host.workspace = true
 

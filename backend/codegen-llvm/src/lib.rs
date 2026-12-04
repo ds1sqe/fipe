@@ -3,7 +3,7 @@
 //! runtime (`runtime/native`), which it shares with the x86-64
 //! backend.
 //!
-//! The IR has the x86-64 backend's shape (`backend/native/src/lower.rs`):
+//! The IR has the x86-64 backend's shape (`backend/codegen-x64-elf/src/lower.rs`):
 //! one function per body, `i32 body_N(ptr args, ptr caps, ptr hidden,
 //! ptr out)`, whose frame is an array of opaque 16-byte slots, every
 //! operation on a slot a runtime call; `fipe_main` runs each module's
@@ -20,7 +20,7 @@ use fipe::{
 use std::{fmt, fmt::Write as _, io, path::Path, process::Command};
 
 // Which operands the runtime reads for a site it performs.
-use fipe_native_core::operands;
+use fipe_codegen_core::operands;
 
 /// The runtime's exports the IR calls, with their LLVM signatures.
 const DECLARATIONS: &str = "\
@@ -55,8 +55,8 @@ declare i32 @rt_init(i64)
 ///
 /// ```
 /// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
-/// use fipe_native_core::codec::NativeInput;
-/// use fipe_llvm::module;
+/// use fipe_codegen_core::codec::NativeInput;
+/// use fipe_codegen_llvm::module;
 ///
 /// let source = parse(lex("True")).unwrap();
 /// let options = check::Options::default();

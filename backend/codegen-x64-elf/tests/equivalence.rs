@@ -11,7 +11,7 @@ use fipe::{
     value::{Reason, Value},
     vm::{Fault, Machine, Observation},
 };
-use fipe_native::{
+use fipe_codegen_x64_elf::{
     codec::{self, Frame, NativeInput, Unit},
     host_declarations,
     lower::{listing, lower, object},
@@ -5476,7 +5476,8 @@ fn resource_contract_persistence(
     assert_eq!(decoded.compile().unwrap_err(), expected);
     assert_eq!(codec::ensure_resource_free(program).unwrap_err(), expected);
     common::assert_native_emitters_refuse(program, expected);
-    let ir = program.with_native_transport(|p| fipe_llvm::module(p, b""));
+    let ir =
+        program.with_native_transport(|p| fipe_codegen_llvm::module(p, b""));
     assert_eq!(ir.unwrap_err(), expected);
     let (ordinary, control) = Unit::new(
         "use api\np: api.Packet = b\"x\"\n7",

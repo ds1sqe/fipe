@@ -4,7 +4,7 @@
 mod runtime;
 pub use runtime::runtime;
 
-use fipe_native::{
+use fipe_codegen_x64_elf::{
     codec::{self, NativeInput, Recorded, Unit},
     elf, link, lower,
 };
@@ -32,7 +32,7 @@ pub fn scratch(name: &str) -> PathBuf {
 }
 
 /// The executable of a unit, linked against the runtime: its object
-/// from this backend, or from the LLVM backend (`backend/llvm`) when
+/// from this backend, or from the LLVM backend (`backend/codegen-llvm`) when
 /// `FIPE_BACKEND=llvm`, which runs every equivalence test on it.
 pub fn executable(
     name: &str,
@@ -45,9 +45,11 @@ pub fn executable(
     let bytes = unit.encode();
     if llvm {
         let ir = input
-            .with_native_transport(|program| fipe_llvm::module(program, &bytes))
+            .with_native_transport(|program| {
+                fipe_codegen_llvm::module(program, &bytes)
+            })
             .unwrap();
-        fipe_llvm::compile(&ir, &path).unwrap();
+        fipe_codegen_llvm::compile(&ir, &path).unwrap();
     } else {
         let object = input
             .with_native_transport(|program| lower::object(program, &bytes))

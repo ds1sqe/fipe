@@ -64,14 +64,14 @@ or `json.stringify` from `std.codec.json` is refused before any effect
 in 0.2.2 ([known limits](../../Documentation/runtime-admission.md#known-limits-in-022);
 the fix is tracked for 0.2.3).
 
-`build` compiles the script with `fipe-native`
-([`backend/native/README.md`](../../backend/native/README.md)) into an x86-64
+`build` compiles the script with `fipe-codegen-x64-elf`
+([`backend/codegen-x64-elf/README.md`](../../backend/codegen-x64-elf/README.md)) into an x86-64
 Linux executable carrying the std host's declarations: run without a
 host pipe, it answers through the std host in the process, as `run`
 does, with `FIPE_ALLOW_WRITE` (directories separated by `:`) as its
 further write roots and its own arguments as `cli.args`. The runtime
-archive is `--runtime LIB` or `FIPE_NATIVE_RT`. With `--llvm` the
-object comes from the LLVM backend ([`backend/llvm`](../../backend/llvm/README.md)),
+archive is `--runtime LIB` or `FIPE_NATIVE_RUNTIME`. With `--llvm` the
+object comes from the LLVM backend ([`backend/codegen-llvm`](../../backend/codegen-llvm/README.md)),
 LLVM IR compiled by `clang-23`, linked against the same runtime. Exit 0
 when built, 1 when it cannot be built or linked, 2 when the script does
 not check.

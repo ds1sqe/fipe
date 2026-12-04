@@ -285,9 +285,9 @@ Where a budget stops a run is the backend's.
 Addresses, allocation and instruction layout are not observations; a backend
 may optimize only while preserving the observation. The checker emits one
 typed intermediate form. The VM is the first backend and the oracle; the
-native backend (`backend/native`, x86-64 Linux) is the second, and supported
+native backend (`backend/codegen-x64-elf`, x86-64 Linux) is the second, and supported
 runs preserve the VM's observation, not necessarily its budget units. LLVM is
-a separate implementation in `backend/llvm`. Native and LLVM accept
+a separate implementation in `backend/codegen-llvm`. Native and LLVM accept
 compiler-owned programs under a marked header when the compiler proves
 ordinary pricing and transport of their external values.
 Their emitters and startup reconstruction refuse an unproved program with a

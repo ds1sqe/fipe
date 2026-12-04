@@ -16,7 +16,13 @@ pub fn runtime() -> &'static Path {
         let release = !cfg!(debug_assertions);
         let status = Command::new(env!("CARGO"))
             .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args(["build", "--locked", "--offline", "-p", "fipe-native-rt"])
+            .args([
+                "build",
+                "--locked",
+                "--offline",
+                "-p",
+                "fipe-native-runtime",
+            ])
             .arg("--target-dir")
             .arg(target)
             .args(release.then_some("--release"))
@@ -24,6 +30,6 @@ pub fn runtime() -> &'static Path {
             .unwrap();
         assert!(status.success(), "the runtime does not build");
         let profile = if release { "release" } else { "debug" };
-        target.join(profile).join("libfipe_native_rt.a")
+        target.join(profile).join("libfipe_native_runtime.a")
     })
 }

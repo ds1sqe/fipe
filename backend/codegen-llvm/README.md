@@ -1,14 +1,14 @@
-# fipe-llvm
+# fipe-codegen-llvm
 
 Fipe's LLVM backend: a checked program's MIR as textual LLVM IR,
 compiled to an object by `clang` and linked against the native
 runtime ([`runtime/native`](../../runtime/native/README.md)). It is the
 optional second backend the [documentation](../../Documentation/README.md)
-names: a separate package, depending on `fipe` and `fipe-native-core`, with
+names: a separate package, depending on `fipe` and `fipe-codegen-core`, with
 no unsafe code.
 
 ```sh
-fipe build FILE -o EXE --runtime libfipe_native_rt.a --llvm
+fipe build FILE -o EXE --runtime libfipe_native_runtime.a --llvm
 ```
 
 ## Shape
@@ -38,7 +38,7 @@ is larger than the x86-64 backend's (264 bytes against 232 for a body
 of twelve slots): a recursion a million calls deep overflows the
 default 256 MiB stack that the x86-64 object just fits in. Overflow is
 a resource limit outside the observation
-([native](../native/README.md) §Running); raise `FIPE_STACK` or bound
+([native](../codegen-x64-elf/README.md) §Running); raise `FIPE_STACK` or bound
 the run with `FIPE_BUDGET`.
 
 ## Checks
@@ -49,7 +49,7 @@ cargo test --locked --offline
 cargo clippy --locked --offline --all-targets -- -D warnings \
   -D clippy::all -D clippy::pedantic -D clippy::nursery
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --offline --no-deps
-(cd ../native && FIPE_BACKEND=llvm cargo test --locked --offline \
+(cd ../codegen-x64-elf && FIPE_BACKEND=llvm cargo test --locked --offline \
   --test equivalence)
 ```
 

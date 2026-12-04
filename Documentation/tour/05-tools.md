@@ -32,7 +32,7 @@ fipe> :t ls
 
 ## Executables
 
-`fipe build wc.fipe -o wc --runtime libfipe_native_rt.a` compiles the
+`fipe build wc.fipe -o wc --runtime libfipe_native_runtime.a` compiles the
 script with the native backend into an x86-64 Linux executable. Run
 without a host pipe, it answers through the std host in the process:
 the same bytes and exit code as `fipe run` gives once it admits the

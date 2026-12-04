@@ -1,16 +1,23 @@
 [package]
-name = "fipe-native-core"
+name = "fipe-codegen-x64-elf"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Shared formats and operand layout for Fipe native backends"
+description = "Fipe's native backend: x86-64 machine code in an ELF object"
 license.workspace = true
 repository.workspace = true
 include = ["/src/**", "/build.rs", "/README.md", "/LICENSE-*", "/Cargo.lock"]
 
+[[bin]]
+name = "fipe-native"
+path = "src/main.rs"
+
 [dependencies]
+fipe-codegen-core.workspace = true
 fipe.workspace = true
-fipe-host.workspace = true
+
+[dev-dependencies]
+fipe-codegen-llvm.workspace = true
 
 [lints]
 workspace = true

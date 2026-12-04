@@ -59,7 +59,7 @@ case "$mode" in
         fetch
         cargo_ci fetch --manifest-path adaptor/host/ffi/tests/providers/Cargo.toml --locked
         cargo_ci test --workspace --locked --offline ${profile_arg:+"$profile_arg"}
-        FIPE_BACKEND=llvm cargo_ci test -p fipe-native --test equivalence \
+        FIPE_BACKEND=llvm cargo_ci test -p fipe-codegen-x64-elf --test equivalence \
             --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci test --manifest-path adaptor/host/ffi/tests/providers/Cargo.toml \
             --test c_rust --locked --offline ${profile_arg:+"$profile_arg"}

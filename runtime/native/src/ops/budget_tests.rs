@@ -77,7 +77,7 @@ fn size_flatten_and_scalar_prices_keep_their_bounds() {
 
 fn payer(allowance: u64) -> State {
     let (_, program) =
-        fipe_native_core::codec::Unit::new("()", vec![], vec![]).unwrap();
+        fipe_codegen_core::codec::Unit::new("()", vec![], vec![]).unwrap();
     State::new(program, Some(allowance), crate::host::Host::unreached())
 }
 

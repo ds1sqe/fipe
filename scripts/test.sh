@@ -35,7 +35,7 @@ for kind in "${kinds[@]}"; do
     case "$kind" in
         unit) args+=(--lib --bins) ;;
         integration) args+=(--test '*') ;;
-        cross) args=(-p fipe --test four_paths -p fipe-native --test equivalence) ;;
+        cross) args=(-p fipe --test four_paths -p fipe-codegen-x64-elf --test equivalence) ;;
         doc) args+=(--doc) ;;
     esac
     cargo_ci test "${args[@]}" --locked --offline --no-fail-fast "${release[@]}" "${harness[@]}"

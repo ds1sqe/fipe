@@ -2,7 +2,7 @@
 # The depgraph and unsafe probes of the backend's invariants, and the
 # runtime's native libraries against `link::NATIVE_LIBS`. Prints one
 # line per probe; exits 1 if any fails.
-# Usage: backend/native/scripts/probes.sh  (from anywhere)
+# Usage: backend/codegen-x64-elf/scripts/probes.sh  (from anywhere)
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 fail=0
 probe() { # probe LABEL: reads the probe's verdict from its exit status
@@ -14,7 +14,7 @@ cd "$root" || exit 1
 # The crate depends on nothing; each package only on path packages.
 [ "$(cargo tree --offline --prefix none | wc -l)" -eq 1 ]
 probe "crate: cargo tree lists the crate alone" $?
-for package in backend/native runtime/native; do
+for package in backend/codegen-x64-elf runtime/native; do
     ! (cd "$package" && cargo tree --offline --prefix none) \
         | grep -v ' (/' | grep -q .
     probe "$package: cargo tree lists only path packages" $?
@@ -31,23 +31,23 @@ probe "crate: no_std check" $?
 # (Rust sources only: this script names the words too).
 grep -q '^unsafe_code = "forbid"' Cargo.toml
 probe "crate: forbids unsafe" $?
-! rg -n -t rust 'unsafe|no_mangle|extern "C"' backend/native runtime/native \
+! rg -n -t rust 'unsafe|no_mangle|extern "C"' backend/codegen-x64-elf runtime/native \
     | grep -v '^runtime/native/src/abi.rs:' \
-    | grep -v -x 'backend/native/src/lib.rs:[0-9]*:#!\[forbid(unsafe_code)\]' \
+    | grep -v -x 'backend/codegen-x64-elf/src/lib.rs:[0-9]*:#!\[forbid(unsafe_code)\]' \
     | grep -v -x \
         'runtime/native/src/lib.rs:[0-9]*:#!\[deny(unsafe_code)\]' \
     | grep .
-probe "backend/native: unsafe only in runtime/native/src/abi.rs" $?
+probe "backend/codegen-x64-elf: unsafe only in runtime/native/src/abi.rs" $?
 
 # rustc's native-static-libs for the runtime equal link::NATIVE_LIBS.
-target=backend/native/target/probe-libs
+target=backend/codegen-x64-elf/target/probe-libs
 (cd runtime/native && cargo clean --quiet --offline \
-    --target-dir "$root/$target" -p fipe-native-rt)
+    --target-dir "$root/$target" -p fipe-native-runtime)
 printed=$(cd runtime/native && cargo rustc --locked --offline \
     --quiet --target-dir "$root/$target" --lib --crate-type staticlib \
     -- --print native-static-libs 2>&1 \
     | sed -n 's/.*native-static-libs: //p')
-listed=$(sed -n '/NATIVE_LIBS/,/;/p' backend/native/src/link.rs \
+listed=$(sed -n '/NATIVE_LIBS/,/;/p' backend/codegen-x64-elf/src/link.rs \
     | grep -o '"-l[^"]*"' | tr -d '"' | tr '\n' ' ' | sed 's/ $//')
 echo "     rustc: $printed"
 [ -n "$printed" ] && [ "$printed" = "$listed" ]

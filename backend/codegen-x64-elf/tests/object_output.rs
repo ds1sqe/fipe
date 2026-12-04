@@ -1,5 +1,5 @@
 //! The standalone binary's actual object sink, including replacement and errors.
-use fipe_native::{
+use fipe_codegen_x64_elf::{
     codec::{NativeInput, Unit},
     elf, lower,
 };

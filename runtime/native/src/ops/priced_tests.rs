@@ -227,7 +227,7 @@ fn an_opaque_type_takes_only_what_its_host_can_build() {
         .iter()
         .map(|(name, text)| (String::from(*name), String::from(*text)))
         .collect();
-    let (unit, _) = fipe_native_core::codec::Unit::new_checked(
+    let (unit, _) = fipe_codegen_core::codec::Unit::new_checked(
         "use time_effects\ntype K { n: Integer }\n\
              f: (Src * Entry * Maybe<K>) -> Integer = _ => 1\n\
              g: time_types.Instant -> Integer = _ => 1\n\
@@ -247,7 +247,7 @@ fn issued_resources_take_the_vm_resource_arms() {
         .iter()
         .map(|(name, text)| (String::from(*name), String::from(*text)))
         .collect();
-    let (unit, _) = fipe_native_core::codec::Unit::new_checked(
+    let (unit, _) = fipe_codegen_core::codec::Unit::new_checked(
         "use time_effects\nf: time_types.Instant -> Integer = _ => 1\n\
              1 == 1",
         host,

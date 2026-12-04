@@ -43,8 +43,8 @@ rustdoc-args = ["--document-private-items"]
 
 [workspace]
 members = [
-    "language-support/dap", "client/fipe", "adaptor/host/ffi", "adaptor/host/host", "backend/llvm", "language-support/lsp",
-    "backend/native", "backend/native-core", "runtime/native",
+    "language-support/dap", "client/fipe", "adaptor/host/ffi", "adaptor/host/host", "backend/codegen-llvm", "language-support/lsp",
+    "backend/codegen-x64-elf", "backend/codegen-core", "runtime/native",
     "adaptor/host/io", "adaptor/host/host-runtime",
     "client/repl", "client/repl-core", "language-support/tree-sitter",
     "base", "program", "program/hir", "program/value", "program/mir", "program/embed",
@@ -109,9 +109,9 @@ fipe-admit = { version = "=0.2.3-dev", path = "driver/admit" }
 fipe-native-unit = { version = "=0.2.3-dev", path = "runtime/native-unit" }
 fipe = { version = "=0.2.3-dev", path = "." }
 fipe-host = { version = "=0.2.3-dev", path = "adaptor/host/host" }
-fipe-native-core = { version = "=0.2.3-dev", path = "backend/native-core" }
-fipe-llvm = { version = "=0.2.3-dev", path = "backend/llvm" }
-fipe-native = { version = "=0.2.3-dev", path = "backend/native" }
+fipe-codegen-core = { version = "=0.2.3-dev", path = "backend/codegen-core" }
+fipe-codegen-llvm = { version = "=0.2.3-dev", path = "backend/codegen-llvm" }
+fipe-codegen-x64-elf = { version = "=0.2.3-dev", path = "backend/codegen-x64-elf" }
 fipe-repl-core = { version = "=0.2.3-dev", path = "client/repl-core" }
 fipe-repl = { version = "=0.2.3-dev", path = "client/repl" }
 fipe-io = { version = "=0.2.3-dev", path = "adaptor/host/io" }

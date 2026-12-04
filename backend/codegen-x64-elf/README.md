@@ -1,14 +1,14 @@
-# fipe-native
+# fipe-codegen-x64-elf
 
 Fipe's native backend: a checked Fipe program compiled ahead of time to
 an x86-64 Linux executable, with no code generator dependency. The
-backend (`fipe-native`) lowers each MIR body to its own x86-64
+backend (`fipe-codegen-x64-elf`) lowers each MIR body to its own x86-64
 instructions and writes an ELF64 relocatable object; `cc` links it
-against the runtime (`fipe-native-rt`, in `../../runtime/native/`), which holds the
+against the runtime (`fipe-native-runtime`, in `../../runtime/native/`), which holds the
 value operations the machine code calls. The VM is the oracle: a
 native run's observation and charged units equal the VM's.
 
-Both packages depend on `fipe` and share formats through `fipe-native-core`;
+Both packages depend on `fipe` and share formats through `fipe-codegen-core`;
 the core language crate depends on neither backend nor runtime. Target: x86-64 Linux, SysV ABI. Toolchain: Rust 1.98.1 or newer
 and `cc` (GCC or Clang) with libc.
 
@@ -18,13 +18,13 @@ The runtime is a static library the executable links against:
 
 ```sh
 (cd runtime/native && cargo build --release --locked --offline)
-export FIPE_NATIVE_RT=$PWD/target/release/libfipe_native_rt.a
+export FIPE_NATIVE_RUNTIME=$PWD/target/release/libfipe_native_runtime.a
 ```
 
 Then compile a program:
 
 ```sh
-cd backend/native
+cd backend/codegen-x64-elf
 cargo run --release --locked --offline -- \
     build file.fipe -o exe [--host DIR] [--module FILE]... [--object]
 ```
@@ -35,9 +35,9 @@ cargo run --release --locked --offline -- \
   the file's stem; repeat it per module.
 - `--object` stops at the ELF object `exe` instead of linking.
 - `--runtime LIB` names the runtime archive instead of
-  `FIPE_NATIVE_RT`.
+  `FIPE_NATIVE_RUNTIME`.
 
-The link is `cc exe.o libfipe_native_rt.a -lgcc_s -lutil -lrt -lpthread
+The link is `cc exe.o libfipe_native_runtime.a -lgcc_s -lutil -lrt -lpthread
 -lm -ldl -lc -o exe`. The executable carries the program's sources and
 checks them again with `fipe` at startup; it refuses to run (exit 2)
 when they no longer compile to the program it was built from. It also
@@ -203,14 +203,14 @@ call.
 A small host in Python (`host.py`) for the scalar/unshared subset: it answers
 every call with the integer 8080 and prints each main line and the result.
 This example deliberately refuses Packed and shared-container tags 11/12; use
-the full Rust `fipe_native::codec` for the complete protocol. Retired tag 9 is
+the full Rust `fipe_codegen_x64_elf::codec` for the complete protocol. Retired tag 9 is
 always rejected, not interpreted as an old Packed value. `python3 host.py exe`
 runs `tests/fixtures/first.fipe` built with `--host
 ../../tests/fixtures/host`.
 
 ```python
 #!/usr/bin/env python3
-# A host for a fipe-native executable: answers each call 8080, prints
+# A host for an executable built by `fipe-native build`: answers each call 8080, prints
 # each main line and the result. Usage: host.py EXE [ARG]...
 import os, signal, struct, sys, time
 
@@ -321,14 +321,14 @@ in `tests/golden/`.
 ## Checks
 
 `FIPE_BACKEND=llvm cargo test --test equivalence` runs the same suite
-on objects from the LLVM backend ([`backend/llvm`](../llvm/README.md)),
+on objects from the LLVM backend ([`backend/codegen-llvm`](../codegen-llvm/README.md)),
 which links this runtime.
 
-From each of `backend/native` and `runtime/native`: `cargo fmt
+From each of `backend/codegen-x64-elf` and `runtime/native`: `cargo fmt
 --check`, `cargo test --locked --offline` (also `--release`), `cargo
 clippy --locked --offline --all-targets -- -D warnings -D clippy::all
 -D clippy::pedantic -D clippy::nursery`, `cargo doc`. Then
-`sh backend/native/scripts/probes.sh` checks the depgraph, the unsafe
+`sh backend/codegen-x64-elf/scripts/probes.sh` checks the depgraph, the unsafe
 boundary (only `../../runtime/native/src/abi.rs`) and the link libraries.
 
 `tests/speed.rs` measures the VM against the native backend on a deep

@@ -4,7 +4,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod common;
 
-#[path = "../../../backend/native/tests/common/runtime.rs"]
+#[path = "../../../backend/codegen-x64-elf/tests/common/runtime.rs"]
 mod runtime;
 use common::scratch;
 use runtime::runtime;

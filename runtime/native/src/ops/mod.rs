@@ -17,7 +17,7 @@ mod fits;
 mod higher;
 mod immediate;
 mod natives;
-use fipe_native_core::operands;
+use fipe_codegen_core::operands;
 mod predicates;
 mod priced;
 mod slots;

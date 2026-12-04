@@ -5,10 +5,10 @@
 //! each `--module FILE` is a file module it may `use`, named by the
 //! file's stem; `--object` stops at the ELF object; otherwise the object is linked
 //! with `cc` against the runtime archive `--runtime LIB`, or the one
-//! `FIPE_NATIVE_RT` names. The executable carries the cache entries of
+//! `FIPE_NATIVE_RUNTIME` names. The executable carries the cache entries of
 //! its check, which startup reuses.
 
-use fipe_native::{
+use fipe_codegen_x64_elf::{
     codec::{self, NativeInput, Recorded, Unit},
     elf, host_declarations, link, lower,
 };
@@ -53,7 +53,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Build, String> {
         }
     }
     let runtime = runtime
-        .or_else(|| std::env::var_os("FIPE_NATIVE_RT").map(PathBuf::from));
+        .or_else(|| std::env::var_os("FIPE_NATIVE_RUNTIME").map(PathBuf::from));
     match (source, output) {
         (Some(source), Some(output)) => Ok(Build {
             source,
@@ -101,7 +101,7 @@ fn build(build: &Build) -> Result<(), String> {
         return write(&build.output);
     }
     let runtime = build.runtime.as_deref().ok_or_else(|| {
-        String::from("no runtime: pass --runtime or set FIPE_NATIVE_RT")
+        String::from("no runtime: pass --runtime or set FIPE_NATIVE_RUNTIME")
     })?;
     let path = build.output.with_extension("o");
     write(&path)?;

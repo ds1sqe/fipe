@@ -107,7 +107,7 @@ fn native_refusal(_out: &mut Value) -> u32 {
 }
 #[test]
 fn resource_value_boundary_actual_native_fits_tag_and_show() {
-    let (unit, _) = fipe_native_core::codec::Unit::new(
+    let (unit, _) = fipe_codegen_core::codec::Unit::new(
         "use plain\nf = _ => plain.get\n1",
         vec![("plain".into(), "pub type Opaque\npub get: Opaque".into())],
         vec![],

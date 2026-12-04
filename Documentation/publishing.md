@@ -54,14 +54,14 @@ can be published in any order once their dependencies are available.
 1. `fipe`, `fipe-io`, `tree-sitter-fipe`
 2. `fipe-host-runtime`, `fipe-repl-core`, `fipe-ffi`
 3. `fipe-host`, `fipe-repl`
-4. `fipe-native-core`, `fipe-lsp`, `fipe-dap`
-5. `fipe-llvm`, `fipe-native`, `fipe-native-rt`
+4. `fipe-codegen-core`, `fipe-lsp`, `fipe-dap`
+5. `fipe-codegen-llvm`, `fipe-codegen-x64-elf`, `fipe-native-runtime`
 6. `fipe-cli`
 
 `fipe-ffi` uses the native and LLVM packages in its development graph, so
 include those edges when rehearsing the full workspace package set.
 
-`fipe-native` also uses `fipe-llvm` in its development tests. Every internal
+`fipe-codegen-x64-elf` also uses `fipe-codegen-llvm` in its development tests. Every internal
 Cargo dependency carries an exact version and a local path: the checkout uses
 the path, while the published manifest uses the registry version. Keep those
 versions in sync. A future release must use a new version for any package

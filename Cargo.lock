@@ -149,10 +149,35 @@ name = "fipe-cli"
 version = "0.2.3-dev"
 dependencies = [
  "fipe",
+ "fipe-codegen-llvm",
+ "fipe-codegen-x64-elf",
  "fipe-host",
- "fipe-llvm",
- "fipe-native",
  "fipe-repl",
+]
+
+[[package]]
+name = "fipe-codegen-core"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe",
+ "fipe-host",
+]
+
+[[package]]
+name = "fipe-codegen-llvm"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe",
+ "fipe-codegen-core",
+]
+
+[[package]]
+name = "fipe-codegen-x64-elf"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe",
+ "fipe-codegen-core",
+ "fipe-codegen-llvm",
 ]
 
 [[package]]
@@ -189,8 +214,8 @@ name = "fipe-ffi"
 version = "0.2.3-dev"
 dependencies = [
  "fipe",
- "fipe-llvm",
- "fipe-native",
+ "fipe-codegen-llvm",
+ "fipe-codegen-x64-elf",
 ]
 
 [[package]]
@@ -256,14 +281,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fipe-llvm"
-version = "0.2.3-dev"
-dependencies = [
- "fipe",
- "fipe-native-core",
-]
-
-[[package]]
 name = "fipe-lowering"
 version = "0.2.3-dev"
 dependencies = [
@@ -296,29 +313,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "fipe-native"
+name = "fipe-native-runtime"
 version = "0.2.3-dev"
 dependencies = [
  "fipe",
- "fipe-llvm",
- "fipe-native-core",
-]
-
-[[package]]
-name = "fipe-native-core"
-version = "0.2.3-dev"
-dependencies = [
- "fipe",
+ "fipe-codegen-core",
  "fipe-host",
-]
-
-[[package]]
-name = "fipe-native-rt"
-version = "0.2.3-dev"
-dependencies = [
- "fipe",
- "fipe-host",
- "fipe-native-core",
 ]
 
 [[package]]

@@ -37,7 +37,7 @@
 //! - `fipe build FILE -o EXE [--runtime LIB] [--llvm]` builds a native
 //!   executable that answers through the std host, its object from the
 //!   x86-64 backend or, with `--llvm`, from LLVM IR compiled by clang;
-//!   the runtime archive is `--runtime` or `FIPE_NATIVE_RT`. Building is
+//!   the runtime archive is `--runtime` or `FIPE_NATIVE_RUNTIME`. Building is
 //!   supported only on x86-64 Linux; exit 1 on an unsupported host or a
 //!   build failure, 2 for invalid arguments or a script check failure on
 //!   a supported host. `--host-profile standard|none` carries the
@@ -52,13 +52,13 @@ mod doctest;
 mod format;
 
 use fipe::admission::Executable;
+use fipe_codegen_x64_elf::{
+    codec::{self, Envelope, NativeInput, Recorded, Unit},
+    elf, link, lower,
+};
 use fipe_host::{
     cache::Cache, load, load_checked_cached, load_checked_in, EnvGrants,
     Environment, Host, LoadError, Policy, SourceProfile,
-};
-use fipe_native::{
-    codec::{self, Envelope, NativeInput, Recorded, Unit},
-    elf, link, lower,
 };
 use std::{
     ffi::OsString,
@@ -578,18 +578,20 @@ fn build(args: &[OsString]) -> Ran {
     let failed = |error: String| (1, format!("fipe: {error}"));
     let runtime = options
         .runtime
-        .or_else(|| std::env::var_os("FIPE_NATIVE_RT").map(PathBuf::from))
+        .or_else(|| std::env::var_os("FIPE_NATIVE_RUNTIME").map(PathBuf::from))
         .ok_or_else(|| {
             failed(String::from(
-                "no runtime: pass --runtime or set FIPE_NATIVE_RT",
+                "no runtime: pass --runtime or set FIPE_NATIVE_RUNTIME",
             ))
         })?;
     let path = output.with_extension("o");
     if options.llvm {
         let ir = input
-            .with_native_transport(|program| fipe_llvm::module(program, &bytes))
+            .with_native_transport(|program| {
+                fipe_codegen_llvm::module(program, &bytes)
+            })
             .map_err(failed)?;
-        fipe_llvm::compile(&ir, &path)
+        fipe_codegen_llvm::compile(&ir, &path)
             .map_err(|error| failed(error.to_string()))?;
     } else {
         let object = input

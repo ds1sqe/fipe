@@ -1,6 +1,6 @@
 //! Compiler-owned transport and VM prices with unused resource declarations.
 use fipe::embed::{Outcome, Reply};
-use fipe_native::codec::{Frame, Unit};
+use fipe_codegen_x64_elf::codec::{Frame, Unit};
 use std::{
     io::{Read, Write},
     path::Path,
@@ -10,7 +10,7 @@ use std::{
 mod common;
 
 fn header(directory: &str, time: bool) -> Vec<(String, String)> {
-    let mut host = fipe_native::host_declarations(
+    let mut host = fipe_codegen_x64_elf::host_declarations(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join(directory),
     )
     .unwrap();
@@ -64,7 +64,7 @@ fn not_admitted(executable: &Path) -> Vec<u8> {
 fn native(
     name: &str,
     unit: &Unit,
-    program: &impl fipe_native::codec::NativeInput,
+    program: &impl fipe_codegen_x64_elf::codec::NativeInput,
 ) -> (String, u64, usize) {
     let executable = common::executable(name, unit, program);
     let mut child = Command::new("sh")
@@ -90,9 +90,10 @@ fn native(
         match Frame::decode(&payload).unwrap() {
             Frame::Call { .. } => {
                 calls += 1;
-                let bytes =
-                    fipe_native::codec::encode_reply(&Err("probe".into()))
-                        .unwrap();
+                let bytes = fipe_codegen_x64_elf::codec::encode_reply(&Err(
+                    "probe".into(),
+                ))
+                .unwrap();
                 replies
                     .write_all(&(bytes.len() as u64).to_le_bytes())
                     .unwrap();
@@ -157,7 +158,7 @@ fn drift_prices_survive_an_unused_time_header() {
 
 #[test]
 fn standalone_emitters_check_transport() {
-    use fipe_native::{codec::NativeInput, lower};
+    use fipe_codegen_x64_elf::{codec::NativeInput, lower};
     let host = vec![(
         "api".into(),
         "pub type resource Table\npub get: () -> Eq".into(),
@@ -169,7 +170,7 @@ fn standalone_emitters_check_transport() {
         .with_native_transport(|p| lower::object(p, b""))
         .is_ok());
     assert!(ordinary
-        .with_native_transport(|p| fipe_llvm::module(p, b""))
+        .with_native_transport(|p| fipe_codegen_llvm::module(p, b""))
         .is_ok());
     let source = "use api\napi.get ()";
     let (_, text) = &host[0];
@@ -202,7 +203,7 @@ fn standalone_emitters_check_transport() {
         expected
     );
     assert_eq!(
-        code.with_native_transport(|p| fipe_llvm::module(p, b""))
+        code.with_native_transport(|p| fipe_codegen_llvm::module(p, b""))
             .unwrap_err(),
         expected
     );

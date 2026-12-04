@@ -1,5 +1,5 @@
 //! Objects linked against the runtime with `cc` and run.
-use fipe_native::{
+use fipe_codegen_x64_elf::{
     codec::{NativeInput, Unit},
     elf::{self, Object, Relocation, RelocationKind, Section, Symbol},
     link, lower,
@@ -176,7 +176,7 @@ fn the_cli_builds_an_object_and_an_executable_of_a_file() {
     let object = dir.join("first.o");
     assert!(cli(&object, &["--object"]).status.success());
     let main = std::fs::read_to_string(&source).unwrap();
-    let declarations = fipe_native::host_declarations(&host).unwrap();
+    let declarations = fipe_codegen_x64_elf::host_declarations(&host).unwrap();
     let (_, program) = Unit::new(&main, declarations.clone(), vec![]).unwrap();
     let carried = common::carried(&main, declarations, vec![]);
     let expected = program
@@ -202,7 +202,7 @@ fn the_cli_builds_an_object_and_an_executable_of_a_file() {
     assert!(built.status.success(), "{built:?}");
     let main =
         std::fs::read_to_string(examples.join("05-modules.fipe")).unwrap();
-    let declarations = fipe_native::host_declarations(&host).unwrap();
+    let declarations = fipe_codegen_x64_elf::host_declarations(&host).unwrap();
     let files = vec![(
         String::from("geometry"),
         std::fs::read_to_string(&geometry).unwrap(),

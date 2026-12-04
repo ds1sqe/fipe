@@ -56,8 +56,8 @@ jobs:
           fingerprint=$(gpg --batch --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10; exit }')
           test "$fingerprint" = 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
           gpg --batch --yes --dearmor --output "$RUNNER_TEMP/llvm-keyring.gpg" "$key"
-          sudo install -m 0644 "$RUNNER_TEMP/llvm-keyring.gpg" /usr/share/keyrings/fipe-llvm.gpg
-          printf '%s\n' 'deb [signed-by=/usr/share/keyrings/fipe-llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' | sudo tee /etc/apt/sources.list.d/fipe-llvm.list
+          sudo install -m 0644 "$RUNNER_TEMP/llvm-keyring.gpg" /usr/share/keyrings/fipe-apt-llvm.gpg
+          printf '%s\n' 'deb [signed-by=/usr/share/keyrings/fipe-apt-llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' | sudo tee /etc/apt/sources.list.d/fipe-apt-llvm.list
           sudo apt-get update
           sudo apt-get install --no-install-recommends --yes clang-23
           dpkg-query -W clang-23

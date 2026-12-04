@@ -1,6 +1,8 @@
 //! Each instruction form, encoded and compared byte for byte with what
 //! GNU `as` assembles from the same instructions in Intel syntax.
-use fipe_native::x64::{self, Cond, Error, Function, Inst, Label, Reg};
+use fipe_codegen_x64_elf::x64::{
+    self, Cond, Error, Function, Inst, Label, Reg,
+};
 use std::{path::Path, process::Command};
 
 fn function(body: Vec<Inst>) -> Function {

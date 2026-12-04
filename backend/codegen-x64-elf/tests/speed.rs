@@ -5,7 +5,7 @@
 //! `cargo test --release --locked --offline --test speed -- --ignored
 //! --nocapture`.
 use fipe::{embed::Outcome, value::structural::show, vm::Machine};
-use fipe_native::codec::Unit;
+use fipe_codegen_x64_elf::codec::Unit;
 use std::{
     process::Command,
     time::{Duration, Instant},

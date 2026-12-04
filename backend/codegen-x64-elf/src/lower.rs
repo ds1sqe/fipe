@@ -21,7 +21,7 @@ use fipe::{
 use std::fmt::Write;
 
 // Which operands the runtime reads for a site it performs.
-use fipe_native_core::operands;
+use fipe_codegen_core::operands;
 
 /// The bytes of the frame before the slots: the four arguments.
 const HEADER: i32 = 32;
@@ -33,8 +33,8 @@ const SLOT: i32 = 16;
 ///
 /// ```
 /// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
-/// use fipe_native::codec::NativeInput;
-/// use fipe_native::lower::lower;
+/// use fipe_codegen_x64_elf::codec::NativeInput;
+/// use fipe_codegen_x64_elf::lower::lower;
 ///
 /// let source = parse(lex("True")).unwrap();
 /// let options = check::Options::default();
@@ -107,8 +107,8 @@ fn main(program: &Program) -> Function {
 ///
 /// ```
 /// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
-/// use fipe_native::codec::NativeInput;
-/// use fipe_native::lower::object;
+/// use fipe_codegen_x64_elf::codec::NativeInput;
+/// use fipe_codegen_x64_elf::lower::object;
 ///
 /// let source = parse(lex("True")).unwrap();
 /// let options = check::Options::default();
@@ -170,8 +170,8 @@ pub fn object(program: &Program, unit: &[u8]) -> Object {
 ///
 /// ```
 /// use fipe::{check, decl::Declarations, lex::lex, parse::parse};
-/// use fipe_native::codec::NativeInput;
-/// use fipe_native::lower::listing;
+/// use fipe_codegen_x64_elf::codec::NativeInput;
+/// use fipe_codegen_x64_elf::lower::listing;
 ///
 /// let source = parse(lex("True")).unwrap();
 /// let options = check::Options::default();

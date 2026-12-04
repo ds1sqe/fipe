@@ -78,7 +78,7 @@ span, with exit 2.
 
 `fipe run`, `fipe repl` and `fipe build` ([`client/fipe`](../../../client/fipe/README.md))
 run through `load_checked` + `Host::run`, `Host::answer` and a built executable's
-in-process host ([`backend/native`](../../../backend/native/README.md) §Running); a
+in-process host ([`backend/codegen-x64-elf`](../../../backend/codegen-x64-elf/README.md) §Running); a
 runner streams the output as the run makes it (`Host::streaming`),
 after each host call and at the end. `fipe repl` shows each line's value
 as the REPL does and performs its calls here; the sink policy below is

@@ -12,8 +12,8 @@ include = ["/src/**", "/include/**", "/README.md", "/examples/**", "/LICENSE-*"]
 fipe.workspace = true
 
 [dev-dependencies]
-fipe-native.workspace = true
-fipe-llvm.workspace = true
+fipe-codegen-x64-elf.workspace = true
+fipe-codegen-llvm.workspace = true
 
 [lints.clippy]
 excessive_nesting = "warn"

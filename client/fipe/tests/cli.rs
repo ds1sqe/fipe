@@ -4,7 +4,7 @@
 //! roots hold in each runner.
 mod common;
 
-#[path = "../../../backend/native/tests/common/runtime.rs"]
+#[path = "../../../backend/codegen-x64-elf/tests/common/runtime.rs"]
 mod runtime;
 use common::scratch;
 use runtime::runtime;
@@ -408,11 +408,11 @@ fn carried_written_rows_pay_one_price_on_every_machine() {
                            f: time_types.Instant -> Integer = _ => 1\n";
     const L: &str =
         "type L: Len { n: I64 }\nimpl L: Len { len = self => 99 }\n";
-    let dispatch = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../backend/native/tests/fixtures/drift/dispatch.fipe"),
-    )
-    .unwrap();
+    let dispatch =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../backend/codegen-x64-elf/tests/fixtures/drift/dispatch.fipe",
+        ))
+        .unwrap();
     let dir = scratch("carried-written-rows");
     let header: Vec<(String, String)> = fipe_host::sources()
         .iter()
@@ -433,7 +433,7 @@ fn carried_written_rows_pay_one_price_on_every_machine() {
         ("dispatch", dispatch, 281),
     ] {
         let main = format!("{CARRIED}{body}");
-        let (unit, _) = fipe_native::codec::Unit::new_checked(
+        let (unit, _) = fipe_codegen_x64_elf::codec::Unit::new_checked(
             &main,
             header.clone(),
             vec![],
@@ -842,13 +842,13 @@ fn native_build_command(
         .arg("build")
         .args(arguments)
         .current_dir(dir)
-        .env_remove("FIPE_NATIVE_RT")
+        .env_remove("FIPE_NATIVE_RUNTIME")
         .env_remove("FIPE_CLANG")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(runtime) = runtime {
-        command.env("FIPE_NATIVE_RT", runtime);
+        command.env("FIPE_NATIVE_RUNTIME", runtime);
     }
     command.output().unwrap()
 }
@@ -912,7 +912,7 @@ fn native_build_rejects_unsupported_hosts_before_effects() {
             )),
             (
                 String::new(),
-                "fipe: no runtime: pass --runtime or set FIPE_NATIVE_RT\n"
+                "fipe: no runtime: pass --runtime or set FIPE_NATIVE_RUNTIME\n"
                     .into(),
                 1,
             )

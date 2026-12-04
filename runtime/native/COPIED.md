@@ -11,7 +11,7 @@ A row marked *rewritten* is no copy of the VM's code: what the VM does
 as a native frame resumed with each value it waits on is plain
 recursion here, calling machine code where the VM's frame waits. Its
 source is still hashed, and the drift fixtures of the backend
-(`../../backend/native/tests/fixtures/drift/`) run each family on the VM and natively.
+(`../../backend/codegen-x64-elf/tests/fixtures/drift/`) run each family on the VM and natively.
 
 | Copy | Source | Hash | What |
 | --- | --- | --- | --- |
