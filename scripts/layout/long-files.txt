@@ -41,9 +41,9 @@
 2105 frontend/semantic/src/types.rs
 1330 language-support/dap/src/debuggee.rs
 1451 language-support/dap/tests/sessions.rs
-1563 language-support/lsp/src/analysis.rs
+1560 language-support/lsp/src/analysis.rs
 1575 language-support/lsp/src/lib.rs
-1210 language-support/lsp/tests/interfaces.rs
+1207 language-support/lsp/tests/interfaces.rs
 1190 language-support/tree-sitter/tests/oracle.rs
 2033 runtime/native-unit/src/codec.rs
 1310 runtime/native/src/ops/calls.rs

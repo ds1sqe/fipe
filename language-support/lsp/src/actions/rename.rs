@@ -1,9 +1,11 @@
 //! Rename: what may be renamed, to what, and the span of the name in
 //! each place that spells it.
 
-use fipe::lex::lex;
-use fipe::resolve::{Origin, Target};
-use fipe::token::Kind;
+use fipe_ast::documentation;
+use fipe_base::token::Kind;
+use fipe_lex::lex::lex;
+use fipe_parse::parse;
+use fipe_semantic::resolve::{self, Origin, Target};
 
 /// The target a rename at a node acts on.
 ///
@@ -95,7 +97,7 @@ pub fn name_span(
 #[derive(Clone)]
 pub enum Symbol {
     Target(Target),
-    Alias(fipe::resolve::Alias),
+    Alias(resolve::Alias),
 }
 
 impl Symbol {
@@ -105,7 +107,7 @@ impl Symbol {
             Self::Target(target) => {
                 Self::Target(crate::analysis::with_origin(target, origin))
             }
-            Self::Alias(alias) => Self::Alias(fipe::resolve::Alias {
+            Self::Alias(alias) => Self::Alias(resolve::Alias {
                 origin,
                 site: alias.site,
             }),
@@ -158,7 +160,7 @@ pub fn selected(
 /// Exact source segments that a rename may change, preserving explicit aliases.
 #[must_use]
 pub fn sites(
-    resolved: &fipe::resolve::Resolved,
+    resolved: &resolve::Resolved,
     symbol: &Symbol,
 ) -> Vec<(usize, usize)> {
     let local = match symbol {
@@ -205,11 +207,11 @@ pub fn mentions(text: &str, name: &str) -> bool {
     }) {
         return true;
     }
-    fipe::parse::parse_partial(lexed)
+    parse::parse_partial(lexed)
         .logical_documentation_blocks()
         .iter()
         .any(|block| {
-            fipe::documentation::parse_body(&block.text)
+            documentation::parse_body(&block.text)
                 .links
                 .iter()
                 .any(|link| link.target.split('.').next() == Some(name))

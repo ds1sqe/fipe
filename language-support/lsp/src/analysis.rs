@@ -4,13 +4,21 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-use fipe::ast::{ExprKind, Module, Node};
-use fipe::infer::infer_partial;
-use fipe::lex::lex;
-use fipe::parse::parse_partial;
-use fipe::resolve::{resolve_partial_at, Origin, Resolved, Target};
-use fipe::typed::Typed;
-use fipe::types::Scheme;
+use fipe_analysis::analysis;
+use fipe_ast::{
+    ast::{self, ExprKind, Module, Node},
+    documentation,
+};
+use fipe_base::token;
+use fipe_lex::lex::lex;
+use fipe_parse::parse::parse_partial;
+use fipe_semantic::{
+    decl,
+    infer::{self, infer_partial},
+    resolve::{self, resolve_partial_at, Origin, Resolved, Target},
+    typed::{self, Typed},
+    types::Scheme,
+};
 
 use crate::hover::{Content, Documentation};
 use crate::loader::{self, File, Host};
@@ -52,7 +60,7 @@ pub struct Analysis {
     pub typed: Typed,
     /// Each diagnostic of the document, by byte span.
     pub diagnostics: Vec<((usize, usize), String)>,
-    pub(crate) common: Vec<fipe::analysis::Diagnostic>,
+    pub(crate) common: Vec<analysis::Diagnostic>,
     pub(crate) rendered: Vec<RenderedDiagnostic>,
     pub(crate) diagnostic_sources: Vec<Source>,
 }
@@ -194,10 +202,10 @@ impl Analysis {
         let mut diagnostics = Vec::new();
         for file in &self.files {
             if let Some(error) = &file.read_error {
-                let span = fipe::resolve::imported_modules(&self.module)
+                let span = resolve::imported_modules(&self.module)
                     .into_iter()
                     .find_map(|(root, span)| {
-                        fipe::resolve::module_key(stem, &root)
+                        resolve::module_key(stem, &root)
                             .iter()
                             .any(|key| {
                                 file.stem == *key
@@ -290,7 +298,7 @@ impl Analysis {
     pub fn documentation_link_at(
         &self,
         offset: usize,
-    ) -> Option<&fipe::resolve::DocumentationLink> {
+    ) -> Option<&resolve::DocumentationLink> {
         self.resolved
             .documentation_links
             .iter()
@@ -320,9 +328,8 @@ impl Analysis {
     /// what its imported name names in each namespace.
     #[must_use]
     pub fn import_at(&self, offset: usize) -> Option<Vec<Target>> {
-        let within = |span: fipe::token::Span| {
-            span.start <= offset && offset <= span.end
-        };
+        let within =
+            |span: token::Span| span.start <= offset && offset <= span.end;
         self.resolved.imports.iter().find_map(|import| {
             if import.alias_span.is_some_and(within) {
                 Some(if import.targets.is_empty() {
@@ -381,10 +388,10 @@ impl Analysis {
             },
         ];
         for entry in &self.module.entries {
-            let fipe::ast::Entry::Item(item) = entry else {
+            let ast::Entry::Item(item) = entry else {
                 continue;
             };
-            let fipe::ast::ItemKind::Type {
+            let ast::ItemKind::Type {
                 name,
                 members: Some(members),
                 ..
@@ -393,9 +400,7 @@ impl Analysis {
                 continue;
             };
             for member in members {
-                if let fipe::ast::Member::Constructor { name: built, .. } =
-                    member
-                {
+                if let ast::Member::Constructor { name: built, .. } = member {
                     if built.segments == [word] {
                         candidates.push(Target::Constructor {
                             origin: Origin::This,
@@ -406,8 +411,7 @@ impl Analysis {
                 }
             }
         }
-        let at =
-            |span: fipe::token::Span| span.start <= start && end <= span.end;
+        let at = |span: token::Span| span.start <= start && end <= span.end;
         if let Some(found) = candidates
             .into_iter()
             .find(|candidate| self.resolved.site(candidate).is_some_and(at))
@@ -418,8 +422,8 @@ impl Analysis {
             return None;
         };
         match &self.module.pattern(id)?.kind {
-            fipe::ast::PatternKind::Name(name)
-            | fipe::ast::PatternKind::Default { name, .. } => {
+            ast::PatternKind::Name(name)
+            | ast::PatternKind::Default { name, .. } => {
                 Some(Target::Local { site: name.span })
             }
             _ => None,
@@ -487,7 +491,7 @@ impl Analysis {
     fn documentation_destination(
         &self,
         owner: &Source,
-        (origin, span): &(Origin, fipe::token::Span),
+        (origin, span): &(Origin, token::Span),
     ) -> Option<Located> {
         let source = match origin {
             Origin::This => owner.clone(),
@@ -596,7 +600,7 @@ impl Analysis {
             Origin::Prelude | Origin::Host(_) | Origin::Commands => {
                 let (namespace, source) = namespace(host, origin)?;
                 let text = match &source {
-                    Source::Prelude => fipe::decl::prelude_source(),
+                    Source::Prelude => decl::prelude_source(),
                     Source::Host(name) => host.source(name)?.1,
                     _ => return None,
                 };
@@ -684,10 +688,7 @@ impl Analysis {
 
     /// The exact name segment at the cursor, including an explicit alias.
     #[must_use]
-    pub fn reference_at(
-        &self,
-        offset: usize,
-    ) -> Option<&fipe::resolve::Reference> {
+    pub fn reference_at(&self, offset: usize) -> Option<&resolve::Reference> {
         let offset = self.on_name(offset);
         self.resolved.references.iter().find(|reference| {
             reference.span.start <= offset && offset < reference.span.end
@@ -875,7 +876,7 @@ impl Analysis {
             }
             Source::Prelude => Some((
                 &host.declarations.prelude.module,
-                fipe::decl::prelude_source(),
+                decl::prelude_source(),
             )),
         }
     }
@@ -955,7 +956,7 @@ impl Analysis {
             Source::This => Cow::Borrowed(&self.resolved),
             Source::File(index) => Cow::Owned(self.file_resolved(host, *index)),
             Source::Host(name) => Cow::Owned(
-                fipe::resolve::resolve_declared_source(
+                resolve::resolve_declared_source(
                     module,
                     &host.declarations,
                     &if name == "commands" {
@@ -967,7 +968,7 @@ impl Analysis {
                 .0,
             ),
             Source::Prelude => Cow::Owned(
-                fipe::resolve::resolve_declared_source(
+                resolve::resolve_declared_source(
                     module,
                     &host.declarations,
                     &Origin::Prelude,
@@ -983,7 +984,7 @@ impl Analysis {
         source: &Source,
         module: &Module,
         resolved: &Resolved,
-    ) -> Vec<fipe::typed::DocumentationLink> {
+    ) -> Vec<typed::DocumentationLink> {
         match source {
             Source::This => self.typed.documentation.clone(),
             Source::File(_) => {
@@ -991,7 +992,7 @@ impl Analysis {
                     .0
                     .documentation
             }
-            Source::Host(name) => fipe::infer::infer_declared_documentation(
+            Source::Host(name) => infer::infer_declared_documentation(
                 &host.declarations,
                 &if name == "commands" {
                     Origin::Commands
@@ -999,7 +1000,7 @@ impl Analysis {
                     Origin::Host(name.clone())
                 },
             ),
-            Source::Prelude => fipe::infer::infer_declared_documentation(
+            Source::Prelude => infer::infer_declared_documentation(
                 &host.declarations,
                 &Origin::Prelude,
             ),
@@ -1010,7 +1011,7 @@ impl Analysis {
         &self,
         host: &Host,
         source: &Source,
-        text: &fipe::documentation::Text,
+        text: &documentation::Text,
     ) -> Option<Documentation> {
         let (module, _) = self.source(host, source)?;
         let resolved = self.documentation_resolved(host, source, module);
@@ -1020,7 +1021,7 @@ impl Analysis {
             .documentation_links
             .iter()
             .filter_map(|link| {
-                let span = fipe::token::Span {
+                let span = token::Span {
                     start: text.text_offset(link.span.start)?,
                     end: text.text_offset(link.span.end)?,
                 };
@@ -1100,26 +1101,24 @@ impl Analysis {
     /// or a declaration, which are names, not nodes.
     #[must_use]
     pub fn item_name_at(&self, offset: usize) -> Option<usize> {
-        let on = |name: &fipe::ast::Name| {
+        let on = |name: &ast::Name| {
             name.span.start <= offset && offset <= name.span.end
         };
         for entry in &self.module.entries {
-            let fipe::ast::Entry::Item(item) = entry else {
+            let ast::Entry::Item(item) = entry else {
                 continue;
             };
-            let mut names: Vec<&fipe::ast::Name> = Vec::new();
+            let mut names: Vec<&ast::Name> = Vec::new();
             match &item.kind {
-                fipe::ast::ItemKind::Type { name, members, .. } => {
+                ast::ItemKind::Type { name, members, .. } => {
                     names.push(name);
                     for member in members.iter().flatten() {
                         match member {
-                            fipe::ast::Member::Field(field) => {
+                            ast::Member::Field(field) => {
                                 names.push(&field.name);
                             }
-                            fipe::ast::Member::Constructor {
-                                name,
-                                fields,
-                                ..
+                            ast::Member::Constructor {
+                                name, fields, ..
                             } => {
                                 names.push(name);
                                 names.extend(fields.iter().map(|f| &f.name));
@@ -1127,17 +1126,15 @@ impl Analysis {
                         }
                     }
                 }
-                fipe::ast::ItemKind::Impl { members, .. } => {
+                ast::ItemKind::Impl { members, .. } => {
                     for member in members {
-                        if let fipe::ast::ImplMember::Named { name, .. } =
-                            member
-                        {
+                        if let ast::ImplMember::Named { name, .. } = member {
                             names.push(name);
                         }
                     }
                 }
-                fipe::ast::ItemKind::Declare { name, .. } => names.push(name),
-                fipe::ast::ItemKind::Use { .. } => {}
+                ast::ItemKind::Declare { name, .. } => names.push(name),
+                ast::ItemKind::Use { .. } => {}
             }
             if let Some(name) = names.into_iter().find(|name| on(name)) {
                 return Some(name.span.start);
@@ -1207,7 +1204,7 @@ impl Analysis {
         }
         search(
             &host.declarations.prelude.module,
-            fipe::decl::prelude_source(),
+            decl::prelude_source(),
             Source::Prelude,
         );
         found
@@ -1285,7 +1282,7 @@ pub fn import_spans(
 pub fn export_site(
     resolved: &Resolved,
     target: &Target,
-) -> Option<fipe::token::Span> {
+) -> Option<token::Span> {
     resolved
         .exports
         .iter()
@@ -1328,7 +1325,7 @@ pub fn with_origin(target: &Target, origin: Origin) -> Target {
 fn namespace<'a>(
     host: &'a Host,
     origin: &Origin,
-) -> Option<(&'a fipe::decl::Namespace, Source)> {
+) -> Option<(&'a decl::Namespace, Source)> {
     let declarations = &host.declarations;
     match origin {
         Origin::Prelude => Some((&declarations.prelude, Source::Prelude)),
@@ -1384,7 +1381,7 @@ fn declaration_lines(text: &str, start: usize) -> String {
 pub fn name_at(text: &str, offset: usize) -> Option<(usize, usize)> {
     let lexed = lex(text);
     let token = lexed.tokens.iter().find(|token| {
-        matches!(token.kind, fipe::token::Kind::Name(_))
+        matches!(token.kind, token::Kind::Name(_))
             && token.span.start <= offset
             && offset <= token.span.end
     })?;
@@ -1408,8 +1405,8 @@ fn member_spans(
     ty: &str,
     member: &str,
 ) -> Vec<(usize, usize)> {
-    use fipe::ast::{Entry, ImplMember, ItemKind, Member};
-    let named = |name: &fipe::ast::Name| name.segments == [member];
+    use ast::{Entry, ImplMember, ItemKind, Member};
+    let named = |name: &ast::Name| name.segments == [member];
     let mut spans = Vec::new();
     for entry in &module.entries {
         let Entry::Item(item) = entry else { continue };
@@ -1502,8 +1499,8 @@ fn snapshot(
     pairs: &[(String, Module)],
     host: &Host,
     stem: Option<&str>,
-) -> (fipe::analysis::Snapshot, Vec<Source>) {
-    use fipe::analysis::{Diagnostic, Location, Options, Severity, Sources};
+) -> (analysis::Snapshot, Vec<Source>) {
+    use analysis::{Diagnostic, Location, Options, Severity, Sources};
     let mut texts = vec![text];
     let mut places = vec![Source::This];
     let mut origins = Vec::new();
@@ -1523,7 +1520,7 @@ fn snapshot(
         places.push(Source::Host(name.clone()));
     }
     origins.push((Origin::Prelude, texts.len()));
-    texts.push(fipe::decl::prelude_source());
+    texts.push(decl::prelude_source());
     places.push(Source::Prelude);
     let sources = Sources {
         texts: &texts,
@@ -1531,7 +1528,7 @@ fn snapshot(
         origins: &origins,
         current_file: stem,
     };
-    let snapshot = fipe::analysis::analyze(
+    let snapshot = analysis::analyze(
         module,
         &host.declarations,
         pairs,
@@ -1544,13 +1541,13 @@ fn snapshot(
             resolve_partial_at(module, &host.declarations, pairs, stem);
         let (typed, _) =
             infer_partial(module, &resolved, &host.declarations, pairs);
-        fipe::analysis::Snapshot {
+        analysis::Snapshot {
             resolved,
             typed,
             diagnostics: vec![Diagnostic {
                 location: Location {
                     source: 0,
-                    span: fipe::token::Span::default(),
+                    span: token::Span::default(),
                 },
                 severity: Severity::Error,
                 code: "analysis.input",

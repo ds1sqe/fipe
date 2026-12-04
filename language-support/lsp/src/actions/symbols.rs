@@ -1,7 +1,7 @@
 //! Document and workspace symbols: a module's top-level bindings,
 //! declarations and types with their fields and constructors.
-use fipe::ast::{Entry, ExprKind, ItemKind, Member, Module, PatternKind};
-use fipe::typed::Typed;
+use fipe_ast::ast::{self, Entry, ExprKind, ItemKind, Member, Module};
+use fipe_semantic::typed::Typed;
 use lsp_types::{DocumentSymbol, Range, SymbolKind};
 
 /// One symbol of a module, its ranges still byte spans.
@@ -42,7 +42,7 @@ pub fn of_module(
                 let Some(pattern) = module.pattern(*pattern) else {
                     continue;
                 };
-                let PatternKind::Name(name) = &pattern.kind else {
+                let ast::PatternKind::Name(name) = &pattern.kind else {
                     continue;
                 };
                 let scheme = typed
@@ -110,8 +110,8 @@ pub fn of_module(
 fn type_symbol(
     module: &Module,
     slice: &dyn Fn((usize, usize)) -> String,
-    item: &fipe::ast::Item,
-    name: &fipe::ast::Name,
+    item: &ast::Item,
+    name: &ast::Name,
     members: Option<&[Member]>,
 ) -> Symbol {
     let mut children = Vec::new();

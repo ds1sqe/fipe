@@ -1,4 +1,6 @@
 use super::*;
+use fipe_lex::lex;
+use fipe_parse::parse;
 
 fn server() -> Server {
     Server {
@@ -25,10 +27,10 @@ fn shared_severity_codes_map_to_all_four_wire_values() {
     let span = (location.span.start, location.span.end);
     let message = analysis.common[0].message.clone();
     for (severity, number) in [
-        (fipe::analysis::Severity::Error, 1),
-        (fipe::analysis::Severity::Warning, 2),
-        (fipe::analysis::Severity::Information, 3),
-        (fipe::analysis::Severity::Hint, 4),
+        (fipe_analysis::analysis::Severity::Error, 1),
+        (fipe_analysis::analysis::Severity::Warning, 2),
+        (fipe_analysis::analysis::Severity::Information, 3),
+        (fipe_analysis::analysis::Severity::Hint, 4),
     ] {
         analysis.common[0].severity = severity;
         let diagnostic = server.analysis_diagnostic(
@@ -53,20 +55,20 @@ fn imported_diagnostic_keeps_file_location_in_wire_related_information() {
     let text = "use broken\nbroken.value";
     let file = "pub value: Integer = True";
     let mut analysis = Analysis::new(text, None, &server.host, &|_| None);
-    let parsed = fipe::parse::parse_partial(fipe::lex::lex(file));
+    let parsed = parse::parse_partial(lex::lex(file));
     let pairs = vec![(String::from("broken"), parsed.clone())];
-    let origins = [(fipe::resolve::Origin::File(String::from("broken")), 1)];
-    let snapshot = fipe::analysis::analyze(
+    let origins = [(resolve::Origin::File(String::from("broken")), 1)];
+    let snapshot = fipe_analysis::analysis::analyze(
         &analysis.module,
         &server.host.declarations,
         &pairs,
-        fipe::analysis::Sources {
+        fipe_analysis::analysis::Sources {
             texts: &[text, file],
             current: 0,
             origins: &origins,
             current_file: None,
         },
-        fipe::analysis::Options::default(),
+        fipe_analysis::analysis::Options::default(),
     )
     .unwrap();
     analysis.files.push(loader::File {

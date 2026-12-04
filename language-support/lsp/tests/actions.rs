@@ -7,7 +7,10 @@ use common::{at, find, message, open, references, rename, root, uri};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+use fipe_format::format;
+use fipe_lex::lex;
 use fipe_lsp::{serve, transport, Options};
+use fipe_parse::parse;
 use serde_json::{json, Value};
 
 fn examples() -> PathBuf {
@@ -311,8 +314,8 @@ fn dirty_layout_retains_lf_and_crlf_fixed_points() {
         let again = fipe_lsp::format::format(&messy).unwrap();
         assert_eq!(again, text);
         assert_eq!(
-            fipe::parse::parse(fipe::lex::lex(&again)),
-            fipe::parse::parse(fipe::lex::lex(&text))
+            parse::parse(lex::lex(&again)),
+            parse::parse(lex::lex(&text))
         );
         let replies = exchange(&[open(&uri, &text), formatting(1, &uri)]);
         assert_eq!(message(&replies, 1)["result"], json!([]));
@@ -341,8 +344,8 @@ fn the_examples_converge_to_the_selected_default_and_stay_there() {
         let again = fipe_lsp::format::format(&messy).unwrap();
         assert_eq!(again, text, "{}", path.display());
         assert_eq!(
-            fipe::parse::parse(fipe::lex::lex(&again)),
-            fipe::parse::parse(fipe::lex::lex(&text))
+            parse::parse(lex::lex(&again)),
+            parse::parse(lex::lex(&text))
         );
         // Over the wire, an example formats to no edit.
         let uri = uri(&path);
@@ -362,7 +365,7 @@ fn formatting_is_syntax_based_even_with_unknown_names() {
     let text = "unknown  =   missing\n";
     let replies = exchange(&[open(&uri, text), formatting(1, &uri)]);
     let edits = message(&replies, 1)["result"].as_array().unwrap();
-    assert_eq!(edits[0]["newText"], fipe::format::format(text).unwrap());
+    assert_eq!(edits[0]["newText"], format::format(text).unwrap());
 }
 
 /// Apply UTF-8 wire edits to a fixture, so assertions distinguish same-spelled sites.
@@ -579,7 +582,7 @@ fn explicit_layout_options_reach_the_same_formatter_through_lsp() {
     let path = root().join("scratch/optional-layout.fipe");
     let document = uri(&path);
     let text = "type C { short: I64, longer: String }\npub f: I64 -> I64 = x => if x == 0 { 1 } else { x }\nresult = xs | a |: b |! c || d && e\n";
-    let mut options = fipe::format::Options::default();
+    let mut options = format::Options::default();
     for (key, value) in [
         ("signature", "aligned-arrow"),
         ("fields", "value-end"),
@@ -588,7 +591,7 @@ fn explicit_layout_options_reach_the_same_formatter_through_lsp() {
     ] {
         options.set(key, value).unwrap();
     }
-    let expected = fipe::format::format_with(text, options).unwrap();
+    let expected = format::format_with(text, options).unwrap();
     let format = |id| json!({ "jsonrpc": "2.0", "id": id, "method": "textDocument/formatting", "params": { "textDocument": { "uri": document }, "options": { "tabSize": 4, "insertSpaces": true } } });
     let replies = exchange_with_formatting(
         &[
@@ -634,11 +637,11 @@ fn documentation_styles_format_and_navigate_with_utf8_and_utf16_crlf() {
     let document = uri(&path);
     let source = "## Module.\n\n## - x: Résumé 😀 [`f`]  \n##   \\ \n##   \\ | Input | Meaning |\n##   \\ |---|---|\npub f: I64 -> I64 = x => x + 1\nf 2\n".replace('\n', "\r\n");
     for style in ["entries", "staircase-named", "staircase", "beside"] {
-        let mut options = fipe::format::Options::default();
+        let mut options = format::Options::default();
         options.set("docs", style).unwrap();
         options.set("signature", "aligned-arrow").unwrap();
         options.set("body", "expanded").unwrap();
-        let expected = fipe::format::format_with(&source, options).unwrap();
+        let expected = format::format_with(&source, options).unwrap();
         for encoding in ["utf-8", "utf-16"] {
             let position = |offset| {
                 let prefix = &expected[..offset];
@@ -708,13 +711,13 @@ fn formatter_file_config_is_shared_and_explicit_editor_keys_override_it() {
     .unwrap();
     let document = uri(&directory.join("input.fipe"));
     let source = "f: I64 -> I64 = x => if x == 0 { 1 } else { x }\n";
-    let mut configured = fipe::format::Options {
+    let mut configured = format::Options {
         width: 72,
-        ..fipe::format::Options::default()
+        ..format::Options::default()
     };
     configured.set("signature", "compact").unwrap();
     configured.set("body", "compact").unwrap();
-    let expected = fipe::format::format_with(source, configured).unwrap();
+    let expected = format::format_with(source, configured).unwrap();
     let replies =
         exchange(&[open(&document, source), formatting(1, &document)]);
     assert_eq!(
@@ -724,7 +727,7 @@ fn formatter_file_config_is_shared_and_explicit_editor_keys_override_it() {
     );
     configured.set("signature", "shared").unwrap();
     configured.set("body", "expanded").unwrap();
-    let expected = fipe::format::format_with(source, configured).unwrap();
+    let expected = format::format_with(source, configured).unwrap();
     let replies = exchange_with_formatting(
         &[open(&document, source), formatting(1, &document)],
         &json!({"signature":"shared", "body":"expanded"}),

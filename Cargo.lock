@@ -313,8 +313,16 @@ dependencies = [
 name = "fipe-lsp"
 version = "0.2.3-dev"
 dependencies = [
- "fipe",
+ "fipe-analysis",
+ "fipe-ast",
+ "fipe-base",
+ "fipe-check",
+ "fipe-format",
+ "fipe-hir",
  "fipe-host",
+ "fipe-lex",
+ "fipe-parse",
+ "fipe-semantic",
  "lsp-types",
  "serde",
  "serde_json",

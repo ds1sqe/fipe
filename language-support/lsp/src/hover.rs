@@ -1,6 +1,6 @@
 //! Code cards and their attached Markdown, before client location checks.
 
-use fipe::token::Span;
+use fipe_base::token::Span;
 
 use crate::analysis::{Located, Source};
 

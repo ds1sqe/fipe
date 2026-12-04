@@ -1,6 +1,6 @@
 //! Inlay hints: an unannotated binding's inferred scheme after its
 //! name.
-use fipe::ast::{ExprKind, PatternKind};
+use fipe_ast::ast::{ExprKind, PatternKind};
 
 use crate::analysis::Analysis;
 

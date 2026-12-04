@@ -5,15 +5,15 @@
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
-use fipe::ast::Module;
-use fipe::decl::Declarations;
-use fipe::lex::lex;
-use fipe::parse::parse_partial;
+use fipe_ast::ast::Module;
+use fipe_lex::lex::lex;
+use fipe_parse::parse::parse_partial;
+use fipe_semantic::{decl, resolve};
 
 /// The host's declarations and the sources they came from.
 #[derive(Clone, Debug, Default)]
 pub struct Host {
-    pub declarations: Declarations,
+    pub declarations: decl::Declarations,
     /// Each declaration file: its namespace (`commands` or a module
     /// name), path and text.
     pub sources: Vec<(String, PathBuf, String)>,
@@ -44,7 +44,7 @@ pub enum InterfaceProblem {
     Read(io::Error),
     Declarations {
         text: String,
-        errors: Vec<fipe::decl::Error>,
+        errors: Vec<decl::Error>,
     },
 }
 
@@ -131,7 +131,7 @@ impl Host {
                     "expected an absolute .fipi filesystem path",
                 )));
             }
-            if Declarations::new().module(&input.module, "").is_err() {
+            if decl::Declarations::new().module(&input.module, "").is_err() {
                 return Err(fail(InterfaceProblem::Invalid(
                     "invalid or reserved module identity",
                 )));
@@ -278,7 +278,7 @@ pub struct File {
 
 /// The stems the `use` lines of `module` name, with each name's span.
 pub fn uses(module: &Module) -> impl Iterator<Item = (String, (usize, usize))> {
-    fipe::resolve::imported_modules(module)
+    resolve::imported_modules(module)
         .into_iter()
         .map(|(root, span)| (root, (span.start, span.end)))
 }
@@ -293,7 +293,7 @@ pub fn uses(module: &Module) -> impl Iterator<Item = (String, (usize, usize))> {
 pub fn files(
     path: &Path,
     module: &Module,
-    declarations: &Declarations,
+    declarations: &decl::Declarations,
     open: &dyn Fn(&Path) -> Option<String>,
 ) -> Vec<File> {
     let mut files: Vec<File> = Vec::new();
@@ -319,8 +319,7 @@ pub fn files(
                 || directory.join(format!("{root}.fipe")),
                 |child| path.with_extension("").join(format!("{child}.fipe")),
             );
-            let Some(stem) = fipe::resolve::module_key(Some(&owner), &root)
-            else {
+            let Some(stem) = resolve::module_key(Some(&owner), &root) else {
                 continue;
             };
             let (text, read_error) = if let Some(text) = open(&path) {

@@ -1,8 +1,10 @@
-//! Diagnostics in words a reader understands: the crate's typed reasons
-//! with Core Display wording; source snapshots use `fipe::analysis` stable records.
+//! Diagnostic messages use Core Display wording. Source snapshots use the
+//! stable records from `fipe_analysis::analysis`.
 
-use fipe::check::Error;
-use fipe::{infer, parse, resolve};
+use fipe_base::token;
+use fipe_check::check::Error;
+use fipe_parse::parse;
+use fipe_semantic::{infer, resolve};
 
 /// A syntax error's reason.
 #[must_use]
@@ -35,7 +37,7 @@ pub enum Placed {
 /// A check error, placed.
 #[must_use]
 pub fn check(error: &Error) -> Placed {
-    let span = |span: fipe::token::Span| (span.start, span.end);
+    let span = |span: token::Span| (span.start, span.end);
     match error {
         Error::Syntax(error) => {
             Placed::Here(span(error.span), syntax(&error.reason))

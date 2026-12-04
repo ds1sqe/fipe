@@ -6,14 +6,16 @@
 
 use std::path::Path;
 
-use fipe::ast::{Entry, Node};
-use fipe::ast::{
-    ExprId, ExprKind, ImplMember, ItemKind, Member, Module, PatternId,
-    PatternKind,
+use fipe_ast::ast::{
+    self, Entry, ExprId, ExprKind, ImplMember, ItemKind, Member, Module, Node,
+    PatternId, PatternKind,
 };
-use fipe::decl::{Kind as Declared, Namespace};
-use fipe::lex::lex;
-use fipe::token::{Kind as Token, Symbol};
+use fipe_base::token::{self, Kind as Token, Symbol};
+use fipe_lex::lex::lex;
+use fipe_semantic::{
+    decl::{self, Kind as Declared, Namespace},
+    resolve,
+};
 use lsp_types::{CompletionItem, CompletionItemKind};
 
 use crate::analysis::Analysis;
@@ -251,7 +253,7 @@ pub(crate) fn spot_details(
             .or_else(|| {
                 declared(
                     &host.declarations.prelude,
-                    fipe::decl::prelude_source(),
+                    decl::prelude_source(),
                     name,
                     crate::analysis::Source::Prelude,
                 )
@@ -330,10 +332,8 @@ fn document_spots_typed(
 /// where no name is written; an unclosed quote runs to the line's end.
 fn in_text(text: &str, offset: usize) -> bool {
     let lexed = lex(text);
-    let closed =
-        |span: fipe::token::Span| span.start < offset && offset < span.end;
-    let open =
-        |span: fipe::token::Span| span.start < offset && offset <= span.end;
+    let closed = |span: token::Span| span.start < offset && offset < span.end;
+    let open = |span: token::Span| span.start < offset && offset <= span.end;
     lexed.comments.iter().any(|span| open(*span))
         || lexed.tokens.iter().any(|token| match token.kind {
             Token::Str { .. } | Token::Affixed(_) => closed(token.span),
@@ -473,7 +473,7 @@ fn spots(
             .or_else(|| {
                 declared_spots(
                     &host.declarations.prelude,
-                    fipe::decl::prelude_source(),
+                    decl::prelude_source(),
                     name,
                 )
             })
@@ -579,12 +579,12 @@ fn members(
         import.module_span.end == head_end && import.name_span.is_none()
     }) {
         match &import.module {
-            fipe::resolve::Origin::Host(name) => {
+            resolve::Origin::Host(name) => {
                 if let Some(namespace) = host.declarations.get_module(name) {
                     return host_members(host, namespace);
                 }
             }
-            fipe::resolve::Origin::File(key) => {
+            resolve::Origin::File(key) => {
                 if let Some(index) =
                     again.files.iter().position(|file| &file.stem == key)
                 {
@@ -602,17 +602,15 @@ fn members(
     else {
         return Vec::new();
     };
-    if let Some(fipe::resolve::Target::Module(fipe::resolve::Origin::Host(
-        name,
-    ))) = again.resolved.expr(id)
+    if let Some(resolve::Target::Module(resolve::Origin::Host(name))) =
+        again.resolved.expr(id)
     {
         if let Some(namespace) = host.declarations.get_module(name) {
             return host_members(host, namespace);
         }
     }
-    if let Some(fipe::resolve::Target::Module(fipe::resolve::Origin::File(
-        key,
-    ))) = again.resolved.expr(id)
+    if let Some(resolve::Target::Module(resolve::Origin::File(key))) =
+        again.resolved.expr(id)
     {
         if let Some(index) =
             again.files.iter().position(|file| &file.stem == key)
@@ -648,7 +646,7 @@ fn members(
     }
     offers.extend(type_members(
         &host.declarations.prelude.module,
-        fipe::decl::prelude_source(),
+        decl::prelude_source(),
         name,
     ));
     offers
@@ -790,7 +788,7 @@ fn in_scope(analysis: &Analysis, host: &Host, offset: usize) -> Vec<Offer> {
 }
 
 /// The names an item puts in scope.
-fn item_names(item: &fipe::ast::Item, offers: &mut Vec<Offer>) {
+fn item_names(item: &ast::Item, offers: &mut Vec<Offer>) {
     match &item.kind {
         ItemKind::Type { name, members, .. } => {
             offers.push(Offer::new(
@@ -937,8 +935,8 @@ fn children(kind: &ExprKind) -> Vec<ExprId> {
             let mut ids = vec![*callee];
             for argument in arguments {
                 match &argument.kind {
-                    fipe::ast::ArgumentKind::Positional(id) => ids.push(*id),
-                    fipe::ast::ArgumentKind::Flag { value, .. } => {
+                    ast::ArgumentKind::Positional(id) => ids.push(*id),
+                    ast::ArgumentKind::Flag { value, .. } => {
                         ids.extend(value.iter().copied());
                     }
                 }

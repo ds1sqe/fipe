@@ -3,7 +3,7 @@ name = "fipe-lsp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "A language server for Fipe over the fipe crate"
+description = "A language server for Fipe"
 license.workspace = true
 repository.workspace = true
 include = ["/src/**", "/build.rs", "/README.md", "/LICENSE-*", "/Cargo.lock"]
@@ -13,11 +13,21 @@ name = "fipe-lsp"
 path = "src/main.rs"
 
 [dependencies]
-fipe.workspace = true
+fipe-analysis.workspace = true
+fipe-ast.workspace = true
+fipe-base.workspace = true
+fipe-check.workspace = true
+fipe-format.workspace = true
 fipe-host.workspace = true
+fipe-lex.workspace = true
+fipe-parse.workspace = true
+fipe-semantic.workspace = true
 lsp-types = "0.97"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+fipe-hir.workspace = true
 
 [lints]
 workspace = true

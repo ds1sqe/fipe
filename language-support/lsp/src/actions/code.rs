@@ -2,14 +2,14 @@
 //!
 //! A `use` for an unknown name a host module or a file beside the
 //! document exports, the inferred scheme written as an unannotated
-//! binding's annotation, and the crate's own suggestions as quick
-//! fixes (double parentheses to keep a tuple; `||` or `|:` into a
-//! text place).
+//! binding's annotation, and quick fixes for diagnostics (double parentheses
+//! to keep a tuple, or `||` or `|:` into a text place).
 use std::path::Path;
 
-use fipe::ast::{Entry, ExprKind, ItemKind, PatternKind};
-use fipe::lex::lex;
-use fipe::parse::parse_partial;
+use fipe_ast::ast::{self, Entry, ExprKind, ItemKind, PatternKind};
+use fipe_base::token;
+use fipe_lex::lex::lex;
+use fipe_parse::parse::parse_partial;
 
 use crate::analysis::Analysis;
 use crate::loader::Host;
@@ -210,7 +210,7 @@ fn use_action(analysis: &Analysis, module: &str, name: &str) -> Action {
                     .iter()
                     .find(|token| {
                         token.span.start >= doc_end
-                            && !matches!(token.kind, fipe::token::Kind::Newline)
+                            && !matches!(token.kind, token::Kind::Newline)
                     })
                     .map_or(text.len(), |token| token.span.start);
                 text[..first].rfind('\n').map_or_else(
@@ -328,7 +328,7 @@ fn unannotated(analysis: &Analysis) -> Vec<(String, (usize, usize), String)> {
 
 /// The names a module exports: its `pub` bindings, declarations and
 /// types.
-fn exports(module: &fipe::ast::Module) -> Vec<String> {
+fn exports(module: &ast::Module) -> Vec<String> {
     let mut names = Vec::new();
     for entry in &module.entries {
         match entry {

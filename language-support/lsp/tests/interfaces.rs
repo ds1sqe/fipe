@@ -2,10 +2,15 @@
 mod common;
 
 use common::uri;
+use fipe_check::check;
+use fipe_hir::hir;
+use fipe_lex::lex;
 use fipe_lsp::{
     loader::{self, Host, Interface, InterfaceProblem},
     serve, transport, Options,
 };
+use fipe_parse::parse;
+use fipe_semantic::decl;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -947,33 +952,27 @@ const RESOURCE_TOOL_HEADER: &str = "## 한글 offline resource.\r\npub type reso
 const RESOURCE_TOOL_CLIENT: &str = "use api\nx: api.Table = b\"x\"";
 
 fn resource_tool_expected(host: &Host) -> Vec<(Value, String)> {
-    let module =
-        fipe::parse::parse(fipe::lex::lex(RESOURCE_TOOL_CLIENT)).unwrap();
-    fipe::check::check(
-        &module,
-        &host.declarations,
-        &[],
-        fipe::check::Options::default(),
-    )
-    .unwrap_err()
-    .iter()
-    .map(|error| {
-        let fipe_lsp::words::Placed::Here(span, message) =
-            fipe_lsp::words::check(error)
-        else {
-            panic!("client-owned resource diagnostic: {error:?}")
-        };
-        (
-            serde_json::to_value(fipe_lsp::position::range(
-                RESOURCE_TOOL_CLIENT,
-                span,
-                fipe_lsp::position::Encoding::Utf8,
-            ))
-            .unwrap(),
-            message,
-        )
-    })
-    .collect()
+    let module = parse::parse(lex::lex(RESOURCE_TOOL_CLIENT)).unwrap();
+    check::check(&module, &host.declarations, &[], check::Options::default())
+        .unwrap_err()
+        .iter()
+        .map(|error| {
+            let fipe_lsp::words::Placed::Here(span, message) =
+                fipe_lsp::words::check(error)
+            else {
+                panic!("client-owned resource diagnostic: {error:?}")
+            };
+            (
+                serde_json::to_value(fipe_lsp::position::range(
+                    RESOURCE_TOOL_CLIENT,
+                    span,
+                    fipe_lsp::position::Encoding::Utf8,
+                ))
+                .unwrap(),
+                message,
+            )
+        })
+        .collect()
 }
 
 fn resource_tool_diagnostic(
@@ -1010,16 +1009,15 @@ fn resource_tool_selected_declarations_and_codec_classification_are_real() {
         let declared =
             namespace.types.iter().find(|ty| ty.name == name).unwrap();
         assert!(
-            matches!(declared.kind, fipe::decl::Kind::Type { resource, .. } if resource == marked)
+            matches!(declared.kind, decl::Kind::Type { resource, .. } if resource == marked)
         );
     }
-    let module =
-        fipe::parse::parse(fipe::lex::lex("use api\napi.acquire ()")).unwrap();
-    let unit = fipe::check::check(
+    let module = parse::parse(lex::lex("use api\napi.acquire ()")).unwrap();
+    let unit = check::check(
         &module,
         &host.declarations,
         &[],
-        fipe::check::Options::default(),
+        check::Options::default(),
     )
     .unwrap();
     assert!(unit
@@ -1029,19 +1027,18 @@ fn resource_tool_selected_declarations_and_codec_classification_are_real() {
         .any(|m| m.label == "Table" && m.resource));
     assert!(!resource_tool_expected(&host).is_empty());
     let ordinary =
-        fipe::parse::parse(fipe::lex::lex("use api\nx: api.Packet = b\"x\""))
-            .unwrap();
-    let ordinary_unit = fipe::check::check(
+        parse::parse(lex::lex("use api\nx: api.Packet = b\"x\"")).unwrap();
+    let ordinary_unit = check::check(
         &ordinary,
         &host.declarations,
         &[],
-        fipe::check::Options::default(),
+        check::Options::default(),
     )
     .unwrap();
     assert!(ordinary_unit.tables().nodes.iter().any(|node| matches!(
         node.kind,
-        fipe::hir::Kind::Cast {
-            row: fipe::hir::CastRow::Codec,
+        hir::Kind::Cast {
+            row: hir::CastRow::Codec,
             ..
         }
     )));

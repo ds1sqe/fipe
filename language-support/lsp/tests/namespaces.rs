@@ -1,5 +1,8 @@
 //! Nested host declarations work from files and through editor operations.
+use fipe_lex::lex;
 use fipe_lsp::{actions::complete, analysis::Analysis, loader};
+use fipe_parse::parse;
+use fipe_semantic::resolve;
 use std::{fs, path::Path};
 
 #[test]
@@ -110,9 +113,9 @@ fn selected_import_names_aliases_and_members_have_exact_navigation_spans() {
     ] {
         assert_eq!(
             analysis.import_at(text.find(name).unwrap()),
-            Some(vec![fipe::resolve::Target::Module(
-                fipe::resolve::Origin::Host(module.into())
-            )])
+            Some(vec![resolve::Target::Module(resolve::Origin::Host(
+                module.into()
+            ))])
         );
     }
     let text = "use text.open.[new as create,Buffer as TextBuffer]\ncreate 1";
@@ -536,8 +539,7 @@ fn import_quick_fixes_preserve_headers_and_documentation_ownership() {
                     assert!(!edited.replace("\r\n", "").contains('\n'));
                 }
                 assert!(analyse(&edited).diagnostics.is_empty(), "{edited}");
-                let module =
-                    fipe::parse::parse(fipe::lex::lex(&edited)).unwrap();
+                let module = parse::parse(lex::lex(&edited)).unwrap();
                 assert_eq!(
                     module.doc.as_deref(),
                     analysis.module.doc.as_deref()

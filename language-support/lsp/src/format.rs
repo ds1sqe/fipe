@@ -1,5 +1,5 @@
 //! Shared syntax-based formatting; the compatibility import remains public.
-pub use fipe::format::{format, format_with, Options};
+pub use fipe_format::format::{format, format_with, Options};
 
 /// Validate explicit shared layout options from initializationOptions.formatting.
 ///

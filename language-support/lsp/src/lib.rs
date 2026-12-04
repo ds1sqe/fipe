@@ -1,9 +1,6 @@
-//! A language server for Fipe over the `fipe` crate: diagnostics from
-//! every stage, go to definition, references, hover, completion,
-//! signature help, document and workspace symbols, inlay hints, code
-//! actions, rename and formatting. The server
-//! holds no parser, resolver or checker of its own; it asks the crate
-//! and presents the answers.
+//! A language server for Fipe. It uses the pipeline crates for diagnostics,
+//! go to definition, references, hover, completion, signature help, document
+//! and workspace symbols, inlay hints, code actions, rename and formatting.
 //!
 //! One thread reads requests from a byte stream and answers each in
 //! turn, analysing a whole document again on every change.
@@ -36,7 +33,10 @@ use serde_json::{json, Value};
 
 use actions::{code, hints, rename, signature, symbols};
 use analysis::{Analysis, Located, Source};
-use fipe::resolve::{Origin, Target};
+use fipe_semantic::{
+    decl,
+    resolve::{self, Origin, Target},
+};
 use loader::{Host, Interface, InterfaceError, InterfaceProblem};
 use position::Encoding;
 use transport::Frame;
@@ -705,9 +705,9 @@ impl Server {
         uri: &str,
         rendered: &analysis::RenderedDiagnostic,
     ) -> Diagnostic {
-        use fipe::analysis::Severity;
+        use fipe_analysis::analysis::Severity;
         let span = rendered.span;
-        let matches = |location: &fipe::analysis::Location| {
+        let matches = |location: &fipe_analysis::analysis::Location| {
             location.source == 0
                 && (location.span.start, location.span.end) == span
         };
@@ -723,7 +723,7 @@ impl Server {
         });
         let mut related = Vec::new();
         if let Ok(document) = uri.parse::<Uri>() {
-            let mut add = |location: &fipe::analysis::Location,
+            let mut add = |location: &fipe_analysis::analysis::Location,
                            message: &str| {
                 let source =
                     analysis.diagnostic_sources.get(location.source)?;
@@ -857,7 +857,7 @@ impl Server {
             }
             Source::Prelude => {
                 let path = prelude_file()?;
-                Some((uri::of(&path), fipe::decl::prelude_source()))
+                Some((uri::of(&path), decl::prelude_source()))
             }
         }
     }
@@ -1162,7 +1162,7 @@ impl Server {
         &self,
         document: &Uri,
         analysis: &Analysis,
-        alias: &fipe::resolve::Alias,
+        alias: &resolve::Alias,
         declaration: bool,
     ) -> Value {
         let symbol = rename::Symbol::Alias(alias.clone());
@@ -1517,7 +1517,7 @@ fn prelude_file() -> Option<PathBuf> {
     let dir = std::env::temp_dir()
         .join(format!("fipe-lsp-{}", env!("CARGO_PKG_VERSION")));
     let path = dir.join("prelude.fipe");
-    let source = fipe::decl::prelude_source();
+    let source = decl::prelude_source();
     if std::fs::read_to_string(&path).ok().as_deref() != Some(source) {
         std::fs::create_dir_all(&dir).ok()?;
         std::fs::write(&path, source).ok()?;

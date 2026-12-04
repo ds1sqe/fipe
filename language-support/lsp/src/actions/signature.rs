@@ -1,7 +1,7 @@
 //! Signature help: the labeled spots of the command the cursor is
 //! inside, with the active one.
-use fipe::lex::lex;
-use fipe::token::{Kind as Token, Symbol};
+use fipe_base::token::{Kind as Token, Symbol};
+use fipe_lex::lex::lex;
 use lsp_types::{
     Documentation, ParameterInformation, ParameterLabel, SignatureHelp,
     SignatureInformation,

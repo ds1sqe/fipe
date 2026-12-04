@@ -1,10 +1,8 @@
 # fipe-lsp
 
-A language server for Fipe over the `fipe` crate, speaking the
-Language Server Protocol over stdio. It analyses documents; it never
-runs a program. The crate does every stage (lexing, parsing,
-resolution, inference, checks) and the server presents what the crate
-answers.
+A language server for Fipe, speaking the Language Server Protocol over stdio.
+It analyses documents; it never runs a program. The server uses the pipeline
+crates directly for lexing, parsing, resolution, inference and checking.
 
 ## Build and run
 
@@ -39,9 +37,9 @@ and target pass the existing source checks, including selected-interface stale
 buffer/disk guards. Typed navigation of value-instance member tails is still
 under implementation.
 
-Dependencies: `lsp-types`, `serde`, `serde_json`. The transport
-(Content-Length framing, one thread, no async runtime) is written in
-the package. The `fipe` crate keeps no dependency.
+The external dependencies are `lsp-types`, `serde` and `serde_json`.
+The transport (Content-Length framing, one thread, no async runtime) is
+written in the package. The server uses `fipe-host` to load formatter settings.
 
 The server follows the protocol's lifecycle: a request before
 `initialize` is refused (-32002), as is a second `initialize` and any
@@ -189,7 +187,7 @@ editor interface support.
 | document symbols | the top-level bindings (functions by their scheme), signature-only declarations and types with their fields and constructors, hierarchical |
 | workspace symbols | the same symbols of every open document and the file modules beside them, matched by the query's characters in order, ignoring case |
 | inlay hints | an unannotated binding's scheme after its name (`: Integer`); `initializationOptions.inlayHints = false` turns them off |
-| code actions | on "unknown name", `Import \`m.name\`` for each host module or sibling file exporting it, inserted after the last `use`; on an unannotated binding, `Annotate \`name: scheme\``, offered only when the document checks with it; the crate's suggestions as quick fixes: double the parentheses where both call readings bind, and `\|\|` or `\|:` where an outcome enters a text place |
+| code actions | on "unknown name", `Import \`m.name\`` for each host module or sibling file exporting it, inserted after the last `use`; on an unannotated binding, `Annotate \`name: scheme\``, offered only when the document checks with it; quick fixes for diagnostics: double the parentheses where both call readings bind, and `\|\|` or `\|:` where an outcome enters a text place |
 
 Positions are UTF-8 when the client offers it, UTF-16 otherwise.
 
@@ -212,7 +210,7 @@ What the actions do not do:
   Other workspace operations retain their document/import/sibling scope.
 - Signature help knows labeled spots only: a function of bare spots
   answers nothing. Inlay hints and the annotation action write the
-  scheme as the crate spells it, with its variables and obligations.
+  scheme as `fipe-semantic` spells it, with its variables and obligations.
 
 ## Checks
 
@@ -257,7 +255,7 @@ so a corrected `host` can be retried (and can override a bad command-line path).
 Successful legacy selections remain frozen; existing `.fipi` reload behavior
 is unchanged. No native provider is loaded.
 
-Formatting shares `fipe::format::format` with `fipe fmt`; the existing public
+Formatting shares `fipe_format::format::format` with `fipe fmt`; the existing public
 `fipe_lsp::format::format` import forwards to it. Formatting needs valid syntax,
 not resolved names or successful typechecking. Transformations changing token
 content are refused, including unsafe mixed-newline quoted content. Ordinary
