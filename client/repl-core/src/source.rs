@@ -1,10 +1,8 @@
 //! Source-text continuation facts, independent of an evaluator or REPL instance.
 use alloc::{format, string::String, vec::Vec};
-use fipe::{
-    lex::{lex, Lexed, Reason},
-    parse,
-    token::{Kind, Symbol, Token},
-};
+use fipe_base::token::{Kind, Symbol, Token};
+use fipe_lex::lex::{lex, Lexed, Reason};
+use fipe_parse::parse;
 
 /// Whether ordinary source can be submitted, or contains an unfinished construct.
 /// Neither variant promises that the source is valid.

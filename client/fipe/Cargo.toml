@@ -14,12 +14,24 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
-fipe.workspace = true
-fipe-host.workspace = true
-fipe-native.workspace = true
+fipe-admit.workspace = true
+fipe-ast.workspace = true
+fipe-base.workspace = true
+fipe-check.workspace = true
 fipe-codegen-llvm.workspace = true
 fipe-codegen-x64-elf.workspace = true
+fipe-embed.workspace = true
+fipe-format.workspace = true
+fipe-hir.workspace = true
+fipe-host.workspace = true
+fipe-lex.workspace = true
+fipe-library.workspace = true
+fipe-native.workspace = true
+fipe-parse.workspace = true
 fipe-repl.workspace = true
+fipe-semantic.workspace = true
+fipe-value.workspace = true
+fipe-vm.workspace = true
 
 [lints]
 workspace = true

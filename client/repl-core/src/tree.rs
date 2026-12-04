@@ -3,12 +3,11 @@
 
 use alloc::{format, string::String, vec, vec::Vec};
 use core::fmt::Write as _;
-use fipe::ast::{
-    ArgumentKind, Arm, BinaryOp, CallStyle, ConstraintKind, Entry, ExprKind,
-    ImplMember, ItemKind, Limit, Literal, Member, Module, Name, PatternKind,
-    PipeOp, TypeKind,
+use fipe_ast::ast::{
+    self, ArgumentKind, Arm, BinaryOp, CallStyle, ConstraintKind, Entry,
+    ExprId as E, ExprKind, ImplMember, ItemKind, Limit, Literal, Member,
+    Module, Name, PatternId as P, PatternKind, PipeOp, TypeId as T, TypeKind,
 };
-use fipe::ast::{ExprId as E, PatternId as P, TypeId as T};
 
 /// A child: a node of the module's arenas, or a label over children.
 enum Node {
@@ -52,7 +51,7 @@ fn walk(module: &Module, node: Node, depth: usize, out: &mut String) {
     }
 }
 
-fn imported(name: &fipe::ast::ImportName) -> String {
+fn imported(name: &ast::ImportName) -> String {
     let mut path = name.segments.join(".");
     if let Some(alias) = &name.alias {
         let _ = write!(path, " as {}", dotted(alias));
@@ -423,7 +422,7 @@ fn documented(mut node: Node, doc: Option<&str>) -> Node {
     node
 }
 
-fn field_node(field: &fipe::ast::Field) -> Node {
+fn field_node(field: &ast::Field) -> Node {
     let mut children = doc_node(field.doc.as_deref());
     children.push(Node::T(field.ty));
     children.extend(field.default.map(Node::E));

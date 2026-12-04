@@ -70,25 +70,28 @@ use alloc::{
     vec::Vec,
 };
 use core::fmt::Write as _;
-pub use fipe::check::COMPILE_BUDGET;
-use fipe::{
-    admit::{
-        CallId, CheckedMachine, CheckedReport, CheckedSession,
-        Entry as Handler, Interface, Limits, PrepareError, ProducerLimits,
-        Profile, ProfileLimits, RunError, RunLimits, Transport,
-    },
-    ast::{Entry, ExprKind},
-    decl::{self, Declarations},
-    embed::{Outcome, Reply, Request},
-    hir::Tables,
-    lex::{lex, Lexed},
-    library::Prepared,
-    session::{Diagnostic, Session},
-    token::{Kind, Source, Span, Symbol},
-    value::Value,
-    vm::{Fault, Stop},
+use fipe_admit::admit::{
+    CallId, CheckedMachine, CheckedReport, CheckedSession, Entry as Handler,
+    Interface, Limits, PrepareError, ProducerLimits, Profile, ProfileLimits,
+    RunError, RunLimits, Transport,
 };
+use fipe_ast::ast::{self, Entry, ExprKind};
+use fipe_base::token::{Kind, Source, Span, Symbol};
+use fipe_check::check;
+pub use fipe_check::check::COMPILE_BUDGET;
+use fipe_embed::embed::{Outcome, Reply, Request};
+use fipe_hir::hir::{self, Tables};
+use fipe_lex::lex::{lex, Lexed};
+use fipe_library::library::Prepared;
+use fipe_semantic::{
+    decl::{self, Declarations},
+    infer, resolve, typed,
+};
+use fipe_session::session::{self, Diagnostic, Session};
+use fipe_value::value::Value;
+use fipe_vm::vm::{Fault, Stop};
 use render::Context;
+use resolve::Origin;
 use source::open_quote;
 pub use source::{source_continuation, ContinuationReason, SourceContinuation};
 
@@ -1244,7 +1247,7 @@ impl<H> Repl<H> {
             }
             if counts.get(line).is_some_and(|count| *count > 1) {
                 let (source, prefix, offset) = match &check.place_origin {
-                    fipe::resolve::Origin::File(stem) => (
+                    resolve::Origin::File(stem) => (
                         self.shown(stem).unwrap_or_default(),
                         format!("{stem}:"),
                         0,
@@ -1273,15 +1276,14 @@ impl<H> Repl<H> {
         }
     }
 
-    fn check_test(&self, check: &fipe::typed::Check) -> Option<&str> {
-        use fipe::resolve::Origin;
+    fn check_test(&self, check: &typed::Check) -> Option<&str> {
         if check.test_count <= 1 {
             return None;
         }
         let source = match &check.limit_origin {
             Origin::This | Origin::Line(_) => self.session.source(),
             Origin::File(stem) => self.shown(stem)?,
-            Origin::Prelude => fipe::decl::prelude_source(),
+            Origin::Prelude => decl::prelude_source(),
             Origin::Commands => self
                 .host_texts
                 .iter()
@@ -1403,8 +1405,8 @@ impl<H> Repl<H> {
         }
         for warning in report.warnings() {
             let reading = match warning.style {
-                fipe::ast::CallStyle::Space => "one tuple argument",
-                fipe::ast::CallStyle::Parenthesized => "an argument list",
+                ast::CallStyle::Space => "one tuple argument",
+                ast::CallStyle::Parenthesized => "an argument list",
             };
             located("", &text, warning.span, &format!("warning: written as {reading}; both readings bind; write double parentheses to keep the tuple"), out);
         }
@@ -1680,8 +1682,7 @@ impl<H> Repl<H> {
                 let word = line.get(error.span.start..error.span.end);
                 if matches!(
                     error.reason,
-                    fipe::resolve::Reason::UnknownName
-                        | fipe::resolve::Reason::UnknownType
+                    resolve::Reason::UnknownName | resolve::Reason::UnknownType
                 ) && word.is_some_and(|word| self.session.withdrawn(word))
                 {
                     let word = word.unwrap_or_default();
@@ -1693,7 +1694,7 @@ impl<H> Repl<H> {
             }
             Diagnostic::Type(error) => {
                 let mut reason = render::infer(&error.reason);
-                if matches!(error.reason, fipe::infer::Reason::Mismatch { .. })
+                if matches!(error.reason, infer::Reason::Mismatch { .. })
                     && unbound_word(report, error.span)
                 {
                     let word = line
@@ -1704,7 +1705,7 @@ impl<H> Repl<H> {
                         "; `{word}` is text here: no name `{word}` is bound"
                     );
                 }
-                if error.reason == fipe::infer::Reason::LiteralApplied {
+                if error.reason == infer::Reason::LiteralApplied {
                     let word = line
                         .get(error.span.start..error.span.end)
                         .unwrap_or_default();
@@ -1760,13 +1761,12 @@ impl<H> Repl<H> {
 
     fn compile_diagnostic(
         &self,
-        origin: &fipe::resolve::Origin,
+        origin: &resolve::Origin,
         span: Span,
         reason: &str,
         line: &str,
         out: &mut Outs,
     ) {
-        use fipe::resolve::Origin;
         match origin {
             Origin::This => located("", line, span, reason, out),
             Origin::Line(_) => {
@@ -1810,7 +1810,7 @@ impl<H> Repl<H> {
         if namespace == "prelude" {
             return Some((
                 String::from("prelude.fipe"),
-                fipe::decl::prelude_source(),
+                decl::prelude_source(),
             ));
         }
         if let Some((_, text)) =
@@ -1952,7 +1952,7 @@ impl<H> Repl<H> {
     /// their `use` requests from the cache. It is for `:ir` and `:mir`
     /// to display, never run; the line or query itself was checked by
     /// the session first, which asked for any file it reads.
-    fn display(&self, query: Option<&str>) -> Option<fipe::hir::Unit> {
+    fn display(&self, query: Option<&str>) -> Option<hir::Unit> {
         let mut session = self.prepared.clone().map_or_else(
             || Session::new(self.declarations.clone()),
             Session::with_prepared,
@@ -1971,7 +1971,7 @@ impl<H> Repl<H> {
         session: &mut Session,
         text: &str,
         accept: bool,
-    ) -> fipe::session::Report {
+    ) -> session::Report {
         let mut outcome = if accept {
             session.line(text)
         } else {
@@ -2030,7 +2030,7 @@ fn checked<H>(
     hosted: Option<ProfileOf<H>>,
     budget: Option<u64>,
 ) -> Result<Parts<H>, String> {
-    let options = fipe::check::Options {
+    let options = check::Options {
         strict,
         compile_budget,
     };
@@ -2195,7 +2195,7 @@ fn unbound_word(report: &CheckedReport, span: Span) -> bool {
         return false;
     };
     resolved.expressions().any(|(id, target)| {
-        matches!(target, fipe::resolve::Target::Word)
+        matches!(target, resolve::Target::Word)
             && module.expr(id).is_some_and(|expr| {
                 expr.span.start.checked_sub(report.offset()) == Some(span.start)
                     && expr.span.end - report.offset() == span.end
@@ -2274,7 +2274,7 @@ fn types(
         };
         if let Some(known) = typed.known(value) {
             out.write(format!("{known}").as_bytes());
-            if known.phase != fipe::typed::Phase::Eval {
+            if known.phase != typed::Phase::Eval {
                 out.write(format!("known at {}\n", known.phase).as_bytes());
             }
             if let Some(holding) = &known.holding {
@@ -2301,10 +2301,10 @@ const fn from_file(diagnostic: &Diagnostic) -> bool {
 const fn unknown(diagnostic: &Diagnostic) -> bool {
     matches!(
         diagnostic,
-        Diagnostic::Resolve(fipe::resolve::Error {
-            reason: fipe::resolve::Reason::UnknownName
-                | fipe::resolve::Reason::UnknownNameIn { .. }
-                | fipe::resolve::Reason::UnknownType,
+        Diagnostic::Resolve(resolve::Error {
+            reason: resolve::Reason::UnknownName
+                | resolve::Reason::UnknownNameIn { .. }
+                | resolve::Reason::UnknownType,
             ..
         })
     )

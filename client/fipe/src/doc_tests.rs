@@ -92,7 +92,7 @@ fn declared_self_and_typed_fields_use_their_actual_host_home() {
     declarations.module("api", text).unwrap();
     let namespace = declarations.get_module("api").unwrap();
     let home = Origin::Host("api".into());
-    let (resolved, _) = fipe::resolve::resolve_declared_source(
+    let (resolved, _) = resolve::resolve_declared_source(
         &namespace.module,
         &declarations,
         &home,
@@ -105,7 +105,7 @@ fn declared_self_and_typed_fields_use_their_actual_host_home() {
         text: text.into(),
         module: namespace.module.clone(),
         resolved,
-        typed: fipe::infer::infer_declared_documentation(&declarations, &home),
+        typed: infer::infer_declared_documentation(&declarations, &home),
         cards: Vec::new(),
     };
     source.cards = cards(&source, &exports);

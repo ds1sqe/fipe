@@ -9,10 +9,24 @@ repository.workspace = true
 include = ["/src/**", "/build.rs", "/README.md", "/LICENSE-*", "/Cargo.lock"]
 
 [dependencies]
-fipe.workspace = true
+fipe-admit.workspace = true
+fipe-ast.workspace = true
+fipe-base.workspace = true
+fipe-check.workspace = true
+fipe-embed.workspace = true
+fipe-hir.workspace = true
+fipe-lex.workspace = true
+fipe-library.workspace = true
+fipe-mir.workspace = true
+fipe-parse.workspace = true
+fipe-semantic.workspace = true
+fipe-session.workspace = true
+fipe-value.workspace = true
+fipe-vm.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+fipe-format.workspace = true
 fipe-host.workspace = true

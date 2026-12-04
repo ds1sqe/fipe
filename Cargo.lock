@@ -146,12 +146,24 @@ dependencies = [
 name = "fipe-cli"
 version = "0.2.3-dev"
 dependencies = [
- "fipe",
+ "fipe-admit",
+ "fipe-ast",
+ "fipe-base",
+ "fipe-check",
  "fipe-codegen-llvm",
  "fipe-codegen-x64-elf",
+ "fipe-embed",
+ "fipe-format",
+ "fipe-hir",
  "fipe-host",
+ "fipe-lex",
+ "fipe-library",
  "fipe-native",
+ "fipe-parse",
  "fipe-repl",
+ "fipe-semantic",
+ "fipe-value",
+ "fipe-vm",
 ]
 
 [[package]]
@@ -390,16 +402,34 @@ dependencies = [
 name = "fipe-repl"
 version = "0.2.3-dev"
 dependencies = [
- "fipe",
+ "fipe-admit",
+ "fipe-embed",
+ "fipe-library",
  "fipe-repl-core",
+ "fipe-semantic",
+ "fipe-value",
 ]
 
 [[package]]
 name = "fipe-repl-core"
 version = "0.2.3-dev"
 dependencies = [
- "fipe",
+ "fipe-admit",
+ "fipe-ast",
+ "fipe-base",
+ "fipe-check",
+ "fipe-embed",
+ "fipe-format",
+ "fipe-hir",
  "fipe-host",
+ "fipe-lex",
+ "fipe-library",
+ "fipe-mir",
+ "fipe-parse",
+ "fipe-semantic",
+ "fipe-session",
+ "fipe-value",
+ "fipe-vm",
 ]
 
 [[package]]

@@ -13,17 +13,15 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use fipe::{
-    admit::CheckedReport,
-    ast::{
-        Entry, ExprKind, ImplMember, Item, ItemKind, Member, Module, PatternId,
-        PatternKind,
-    },
-    decl::Namespace,
-    embed::{Outcome, Reply, Request},
-    lex::lex,
-    parse::parse_partial,
+use fipe_admit::admit::CheckedReport;
+use fipe_ast::ast::{
+    Entry, ExprKind, ImplMember, Item, ItemKind, Member, Module, PatternId,
+    PatternKind,
 };
+use fipe_embed::embed::{Outcome, Reply, Request};
+use fipe_lex::lex::lex;
+use fipe_parse::parse::parse_partial;
+use fipe_semantic::{decl, resolve};
 
 impl<H> Repl<H> {
     /// The completion of the word that ends `before`, the line's text
@@ -116,16 +114,16 @@ impl<H> Repl<H> {
         let Some(Entry::Line(id)) = report.entries().first() else {
             return Vec::new();
         };
-        if let Some(fipe::resolve::Target::Module(origin)) =
+        if let Some(resolve::Target::Module(origin)) =
             report.resolved().and_then(|resolved| resolved.expr(*id))
         {
             match origin {
-                fipe::resolve::Origin::File(key) => {
+                resolve::Origin::File(key) => {
                     return self.shown(key).map_or_else(Vec::new, |text| {
                         exports(&parse_partial(lex(text)))
                     })
                 }
-                fipe::resolve::Origin::Host(key) => {
+                resolve::Origin::Host(key) => {
                     if let Some(namespace) = self.declarations.get_module(key) {
                         let mut names = public_names(namespace);
                         names.extend(
@@ -169,7 +167,7 @@ impl<H> Repl<H> {
             type_members(&parse_partial(lex(text)), text, &name, &mut members);
         }
         let declarations = &self.declarations;
-        let prelude = fipe::decl::prelude_source();
+        let prelude = decl::prelude_source();
         type_members(
             &declarations.prelude.module,
             prelude,
@@ -225,7 +223,7 @@ fn in_text(before: &str) -> bool {
 }
 
 /// The public names of a declared namespace; all of the prelude's.
-fn public_names(namespace: &Namespace) -> Vec<String> {
+fn public_names(namespace: &decl::Namespace) -> Vec<String> {
     let mut names: Vec<_> = namespace
         .values
         .iter()

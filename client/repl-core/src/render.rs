@@ -6,11 +6,11 @@ use alloc::{
     string::{String, ToString},
 };
 use core::fmt::Write as _;
-use fipe::{
-    decl, hir, infer, parse, resolve,
-    token::{Source, Span},
-    value::{structural, Reason, Value},
-};
+use fipe_base::token::{Source, Span};
+use fipe_hir::hir;
+use fipe_parse::parse;
+use fipe_semantic::{decl, infer, resolve, typed};
+use fipe_value::value::{structural, Reason, Value};
 
 /// A value in the language's spelling (`6`, `Just 2`, `[1, 2]`, `"a"`,
 /// `Point 1 2`, `(1, "a")`, `<function>`), never through a `show` member.
@@ -114,11 +114,11 @@ fn origin_name(origin: &resolve::Origin) -> String {
 
 /// Render a plan entry without exposing byte offsets to the reader.
 pub fn check(
-    check: &fipe::typed::Check,
+    check: &typed::Check,
     location: Option<&str>,
     test: Option<&str>,
 ) -> String {
-    use fipe::typed::Place;
+    use fipe_semantic::typed::Place;
     let mut place = match &check.place_kind {
         Place::Binding(name) => format!("binding {name}"),
         Place::Parameter(Some(name)) => format!("parameter {name}"),
@@ -154,7 +154,10 @@ pub fn check(
 
 /// A proved entry: where and against what, then the value the compile
 /// phase proved it on.
-pub fn settled(settled: &fipe::check::Settled, test: Option<&str>) -> String {
+pub fn settled(
+    settled: &fipe_check::check::Settled,
+    test: Option<&str>,
+) -> String {
     let line = check(&settled.check, None, test);
     let open = line.rfind(" (").unwrap_or(line.len());
     format!(
@@ -165,6 +168,6 @@ pub fn settled(settled: &fipe::check::Settled, test: Option<&str>) -> String {
 }
 
 /// A compile-time evaluation that refuted its test or Faulted.
-pub fn compile(what: &fipe::check::Evaluated, reason: &Reason) -> String {
+pub fn compile(what: &fipe_check::check::Evaluated, reason: &Reason) -> String {
     what.describe(reason)
 }

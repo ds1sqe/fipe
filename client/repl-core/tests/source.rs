@@ -1,3 +1,5 @@
+use fipe_lex::lex;
+use fipe_parse::parse;
 use fipe_repl_core::{
     source_continuation, ContinuationReason, SourceContinuation,
 };
@@ -388,7 +390,7 @@ fn a_rejected_default_repair_does_not_imply_open_promises_a_valid_suffix() {
         source_continuation(prefix),
         SourceContinuation::Open(ContinuationReason::Delimiter)
     );
-    assert!(fipe::parse::parse(fipe::lex::lex(rejected)).is_err());
+    assert!(parse::parse(lex::lex(rejected)).is_err());
     assert_eq!(source_continuation(rejected), SourceContinuation::Complete);
 }
 

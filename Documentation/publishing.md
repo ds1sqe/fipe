@@ -62,9 +62,9 @@ packages. Packages on the same line can be published in any order.
 8. `fipe-analysis`, `fipe-library`
 9. `fipe-session`
 10. `fipe-admit`
-11. `fipe`
-12. `fipe-ffi`, `fipe-host-runtime`, `fipe-repl-core`
-13. `fipe-host`, `fipe-repl`
+11. `fipe`, `fipe-repl-core`
+12. `fipe-ffi`, `fipe-host-runtime`, `fipe-repl`
+13. `fipe-host`
 14. `fipe-dap`, `fipe-lsp`, `fipe-native`
 15. `fipe-cli`, `fipe-native-runtime`
 

@@ -1,17 +1,21 @@
 //! Explicit Markdown API export from the original, checked source graph.
-use fipe::{
+use fipe_ast::{
     ast::{
         Entry, ExprKind, Field, ImplMember, Item, ItemKind, Member, Module,
         Name, PatternId, PatternKind, TypeId, TypeParameter,
     },
-    decl::{Declarations, Kind, Namespace},
-    documentation::{LogicalBlock, Text},
-    library::Prepared,
-    resolve::{Export, Origin, Resolved, Target},
-    token::Span,
+    documentation::{self, LogicalBlock, Text},
+};
+use fipe_base::token::Span;
+use fipe_check::check;
+use fipe_host::SourceProfile;
+use fipe_library::library::Prepared;
+use fipe_semantic::{
+    decl::{self, Declarations, Kind, Namespace},
+    infer,
+    resolve::{self, Export, Origin, Resolved, Target},
     typed::DocumentationLink,
 };
-use fipe_host::SourceProfile;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
@@ -195,12 +199,12 @@ fn generate(
     let declarations = profile.declarations();
     let prepared = profile.prepared();
     let (entry, module) = graph.entry();
-    let options = fipe::check::Options::default();
+    let options = check::Options::default();
     prepared
         .as_ref()
         .map_or_else(
             || {
-                fipe::check::check_at(
+                check::check_at(
                     module,
                     &declarations,
                     graph.modules(),
@@ -209,7 +213,7 @@ fn generate(
                 )
             },
             |prepared| {
-                fipe::check::check_prepared_files_at(
+                check::check_prepared_files_at(
                     module,
                     prepared,
                     graph.modules(),
@@ -291,7 +295,7 @@ fn file_source(
     declarations: &Declarations,
     modules: &[(String, Module)],
 ) -> Result<Source, (u8, String)> {
-    let (resolved, errors) = fipe::resolve::resolve_partial_at(
+    let (resolved, errors) = resolve::resolve_partial_at(
         module,
         declarations,
         modules,
@@ -304,7 +308,7 @@ fn file_source(
         ));
     }
     let (typed, _) =
-        fipe::infer::infer_partial(module, &resolved, declarations, modules);
+        infer::infer_partial(module, &resolved, declarations, modules);
     let mut source = Source {
         home: Origin::File(file.stem().into()),
         label: format!("File {}", file.stem()),
@@ -369,7 +373,7 @@ fn supplied(
     let (namespace, text, page) = match &home {
         Origin::Prelude => (
             &declarations.prelude,
-            fipe::decl::prelude_source(),
+            decl::prelude_source(),
             "prelude.md".into(),
         ),
         Origin::Commands => (
@@ -387,7 +391,7 @@ fn supplied(
         }
         _ => return None,
     };
-    let (resolved, _) = fipe::resolve::resolve_declared_source(
+    let (resolved, _) = resolve::resolve_declared_source(
         &namespace.module,
         declarations,
         &home,
@@ -398,7 +402,7 @@ fn supplied(
         page,
         text: text.into(),
         module: namespace.module.clone(),
-        typed: fipe::infer::infer_declared_documentation(declarations, &home),
+        typed: infer::infer_declared_documentation(declarations, &home),
         home,
         resolved,
         cards: Vec::new(),
@@ -416,10 +420,10 @@ fn library_source(
     name: &str,
 ) -> Option<Source> {
     let (_, text) = prepared.sources().find(|(stem, _)| *stem == name)?;
-    let (resolved, _) = fipe::resolve::resolve_prepared_file(prepared, name)?;
+    let (resolved, _) = resolve::resolve_prepared_file(prepared, name)?;
     let (_, module) = modules.iter().find(|(stem, _)| stem == name)?;
     let (typed, _) =
-        fipe::infer::infer_partial(module, &resolved, declarations, modules);
+        infer::infer_partial(module, &resolved, declarations, modules);
     let mut source = Source {
         home: Origin::File(name.into()),
         label: format!("Library {name}"),
@@ -1187,7 +1191,7 @@ fn prose(
 ) -> String {
     let mut output = String::new();
     let mut at = 0;
-    for link in fipe::documentation::parse_body(text).links {
+    for link in documentation::parse_body(text).links {
         let destination = text.source_span(link.span).and_then(|span| {
             let resolved = source
                 .resolved

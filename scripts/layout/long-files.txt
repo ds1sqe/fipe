@@ -7,10 +7,10 @@
 1252 backend/vm/src/vm/calls.rs
 1027 backend/vm/src/vm/pending.rs
 1453 backend/vm/src/vm/resource.rs
-1356 client/fipe/src/doc.rs
-1939 client/fipe/tests/cli.rs
+1360 client/fipe/src/doc.rs
+1943 client/fipe/tests/cli.rs
 2414 client/repl-core/src/lib.rs
-4202 client/repl-core/tests/repl.rs
+4194 client/repl-core/tests/repl.rs
 1247 compile/src/compile.rs
 1314 driver/admit/src/admit/cache/tests.rs
 9365 driver/admit/src/admit/graph.rs

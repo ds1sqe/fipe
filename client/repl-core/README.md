@@ -1,7 +1,7 @@
 # fipe-repl-core
 
 An embeddable Fipe REPL with no I/O. It uses `core` and `alloc` and depends
-only on `fipe`. It is an optional Embed facility in the
+only on the pipeline crates. It is an optional Embed facility in the
 [layer ownership model](../../Documentation/architecture.md); application Hosts
 can use it without Standard. The driver owns I/O and output presentation.
 
@@ -12,7 +12,7 @@ at end of input. The driver writes `Out::Write`, supplies file sources through
 
 ## Checked lines
 
-The REPL checks lines with a `fipe::admit::CheckedSession` and runs them on
+The REPL checks lines with a `fipe_admit::admit::CheckedSession` and runs them on
 a `CheckedMachine`. Each line's run is admitted before its `Out::Start`: a run
 admission refuses (`not run: <refusal>`) makes no effect, yields no boundary,
 and its line is withdrawn.
@@ -27,7 +27,7 @@ with the host and delivers the reply. `host_mut()` reaches the host between
 calls, for example to write its output before and after each.
 
 `Repl::with_prepared_host(host, profile, declarations, prepared)` starts over a
-prepared library (`fipe::library::Prepared`) and the declarations it was
+prepared library (`fipe_library::library::Prepared`) and the declarations it was
 prepared over, such as `fipe_host::SourceProfile::Standard`'s. Withdrawn lines,
 replay, `:ir`/`:mir` and completion keep the library; `:host` replaces it with
 the host's declarations alone.

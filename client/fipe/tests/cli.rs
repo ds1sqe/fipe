@@ -7,6 +7,8 @@ mod common;
 #[path = "../../../backend/codegen-x64-elf/tests/common/runtime.rs"]
 mod runtime;
 use common::scratch;
+use fipe_format::format;
+use fipe_semantic::decl;
 use runtime::runtime;
 use std::{
     ffi::OsStr,
@@ -404,6 +406,8 @@ fn time_is_granted_and_an_instant_runs_natively() {
 #[cfg(target_os = "linux")]
 #[test]
 fn carried_written_rows_pay_one_price_on_every_machine() {
+    use fipe_check::check;
+    use fipe_embed::embed;
     const CARRIED: &str = "use time_types\n\
                            f: time_types.Instant -> Integer = _ => 1\n";
     const L: &str =
@@ -442,13 +446,13 @@ fn carried_written_rows_pay_one_price_on_every_machine() {
         let code = unit.standalone().unwrap();
         assert_eq!(
             code.native_route(&[]),
-            Ok(fipe::check::NativeRoute::Carried),
+            Ok(check::NativeRoute::Carried),
             "{name}"
         );
         let standalone = code.with_data_machine(None, |_, machine| {
             assert!(matches!(
                 machine.start(None).unwrap(),
-                fipe::embed::Outcome::Done(Ok(_))
+                embed::Outcome::Done(Ok(_))
             ));
             machine.charged()
         });
@@ -955,9 +959,9 @@ fn fmt_optional_layouts_share_core_options_and_validate_before_writing() {
             width_flag.as_ref(),
             path.as_os_str(),
         ];
-        let mut options = fipe::format::Options {
+        let mut options = format::Options {
             width,
-            ..fipe::format::Options::default()
+            ..format::Options::default()
         };
         for (key, value) in [
             ("signature", "aligned-arrow"),
@@ -967,7 +971,7 @@ fn fmt_optional_layouts_share_core_options_and_validate_before_writing() {
         ] {
             options.set(key, value).unwrap();
         }
-        let expected = fipe::format::format_with(source, options).unwrap();
+        let expected = format::format_with(source, options).unwrap();
         args.insert(0, "--check".as_ref());
         assert_eq!(fmt_command(&args).status.code(), Some(1));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
@@ -1007,11 +1011,11 @@ fn fmt_docs_layouts_share_core_keep_rich_crlf_and_do_not_execute_fences() {
     ] {
         fs::write(&path, &source).unwrap();
         let flag = format!("--docs={style}");
-        let mut options = fipe::format::Options::default();
+        let mut options = format::Options::default();
         options.set("docs", style).unwrap();
         options.set("signature", "aligned-arrow").unwrap();
         options.set("body", "expanded").unwrap();
-        let expected = fipe::format::format_with(&source, options).unwrap();
+        let expected = format::format_with(&source, options).unwrap();
         let args = [
             flag.as_ref(),
             "--signature=aligned-arrow".as_ref(),
@@ -1051,14 +1055,14 @@ fn fmt_declarations_role_is_explicit_and_preserves_public_spot_admission() {
         "pub f: I64 -> I64 =\n## - impl_arg: Input.\nimpl_arg => impl_arg\n",
         "pub f: (api: I64) -> I64 =\n## - impl_arg: Input.\nimpl_arg => impl_arg\n",
     ] {
-        let mut options = fipe::format::Options::default();
+        let mut options = format::Options::default();
         options.set("docs", "entries").unwrap();
-        let expected = fipe::format::format_declarations_with(source, options).unwrap();
+        let expected = format::format_declarations_with(source, options).unwrap();
         fs::write(&path, source).unwrap();
         let output = fmt_command(&["--declarations".as_ref(), "--docs=entries".as_ref(), path.as_os_str()]);
         assert_eq!(shown(&output), (String::new(), String::new(), 0));
         assert_eq!(fs::read_to_string(&path).unwrap(), expected);
-        fipe::decl::Declarations::new().module("formatted", &expected).unwrap();
+        decl::Declarations::new().module("formatted", &expected).unwrap();
         for invalid in [
             vec!["--declarations".as_ref(), "--declarations".as_ref(), path.as_os_str()],
             vec!["--declarations=script".as_ref(), path.as_os_str()],
@@ -1076,11 +1080,11 @@ fn fmt_declarations_role_is_explicit_and_preserves_public_spot_admission() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
-    let mut options = fipe::format::Options::default();
+    let mut options = format::Options::default();
     options.set("docs", "entries").unwrap();
     assert_eq!(
         fs::read_to_string(directory.join("--declarations")).unwrap(),
-        fipe::format::format_with(source, options).unwrap()
+        format::format_with(source, options).unwrap()
     );
 }
 
@@ -1096,7 +1100,7 @@ fn fmt_generates_commented_defaults_without_overwriting() {
     );
     assert_eq!(
         fipe_host::format::options(&directory.join("example.fipe")).unwrap(),
-        fipe::format::Options::default()
+        format::Options::default()
     );
     let checked_sample =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fipefmt.yaml");
@@ -1175,23 +1179,23 @@ fn fmt_config_nearest_file_overrides_and_preflights_every_input() {
     let formatted =
         fipe(&directory, &["fmt", "first.fipe", "child/second.fipe"], &[]);
     assert_eq!(shown(&formatted), (String::new(), String::new(), 0));
-    let mut root_options = fipe::format::Options {
+    let mut root_options = format::Options {
         width: 72,
-        ..fipe::format::Options::default()
+        ..format::Options::default()
     };
     root_options.set("signature", "compact").unwrap();
     root_options.set("body", "compact").unwrap();
     assert_eq!(
         fs::read_to_string(directory.join("first.fipe")).unwrap(),
-        fipe::format::format_with(source, root_options).unwrap()
+        format::format_with(source, root_options).unwrap()
     );
-    let child_options = fipe::format::Options {
+    let child_options = format::Options {
         width: 60,
-        ..fipe::format::Options::default()
+        ..format::Options::default()
     };
     assert_eq!(
         fs::read_to_string(child.join("second.fipe")).unwrap(),
-        fipe::format::format_with(source, child_options).unwrap()
+        format::format_with(source, child_options).unwrap()
     );
     fs::write(child.join("second.fipe"), source).unwrap();
     assert_eq!(
@@ -1212,7 +1216,7 @@ fn fmt_config_nearest_file_overrides_and_preflights_every_input() {
     );
     assert_eq!(
         fs::read_to_string(child.join("second.fipe")).unwrap(),
-        fipe::format::format_with(source, root_options).unwrap()
+        format::format_with(source, root_options).unwrap()
     );
 }
 

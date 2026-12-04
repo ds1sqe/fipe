@@ -1,11 +1,13 @@
-use fipe::{
-    admit::{
-        Entry, Interface, Invocation, Profile, ProfileLimits, RunError,
-        Transport,
-    },
-    embed::Reply,
+use fipe_admit::admit::{
+    Entry, Interface, Invocation, Profile, ProfileLimits, RunError, Transport,
 };
+use fipe_base::token;
+use fipe_embed::embed::Reply;
+use fipe_format::format;
+use fipe_lex::lex;
+use fipe_parse::parse;
 use fipe_repl_core::{DriveError, Out, Repl, RequestId};
+use fipe_value::value::{self, Value};
 use std::collections::VecDeque;
 
 #[test]
@@ -2134,7 +2136,6 @@ mod line_editor {
 
 #[test]
 fn a_hosted_session_hands_each_call_to_the_driver_and_goes_on() {
-    use fipe::value::Value;
     let mut repl = hosted();
     let outs = test_feed(&mut repl, b":host\n");
     host(&mut repl, outs);
@@ -2224,7 +2225,6 @@ fn supplied_nested_host_modules_keep_their_names_and_complete() {
 
 #[test]
 fn stale_call_ids_never_invoke_callbacks_or_answer_later_calls() {
-    use fipe::value::Value;
     let mut repl = hosted();
     written(
         test_host_sources(
@@ -2344,7 +2344,7 @@ fn file_ids_check_kind_path_and_host_replacement_before_mutation() {
     );
     written(
         test_answer(&mut caller, &call, |_| {
-            Reply::Value(Ok(fipe::value::Value::Unit))
+            Reply::Value(Ok(value::Value::Unit))
         })
         .unwrap(),
     );
@@ -2420,7 +2420,6 @@ fn hosted_ping() -> Hosted {
 
 #[test]
 fn buffered_runs_yield_before_effects_and_before_the_next_start() {
-    use fipe::value::Value;
     use fipe_repl_core::RunEnd;
     let mut repl = hosted_ping();
     let callbacks = |repl: &mut Hosted| repl.host_mut().calls;
@@ -2531,7 +2530,7 @@ fn faults_yield_typed_terminals_and_withdraw_only_after_acknowledgement() {
     let fipe_repl_core::RunEnd::Fault(fault) = result else {
         panic!("not a fault")
     };
-    assert_eq!(fault.span, fipe::token::Span { start: 36, end: 48 });
+    assert_eq!(fault.span, token::Span { start: 36, end: 48 });
     assert!(repl
         .complete("fail")
         .candidates
@@ -2607,7 +2606,6 @@ fn checking_queries_and_file_waits_do_not_fake_runtime_boundaries() {
 
 #[test]
 fn executable_module_initialization_waits_for_start_acknowledgement() {
-    use fipe::value::Value;
     let mut repl = hosted();
     written(
         test_host_sources(&mut repl, "host", &[("cli", "pub port: Integer")])
@@ -2678,7 +2676,6 @@ fn interrupted_start_is_abandoned_once_before_withdrawal() {
 
 #[test]
 fn interrupted_call_rejects_late_answers_and_preserves_prior_globals() {
-    use fipe::value::Value;
     let mut repl = hosted_ping();
     written(test_feed(&mut repl, b"earlier = 4\n\n"));
     let (run, start) = start_gate(&repl.feed(b"pending = ping 1\n\n"));
@@ -2858,7 +2855,6 @@ fn replacement_is_atomic_and_reset_tokens_preserve_the_candidate() {
 
 #[test]
 fn replacement_replay_is_gated_cached_and_host_calls_are_refused() {
-    use fipe::{embed::Reply, value::Value};
     let mut repl = hosted_ping();
     let file =
         file_request(&test_feed(&mut repl, b"use data\n\n"), "data.fipe");
@@ -3135,7 +3131,6 @@ fn driver_can_sequence_abandon_cleanup_replacement_replay_and_eof_disposal() {
 
 #[test]
 fn replay_check_errors_are_diagnostics_without_execution_boundaries() {
-    use fipe::{embed::Reply, value::Value};
     let mut repl = hosted_ping();
     let call = call_request(&test_feed(&mut repl, b"x = ping 1\n\n"));
     written(
@@ -3169,7 +3164,7 @@ fn resource_tool_repl() -> Hosted {
 }
 
 fn resource_tool_answer(repl: &mut Hosted, id: &RequestId) -> Vec<Out> {
-    use fipe::value::resource::{ResourceDomain, ResourceType};
+    use fipe_value::value::resource::{ResourceDomain, ResourceType};
     test_answer(repl, id, |call| {
         let tables = call.tables();
         assert_eq!(tables.declarations[call.declaration()].label, "acquire");
@@ -3215,7 +3210,7 @@ fn resource_tool_display_is_redacted_and_not_executable() {
     );
     let diagnostic = written(pasted);
     assert!(!diagnostic.contains("SECRET"));
-    let errors = fipe::parse::parse(fipe::lex::lex("<resource>")).unwrap_err();
+    let errors = parse::parse(lex::lex("<resource>")).unwrap_err();
     assert!(!errors.is_empty());
     assert!(
         errors
@@ -3262,11 +3257,11 @@ fn resource_tool_replacement_replay_does_not_reacquire() {
 
 // This small boundary fixture deliberately does not duplicate the Core grant registry.
 struct ResourceOwnerRow {
-    value: fipe::value::Value,
+    value: value::Value,
     payload: Option<String>,
 }
 struct ResourceOwnerPump {
-    domain: fipe::value::resource::ResourceDomain,
+    domain: value::resource::ResourceDomain,
     rows: Vec<ResourceOwnerRow>,
     new: Option<Vec<usize>>,
     events: Vec<&'static str>,
@@ -3277,7 +3272,7 @@ struct ResourceOwnerPump {
 impl ResourceOwnerPump {
     fn new() -> Self {
         Self {
-            domain: fipe::value::resource::ResourceDomain::new(),
+            domain: value::resource::ResourceDomain::new(),
             rows: Vec::new(),
             new: None,
             events: Vec::new(),
@@ -3314,7 +3309,7 @@ impl ResourceOwnerPump {
         }
     }
     fn answer(&mut self, call: &Invocation<'_>) -> Reply {
-        use fipe::value::{resource::ResourceType, Value};
+        use fipe_value::value::resource::ResourceType;
         assert!(self.new.is_some(), "owner opens before effects");
         let (tables, arguments) = (call.tables(), call.arguments());
         match tables.declarations[call.declaration()].label.as_str() {
@@ -3670,9 +3665,9 @@ fn leading_documented_headers_evaluate_and_preserve_later_definitions() {
 fn formatter_documentation_outputs_keep_real_feed_help_and_following_input() {
     let source = "sentinel = 0\n## - x: Value.\nf = x => x\n";
     for style in ["entries", "staircase-named", "staircase", "beside"] {
-        let mut options = fipe::format::Options::default();
+        let mut options = format::Options::default();
         options.set("docs", style).unwrap();
-        let formatted = fipe::format::format_with(source, options).unwrap();
+        let formatted = format::format_with(source, options).unwrap();
         for newline in ["\n", "\r\n"] {
             let input =
                 format!("{formatted}\nnext = 2\n:t next\nf 3\n\n:help f\n")
@@ -3729,7 +3724,6 @@ fn without_pong(
 /// member only the new declarations have reaches the host.
 #[test]
 fn a_host_reload_builds_a_new_session_machine_and_profile() {
-    use fipe::value::Value;
     use fipe_repl_core::ResetReason;
     let before = BUILT.get();
     let mut repl = Repl::with_host(Answers::default(), without_pong);
@@ -3785,7 +3779,6 @@ fn a_run_the_profile_cannot_serve_is_refused_before_any_effect() {
 /// line before: its value stays, and the name can be bound again.
 #[test]
 fn withdrawal_after_a_fault_and_after_an_abandon_keeps_the_prefix() {
-    use fipe::value::Value;
     let mut repl = hosted_ping();
     written(test_feed(&mut repl, b"a = 5\n\n"));
     let call = call_request(&test_feed(&mut repl, b"b = ping a\n\n"));
@@ -3819,7 +3812,6 @@ fn withdrawal_after_a_fault_and_after_an_abandon_keeps_the_prefix() {
 /// call sees the new file's value and not the one the withdrawn run made.
 #[test]
 fn a_withdrawn_run_s_module_is_initialised_again() {
-    use fipe::value::Value;
     const LINE: &[u8] = b"use m\nx = ping m.a\n\n";
     let mut repl = hosted_ping();
     let load = |repl: &mut Hosted, text: &str| {

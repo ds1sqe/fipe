@@ -10,7 +10,7 @@
 //! `--strict` rejects open implicit checks; explicit gates remain allowed.
 //! `--budget` sets the VM's charge units each line runs under, the REPL's
 //! own default otherwise; `--compile-budget` the checker's steps each
-//! compile-time evaluation may spend, the crate's default otherwise.
+//! compile-time evaluation may spend, the default from `fipe-check` otherwise.
 
 #![cfg_attr(feature = "linux", no_std)]
 #![deny(unsafe_code)]
@@ -32,13 +32,14 @@ mod platform;
 
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use core::fmt::Write as _;
-use fipe::{decl::Declarations, library::Prepared};
+use fipe_library::library::Prepared;
 pub use fipe_repl_core::Parking;
 use fipe_repl_core::{
     edit::{Editor, Event, Keys, View},
     highlight::Class,
     Out, ProfileOf, Repl, BUDGET, COMPILE_BUDGET,
 };
+use fipe_semantic::decl::Declarations;
 
 const USAGE: &str = "usage: fipe-repl [--cwd <dir>] [--host <dir>] \
     [--strict] [--budget <n>] [--compile-budget <n>]\n";

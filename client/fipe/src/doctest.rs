@@ -1,15 +1,19 @@
 //! Explicit documentation tests over the original retained file graph.
-use fipe::{
+use fipe_ast::{
     ast::{Entry, ExprKind, Module},
-    check::{self, Context, ContextError},
     documentation::{self, Text},
-    embed::{Outcome, Reply, Request},
-    resolve::Origin,
-    token::{Source, Span},
-    value::{Prelude, Value},
-    vm::Machine,
 };
+use fipe_base::token::{Source, Span};
+use fipe_check::check::{self, Context, ContextError};
+use fipe_embed::embed::{Outcome, Reply, Request};
+use fipe_hir::hir;
 use fipe_host::{File, Graph, Host, LoadError, Policy, SourceProfile};
+use fipe_lex::lex;
+use fipe_library::library;
+use fipe_parse::parse;
+use fipe_semantic::{decl, resolve::Origin};
+use fipe_value::value::{Prelude, Value};
+use fipe_vm::vm::{self, Machine};
 use std::{
     ffi::OsString,
     fs,
@@ -275,7 +279,7 @@ impl Case<'_> {
                 Ok(site(file.path(), file.text(), span.start))
             }
             Origin::Prelude => {
-                let source = fipe::decl::prelude_source();
+                let source = decl::prelude_source();
                 source
                     .get(span.start..span.end)
                     .ok_or("builtin span outside source")?;
@@ -367,23 +371,21 @@ impl Case<'_> {
     }
 
     fn execute(&self, options: &Options) -> Result<(), Failure> {
-        let fragment = fipe::parse::parse(fipe::lex::lex(self.code)).map_err(
-            |errors| {
-                errors
-                    .iter()
-                    .map(|error| {
-                        self.message(
-                            self.graph,
-                            &Origin::This,
-                            error.span,
-                            None,
-                            &format!("syntax: {}", error.reason),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            },
-        )?;
+        let fragment = parse::parse(lex::lex(self.code)).map_err(|errors| {
+            errors
+                .iter()
+                .map(|error| {
+                    self.message(
+                        self.graph,
+                        &Origin::This,
+                        error.span,
+                        None,
+                        &format!("syntax: {}", error.reason),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
         let final_span = final_expression(&fragment)
             .ok_or("test needs a final expression (empty or setup only)")?;
         self.location(
@@ -412,23 +414,21 @@ impl Case<'_> {
         } else {
             let source = format!("{}\n\n{}", self.file.text(), self.code);
             let boundary = self.file.text().len() + 2;
-            combined = fipe::parse::parse(fipe::lex::lex(&source)).map_err(
-                |errors| {
-                    errors
-                        .iter()
-                        .map(|error| {
-                            self.message(
-                                &graph,
-                                &Origin::This,
-                                error.span,
-                                Some(boundary),
-                                &format!("syntax: {}", error.reason),
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                },
-            )?;
+            combined = parse::parse(lex::lex(&source)).map_err(|errors| {
+                errors
+                    .iter()
+                    .map(|error| {
+                        self.message(
+                            &graph,
+                            &Origin::This,
+                            error.span,
+                            Some(boundary),
+                            &format!("syntax: {}", error.reason),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })?;
             (
                 Context::Entry {
                     module: &combined,
@@ -458,7 +458,7 @@ impl Case<'_> {
         boundary: Option<usize>,
         options: &Options,
     ) -> Result<(), Failure> {
-        let program = fipe::check::program(&checked.unit);
+        let program = check::program(&checked.unit);
         let cwd = if options.standard {
             Some(Directory::new().map_err(|error| Failure {
                 code: 2,
@@ -521,10 +521,10 @@ impl Case<'_> {
         &self,
         graph: &Graph,
         checked: &check::ContextUnit,
-        result: Result<Value, fipe::vm::Fault>,
+        result: Result<Value, vm::Fault>,
         final_span: Span,
         boundary: Option<usize>,
-        tables: &fipe::hir::Tables,
+        tables: &hir::Tables,
     ) -> Result<(), Failure> {
         match result {
             Ok(value) if Prelude::new(tables).is_true(&value) => Ok(()),
@@ -620,7 +620,7 @@ fn library_site(
     let prepared = graph.profile().prepared();
     let (_, source) = prepared
         .iter()
-        .flat_map(fipe::library::Prepared::sources)
+        .flat_map(library::Prepared::sources)
         .find(|(name, _)| *name == stem)
         .ok_or_else(|| format!("missing source map for File({stem})"))?;
     source

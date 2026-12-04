@@ -51,7 +51,7 @@ mod doc;
 mod doctest;
 mod format;
 
-use fipe::admit::Executable;
+use fipe_admit::admit::Executable;
 use fipe_codegen_x64_elf::{elf, link, lower};
 use fipe_host::{
     cache::Cache, load, load_checked_cached, load_checked_in, EnvGrants,

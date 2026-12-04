@@ -1,4 +1,9 @@
 use super::*;
+use fipe_admit::admit::{
+    Entry, Interface, Profile, ProfileLimits, RunError, Transport,
+};
+use fipe_embed::embed::Reply;
+use fipe_value::value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 static WRITES: AtomicUsize = AtomicUsize::new(0);
 std::thread_local! { static DISPOSAL: std::cell::RefCell<Vec<Out>> = const {std::cell::RefCell::new(Vec::new())}; }
@@ -27,10 +32,6 @@ fn output_latch_stops_later_fragments() {
     assert!(output.write(b"later").is_err());
     assert_eq!(WRITES.load(Ordering::SeqCst), 1);
 }
-use fipe::{
-    admit::{Entry, Interface, Profile, ProfileLimits, RunError, Transport},
-    embed::Reply,
-};
 /// A host whose every call is counted and answered `reply`; `around`
 /// fails once a call was made when `fatal`.
 struct Fixture {
@@ -145,7 +146,7 @@ fn output_recoverable_reply_keeps_later_call() {
 }
 #[test]
 fn output_dispose_preserves_busy_end_and_reset_without_next_start() {
-    let one = Reply::Value(Ok(fipe::value::Value::Int(1)));
+    let one = Reply::Value(Ok(value::Value::Int(1)));
     let (mut repl, mut outs) = hosted(false, one.clone());
     outs.extend(repl.feed(b"touch\n\ntouch\n\n"));
     let start = outs

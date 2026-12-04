@@ -1,4 +1,5 @@
 //! In-place syntax formatting; paths remain OS strings throughout.
+use fipe_format::format;
 use std::{
     ffi::OsString,
     fs,
@@ -23,7 +24,7 @@ pub fn run(arguments: &[OsString]) -> u8 {
     let mut options = true;
     let mut paths = Vec::new();
     let mut overrides = Vec::new();
-    let mut validation = fipe::format::Options::default();
+    let mut validation = format::Options::default();
     for argument in arguments {
         if options && argument == "--" {
             options = false;
@@ -126,7 +127,7 @@ fn one(
     path: &Path,
     check: bool,
     index: usize,
-    formatting: fipe::format::Options,
+    formatting: format::Options,
     declarations: bool,
 ) -> Result<u8, String> {
     let metadata =
@@ -139,9 +140,9 @@ fn one(
     let original =
         fs::read_to_string(path).map_err(|error| error.to_string())?;
     let result = if declarations {
-        fipe::format::format_declarations_with(&original, formatting)
+        format::format_declarations_with(&original, formatting)
     } else {
-        fipe::format::format_with(&original, formatting)
+        format::format_with(&original, formatting)
     };
     let formatted = match result {
         Ok(formatted) => formatted,

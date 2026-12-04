@@ -1,6 +1,6 @@
 use super::Outs;
 use alloc::{format, string::String, vec::Vec};
-use fipe::hir::{Kind, Tables, Type, Unit};
+use fipe_hir::hir::{self, Kind, Tables, Type, Unit};
 
 pub fn render(unit: Option<&Unit>, out: &mut Outs) {
     let Some(unit) = unit else {
@@ -38,8 +38,8 @@ pub fn render(unit: Option<&Unit>, out: &mut Outs) {
 }
 
 /// A literal as written, in decimal for a number.
-fn spelling(form: &fipe::hir::Form) -> String {
-    use fipe::hir::Form;
+fn spelling(form: &hir::Form) -> String {
+    use fipe_hir::hir::Form;
     let sign = |negative: bool| if negative { "-" } else { "" };
     match form {
         Form::Unit => String::from("()"),
@@ -75,13 +75,13 @@ fn indices(values: &[usize]) -> String {
 
 fn operation(kind: &Kind, tables: &Tables) -> String {
     match kind {
-        Kind::Timing { phase, value } => format!("{} value {value}", if *phase == fipe::hir::Phase::Compile { "compile" } else { "initialize" }),
+        Kind::Timing { phase, value } => format!("{} value {value}", if *phase == hir::Phase::Compile { "compile" } else { "initialize" }),
         Kind::Literal { form, reader } => reader.map_or_else(|| format!("literal {}", spelling(form)), |reader| format!("literal {} prepared by value {reader}", spelling(form))),
         Kind::Local { slot, meanings } => format!("local slot {slot}, {} hidden meanings", meanings.len()),
         Kind::Capture { slot, meanings } => format!("captured slot {slot}, {} hidden meanings", meanings.len()),
         Kind::Definition { index, meanings } => format!("definition {}, {} hidden meanings", tables.definitions[*index].label, meanings.len()),
         Kind::Declared(index) => format!("declared {}.{}", tables.namespaces[tables.declarations[*index].namespace], tables.declarations[*index].label),
-        Kind::Derived { kind, .. } => format!("derived {}", match kind { fipe::hir::Derived::Eq => "equality", fipe::hir::Derived::Cmp => "comparison", fipe::hir::Derived::Show => "display", fipe::hir::Derived::Default => "default" }),
+        Kind::Derived { kind, .. } => format!("derived {}", match kind { hir::Derived::Eq => "equality", hir::Derived::Cmp => "comparison", hir::Derived::Show => "display", hir::Derived::Default => "default" }),
         Kind::Call { callee, supplies, defaults, open, .. } => format!("call value {callee}; {}; {} defaults, {} open spots", supplied(supplies), defaults.len(), open.len()),
         Kind::Dispatch { member, .. } => format!("dispatch {}, {} indexed choices", tables.dispatch[*member].label, tables.dispatch[*member].rows.len()),
         Kind::Function { arms, captures, hidden, .. } => format!("function with {} arms, {} captures, {} hidden meanings", arms.len(), captures.len(), hidden.len()),
@@ -109,7 +109,7 @@ fn operation(kind: &Kind, tables: &Tables) -> String {
 
 /// A call's supplies: each value and the spot it fills, collected
 /// elements of one spot together.
-fn supplied(supplies: &[fipe::hir::Supply]) -> String {
+fn supplied(supplies: &[hir::Supply]) -> String {
     if supplies.is_empty() {
         return String::from("0 supplies");
     }
@@ -143,20 +143,20 @@ fn supplied(supplies: &[fipe::hir::Supply]) -> String {
 }
 
 /// The `Or` or `And` mode the checker recorded.
-const fn by(mode: fipe::hir::Mode) -> &'static str {
+const fn by(mode: hir::Mode) -> &'static str {
     match mode {
-        fipe::hir::Mode::Bool => "bool",
-        fipe::hir::Mode::Family => "family",
-        fipe::hir::Mode::Payload => "payload",
+        hir::Mode::Bool => "bool",
+        hir::Mode::Family => "family",
+        hir::Mode::Payload => "payload",
     }
 }
 
 /// The rebuild the checker selected for a marked stage or a lift.
-const fn rebuilt(rebuild: fipe::hir::Rebuild) -> &'static str {
+const fn rebuilt(rebuild: hir::Rebuild) -> &'static str {
     match rebuild {
-        fipe::hir::Rebuild::Direct => "rebuilt direct",
-        fipe::hir::Rebuild::Wrap => "rebuilt by wrapping",
-        fipe::hir::Rebuild::Discard => "rebuilt by discarding",
+        hir::Rebuild::Direct => "rebuilt direct",
+        hir::Rebuild::Wrap => "rebuilt by wrapping",
+        hir::Rebuild::Discard => "rebuilt by discarding",
     }
 }
 

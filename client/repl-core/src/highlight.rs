@@ -1,6 +1,6 @@
 //! Token classes for colouring a line while it is typed.
 //!
-//! The classes come from [`fipe::lex`]'s kinds and match the
+//! The classes come from [`fipe_lex::lex`]'s kinds and match the
 //! tree-sitter grammar's highlight captures: `@keyword…`, `@string…`
 //! (with words and paths), `@number…`, `@comment…` (with docs),
 //! `@constructor` and `@type` (an uppercase name), and `@operator`
@@ -10,10 +10,8 @@
 
 use alloc::vec::Vec;
 use core::ops::Range;
-use fipe::{
-    lex::lex,
-    token::{Kind, Symbol, Written},
-};
+use fipe_base::token::{Kind, Symbol, Written};
+use fipe_lex::lex::lex;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {

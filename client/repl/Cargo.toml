@@ -28,8 +28,14 @@ std = []
 linux = []
 
 [dependencies]
-fipe.workspace = true
+fipe-library.workspace = true
 fipe-repl-core.workspace = true
+fipe-semantic.workspace = true
+
+[dev-dependencies]
+fipe-admit.workspace = true
+fipe-embed.workspace = true
+fipe-value.workspace = true
 
 [lints.clippy]
 excessive_nesting = "warn"

@@ -2,6 +2,7 @@
 mod common;
 
 use common::Fixture;
+use fipe_base::token;
 use std::{
     fs,
     path::Path,
@@ -238,7 +239,7 @@ fn four_parameter_presentations_and_unicode_crlf_transport_maps() {
                 "0 passed; 2 failed; 2 tests",
             );
             let first = bad.find("(divide 8.0 2.0)").unwrap();
-            let source = fipe::token::Source::new(&bad);
+            let source = token::Source::new(&bad);
             let (line, col) = source.line_col(first);
             assert!(
                 out(&output).contains(&format!(
