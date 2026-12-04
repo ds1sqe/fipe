@@ -123,7 +123,8 @@ case "$mode" in
             "${pipeline[@]/#/-p}" -p fipe-program \
             --locked --offline ${profile_arg:+"$profile_arg"}
         # Host run.rs has Unix-only source; CLI cli.rs also contains native tests.
-        cargo_ci test -p fipe-host --test declarations --locked --offline ${profile_arg:+"$profile_arg"}
+        cargo_ci test -p fipe-host --test declarations --test admission_callers \
+            --test admission_transfer --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci test -p fipe-cli --test tour --test dogfood \
             --locked --offline ${profile_arg:+"$profile_arg"}
         for test in the_repl_shows_values_and_performs_effects_through_the_std_host \

@@ -22,8 +22,10 @@ cargo publish --workspace --dry-run --locked
 ```
 
 Cargo packages the workspace dependencies together and builds the extracted
-sources. This catches files accidentally read from another package or omitted
-from the archive. Inspect `target/package/*.crate` for the README, license
+sources. This catches library and binary code that needs a file from another
+package or an omitted file at compile time. To catch such reads in shipped
+tests, `scripts/ci.sh package` runs `cargo test --workspace --no-run` on the
+unpacked archives. Inspect `target/package/*.crate` for the README, license
 texts, host declarations and tree-sitter sources. Tool integration tests use
 repository fixtures and run in the checkout, rather than being shipped.
 
