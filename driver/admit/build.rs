@@ -27,10 +27,9 @@ fn text(digest: &mut sha256::Sha256, bytes: &[u8]) {
 
 fn main() {
     let root = env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it");
-    let root = Path::new(&root);
-    let mut paths = Vec::new();
-    for directory in [
-        "src",
+    let manifest = Path::new(&root);
+    let workspace = manifest.join("../..");
+    let directories = [
         "base/src",
         "program/src",
         "program/hir/src",
@@ -53,17 +52,32 @@ fn main() {
         "driver/admit/src",
         "frontend/semantic/prelude",
         "driver/library/library",
-    ] {
+    ];
+    let (root, directories) =
+        if workspace.join("driver/admit/build.rs").is_file() {
+            (workspace.as_path(), directories.as_slice())
+        } else {
+            // A packaged crate hashes its own sources and manifest.
+            (manifest, ["src"].as_slice())
+        };
+    let mut paths = Vec::new();
+    for &directory in directories {
         files(&root.join(directory), &mut paths);
         if matches!(
             directory,
             "frontend/semantic/prelude" | "driver/library/library"
         ) {
-            println!("cargo:rerun-if-changed={directory}");
+            println!(
+                "cargo:rerun-if-changed={}",
+                root.join(directory).display()
+            );
         }
     }
     paths.push(root.join("Cargo.toml"));
-    println!("cargo:rerun-if-changed=Cargo.toml");
+    println!(
+        "cargo:rerun-if-changed={}",
+        root.join("Cargo.toml").display()
+    );
     println!("cargo:rerun-if-changed=build.rs");
     paths.sort();
     let mut digest = sha256::Sha256::new();
@@ -79,7 +93,7 @@ fn main() {
             {
                 continue;
             }
-            println!("cargo:rerun-if-changed={}", name.display());
+            println!("cargo:rerun-if-changed={}", path.display());
         }
         text(&mut digest, name.to_string_lossy().as_bytes());
         text(&mut digest, &fs::read(path).unwrap_or_default());

@@ -21,7 +21,7 @@ use alloc::{rc::Rc, vec::Vec};
 /// a borrow of the machine. A view is read, then dropped:
 ///
 /// ```
-/// # fn read(machine: &mut fipe::admission::CheckedMachine<'_, (), ()>) {
+/// # fn read(machine: &mut fipe_admit::admission::CheckedMachine<'_, (), ()>) {
 /// if let Some(view) = machine.view() {
 ///     let _ = (view.tables().namespaces.len(), view.bodies().len());
 /// }
@@ -32,7 +32,7 @@ use alloc::{rc::Rc, vec::Vec};
 /// Holding it across a mutation of the machine does not compile:
 ///
 /// ```compile_fail
-/// # fn hold(machine: &mut fipe::admission::CheckedMachine<'_, (), ()>) {
+/// # fn hold(machine: &mut fipe_admit::admission::CheckedMachine<'_, (), ()>) {
 /// let view = machine.view();
 /// machine.set_budget(None);
 /// drop(view);

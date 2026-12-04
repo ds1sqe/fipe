@@ -12,6 +12,11 @@
 2414 client/repl-core/src/lib.rs
 4202 client/repl-core/tests/repl.rs
 1243 compile/src/compile.rs
+1314 driver/admit/src/admission/cache/tests.rs
+9365 driver/admit/src/admission/graph.rs
+2595 driver/admit/src/admission/producer.rs
+2999 driver/admit/src/admission/runtime.rs
+2595 driver/admit/src/admission/transfer/source.rs
 1069 driver/check/src/check/evaluate.rs
 1047 driver/library/library/std/codec/csv.fipe
 1232 driver/library/library/std/codec/json.fipe
@@ -42,11 +47,6 @@
 1192 language-support/tree-sitter/tests/oracle.rs
 1310 runtime/native/src/ops/calls.rs
 1901 runtime/native/src/ops/priced.rs
-1314 src/admission/cache/tests.rs
-9365 src/admission/graph.rs
-2591 src/admission/producer.rs
-2999 src/admission/runtime.rs
-2595 src/admission/transfer/source.rs
 1135 tests/admission_incomplete.rs
 1629 tests/admission_transfer.rs
 1143 tests/check/binding.rs

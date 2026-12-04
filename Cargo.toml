@@ -7,8 +7,8 @@ authors = ["Kim Dae Up <ds1sqe@mensakorea.org>"]
 description = "Fipe, an embeddable functional pipeline language"
 repository.workspace = true
 include = [
-    "/src/**", "/tests/**", "/examples/**", "/Documentation/**", "/Cargo.toml", "/build.rs",
-    "/Cargo.lock", "/README.md", "/LICENSE-*", "/scripts/generate-source-schemas.py",
+    "/src/**", "/tests/**", "/examples/**", "/Documentation/**", "/Cargo.toml",
+    "/Cargo.lock", "/README.md", "/LICENSE-*",
 ]
 license.workspace = true
 keywords = ["interpreter","compiler"]
@@ -34,9 +34,6 @@ fipe-library.workspace = true
 fipe-session.workspace = true
 fipe-analysis.workspace = true
 fipe-admit.workspace = true
-
-[build-dependencies]
-fipe-base.workspace = true
 
 [lints]
 workspace = true

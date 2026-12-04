@@ -6,7 +6,6 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = ROOT / "src/admission/transfer/schema.rs"
 SOURCE_CRATES = """. base program program/hir program/value program/mir program/embed
     frontend/ast frontend/lex frontend/parse frontend/format frontend/semantic
     frontend/lowering frontend/capture compile backend/vm driver/check driver/library
@@ -110,13 +109,20 @@ def definition(source, name):
     raise ValueError(f"unterminated definition of {name}")
 
 
-def read_source(file):
+def source_path(file):
     candidates = [ROOT / crate / "src" / (file + ".rs") for crate in SOURCE_CRATES]
     matches = [path for path in candidates if path.is_file()]
     if len(matches) != 1:
         paths = ", ".join(str(path) for path in matches or candidates)
         raise ValueError(f"expected one source for {file}, found {len(matches)}: {paths}")
-    return matches[0].read_text()
+    return matches[0]
+
+
+SCHEMA = source_path("admission/transfer/schema")
+
+
+def read_source(file):
+    return source_path(file).read_text()
 
 
 def generate():

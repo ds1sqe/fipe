@@ -27,8 +27,8 @@ use alloc::string::String;
 /// # Examples
 ///
 /// ```
-/// use fipe::admission::{check_cached, Limits, Store};
-/// use fipe::decl::Declarations;
+/// use fipe_admit::admission::{check_cached, Limits, Store};
+/// use fipe_semantic::decl::Declarations;
 /// use std::{cell::RefCell, collections::BTreeMap};
 ///
 /// #[derive(Default)]

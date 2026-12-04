@@ -344,7 +344,7 @@ fn time<T>(runs: usize, mut run: impl FnMut() -> T) -> f64 {
 )]
 fn measure_entries_against_the_gates() {
     use std::{format, fs, path::Path, println, time::Instant};
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let text = |path: &Path| fs::read_to_string(path).unwrap();
     let mut declarations = Declarations::new();
     for name in ["commands", "fs", "sys", "cli", "text"] {
