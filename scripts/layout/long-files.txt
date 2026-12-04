@@ -2,6 +2,7 @@
 1005 adaptor/host/host-runtime/src/work/native_io.rs
 1097 adaptor/host/host-runtime/tests/engine_clock.rs
 1031 adaptor/host/host/src/lib.rs
+1629 adaptor/host/host/tests/admission_transfer.rs
 5653 backend/codegen-x64-elf/tests/equivalence.rs
 1252 backend/vm/src/vm/calls.rs
 1027 backend/vm/src/vm/pending.rs
@@ -48,7 +49,6 @@
 1310 runtime/native/src/ops/calls.rs
 1901 runtime/native/src/ops/priced.rs
 1135 tests/admission_incomplete.rs
-1629 tests/admission_transfer.rs
 1143 tests/check/binding.rs
 1277 tests/check/casts.rs
 1575 tests/check/ir.rs

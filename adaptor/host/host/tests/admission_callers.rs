@@ -21,13 +21,13 @@ use std::rc::Rc;
 fn std_declarations() -> Declarations {
     let mut declarations = Declarations::new();
     declarations
-        .commands(include_str!("../adaptor/host/host/decl/commands.fipe"))
+        .commands(include_str!("../decl/commands.fipe"))
         .unwrap();
     for (name, text) in [
-        ("fs", include_str!("../adaptor/host/host/decl/fs.fipe")),
-        ("sys", include_str!("../adaptor/host/host/decl/sys.fipe")),
-        ("cli", include_str!("../adaptor/host/host/decl/cli.fipe")),
-        ("text", include_str!("../adaptor/host/host/decl/text.fipe")),
+        ("fs", include_str!("../decl/fs.fipe")),
+        ("sys", include_str!("../decl/sys.fipe")),
+        ("cli", include_str!("../decl/cli.fipe")),
+        ("text", include_str!("../decl/text.fipe")),
     ] {
         declarations.module(name, text).unwrap();
     }
@@ -78,9 +78,12 @@ fn legacy(
 
 #[test]
 fn script_producer_matches_check_at_where_a_session_line_refuses_docs() {
-    let geometry = include_str!("../Documentation/examples/geometry.fipe");
-    let types = include_str!("../Documentation/examples/03-types.fipe");
-    let modules = include_str!("../Documentation/examples/05-modules.fipe");
+    let geometry =
+        include_str!("../../../../Documentation/examples/geometry.fipe");
+    let types =
+        include_str!("../../../../Documentation/examples/03-types.fipe");
+    let modules =
+        include_str!("../../../../Documentation/examples/05-modules.fipe");
     for (home, source, files) in [
         ("geometry", geometry, &[][..]),
         ("03-types", types, &[][..]),

@@ -166,12 +166,15 @@ and tools depend on it. `fipe-native` holds the native unit codec and the
 `fipe-native build` binary. Both code generators and the native runtime
 use `fipe-codegen-core` for operand layout.
 
-A published package must contain everything needed to compile it. Refer to
-another crate through a versioned dependency, not a relative `include_str!`
-or `#[path]` outside the package. Keep repository-only integration tests and
-fixtures in the checkout; the tool packages include their implementation,
-README, license texts and required assets. See [publishing](publishing.md)
-for verification of the archives themselves.
+A published package must contain everything needed to compile it. In any file
+the archive ships, `#[path]`, `include!` and `include_str!` must stay within the
+package. A test omitted from the archive may read `Documentation/` inputs by
+relative path to check the examples, but must not read another package's
+sources. Keep repository-only integration tests and fixtures in the checkout;
+the tool packages include their implementation, README, license texts and
+required assets. `scripts/ci.sh package` compiles the shipped tests of every
+unpacked workspace archive. See [publishing](publishing.md) for verification of
+the archives themselves.
 
 ## Compatibility and support
 

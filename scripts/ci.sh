@@ -237,6 +237,32 @@ for path in Path(root).glob("-*"):
         export CARGO_BUILD_BUILD_DIR
         fetch
         cargo_ci package --workspace --locked
+        archives=$work/archives
+        mkdir "$archives"
+        python3 -c '
+import json, shutil, sys
+from pathlib import Path
+
+m = json.load(sys.stdin)
+archives = Path(sys.argv[1])
+packages = Path(m["target_directory"]) / "package"
+members = {p["name"]: p["version"] for p in m["packages"] if p["id"] in m["workspace_members"]}
+for name, version in members.items():
+    stem = f"{name}-{version}"
+    shutil.unpack_archive(packages / (stem + ".crate"), archives, "gztar")
+    (archives / stem).rename(archives / name)
+with (archives / "Cargo.toml").open("w") as manifest:
+    print("[workspace]", "resolver = \"2\"", "members = " + json.dumps(sorted(members)),
+          "[patch.crates-io]", sep="\n", file=manifest)
+    for name in sorted(members):
+        print(f"{name} = {{ path = \"{name}\" }}", file=manifest)
+print(f"Compiling shipped tests for {len(members)} unpacked workspace packages")
+' "$archives" <<<"$metadata"
+        cp Cargo.lock "$archives/"
+        # Both packed code generators drop their path-only fipe-native dev-dependency.
+        cargo_ci metadata --manifest-path "$archives/Cargo.toml" --offline --format-version 1 >/dev/null
+        cargo_ci test --no-run --locked --offline --workspace --manifest-path "$archives/Cargo.toml" \
+            --target-dir "$CARGO_BUILD_BUILD_DIR/archive-tests"
         archive=$(python3 -c '
 import json, pathlib, sys
 m = json.load(sys.stdin)
