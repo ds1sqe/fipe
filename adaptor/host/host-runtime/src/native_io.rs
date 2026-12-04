@@ -1,7 +1,7 @@
 //! Native File ownership, read jobs and physical retirement.
 use crate::buffer;
 use fipe::{
-    admission::CallId,
+    admit::CallId,
     value::{
         resource::{ResourceDomain, ResourceType},
         Value,

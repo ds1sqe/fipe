@@ -6,7 +6,7 @@ mod common;
 
 use common::{Shared, Temp};
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, Executable, Interface, Limits, ProducerLimits,
         RunError, RunLimits,
     },

@@ -4,7 +4,7 @@
 
 extern crate alloc;
 
-pub use fipe_admit::admission;
+pub use fipe_admit::admit;
 pub use fipe_analysis::analysis;
 pub use fipe_ast::ast;
 pub use fipe_ast::documentation;

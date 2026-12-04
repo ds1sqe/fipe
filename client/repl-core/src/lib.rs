@@ -72,7 +72,7 @@ use alloc::{
 use core::fmt::Write as _;
 pub use fipe::check::COMPILE_BUDGET;
 use fipe::{
-    admission::{
+    admit::{
         CallId, CheckedMachine, CheckedReport, CheckedSession,
         Entry as Handler, Interface, Limits, PrepareError, ProducerLimits,
         Profile, ProfileLimits, RunError, RunLimits, Transport,

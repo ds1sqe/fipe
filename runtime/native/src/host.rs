@@ -12,7 +12,7 @@
 //! they are granted to `env.args`. The output goes to the standard
 //! streams.
 use fipe::{
-    admission::{CheckedMachine, ExternalCall, RunLimits, Store},
+    admit::{CheckedMachine, ExternalCall, RunLimits, Store},
     embed::{Reply, Request},
     hir::{self, Tables},
     value::Value,

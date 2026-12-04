@@ -6,7 +6,7 @@
 //! shapes reaching the unbound `echo` are refused before the first effect,
 //! and a stored callable returned by an arm stays refused.
 
-use fipe::admission::{
+use fipe::admit::{
     CheckedMachine, Entry, Executable, Interface, Invocation, Limits,
     ProducerLimits, Profile, ProfileLimits, RunError, RunLimits, Transport,
 };

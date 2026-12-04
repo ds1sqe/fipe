@@ -1,6 +1,6 @@
 //! Legacy byte completion through Standard's streams and file commands.
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, CheckedSession, Limits, ProducerLimits, RunLimits,
     },
     check,

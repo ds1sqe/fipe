@@ -1,6 +1,6 @@
 //! Raw import semantics, pinned before adding prepared source routing.
 use fipe::{
-    admission::{CheckedSession, Executable, Limits, ProducerLimits},
+    admit::{CheckedSession, Executable, Limits, ProducerLimits},
     check,
     decl::Declarations,
     embed::{Outcome, Reply, Request},
@@ -168,7 +168,7 @@ fn raw_program_preparation_charges_are_stable() {
     let charges = report.executable().unwrap().preparation_charges();
     assert_eq!(
         charges,
-        fipe::admission::Charges {
+        fipe::admit::Charges {
             nodes: 151_383,
             edges: 151_841,
             members: 306,

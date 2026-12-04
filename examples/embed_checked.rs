@@ -2,7 +2,7 @@
 use std::rc::Rc;
 
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, Executable, Interface, Limits, ProducerLimits, Profile,
         ProfileLimits, RunLimits,
     },

@@ -3,7 +3,7 @@
 
 mod e2a {
     use fipe::{
-        admission::{
+        admit::{
             CheckedMachine, Executable, Interface, Limits as InterfaceLimits,
             ProducerLimits, RunLimits,
         },

@@ -1,5 +1,5 @@
 use fipe::{
-    admission::{CheckedMachine, Executable, RunError, RunLimits},
+    admit::{CheckedMachine, Executable, RunError, RunLimits},
     embed::{Outcome, Reply, Request},
     value::Value,
     vm::Machine,

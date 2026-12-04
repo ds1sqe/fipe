@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, CheckedSession, Entry, Interface, Limits,
         ProducerLimits, Profile, ProfileLimits, RunLimits, Transport,
     },

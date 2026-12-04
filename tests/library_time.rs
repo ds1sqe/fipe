@@ -1,5 +1,5 @@
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, CheckedSession, Entry, Executable, Interface,
         Invocation, Limits as InterfaceLimits, ProducerLimits, Profile,
         ProfileLimits, RunError, RunLimits, Transport,

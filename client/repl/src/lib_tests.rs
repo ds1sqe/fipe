@@ -28,9 +28,7 @@ fn output_latch_stops_later_fragments() {
     assert_eq!(WRITES.load(Ordering::SeqCst), 1);
 }
 use fipe::{
-    admission::{
-        Entry, Interface, Profile, ProfileLimits, RunError, Transport,
-    },
+    admit::{Entry, Interface, Profile, ProfileLimits, RunError, Transport},
     embed::Reply,
 };
 /// A host whose every call is counted and answered `reply`; `around`

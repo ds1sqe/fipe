@@ -1,6 +1,6 @@
 //! Transfer through authenticated public owners, with local profiles per thread.
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, CheckedSession, Entry, Executable, ImportFailure,
         Interface, Invocation, Limits, ProducerLimits, Profile, ProfileLimits,
         RunBound, RunError, RunLimits, TransferBound, TransferError,

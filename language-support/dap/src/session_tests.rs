@@ -1,5 +1,5 @@
 use super::*;
-use fipe::admission::Locator;
+use fipe::admit::Locator;
 use std::{
     sync::mpsc,
     time::{Duration, Instant},

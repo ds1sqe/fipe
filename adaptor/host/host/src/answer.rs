@@ -2,7 +2,7 @@
 //! real machine, its reply of the declared shape.
 use crate::{environment, Host};
 use fipe::{
-    admission::{
+    admit::{
         Entry, Interface, Invocation, Profile, ProfileLimits, RunError,
         Transport,
     },

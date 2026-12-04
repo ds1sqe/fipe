@@ -6,7 +6,7 @@ use super::{
 };
 use crate::time::{ClockDomain, Error, Failure};
 use fipe::{
-    admission::Invocation,
+    admit::Invocation,
     hir::Type,
     value::{resource::ResourceType, Record, Value},
 };

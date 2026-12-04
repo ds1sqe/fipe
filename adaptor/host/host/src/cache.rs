@@ -247,7 +247,7 @@ impl Cache {
 
 /// The store Core's cached checks read and write, under Core's own
 /// `<build16>/<kind>-<key64>` names.
-impl fipe::admission::Store for Cache {
+impl fipe::admit::Store for Cache {
     fn get(&self, name: &str) -> Option<Vec<u8>> {
         Self::get(self, name)
     }

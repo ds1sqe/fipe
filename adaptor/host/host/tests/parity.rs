@@ -12,7 +12,7 @@
 mod common;
 
 use common::{copy, date_stale, files, host, input};
-use fipe::admission::RunError;
+use fipe::admit::RunError;
 use fipe_host::{load, load_checked, Host, LoadError, Refusal};
 use std::{
     fmt::Write as _,
@@ -97,7 +97,7 @@ fn refusal_gate(refusal: &Refusal) -> String {
 #[test]
 fn refusal_gate_does_not_guess_a_source_fragment() {
     let refusal = Refusal::Admission(RunError::Incomplete {
-        at: fipe::admission::Locator::default(),
+        at: fipe::admit::Locator::default(),
     });
     assert_eq!(refusal_gate(&refusal), "gate c: Incomplete");
 }
@@ -258,7 +258,7 @@ fn script_fuel(
     header: &fipe::decl::Declarations,
 ) -> u64 {
     use fipe::{
-        admission::{CheckedMachine, Executable, InputDescriptor, RunLimits},
+        admit::{CheckedMachine, Executable, InputDescriptor, RunLimits},
         check::Standalone,
         embed::Outcome,
         value::Value,
@@ -304,7 +304,7 @@ fn script_fuel(
             files,
             header,
             fipe::check::Options::default(),
-            fipe::admission::Limits::default(),
+            fipe::admit::Limits::default(),
             RunLimits::default(),
         )
         .unwrap()

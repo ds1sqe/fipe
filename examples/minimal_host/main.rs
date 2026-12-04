@@ -10,7 +10,7 @@ extern crate alloc;
 #[path = "host.rs"]
 mod host;
 
-use fipe::{admission::RunError, value::Value};
+use fipe::{admit::RunError, value::Value};
 use host::MinimalHost;
 
 fn main() {

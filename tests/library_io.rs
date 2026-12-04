@@ -1,5 +1,5 @@
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, Entry, Executable, Interface, Invocation,
         Limits as InterfaceLimits, ProducerLimits, Profile, ProfileLimits,
         RunLimits, Transport,
@@ -43,7 +43,7 @@ fn files(declarations: &Declarations) -> Vec<(String, fipe::ast::Module)> {
     library::prepare(SOURCES, &["std"], declarations, LIMITS).unwrap()
 }
 
-fn executable(text: &str) -> Result<Executable, fipe::admission::PrepareError> {
+fn executable(text: &str) -> Result<Executable, fipe::admit::PrepareError> {
     Executable::check_source(
         text,
         declarations(),

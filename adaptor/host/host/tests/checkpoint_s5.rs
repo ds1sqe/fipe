@@ -5,7 +5,7 @@
 //! next one starts from the preparation alone and nothing is read or
 //! prepared again.
 use fipe::{
-    admission::{
+    admit::{
         CheckedAccepted, CheckedMachine, CheckedReport, CheckedSession, Entry,
         Interface, Invocation, Limits, ProducerLimits, Profile, ProfileLimits,
         RunError, RunLimits, Transport,

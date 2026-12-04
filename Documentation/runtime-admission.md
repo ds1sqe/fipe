@@ -12,7 +12,7 @@ after earlier effects. The guarded path moves that discovery before the first
 effect.
 
 **Availability.** Every type on this page is exported flat from
-`fipe::admission`, for example `fipe::admission::CheckedMachine`. The legacy
+`fipe::admit`, for example `fipe::admit::CheckedMachine`. The legacy
 `Machine` path stays available beside it.
 
 ## Pieces
@@ -84,11 +84,11 @@ callbacks. `Transport::Scalar` carries only `()`, `Bool`, `Integer`, `F32`,
 `F64` and `String` in every parameter and the result. A generic parameter or
 result of a Scalar entry is checked at dispatch against the actual call.
 
-Sources: [`Entry::new`](../driver/admit/src/admission/profile.rs),
-[`Profile::new`](../driver/admit/src/admission/profile.rs),
-[`CheckedMachine::new`](../driver/admit/src/admission/runtime.rs),
-[`CheckedMachine::prove_calls`](../driver/admit/src/admission/runtime.rs),
-[`CheckedMachine::dispatch`](../driver/admit/src/admission/runtime.rs).
+Sources: [`Entry::new`](../driver/admit/src/admit/profile.rs),
+[`Profile::new`](../driver/admit/src/admit/profile.rs),
+[`CheckedMachine::new`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::prove_calls`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::dispatch`](../driver/admit/src/admit/runtime.rs).
 
 ## What admission guarantees
 
@@ -302,23 +302,23 @@ owed call, queued stops, globals, caches and charged fuel. A refused new run doe
 not disturb a call the previous run still owes. The gate invokes no handler and
 executes no program code; handlers run only from `dispatch`.
 
-Sources: [`CheckedMachine::enter`](../driver/admit/src/admission/runtime.rs),
-[`CheckedMachine::prepare_code`](../driver/admit/src/admission/runtime.rs),
-[`validate_join_keys`](../driver/admit/src/admission/runtime.rs),
-[`Executable::in_latest`](../driver/admit/src/admission/producer.rs),
-[`input_spot`](../driver/admit/src/admission/machine/prepared_programs.rs),
-[`CheckedMachine::prove`](../driver/admit/src/admission/runtime.rs),
-[`Trace::first_incomplete`](../driver/admit/src/admission/graph.rs),
-[`Trace::data_only`](../driver/admit/src/admission/graph.rs),
-[`Trace::walk_rows`](../driver/admit/src/admission/graph.rs),
-[`walked_row`](../driver/admit/src/admission/machine/walked_rows.rs),
-[`Trace::stored_by_main`](../driver/admit/src/admission/graph.rs),
-[`Trace::early_stored_read`](../driver/admit/src/admission/graph.rs),
-[`Trace::settle_admit`](../driver/admit/src/admission/graph.rs),
-[`native_members`](../driver/admit/src/admission/machine/native_members.rs),
-[`statement_code`](../driver/admit/src/admission/machine/native_members.rs),
-[`Trace::site_code`](../driver/admit/src/admission/graph.rs),
-[`begin_installed_with_input`](../driver/admit/src/admission/machine/prepared_programs.rs).
+Sources: [`CheckedMachine::enter`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::prepare_code`](../driver/admit/src/admit/runtime.rs),
+[`validate_join_keys`](../driver/admit/src/admit/runtime.rs),
+[`Executable::in_latest`](../driver/admit/src/admit/producer.rs),
+[`input_spot`](../driver/admit/src/admit/machine/prepared_programs.rs),
+[`CheckedMachine::prove`](../driver/admit/src/admit/runtime.rs),
+[`Trace::first_incomplete`](../driver/admit/src/admit/graph.rs),
+[`Trace::data_only`](../driver/admit/src/admit/graph.rs),
+[`Trace::walk_rows`](../driver/admit/src/admit/graph.rs),
+[`walked_row`](../driver/admit/src/admit/machine/walked_rows.rs),
+[`Trace::stored_by_main`](../driver/admit/src/admit/graph.rs),
+[`Trace::early_stored_read`](../driver/admit/src/admit/graph.rs),
+[`Trace::settle_admit`](../driver/admit/src/admit/graph.rs),
+[`native_members`](../driver/admit/src/admit/machine/native_members.rs),
+[`statement_code`](../driver/admit/src/admit/machine/native_members.rs),
+[`Trace::site_code`](../driver/admit/src/admit/graph.rs),
+[`begin_installed_with_input`](../driver/admit/src/admit/machine/prepared_programs.rs).
 
 ## Lifecycle
 
@@ -354,7 +354,7 @@ served once `read` is registered:
 
 ```rust
 use std::rc::Rc;
-use fipe::admission::{
+use fipe::admit::{
     CheckedMachine, CheckedSession, Entry, Interface, Limits, ProducerLimits,
     Profile, ProfileLimits, RunError, RunLimits, Transport,
 };
@@ -574,22 +574,22 @@ A source revision published while a run is paused does not change that run:
 replies and profile replacement keep using the catalog the run was admitted
 with.
 
-Sources: [`CheckedMachine::next_stop`](../driver/admit/src/admission/runtime.rs),
-[`CheckedMachine::dispatch`](../driver/admit/src/admission/runtime.rs),
-[`Invocation`](../driver/admit/src/admission/profile.rs),
-[`CheckedMachine::preflight`](../driver/admit/src/admission/runtime.rs),
-[`CheckedMachine::answer`](../driver/admit/src/admission/runtime.rs),
-[`CheckedMachine::reply`](../driver/admit/src/admission/runtime.rs),
-[`CheckedMachine::run`](../driver/admit/src/admission/runtime.rs),
-[`CheckedMachine::replace_profile`](../driver/admit/src/admission/runtime.rs),
-[`CheckedMachine::withdraw`](../driver/admit/src/admission/runtime.rs),
-[`CheckedMachine::run_with_input_from`](../driver/admit/src/admission/runtime.rs),
-[`CheckedMachine::abandon`](../driver/admit/src/admission/runtime.rs),
-[`RunView`](../driver/admit/src/admission/runtime.rs),
-[`InputDescriptor`](../driver/admit/src/admission/input.rs),
-[`Executable::check_script`](../driver/admit/src/admission/producer.rs),
-[`CheckedMachine::prepare_installed`](../driver/admit/src/admission/runtime.rs),
-[`CheckedSession::withdraw`](../driver/admit/src/admission/producer.rs).
+Sources: [`CheckedMachine::next_stop`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::dispatch`](../driver/admit/src/admit/runtime.rs),
+[`Invocation`](../driver/admit/src/admit/profile.rs),
+[`CheckedMachine::preflight`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::answer`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::reply`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::run`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::replace_profile`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::withdraw`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::run_with_input_from`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::abandon`](../driver/admit/src/admit/runtime.rs),
+[`RunView`](../driver/admit/src/admit/runtime.rs),
+[`InputDescriptor`](../driver/admit/src/admit/input.rs),
+[`Executable::check_script`](../driver/admit/src/admit/producer.rs),
+[`CheckedMachine::prepare_installed`](../driver/admit/src/admit/runtime.rs),
+[`CheckedSession::withdraw`](../driver/admit/src/admit/producer.rs).
 
 ### REPL views
 
@@ -654,8 +654,8 @@ session built with the new option. The builder still pays, as in Limits.
 `:ir` and `:mir` are not views: a REPL keeps a display-only legacy compile for
 them, which never runs.
 
-Sources: [`CheckedSession::query`](../driver/admit/src/admission/producer.rs),
-[`CheckedReport`](../driver/admit/src/admission/producer.rs),
+Sources: [`CheckedSession::query`](../driver/admit/src/admit/producer.rs),
+[`CheckedReport`](../driver/admit/src/admit/producer.rs),
 [`tests/admission_repl_views.rs`](../tests/admission_repl_views.rs).
 
 ## Private checked transfer
@@ -763,9 +763,9 @@ declaration number cannot be turned into an id.
 - An id issued before a replacement stays current for its own call; it does not
   move to the new epoch.
 
-Sources: [`CallId`](../driver/admit/src/admission/profile.rs),
-[`CheckedMachine::current`](../driver/admit/src/admission/runtime.rs),
-[`CheckedMachine::enter`](../driver/admit/src/admission/runtime.rs).
+Sources: [`CallId`](../driver/admit/src/admit/profile.rs),
+[`CheckedMachine::current`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::enter`](../driver/admit/src/admit/runtime.rs).
 
 ## Limits
 
@@ -816,8 +816,8 @@ latency.
 
 Sources: [`RunLimits`](../base/src/meter.rs),
 [`RunMeter::reserve`](../base/src/meter.rs),
-[`CheckedSession::line`](../driver/admit/src/admission/producer.rs),
-[`lookup`](../driver/admit/src/admission/runtime.rs).
+[`CheckedSession::line`](../driver/admit/src/admit/producer.rs),
+[`lookup`](../driver/admit/src/admit/runtime.rs).
 
 ## Known limits in 0.2.2
 
@@ -895,12 +895,12 @@ no `Executable`.
 `AcquireError<E>` is the refusal of a delayed-input entry: `Refused(RunError)`
 from either gate, or `Reader(E)` from the reader.
 
-Sources: [`RunError`](../driver/admit/src/admission/runtime.rs),
-[`Locator`](../driver/admit/src/admission/runtime.rs),
-[`PrepareError`](../driver/admit/src/admission/runtime.rs),
-[`CheckedSession::reply`](../driver/admit/src/admission/producer.rs),
-[`Executable::check_source`](../driver/admit/src/admission/producer.rs),
-[`CheckedSession::finish`](../driver/admit/src/admission/producer.rs).
+Sources: [`RunError`](../driver/admit/src/admit/runtime.rs),
+[`Locator`](../driver/admit/src/admit/runtime.rs),
+[`PrepareError`](../driver/admit/src/admit/runtime.rs),
+[`CheckedSession::reply`](../driver/admit/src/admit/producer.rs),
+[`Executable::check_source`](../driver/admit/src/admit/producer.rs),
+[`CheckedSession::finish`](../driver/admit/src/admit/producer.rs).
 
 ## What admission does not guarantee
 

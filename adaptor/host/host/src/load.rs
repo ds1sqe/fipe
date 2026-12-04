@@ -2,7 +2,7 @@
 //! std host's declarations and compiled.
 use crate::SourceProfile;
 use fipe::{
-    admission::{Executable, Limits, PrepareError, ProducerLimits, Store},
+    admit::{Executable, Limits, PrepareError, ProducerLimits, Store},
     ast::{Entry, Module},
     check::{self, Standalone},
     lex::lex,

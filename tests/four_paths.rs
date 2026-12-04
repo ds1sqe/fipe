@@ -5,7 +5,7 @@
 
 mod common;
 
-use fipe::admission::{
+use fipe::admit::{
     CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
     Limits, ProducerLimits, Profile, ProfileLimits, RunLimits, Transport,
 };
@@ -1948,7 +1948,7 @@ fn a_derived_default_calls_a_host_from_its_declared_field() {
 
 #[test]
 fn a_derived_default_proves_its_host_call_before_any_effect() {
-    use fipe::admission::RunError;
+    use fipe::admit::RunError;
     use std::cell::Cell;
 
     let entries = [

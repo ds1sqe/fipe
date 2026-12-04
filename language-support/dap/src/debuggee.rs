@@ -13,7 +13,7 @@ use crate::{
     run::{self, Called, Host, Run},
 };
 use fipe::{
-    admission::{AcquireError, Executable, RunView},
+    admit::{AcquireError, Executable, RunView},
     embed::Request,
     hir::{Kind, Tables},
     value::{structural::show, Prelude, Value},
@@ -468,7 +468,7 @@ impl Debuggee {
     fn called(
         &mut self,
         mut line: String,
-        reply: Result<Result<Value, String>, fipe::admission::RunError>,
+        reply: Result<Result<Value, String>, fipe::admit::RunError>,
         out: &mut Outgoing,
     ) {
         let reply = match reply {
@@ -498,11 +498,7 @@ impl Debuggee {
     /// End a run the machine refused to go on with after admission (a
     /// host reply or call it cannot take): a defect, not the program's
     /// Fault, so the run ends with it on `stderr`.
-    fn defect(
-        &mut self,
-        error: &fipe::admission::RunError,
-        out: &mut Outgoing,
-    ) {
+    fn defect(&mut self, error: &fipe::admit::RunError, out: &mut Outgoing) {
         output(
             out,
             "stderr",

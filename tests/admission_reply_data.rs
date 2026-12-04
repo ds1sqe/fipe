@@ -7,7 +7,7 @@
 //! by its tag stays refused (`four_paths` `vec_opaque`). A reply holding a
 //! callable or a resource stays refused before the first effect.
 
-use fipe::admission::{
+use fipe::admit::{
     CheckedMachine, CheckedReport, CheckedSession, Entry, Executable,
     Interface, Invocation, Limits, ProducerLimits, Profile, ProfileLimits,
     RunError, RunLimits, Transport,

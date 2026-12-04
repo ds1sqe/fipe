@@ -7,9 +7,9 @@ use super::Value;
 use super::{
     CheckedMachine, InterfaceLimits, Profile, ProfileLimits, Rc, Refusal,
 };
-use fipe::admission::{Entry as Handler, Transport};
+use fipe::admit::{Entry as Handler, Transport};
 use fipe::value::resource::{ResourceStep, ResourceType};
-use fipe::{admission::Interface, decl::Declarations};
+use fipe::{admit::Interface, decl::Declarations};
 
 /// Canonical facets installed in a context. `None` omits a facet entirely.
 ///

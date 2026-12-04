@@ -4,7 +4,7 @@
 mod common;
 
 use common::replies::{checked, legacy};
-use fipe::admission::{
+use fipe::admit::{
     CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
     Limits, ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
     Transport,

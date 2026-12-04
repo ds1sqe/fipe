@@ -14,7 +14,7 @@ use alloc::{
     vec::Vec,
 };
 use fipe::{
-    admission::CheckedReport,
+    admit::CheckedReport,
     ast::{
         Entry, ExprKind, ImplMember, Item, ItemKind, Member, Module, PatternId,
         PatternKind,

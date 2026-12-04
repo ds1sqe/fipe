@@ -11,7 +11,7 @@ use crate::{
     run::Host,
 };
 use fipe::{
-    admission::{
+    admit::{
         AcquireError, CheckedReport, Executable, Interface, Limits,
         PrepareError, ProducerLimits, RunBound, RunError,
     },

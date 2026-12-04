@@ -4,7 +4,7 @@ extern crate alloc;
 
 use alloc::{rc::Rc, vec, vec::Vec};
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, Entry, Executable, Interface, Invocation, Limits,
         ProducerLimits, Profile, ProfileLimits, RunError, RunLimits, Transport,
     },

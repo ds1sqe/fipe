@@ -76,7 +76,7 @@ children for tooling.
 
 ## Captured source contracts
 
-The driver attaches an immutable `admission::Requirements` snapshot to
+The driver attaches an immutable `admit::Requirements` snapshot to
 `mir::Program::host_contracts` as an `Rc<dyn hir::HostContracts>`.
 The concrete snapshot's read-only `sources()`, `uses()`,
 `body_uses(body)`, `body_operations(body)`, `rows()` and `checked_expressions()` projections retain original
@@ -106,7 +106,7 @@ public MIR is not validated by this API.
 
 ## Compare independently checked source interfaces
 
-`admission::Interface::check(&declarations, &files, limits)` constructs an
+`admit::Interface::check(&declarations, &files, limits)` constructs an
 owned source catalog without executing Fipe or requesting a provider. `files`
 is ordinary in-memory source context. `members()` exposes the original
 `Rc<SourceContract>` schemas, retaining source generic binders, callable place
@@ -115,7 +115,7 @@ bounds/default type arguments and constraints. The implicit Prelude is not an
 external provider catalog.
 
 ```rust
-use fipe::{admission::{Interface, Limits}, decl::Declarations};
+use fipe::{admit::{Interface, Limits}, decl::Declarations};
 let mut required = Declarations::new();
 required.module("app", "pub echo: a -> a").unwrap();
 let mut target = Declarations::new();
@@ -480,7 +480,7 @@ first effect, that the Host implements the members the run can reach:
 - A reply of the wrong shape Faults the run (`Host`); a reply with none owed or
   of the wrong kind panics; the driver matches replies to calls itself.
 
-The guarded path in `fipe::admission` does those checks first. Its types are
+The guarded path in `fipe::admit` does those checks first. Its types are
 exported flat from that module; [runtime admission](../runtime-admission.md)
 owns its guarantees, lifecycle, limits and errors. Its run entry, with a handler
 table built from the Host's own checked header:
@@ -508,7 +508,7 @@ another member.
 
 ```rust
 use std::rc::Rc;
-use fipe::admission::{
+use fipe::admit::{
     CheckedMachine, CheckedSession, Entry, Interface, Limits, ProducerLimits,
     Profile, ProfileLimits, RunLimits, Transport,
 };

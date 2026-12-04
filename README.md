@@ -82,7 +82,7 @@ Check a program into an `Executable`, then admit it against the host's
 use std::rc::Rc;
 
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, Executable, Interface, Limits, ProducerLimits, Profile,
         ProfileLimits, RunLimits,
     },

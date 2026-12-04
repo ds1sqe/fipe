@@ -10,7 +10,7 @@
 //! text (pointer identity). Timings are the ignored test at the end,
 //! for a release build.
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, Executable, Limits as InterfaceLimits, ProducerLimits,
         Profile, RunBound, RunError, RunLimits,
     },

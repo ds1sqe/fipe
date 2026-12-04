@@ -4,7 +4,7 @@ A debug adapter for Fipe: the Debug Adapter Protocol over stdio, as a
 package beside the crate. It depends on `fipe` and `fipe-host` by path
 and on `serde_json`; the crate depends on nothing of it. Every value
 the adapter shows is the VM's and every stop is one the VM took, on
-the guarded runtime (`fipe::admission`): the program is checked by
+the guarded runtime (`fipe::admit`): the program is checked by
 `Executable::check_script` (or `check_prepared_script` under a
 host profile with a library), and `CheckedMachine::begin` (or
 `begin_with_input_from`) admits the whole run against a profile before

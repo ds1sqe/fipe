@@ -1,6 +1,6 @@
 //! The guarded runtime through public paths only, as an embedder sees it.
 
-use fipe::admission::{
+use fipe::admit::{
     CallId, CheckedMachine, CheckedSession, Dispatched, Entry, Executable,
     Interface, Invocation, Limits, ProducerLimits, Profile, ProfileLimits,
     RunError, RunLimits, Transport,
@@ -124,7 +124,7 @@ fn guarded_run_through_public_paths() {
 /// once, after the gate, and the real counting host serves the run.
 #[test]
 fn home_script_with_stdin_through_run_with_input_from() {
-    use fipe::admission::{AcquireError, InputDescriptor};
+    use fipe::admit::{AcquireError, InputDescriptor};
     use std::io::Read;
 
     let report = Executable::check_script(
@@ -202,7 +202,7 @@ fn home_script_with_stdin_through_run_with_input_from() {
 /// emits, and hands each Host call to `dispatch_external`.
 #[test]
 fn external_engine_through_public_paths() {
-    use fipe::admission::ExternalCall;
+    use fipe::admit::ExternalCall;
     use fipe::{embed::Request, mir::Terminator, vm::Frame, vm::Machine};
 
     let report = Executable::check_script(

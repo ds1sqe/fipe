@@ -1,6 +1,6 @@
 //! Explicit linked scalar providers: offline interface pairing is Host policy.
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, Executable, Interface, Limits, ProducerLimits, Profile,
         ProfileLimits, RunLimits,
     },

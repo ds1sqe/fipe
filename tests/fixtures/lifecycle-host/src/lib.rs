@@ -1,7 +1,7 @@
 //! Checked single-read application driver and lifecycle qualification scenarios.
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 use fipe::{
-    admission::{
+    admit::{
         CallId, CheckedAccepted, CheckedMachine, CheckedSession, Entry,
         Executable, Interface, Limits, ProducerLimits, Profile, ProfileLimits,
         RunError, RunLimits, Transport,

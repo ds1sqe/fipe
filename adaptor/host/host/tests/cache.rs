@@ -5,7 +5,7 @@
 mod common;
 
 use common::{copy, date_stale, files, host};
-use fipe::admission::Store;
+use fipe::admit::Store;
 use fipe_host::{
     cache::Cache, load_checked, load_checked_cached, CheckedScript, Host,
     Policy, SourceProfile,

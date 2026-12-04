@@ -2,7 +2,7 @@
 //! producer (`check_at` semantics), and the call-site tables and namespace
 //! a handler reads from its `Invocation`.
 
-use fipe::admission::{
+use fipe::admit::{
     CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
     Limits, PrepareError, ProducerLimits, Profile, ProfileLimits, RunLimits,
     Transport,
@@ -39,7 +39,7 @@ fn script(
     home: &str,
     files: &[(&str, &str)],
     declarations: &Declarations,
-) -> fipe::admission::CheckedReport {
+) -> fipe::admit::CheckedReport {
     Executable::check_script(
         source,
         home,

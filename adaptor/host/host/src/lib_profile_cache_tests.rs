@@ -22,7 +22,7 @@ fn an_internal_value_refusal_keeps_its_program_proof_wording() {
     let script = load_checked(&dir.join("hello.fipe")).unwrap();
     let mut host = Host::new(Policy::new(&dir, &[]).unwrap());
     let error = RunError::ValueProof {
-        at: fipe::admission::Locator::default(),
+        at: fipe::admit::Locator::default(),
     };
     let (result, exit) =
         host.refuse_checked(&script, Refusal::Admission(error));

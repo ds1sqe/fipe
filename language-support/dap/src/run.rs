@@ -8,7 +8,7 @@
 //! globals, lines, charges and [`RunView`]).
 use crate::replay::Replay;
 use fipe::{
-    admission::{
+    admit::{
         AcquireError, CallId, CheckedMachine, Entry, Executable,
         InputDescriptor, Interface, Invocation, Profile, ProfileLimits,
         RunError, RunLimits, RunView, Transport,

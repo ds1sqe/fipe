@@ -13,7 +13,7 @@ pub mod abi;
 mod values;
 
 use fipe::{
-    admission::{self, Entry, Interface, Invocation, Transport},
+    admit::{self, Entry, Interface, Invocation, Transport},
     decl::{self, Declarations},
     embed::Request,
     hir::{Tables, Type},
@@ -211,7 +211,7 @@ impl<'a> Provider<'a> {
     ) -> Result<Vec<Binding<'p, H>>, Error> {
         let mut own = Declarations::new();
         self.register(&mut own)?;
-        let own = Interface::check(&own, &[], admission::Limits::default())
+        let own = Interface::check(&own, &[], admit::Limits::default())
             .map_err(|_| {
                 Error::Contract("provider declarations do not check")
             })?;
@@ -250,7 +250,7 @@ impl<'a> Provider<'a> {
                 own.compatible(
                     interface,
                     &[selector],
-                    admission::Limits::default(),
+                    admit::Limits::default(),
                 )
                 .map_err(|_| {
                     Error::Contract(

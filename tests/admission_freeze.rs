@@ -1,7 +1,7 @@
 //! `Profile::new` refuses an entry table it cannot prove, and keeps nothing;
 //! a receiver-protocol adapter is admitted and ends as the ordinary Machine.
 
-use fipe::admission::{
+use fipe::admit::{
     Entry, Interface, Invocation, Limits, Locator, Profile, ProfileLimits,
     ProviderMember, RunBound, RunError, Transport,
 };
@@ -256,7 +256,7 @@ const PROTOCOL: &str =
 
 #[test]
 fn receiver_protocol_adapter_is_admitted_and_equals_the_ordinary_machine() {
-    use fipe::admission::{
+    use fipe::admit::{
         CheckedMachine, CheckedSession, ProducerLimits, RunLimits,
     };
     use fipe::{
@@ -354,7 +354,7 @@ fn ordinary_lines(
 /// run as before.
 #[test]
 fn declaration_only_lines_run_to_unit() {
-    use fipe::admission::{
+    use fipe::admit::{
         CheckedMachine, CheckedSession, Executable, ProducerLimits, RunLimits,
     };
     use fipe::{check, embed::Outcome};
@@ -404,7 +404,7 @@ fn declaration_only_lines_run_to_unit() {
 /// A `use` line alone is declaration-only too.
 #[test]
 fn use_only_line_runs_to_unit() {
-    use fipe::admission::{
+    use fipe::admit::{
         CheckedMachine, CheckedSession, ProducerLimits, RunLimits,
     };
     use fipe::{check, embed::Outcome, value::Value};
@@ -449,7 +449,7 @@ type ForgedRun = Result<
 /// witnesses `meanings` (receiver, then callable), applied after a `good`
 /// call. The Host calls and the result, or the refusal.
 fn forged_adapter(meanings: Vec<fipe::hir::Type>) -> ForgedRun {
-    use fipe::admission::{
+    use fipe::admit::{
         CheckedMachine, CheckedSession, ProducerLimits, RunLimits,
     };
     use fipe::{

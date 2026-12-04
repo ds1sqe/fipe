@@ -3,7 +3,7 @@ mod common;
 
 use common::host::header as host;
 use fipe::{
-    admission::{Requirements, SourceContract},
+    admit::{Requirements, SourceContract},
     ast::ExprKind,
     check,
     decl::Declarations,
@@ -175,7 +175,7 @@ fn successful_dynamic_rows_keep_their_source_contract() {
         .iter()
         .any(|operation| matches!(
             operation.operation,
-            fipe::admission::Operation::DynamicRow { .. }
+            fipe::admit::Operation::DynamicRow { .. }
         ))));
     for adapter in &program.receiver_adapters {
         let dispatch = adapter.member;
@@ -188,7 +188,7 @@ fn successful_dynamic_rows_keep_their_source_contract() {
                 .body_uses(adapter.body)
                 .unwrap()
                 .contains(&row.usage));
-            assert!(requirements.body_operations(adapter.body).unwrap().iter().any(|operation| matches!(operation.operation, fipe::admission::Operation::ReceiverAdapter { dispatch, row } if dispatch == adapter.member && row == adapter.row)));
+            assert!(requirements.body_operations(adapter.body).unwrap().iter().any(|operation| matches!(operation.operation, fipe::admit::Operation::ReceiverAdapter { dispatch, row } if dispatch == adapter.member && row == adapter.row)));
         }
     }
 }
@@ -324,10 +324,10 @@ fn dynamic_eq_show_and_default_rows_retain_generic_owners() {
         let requirements = capture(&program);
         let original = source(requirements, name);
         if name == "show" {
-            assert!((0..program.bodies.len()).any(|body| requirements.body_operations(body).unwrap().iter().any(|operation| matches!(operation.operation, fipe::admission::Operation::WalkedRow { .. }))));
+            assert!((0..program.bodies.len()).any(|body| requirements.body_operations(body).unwrap().iter().any(|operation| matches!(operation.operation, fipe::admit::Operation::WalkedRow { .. }))));
         }
         if name == "default" {
-            assert!(requirements.uses().iter().any(|usage| matches!(usage.site, fipe::admission::UseSite::Default(..))));
+            assert!(requirements.uses().iter().any(|usage| matches!(usage.site, fipe::admit::UseSite::Default(..))));
         }
         assert!(matches!(&original.member.owner, Some(Type::Named { arguments, .. }) if arguments == &[Type::Var(Var(0))]));
         assert!(requirements.uses().iter().any(|usage| requirements.sources()[usage.source].member.name == name));
@@ -465,10 +465,8 @@ fn concrete_row_context_keeps_receiver_and_bindings() {
     let rows: Vec<_> = (0..program.bodies.len())
         .flat_map(|body| requirements.body_operations(body).unwrap())
         .filter_map(|operation| match &operation.operation {
-            fipe::admission::Operation::SelectedRow {
-                receiver,
-                bindings,
-                ..
+            fipe::admit::Operation::SelectedRow {
+                receiver, bindings, ..
             } => Some((receiver, bindings)),
             _ => None,
         })
@@ -484,7 +482,7 @@ fn concrete_row_context_keeps_receiver_and_bindings() {
 #[test]
 #[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn withdrawal_prunes_row_contexts_before_slots_are_reused() {
-    use fipe::admission::Operation;
+    use fipe::admit::Operation;
     let declarations = host("pub echo: a -> a\npub type resource Rd<T>\npub first: Rd<()>\nimpl Rd<a>: Show { show: (self: Self) -> String }\npub type resource Other<T>\npub second: Other<()>\nimpl Other<a>: Show { show: (self: Self) -> String }");
     let mut session = Session::new(declarations);
     let mut machine = fipe::vm::Machine::new(None);

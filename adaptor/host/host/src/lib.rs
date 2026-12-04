@@ -41,7 +41,7 @@ pub use sink::{located, Sink};
 use cache::Cache;
 
 use fipe::{
-    admission::{
+    admit::{
         check_cached, AcquireError, CallId, CheckedMachine, InputDescriptor,
         Interface, Limits, Profile, RunBound, RunError, RunLimits, RunView,
         Store,

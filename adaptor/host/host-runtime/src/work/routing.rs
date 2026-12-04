@@ -8,7 +8,7 @@ use super::{
 };
 #[cfg(feature = "data")]
 use super::{MetadataPending, MetadataTicket};
-use fipe::admission::CallId;
+use fipe::admit::CallId;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Association {
     pub(super) execution: ResourceDomain,

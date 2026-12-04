@@ -1,5 +1,5 @@
 use fipe::{
-    admission::{
+    admit::{
         Entry, Interface, Invocation, Profile, ProfileLimits, RunError,
         Transport,
     },

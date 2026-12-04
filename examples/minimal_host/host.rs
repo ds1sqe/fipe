@@ -11,7 +11,7 @@
 
 use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 use fipe::{
-    admission::{
+    admit::{
         CheckedAccepted, CheckedMachine, CheckedSession, Entry, Executable,
         Interface, Invocation, Limits, PrepareError, ProducerLimits, Profile,
         ProfileLimits, RunError, RunLimits, Transport,

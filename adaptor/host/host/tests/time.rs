@@ -5,7 +5,7 @@
 //! engine's timer job: `Host::dispatch` parks it, a plain dispatch
 //! blocks on it.
 use fipe::{
-    admission::{
+    admit::{
         CallId, CheckedMachine, Executable, Limits, ProducerLimits, RunLimits,
     },
     check::{self, Standalone},

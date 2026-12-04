@@ -1,7 +1,7 @@
 //! The REPL's read-only producer views on `CheckedSession` and
 //! `CheckedReport`, each against the legacy `Session` over the same lines.
 
-use fipe::admission::{
+use fipe::admit::{
     CheckedReport, CheckedSession, Limits, PrepareError, ProducerLimits,
     RunBound,
 };
@@ -373,9 +373,9 @@ fn twin_after_setting(
     assert_eq!(one.accepted().is_some(), two.accepted().is_some());
     assert_eq!(
         one.executable()
-            .map(fipe::admission::Executable::preparation_charges),
+            .map(fipe::admit::Executable::preparation_charges),
         two.executable()
-            .map(fipe::admission::Executable::preparation_charges),
+            .map(fipe::admit::Executable::preparation_charges),
         "{text}"
     );
     assert_eq!(changed.source(), fresh.source());

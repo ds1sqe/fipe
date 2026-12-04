@@ -17,7 +17,7 @@ use std::time::Duration;
 pub use timer::Sleep;
 mod scope;
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, CheckedSession, Executable, Limits as InterfaceLimits,
         ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
     },
@@ -505,7 +505,7 @@ impl Context {
         session: &mut CheckedSession,
         sources: &[fipe::library::Source<'_>],
         source: &str,
-    ) -> Result<fipe::admission::CheckedReport, Refusal> {
+    ) -> Result<fipe::admit::CheckedReport, Refusal> {
         let mut outcome = session.line(source);
         loop {
             match outcome {

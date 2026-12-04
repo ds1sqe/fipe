@@ -1,6 +1,6 @@
 //! Prepared source identity and metering on the guarded producer routes.
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, CheckedReport, CheckedSession, Executable, Interface,
         Limits, PrepareError, ProducerLimits, Profile, ProfileLimits, RunBound,
         RunLimits,
@@ -186,7 +186,7 @@ fn adjacent_file_with_row_local_name_cannot_redirect_the_owner() {
 
 #[test]
 fn projected_file_field_default_matches_the_direct_import() {
-    use fipe::admission::{Entry, Invocation, Transport};
+    use fipe::admit::{Entry, Invocation, Transport};
 
     let mut declarations = Declarations::new();
     declarations
@@ -394,6 +394,6 @@ fn builtin_comparison_resolves_the_bound_default_before_refusing_the_schema() {
     // makes the projected Utf8Error incompatible with the VM representation.
     assert!(matches!(
         script(&input, "Utf8Error {}", vec![]),
-        Err(PrepareError::InvalidDeclarations(fipe::admission::Error::InvalidContract {module:0, site})) if site == fipe::token::Span::default()
+        Err(PrepareError::InvalidDeclarations(fipe::admit::Error::InvalidContract {module:0, site})) if site == fipe::token::Span::default()
     ));
 }

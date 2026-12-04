@@ -8,7 +8,7 @@
 //! Each control is the same family without the gap: it is admitted and ends
 //! as the ordinary Machine.
 
-use fipe::admission::{
+use fipe::admit::{
     CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
     Limits, ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
     Transport,

@@ -11,7 +11,7 @@
 //! The build commands, native runtime and code generator tests use
 //! these formats.
 use fipe::{
-    admission::{Executable, Limits, PrepareError, ProducerLimits, Store},
+    admit::{Executable, Limits, PrepareError, ProducerLimits, Store},
     check::{self, NativeRoute, Standalone},
     decl::Declarations,
     embed::Request,
@@ -77,7 +77,7 @@ mod sealed {
     pub trait Input {}
     impl Input for fipe::mir::Program {}
     impl Input for fipe::check::Standalone {}
-    impl Input for fipe::admission::Executable {}
+    impl Input for fipe::admit::Executable {}
 }
 
 /// A backend can emit raw legacy MIR or a compiler-owned checked artifact.
@@ -123,7 +123,7 @@ impl NativeInput for Standalone {
         })
     }
 }
-/// The join a [`fipe::admission::CheckedMachine`] installs for the code,
+/// The join a [`fipe::admit::CheckedMachine`] installs for the code,
 /// which the native std host admits and runs; see
 /// [`Executable::for_native`]. Its refusal does not name the namespace,
 /// as only the code's own tables do; [`Unit::compile_checked`] and
@@ -419,10 +419,7 @@ impl Unit {
 
 /// The code of a checked script, or its diagnostics as `main: ...`.
 fn executable(
-    report: Result<
-        fipe::admission::CheckedReport,
-        fipe::admission::PrepareError,
-    >,
+    report: Result<fipe::admit::CheckedReport, fipe::admit::PrepareError>,
 ) -> Result<Executable, String> {
     let report = report.map_err(|error| format!("main: {error:?}"))?;
     if !report.diagnostics().is_empty() {

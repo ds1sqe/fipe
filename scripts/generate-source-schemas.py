@@ -118,7 +118,7 @@ def source_path(file):
     return matches[0]
 
 
-SCHEMA = source_path("admission/transfer/schema")
+SCHEMA = source_path("admit/transfer/schema")
 
 
 def read_source(file):

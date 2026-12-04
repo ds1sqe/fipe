@@ -12,7 +12,7 @@ at end of input. The driver writes `Out::Write`, supplies file sources through
 
 ## Checked lines
 
-The REPL checks lines with a `fipe::admission::CheckedSession` and runs them on
+The REPL checks lines with a `fipe::admit::CheckedSession` and runs them on
 a `CheckedMachine`. Each line's run is admitted before its `Out::Start`: a run
 admission refuses (`not run: <refusal>`) makes no effect, yields no boundary,
 and its line is withdrawn.

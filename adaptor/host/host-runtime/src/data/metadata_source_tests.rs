@@ -1,7 +1,7 @@
 use super::*;
 use crate::work::{Context, Host, Progress};
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, CheckedSession, Entry, Interface, Limits,
         ProducerLimits, Profile, ProfileLimits, RunLimits, Transport,
     },

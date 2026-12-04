@@ -22,4 +22,4 @@ use fipe_session::session;
 use fipe_value::value;
 use fipe_vm::vm;
 
-pub mod admission;
+pub mod admit;

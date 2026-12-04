@@ -14,7 +14,7 @@ mod host;
 
 use alloc::rc::Rc;
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, Entry, Interface, Invocation, Limits, Profile,
         ProfileLimits, RunError, RunLimits, Transport,
     },

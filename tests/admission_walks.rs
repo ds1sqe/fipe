@@ -8,7 +8,7 @@
 //! a callable, a generic instance, an early read of a stored callable or an
 //! unbound member stay refused before the first effect.
 
-use fipe::admission::{
+use fipe::admit::{
     CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
     Limits, ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
     Transport,

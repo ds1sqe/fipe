@@ -1,5 +1,5 @@
 use fipe::{
-    admission::RunError,
+    admit::RunError,
     token::Span,
     value::{Reason, Value},
     vm::Fault,

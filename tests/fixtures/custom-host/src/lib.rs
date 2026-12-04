@@ -10,7 +10,7 @@ use alloc::{
 };
 use core::cell::Cell;
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, CheckedReport, CheckedSession, Entry as Handler,
         Interface, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
         RunLimits, Transport,

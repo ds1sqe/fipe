@@ -8,7 +8,7 @@ use crate::data::{
     FieldId, FieldSchema, MetadataError, MetadataKind, MetadataLimits,
     MetadataSubject, SchemaObservation,
 };
-use fipe::admission::CallId;
+use fipe::admit::CallId;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct MetadataAssociation {
     pub(super) execution: ResourceDomain,

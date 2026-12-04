@@ -1,5 +1,5 @@
 //! Whole-run re-proofs preserve the constructor facts that admitted the run.
-use fipe::admission::{
+use fipe::admit::{
     CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
     Limits, ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
     Transport,

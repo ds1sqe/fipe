@@ -1,4 +1,4 @@
-use fipe::{admission::RunError, value::Value};
+use fipe::{admit::RunError, value::Value};
 use fipe_env_host_proof::{run, script, Environment, MEMBERS};
 
 #[test]

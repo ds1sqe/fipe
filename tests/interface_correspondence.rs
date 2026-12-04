@@ -2,7 +2,7 @@ mod common;
 
 use common::host::header as host;
 use fipe::{
-    admission::{Bound, Error, Interface, Limits},
+    admit::{Bound, Error, Interface, Limits},
     decl::Declarations,
     lex::lex,
     parse::parse,

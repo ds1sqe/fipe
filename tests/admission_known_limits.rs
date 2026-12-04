@@ -9,7 +9,7 @@
 
 mod common;
 
-use fipe::admission::{
+use fipe::admit::{
     CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
     Limits, ProducerLimits, Profile, ProfileLimits, RunBound, RunError,
     RunLimits, Transport,

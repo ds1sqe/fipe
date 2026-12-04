@@ -14,7 +14,7 @@ use crate::{
     ops::{self, State},
 };
 use fipe::{
-    admission::{AcquireError, RunError, RunLimits},
+    admit::{AcquireError, RunError, RunLimits},
     mir::Program,
     value::Value,
 };
@@ -83,7 +83,7 @@ fn started_on(
     run: fn(&mut Value) -> u32,
     open: fn(
         fipe_host::SourceProfile,
-        Option<&dyn fipe::admission::Store>,
+        Option<&dyn fipe::admit::Store>,
     ) -> Result<Host, String>,
 ) -> i32 {
     let codec::Rebuilt {
@@ -104,7 +104,7 @@ fn started_on(
         .and_then(|units| units.parse().ok());
     let store = entries
         .as_ref()
-        .map(|entries| entries as &dyn fipe::admission::Store);
+        .map(|entries| entries as &dyn fipe::admit::Store);
     let mut host = match open(profile, store) {
         Ok(host) => host,
         Err(error) => {
@@ -195,7 +195,7 @@ pub fn test_started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
 /// exit code of a refusal, written before any effect.
 fn admitted(
     machine: &mut crate::host::Machine,
-    code: &fipe::admission::Executable,
+    code: &fipe::admit::Executable,
     program: &Program,
     sources: &[(String, String)],
 ) -> Result<(Program, Option<Value>, bool), i32> {

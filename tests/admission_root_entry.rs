@@ -2,7 +2,7 @@
 mod common;
 
 use fipe::{
-    admission::{
+    admit::{
         CheckedMachine, CheckedSession, Entry, Executable, Interface,
         Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
         RunLimits, Transport,
