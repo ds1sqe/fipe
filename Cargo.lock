@@ -211,8 +211,19 @@ dependencies = [
 name = "fipe-dap"
 version = "0.2.3-dev"
 dependencies = [
- "fipe",
+ "fipe-admit",
+ "fipe-ast",
+ "fipe-base",
+ "fipe-check",
+ "fipe-embed",
+ "fipe-hir",
  "fipe-host",
+ "fipe-lex",
+ "fipe-mir",
+ "fipe-parse",
+ "fipe-semantic",
+ "fipe-value",
+ "fipe-vm",
  "serde_json",
 ]
 

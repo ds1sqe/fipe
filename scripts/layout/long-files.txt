@@ -39,7 +39,7 @@
 4050 frontend/semantic/src/resolve.rs
 1081 frontend/semantic/src/typed.rs
 2105 frontend/semantic/src/types.rs
-1330 language-support/dap/src/debuggee.rs
+1324 language-support/dap/src/debuggee.rs
 1451 language-support/dap/tests/sessions.rs
 1560 language-support/lsp/src/analysis.rs
 1575 language-support/lsp/src/lib.rs

@@ -1,12 +1,12 @@
 # fipe-dap
 
 A debug adapter for Fipe: the Debug Adapter Protocol over stdio, as a
-package beside the crate. It depends on `fipe` and `fipe-host` by path
-and on `serde_json`; the crate depends on nothing of it. Every value
-the adapter shows is the VM's and every stop is one the VM took, on
-the guarded runtime (`fipe::admit`): the program is checked by
-`Executable::check_script` (or `check_prepared_script` under a
-host profile with a library), and `CheckedMachine::begin` (or
+package beside the pipeline crates. It depends on the pipeline crates and
+`fipe-host` by path and on `serde_json`; the pipeline crates depend on
+nothing of it. Every value the adapter shows is the VM's and every stop
+is one the VM took, on the guarded runtime (`fipe_admit::admit`): the
+program is checked by `Executable::check_script` (or `check_prepared_script`
+under a host profile with a library), and `CheckedMachine::begin` (or
 `begin_with_input_from`) admits the whole run against a profile before
 any effect or input. Each host call is then `dispatch`ed to the entry
 admission bound it to and `answer`ed; frames, locals, globals, lines
@@ -132,8 +132,8 @@ Events: `output` events carry, by category:
 `exited` and `terminated` end a run; `stopped` reports a breakpoint, a
 step, a pause, an entry stop or a Fault (reason `exception`).
 
-Every value shown is the VM's own, written by the crate's structural
-renderer; every stop is one the VM took. Stopping changes no
+Every value shown is the VM's own, written by the structural
+renderer in `fipe-value`; every stop is one the VM took. Stopping changes no
 observation: a session stepped line by line through an example sends
 the host calls, value or Fault, success and error output of its trace
 fixture (`tests/stepping.rs`).

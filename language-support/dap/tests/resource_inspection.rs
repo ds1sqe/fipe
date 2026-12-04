@@ -1,22 +1,23 @@
 //! Genuine checked resources stay opaque, including recorded replies.
-use fipe::{
-    check,
-    decl::Declarations,
-    embed::{Outcome, Reply},
-    lex, parse,
-    value::{
-        resource::{ResourceDomain, ResourceType},
-        Value,
-    },
-    vm::Machine,
-};
+use fipe_check::check;
 use fipe_dap::{
     inspect::{parts, Item, References},
     replay::{self, Replay},
 };
+use fipe_embed::embed::{Outcome, Reply};
+use fipe_lex::lex;
+use fipe_mir::mir;
+use fipe_parse::parse;
+use fipe_semantic::decl::Declarations;
+use fipe_value::value::{
+    self,
+    resource::{ResourceDomain, ResourceType},
+    Value,
+};
+use fipe_vm::vm::Machine;
 use std::rc::Rc;
 
-fn resource_program(source: &str) -> fipe::mir::Program {
+fn resource_program(source: &str) -> mir::Program {
     let mut host = Declarations::new();
     host.commands("pub type resource Table\npub acquire: () -> Table\npub type Packet\npub packet: Packet\npub type ResourceBox { pub value: Table }\npub boxed: ResourceBox").unwrap();
     let module = parse::parse(lex::lex(source)).unwrap();
@@ -67,7 +68,7 @@ fn resource_tool_inspection_is_opaque_inside_useful_containers() {
         tables.meanings[meaning].constructors[0].fields[0].label,
         "value"
     );
-    let boxed = Value::Record(Rc::new(fipe::value::Record {
+    let boxed = Value::Record(Rc::new(value::Record {
         meaning,
         constructor: 0,
         fields: vec![value.clone()],
@@ -111,7 +112,7 @@ fn resource_tool_replay_cannot_construct_marked_types() {
         .iter()
         .position(|m| m.resource && m.label == "Table")
         .unwrap();
-    let forged = Value::Record(Rc::new(fipe::value::Record {
+    let forged = Value::Record(Rc::new(value::Record {
         meaning,
         constructor: 0,
         fields: Vec::new(),

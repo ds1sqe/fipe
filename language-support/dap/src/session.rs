@@ -10,19 +10,18 @@ use crate::{
     replay::Replay,
     run::Host,
 };
-use fipe::{
-    admit::{
-        AcquireError, CheckedReport, Executable, Interface, Limits,
-        PrepareError, ProducerLimits, RunBound, RunError,
-    },
-    check,
-    decl::Declarations,
-    lex::lex,
-    parse::parse_partial,
-    resolve::Origin,
-    token::{Source, Span},
+use fipe_admit::admit::{
+    AcquireError, CheckedReport, Executable, Interface, Limits, PrepareError,
+    ProducerLimits, RunBound, RunError,
 };
+use fipe_ast::ast;
+use fipe_base::token::{Source, Span};
+use fipe_check::check;
 use fipe_host::{Environment, Graph, SourceProfile, TimeGroups};
+use fipe_lex::lex::lex;
+use fipe_parse::parse::parse_partial;
+use fipe_semantic::{decl::Declarations, resolve, resolve::Origin};
+use fipe_vm::vm;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -710,7 +709,7 @@ fn admission_words(error: &RunError) -> String {
             format!("the run exceeds the admission limit on {bound}")
         }
         RunError::InputArity { spots } => {
-            fipe::vm::InputError { spots: *spots }.to_string()
+            vm::InputError { spots: *spots }.to_string()
         }
         // A defect of a profile or of admission itself: named by its variant.
         error => {
@@ -721,8 +720,8 @@ fn admission_words(error: &RunError) -> String {
     }
 }
 
-/// A check error in words: where it is and the crate's own words for
-/// what it is.
+/// A check error in words: where it is and the pipeline crates' own words
+/// for what it is.
 fn describe(error: &check::Error, files: &Files) -> String {
     let at = |origin: &Origin, span: Span| {
         let Some((name, text)) = files.source(origin) else {
@@ -827,12 +826,12 @@ fn load_uses(
     directory: &Path,
     owner_path: &Path,
     home: &str,
-    module: &fipe::ast::Module,
+    module: &ast::Module,
     modules: &mut Vec<(String, String)>,
     files: &mut Files,
     declarations: &Declarations,
 ) -> Result<(), String> {
-    for (stem, _) in fipe::resolve::imported_modules(module) {
+    for (stem, _) in resolve::imported_modules(module) {
         if !stem.starts_with("self.")
             && declarations.get_module(&stem).is_some()
         {
@@ -842,7 +841,7 @@ fn load_uses(
             || directory.join(format!("{stem}.fipe")),
             |child| owner_path.with_extension("").join(format!("{child}.fipe")),
         );
-        let Some(stem) = fipe::resolve::module_key(Some(home), &stem) else {
+        let Some(stem) = resolve::module_key(Some(home), &stem) else {
             continue;
         };
         if !path.exists() {

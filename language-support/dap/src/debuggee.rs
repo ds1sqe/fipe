@@ -12,13 +12,11 @@ use crate::{
     protocol::Outgoing,
     run::{self, Called, Host, Run},
 };
-use fipe::{
-    admit::{AcquireError, Executable, RunView},
-    embed::Request,
-    hir::{Kind, Tables},
-    value::{structural::show, Prelude, Value},
-    vm::{Fault, Frame, Stop},
-};
+use fipe_admit::admit::{self, AcquireError, Executable, RunView};
+use fipe_embed::embed::Request;
+use fipe_hir::hir::{Kind, Tables};
+use fipe_value::value::{structural::show, Prelude, Value};
+use fipe_vm::vm::{self, Fault, Frame, Stop};
 use serde_json::{json, Value as Json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -468,7 +466,7 @@ impl Debuggee {
     fn called(
         &mut self,
         mut line: String,
-        reply: Result<Result<Value, String>, fipe::admit::RunError>,
+        reply: Result<Result<Value, String>, admit::RunError>,
         out: &mut Outgoing,
     ) {
         let reply = match reply {
@@ -498,7 +496,7 @@ impl Debuggee {
     /// End a run the machine refused to go on with after admission (a
     /// host reply or call it cannot take): a defect, not the program's
     /// Fault, so the run ends with it on `stderr`.
-    fn defect(&mut self, error: &fipe::admit::RunError, out: &mut Outgoing) {
+    fn defect(&mut self, error: &admit::RunError, out: &mut Outgoing) {
         output(
             out,
             "stderr",
@@ -637,7 +635,7 @@ impl Debuggee {
         line: Option<(usize, usize)>,
         pipe: Option<usize>,
     ) -> (bool, bool) {
-        let Some(&&fipe::vm::BodyFrame {
+        let Some(&&vm::BodyFrame {
             body,
             block,
             statement,
@@ -918,7 +916,7 @@ impl Debuggee {
 
     fn visible_bodies(
         &self,
-    ) -> impl DoubleEndedIterator<Item = &fipe::vm::BodyFrame> {
+    ) -> impl DoubleEndedIterator<Item = &vm::BodyFrame> {
         self.run
             .machine()
             .frames()
@@ -931,7 +929,7 @@ impl Debuggee {
             })
     }
 
-    fn body_frames(&self) -> Vec<&fipe::vm::BodyFrame> {
+    fn body_frames(&self) -> Vec<&vm::BodyFrame> {
         self.visible_bodies().collect()
     }
 

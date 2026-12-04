@@ -1,12 +1,9 @@
 //! Sources and positions: the text of each namespace a span may be in,
 //! byte offsets as one-based lines and scalar columns, and the pipe
 //! marks of a program, each with the column a stage breakpoint names.
-use fipe::{
-    decl,
-    hir::{Kind, Tables},
-    resolve::Origin,
-    token::{Source, Span},
-};
+use fipe_base::token::{Source, Span};
+use fipe_hir::hir::{Kind, Tables};
+use fipe_semantic::{decl, resolve::Origin};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -67,7 +64,7 @@ impl Files {
         Some((&file.name, &file.text))
     }
 
-    /// The source of a namespace; the prelude's text is the crate's.
+    /// The source of a namespace; the prelude text comes from `fipe-semantic`.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&File> {
         // shortcut: runtime metadata has display labels, use origins when it retains them.

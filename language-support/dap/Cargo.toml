@@ -13,9 +13,22 @@ name = "fipe-dap"
 path = "src/main.rs"
 
 [dependencies]
-fipe.workspace = true
+fipe-admit.workspace = true
+fipe-ast.workspace = true
+fipe-base.workspace = true
+fipe-check.workspace = true
+fipe-embed.workspace = true
+fipe-hir.workspace = true
 fipe-host.workspace = true
+fipe-lex.workspace = true
+fipe-parse.workspace = true
+fipe-semantic.workspace = true
+fipe-value.workspace = true
+fipe-vm.workspace = true
 serde_json = "1"
+
+[dev-dependencies]
+fipe-mir.workspace = true
 
 [lints]
 workspace = true

@@ -8,14 +8,12 @@
 //!
 //! A trace line is `call ns.label (arguments) [with key value]… ->
 //! reply`, the reply a value in the language's spelling or `failure
-//! "message"`; other lines are ignored. Values are read back with the
-//! crate's lexer against the run's tables: constructors by their label.
-use fipe::{
-    hir::Tables,
-    lex::lex,
-    token::{Kind, Symbol, Token},
-    value::{Record, Value},
-};
+//! "message"`; other lines are ignored. Values are read back with the lexer
+//! from `fipe-lex` against the run's tables: constructors by their label.
+use fipe_base::token::{Kind, Symbol, Token};
+use fipe_hir::hir::Tables;
+use fipe_lex::lex::lex;
+use fipe_value::value::{Record, Value};
 use std::rc::Rc;
 
 /// One recorded call: who was called, and the reply's spelling.

@@ -1,6 +1,11 @@
 //! Breakpoints, stepping and inspection, through the session the
 //! binary runs.
+use fipe_check::check;
 use fipe_dap::session::{Control, Session};
+use fipe_lex::lex;
+use fipe_mir::mir;
+use fipe_parse::parse;
+use fipe_semantic::decl;
 use serde_json::{json, Value};
 mod common;
 
@@ -761,15 +766,15 @@ fn a_recursive_call_arrives_at_its_line_again_in_each_frame() {
 fn a_user_method_and_its_returned_capture_remain_visible_through_an_adapter() {
     let program = "type M { n: Integer }\nimpl M {\n    op = a b self => {\n        seed = self.n + a * 10 + b\n        x => seed + x\n    },\n}\ninvoke = value => value.op 3 4\nf: Integer -> Integer = invoke (M 2)\nf 1\n";
     // Prove this source uses an actual adapter for the written user method.
-    let module = fipe::parse::parse(fipe::lex::lex(program)).unwrap();
-    let unit = fipe::check::check(
+    let module = parse::parse(lex::lex(program)).unwrap();
+    let unit = check::check(
         &module,
-        &fipe::decl::Declarations::new(),
+        &decl::Declarations::new(),
         &[],
-        fipe::check::Options::default(),
+        check::Options::default(),
     )
     .expect("generic written method returning a closure");
-    let lowered = fipe::check::program(&unit);
+    let lowered = check::program(&unit);
     let tables = lowered.tables.borrow();
     let method = tables
         .definitions
@@ -781,7 +786,7 @@ fn a_user_method_and_its_returned_capture_remain_visible_through_an_adapter() {
             .receiver_adapters
             .iter()
             .any(|adapter| adapter.target
-                == fipe::mir::ReceiverTarget::Definition(method)),
+                == mir::ReceiverTarget::Definition(method)),
         "the user body must be reached through a receiver adapter"
     );
     let raw = lowered.definitions[method].expect("raw method body is emitted");

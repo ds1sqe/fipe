@@ -7,16 +7,15 @@
 //! reads the run only through the machine's observation API (frames,
 //! globals, lines, charges and [`RunView`]).
 use crate::replay::Replay;
-use fipe::{
-    admit::{
-        AcquireError, CallId, CheckedMachine, Entry, Executable,
-        InputDescriptor, Interface, Invocation, Profile, ProfileLimits,
-        RunError, RunLimits, RunView, Transport,
-    },
-    embed::Reply,
-    value::Value,
-    vm::{Frame, Stop},
+use fipe_admit::admit::{
+    AcquireError, CallId, CheckedMachine, Entry, Executable, InputDescriptor,
+    Interface, Invocation, Profile, ProfileLimits, RunError, RunLimits,
+    RunView, Transport,
 };
+use fipe_embed::embed::Reply;
+use fipe_hir::hir;
+use fipe_value::value::Value;
+use fipe_vm::vm::{Frame, Stop};
 use std::{rc::Rc, time::Duration};
 
 /// What the adapter reads of a run.
@@ -109,7 +108,7 @@ pub trait Answers: 'static + Sized {
         let (call, reply) = machine.dispatch(self, limits)?.into_parts();
         Ok((call, Some(reply)))
     }
-    fn poll(&mut self, _tables: &fipe::hir::Tables) -> Option<Reply> {
+    fn poll(&mut self, _tables: &hir::Tables) -> Option<Reply> {
         None
     }
     fn park_timeout(&self) -> Option<Duration> {
@@ -130,7 +129,7 @@ impl Answers for fipe_host::Host {
     ) -> Result<(CallId, Option<Reply>), RunError> {
         Self::dispatch(self, machine, limits)
     }
-    fn poll(&mut self, tables: &fipe::hir::Tables) -> Option<Reply> {
+    fn poll(&mut self, tables: &hir::Tables) -> Option<Reply> {
         Self::poll(self, tables)
     }
     fn park_timeout(&self) -> Option<Duration> {
