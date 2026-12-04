@@ -8,7 +8,8 @@ use super::machine;
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::{
     hir::{self, owned::Forest, Type},
-    value::{typework, Prelude, Value},
+    value::{structural::DefaultLeaf, typework, Prelude, Value},
+    vm::natives::Callback,
 };
 use alloc::{rc::Rc, vec::Vec};
 use core::cell::OnceCell;
@@ -1247,10 +1248,9 @@ struct Demand<'f> {
 /// Other types, including containers and opaque parameters, retain their source.
 /// The argument holding a callback native's original collection, as the VM
 /// natives read it (`fold init f items`, `sort by desc items`).
-const fn collection_parameter(callback: machine::NativeCallback) -> usize {
-    use machine::NativeCallback;
+const fn collection_parameter(callback: Callback) -> usize {
     match callback {
-        NativeCallback::Fold | NativeCallback::Sort => 2,
+        Callback::Fold | Callback::Sort => 2,
         _ => 1,
     }
 }
@@ -1515,10 +1515,10 @@ impl NativeOutputKind {
         }
     }
     /// The callback whose invocation owns a selection's element schema.
-    const fn selector(self) -> machine::NativeCallback {
+    const fn selector(self) -> Callback {
         match self {
-            Self::SortSequence { .. } => machine::NativeCallback::Sort,
-            _ => machine::NativeCallback::Filter,
+            Self::SortSequence { .. } => Callback::Sort,
+            _ => Callback::Filter,
         }
     }
 }
@@ -3673,7 +3673,7 @@ impl<'a> Trace<'a> {
             ValueSource::DefaultLeaf(source) => {
                 let (producer_type, producer_ready) =
                     self.default_leaf_schema(source, meter)?;
-                if source.evidence.leaf != machine::DefaultLeaf::Sequence
+                if source.evidence.leaf != DefaultLeaf::Sequence
                     || layout != MapLayout::Sequence(0)
                     || !typework::types_equal(producer_type, input, meter)?
                 {
@@ -3916,7 +3916,7 @@ impl<'a> Trace<'a> {
             let leaf = match part.kind {
                 machine::DefaultPartKind::Leaf(leaf) => Some(leaf),
                 machine::DefaultPartKind::Array(0) => {
-                    Some(machine::DefaultLeaf::Sequence)
+                    Some(DefaultLeaf::Sequence)
                 }
                 _ => None,
             };
@@ -4027,7 +4027,7 @@ impl<'a> Trace<'a> {
             ValueSource::DefaultLeaf(source) => {
                 let (producer_type, _) =
                     self.default_leaf_schema(source, meter)?;
-                if source.evidence.leaf != machine::DefaultLeaf::Sequence
+                if source.evidence.leaf != DefaultLeaf::Sequence
                     || input_extent != 0
                     || !typework::types_equal(producer_type, input, meter)?
                 {
@@ -6022,7 +6022,7 @@ impl<'a> Trace<'a> {
         Ok(match source {
             ValueSource::Value(value) => machine::switch_value_key(value),
             ValueSource::DefaultPart(index) => {
-                use machine::{DefaultLeaf, DefaultPartKind as Kind};
+                use machine::DefaultPartKind as Kind;
                 match self.defaults.get(index).ok_or_else(invalid)?.kind {
                     Kind::Record { constructor, .. }
                     | Kind::Leaf(DefaultLeaf::Record { constructor, .. }) => {
@@ -6033,10 +6033,8 @@ impl<'a> Trace<'a> {
                 }
             }
             ValueSource::DefaultLeaf(source) => match source.evidence.leaf {
-                machine::DefaultLeaf::Record { constructor, .. } => {
-                    Some(constructor)
-                }
-                machine::DefaultLeaf::Integer => Some(0),
+                DefaultLeaf::Record { constructor, .. } => Some(constructor),
+                DefaultLeaf::Integer => Some(0),
                 _ => None,
             },
             ValueSource::MappedOutput(index) => {
@@ -6438,13 +6436,10 @@ impl<'a> Trace<'a> {
         references: &[(usize, usize)],
         call: usize,
         at: CallSite<'_>,
-        callback: machine::NativeCallback,
+        callback: Callback,
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, Vec<CallResult>, bool), RunError> {
-        use crate::{
-            admission::machine::NativeCallback,
-            mir::{Rvalue, Statement},
-        };
+        use crate::mir::{Rvalue, Statement};
         let CallSite {
             context,
             site,
@@ -6453,19 +6448,14 @@ impl<'a> Trace<'a> {
         } = at;
         let sequence = matches!(
             callback,
-            NativeCallback::Map
-                | NativeCallback::Filter
-                | NativeCallback::Fold
-                | NativeCallback::Sort
+            Callback::Map | Callback::Filter | Callback::Fold | Callback::Sort
         );
-        let payload =
-            matches!(callback, NativeCallback::Map | NativeCallback::Then);
+        let payload = matches!(callback, Callback::Map | Callback::Then);
         // Filter and Sort return whole original elements; their callback
         // returns only select or order them.
-        let selects =
-            matches!(callback, NativeCallback::Filter | NativeCallback::Sort);
+        let selects = matches!(callback, Callback::Filter | Callback::Sort);
         let selection = |input_extent| {
-            if callback == NativeCallback::Sort {
+            if callback == Callback::Sort {
                 NativeOutputKind::SortSequence { input_extent }
             } else {
                 NativeOutputKind::FilterSequence { input_extent }
@@ -6550,7 +6540,7 @@ impl<'a> Trace<'a> {
                             ready = false;
                         }
                     }
-                    let output = if callback == NativeCallback::Map {
+                    let output = if callback == Callback::Map {
                         let layout = match value {
                             Value::Seq(items) => Some(MapLayout::Sequence(
                                 u64::try_from(items.len()).map_err(|_| {
@@ -6706,7 +6696,7 @@ impl<'a> Trace<'a> {
                             ready = false;
                         }
                     }
-                    let output = if callback == NativeCallback::Map {
+                    let output = if callback == Callback::Map {
                         if let Some(layout) = layout {
                             let output = self.create_mapped_output(
                                 call,
@@ -6814,7 +6804,7 @@ impl<'a> Trace<'a> {
                             ready = false;
                         }
                     }
-                    let output = if callback == NativeCallback::Map {
+                    let output = if callback == Callback::Map {
                         let output = self.create_mapped_output(
                             call,
                             original,
@@ -6908,14 +6898,13 @@ impl<'a> Trace<'a> {
                         return Err(invalid());
                     }
                     if matches!(source.evidence.leaf,
-                        machine::DefaultLeaf::Record {constructor, ..} if constructor != 0)
+                        DefaultLeaf::Record {constructor, ..} if constructor != 0)
                         && payload
                     {
                         meter.edges(1)?;
                         passthrough.push(original);
-                    } else if source.evidence.leaf
-                        == machine::DefaultLeaf::Sequence
-                        && callback == NativeCallback::Map
+                    } else if source.evidence.leaf == DefaultLeaf::Sequence
+                        && callback == Callback::Map
                     {
                         if let Some(output) = self.create_mapped_output(
                             call,
@@ -6930,13 +6919,11 @@ impl<'a> Trace<'a> {
                         } else {
                             ready = false;
                         }
-                    } else if source.evidence.leaf
-                        == machine::DefaultLeaf::Sequence
-                        && callback == NativeCallback::Fold
+                    } else if source.evidence.leaf == DefaultLeaf::Sequence
+                        && callback == Callback::Fold
                     {
                         // An empty default runs no callback.
-                    } else if source.evidence.leaf
-                        == machine::DefaultLeaf::Sequence
+                    } else if source.evidence.leaf == DefaultLeaf::Sequence
                         && selects
                     {
                         if let Some(output) = self.insert_filtered_output(
@@ -6975,7 +6962,7 @@ impl<'a> Trace<'a> {
                         return Err(invalid());
                     }
                     ready &= producer.complete;
-                    let output = if callback == NativeCallback::Map {
+                    let output = if callback == Callback::Map {
                         let output = self.create_mapped_output(
                             call,
                             original,
@@ -7092,7 +7079,7 @@ impl<'a> Trace<'a> {
         // Fold threads one accumulator: its initial value, then each actual
         // callback return. Both are read back through this call's own
         // result, which also holds the initial value for an empty input.
-        let accumulator = if callback == NativeCallback::Fold {
+        let accumulator = if callback == Callback::Fold {
             let init = *args.first().ok_or_else(invalid)?;
             let (initial, initial_ready) =
                 self.sources(program, references, query(init), meter)?;
@@ -7189,14 +7176,14 @@ impl<'a> Trace<'a> {
             if let Some((output, index)) = output {
                 self.mapped_results(output, index, &callback_results, meter)?;
             }
-            if matches!(callback, NativeCallback::Then | NativeCallback::Fold) {
+            if matches!(callback, Callback::Then | Callback::Fold) {
                 meter.edges(callback_results.len())?;
                 meter.work(
                     u64::try_from(callback_results.len())
                         .map_err(|_| meter.refuse(RunBound::Work))?,
                 )?;
                 completed.extend(callback_results);
-            } else if callback == NativeCallback::Sort {
+            } else if callback == Callback::Sort {
                 meter.edges(callback_results.len())?;
                 keys.extend(callback_results);
             }
@@ -7209,7 +7196,7 @@ impl<'a> Trace<'a> {
             )?;
             targets.extend(entered);
         }
-        if callback == NativeCallback::Sort
+        if callback == Callback::Sort
             && compares
             && !primitive_type(invocation.result(), &self.prelude)
         {
@@ -7684,7 +7671,7 @@ impl<'a> Trace<'a> {
                                 crate::admission::machine::native_callback_shape(
                                     program,
                                     &owner.shape,
-                                    crate::admission::machine::NativeCallback::Map,
+                                    Callback::Map,
                                     meter,
                                 )?;
                             let (record, length) = match output.layout {

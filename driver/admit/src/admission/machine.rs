@@ -123,12 +123,6 @@ use alloc::rc::Rc;
 pub use prototype::Prototype;
 use prototype::{ProofStep, PrototypeNamespace};
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "the re-exported item is pub(crate), so `pub use` is E0365"
-)]
-pub(crate) use crate::vm::natives::CheckedNativeError;
-
 #[cfg(test)]
 #[path = "machine/tests.rs"]
 mod tests;
@@ -140,18 +134,6 @@ mod environment_tests;
 #[cfg(test)]
 #[path = "machine/dag_tests.rs"]
 mod dag_tests;
-
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "the re-exported item is pub(crate), so `pub use` is E0365"
-)]
-pub(crate) use crate::vm::natives::Callback as NativeCallback;
-
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "the re-exported item is pub(crate), so `pub use` is E0365"
-)]
-pub(crate) use crate::value::structural::DefaultLeaf;
 
 #[cfg(test)]
 #[path = "machine/transfer_initializer_tests.rs"]

@@ -2457,13 +2457,13 @@ impl Preparation for CompileContext {
                 Rc::clone(&self.meter),
             )
             .map_err(|error| match error {
-                super::machine::CheckedNativeError::Work(()) => {
+                crate::vm::natives::CheckedNativeError::Work(()) => {
                     super::PrepareError::LimitExceeded {
                         bound: self.meter.exhausted().unwrap_or(RunBound::Work),
                     }
                 }
-                super::machine::CheckedNativeError::InvalidReference(_)
-                | super::machine::CheckedNativeError::Unknown(_) => {
+                crate::vm::natives::CheckedNativeError::InvalidReference(_)
+                | crate::vm::natives::CheckedNativeError::Unknown(_) => {
                     super::PrepareError::InvalidSource {
                         site: crate::token::Span::default(),
                     }

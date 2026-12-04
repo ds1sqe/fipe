@@ -152,7 +152,7 @@ impl<'a> SourceRun<'a, '_> {
         let invocation = crate::admission::machine::native_callback_shape(
             program,
             &call.shape,
-            crate::admission::machine::NativeCallback::Map,
+            crate::vm::natives::Callback::Map,
             meter,
         )?;
         let primitive = primitive_type(invocation.result(), &trace.prelude);

@@ -1,5 +1,6 @@
-use super::{NativeCallback, Rc, RunMeter, Type};
+use super::{Rc, RunMeter, Type};
 use crate::value::typework;
+use crate::vm::natives::Callback;
 use crate::vm::shape::{
     invocation_context, project_context, selected_call_use, InvocationShape,
 };
@@ -127,7 +128,7 @@ pub fn native_callback(
     program: &crate::mir::Program,
     declaration: usize,
     meter: &Rc<RunMeter>,
-) -> Result<Option<NativeCallback>, crate::admission::RunError> {
+) -> Result<Option<Callback>, crate::admission::RunError> {
     checked_native(program, declaration, meter)
         .map(super::natives::Native::callback)
 }

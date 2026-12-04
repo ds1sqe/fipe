@@ -11,12 +11,12 @@ fn prove(
     input: &Value,
     coverage: Option<&super::super::transfer::source::Coverage>,
 ) -> Result<(), RunError> {
-    use crate::admission::machine as vm;
+    use crate::admission::machine::{prepare_root, root_application};
     let meter = Rc::new(RunMeter::new(RunLimits::default()));
     let installed = machine.installed.as_ref().unwrap();
     let modules =
         alloc::vec![false; installed.catalog.tables.borrow().modules.len()];
-    let prepared = vm::prepare_root(
+    let prepared = prepare_root(
         &machine.machine,
         &installed.code,
         &installed.bodies,
@@ -24,7 +24,7 @@ fn prove(
         &modules,
         &meter,
     )?;
-    let shape = vm::root_application(
+    let shape = root_application(
         prepared.program(),
         prepared.shapes(),
         root,

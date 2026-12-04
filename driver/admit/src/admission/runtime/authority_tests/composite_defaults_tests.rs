@@ -142,7 +142,7 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
     assert!(matches!(
         child.kind,
         crate::admission::machine::DefaultPartKind::Leaf(
-            crate::admission::machine::DefaultLeaf::Sequence
+            crate::value::structural::DefaultLeaf::Sequence
         )
     ));
     assert!(child.parts.0.is_empty());

@@ -104,7 +104,7 @@ fn retained_expanded_record_default_keeps_its_literal_child_source() {
             matches!(
                 trace.defaults[**child].kind,
                 crate::admission::machine::DefaultPartKind::Leaf(
-                    crate::admission::machine::DefaultLeaf::Sequence
+                    crate::value::structural::DefaultLeaf::Sequence
                 )
             )
         })
@@ -713,7 +713,7 @@ fn native_empty_default_retains_ready_whole_mapped_output_and_producer() {
     assert!(trace.calls[producer].complete);
     assert!(trace.calls[producer].results.iter().any(|result| matches!(result,
         CallResult::DefaultLeaf(source) if source.call == producer
-            && source.evidence.leaf == crate::admission::machine::DefaultLeaf::Sequence)));
+            && source.evidence.leaf == crate::value::structural::DefaultLeaf::Sequence)));
     let main = trace
         .contexts
         .iter()
@@ -837,7 +837,7 @@ fn inactive_default_leaf(chain: bool) {
             if program.tables.borrow().declarations[index].label == if chain {"then"} else {"map"})).unwrap();
     assert!(trace.calls.iter().any(|call| call.results.iter().any(|result|
         matches!(result, CallResult::DefaultLeaf(source) if matches!(source.evidence.leaf,
-            crate::admission::machine::DefaultLeaf::Record {constructor: 1, ..})))),
+            crate::value::structural::DefaultLeaf::Record {constructor: 1, ..})))),
         "the actual input originates at an authenticated no-child Default call");
     let mapper = program.definitions[mapper].unwrap();
     assert!(trace.contexts.iter().any(|context| context.body == mapper));

@@ -1,9 +1,9 @@
 use super::{
     checked_native, hir, native_default, record_field_types, supplied_context,
-    DefaultLeaf, Forest, GenerationReferences, PreparedProgram, Rc,
-    ReferenceOrigins, References, RunMeter, Space, Type,
+    Forest, GenerationReferences, PreparedProgram, Rc, ReferenceOrigins,
+    References, RunMeter, Space, Type,
 };
-use crate::value::typework;
+use crate::value::{structural::DefaultLeaf, typework};
 use crate::vm::shape::{project_context, InvocationShape};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

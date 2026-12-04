@@ -1,9 +1,9 @@
 use super::{
     constructed_fields, hir, record_field_types, record_parts,
-    sequence_element, unchanged_record_fields, DefaultLeaf, Forest,
-    NativeCallback, Rc, RunMeter, Type,
+    sequence_element, unchanged_record_fields, Forest, Rc, RunMeter, Type,
 };
-use crate::value::typework;
+use crate::value::{structural::DefaultLeaf, typework};
+use crate::vm::natives::Callback;
 use crate::vm::shape::{normalize_projected, project_context, InvocationShape};
 use crate::vm::stepping::{apply_instantiation, specialize_meanings};
 
@@ -121,7 +121,7 @@ pub fn mapped_output_fields(
 pub fn filtered_output_element(
     types: (&Type, &Type),
     predicate: &InvocationShape,
-    callback: NativeCallback,
+    callback: Callback,
     input_extent: u64,
     prelude: &crate::value::Prelude,
     tables: &hir::Tables,
@@ -135,7 +135,7 @@ pub fn filtered_output_element(
             crate::value::Reason::Host("invalid filtered output schema".into())
         };
         // Filter's predicate answers Bool; Sort's key feeds only its comparisons.
-        if !matches!(callback, NativeCallback::Filter | NativeCallback::Sort) {
+        if !matches!(callback, Callback::Filter | Callback::Sort) {
             return Err(invalid());
         }
         let Some(input) =
@@ -170,7 +170,7 @@ pub fn filtered_output_element(
                 &predicate.parameters()[0],
                 &work,
             )?
-            || (callback == NativeCallback::Filter
+            || (callback == Callback::Filter
                 && !matches!(predicate.result(), Type::Meaning {index, arguments}
                     if Some(*index) == prelude.bool && arguments.is_empty()))
         {

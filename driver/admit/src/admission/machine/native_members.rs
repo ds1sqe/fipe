@@ -1,7 +1,6 @@
-use super::{
-    checked_native, hir, NativeCallback, Rc, RunMeter, Type, WalkedMember,
-};
+use super::{checked_native, hir, Rc, RunMeter, Type, WalkedMember};
 use crate::value::typework::{self, copy_type};
+use crate::vm::natives::Callback;
 use crate::vm::shape::InvocationShape;
 
 /// The dispatch members a prelude native can hand values to, as the VM's
@@ -271,7 +270,7 @@ pub const fn terminator_code(
 pub fn native_callback_shape(
     program: &crate::mir::Program,
     shape: &InvocationShape,
-    callback: NativeCallback,
+    callback: Callback,
     meter: &Rc<RunMeter>,
 ) -> Result<InvocationShape, crate::admission::RunError> {
     use crate::admission::{Locator, RunError};

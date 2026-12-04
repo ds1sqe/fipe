@@ -1,8 +1,6 @@
-use super::{
-    hir, native_members, CheckedNativeError, NativeMembers, Rc, RunBound,
-    RunMeter,
-};
+use super::{hir, native_members, NativeMembers, Rc, RunBound, RunMeter};
 use crate::value::typework;
+use crate::vm::natives::CheckedNativeError;
 use crate::vm::shape::InvocationShape;
 
 pub fn checked_natives(

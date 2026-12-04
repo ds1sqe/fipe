@@ -3,7 +3,7 @@ use crate::value::typework::copy_type;
 use crate::{
     admission::{Limits, ProducerLimits, RunLimits},
     embed::{Outcome, Reply, Request},
-    value::{Record, Value},
+    value::{structural::DefaultLeaf, Record, Value},
     vm::Machine,
 };
 use alloc::vec::Vec;

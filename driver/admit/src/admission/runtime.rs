@@ -307,7 +307,11 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             bodies.push(body);
             Ok(true)
         }
-        use crate::admission::machine as vm;
+        use super::machine::{
+            prepare_root, program_generation_references, transfer_dependencies,
+            transfer_global, transfer_pending_initializers, transfer_shapes,
+            transfer_value_generations, ReferenceOrigins,
+        };
         let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
         if !Rc::ptr_eq(&origin.0.owner, &installed.code.0.owner) {
             return Err(RunError::StaleContext {
@@ -322,9 +326,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             .latest(&run_meter)?
             .ok_or(RunError::MissingProducer)?;
         let program = self.machine.program().ok_or(RunError::InvalidCall)?;
-        vm::transfer_value_generations(
+        transfer_value_generations(
             program,
-            vm::transfer_shapes(&self.machine),
+            transfer_shapes(&self.machine),
             root,
             &origin.0.catalog,
             &latest,
@@ -343,7 +347,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let mut bodies = Vec::new();
         loop {
             meter.work(1)?;
-            let prepared = vm::prepare_root(
+            let prepared = prepare_root(
                 &self.machine,
                 &installed.code,
                 &installed.bodies,
@@ -361,8 +365,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 if !selected {
                     continue;
                 }
-                if let Some(value) = vm::transfer_global(&self.machine, index) {
-                    vm::transfer_value_generations(
+                if let Some(value) = transfer_global(&self.machine, index) {
+                    transfer_value_generations(
                         program,
                         prepared.shapes(),
                         value,
@@ -391,11 +395,11 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                     add_body(&mut bodies, function.body, meter)?;
                 }
             }
-            let references = vm::program_generation_references(
+            let references = program_generation_references(
                 program,
                 prepared.shapes(),
                 &bodies,
-                vm::ReferenceOrigins::Bodies(&installed.bodies),
+                ReferenceOrigins::Bodies(&installed.bodies),
                 &latest,
                 &run_meter,
             )?;
@@ -411,17 +415,16 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 expanded |= add_body(&mut bodies, context.body, meter)?;
             }
             drop(trace);
-            let references = vm::program_generation_references(
+            let references = program_generation_references(
                 program,
                 prepared.shapes(),
                 &bodies,
-                vm::ReferenceOrigins::Bodies(&installed.bodies),
+                ReferenceOrigins::Bodies(&installed.bodies),
                 &latest,
                 &run_meter,
             )?;
-            let coverage =
-                vm::transfer_dependencies(program, &references, meter)?;
-            for (module, body) in vm::transfer_pending_initializers(
+            let coverage = transfer_dependencies(program, &references, meter)?;
+            for (module, body) in transfer_pending_initializers(
                 &self.machine,
                 &references,
                 meter,
@@ -474,8 +477,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         fuel: Option<u64>,
         meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
+        use super::machine::{prepare_root, transfer_install};
         use super::transfer::source::Coverage;
-        use crate::admission::machine as vm;
         let coverage = Coverage {
             bodies: meter.scalars(&run.coverage.bodies)?,
             constants: meter.scalars(&run.coverage.constants)?,
@@ -493,7 +496,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         }
         meter.allocation::<usize>(2)?;
         let mut machine = Self::new(profile, fuel);
-        vm::transfer_install(&mut machine.machine, run, meter)?;
+        transfer_install(&mut machine.machine, run, meter)?;
         meter.edges(4)?;
         let resources = run.code.program.tables.borrow().has_resources;
         let code = Executable(Rc::clone(&run.code), None, None, resources);
@@ -515,7 +518,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             root: None,
         });
         let run_meter = Rc::clone(meter.run());
-        let prepared = vm::prepare_root(
+        let prepared = prepare_root(
             &machine.machine,
             &code,
             &run.owners,
@@ -601,8 +604,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         fuel: Option<u64>,
         meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
+        use super::machine::{prepare_root, transfer_install};
         use super::transfer::source::Global;
-        use crate::admission::machine as vm;
         let run_meter = Rc::clone(meter.run());
         let latest = code
             .0
@@ -633,7 +636,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         pending.extend(run.initialized.iter().map(|done| !done));
         meter.allocation::<usize>(2)?;
         let mut machine = Self::new(profile, fuel);
-        vm::transfer_install(&mut machine.machine, run, meter)?;
+        transfer_install(&mut machine.machine, run, meter)?;
         meter.edges(4)?;
         machine.installed = Some(Installed {
             code: code.clone(),
@@ -652,7 +655,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             coverage: None,
             root: None,
         });
-        let prepared = vm::prepare_root(
+        let prepared = prepare_root(
             &machine.machine,
             code,
             &run.owners,
@@ -815,7 +818,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         input: Option<Value>,
         limits: super::RunLimits,
     ) -> Result<(), RunError> {
-        use crate::admission::machine as vm;
+        use super::machine::{
+            begin_retained_call, prepare_root, queue_retained_data,
+            root_application, transfer_shapes, transfer_value_generations,
+        };
         let mut input = input.map(RetainedEntry);
         let meter = Rc::new(RunMeter::new(limits));
         meter.work(1)?;
@@ -848,7 +854,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             self.terminal = None;
             self.owed = None;
             self.data_entry = true;
-            vm::queue_retained_data(&mut self.machine, root.clone());
+            queue_retained_data(&mut self.machine, root.clone());
             return Ok(());
         }
         let origin = origin.ok_or(RunError::InvalidCall)?;
@@ -864,17 +870,17 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             .latest(&meter)?
             .ok_or(RunError::MissingProducer)?;
         let program = self.machine.program().ok_or(RunError::InvalidCall)?;
-        vm::transfer_value_generations(
+        transfer_value_generations(
             program,
-            vm::transfer_shapes(&self.machine),
+            transfer_shapes(&self.machine),
             root,
             &origin.0.catalog,
             &latest,
             &meter,
         )?;
-        let shape = vm::root_application(
+        let shape = root_application(
             program,
-            vm::transfer_shapes(&self.machine),
+            transfer_shapes(&self.machine),
             root,
             input.is_some(),
             &meter,
@@ -896,7 +902,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         } else {
             modules.resize(module_count, false);
         }
-        let prepared = vm::prepare_root(
+        let prepared = prepare_root(
             &self.machine,
             &installed.code,
             &installed.bodies,
@@ -971,7 +977,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             root: Some(RetainedEntry(root.clone())),
         });
         if let Some(shape) = shape {
-            vm::begin_retained_call(
+            begin_retained_call(
                 &mut self.machine,
                 root.clone(),
                 input.as_mut().map(RetainedEntry::take),
@@ -979,7 +985,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 modules,
             );
         } else {
-            vm::queue_retained_data(&mut self.machine, root.clone());
+            queue_retained_data(&mut self.machine, root.clone());
         }
         Ok(())
     }
@@ -1260,7 +1266,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         proof: RetainedProof<'_>,
         meter: &Rc<RunMeter>,
     ) -> Result<Proved, RunError> {
-        use crate::admission::machine as vm;
+        use super::machine::{
+            program_generation_references, transfer_check_coverage,
+            ReferenceOrigins,
+        };
         let program = prepared.program();
         roots.closure_parts(
             program,
@@ -1281,11 +1290,11 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             bodies.push(body);
             Ok(())
         })?;
-        let references = vm::program_generation_references(
+        let references = program_generation_references(
             program,
             prepared.shapes(),
             &bodies,
-            vm::ReferenceOrigins::Bodies(prepared.owners()),
+            ReferenceOrigins::Bodies(prepared.owners()),
             proof.target,
             meter,
         )?;
@@ -1300,16 +1309,16 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             meter.edges(1)?;
             bodies.push(context.body);
         }
-        let references = vm::program_generation_references(
+        let references = program_generation_references(
             program,
             prepared.shapes(),
             &bodies,
-            vm::ReferenceOrigins::Bodies(prepared.owners()),
+            ReferenceOrigins::Bodies(prepared.owners()),
             proof.target,
             meter,
         )?;
         if let Some(coverage) = proof.coverage {
-            vm::transfer_check_coverage(program, &references, coverage, meter)?;
+            transfer_check_coverage(program, &references, coverage, meter)?;
         }
         let bindings = Self::prove_calls(profile, prepared, &trace, meter)?;
         let incomplete = if entry.is_some() {
