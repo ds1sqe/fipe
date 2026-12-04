@@ -41,20 +41,23 @@ impl Drop for TransferRoot {
 /// Sending a packet does not admit a destination run or grant host resources.
 ///
 /// ```
+/// # use fipe_admit::admit;
 /// fn requires_send<T: Send>() {}
-/// requires_send::<fipe_admit::admit::TransferPacket>();
+/// requires_send::<admit::TransferPacket>();
 /// ```
 ///
 /// A checked machine remains local to its owner thread:
 /// ```compile_fail
+/// # use fipe_admit::admit;
 /// fn requires_send<T: Send>() {}
-/// requires_send::<fipe_admit::admit::CheckedMachine<'static, (), ()>>();
+/// requires_send::<admit::CheckedMachine<'static, (), ()>>();
 /// ```
 ///
 /// Values backed by Rc are not a transport substitute:
 /// ```compile_fail
+/// # use fipe_value::value;
 /// fn requires_send<T: Send>() {}
-/// requires_send::<std::rc::Rc<fipe_value::value::Value>>();
+/// requires_send::<std::rc::Rc<value::Value>>();
 /// ```
 pub struct TransferPacket {
     schema: u64,

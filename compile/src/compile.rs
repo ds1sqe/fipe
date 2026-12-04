@@ -49,9 +49,9 @@ type Lowered<T> = Result<T, crate::meter::RunBound>;
 /// Lower a checked unit to MIR with no attached host requirements.
 ///
 /// ```
-/// use fipe_compile::compile;
-/// use fipe_hir::hir;
-///
+/// # use fipe_compile::compile;
+/// # use fipe_hir::hir;
+/// #
 /// assert!(compile::compile(&hir::Unit::default()).host_contracts.is_none());
 /// ```
 ///

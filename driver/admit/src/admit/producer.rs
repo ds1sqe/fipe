@@ -894,11 +894,11 @@ impl Executable {
     /// The raw script checker expects source texts in its third argument.
     ///
     /// ```compile_fail,E0308
-    /// use fipe_admit::admit::Executable;
-    /// use fipe_semantic::decl::Declarations;
-    /// use fipe_library::library::Prepared;
-    /// fn check(input: Prepared) {
-    ///     let _ = Executable::check_script("1", "main", input, &Declarations::new(),
+    /// # use fipe_admit::admit::Executable;
+    /// # use fipe_semantic::decl;
+    /// # use fipe_library::library;
+    /// fn check(input: library::Prepared) {
+    ///     let _ = Executable::check_script("1", "main", input, &decl::Declarations::new(),
     ///         Default::default(), Default::default(), Default::default());
     /// }
     /// ```
@@ -937,12 +937,12 @@ impl Executable {
     /// The checked script and session constructors retain the original source context.
     ///
     /// ```
-    /// use fipe_admit::admit::{CheckedSession, Executable};
-    /// use fipe_library::library::Prepared;
-    /// fn check(input: Prepared) -> Result<(), fipe_admit::admit::PrepareError> {
+    /// # use fipe_admit::admit::{self, Executable};
+    /// # use fipe_library::library;
+    /// fn check(input: library::Prepared) -> Result<(), admit::PrepareError> {
     ///     Executable::check_prepared_script("1", "main", vec![], &input,
     ///         Default::default(), Default::default(), Default::default())?;
-    ///     CheckedSession::with_prepared(input, Default::default(),
+    ///     admit::CheckedSession::with_prepared(input, Default::default(),
     ///         Default::default(), Default::default())?;
     ///     Ok(())
     /// }
@@ -1590,9 +1590,9 @@ impl CheckedSession {
     /// The raw session constructor expects declarations in its first argument.
     ///
     /// ```compile_fail,E0308
-    /// use fipe_admit::admit::CheckedSession;
-    /// use fipe_library::library::Prepared;
-    /// fn session(input: Prepared) {
+    /// # use fipe_admit::admit::CheckedSession;
+    /// # use fipe_library::library;
+    /// fn session(input: library::Prepared) {
     ///     let _ = CheckedSession::new(input, Default::default(),
     ///         Default::default(), Default::default());
     /// }

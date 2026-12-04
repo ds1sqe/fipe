@@ -27,15 +27,15 @@ use alloc::{string::String, vec::Vec};
 /// `host.echo`.
 ///
 /// ```
-/// use fipe_check::check;
-/// use fipe_compile::compile;
-/// use fipe_semantic::decl::Declarations;
-/// use fipe_lex::lex::lex;
-/// use fipe_parse::parse::parse;
-///
-/// let mut declarations = Declarations::new();
+/// # use fipe_check::check;
+/// # use fipe_compile::compile;
+/// # use fipe_semantic::decl;
+/// # use fipe_lex::lex;
+/// # use fipe_parse::parse;
+/// #
+/// let mut declarations = decl::Declarations::new();
 /// declarations.module("host", "pub echo: Integer -> Integer").unwrap();
-/// let module = parse(lex("use host\nhost.echo 7")).unwrap();
+/// let module = parse::parse(lex::lex("use host\nhost.echo 7")).unwrap();
 /// let unit = check::check(&module, &declarations, &[], check::Options::default()).unwrap();
 /// let program = check::program(&unit);
 /// let contracts = program.host_contracts.as_deref().unwrap();
@@ -47,9 +47,9 @@ use alloc::{string::String, vec::Vec};
 /// one from `compile::compile` alone does not.
 ///
 /// ```
-/// use fipe_check::check;
-/// use fipe_compile::compile;
-/// use fipe_hir::hir;
+/// # use fipe_check::check;
+/// # use fipe_compile::compile;
+/// # use fipe_hir::hir;
 /// let unit = hir::Unit::default();
 /// assert!(check::program(&unit).host_contracts.is_some());
 /// assert!(compile::compile(&unit).host_contracts.is_none());
@@ -548,16 +548,16 @@ fn resolved_stages(
 /// A checked unit indexes its literal.
 ///
 /// ```
-/// use fipe_check::check;
-/// use fipe_semantic::decl::Declarations;
-/// use fipe_hir::hir;
-/// use fipe_lex::lex::lex;
-/// use fipe_parse::parse::parse;
-///
-/// let module = parse(lex("1")).unwrap();
+/// # use fipe_check::check;
+/// # use fipe_semantic::decl;
+/// # use fipe_hir::hir;
+/// # use fipe_lex::lex;
+/// # use fipe_parse::parse;
+/// #
+/// let module = parse::parse(lex::lex("1")).unwrap();
 /// let unit: hir::Unit = check::check(
 ///     &module,
-///     &Declarations::new(),
+///     &decl::Declarations::new(),
 ///     &[],
 ///     check::Options::default(),
 /// ).unwrap();

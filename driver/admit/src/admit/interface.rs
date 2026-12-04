@@ -27,13 +27,13 @@ use alloc::string::String;
 /// # Examples
 ///
 /// ```
-/// use fipe_admit::admit::{check_cached, Limits, Store};
-/// use fipe_semantic::decl::Declarations;
+/// # use fipe_admit::admit::{self, check_cached};
+/// # use fipe_semantic::decl;
 /// use std::{cell::RefCell, collections::BTreeMap};
 ///
 /// #[derive(Default)]
 /// struct Memory(RefCell<BTreeMap<String, Vec<u8>>>);
-/// impl Store for Memory {
+/// impl admit::Store for Memory {
 ///     fn get(&self, name: &str) -> Option<Vec<u8>> {
 ///         self.0.borrow().get(name).cloned()
 ///     }
@@ -42,10 +42,10 @@ use alloc::string::String;
 ///     }
 /// }
 ///
-/// let mut declarations = Declarations::new();
+/// let mut declarations = decl::Declarations::new();
 /// declarations.module("io", "pub read: () -> ()").unwrap();
 /// let store = Memory::default();
-/// let check = || check_cached(&declarations, &[], Limits::default(), &store).unwrap();
+/// let check = || check_cached(&declarations, &[], admit::Limits::default(), &store).unwrap();
 /// let cold = check();
 /// assert!(!cold.members().is_empty());
 /// assert_eq!(store.0.borrow().len(), 1);
