@@ -123,7 +123,8 @@ pub struct Accepted {
 
 /// The last accepted line's undo.
 #[derive(Clone, Debug)]
-pub(crate) struct Last {
+#[doc(hidden)]
+pub struct Last {
     serial: u64,
     frame: crate::frame::Undo,
     /// The index's journal; `None` when the line had no unit.
@@ -428,41 +429,48 @@ impl Session {
 
     /// Private access for the source-owning checked boundary. A public Report or
     /// checked diagnostic view must never expose this session's indexed alias.
-    pub(crate) fn admission_tables(
+    #[doc(hidden)]
+    pub fn admission_tables(
         &self,
     ) -> Option<core::cell::Ref<'_, crate::hir::Tables>> {
         self.index.as_ref().map(crate::lowering::Index::tables)
     }
 
-    pub(crate) fn admission_sources(
+    #[doc(hidden)]
+    pub fn admission_sources(
         &self,
     ) -> crate::resolve::sources::SourceContext<'_> {
         self.declared.sources(&self.files)
     }
 
-    #[cfg(test)]
-    pub(crate) fn admission_files(&self) -> &[(String, Module)] {
+    #[doc(hidden)]
+    pub fn admission_files(&self) -> &[(String, Module)] {
         &self.files
     }
 
-    pub(crate) const fn admission_declarations(&self) -> &Declarations {
+    #[doc(hidden)]
+    pub const fn admission_declarations(&self) -> &Declarations {
         &self.declarations
     }
 
-    pub(crate) fn admission_waiting(&self) -> bool {
+    #[doc(hidden)]
+    pub fn admission_waiting(&self) -> bool {
         self.pending
             .as_ref()
             .is_some_and(|pending| pending.waiting.is_some())
     }
 
-    pub(crate) const fn admission_take_last(&mut self) -> Option<Last> {
+    #[doc(hidden)]
+    pub const fn admission_take_last(&mut self) -> Option<Last> {
         self.last.take()
     }
-    pub(crate) fn admission_restore_last(&mut self, last: Option<Last>) {
+    #[doc(hidden)]
+    pub fn admission_restore_last(&mut self, last: Option<Last>) {
         self.last = last;
     }
 
-    pub(crate) fn admission_abandon(&mut self) {
+    #[doc(hidden)]
+    pub fn admission_abandon(&mut self) {
         if let Some(pending) = self.pending.take() {
             self.withdraw_files(&pending.loaded, pending.prepared);
             self.absent = pending.absent_before;
@@ -472,7 +480,8 @@ impl Session {
 
     /// Build the exact immutable post-Journal catalog without consuming Last.
     /// The caller has already checked its private producer-bound accepted ticket.
-    pub(crate) fn admission_withdraw_preview(
+    #[doc(hidden)]
+    pub fn admission_withdraw_preview(
         &self,
         line: Accepted,
         checkpoint: Option<&Last>,
@@ -625,14 +634,16 @@ impl Session {
         self.reply_with_context(reply, None)
     }
 
-    pub(crate) fn admission_line(
+    #[doc(hidden)]
+    pub fn admission_line(
         &mut self,
         text: &str,
         context: &dyn Preparation,
     ) -> Outcome<Report> {
         self.start(text, true, Some(context))
     }
-    pub(crate) fn admission_query(
+    #[doc(hidden)]
+    pub fn admission_query(
         &mut self,
         text: &str,
         context: &dyn Preparation,
@@ -660,7 +671,8 @@ impl Session {
     /// calls' instantiations, its schemes before freezing) are copies of
     /// or parts of those, and its resolution grows with its parse. The
     /// last line's undo holds what that line replaced in the frame.
-    pub(crate) fn admission_copy_size(&self) -> (usize, usize) {
+    #[doc(hidden)]
+    pub fn admission_copy_size(&self) -> (usize, usize) {
         let nodes = |m: &Module| {
             m.entries.len()
                 + m.expressions.len()
@@ -729,7 +741,8 @@ impl Session {
         let entries = counts.iter().fold(entries, |n, c| n.saturating_add(*c));
         (bytes, entries)
     }
-    pub(crate) fn admission_reply(
+    #[doc(hidden)]
+    pub fn admission_reply(
         &mut self,
         reply: Reply,
         context: &dyn Preparation,

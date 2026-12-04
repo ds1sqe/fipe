@@ -22,5 +22,10 @@ fipe-capture.workspace = true
 fipe-check.workspace = true
 fipe-library.workspace = true
 
+[dev-dependencies]
+fipe-compile.workspace = true
+fipe-mir.workspace = true
+fipe-vm.workspace = true
+
 [lints]
 workspace = true

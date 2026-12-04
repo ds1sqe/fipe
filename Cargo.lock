@@ -379,14 +379,17 @@ dependencies = [
  "fipe-base",
  "fipe-capture",
  "fipe-check",
+ "fipe-compile",
  "fipe-embed",
  "fipe-hir",
  "fipe-lex",
  "fipe-library",
  "fipe-lowering",
+ "fipe-mir",
  "fipe-parse",
  "fipe-semantic",
  "fipe-value",
+ "fipe-vm",
 ]
 
 [[package]]

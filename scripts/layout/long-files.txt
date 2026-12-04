@@ -16,6 +16,7 @@
 1047 driver/library/library/std/codec/csv.fipe
 1232 driver/library/library/std/codec/json.fipe
 2297 driver/library/library/std/codec/yaml.fipe
+1289 driver/session/src/session.rs
 1085 frontend/format/src/format/documentation.rs
 1120 frontend/lowering/src/lowering.rs
 1821 frontend/lowering/src/lowering/emit.rs
@@ -46,7 +47,6 @@
 2591 src/admission/producer.rs
 2999 src/admission/runtime.rs
 2595 src/admission/transfer/source.rs
-1276 src/session.rs
 1135 tests/admission_incomplete.rs
 1629 tests/admission_transfer.rs
 1143 tests/check/binding.rs
