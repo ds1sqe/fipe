@@ -65,8 +65,9 @@ packages. Packages on the same line can be published in any order.
 14. `fipe-dap`, `fipe-lsp`, `fipe-native`
 15. `fipe-cli`, `fipe-native-runtime`
 
-`fipe-ffi` uses the native and LLVM packages in its development graph, so
-include those edges when rehearsing the full workspace package set.
+`fipe-ffi` uses `fipe-codegen-x64-elf` and `fipe-codegen-llvm` in its
+development graph, so include those edges when rehearsing the full workspace
+package set.
 
 `fipe-codegen-x64-elf` and `fipe-codegen-llvm` name `fipe-native` as a
 path-only dev-dependency because `fipe-native` depends on `fipe-codegen-x64-elf`
