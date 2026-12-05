@@ -1,15 +1,20 @@
 use super::*;
 use crate::work::{Context, Host, Progress};
-use fipe::{
-    admit::{
-        CheckedMachine, CheckedSession, Entry, Interface, Limits,
-        ProducerLimits, Profile, ProfileLimits, RunLimits, Transport,
-    },
-    analysis, check,
+use fipe_admit::admit::{CheckedMachine, CheckedSession};
+use fipe_analysis::analysis;
+use fipe_base::meter::{
+    interface::Limits, ProducerLimits, ProfileLimits, RunLimits,
+};
+use fipe_check::check;
+use fipe_embed::embed::{Outcome, Reply};
+use fipe_host_contract::{
+    profile::{Entry, Profile, Transport},
+    Interface,
+};
+use fipe_lex::lex::lex;
+use fipe_parse::parse::parse_partial;
+use fipe_semantic::{
     decl::{Declarations, Kind},
-    embed::{Outcome, Reply},
-    lex::lex,
-    parse::parse_partial,
     resolve::Origin,
 };
 use std::rc::Rc;
@@ -64,7 +69,7 @@ fn delayed_reorder_bytes_and_matching_poison_leave_no_result_entry() {
         };
         assert_eq!(
             f.reason,
-            fipe::value::Reason::Host(
+            fipe_value::value::Reason::Host(
                 if poison { "Failed" } else { "Stale" }.into()
             )
         );

@@ -1,7 +1,7 @@
 //! A fixed encoded record. Checked resource identities never grant native access.
 use crate::buffer::{Accounting, Book, Charge, Dimension, Ledger, Limits};
 use crate::work::Site;
-use fipe::value::{
+use fipe_value::value::{
     resource::{ResourceDomain, ResourceType},
     Value,
 };
@@ -82,14 +82,14 @@ impl MetadataLimits {
 /// Opaque source declarations do not establish a runtime length.
 #[cfg(test)]
 fn declared_length(
-    namespace: &fipe::decl::Namespace,
+    namespace: &fipe_semantic::decl::Namespace,
     name: &str,
 ) -> std::result::Result<usize, MetadataError> {
     match namespace.ty(name) {
         Some(decl)
             if matches!(
                 decl.kind,
-                fipe::decl::Kind::Type { opaque: true, .. }
+                fipe_semantic::decl::Kind::Type { opaque: true, .. }
             ) =>
         {
             Err(MetadataError::Unknown)

@@ -1,8 +1,4 @@
 #![cfg(unix)]
-use fipe::{
-    library::time::SOURCES,
-    value::{resource::ResourceDomain, Reason, Value},
-};
 use fipe_host_runtime::{
     time::{ClockSource, Error, WallSource},
     work::{
@@ -10,6 +6,8 @@ use fipe_host_runtime::{
         ScopedProgress, Selection, TaskEnd, TimeGroups,
     },
 };
+use fipe_library::library::time::SOURCES;
+use fipe_value::value::{resource::ResourceDomain, Reason, Value};
 use std::{rc::Rc, time::Duration};
 const BOTH: TimeGroups = TimeGroups {
     monotonic: true,
@@ -569,17 +567,17 @@ fn every_prepare_refusal_preserves_existing_instants_and_imports() {
     let sources = Box::leak(Box::new([
         SOURCES[0],
         SOURCES[1],
-        fipe::library::Source {
+        fipe_library::library::Source {
             name: "bad_syntax",
             text: "pub n = {",
             dependencies: &[],
         },
-        fipe::library::Source {
+        fipe_library::library::Source {
             name: "bad_type",
             text: "pub n = 1 + ()",
             dependencies: &[],
         },
-        fipe::library::Source {
+        fipe_library::library::Source {
             name: "bad_resource",
             text: "pub type resource Fake",
             dependencies: &[],

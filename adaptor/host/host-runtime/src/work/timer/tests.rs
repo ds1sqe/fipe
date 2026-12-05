@@ -7,8 +7,7 @@ use crate::{
         ScopedProgress, Selection, TaskEnd, TimeGroups,
     },
 };
-use fipe::value::Reason;
-use fipe::value::Value;
+use fipe_value::value::{Reason, Value};
 use std::{
     sync::mpsc::{channel, Receiver, Sender},
     time::Instant,
@@ -30,7 +29,7 @@ fn context() -> Context {
             time: Some(TIMER),
             ..Selection::default()
         },
-        fipe::library::time::SOURCES,
+        fipe_library::library::time::SOURCES,
         "use std.time\nuse time_types",
     )
     .unwrap()
@@ -611,7 +610,7 @@ fn timer_and_reads_share_capacity_and_read_observer_survives_slot_removal() {
             work: Some(Withheld(&[])),
             ..Selection::default()
         },
-        fipe::library::time::SOURCES,
+        fipe_library::library::time::SOURCES,
         "use std.time\nuse app.work",
     )
     .unwrap();
@@ -790,7 +789,7 @@ fn site() -> Site {
     Site {
         source: Rc::from(""),
         namespace: 0,
-        span: fipe::token::Span::default(),
+        span: fipe_base::token::Span::default(),
     }
 }
 

@@ -1,5 +1,4 @@
 #![cfg(unix)]
-use fipe::{library::time::SOURCES, value::Value};
 use fipe_host_runtime::{
     time::ClockSource,
     work::{
@@ -7,6 +6,8 @@ use fipe_host_runtime::{
         Refusal, ScopedProgress, Selection, TaskEnd, TimeGroups, Withheld,
     },
 };
+use fipe_library::library::time::SOURCES;
+use fipe_value::value::Value;
 
 fn selection() -> Selection<'static> {
     Selection {
@@ -193,7 +194,7 @@ fn unknown_sources_refuse_at_construction_and_preparation() {
 
 #[test]
 fn known_sources_are_reused_and_duplicate_names_refuse() {
-    const DUPLICATES: &[fipe::library::Source<'static>] =
+    const DUPLICATES: &[fipe_library::library::Source<'static>] =
         &[SOURCES[0], SOURCES[0]];
     let mut context = context("use std.time");
     let mut host = host();
@@ -282,7 +283,7 @@ fn unselected_time_declarations_are_absent() {
 #[cfg(feature = "native-io")]
 mod io {
     use super::*;
-    use fipe::library::{io::IO, time::TIME, Source};
+    use fipe_library::library::{io::IO, time::TIME, Source};
 
     const IO_ONLY: &[Source<'static>] = &[
         Source {

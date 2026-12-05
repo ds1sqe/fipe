@@ -1,5 +1,5 @@
 use super::*;
-use fipe::embed::Outcome;
+use fipe_embed::embed::Outcome;
 
 #[test]
 fn scoped_input_refuses_ordinary_graphs_before_charging_tasks() {
@@ -35,15 +35,15 @@ fn scoped_input_refuses_ordinary_graphs_before_charging_tasks() {
 
 #[test]
 fn scoped_input_preserves_resource_identity_refusals() {
-    let mut declarations = fipe::decl::Declarations::new();
+    let mut declarations = fipe_semantic::decl::Declarations::new();
     declarations
         .module("test", "pub type resource Token\npub token: () -> Token")
         .unwrap();
-    let mut session = fipe::session::Session::new(declarations);
+    let mut session = fipe_session::session::Session::new(declarations);
     let Outcome::Done(report) = session.line("test.token ()") else {
         panic!("checked resource witness")
     };
-    let witness = fipe::value::resource::ResourceType::registered(
+    let witness = fipe_value::value::resource::ResourceType::registered(
         &report.unit.unwrap().tables(),
         "test",
         "Token",

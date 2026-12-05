@@ -88,7 +88,7 @@ fn metadata_clock_fault_abandons_queued_reply_before_delivery() {
     };
     assert_eq!(
         fault.reason,
-        fipe::value::Reason::Host("Unavailable".into())
+        fipe_value::value::Reason::Host("Unavailable".into())
     );
     assert_eq!(result.publications, 1);
     assert!(scope.entries[0].running.borrow().pending.is_none());

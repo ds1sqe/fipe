@@ -5,11 +5,9 @@ use super::{
     Host,
 };
 use crate::time::{Error, Failure};
-use fipe::{
-    admit::Invocation,
-    hir::Type,
-    value::{Record, Value},
-};
+use fipe_hir::hir::Type;
+use fipe_host_contract::profile::Invocation;
+use fipe_value::value::{Record, Value};
 use std::rc::Rc;
 
 #[derive(Clone)]

@@ -9,8 +9,10 @@ use super::interface::{Call, Machine, Op};
 use super::{Execution, Fault, Host, Rc, Refusal, ResourceDomain, Site, Value};
 #[cfg(feature = "data")]
 use data::{MetadataPending, MetadataTicket};
-use fipe::admit::{CallId, Executable, RunError, RunLimits};
-use fipe::embed::{Outcome, Reply, Request};
+use fipe_admit::admit::Executable;
+use fipe_base::meter::{RunError, RunLimits};
+use fipe_embed::embed::{Outcome, Reply, Request};
+use fipe_host_contract::profile::CallId;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Association {
     pub(super) execution: ResourceDomain,

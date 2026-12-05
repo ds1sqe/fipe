@@ -1,5 +1,4 @@
 #![cfg(unix)]
-use fipe::value::{Reason, Value};
 use fipe_host_runtime::{
     time::{ClockSource, Error},
     work::{
@@ -8,6 +7,7 @@ use fipe_host_runtime::{
         TaskEnd, TaskReport,
     },
 };
+use fipe_value::value::{Reason, Value};
 use std::time::Duration;
 
 fn host(origin: u64) -> Host {

@@ -18,7 +18,7 @@ fn mixed_timer_and_read_dispatch_honors_both_pass_allowances() {
             work: Some(Withheld(&[])),
             ..Selection::default()
         },
-        fipe::library::time::SOURCES,
+        fipe_library::library::time::SOURCES,
         "use std.time\nuse app.work",
     )
     .unwrap();

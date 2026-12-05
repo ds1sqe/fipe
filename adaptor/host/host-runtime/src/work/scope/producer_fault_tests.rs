@@ -1,7 +1,7 @@
 //! Isolate producer failure from a task's own deadline enforcement.
 use super::*;
 use crate::time::ClockSource;
-use fipe::value::Reason;
+use fipe_value::value::Reason;
 use std::{io::Write, os::unix::net::UnixStream, time::Duration};
 
 #[derive(Clone, Copy, Debug)]

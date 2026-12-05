@@ -1,11 +1,9 @@
 //! Native File ownership, read jobs and physical retirement.
 use crate::buffer;
-use fipe::{
-    admit::CallId,
-    value::{
-        resource::{ResourceDomain, ResourceType},
-        Value,
-    },
+use fipe_host_contract::profile::CallId;
+use fipe_value::value::{
+    resource::{ResourceDomain, ResourceType},
+    Value,
 };
 use std::{
     fs::File,

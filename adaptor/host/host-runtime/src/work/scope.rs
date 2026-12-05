@@ -8,8 +8,9 @@ use super::{
     ResourceDomain, Site, State, Timing, Value,
 };
 use crate::io::{Budget, Caller, Kind};
-use fipe::admit::RunLimits;
-use fipe::{embed::Request, hir::Type, vm::Stop};
+use fipe_base::meter::RunLimits;
+use fipe_embed::embed::{run::Stop, Request};
+use fipe_hir::hir::Type;
 #[cfg(feature = "native-io")]
 mod native_io;
 use super::Observer;

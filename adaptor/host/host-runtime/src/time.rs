@@ -2,7 +2,7 @@
 //!
 //! No scheduler or authority is attached to a source; callers supply current
 //! grants and availability before each operation. All offsets are nanoseconds.
-use fipe::value::{
+use fipe_value::value::{
     resource::{ResourceDomain, ResourceRef, ResourceType},
     Value,
 };

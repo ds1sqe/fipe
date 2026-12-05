@@ -3,12 +3,14 @@
 use super::routing::native_io;
 use super::time::TimeReply;
 use super::{DataOp, Rc, Refusal, Span, TimeGroups, Value};
-use fipe::admit::{
-    CheckedMachine, Limits as InterfaceLimits, Profile, ProfileLimits,
+use fipe_admit::admit::CheckedMachine;
+use fipe_base::meter::{interface::Limits as InterfaceLimits, ProfileLimits};
+use fipe_host_contract::{
+    profile::{Entry as Handler, Profile, Transport},
+    Interface,
 };
-use fipe::admit::{Entry as Handler, Transport};
-use fipe::value::resource::{ResourceStep, ResourceType};
-use fipe::{admit::Interface, decl::Declarations};
+use fipe_semantic::decl::Declarations;
+use fipe_value::value::resource::{ResourceStep, ResourceType};
 
 /// Canonical facets installed in a context. `None` omits a facet entirely.
 ///
@@ -182,12 +184,16 @@ pub(super) type WorkProfile = Profile<'static, (), Call>;
 pub(super) fn declarations(selection: &Selection<'_>) -> Declarations {
     let mut declarations = Declarations::new();
     if selection.time.is_some() {
-        for &(namespace, text) in fipe::library::time::DECLARATIONS {
+        for &(namespace, text) in
+            fipe_host_contract::declarations::time::DECLARATIONS
+        {
             declarations.module(namespace, text).unwrap();
         }
     }
     if selection.io.is_some() {
-        for &(namespace, text) in fipe::library::io::DECLARATIONS {
+        for &(namespace, text) in
+            fipe_host_contract::declarations::io::DECLARATIONS
+        {
             declarations.module(namespace, text).unwrap();
         }
     }
@@ -215,7 +221,8 @@ pub(super) fn profile(
         .iter()
         .enumerate()
         .filter_map(|(selector, source)| {
-            let fipe::resolve::Origin::Host(namespace) = &source.member.origin
+            let fipe_semantic::resolve::Origin::Host(namespace) =
+                &source.member.origin
             else {
                 return None;
             };

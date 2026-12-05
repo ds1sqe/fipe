@@ -31,15 +31,15 @@ fn standard_wall_conversion_checks_both_sides_of_the_epoch() {
 }
 
 fn witness(name: &str) -> ResourceType {
-    let mut declarations = fipe::decl::Declarations::new();
+    let mut declarations = fipe_semantic::decl::Declarations::new();
     declarations
             .module(
                 "time_types",
                 &format!("pub type resource Instant\npub type resource Other\npub acquire: () -> {name}"),
             )
             .unwrap();
-    let mut session = fipe::session::Session::new(declarations);
-    let fipe::embed::Outcome::Done(report) =
+    let mut session = fipe_session::session::Session::new(declarations);
+    let fipe_embed::embed::Outcome::Done(report) =
         session.line("time_types.acquire ()")
     else {
         panic!("checked Instant witness");

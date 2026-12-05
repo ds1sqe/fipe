@@ -137,7 +137,7 @@ fn schema_reservation_replacement_preflight_and_tombstone_are_observable() {
         ));
     }
     assert!(
-        matches!(e.publish_metadata(&mut h,reply),Ok(Progress::Done(Err(f))) if f.reason==fipe::value::Reason::Host("Stale".into()))
+        matches!(e.publish_metadata(&mut h,reply),Ok(Progress::Done(Err(f))) if f.reason==fipe_value::value::Reason::Host("Stale".into()))
     );
     assert_eq!(active(&h), 0);
     assert_eq!(r.status().unwrap().successful_reads(), 0);

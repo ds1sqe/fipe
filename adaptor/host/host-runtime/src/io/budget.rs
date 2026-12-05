@@ -2,7 +2,7 @@
 use super::Kind;
 use crate::buffer::{Book, Charge, Dimension, Ledger, Limits};
 use crate::work::{Host, Refusal};
-use fipe::value::resource::ResourceDomain;
+use fipe_value::value::resource::ResourceDomain;
 use std::{cell::Cell, rc::Rc};
 
 /// A caller's local accounting owner: a Scope, or a Host's standalone caller.

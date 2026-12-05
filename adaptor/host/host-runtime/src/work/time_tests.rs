@@ -14,7 +14,7 @@ fn context(monotonic: bool, wall: bool) -> Context {
             }),
             ..Selection::default()
         },
-        fipe::library::time::SOURCES,
+        fipe_library::library::time::SOURCES,
         "use std.time",
     )
     .unwrap()

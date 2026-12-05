@@ -1,12 +1,10 @@
 #![cfg(unix)]
 
-use fipe::{
-    library::{time::SOURCES, Source},
-    value::Value,
-};
 use fipe_host_runtime::work::{
     Context, Host, Limits, Progress, Refusal, Selection, TimeGroups,
 };
+use fipe_library::library::{time::SOURCES, Source};
+use fipe_value::value::Value;
 
 fn context(lines: usize) -> Context {
     let text = Box::leak(

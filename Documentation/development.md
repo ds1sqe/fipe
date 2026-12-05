@@ -163,7 +163,9 @@ reviewed delivery requires explicit authorization.
 
 The `fipe` facade re-exports modules from its pipeline crates and depends on
 nothing else.
-`fipe-host` and `fipe-host-runtime` depend directly on `fipe`.
+`fipe-host` depends directly on `fipe` and `fipe-host-runtime`.
+`fipe-host-runtime` uses `fipe-host-contract`, `fipe-io` and pipeline
+crates directly.
 The `fipe-program` facade, `fipe-codegen-core`, both code generators,
 `fipe-cli`, `fipe-dap`, `fipe-ffi`, `fipe-lsp`, `fipe-native`,
 `fipe-native-runtime`, `fipe-repl` and `fipe-repl-core` name pipeline crates

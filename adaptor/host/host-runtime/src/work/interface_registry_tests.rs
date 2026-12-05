@@ -1,6 +1,7 @@
 use super::*;
-use crate::work::{Context, RunError, RunLimits};
-use fipe::embed::Outcome;
+use crate::work::Context;
+use fipe_base::meter::{RunError, RunLimits};
+use fipe_embed::embed::Outcome;
 
 // Exhaustive independently of the registry table: a new enum variant also
 // needs an expected canonical member here before this test can compile.
@@ -82,7 +83,7 @@ fn context(time: bool) -> Context {
             work: cfg!(feature = "native-io").then_some(Withheld(&[])),
             data: cfg!(feature = "data").then_some(Withheld(&[])),
         },
-        fipe::library::time::SOURCES,
+        fipe_library::library::time::SOURCES,
         &imports,
     )
     .unwrap()
@@ -96,7 +97,7 @@ fn registry_and_profiles_have_exactly_the_selected_members() {
         let mut actual: Vec<_> = members
             .iter()
             .filter_map(|member| {
-                let fipe::resolve::Origin::Host(namespace) =
+                let fipe_semantic::resolve::Origin::Host(namespace) =
                     &member.member.origin
                 else {
                     return None;
@@ -222,8 +223,8 @@ fn every_registered_operation_has_an_entry_and_withholding_removes_it() {
 
 #[test]
 fn every_entry_dispatches_its_own_operation() {
-    use fipe::embed::{Reply, Request};
-    use fipe::value::{resource::ResourceDomain, Value};
+    use fipe_embed::embed::{Reply, Request};
+    use fipe_value::value::{resource::ResourceDomain, Value};
     let mut context = context(true);
     let domain = ResourceDomain::new();
     for &(_, _, op) in Op::MEMBERS {
@@ -293,7 +294,7 @@ fn known_source_is_not_requested_again_after_the_constructor_supplies_it() {
             time: Some(TimeGroups::default()),
             ..Selection::default()
         },
-        fipe::library::time::SOURCES,
+        fipe_library::library::time::SOURCES,
         "use std.time",
     )
     .unwrap();

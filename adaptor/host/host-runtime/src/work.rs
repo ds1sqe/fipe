@@ -22,15 +22,11 @@ mod scope;
 use crate::time::ClockDomain;
 pub use crate::time::TimeGroups;
 pub use context::{Checked, Context, Execution};
-#[cfg(test)]
-use fipe::admit::{RunError, RunLimits};
-use fipe::{
-    token::Span,
-    value::{
-        resource::{ResourceDomain, ResourceType},
-        Value,
-    },
-    vm::Fault,
+use fipe_base::token::Span;
+use fipe_embed::embed::run::Fault;
+use fipe_value::value::{
+    resource::{ResourceDomain, ResourceType},
+    Value,
 };
 pub use interface::{IoGroups, Selection, Withheld};
 #[cfg(feature = "data")]
@@ -160,7 +156,7 @@ impl Site {
         Fault {
             span: self.span,
             namespace: self.namespace,
-            reason: fipe::value::Reason::Host(format!("{error:?}")),
+            reason: fipe_value::value::Reason::Host(format!("{error:?}")),
         }
     }
 }

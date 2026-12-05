@@ -1,6 +1,7 @@
 use super::*;
 use crate::work::interface::Machine;
-use fipe::embed::Outcome;
+use fipe_base::meter::{RunError, RunLimits};
+use fipe_embed::embed::Outcome;
 use std::os::unix::net::UnixStream;
 fn done(progress: Progress) -> Value {
     match progress {
@@ -12,7 +13,10 @@ fn fault(progress: Progress, message: &str) -> Fault {
     let Progress::Done(Err(fault)) = progress else {
         panic!("fault")
     };
-    assert_eq!(fault.reason, fipe::value::Reason::Host(message.into()));
+    assert_eq!(
+        fault.reason,
+        fipe_value::value::Reason::Host(message.into())
+    );
     fault
 }
 fn started() -> (Context, Host, UnixStream, Value) {

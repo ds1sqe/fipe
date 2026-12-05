@@ -29,7 +29,8 @@ fn get_uses_read_rights_without_atomic_authority() {
 
 #[test]
 fn encoded_bytes_reorder_write_and_numeric_admission_are_real() {
-    use fipe::{token::Magnitude, value::BigInt};
+    use fipe_base::token::Magnitude;
+    use fipe_value::value::BigInt;
     let (p, _, mut c, mut h) = setup(DataLimits::default());
     let initial = physical(&p);
     assert_eq!(&initial.0[..8], &2i64.to_le_bytes());

@@ -7,7 +7,8 @@ use crate::work::{
     Cancel, Cause, Execution, Host, Rc, RefCell, Refusal, State, Terminal,
     Value, Weak,
 };
-use fipe::{admit::Executable, embed::Request};
+use fipe_admit::admit::Executable;
+use fipe_embed::embed::Request;
 
 pub(in crate::work) struct TimerPending {
     pub(super) association: Association,

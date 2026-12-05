@@ -62,19 +62,19 @@ packages. Packages on the same line can be published in any order.
 8. `fipe-analysis`, `fipe-library`
 9. `fipe-session`
 10. `fipe-admit`
-11. `fipe`, `fipe-repl-core`
-12. `fipe-host-runtime`, `fipe-repl`
-13. `fipe-host`
-14. `fipe-dap`, `fipe-lsp`, `fipe-native`
-15. `fipe-cli`, `fipe-native-runtime`
+11. `fipe`, `fipe-host-runtime`, `fipe-repl-core`
+12. `fipe-host`, `fipe-repl`
+13. `fipe-dap`, `fipe-lsp`, `fipe-native`
+14. `fipe-cli`, `fipe-native-runtime`
 
 `fipe-ffi` uses `fipe-codegen-x64-elf` and `fipe-codegen-llvm` in its
 development graph, so include those edges when rehearsing the full workspace
 package set.
 
 `fipe-codegen-x64-elf` and `fipe-codegen-llvm` name `fipe-native` as a
-path-only dev-dependency because `fipe-native` depends on `fipe-codegen-x64-elf`
-and a versioned dev-dependency would create a publish cycle. Cargo omits
+path-only dev-dependency. A versioned edge from either would create a
+publish cycle because `fipe-native` depends on `fipe-codegen-x64-elf`,
+which has a versioned dev-dependency on `fipe-codegen-llvm`. Cargo omits
 `fipe-native` from both published manifests, so neither code generator's archive
 can run its tests and doc-tests that need the codec. `fipe-codegen-x64-elf` also uses
 `fipe-codegen-llvm` in its development tests.

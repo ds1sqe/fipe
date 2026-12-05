@@ -8,7 +8,7 @@ use super::{
 pub use crate::buffer::Buffer;
 use crate::buffer::View;
 use crate::{Owner, Ownership, ReadJob};
-use fipe::value::resource::ResourceType;
+use fipe_value::value::resource::ResourceType;
 use std::{io::Read, os::unix::net::UnixStream, path::PathBuf};
 #[derive(Clone)]
 pub struct Retired {

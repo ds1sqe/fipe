@@ -8,7 +8,7 @@ use super::{
     Book, ClockSource, Deadline, Duration, Host, Rc, Reading, RefCell, Refusal,
     ResourceDomain, Status, Value,
 };
-use fipe::value::resource::ResourceType;
+use fipe_value::value::resource::ResourceType;
 // Independent grant and availability flags, not a state machine.
 #[allow(clippy::struct_excessive_bools)]
 pub(super) struct State {
