@@ -9,7 +9,8 @@ tests compare tokens and comment spans with `fipe-lex` and syntax trees
 with `fipe-parse`.
 
 The grammar names `fipe-ast`, `fipe-base`, `fipe-lex` and `fipe-parse` as
-dev-dependencies.
+dev-dependencies. Neither `fipe` nor any pipeline crate depends on this
+package.
 
 ## Layout
 

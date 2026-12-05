@@ -1,8 +1,10 @@
 # fipe-lsp
 
-A language server for Fipe, speaking the Language Server Protocol over stdio.
-It analyses documents; it never runs a program. The server uses the pipeline
-crates directly for lexing, parsing, resolution, inference and checking.
+A language server for Fipe, speaking the Language Server Protocol over
+stdio. It analyses documents; it never runs a program. The server uses
+the pipeline crates directly: they do every stage (lexing, parsing,
+resolution, inference, checks) and the server presents what they
+answer.
 
 ## Build and run
 
@@ -40,6 +42,7 @@ under implementation.
 The external dependencies are `lsp-types`, `serde` and `serde_json`.
 The transport (Content-Length framing, one thread, no async runtime) is
 written in the package. The server uses `fipe-host` to load formatter settings.
+Neither `fipe` nor any pipeline crate depends on the server.
 
 The server follows the protocol's lifecycle: a request before
 `initialize` is refused (-32002), as is a second `initialize` and any
@@ -187,7 +190,7 @@ editor interface support.
 | document symbols | the top-level bindings (functions by their scheme), signature-only declarations and types with their fields and constructors, hierarchical |
 | workspace symbols | the same symbols of every open document and the file modules beside them, matched by the query's characters in order, ignoring case |
 | inlay hints | an unannotated binding's scheme after its name (`: Integer`); `initializationOptions.inlayHints = false` turns them off |
-| code actions | on "unknown name", `Import \`m.name\`` for each host module or sibling file exporting it, inserted after the last `use`; on an unannotated binding, `Annotate \`name: scheme\``, offered only when the document checks with it; quick fixes for diagnostics: double the parentheses where both call readings bind, and `\|\|` or `\|:` where an outcome enters a text place |
+| code actions | on "unknown name", `Import \`m.name\`` for each host module or sibling file exporting it, inserted after the last `use`; on an unannotated binding, `Annotate \`name: scheme\``, offered only when the document checks with it; `fipe-semantic`'s suggestions as quick fixes: double the parentheses where both call readings bind, and `\|\|` or `\|:` where an outcome enters a text place |
 
 Positions are UTF-8 when the client offers it, UTF-16 otherwise.
 

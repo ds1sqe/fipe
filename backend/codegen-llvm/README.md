@@ -3,8 +3,10 @@
 Fipe's LLVM backend: a checked program's MIR as textual LLVM IR,
 compiled to an object by `clang` and linked against the native
 runtime ([`runtime/native`](../../runtime/native/README.md)). This
-[optional backend](../../Documentation/README.md) depends on `fipe-codegen-core`,
-`fipe-hir` and `fipe-mir` and uses no unsafe code.
+[optional backend](../../Documentation/README.md) is the second code
+generator beside `fipe-codegen-x64-elf`, in a separate package. It
+depends on `fipe-codegen-core`, `fipe-hir` and `fipe-mir` and uses no
+unsafe code.
 
 ```sh
 fipe build FILE -o EXE --runtime libfipe_native_runtime.a --llvm

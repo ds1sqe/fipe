@@ -111,8 +111,8 @@ In a payload:
 
 Indices (declarations, `with` keys, meanings, constructors,
 namespaces, nodes) are positions in the checked program's tables
-(`fipe_hir::hir::Tables`). A host built on the pipeline crates compiles
-the same unit to read them.
+(`fipe_hir::hir::Tables`, re-exported as `fipe::hir::Tables`). A
+host built on the `fipe` crate compiles the same unit to read them.
 
 **Value**, a tag number then its payload:
 

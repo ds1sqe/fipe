@@ -161,7 +161,8 @@ reviewed delivery requires explicit authorization.
 
 ## Package boundaries
 
-The `fipe` facade re-exports modules from its pipeline crates.
+The `fipe` facade re-exports modules from its pipeline crates and depends on
+nothing else.
 `fipe-ffi`, `fipe-host` and `fipe-host-runtime` depend directly on `fipe`.
 The `fipe-program` facade, `fipe-codegen-core`, both code generators,
 `fipe-cli`, `fipe-dap`, `fipe-lsp`, `fipe-native`, `fipe-native-runtime`,

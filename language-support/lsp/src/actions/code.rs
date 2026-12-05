@@ -2,8 +2,8 @@
 //!
 //! A `use` for an unknown name a host module or a file beside the
 //! document exports, the inferred scheme written as an unannotated
-//! binding's annotation, and quick fixes for diagnostics (double parentheses
-//! to keep a tuple, or `||` or `|:` into a text place).
+//! binding's annotation, and `fipe-semantic`'s suggestions as quick fixes
+//! (double parentheses to keep a tuple, or `||` or `|:` into a text place).
 use std::path::Path;
 
 use fipe_ast::ast::{self, Entry, ExprKind, ItemKind, PatternKind};

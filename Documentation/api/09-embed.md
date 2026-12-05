@@ -203,9 +203,12 @@ value at the line. The limits of its parts stay the host's.
 ## Opaque resource references
 
 This subsection describes the working checkout's qualified resource VM API,
-not a guarantee about earlier published package contents. Native and LLVM
-currently refuse marked programs; Codec data and scalar FFI gain no resource
-transport.
+not a guarantee about earlier published package contents. The raw native MIR
+APIs (`Unit::new`, `Unit::compile`) refuse marked programs. For both code
+generators, the native commands accept a marked source program only when the
+checker proves its transport ordinary, data or carried; see the
+[native backend](../../backend/codegen-x64-elf/README.md). Codec data and
+scalar FFI gain no resource transport.
 
 A trusted Host/commands interface may declare `pub type resource Table` and
 operations returning or accepting `Table`. A loaded script file cannot declare

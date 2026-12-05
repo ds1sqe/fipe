@@ -1,5 +1,6 @@
-//! Diagnostic messages use Core Display wording. Source snapshots use the
-//! stable records from `fipe_analysis::analysis`.
+//! Diagnostics in words a reader understands: the pipeline crates' typed
+//! reasons in their Core Display wording. Source snapshots use the stable
+//! records from `fipe_analysis::analysis`.
 
 use fipe_base::token;
 use fipe_check::check::Error;

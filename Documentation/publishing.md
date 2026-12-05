@@ -79,6 +79,19 @@ and a versioned dev-dependency would create a publish cycle. Cargo omits
 can run its tests and doc-tests that need the codec. `fipe-codegen-x64-elf` also uses
 `fipe-codegen-llvm` in its development tests.
 
+The order above counts normal and build dependencies only.
+Versioned dev-dependencies can name a package on the same or a later
+line: `tree-sitter-fipe` (line 1) names `fipe-base`, `fipe-ast`,
+`fipe-lex` and `fipe-parse`; `fipe-codegen-x64-elf` (line 6) names
+`fipe-codegen-llvm`, `fipe-vm`, `fipe-check`, `fipe-library` and
+`fipe-session`; `fipe-codegen-llvm` (line 6) names `fipe-check`; and
+`fipe-repl-core` (line 11) names `fipe-host`. `scripts/ci.sh package`
+does not exercise the order: it packages the whole workspace in one
+`cargo package --workspace` run and compiles the shipped tests with
+every unpacked archive patched in, so these dev-dependencies resolve
+to the local archives. Confirm that the registry accepts them before
+publishing.
+
 Apart from this exception, each internal Cargo dependency carries an exact
 version and a local path. The checkout uses the path, and the published
 manifest uses the registry version. Keep those

@@ -1,6 +1,8 @@
-//! A language server for Fipe. It uses the pipeline crates for diagnostics,
-//! go to definition, references, hover, completion, signature help, document
-//! and workspace symbols, inlay hints, code actions, rename and formatting.
+//! A language server for Fipe: diagnostics from every stage, go to
+//! definition, references, hover, completion, signature help, document and
+//! workspace symbols, inlay hints, code actions, rename and formatting. The
+//! server holds no parser, resolver or checker of its own; it asks the
+//! pipeline crates and presents their answers.
 //!
 //! One thread reads requests from a byte stream and answers each in
 //! turn, analysing a whole document again on every change.
