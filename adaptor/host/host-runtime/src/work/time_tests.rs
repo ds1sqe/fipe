@@ -1,4 +1,5 @@
 use super::*;
+use crate::work::TimeGroups;
 use crate::{
     time::ClockSource,
     work::{Context, Limits, Progress, Refusal, Selection},

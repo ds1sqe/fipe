@@ -1,14 +1,16 @@
 //! Checked dispatch and pending variants for the selected facets.
-use super::interface::Op;
-use super::Call;
-use super::Site;
-use super::{
-    refusal, Executable, Execution, Fault, Host, Machine, Outcome, Rc, Refusal,
-    Reply, Request, ResourceDomain, RunError, RunLimits, Value,
-};
 #[cfg(feature = "data")]
-use super::{MetadataPending, MetadataTicket};
-use fipe::admit::CallId;
+pub(super) mod data;
+#[cfg(feature = "native-io")]
+pub(super) mod native_io;
+mod timer;
+use super::context::refusal;
+use super::interface::{Call, Machine, Op};
+use super::{Execution, Fault, Host, Rc, Refusal, ResourceDomain, Site, Value};
+#[cfg(feature = "data")]
+use data::{MetadataPending, MetadataTicket};
+use fipe::admit::{CallId, Executable, RunError, RunLimits};
+use fipe::embed::{Outcome, Reply, Request};
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Association {
     pub(super) execution: ResourceDomain,
@@ -29,7 +31,7 @@ pub(super) struct WorkPending {
 }
 
 pub(super) enum Pending {
-    Timer(super::timer::TimerPending),
+    Timer(timer::TimerPending),
     #[cfg(feature = "native-io")]
     Work(WorkPending),
     #[cfg(feature = "data")]

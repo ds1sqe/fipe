@@ -1,4 +1,5 @@
 use super::*;
+use fipe::embed::Outcome;
 
 #[test]
 fn scoped_input_refuses_ordinary_graphs_before_charging_tasks() {

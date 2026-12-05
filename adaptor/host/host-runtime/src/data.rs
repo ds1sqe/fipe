@@ -16,7 +16,7 @@ use std::{
 };
 
 pub(crate) const API: &str = "pub type resource Record\npub type resource Field\npub type resource Schema\npub record: String -> Record\npub field: Record -> String -> Field\npub read: Field -> Integer\npub write: Field -> Integer -> ()\npub schema: Record -> Schema\npub request_schema: Record -> Schema\npub request_field: Field -> Field\npub read_schema: Schema -> String -> Integer\npub get: Record -> Integer\npub set: Record -> Integer -> ()\npub load: Record -> Integer\npub store: Record -> Integer -> ()\npub fetch_add: Record -> Integer -> Integer";
-use crate::work::interface::DataOp;
+use crate::work::DataOp;
 const HARD: usize = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DataError {

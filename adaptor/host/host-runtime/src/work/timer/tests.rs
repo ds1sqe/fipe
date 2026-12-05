@@ -1,4 +1,5 @@
 use super::*;
+use crate::work::{Execution, Observer};
 use crate::{
     time::{ClockSource, Gate},
     work::{
@@ -7,6 +8,7 @@ use crate::{
     },
 };
 use fipe::value::Reason;
+use fipe::value::Value;
 use std::{
     sync::mpsc::{channel, Receiver, Sender},
     time::Instant,

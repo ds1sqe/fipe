@@ -1,4 +1,6 @@
 use super::*;
+use crate::work::interface::Machine;
+use fipe::embed::Outcome;
 use std::os::unix::net::UnixStream;
 fn done(progress: Progress) -> Value {
     match progress {

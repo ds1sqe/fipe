@@ -1,11 +1,10 @@
 //! Checked declarations and handlers for the selected facets.
 #[cfg(feature = "native-io")]
-use super::native_io;
+use super::routing::native_io;
 use super::time::TimeReply;
-use super::Span;
-use super::Value;
-use super::{
-    CheckedMachine, InterfaceLimits, Profile, ProfileLimits, Rc, Refusal,
+use super::{DataOp, Rc, Refusal, Span, TimeGroups, Value};
+use fipe::admit::{
+    CheckedMachine, Limits as InterfaceLimits, Profile, ProfileLimits,
 };
 use fipe::admit::{Entry as Handler, Transport};
 use fipe::value::resource::{ResourceStep, ResourceType};
@@ -31,7 +30,6 @@ pub struct Selection<'a> {
     /// Legacy data members to omit; `Some(Withheld(&[]))` enters all of them.
     pub data: Option<Withheld<'a>>,
 }
-pub use crate::time::TimeGroups;
 /// Io effect groups, independent of declaration installation.
 ///
 /// No io member has an entry yet: whatever the groups, a reachable io member
@@ -74,22 +72,6 @@ pub(super) enum WorkOp {
     Wait,
     View,
     StartReadInto,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DataOp {
-    Record,
-    Field,
-    Read,
-    Write,
-    Schema,
-    RequestSchema,
-    RequestField,
-    ReadSchema,
-    Get,
-    Set,
-    Load,
-    Store,
-    FetchAdd,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TimeOp {

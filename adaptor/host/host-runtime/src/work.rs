@@ -15,19 +15,27 @@ mod timer;
 pub use data::*;
 use std::time::Duration;
 pub use timer::Sleep;
+mod context;
+mod interface;
+mod routing;
 mod scope;
+use crate::time::ClockDomain;
+pub use crate::time::TimeGroups;
+pub use context::{Checked, Context, Execution};
+#[cfg(test)]
+use fipe::admit::{RunError, RunLimits};
 use fipe::{
-    admit::{
-        CheckedMachine, CheckedSession, Executable, Limits as InterfaceLimits,
-        ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
-    },
-    ast::{Entry, ExprKind, ItemKind},
-    check,
-    embed::{Outcome, Reply, Request},
     token::Span,
-    value::{resource::ResourceDomain, Value},
+    value::{
+        resource::{ResourceDomain, ResourceType},
+        Value,
+    },
     vm::Fault,
 };
+pub use interface::{IoGroups, Selection, Withheld};
+#[cfg(feature = "data")]
+pub use routing::data::{MetadataPublishError, MetadataTicket};
+pub use routing::{Observer, Progress};
 pub use scope::*;
 use std::{
     cell::RefCell,
@@ -387,351 +395,52 @@ impl Retirement {
     }
 }
 
-struct ContextState {
-    identity: ResourceDomain,
-    executions: Vec<Weak<RefCell<Running>>>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DataOp {
+    Record,
+    Field,
+    Read,
+    Write,
+    Schema,
+    RequestSchema,
+    RequestField,
+    ReadSchema,
+    Get,
+    Set,
+    Load,
+    Store,
+    FetchAdd,
 }
+
+impl Host {
+    /// Set current time authority, independently of the context's selected entries.
+    /// Grants default to false and survive reset; changing them never samples a clock.
+    pub fn grant_time(&mut self, groups: TimeGroups) {
+        self.state.borrow_mut().time_grants = groups;
+    }
+    /// Replace the wall source without changing the monotonic binding or deadlines.
+    pub fn set_wall_source(&mut self, source: WallSource) {
+        self.state.borrow_mut().wall = source;
+    }
+    /// Wall service availability is independent of monotonic service availability.
+    pub fn set_wall_available(&self, available: bool) {
+        self.state.borrow_mut().wall_available = available;
+    }
+    /// A fresh binding of this Host's live clock for a driver that owns
+    /// its own `Instant` witness: a new issuer, so Instants of another
+    /// binding are `Domain`, over the same source and supplier state as
+    /// this Host's deadlines and timers (D28). `None` gives a
+    /// deadline-only domain.
+    #[must_use]
+    pub fn clock_domain(&self, witness: Option<ResourceType>) -> ClockDomain {
+        ClockDomain::bind(self.state.borrow().clock.bind(), witness)
+    }
+}
+
 mod operations;
 use operations::Control;
 mod state;
 use state::State;
-mod routing;
-pub use routing::{Observer, Progress};
-use routing::{Route, Running};
-pub(crate) mod interface;
-use self::interface::Call;
-#[cfg(any(feature = "native-io", feature = "data"))]
-use self::routing::Pending;
-use interface::{declarations, profile, Machine, WorkProfile};
-pub use interface::{IoGroups, Selection, TimeGroups, Withheld};
-const fn refusal(error: &RunError) -> Refusal {
-    match error {
-        RunError::InputArity { .. }
-        | RunError::InputMismatch { .. }
-        | RunError::InvalidInputReference { .. } => Refusal::Input,
-        RunError::MissingMember { .. } => Refusal::Member,
-        RunError::InvalidCall | RunError::AlreadyDispatched => {
-            Refusal::Association
-        }
-        _ => Refusal::Profile,
-    }
-}
-
-/// One original checked session over selected canonical facets and sources.
-///
-/// Prepared programs may import supplied sources and contain one closed
-/// expression, with local block bindings. Every execution uses one profile.
-pub struct Context {
-    session: CheckedSession,
-    declarations: fipe::decl::Declarations,
-    sources: &'static [fipe::library::Source<'static>],
-    imports: String,
-    profile: Rc<WorkProfile>,
-    source: Rc<str>,
-    shared: Rc<RefCell<ContextState>>,
-    serial: u64,
-}
-impl Default for Context {
-    fn default() -> Self {
-        Self::withholding(&[])
-    }
-}
-/// Private code/context pairing, not an artifact/admission certificate.
-#[derive(Clone)]
-pub struct Checked {
-    code: Executable,
-    context: ResourceDomain,
-    source: Rc<str>,
-}
-pub struct Execution(Rc<RefCell<Running>>);
-impl Context {
-    /// Install selected canonical declarations and run `imports` in one session.
-    ///
-    /// Registration order is `time_types`, `time_effects`, `io_types`,
-    /// `io_effects`, `app.work`, `app.data`, skipping unselected facets.
-    /// Source requests are answered only from `sources`, and Core caches each
-    /// loaded source in the session.
-    /// No declaration text or host handler comes from the consumer.
-    /// Unselected facets are absent; installed members without entries are
-    /// refused at execution admission before any host call. Unsupported facets
-    /// or time groups return [`Refusal::Selection`]; bad or unknown sources
-    /// return [`Refusal::Source`].
-    pub fn new(
-        selection: &Selection<'_>,
-        sources: &'static [fipe::library::Source<'static>],
-        imports: &str,
-    ) -> Result<Self, Refusal> {
-        selection.validate()?;
-        if sources.iter().enumerate().any(|(index, source)| {
-            sources[..index]
-                .iter()
-                .any(|prior| prior.name == source.name)
-        }) {
-            return Err(Refusal::Source);
-        }
-        let declarations = declarations(selection);
-        let profile = profile(&declarations, selection);
-        Self::with_profile(declarations, sources, imports, profile)
-    }
-    fn with_profile(
-        declarations: fipe::decl::Declarations,
-        sources: &'static [fipe::library::Source<'static>],
-        imports: &str,
-        profile: Rc<WorkProfile>,
-    ) -> Result<Self, Refusal> {
-        let mut session = CheckedSession::new(
-            declarations.clone(),
-            check::Options::default(),
-            InterfaceLimits::default(),
-            ProducerLimits::default(),
-        )
-        .map_err(|_| Refusal::Profile)?;
-        let report = Self::line(&mut session, sources, imports)?;
-        Ok(Self {
-            source: report.source().into(),
-            session,
-            declarations,
-            sources,
-            imports: imports.into(),
-            profile,
-            shared: Rc::new(RefCell::new(ContextState {
-                identity: ResourceDomain::new(),
-                executions: vec![],
-            })),
-            serial: 0,
-        })
-    }
-    fn line(
-        session: &mut CheckedSession,
-        sources: &[fipe::library::Source<'_>],
-        source: &str,
-    ) -> Result<fipe::admit::CheckedReport, Refusal> {
-        let mut outcome = session.line(source);
-        loop {
-            match outcome {
-                Outcome::Done(report) => {
-                    let report = report.map_err(|_| Refusal::Source)?;
-                    if !report.diagnostics().is_empty() {
-                        return Err(Refusal::Source);
-                    }
-                    return Ok(report);
-                }
-                Outcome::Request(Request::File { stem }) => {
-                    let text = sources
-                        .iter()
-                        .find(|source| source.name == stem)
-                        .map(|source| source.text.to_owned());
-                    outcome = session
-                        .reply(Reply::File(text))
-                        .map_err(|_| Refusal::Source)?;
-                }
-                Outcome::Request(Request::Call { .. }) => {
-                    return Err(Refusal::Source)
-                }
-            }
-        }
-    }
-    /// Select all compiled legacy facets, omitting the named work/data labels.
-    /// A run reaching an omitted member refuses before any host call.
-    ///
-    /// # Panics
-    /// If the engine's canonical declarations or legacy imports do not check.
-    #[must_use]
-    pub fn withholding(withheld: &[&str]) -> Self {
-        let selection = Selection {
-            time: None,
-            io: None,
-            work: cfg!(feature = "native-io").then_some(Withheld(withheld)),
-            data: cfg!(feature = "data").then_some(Withheld(withheld)),
-        };
-        let mut imports = String::new();
-        if selection.work.is_some() {
-            imports.push_str("use app.work\n");
-        }
-        if selection.data.is_some() {
-            imports.push_str("use app.data\n");
-        }
-        Self::new(&selection, &[], imports.trim_end()).unwrap()
-    }
-    pub fn source(&self) -> &str {
-        &self.source
-    }
-    pub fn prepare(&mut self, source: &str) -> Result<Checked, Refusal> {
-        let serial = self.serial.checked_add(1).ok_or(Refusal::Exhausted)?;
-        let module = fipe::parse::parse_line(fipe::lex::lex(source))
-            .map_err(|_| Refusal::Source)?;
-        let mut expressions = 0;
-        for entry in &module.entries {
-            match entry {
-                Entry::Item(item)
-                    if matches!(item.kind, ItemKind::Use { .. }) => {}
-                Entry::Line(id)
-                    if !matches!(
-                        module.expr(*id).unwrap().kind,
-                        ExprKind::Bind { .. }
-                    ) =>
-                {
-                    expressions += 1;
-                }
-                _ => return Err(Refusal::Profile),
-            }
-        }
-        if expressions != 1 {
-            return Err(Refusal::Profile);
-        }
-        let report = Self::line(&mut self.session, self.sources, source)?;
-        let code = report.into_executable().ok_or(Refusal::Source)?;
-        self.serial = serial;
-        self.source = code.source().into();
-        Ok(Checked {
-            source: self.source.clone(),
-            code,
-            context: self.shared.borrow().identity.clone(),
-        })
-    }
-    pub fn execute(
-        &mut self,
-        host: &mut Host,
-        checked: &Checked,
-        input: Option<Value>,
-    ) -> Result<(Execution, Progress), Refusal> {
-        let identity = self.shared.borrow().identity.clone();
-        if identity != checked.context {
-            return Err(Refusal::Context);
-        }
-        {
-            let state = host.state.borrow();
-            if state.context.as_ref().is_some_and(|c| c != &identity) {
-                return Err(Refusal::Context);
-            }
-        }
-        let mut machine = Machine::new(self.profile.clone(), Some(100_000));
-        let limits = RunLimits::default();
-        let outcome = match input {
-            Some(input) => machine.run_with_input(&checked.code, input, limits),
-            None => machine.run(&checked.code, limits),
-        }
-        .map_err(|error| refusal(&error))?;
-        host.state.borrow_mut().context = Some(identity.clone());
-        let mut running = Running {
-            machine,
-            code: checked.code.clone(),
-            source: checked.source.clone(),
-            context: identity,
-            execution: ResourceDomain::new(),
-            call: None,
-            pending: None,
-            valid: true,
-        };
-        let progress = running.pump(host, outcome);
-        let execution = Execution(Rc::new(RefCell::new(running)));
-        let mut shared = self.shared.borrow_mut();
-        shared.executions.retain(|e| e.strong_count() > 0);
-        shared.executions.push(Rc::downgrade(&execution.0));
-        Ok((execution, progress))
-    }
-    /// Preflight generations, invalidate observers, abandon Machines, then revoke old resources.
-    /// Rebuild the checked session without changing the Host clock or retained deadlines.
-    pub fn reset(&mut self, host: &mut Host) -> Result<Vec<Status>, Refusal> {
-        let generation = host
-            .state
-            .borrow()
-            .generation
-            .checked_add(1)
-            .ok_or(Refusal::Exhausted)?;
-        let serial = self.serial.checked_add(1).ok_or(Refusal::Exhausted)?;
-        {
-            let state = host.state.borrow();
-            if state
-                .context
-                .as_ref()
-                .is_some_and(|c| c != &self.shared.borrow().identity)
-            {
-                return Err(Refusal::Context);
-            }
-        }
-        #[cfg(feature = "data")]
-        host.state
-            .borrow()
-            .data
-            .registry
-            .borrow()
-            .preflight_reset()
-            .map_err(|_| Refusal::Exhausted)?;
-        let fresh = Self::with_profile(
-            self.declarations.clone(),
-            self.sources,
-            &self.imports,
-            Rc::clone(&self.profile),
-        )?;
-        for execution in &self.shared.borrow().executions {
-            if let Some(execution) = execution.upgrade() {
-                let mut e = execution.borrow_mut();
-                e.pending = None;
-                e.call = None;
-                e.valid = false;
-                e.machine.abandon();
-            }
-        }
-        let abandoned = {
-            let mut state = host.state.borrow_mut();
-            #[cfg(feature = "data")]
-            state.data.registry.borrow_mut().reset();
-            let abandoned = state.invalidate();
-            state.generation = generation;
-            state.operations.next = 0;
-            #[cfg(feature = "native-io")]
-            {
-                state.native.fail_setup = false;
-            }
-            abandoned
-        };
-        *self = Self {
-            serial,
-            profile: Rc::clone(&self.profile),
-            ..fresh
-        };
-        Ok(abandoned)
-    }
-}
-impl Execution {
-    /// Reuse this Machine only after its previous request was answered, in its original context.
-    pub fn run(
-        &mut self,
-        context: &Context,
-        host: &mut Host,
-        checked: &Checked,
-        input: Option<Value>,
-    ) -> Result<Progress, Refusal> {
-        let mut running = self.0.borrow_mut();
-        if running.pending.is_some() {
-            return Err(Refusal::Busy);
-        }
-        if !running.valid
-            || running.context != context.shared.borrow().identity
-            || running.context != checked.context
-        {
-            return Err(Refusal::Context);
-        }
-        {
-            let state = host.state.borrow();
-            if state.context.as_ref() != Some(&running.context) {
-                return Err(Refusal::Context);
-            }
-        }
-        let limits = RunLimits::default();
-        let outcome = match input {
-            Some(input) => {
-                running.machine.run_with_input(&checked.code, input, limits)
-            }
-            None => running.machine.run(&checked.code, limits),
-        }
-        .map_err(|error| refusal(&error))?;
-        running.source = checked.source.clone();
-        running.code = checked.code.clone();
-        Ok(running.pump(host, outcome))
-    }
-}
 
 // Short names track Context, Host, streams and Work. Each test keeps
 // one complete Work protocol scenario and its assertions together.

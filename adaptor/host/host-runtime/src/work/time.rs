@@ -2,40 +2,15 @@
 use super::{
     interface::{Call, TimeOp},
     routing::{Route, Running},
-    Host, TimeGroups, WallSource,
+    Host,
 };
-use crate::time::{ClockDomain, Error, Failure};
+use crate::time::{Error, Failure};
 use fipe::{
     admit::Invocation,
     hir::Type,
-    value::{resource::ResourceType, Record, Value},
+    value::{Record, Value},
 };
 use std::rc::Rc;
-
-impl Host {
-    /// Set current time authority, independently of the context's selected entries.
-    /// Grants default to false and survive reset; changing them never samples a clock.
-    pub fn grant_time(&mut self, groups: TimeGroups) {
-        self.state.borrow_mut().time_grants = groups;
-    }
-    /// Replace the wall source without changing the monotonic binding or deadlines.
-    pub fn set_wall_source(&mut self, source: WallSource) {
-        self.state.borrow_mut().wall = source;
-    }
-    /// Wall service availability is independent of monotonic service availability.
-    pub fn set_wall_available(&self, available: bool) {
-        self.state.borrow_mut().wall_available = available;
-    }
-    /// A fresh binding of this Host's live clock for a driver that owns
-    /// its own `Instant` witness: a new issuer, so Instants of another
-    /// binding are `Domain`, over the same source and supplier state as
-    /// this Host's deadlines and timers (D28). `None` gives a
-    /// deadline-only domain.
-    #[must_use]
-    pub fn clock_domain(&self, witness: Option<ResourceType>) -> ClockDomain {
-        ClockDomain::bind(self.state.borrow().clock.bind(), witness)
-    }
-}
 
 #[derive(Clone)]
 pub(super) struct TimeReply {
