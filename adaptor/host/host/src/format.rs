@@ -1,7 +1,7 @@
 //! Shared filesystem policy for CLI and editor formatting.
 use std::{fs, path::Path};
 
-use fipe::format::Options;
+use fipe_format::format::Options;
 use yaml_rust2::{Yaml, YamlLoader};
 
 /// Commented selected defaults used by `fipe fmt --generate-config`.

@@ -4,15 +4,13 @@
 //! [`crate::Host::with_time`]. A sleep runs on the engine's timer job:
 //! a plain dispatch blocks on it, `fipe_host_runner::HostRun::dispatch` parks it.
 use crate::answer::constructor;
-use fipe::{
-    embed::Reply,
-    hir::Tables,
-    value::{resource::ResourceType, Prelude, Value},
-};
+use fipe_embed::embed::Reply;
+use fipe_hir::hir::Tables;
 use fipe_host_runtime::{
     time::{ClockDomain, Error, Failure, TimeGroups, WallSource},
     work::{self, Site, Sleep},
 };
+use fipe_value::value::{resource::ResourceType, Prelude, Value};
 use std::time::Duration;
 
 /// The time grants, the engine that owns the clock and the sleeps, and

@@ -1,4 +1,5 @@
 use super::*;
+use fipe_ast::documentation;
 
 #[test]
 fn schema_uses_shared_styles_and_rejects_invalid_documents() {
@@ -9,10 +10,7 @@ fn schema_uses_shared_styles_and_rejects_invalid_documents() {
     )
     .unwrap();
     assert_eq!(options.width, 72);
-    assert_eq!(
-        options.docs,
-        Some(fipe::documentation::ParameterStyle::Entries)
-    );
+    assert_eq!(options.docs, Some(documentation::ParameterStyle::Entries));
     for text in [
         "width: 0",
         "width: -1",

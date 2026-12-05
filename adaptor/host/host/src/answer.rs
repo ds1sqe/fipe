@@ -1,18 +1,19 @@
 //! A host call's answer: each declaration of `decl/` performed on the
 //! real machine, its reply of the declared shape.
 use crate::{environment, Host};
-use fipe::{
-    admit::{
-        Entry, Interface, Invocation, Profile, ProfileLimits, RunError,
-        Transport,
-    },
-    embed::{Reply, Request},
-    hir::{self, Tables},
-    resolve::Origin,
+use fipe_base::{
+    meter::{ProfileLimits, RunError},
     token::Span,
-    value::{Prelude, Record, Value},
+};
+use fipe_embed::embed::{Reply, Request};
+use fipe_hir::hir::{self, Tables};
+use fipe_host_contract::{
+    profile::{Entry, Invocation, Profile, Transport},
+    Interface,
 };
 use fipe_host_runtime::work::Site;
+use fipe_semantic::resolve::Origin;
+use fipe_value::value::{Prelude, Record, Value};
 use std::{
     fs::{self, Metadata, OpenOptions},
     io::Write as _,

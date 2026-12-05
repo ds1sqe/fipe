@@ -1,6 +1,7 @@
 # fipe-host: the std host
 
 `fipe-host` provides Standard's declarations, policy and handlers in the [layer ownership model](../../../Documentation/architecture.md).
+It uses the host contract, host runtime and pipeline crates directly.
 It is optional for application embedding: a custom Host can use `fipe` alone
 and supply its own declarations and request replies.
 
@@ -59,7 +60,7 @@ the call with its reason. Nothing else is declared until a script needs
 it.
 
 `time_types` and `time_effects`, registered after `decl/`'s files, are
-the canonical text of `fipe::library::time::DECLARATIONS`; a script
+the canonical text of `fipe_host_contract::declarations::time::DECLARATIONS`; a script
 names them directly.
 
 | Name | Shape | Answer |

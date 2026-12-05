@@ -2,10 +2,8 @@
 //! and working context as the embedder supplies and grants them. The rows are bound
 //! only by [`crate::Host::profile`]; [`crate::Host::answer`] has none.
 use crate::answer::constructor;
-use fipe::{
-    hir::Tables,
-    value::{Prelude, Value},
-};
+use fipe_hir::hir::Tables;
+use fipe_value::value::{Prelude, Value};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},

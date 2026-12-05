@@ -1,6 +1,8 @@
 //! The std host's declarations load, and every documentation example
 //! checks against them.
-use fipe::{check, lex::lex, parse::parse};
+use fipe_check::check;
+use fipe_lex::lex::lex;
+use fipe_parse::parse::parse;
 
 const GEOMETRY: &str =
     include_str!("../../../../Documentation/examples/geometry.fipe");

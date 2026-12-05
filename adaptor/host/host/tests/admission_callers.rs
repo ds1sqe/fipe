@@ -2,19 +2,19 @@
 //! producer (`check_at` semantics), and the call-site tables and namespace
 //! a handler reads from its `Invocation`.
 
-use fipe::admit::{
-    CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
+use fipe_admit::admit::{
+    self, CheckedMachine, CheckedSession, Entry, Executable, Invocation,
     Limits, PrepareError, ProducerLimits, Profile, ProfileLimits, RunLimits,
     Transport,
 };
-use fipe::{
-    check,
-    decl::Declarations,
-    embed::{Outcome, Reply},
-    lex::lex,
-    parse::parse,
-    value::Value,
-};
+use fipe_check::check;
+use fipe_embed::embed::{Outcome, Reply};
+use fipe_host_contract::Interface;
+use fipe_lex::lex::lex;
+use fipe_parse::parse::parse;
+use fipe_semantic::decl::Declarations;
+use fipe_value::value::Value;
+use fipe_vm::vm;
 use std::rc::Rc;
 
 /// The std host's declarations, as `fipe_host::declarations` loads them.
@@ -39,7 +39,7 @@ fn script(
     home: &str,
     files: &[(&str, &str)],
     declarations: &Declarations,
-) -> fipe::admit::CheckedReport {
+) -> admit::CheckedReport {
     Executable::check_script(
         source,
         home,
@@ -186,8 +186,8 @@ fn sites() -> Rc<Profile<'static, Sites, Reply>> {
 fn drive(
     machine: &mut CheckedMachine<'static, Sites, Reply>,
     host: &mut Sites,
-    mut outcome: Outcome<Result<Value, fipe::vm::Fault>>,
-) -> Outcome<Result<Value, fipe::vm::Fault>> {
+    mut outcome: Outcome<Result<Value, vm::Fault>>,
+) -> Outcome<Result<Value, vm::Fault>> {
     let limits = RunLimits::default();
     while let Outcome::Request(_) = outcome {
         let (call, reply) =

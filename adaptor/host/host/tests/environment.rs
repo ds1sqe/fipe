@@ -1,25 +1,26 @@
 //! The std host's `environment` rows on the checked route, driven by
 //! hand over the prepared `std.env` facade.
 
+use fipe_value::value::Value;
+
 mod e2a {
-    use fipe::{
-        admit::{
-            CheckedMachine, Executable, Interface, Limits as InterfaceLimits,
-            ProducerLimits, RunLimits,
-        },
-        check,
-        decl::Declarations,
-        embed::{Outcome, Reply, Request},
-        lex::lex,
-        library::{self, env, Limits, Prepared},
-        parse::parse,
-        value::Value,
-        vm::Machine,
+    use super::Value;
+    use fipe_admit::admit::{
+        CheckedMachine, Executable, Limits as InterfaceLimits, ProducerLimits,
+        RunLimits,
     };
+    use fipe_check::check;
+    use fipe_embed::embed::{Outcome, Reply, Request};
     use fipe_host::{
         ArgsError, EnvGrants, EnvScope, Environment, Host, Policy, MAX_ARGS,
         MAX_ARGS_BYTES, MAX_ARG_BYTES, MAX_CWD_SCALARS,
     };
+    use fipe_host_contract::{declarations, Interface};
+    use fipe_lex::lex::lex;
+    use fipe_library::library::{self, env, Limits, Prepared};
+    use fipe_parse::parse::parse;
+    use fipe_semantic::decl::Declarations;
+    use fipe_vm::vm::Machine;
     use std::{path::Path, rc::Rc};
 
     const FUEL: Option<u64> = Some(100_000_000);
@@ -32,7 +33,7 @@ mod e2a {
 
     fn declarations() -> Declarations {
         let mut declarations = Declarations::new();
-        for &(name, text) in env::DECLARATIONS {
+        for &(name, text) in declarations::env::DECLARATIONS {
             declarations.module(name, text).unwrap();
         }
         declarations
@@ -288,7 +289,7 @@ mod e2a {
 
 mod e2b {
     use super::e2a::{granted, host, run, run_with, shown, text};
-    use fipe::value::Value;
+    use super::Value;
     use fipe_host::{
         EnvScope, Environment, MAX_NAME_BYTES, MAX_VALUE_BYTES, MAX_VARS,
         MAX_VARS_BYTES,

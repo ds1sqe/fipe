@@ -1,16 +1,16 @@
 //! Transfer through authenticated public owners, with local profiles per thread.
-use fipe::{
-    admit::{
-        CheckedMachine, CheckedSession, Entry, Executable, ImportFailure,
-        Interface, Invocation, Limits, ProducerLimits, Profile, ProfileLimits,
-        RunBound, RunError, RunLimits, TransferBound, TransferError,
-        TransferLimits, TransferPacket, Transport,
-    },
-    check,
-    decl::Declarations,
-    embed::{Outcome, Reply},
-    value::Value,
+use fipe_admit::admit::{
+    CheckedMachine, CheckedSession, Entry, Executable, ImportFailure,
+    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunBound,
+    RunError, RunLimits, TransferBound, TransferError, TransferLimits,
+    TransferPacket, Transport,
 };
+use fipe_check::check;
+use fipe_embed::embed::{Outcome, Reply};
+use fipe_host_contract::Interface;
+use fipe_semantic::decl::Declarations;
+use fipe_value::value::{self, Value};
+use fipe_vm::vm;
 use std::{cell::Cell, rc::Rc};
 
 fn profile() -> Rc<Profile<'static, (), ()>> {
@@ -81,7 +81,7 @@ fn tracing_profile() -> Rc<Profile<'static, Vec<i64>, Reply>> {
 fn finish_trace(
     machine: &mut CheckedMachine<'_, Vec<i64>, Reply>,
     host: &mut Vec<i64>,
-    mut outcome: Outcome<Result<Value, fipe::vm::Fault>>,
+    mut outcome: Outcome<Result<Value, vm::Fault>>,
 ) -> Value {
     loop {
         match outcome {
@@ -235,8 +235,8 @@ fn root_refusals_precede_effects_and_reprofile_checks_the_active_entry() {
     assert_eq!(machine.charged(), fuel);
     loop {
         match machine.next_stop(RunLimits::default()).unwrap() {
-            fipe::vm::Stop::Request(_) => break,
-            fipe::vm::Stop::Done(result) => {
+            vm::Stop::Request(_) => break,
+            vm::Stop::Done(result) => {
                 panic!("expected request: {result:?}")
             }
             _ => (),
@@ -554,7 +554,7 @@ fn source_owner_and_quiescence_are_required() {
 fn nested_resources_refuse_but_unrelated_affine_globals_are_omitted() {
     const SIGNATURE: &str = "pub type resource File\npub open: () -> File";
     let calls = Rc::new(Cell::new(0));
-    let domain = fipe::value::resource::ResourceDomain::new();
+    let domain = value::resource::ResourceDomain::new();
     let interface =
         Interface::check(&header(SIGNATURE), &[], Limits::default()).unwrap();
     let selector = interface

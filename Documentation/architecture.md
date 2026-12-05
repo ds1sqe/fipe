@@ -9,7 +9,7 @@ and uses Embed and Core. An application's Host is an alternative to Standard.
 | Core | Language rules, checking, compilation and evaluation | `fipe`; uses only `core` and `alloc` |
 | Embed | Driver-facing requests, replies, outcomes, sessions and stepping; exposes line values for the driver | `fipe`; uses Core. Optional `fipe-repl-core` supplies a REPL state machine without I/O |
 | Host | Declarations, source lookup, answering calls, permission and resource policy, and presentation of values | The request/reply contract is available from `fipe` alone; an application implements it through Embed, without a mandatory Rust trait |
-| Standard | OS-backed source loading, filesystem and environment operations, write roots and sink policy | `fipe-host-runner` loads and runs scripts on `fipe-host`, which uses `fipe` and `std` |
+| Standard | OS-backed source loading, filesystem and environment operations, write roots and sink policy | `fipe-host-runner` loads and runs scripts on `fipe-host`, which uses the host contract, host runtime, pipeline crates and `std` |
 
 Core, Embed and the Host contract are `no_std` + `alloc` and perform no OS
 I/O: they do not read paths, environment variables or clocks. `no_std` alone

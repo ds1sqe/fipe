@@ -4,21 +4,20 @@
 //! line that runs and is then withdrawn, completed or Faulted, so the
 //! next one starts from the preparation alone and nothing is read or
 //! prepared again.
-use fipe::{
-    admit::{
-        CheckedAccepted, CheckedMachine, CheckedReport, CheckedSession, Entry,
-        Interface, Invocation, Limits, ProducerLimits, Profile, ProfileLimits,
-        RunError, RunLimits, Transport,
-    },
-    check,
-    decl::Declarations,
-    embed::{Outcome, Reply},
-    value::{Reason, Value},
+use fipe_admit::admit::{
+    CheckedAccepted, CheckedMachine, CheckedReport, CheckedSession, Entry,
+    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
+    RunLimits, Transport,
 };
+use fipe_check::check;
+use fipe_embed::embed::{Outcome, Reply};
+use fipe_host_contract::Interface;
 use fipe_host_runtime::{
     data::{DataGrants, DataLimits, GrantControl, SharedRecord},
     work::{Context, Host, Limits as WorkLimits, Progress},
 };
+use fipe_semantic::decl::Declarations;
+use fipe_value::value::{Reason, Value};
 use std::rc::Rc;
 
 const FUEL: u64 = 10_000_000;

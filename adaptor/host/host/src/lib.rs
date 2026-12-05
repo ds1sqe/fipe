@@ -21,12 +21,11 @@ pub use fipe_host_runtime::time::TimeGroups;
 pub use policy::Policy;
 pub use sink::{located, Sink};
 
-use fipe::{
-    admit::{Interface, Limits, Profile},
-    decl::Declarations,
-    embed::Reply,
-    hir,
-};
+use fipe_base::meter::interface::Limits;
+use fipe_embed::embed::Reply;
+use fipe_hir::hir;
+use fipe_host_contract::{declarations, profile::Profile, Interface};
+use fipe_semantic::decl::Declarations;
 use std::{
     cell::OnceCell,
     io::{self, Write},
@@ -42,8 +41,8 @@ const SOURCES: &[(&str, &str)] = &[
     ("cli", include_str!("../decl/cli.fipe")),
     ("text", include_str!("../decl/text.fipe")),
     // The canonical time text, `time_types` before `time_effects`.
-    fipe::library::time::DECLARATIONS[0],
-    fipe::library::time::DECLARATIONS[1],
+    declarations::time::DECLARATIONS[0],
+    declarations::time::DECLARATIONS[1],
 ];
 
 /// The std host's declaration files by namespace, `commands` first.
@@ -62,15 +61,15 @@ pub enum SourceProfile {
     /// The portable library `std` (`std.path`, `std.codec.json`,
     /// `std.env`, `std.time`) over the time and environment declarations.
     Standard,
-    /// The path-and-JSON library [`fipe::library::SOURCES`] over no host
+    /// The path-and-JSON library `fipe_library::library::SOURCES` over no host
     /// declarations.
     None,
 }
 
 const STANDARD_DECLARATIONS: &[(&str, &str)] = &[
-    fipe::library::time::DECLARATIONS[0],
-    fipe::library::time::DECLARATIONS[1],
-    fipe::library::env::DECLARATIONS[0],
+    declarations::time::DECLARATIONS[0],
+    declarations::time::DECLARATIONS[1],
+    declarations::env::DECLARATIONS[0],
 ];
 
 // Only the fixed compiled sources populate these templates, one per

@@ -9,9 +9,24 @@ repository.workspace = true
 include = ["/src/**", "/build.rs", "/README.md", "/LICENSE-*", "/Cargo.lock", "/decl/**"]
 
 [dependencies]
-fipe.workspace = true
+fipe-base.workspace = true
+fipe-embed.workspace = true
+fipe-format.workspace = true
+fipe-hir.workspace = true
+fipe-host-contract.workspace = true
 fipe-host-runtime.workspace = true
+fipe-semantic.workspace = true
+fipe-value.workspace = true
 yaml-rust2 = { version = "0.10.4", default-features = false }
+
+[dev-dependencies]
+fipe-admit.workspace = true
+fipe-ast.workspace = true
+fipe-check.workspace = true
+fipe-lex.workspace = true
+fipe-library.workspace = true
+fipe-parse.workspace = true
+fipe-vm.workspace = true
 
 [lints]
 workspace = true

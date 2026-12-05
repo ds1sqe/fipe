@@ -1,11 +1,10 @@
 //! The sink policy: main lines, writes to `out` and Faults as bytes on
 //! the success and error output.
-use fipe::{
-    hir::Tables,
-    token::Source,
-    value::{structural, Prelude, Record, Value},
-    vm::Fault,
-};
+use fipe_base::token::Source;
+use fipe_embed::embed::run::Fault;
+use fipe_hir::hir::Tables;
+use fipe_semantic::decl;
+use fipe_value::value::{structural, Prelude, Record, Value};
 
 /// The success and error output of one run.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -126,7 +125,7 @@ pub fn located(
 ) -> String {
     let namespace = &tables.namespaces[fault.namespace];
     let text = if Some(fault.namespace) == tables.prelude_namespace {
-        fipe::decl::prelude_source()
+        decl::prelude_source()
     } else {
         sources
             .iter()

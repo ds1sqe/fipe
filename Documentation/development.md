@@ -164,7 +164,8 @@ reviewed delivery requires explicit authorization.
 The `fipe` facade re-exports modules from its pipeline crates and depends on
 nothing else.
 `fipe-host-runner` loads and runs scripts on `fipe-host`.
-`fipe-host` depends directly on `fipe` and `fipe-host-runtime`.
+`fipe-host` uses `fipe-host-contract`, `fipe-host-runtime` and pipeline
+crates directly.
 `fipe-host-runtime` uses `fipe-host-contract`, `fipe-io` and pipeline
 crates directly.
 The `fipe-program` facade, `fipe-codegen-core`, both code generators,
