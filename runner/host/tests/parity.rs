@@ -12,8 +12,7 @@
 mod common;
 
 use common::{copy, date_stale, files, host, input};
-use fipe_admit::admit;
-use fipe_admit::admit::RunError;
+use fipe_admit::admit::{self, RunError};
 use fipe_check::check;
 use fipe_host::Host;
 use fipe_host_runner::{

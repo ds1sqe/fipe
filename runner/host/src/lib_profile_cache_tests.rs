@@ -1,7 +1,6 @@
 use crate::run::{bound, not_admitted, Refusal, RunInternals};
 use crate::{load_checked, HostRun, PrepareProfile};
-use fipe_admit::admit;
-use fipe_admit::admit::{Limits, RunError};
+use fipe_admit::admit::{self, Limits, RunError};
 use fipe_host::{Host, Policy, SourceProfile};
 use fipe_host_contract::Interface;
 use fipe_semantic::decl::Declarations;

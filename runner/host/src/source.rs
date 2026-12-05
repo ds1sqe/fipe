@@ -38,7 +38,7 @@ thread_local! {
 /// }
 /// assert!(modules(SourceProfile::Standard) > 0);
 /// ```
-pub trait PrepareProfile: crate::sealed::SourceProfile + Sized {
+pub trait PrepareProfile: crate::sealed::SourceProfile {
     /// The library prepared over [`SourceProfile::declarations`], once per thread;
     /// Legacy has none.
     ///
@@ -97,9 +97,7 @@ impl PrepareProfile for SourceProfile {
     fn prepared(self) -> Option<Prepared> {
         let (at, sources, bindings) = match self {
             Self::Legacy => return None,
-            Self::Standard => {
-                (0, self::STANDARD_SOURCES, library::env::BINDINGS)
-            }
+            Self::Standard => (0, STANDARD_SOURCES, library::env::BINDINGS),
             Self::None => (1, library::SOURCES, &[][..]),
         };
         Some(PREPARED.with(|cells| {

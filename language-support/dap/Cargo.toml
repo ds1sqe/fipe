@@ -13,7 +13,6 @@ name = "fipe-dap"
 path = "src/main.rs"
 
 [dependencies]
-fipe-host-runner.workspace = true
 fipe-admit.workspace = true
 fipe-ast.workspace = true
 fipe-base.workspace = true
@@ -21,6 +20,7 @@ fipe-check.workspace = true
 fipe-embed.workspace = true
 fipe-hir.workspace = true
 fipe-host.workspace = true
+fipe-host-runner.workspace = true
 fipe-lex.workspace = true
 fipe-parse.workspace = true
 fipe-semantic.workspace = true

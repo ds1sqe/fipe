@@ -14,7 +14,6 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
-fipe-host-runner.workspace = true
 fipe-admit.workspace = true
 fipe-ast.workspace = true
 fipe-base.workspace = true
@@ -25,6 +24,7 @@ fipe-embed.workspace = true
 fipe-format.workspace = true
 fipe-hir.workspace = true
 fipe-host.workspace = true
+fipe-host-runner.workspace = true
 fipe-lex.workspace = true
 fipe-library.workspace = true
 fipe-native.workspace = true

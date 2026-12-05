@@ -152,13 +152,16 @@ pub struct Host {
     pub sink: Sink,
     /// Where [`Host::flush`] writes the success and error output.
     streams: Option<(Box<dyn Write>, Box<dyn Write>)>,
-    /// The first stream failure; only explicit replacement writers repair it.
+    /// The first stream failure. The supported API clears it only when
+    /// replacing the writers. This hidden field is outside the supported
+    /// API and open only for `fipe-host-runner`.
     #[doc(hidden)]
     pub output_error: Option<Box<(io::ErrorKind, String)>>,
     /// [`Host::profile`] of each [`SourceProfile`]'s interface, built
-    /// by the first checked run of a script of that profile. Nothing
-    /// invalidates them: the declarations are compiled in, so every
-    /// build would be equal, and a profile is immutable.
+    /// by the first checked run of a script of that profile. The
+    /// supported API retains these immutable profiles because the
+    /// declarations are compiled in. This hidden field is outside the
+    /// supported API and open only for `fipe-host-runner`.
     #[doc(hidden)]
     pub profiles: [OnceCell<Rc<Profile<'static, Self, Reply>>>; 3],
     /// The time grants and the clock `time_effects` reads.
@@ -192,8 +195,10 @@ impl Host {
 
     /// The same host writing its output to `out` and `err` as a run
     /// makes it: before request effects, after each host call and at
-    /// the run's end. The observation's output is then empty. A failed
-    /// pair stays failed until explicitly replaced with new writers.
+    /// the run's end. The observation's output is then empty. In the
+    /// supported API, replacing the writers here clears a failed pair's
+    /// error. The hidden error field is outside the supported API and
+    /// open only for `fipe-host-runner`.
     #[must_use]
     pub fn streaming(
         mut self,

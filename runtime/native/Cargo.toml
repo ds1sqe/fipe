@@ -12,13 +12,13 @@ include = ["/src/**", "/build.rs", "/README.md", "/COPIED.md", "/LICENSE-*", "/C
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-fipe-host-runner.workspace = true
 fipe-admit.workspace = true
 fipe-base.workspace = true
 fipe-codegen-core.workspace = true
 fipe-embed.workspace = true
 fipe-hir.workspace = true
 fipe-host.workspace = true
+fipe-host-runner.workspace = true
 fipe-mir.workspace = true
 fipe-native.workspace = true
 fipe-value.workspace = true

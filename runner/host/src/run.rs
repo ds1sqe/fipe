@@ -42,13 +42,13 @@ pub struct Refused {
 /// Run scripts and dispatch calls on the std host. Implemented only for [`Host`].
 ///
 /// ```
-/// use fipe_host::{Host, Policy};
+/// use fipe_admit::admit::{CheckedMachine, RunLimits};
+/// use fipe_host::{interface, Host, Policy};
 /// use fipe_host_runner::HostRun;
-///
-/// fn runner() -> impl HostRun {
-///     Host::new(Policy::none())
-/// }
-/// let host = runner();
+/// let mut host = Host::new(Policy::none());
+/// let table = Host::profile(interface()).unwrap();
+/// let mut machine = CheckedMachine::new(std::rc::Rc::new(table), None);
+/// assert!(host.dispatch(&mut machine, RunLimits::default()).is_err());
 /// ```
 pub trait HostRun: crate::sealed::Host + Sized {
     /// Run a [`load_checked`](crate::load_checked) script under a budget, admission first
@@ -184,13 +184,20 @@ pub trait HostRun: crate::sealed::Host + Sized {
     ///
     /// ```
     /// use fipe_host::{Host, Policy};
-    /// use fipe_host_runner::{cache::Cache, HostRun};
+    /// use fipe_host_runner::{cache::Cache, load_checked_cached, HostRun};
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let dir = std::env::temp_dir().join(format!("fipe-cache-doc-{}", std::process::id()));
     /// std::fs::create_dir(&dir)?;
     /// let cache = Cache::at(&dir.join("cache"))?;
-    /// let host = Host::new(Policy::none()).with_cache(cache);
+    /// let path = dir.join("main.fipe");
+    /// std::fs::write(&path, r#"put ./cache/new "x""#)?;
+    /// let script = load_checked_cached(&path, fipe_host::SourceProfile::Legacy, &cache)?;
+    /// let mut host = Host::new(Policy::new(&dir, &[])?).with_cache(cache);
+    /// let (result, exit) = host.run(&script, &mut std::io::empty(), None);
+    /// assert_eq!(exit, 1);
+    /// assert!(String::from_utf8(result.unwrap().error)?.contains("outside the write roots"));
+    /// assert!(!dir.join("cache/new").exists());
     /// std::fs::remove_dir_all(dir)?;
     /// # Ok(())
     /// # }

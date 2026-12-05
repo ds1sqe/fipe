@@ -1,15 +1,17 @@
 # fipe-host: the std host
 
-`fipe-host` provides Standard’s declarations, policy and handlers in the [layer ownership model](../../../Documentation/architecture.md).
+`fipe-host` provides Standard's declarations, policy and handlers in the [layer ownership model](../../../Documentation/architecture.md).
 It is optional for application embedding: a custom Host can use `fipe` alone
 and supply its own declarations and request replies.
 
 The [std runner](../../../runner/host/README.md) runs scripts against the
-host’s files, arguments and environment. It supplies the loaders, `Graph`,
-and the `HostRun` and `PrepareProfile` extension traits. `fipe run`, `fipe repl`, a live DAP
-launch and a native executable answer through it, so one script gives
-the same bytes and exit code under each (under `fipe run`, once
-admission admits it; see [Guarded runtime](#guarded-runtime)). This README is the host's
+host's files, arguments and environment. It supplies the loaders, `Graph`,
+and the `HostRun` and `PrepareProfile` extension traits. `fipe run`,
+`fipe repl` and a live DAP launch run through it, and a native
+executable binds the host's handlers with `PrepareProfile::interface`
+and `Host::profile`, so one script gives the same bytes and exit code
+under each (under `fipe run`, once admission admits it; see
+[Guarded runtime](#guarded-runtime)). This README is the host's
 documented contract ([host](../../../Documentation/spec/09-host.md)
 §Input, output and observation): its declarations, sink policy, input,
 exit codes and write roots. The conformance host

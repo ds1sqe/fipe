@@ -14,8 +14,7 @@ use fipe_host::{Host, Policy};
 use fipe_host_runner::{
     cache::Cache, load, load_checked, HostRun, Refusal, Refused,
 };
-use fipe_value::value;
-use fipe_value::value::Reason;
+use fipe_value::value::{self, Reason};
 use fipe_vm::vm::Fault;
 use std::{
     cell::Cell,
