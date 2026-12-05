@@ -67,10 +67,12 @@ artifacts and runtime to the exact Fipe version; this policy does not imply a
 mechanical mismatched-version rejection guard.
 
 
-Native commands compile source with `Unit::new_checked`. Under a marked
-header, the checker must prove ordinary pricing and data transport for the
-program. An open Host result, function-typed input or materialized resource type
-produces a located refusal. Lowering, object output, listings, LLVM and
+Native commands, including `--llvm`, check the source program before
+emission. Under a marked header, the checker must assess the program's
+transport: ordinary, data the std host's data members answer, or carried,
+whose resources sit at closed positions; LLVM accepts the same programs as
+the x64 backend. An open Host result or function-typed input produces a
+located refusal. Lowering, object output, listings, LLVM and
 source reconstruction check the same condition. Startup checks before opening
 the Host, reading input or calling generated code. The raw MIR APIs, including
 `Unit::new` and `Unit::compile`, retain the whole-header refusal.

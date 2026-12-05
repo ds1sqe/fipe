@@ -332,11 +332,12 @@ From `backend/codegen-x64-elf`, `runtime/native-unit` and `runtime/native`, run 
 clippy --locked --offline --all-targets -- -D warnings -D clippy::all
 -D clippy::pedantic -D clippy::nursery`, `cargo doc`. Then
 `sh backend/codegen-x64-elf/scripts/probes.sh` checks the depgraph on normal
-and build edges (`fipe` reaches only path packages and no backend, runtime or
-host package; this package only path packages; `runtime/native-unit` and
-`runtime/native` only path packages besides what `fipe-host` brings), the
-unsafe boundary (only `../../runtime/native/src/abi.rs` and its test module
-`abi_tests.rs`) and the link libraries.
+and build edges (`fipe` reaches only path packages, none under `adaptor/`,
+`runtime/`, `client/`, `language-support/` or `backend/codegen-*`; this
+package only path packages; `runtime/native-unit` and `runtime/native` only
+path packages besides what `fipe-host` brings), the unsafe boundary (only
+`../../runtime/native/src/abi.rs` and its test module `abi_tests.rs`) and
+the link libraries.
 
 `tests/speed.rs` measures the VM against the native backend on a deep
 recursion, `fib` and a `map`/`fold` loop; it is ignored, a measurement
@@ -353,7 +354,8 @@ artifacts and runtime to the exact Fipe version; this policy does not imply a
 mechanical mismatched-version rejection guard.
 
 
-Native commands compile source with `Unit::new_checked`. Under a marked
+Native commands, including `--llvm`, check the source program before
+emission. Under a marked
 header, the checker must assess the program's transport: ordinary, data the
 std host's data members answer, or carried, whose resources sit at closed
 positions. The std host's admitted run issues a carried program's resources

@@ -92,9 +92,9 @@ every unpacked archive patched in, so these dev-dependencies resolve
 to the local archives. Confirm that the registry accepts them before
 publishing.
 
-Apart from this exception, each internal Cargo dependency carries an exact
-version and a local path. The checkout uses the path, and the published
-manifest uses the registry version. Keep those
+Apart from the path-only `fipe-native` dev-dependency, each internal Cargo
+dependency carries an exact version and a local path. The checkout uses
+the path, and the published manifest uses the registry version. Keep those
 versions in sync. A future release must use a new version for any package
 whose published contents change; crates.io versions cannot be overwritten.
 

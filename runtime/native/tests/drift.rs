@@ -12,7 +12,7 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-/// Each copied source, by its path in the crate.
+/// Each copied source, by its repository path.
 const SOURCES: &[(&str, &str)] = &[
     (
         "backend/vm/src/vm.rs",
