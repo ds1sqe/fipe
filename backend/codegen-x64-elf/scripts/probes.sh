@@ -11,13 +11,23 @@ probe() { # probe LABEL: reads the probe's verdict from its exit status
 }
 cd "$root" || exit 1
 
-# The crate depends on nothing; each package only on path packages.
-[ "$(cargo tree --offline --prefix none | wc -l)" -eq 1 ]
-probe "crate: cargo tree lists the crate alone" $?
-for package in backend/codegen-x64-elf runtime/native-unit runtime/native; do
-    ! (cd "$package" && cargo tree --offline --prefix none) \
-        | grep -v ' (/' | grep -q .
-    probe "$package: cargo tree lists only path packages" $?
+paths_only() { # paths_only DIR [ARGS]: the normal and build tree of
+    # DIR's package lists only path packages
+    out=$(cd "$1" && shift && cargo tree --offline \
+        -e normal,build --prefix none "$@") || return 1
+    [ -n "$out" ] && ! printf '%s\n' "$out" | grep -v ' (/' | grep -q .
+}
+
+# Normal and build edges reach only path packages: no backend, runtime
+# or host for the crate; only path packages for the backend; only path
+# packages besides what fipe-host brings for the driver and runtime.
+paths_only . -p fipe && ! printf '%s\n' "$out" | grep -Eq '^fipe-(codegen|native|host)'
+probe "crate: normal and build edges reach only path packages, no backend, runtime or host" $?
+paths_only backend/codegen-x64-elf
+probe "backend/codegen-x64-elf: normal and build edges reach only path packages" $?
+for package in runtime/native-unit runtime/native; do
+    paths_only "$package" --prune fipe-host
+    probe "$package: normal and build edges reach only path packages besides what fipe-host brings" $?
 done
 
 # The crate names no backend and stays no_std.
@@ -27,18 +37,20 @@ cargo check --locked --offline --quiet --lib --no-default-features \
     --target x86_64-unknown-none
 probe "crate: no_std check" $?
 
-# Unsafe only in the runtime's abi.rs, besides the crate root lint lines
+# Unsafe only in the runtime's abi.rs and its test module abi_tests.rs,
+# besides the crate root lint lines
 # (Rust sources only: this script names the words too).
 grep -q '^unsafe_code = "forbid"' Cargo.toml
 probe "crate: forbids unsafe" $?
 ! rg -n -t rust 'unsafe|no_mangle|extern "C"' backend/codegen-x64-elf runtime/native-unit runtime/native \
     | grep -v '^runtime/native/src/abi.rs:' \
+    | grep -v '^runtime/native/src/abi_tests.rs:' \
     | grep -v -x 'backend/codegen-x64-elf/src/lib.rs:[0-9]*:#!\[forbid(unsafe_code)\]' \
     | grep -v -x 'runtime/native-unit/src/lib.rs:[0-9]*:#!\[forbid(unsafe_code)\]' \
     | grep -v -x \
         'runtime/native/src/lib.rs:[0-9]*:#!\[deny(unsafe_code)\]' \
     | grep .
-probe "backend/codegen-x64-elf: unsafe only in runtime/native/src/abi.rs" $?
+probe "backend/codegen-x64-elf: unsafe only in runtime/native/src/abi.rs and its tests abi_tests.rs" $?
 
 # rustc's native-static-libs for the runtime equal link::NATIVE_LIBS.
 target=backend/codegen-x64-elf/target/probe-libs
