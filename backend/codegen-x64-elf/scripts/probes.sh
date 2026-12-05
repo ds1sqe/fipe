@@ -26,8 +26,10 @@ ws=$(cargo locate-project --workspace --offline --message-format plain)
 ws=${ws%/Cargo.toml}
 [ -n "$ws" ] && paths_only . -p fipe && printf '%s\n' "$out" |
     while IFS= read -r line; do
-        dir=${line#*" ("}
-        dir=${dir%%")"*}
+        dir=${line##*" (/"}
+        [ "$dir" != "$line" ] || exit 1
+        dir=/${dir%" (*)"}
+        dir=${dir%")"}
         case ${dir#"$ws"/} in
             adaptor/*|runtime/*|client/*|language-support/*|backend/codegen-*) exit 1 ;;
         esac
