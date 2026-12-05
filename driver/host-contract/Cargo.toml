@@ -1,0 +1,18 @@
+[package]
+name = "fipe-host-contract"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The types a Fipe host provider builds and receives"
+include = ["/src/**", "/README.md", "/LICENSE-*"]
+
+[dependencies]
+fipe-base.workspace = true
+fipe-hir.workspace = true
+fipe-value.workspace = true
+fipe-semantic.workspace = true
+
+[lints]
+workspace = true

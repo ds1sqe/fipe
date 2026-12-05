@@ -25,6 +25,7 @@ fipe-vm.workspace = true
 fipe-check.workspace = true
 fipe-library.workspace = true
 fipe-session.workspace = true
+fipe-host-contract.workspace = true
 
 [build-dependencies]
 fipe-base.workspace = true

@@ -12,7 +12,7 @@ case "$profile" in
 esac
 source scripts/lib.sh
 pipeline=(fipe-{base,hir,value,mir,embed,ast,lex,parse,format,semantic,lowering,capture}
-          fipe-{compile,vm,check,library,session,analysis,admit})
+          fipe-{compile,vm,check,library,session,analysis,host-contract,admit})
 
 # The outside fixture pins Core by version. Each check supplies its own
 # sibling core directory (checkout or freshly unpacked archive).
@@ -195,7 +195,7 @@ PY
 import json, sys
 m = json.load(open(sys.argv[1]))
 packages = [p for p in m['packages'] if p['id'] in m['workspace_members']]
-assert len(packages) == 36
+assert len(packages) == 37
 assert all(p['rust_version'] == '1.98.1' for p in packages)
 PY
         rm -f "$metadata"

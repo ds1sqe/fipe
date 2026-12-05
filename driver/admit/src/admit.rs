@@ -6,7 +6,7 @@ mod input;
 mod interface;
 pub(crate) mod machine;
 pub(crate) mod producer;
-mod profile;
+use fipe_host_contract::profile;
 mod runtime;
 pub(crate) mod transfer;
 pub use crate::capture::{Requirements, Use};

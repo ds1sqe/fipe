@@ -31,17 +31,28 @@ type Projection<'call> =
 /// The actual call's private, current argument/result/witness projection.
 /// A declaration number alone cannot construct an invocation.
 pub struct Invocation<'call> {
-    pub(crate) declaration: usize,
-    pub(crate) selector: usize,
-    pub(crate) site: Span,
-    pub(crate) namespace: usize,
-    pub(crate) tables: &'call hir::Tables,
-    pub(crate) arguments: &'call [Value],
-    pub(crate) environment: &'call [(usize, Value)],
-    pub(crate) parameters: &'call [hir::Type],
-    pub(crate) result: &'call hir::Type,
-    pub(crate) meanings: &'call [hir::Type],
-    pub(crate) project: &'call mut Projection<'call>,
+    #[doc(hidden)]
+    pub declaration: usize,
+    #[doc(hidden)]
+    pub selector: usize,
+    #[doc(hidden)]
+    pub site: Span,
+    #[doc(hidden)]
+    pub namespace: usize,
+    #[doc(hidden)]
+    pub tables: &'call hir::Tables,
+    #[doc(hidden)]
+    pub arguments: &'call [Value],
+    #[doc(hidden)]
+    pub environment: &'call [(usize, Value)],
+    #[doc(hidden)]
+    pub parameters: &'call [hir::Type],
+    #[doc(hidden)]
+    pub result: &'call hir::Type,
+    #[doc(hidden)]
+    pub meanings: &'call [hir::Type],
+    #[doc(hidden)]
+    pub project: &'call mut Projection<'call>,
 }
 impl Invocation<'_> {
     #[must_use]
@@ -144,7 +155,8 @@ impl<'binding, H, R> Entry<'binding, H, R> {
     pub const fn transport(&self) -> Transport {
         self.transport
     }
-    pub(crate) fn invoke(&self, host: &mut H, invocation: Invocation<'_>) -> R {
+    #[doc(hidden)]
+    pub fn invoke(&self, host: &mut H, invocation: Invocation<'_>) -> R {
         (self.handler)(host, invocation)
     }
 }
@@ -220,7 +232,8 @@ impl<'binding, H, R> Profile<'binding, H, R> {
         }
         Ok(Self { interface, entries })
     }
-    pub(crate) fn entry(
+    #[doc(hidden)]
+    pub fn entry(
         &self,
         selector: usize,
         meter: &RunMeter,
@@ -233,7 +246,8 @@ impl<'binding, H, R> Profile<'binding, H, R> {
         }
         Ok(None)
     }
-    pub(crate) fn data_bindings(
+    #[doc(hidden)]
+    pub fn data_bindings(
         &self,
         hosts: &[(usize, usize)],
         meter: &RunMeter,
@@ -256,8 +270,10 @@ impl<'binding, H, R> Profile<'binding, H, R> {
 
 /// Actual native results stay owned and are paired with their current call token.
 pub struct Dispatched<R> {
-    pub(crate) call: CallId,
-    pub(crate) result: R,
+    #[doc(hidden)]
+    pub call: CallId,
+    #[doc(hidden)]
+    pub result: R,
 }
 impl<R> Dispatched<R> {
     #[must_use]
@@ -277,10 +293,14 @@ impl<R> Dispatched<R> {
 /// An owner-bound run/request/profile epoch, never a public integer permit.
 #[derive(Clone, Debug)]
 pub struct CallId {
-    pub(crate) machine: Rc<()>,
-    pub(crate) run: u64,
-    pub(crate) request: u64,
-    pub(crate) profile: u64,
+    #[doc(hidden)]
+    pub machine: Rc<()>,
+    #[doc(hidden)]
+    pub run: u64,
+    #[doc(hidden)]
+    pub request: u64,
+    #[doc(hidden)]
+    pub profile: u64,
 }
 impl PartialEq for CallId {
     fn eq(&self, other: &Self) -> bool {

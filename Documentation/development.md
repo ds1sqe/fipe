@@ -2,7 +2,7 @@
 
 Run commands from the repository root. All Rust crates are members of one
 Cargo workspace with one `Cargo.lock` and `target/` directory. `cargo test`
-selects `fipe`, its 19 pipeline crates and the `fipe-program` facade.
+selects `fipe`, its 20 pipeline crates and the `fipe-program` facade.
 `--workspace` selects all packages, and `-p fipe-cli` (for example) selects
 one. Commands from a member directory still select that member and use the
 shared target directory.
@@ -185,7 +185,7 @@ the archives themselves.
 
 ## Compatibility and support
 
-All 36 workspace packages use a supported Rust floor of **1.98.1**. This is a
+All 37 workspace packages use a supported Rust floor of **1.98.1**. This is a
 chosen support floor, not a claim that it is the oldest compiler that can build
 Fipe. The floor stays fixed through final `0.2.x` patch releases.
 

@@ -36,6 +36,7 @@ dependencies = [
  "fipe-compile",
  "fipe-embed",
  "fipe-hir",
+ "fipe-host-contract",
  "fipe-lex",
  "fipe-library",
  "fipe-lowering",
@@ -139,6 +140,16 @@ name = "fipe-hir"
 version = "0.2.3-dev"
 dependencies = [
  "fipe-base",
+]
+
+[[package]]
+name = "fipe-host-contract"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-base",
+ "fipe-hir",
+ "fipe-semantic",
+ "fipe-value",
 ]
 
 [[package]]

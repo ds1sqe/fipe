@@ -167,6 +167,7 @@ See the [embedding API](Documentation/api/09-embed.md) for sessions and stepping
 | Package | Use it for |
 | --- | --- |
 | `fipe` | Parse, check, compile and evaluate; embed your own host |
+| [`fipe-host-contract`](driver/host-contract/README.md) | Types a host provider builds and receives, without the VM |
 | [`fipe-host`](adaptor/host/host/README.md) | Run scripts with filesystem, arguments, environment and output |
 | [`fipe-cli`](client/fipe/README.md) | Install the `fipe` command |
 | [`fipe-repl-core`](client/repl-core/README.md) / [`fipe-repl`](client/repl/README.md) | Embed a REPL without I/O / use its terminal driver |

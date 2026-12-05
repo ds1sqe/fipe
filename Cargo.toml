@@ -48,7 +48,7 @@ members = [
     "base", "program", "program/hir", "program/value", "program/mir", "program/embed",
     "frontend/ast", "frontend/lex", "frontend/parse", "frontend/format", "frontend/semantic",
     "frontend/lowering", "frontend/capture", "compile", "backend/vm", "driver/check",
-    "driver/library", "driver/session", "driver/analysis", "driver/admit",
+    "driver/library", "driver/session", "driver/analysis", "driver/host-contract", "driver/admit",
     "runtime/native-unit",
 ]
 default-members = [
@@ -56,7 +56,7 @@ default-members = [
     "base", "program", "program/hir", "program/value", "program/mir", "program/embed",
     "frontend/ast", "frontend/lex", "frontend/parse", "frontend/format", "frontend/semantic",
     "frontend/lowering", "frontend/capture", "compile", "backend/vm", "driver/check",
-    "driver/library", "driver/session", "driver/analysis", "driver/admit",
+    "driver/library", "driver/session", "driver/analysis", "driver/host-contract", "driver/admit",
 ]
 resolver = "2"
 
@@ -103,6 +103,7 @@ fipe-check = { version = "=0.2.3-dev", path = "driver/check" }
 fipe-library = { version = "=0.2.3-dev", path = "driver/library" }
 fipe-session = { version = "=0.2.3-dev", path = "driver/session" }
 fipe-analysis = { version = "=0.2.3-dev", path = "driver/analysis" }
+fipe-host-contract = { version = "=0.2.3-dev", path = "driver/host-contract" }
 fipe-admit = { version = "=0.2.3-dev", path = "driver/admit" }
 fipe-native = { version = "=0.2.3-dev", path = "runtime/native-unit" }
 fipe = { version = "=0.2.3-dev", path = "." }

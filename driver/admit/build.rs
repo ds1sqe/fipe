@@ -25,37 +25,39 @@ fn text(digest: &mut sha256::Sha256, bytes: &[u8]) {
     digest.update(bytes);
 }
 
+const DIRECTORIES: [&str; 23] = [
+    "base/src",
+    "program/src",
+    "program/hir/src",
+    "program/value/src",
+    "program/mir/src",
+    "program/embed/src",
+    "frontend/ast/src",
+    "frontend/lex/src",
+    "frontend/parse/src",
+    "frontend/format/src",
+    "frontend/semantic/src",
+    "driver/host-contract/src",
+    "frontend/lowering/src",
+    "frontend/capture/src",
+    "compile/src",
+    "backend/vm/src",
+    "driver/check/src",
+    "driver/library/src",
+    "driver/session/src",
+    "driver/analysis/src",
+    "driver/admit/src",
+    "frontend/semantic/prelude",
+    "driver/library/library",
+];
+
 fn main() {
     let root = env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it");
     let manifest = Path::new(&root);
     let workspace = manifest.join("../..");
-    let directories = [
-        "base/src",
-        "program/src",
-        "program/hir/src",
-        "program/value/src",
-        "program/mir/src",
-        "program/embed/src",
-        "frontend/ast/src",
-        "frontend/lex/src",
-        "frontend/parse/src",
-        "frontend/format/src",
-        "frontend/semantic/src",
-        "frontend/lowering/src",
-        "frontend/capture/src",
-        "compile/src",
-        "backend/vm/src",
-        "driver/check/src",
-        "driver/library/src",
-        "driver/session/src",
-        "driver/analysis/src",
-        "driver/admit/src",
-        "frontend/semantic/prelude",
-        "driver/library/library",
-    ];
     let (root, directories) =
         if workspace.join("driver/admit/build.rs").is_file() {
-            (workspace.as_path(), directories.as_slice())
+            (workspace.as_path(), DIRECTORIES.as_slice())
         } else {
             // A packaged crate hashes its own sources and manifest.
             (manifest, ["src"].as_slice())

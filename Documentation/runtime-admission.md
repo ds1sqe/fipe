@@ -84,8 +84,8 @@ callbacks. `Transport::Scalar` carries only `()`, `Bool`, `Integer`, `F32`,
 `F64` and `String` in every parameter and the result. A generic parameter or
 result of a Scalar entry is checked at dispatch against the actual call.
 
-Sources: [`Entry::new`](../driver/admit/src/admit/profile.rs),
-[`Profile::new`](../driver/admit/src/admit/profile.rs),
+Sources: [`Entry::new`](../driver/host-contract/src/profile.rs),
+[`Profile::new`](../driver/host-contract/src/profile.rs),
 [`CheckedMachine::new`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::prove_calls`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::dispatch`](../driver/admit/src/admit/runtime.rs).
@@ -576,7 +576,7 @@ with.
 
 Sources: [`CheckedMachine::next_stop`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::dispatch`](../driver/admit/src/admit/runtime.rs),
-[`Invocation`](../driver/admit/src/admit/profile.rs),
+[`Invocation`](../driver/host-contract/src/profile.rs),
 [`CheckedMachine::preflight`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::answer`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::reply`](../driver/admit/src/admit/runtime.rs),
@@ -763,7 +763,7 @@ declaration number cannot be turned into an id.
 - An id issued before a replacement stays current for its own call; it does not
   move to the new epoch.
 
-Sources: [`CallId`](../driver/admit/src/admit/profile.rs),
+Sources: [`CallId`](../driver/host-contract/src/profile.rs),
 [`CheckedMachine::current`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::enter`](../driver/admit/src/admit/runtime.rs).
 
