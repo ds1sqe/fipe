@@ -1,6 +1,6 @@
 1591 adaptor/host/host-runtime/src/data.rs
 1097 adaptor/host/host-runtime/tests/engine_clock.rs
-1031 adaptor/host/host/src/lib.rs
+1041 adaptor/host/host/src/lib.rs
 1629 adaptor/host/host/tests/admission_transfer.rs
 5616 backend/codegen-x64-elf/tests/equivalence.rs
 1252 backend/vm/src/vm/calls.rs

@@ -264,7 +264,8 @@ fn parse_declarations(sources: &[(&str, &str)]) -> Declarations {
 /// catch.
 #[must_use]
 pub fn interface() -> Interface {
-    SourceProfile::Legacy.interface(None)
+    Interface::check(&declarations(), &[], Limits::default())
+        .unwrap_or_else(|error| panic!("the Legacy interface: {error:?}"))
 }
 
 /// Why a checked run was refused before any effect or output.
@@ -292,7 +293,8 @@ pub struct Refused {
 /// The std host over runs: its policy, the script's arguments, the
 /// resources `sys.lookup` numbered and the current run's output.
 pub struct Host {
-    policy: Policy,
+    #[doc(hidden)]
+    pub policy: Policy,
     args: Vec<String>,
     resources: Vec<PathBuf>,
     /// The output of the run in progress, or the last one; empty so
@@ -301,19 +303,23 @@ pub struct Host {
     /// Where [`Host::flush`] writes the success and error output.
     streams: Option<(Box<dyn Write>, Box<dyn Write>)>,
     /// The first stream failure; only explicit replacement writers repair it.
-    output_error: Option<Box<(io::ErrorKind, String)>>,
+    #[doc(hidden)]
+    pub output_error: Option<Box<(io::ErrorKind, String)>>,
     /// [`Host::profile`] of each [`SourceProfile`]'s interface, built
     /// by the first checked run of a script of that profile. Nothing
     /// invalidates them: the declarations are compiled in, so every
     /// build would be equal, and a profile is immutable.
-    profiles: [OnceCell<Rc<Profile<'static, Self, Reply>>>; 3],
+    #[doc(hidden)]
+    pub profiles: [OnceCell<Rc<Profile<'static, Self, Reply>>>; 3],
     /// The time grants and the clock `time_effects` reads.
-    time: time::Time,
+    #[doc(hidden)]
+    pub time: time::Time,
     /// What the `environment` rows answer; see [`Host::with_environment`].
     environment: Environment,
     /// Where the profiles' interfaces are reused from; see
     /// [`Host::with_cache`].
-    cache: Option<Cache>,
+    #[doc(hidden)]
+    pub cache: Option<PathBuf>,
 }
 
 impl Host {
@@ -416,7 +422,7 @@ impl Host {
     #[must_use]
     pub fn with_cache(mut self, cache: Cache) -> Self {
         self.policy = self.policy.deny_canonical(cache.root().to_path_buf());
-        self.cache = Some(cache);
+        self.cache = Some(cache.root);
         self
     }
 
@@ -611,7 +617,11 @@ impl Host {
         let source = script.profile;
         let profile =
             Rc::clone(self.profiles[source as usize].get_or_init(|| {
-                let store = self.cache.as_ref().map(|cache| cache as _);
+                let cache = self
+                    .cache
+                    .as_ref()
+                    .map(|root| Cache { root: root.clone() });
+                let store = cache.as_ref().map(|cache| cache as _);
                 Rc::new(bound(Self::profile, source.interface(store), || {
                     source.interface(None)
                 }))

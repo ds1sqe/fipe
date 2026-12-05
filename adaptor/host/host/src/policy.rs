@@ -43,7 +43,9 @@ impl Policy {
     }
 
     /// As [`Policy::deny`], for a directory already canonical.
-    pub(crate) fn deny_canonical(mut self, dir: PathBuf) -> Self {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn deny_canonical(mut self, dir: PathBuf) -> Self {
         self.deny = Some(dir);
         self
     }

@@ -66,7 +66,7 @@ impl error::Error for CacheError {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cache {
     /// The canonical root; entries live under `<root>/v1/`.
-    root: PathBuf,
+    pub(super) root: PathBuf,
 }
 
 impl Cache {
