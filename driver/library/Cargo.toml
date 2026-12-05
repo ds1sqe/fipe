@@ -15,6 +15,7 @@ fipe-lex.workspace = true
 fipe-parse.workspace = true
 fipe-semantic.workspace = true
 fipe-check.workspace = true
+fipe-host-contract.workspace = true
 
 [dev-dependencies]
 fipe-hir.workspace = true

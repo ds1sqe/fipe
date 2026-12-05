@@ -324,6 +324,7 @@ dependencies = [
  "fipe-check",
  "fipe-embed",
  "fipe-hir",
+ "fipe-host-contract",
  "fipe-lex",
  "fipe-lowering",
  "fipe-parse",

@@ -2,28 +2,7 @@
 
 use super::Source;
 
-/// Original Host type and effect declarations, in required registration order.
-///
-/// Register each `(namespace, text)` with [`crate::decl::Declarations::module`]
-/// before preparing [`SOURCES`]: `time_types` first, then `time_effects`, whose
-/// signatures import those types. Registration grants no effects.
-pub const DECLARATIONS: &[(&str, &str)] = &[
-    (
-        "time_types",
-        "pub type Duration: Integer where 0 <= self, self <= 18446744073709551615
-pub type Timestamp: Integer where -9223372036854775808 <= self, self <= 9223372036854775807
-pub type resource Instant
-pub type Error: Eq & Show { Range, Overflow, Order, Domain, Retired, Denied, Unavailable, ClockRollback, Provider }",
-    ),
-    (
-        "time_effects",
-        "use time_types.[Duration, Timestamp, Instant, Error]
-pub monotonic_now: () -> Result<Instant, Error>
-pub wall_now: () -> Result<Timestamp, Error>
-pub elapsed: Instant -> Instant -> Result<Duration, Error>
-pub sleep: Duration -> Result<(), Error>",
-    ),
-];
+pub use fipe_host_contract::declarations::time::DECLARATIONS;
 
 /// The time-only `std` facade and its ordinary Fipe implementation.
 ///

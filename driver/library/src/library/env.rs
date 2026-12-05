@@ -2,19 +2,7 @@
 
 use super::{path, Binding, Source};
 
-/// Register the environment namespace with [`crate::decl::Declarations::module`]
-/// before preparing either source profile.
-pub const DECLARATIONS: &[(&str, &str)] = &[(
-    "environment",
-    "pub type Error: Eq & Show {
-    Unavailable, Denied, InvalidName, InvalidText,
-    InvalidPath, LimitExceeded, ProviderFailure
-}
-pub args: () -> Result<Vec<String>, Error>
-pub get: String -> Result<Maybe<String>, Error>
-pub vars: () -> Result<Vec<String * String>, Error>
-pub cwd: () -> Result<String, Error>",
-)];
+pub use fipe_host_contract::declarations::env::DECLARATIONS;
 
 /// The environment facade, including the wrapper that parses the supplied cwd.
 pub const ENV: Source<'static> = Source {

@@ -26,6 +26,9 @@
 //! });
 //! assert!(Profile::new(interface, vec![entry], ProfileLimits::default()).is_ok());
 //! ```
+//!
+//! The [`declarations`] module holds the standard library's time, io and
+//! environment effect declarations.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -39,6 +42,7 @@ use fipe_hir::hir;
 use fipe_semantic::{infer, resolve};
 use fipe_value::value;
 
+pub mod declarations;
 pub mod profile;
 
 /// The checked declarations a profile is built against.

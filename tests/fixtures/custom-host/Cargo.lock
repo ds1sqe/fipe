@@ -167,6 +167,7 @@ dependencies = [
  "fipe-ast",
  "fipe-base",
  "fipe-check",
+ "fipe-host-contract",
  "fipe-lex",
  "fipe-parse",
  "fipe-semantic",
