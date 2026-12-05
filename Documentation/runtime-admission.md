@@ -754,8 +754,11 @@ serialized wire length.
 A `CallId` binds four things: the machine that issued it, the run, the request
 within that run, and the profile epoch. Two ids are equal only when all four
 match, and the machine part compares by owner identity, so an id with equal
-numbers from another machine is still foreign. Its fields are private: a
-declaration number cannot be turned into an id.
+numbers from another machine is still foreign. Its fields are hidden from the
+documentation and are outside the supported API. They are public only so that
+`fipe-admit` can issue ids across the package boundary. Their visibility is to
+be narrowed in 0.2.6. Supported code obtains a `CallId` only from an issued
+call.
 
 - Each request gets a fresh id; a finished call's id is never current again.
 - A new `begin` starts a new run. The epoch advances when a run begins under a

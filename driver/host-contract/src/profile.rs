@@ -28,8 +28,13 @@ type Handler<'binding, H, R> =
 type Projection<'call> =
     dyn FnMut(&[ResourceStep]) -> Result<ResourceType, ResourceError> + 'call;
 
-/// The actual call's private, current argument/result/witness projection.
-/// A declaration number alone cannot construct an invocation.
+/// The actual call's current argument/result/witness projection.
+///
+/// Its fields are hidden from the documentation and are outside the supported
+/// API. They are public only so that `fipe-admit` can build an invocation
+/// across the package boundary. Their visibility is to be narrowed in 0.2.6.
+/// In supported code, a handler receives an invocation only from the checked
+/// machine's dispatch.
 pub struct Invocation<'call> {
     #[doc(hidden)]
     pub declaration: usize,
@@ -290,7 +295,12 @@ impl<R> Dispatched<R> {
     }
 }
 
-/// An owner-bound run/request/profile epoch, never a public integer permit.
+/// An owner-bound run/request/profile epoch.
+///
+/// Its fields are hidden from the documentation and are outside the supported
+/// API. They are public only so that `fipe-admit` can issue ids across the
+/// package boundary. Their visibility is to be narrowed in 0.2.6.
+/// Supported code obtains a `CallId` only from an issued call.
 #[derive(Clone, Debug)]
 pub struct CallId {
     #[doc(hidden)]
