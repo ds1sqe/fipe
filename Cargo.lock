@@ -254,9 +254,19 @@ dependencies = [
 name = "fipe-ffi"
 version = "0.2.3-dev"
 dependencies = [
- "fipe",
+ "fipe-base",
+ "fipe-check",
  "fipe-codegen-llvm",
  "fipe-codegen-x64-elf",
+ "fipe-embed",
+ "fipe-hir",
+ "fipe-host-contract",
+ "fipe-lex",
+ "fipe-mir",
+ "fipe-parse",
+ "fipe-semantic",
+ "fipe-value",
+ "fipe-vm",
 ]
 
 [[package]]

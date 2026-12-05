@@ -1,9 +1,7 @@
 //! Borrow scalar arguments and copy scalar replies; no resource/tree conversion.
 use crate::{abi, Error};
-use fipe::{
-    hir::Type,
-    value::{Prelude, Value},
-};
+use fipe_hir::hir::Type;
+use fipe_value::value::{Prelude, Value};
 use std::mem::{align_of, size_of};
 
 /// Pointer provenance and allocation validity remain the provider's obligation.

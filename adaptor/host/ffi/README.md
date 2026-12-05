@@ -28,7 +28,8 @@ are contract errors.
 ## Checked path
 
 `Provider::bind(&self, &Interface, &[&str])` turns the named members of the
-provider's module into `fipe::admit` profile entries for a
+provider's module into profile entries
+(`fipe_host_contract::profile::Entry`, also `fipe::admit::Entry`) for a
 `CheckedMachine`. Each entry's handler borrows this exact `Provider` and calls
 `Provider::call_invocation(&self, &Invocation)`, so a run admitted against the
 profile is served by this descriptor: the `H` passed to `dispatch` is ignored,

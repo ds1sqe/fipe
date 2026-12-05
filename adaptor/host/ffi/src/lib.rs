@@ -12,15 +12,17 @@
 pub mod abi;
 mod values;
 
-use fipe::{
-    admit::{self, Entry, Interface, Invocation, Transport},
+use fipe_base::meter::interface;
+use fipe_embed::embed::Request;
+use fipe_hir::hir::{Tables, Type};
+use fipe_host_contract::profile::{Entry, Invocation, Transport};
+use fipe_host_contract::Interface;
+use fipe_semantic::{
     decl::{self, Declarations},
-    embed::Request,
-    hir::{Tables, Type},
     resolve::Origin,
     types,
-    value::{Prelude, Value},
 };
+use fipe_value::value::{Prelude, Value};
 use std::{ffi::c_void, fmt, marker::PhantomData, rc::Rc};
 
 /// A provider registration, conversion, or invocation failure.
@@ -211,7 +213,7 @@ impl<'a> Provider<'a> {
     ) -> Result<Vec<Binding<'p, H>>, Error> {
         let mut own = Declarations::new();
         self.register(&mut own)?;
-        let own = Interface::check(&own, &[], admit::Limits::default())
+        let own = Interface::check(&own, &[], interface::Limits::default())
             .map_err(|_| {
                 Error::Contract("provider declarations do not check")
             })?;
@@ -250,7 +252,7 @@ impl<'a> Provider<'a> {
                 own.compatible(
                     interface,
                     &[selector],
-                    admit::Limits::default(),
+                    interface::Limits::default(),
                 )
                 .map_err(|_| {
                     Error::Contract(

@@ -9,11 +9,21 @@ repository.workspace = true
 include = ["/src/**", "/include/**", "/README.md", "/examples/**", "/LICENSE-*"]
 
 [dependencies]
-fipe.workspace = true
+fipe-base.workspace = true
+fipe-hir.workspace = true
+fipe-value.workspace = true
+fipe-semantic.workspace = true
+fipe-embed.workspace = true
+fipe-host-contract.workspace = true
 
 [dev-dependencies]
+fipe-check.workspace = true
 fipe-codegen-x64-elf.workspace = true
 fipe-codegen-llvm.workspace = true
+fipe-lex.workspace = true
+fipe-mir.workspace = true
+fipe-parse.workspace = true
+fipe-vm.workspace = true
 
 [lints.clippy]
 excessive_nesting = "warn"

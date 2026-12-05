@@ -1,17 +1,15 @@
 //! Rust callbacks exercise the scalar C ABI; external C/backend proof is separate.
-use fipe::{
-    check,
-    decl::Declarations,
-    embed::{Outcome, Reply, Request},
-    hir::Type,
-    lex::lex,
-    mir::Program,
-    parse::parse,
-    token::Magnitude,
-    value::{Reason, Value},
-    vm::{Fault, Machine},
-};
+use fipe_base::token::Magnitude;
+use fipe_check::check;
+use fipe_embed::embed::{Outcome, Reply, Request};
 use fipe_ffi::{abi, Error, Provider};
+use fipe_hir::hir::Type;
+use fipe_lex::lex::lex;
+use fipe_mir::mir::Program;
+use fipe_parse::parse::parse;
+use fipe_semantic::decl::Declarations;
+use fipe_value::value::{Reason, Value};
+use fipe_vm::vm::{Fault, Machine};
 use std::{cell::Cell, ffi::c_void, mem::size_of};
 
 thread_local! {
@@ -540,7 +538,7 @@ fn nonfinite_float_arguments_are_rejected_before_invocation() {
 }
 
 fn genuine_resource(program: &Program) -> Value {
-    use fipe::value::resource::{ResourceDomain, ResourceType};
+    use fipe_value::value::resource::{ResourceDomain, ResourceType};
     use std::rc::Rc;
 
     let ty =

@@ -58,12 +58,12 @@ packages. Packages on the same line can be published in any order.
 4. `fipe-mir`, `fipe-parse`
 5. `fipe-codegen-core`, `fipe-compile`, `fipe-embed`, `fipe-format`, `fipe-semantic`
 6. `fipe-capture`, `fipe-codegen-llvm`, `fipe-codegen-x64-elf`, `fipe-host-contract`, `fipe-lowering`, `fipe-program`, `fipe-vm`
-7. `fipe-check`
+7. `fipe-check`, `fipe-ffi`
 8. `fipe-analysis`, `fipe-library`
 9. `fipe-session`
 10. `fipe-admit`
 11. `fipe`, `fipe-repl-core`
-12. `fipe-ffi`, `fipe-host-runtime`, `fipe-repl`
+12. `fipe-host-runtime`, `fipe-repl`
 13. `fipe-host`
 14. `fipe-dap`, `fipe-lsp`, `fipe-native`
 15. `fipe-cli`, `fipe-native-runtime`
@@ -84,7 +84,8 @@ Versioned dev-dependencies can name a package on the same or a later
 line: `tree-sitter-fipe` (line 1) names `fipe-base`, `fipe-ast`,
 `fipe-lex` and `fipe-parse`; `fipe-codegen-x64-elf` (line 6) names
 `fipe-codegen-llvm`, `fipe-vm`, `fipe-check`, `fipe-library` and
-`fipe-session`; `fipe-codegen-llvm` (line 6) names `fipe-check`; and
+`fipe-session`; `fipe-codegen-llvm` (line 6) names `fipe-check`;
+`fipe-ffi` (line 7) names `fipe-check`; and
 `fipe-repl-core` (line 11) names `fipe-host`. `scripts/ci.sh package`
 does not exercise the order: it packages the whole workspace in one
 `cargo package --workspace` run and compiles the shipped tests with

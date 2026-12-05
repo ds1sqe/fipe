@@ -163,11 +163,11 @@ reviewed delivery requires explicit authorization.
 
 The `fipe` facade re-exports modules from its pipeline crates and depends on
 nothing else.
-`fipe-ffi`, `fipe-host` and `fipe-host-runtime` depend directly on `fipe`.
+`fipe-host` and `fipe-host-runtime` depend directly on `fipe`.
 The `fipe-program` facade, `fipe-codegen-core`, both code generators,
-`fipe-cli`, `fipe-dap`, `fipe-lsp`, `fipe-native`, `fipe-native-runtime`,
-`fipe-repl` and `fipe-repl-core` name pipeline crates directly, as do the Rust
-tests in `tree-sitter-fipe`.
+`fipe-cli`, `fipe-dap`, `fipe-ffi`, `fipe-lsp`, `fipe-native`,
+`fipe-native-runtime`, `fipe-repl` and `fipe-repl-core` name pipeline crates
+directly, as do the Rust tests in `tree-sitter-fipe`.
 
 `fipe-native` holds the native unit codec and the `fipe-native build`
 binary. Both code generators and the native runtime use `fipe-codegen-core`
