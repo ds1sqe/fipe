@@ -1,7 +1,9 @@
-//! The full Carried resource price, copied from `src/value/typework.rs`
-//! (type copies), `src/vm/resource.rs` (selection and frozen expectations),
-//! `src/value/current.rs` (packed metadata), `src/vm/fits.rs` (receiver
-//! fitting) and `src/vm/dispatch.rs` (charged selection and unpacking).
+//! The full Carried resource price, copied from
+//! `program/value/src/value/typework.rs` (type copies),
+//! `backend/vm/src/vm/resource.rs` (selection and frozen expectations),
+//! `program/value/src/value/current.rs` (packed metadata),
+//! `backend/vm/src/vm/fits.rs` (receiver fitting) and
+//! `backend/vm/src/vm/dispatch.rs` (charged selection and unpacking).
 //! Each function pays what the VM's `Work` pays where
 //! `charges_resources` holds; the admission meter and transfer layout do
 //! not exist natively, so only `pay` and `layout_pay` are copied.

@@ -47,7 +47,7 @@
 1190 language-support/tree-sitter/tests/oracle.rs
 2033 runtime/native-unit/src/codec.rs
 1306 runtime/native/src/ops/calls.rs
-1900 runtime/native/src/ops/priced.rs
+1902 runtime/native/src/ops/priced.rs
 1135 tests/admission_incomplete.rs
 1143 tests/check/binding.rs
 1277 tests/check/casts.rs

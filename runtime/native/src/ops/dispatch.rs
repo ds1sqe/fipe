@@ -1,7 +1,7 @@
-//! Run-time dispatch, copied from `src/mir/dispatch.rs` (a row by a
+//! Run-time dispatch, copied from `program/mir/src/mir/dispatch.rs` (a row by a
 //! concrete type or by a head meaning, a type's parameters bound or its
 //! fixed session meanings substituted: the witness substitution) and
-//! `src/vm/dispatch.rs` (a row by a witness or by a value's tag, a
+//! `backend/vm/src/vm/dispatch.rs` (a row by a witness or by a value's tag, a
 //! packed receiver unpacked).
 use super::Ctx;
 use fipe_hir::hir::{self, Type};

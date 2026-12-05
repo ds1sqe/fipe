@@ -1,8 +1,8 @@
-//! The callees, copied from `src/vm/calls.rs` (the callee kinds, a
+//! The callees, copied from `backend/vm/src/vm/calls.rs` (the callee kinds, a
 //! selected row, eval/apply of a function value with its guards, a
-//! definition's invocation), `src/vm/step.rs` (a call terminator) and
-//! `src/vm.rs` (a host call and its reply). Where the VM pushes a frame
-//! and waits for its value, the runtime calls machine code, which
+//! definition's invocation), `backend/vm/src/vm/step.rs` (a call terminator)
+//! and `backend/vm/src/vm.rs` (a host call and its reply). Where the VM pushes
+//! a frame and waits for its value, the runtime calls machine code, which
 //! returns it.
 use super::{
     dispatch, fail, fits, immediate, operands, pay, predicates, priced, walk,

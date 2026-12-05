@@ -4,8 +4,9 @@
 //! part. Limits are the host's; a parameter or a function type admits
 //! any value of its kind after rejecting genuine carriers, an opaque type
 //! any such data the Host could build.
-//! Ordinary shape checking is copied from `src/vm/fits.rs`; native execution
-//! remains resource-free, including a function's captures and filled spots.
+//! Ordinary shape checking is copied from `backend/vm/src/vm/fits.rs`; native
+//! execution remains resource-free, including a function's captures and filled
+//! spots.
 use fipe_hir::hir;
 use fipe_value::value::{Meaning, Prelude, Reason, Value};
 use std::rc::Rc;

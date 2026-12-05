@@ -1,8 +1,8 @@
-//! Entries at run time, copied from `src/vm/entries.rs` and the `Enter`
-//! statement of `src/vm/step.rs`: an entry tests each component its
-//! path reaches from the value, in order, by the entry's predicate; a
-//! function value meeting a function entry in a local is not tested but
-//! rebuilt with guards, which each of its calls tests.
+//! Entries at run time, copied from `backend/vm/src/vm/entries.rs` and the
+//! `Enter` statement of `backend/vm/src/vm/step.rs`: an entry tests each
+//! component its path reaches from the value, in order, by the entry's
+//! predicate; a function value meeting a function entry in a local is not
+//! tested but rebuilt with guards, which each of its calls tests.
 use super::{predicates, Ctx, Faulted, Frame, Site};
 use fipe_hir::hir::{self, Projection};
 use fipe_mir::mir::{Operand, Statement};

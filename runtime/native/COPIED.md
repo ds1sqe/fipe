@@ -1,11 +1,12 @@
 # Copied VM operations
 
 The runtime copies the VM operations its generated code calls, one VM
-family per file of `src/ops/`; the crate's API is unchanged. Each row
-names a copy, the crate file it copies from, and the FNV-1a 64 hash of
-that file's text when the copy was last reviewed. `tests/drift.rs`
-hashes each source and fails when one changed: review the copy against
-the change, then re-bless with `FIPE_BLESS=1 cargo test --test drift`.
+family per file of `src/ops/`; the pipeline crates' APIs are unchanged.
+Each row names a copy, the pipeline-crate file it copies from, and the
+FNV-1a 64 hash of that file's text when the copy was last reviewed.
+`tests/drift.rs` hashes each source and fails when one changed: review
+the copy against the change, then re-bless with
+`FIPE_BLESS=1 cargo test --test drift`.
 
 A row marked *rewritten* is no copy of the VM's code: what the VM does
 as a native frame resumed with each value it waits on is plain
@@ -63,6 +64,15 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/priced.rs` | `program/value/src/value/resource.rs` | `dadcbe6b2c54dbcb` | data-only traversal of shared values and its visit and edge charges |
 | `src/ops/priced.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | the remaining budget available for resource work |
 | `src/ops/priced.rs` | `backend/vm/src/vm/assign.rs` | `562c42a4269bea2b` | validation of a packed field receiver before reading its payload |
+
+The reviews below are records of their time and keep the paths of the
+single `fipe` crate they were written against: `src/vm.rs` and `src/vm/`
+are now `backend/vm/src/vm.rs` and `backend/vm/src/vm/`, and
+`src/value/` is now `program/value/src/value/`.
+`src/compile/dispatch.rs` is now `compile/src/compile/dispatch.rs`; the
+selection code its rows watched moved to
+`program/mir/src/mir/dispatch.rs`. `src/ops/` and `src/abi.rs` are this
+crate's own paths.
 
 ## VM lifecycle/context review (2026-10-23)
 

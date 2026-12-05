@@ -1,4 +1,4 @@
-//! The budget, copied from `src/vm/budget.rs`: a block pays for its
+//! The budget, copied from `backend/vm/src/vm/budget.rs`: a block pays for its
 //! nodes when it opens, a native for its size before it acts; what
 //! cannot be paid Faults `Budget` at the first node that cannot be
 //! paid.

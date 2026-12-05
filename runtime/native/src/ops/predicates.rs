@@ -1,5 +1,5 @@
 //! A predicate run over one value, rewritten as plain recursion from
-//! `src/vm/predicates.rs`: `All` and `Any` short-circuit in order, a
+//! `backend/vm/src/vm/predicates.rs`: `All` and `Any` short-circuit in order, a
 //! limit test is its body, called with the value; the division test
 //! costs one unit, paid where the VM's run owes it, before the call or
 //! the verdict that follows.

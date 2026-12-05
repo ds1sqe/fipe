@@ -1,4 +1,4 @@
-//! The casts' rows, copied from `src/vm/casts.rs`: a number exact or
+//! The casts' rows, copied from `backend/vm/src/vm/casts.rs`: a number exact or
 //! `NotExact`, a reader's result unwrapped, text to bytes, and the rows
 //! that pass the value.
 use fipe_base::token::Magnitude;

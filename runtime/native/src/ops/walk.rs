@@ -1,7 +1,8 @@
 //! Structural walks that may meet a written member, copied from
-//! `src/vm/walk.rs` (equality, order and display of a value by its tag)
-//! and `src/vm/defaults.rs` (the default of a type), with the lookup
-//! of a written row by a type or a value's tag from `src/vm/pending.rs`.
+//! `backend/vm/src/vm/walk.rs` (equality, order and display of a value by its
+//! tag) and `backend/vm/src/vm/defaults.rs` (the default of a type), with the
+//! lookup of a written row by a type or a value's tag from
+//! `backend/vm/src/vm/pending.rs`.
 //! Each walks with the VM's explicit work stack; where the VM calls a
 //! written member and resumes with its answer, the walk calls machine
 //! code and continues with the value it returns.

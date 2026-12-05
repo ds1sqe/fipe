@@ -1,7 +1,7 @@
 //! What the generated code does with locals beyond copying them, copied
-//! from `src/vm/assign.rs` (an rvalue into a local) and `src/vm/step.rs`
-//! (a field read, a switch's key, a global read before the step that
-//! reads it).
+//! from `backend/vm/src/vm/assign.rs` (an rvalue into a local) and
+//! `backend/vm/src/vm/step.rs` (a field read, a switch's key, a global read
+//! before the step that reads it).
 use super::{
     calls, casts, dispatch, fail, pay, predicates, priced, Ctx, Faulted, Frame,
     Site,

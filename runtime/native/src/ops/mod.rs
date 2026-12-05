@@ -1,7 +1,7 @@
 //! The VM operations the generated code calls, copied one family per
-//! file (`COPIED.md` lists the crate sources and their hashes), over
-//! the run's state: what `vm::Machine` keeps besides its frames, which
-//! are the machine stack's here.
+//! file (`COPIED.md` lists their sources in the pipeline crates and their
+//! hashes), over the run's state: what `vm::Machine` keeps besides its frames,
+//! which are the machine stack's here.
 //!
 //! An operation that calls back into the program (a body, a function
 //! value, a written member) enters machine code through

@@ -1,7 +1,7 @@
-//! What each native does, copied from `src/vm/immediate.rs`: the value
-//! at once, or for a native that calls back into the program (`map`, a
-//! walk meeting a written member), the rewrite in `higher` or `walk`
-//! that calls machine code for each value it needs.
+//! What each native does, copied from `backend/vm/src/vm/immediate.rs`: the
+//! value at once, or for a native that calls back into the program (`map`, a
+//! walk meeting a written member), the rewrite in `higher` or `walk` that calls
+//! machine code for each value it needs.
 use super::{
     calls, fail, higher, natives::Native, natives::Of, walk, Ctx, Faulted,
 };
@@ -25,7 +25,7 @@ pub const fn is_float(value: &Value) -> bool {
 }
 
 /// Whether a value is a leaf no written member can be met under
-/// (`src/vm/step.rs`).
+/// (`backend/vm/src/vm/step.rs`).
 pub const fn leaf(value: &Value) -> bool {
     !matches!(
         value,

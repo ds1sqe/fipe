@@ -334,8 +334,8 @@ fn time<T>(runs: usize, mut run: impl FnMut() -> T) -> f64 {
             .collect(),
     )
 }
-// The design's U1 gates, measured in release only:
-// `cargo test --release --lib -- --ignored --nocapture admit::cache`.
+// The design's U1 gates, measured in release only: `cargo test
+// --release -p fipe-admit --lib -- --ignored --nocapture admit::cache`.
 #[test]
 #[ignore = "release measurement of the cache gates"]
 #[expect(

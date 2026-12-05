@@ -1,5 +1,5 @@
-//! The natives' table, copied from `src/vm/natives.rs`: the prelude's
-//! operations, chosen once per tables by label and, where a label is
+//! The natives' table, copied from `backend/vm/src/vm/natives.rs`: the
+//! prelude's operations, chosen once per tables by label and, where a label is
 //! shared, by the declared type; and the dispatch members a walk by tag
 //! consults.
 use fipe_hir::hir;
