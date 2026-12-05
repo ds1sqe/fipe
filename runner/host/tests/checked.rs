@@ -5,18 +5,18 @@
 mod common;
 
 use common::{Shared, Temp};
-use fipe::{
-    admit::{
-        CheckedMachine, Executable, Interface, Limits, ProducerLimits,
-        RunError, RunLimits,
-    },
-    check,
-    value::Reason,
-    vm::Fault,
+use fipe_admit::admit::{
+    CheckedMachine, Executable, Interface, Limits, ProducerLimits, RunError,
+    RunLimits,
 };
-use fipe_host::{
-    cache::Cache, load, load_checked, Host, Policy, Refusal, Refused,
+use fipe_check::check;
+use fipe_host::{Host, Policy};
+use fipe_host_runner::{
+    cache::Cache, load, load_checked, HostRun, Refusal, Refused,
 };
+use fipe_value::value;
+use fipe_value::value::Reason;
+use fipe_vm::vm::Fault;
 use std::{
     cell::Cell,
     fs,
@@ -456,7 +456,7 @@ impl Write for Failing {
     }
 }
 
-fn host_fault(result: &Result<fipe::value::Value, Fault>) -> &str {
+fn host_fault(result: &Result<value::Value, Fault>) -> &str {
     match result {
         Err(Fault {
             reason: Reason::Host(message),

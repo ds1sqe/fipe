@@ -16,7 +16,7 @@ examples in this checkout, see the
 | --- | --- | --- |
 | Evaluate checked pure code | `fipe` alone | There are no declared Host effects. |
 | Expose application or Kernel operations | `fipe` alone, your declarations and request driver | Your Host owns payloads, permissions, output and cleanup. |
-| Run scripts against files, arguments and environment | Optional `fipe-host` (Standard) | Its documented OS operations, sink and policy apply. |
+| Run scripts against files, arguments and environment | `fipe-host-runner` with `fipe-host` (Standard) | Its documented OS operations, sink and policy apply. |
 | An input loop without terminal I/O, or the source-continuation query | Optional `fipe-repl-core` | Your driver handles its request and boundary tokens. |
 
 Core and the embedding contract are `no_std` + `alloc`. Standard is an alternative
@@ -198,11 +198,11 @@ missing target components are prerequisites, not passing checks.
 ## When you need Standard or a REPL
 
 For an application that wants the existing filesystem/environment/arguments host,
-use the [Standard runner and policy](../adaptor/host/host/README.md), with matching package
-versions. It supplies `load_checked`, `Policy` and `Host::run`, which proves a run
-before its first effect (`load` and `Host::run_trusted` stay as the legacy trusted
-path); a custom Kernel does not need
-to adopt its modules or write policy. This walkthrough intentionally declares its
+use matching versions of the [runner](../runner/host/README.md) and the
+[provider](../adaptor/host/host/README.md). The provider supplies `Policy`.
+The runner supplies `load_checked` and `HostRun::run`, which proves a run
+before its first effect. Trusted callers can use `load` and `HostRun::run_trusted`. A custom Kernel supplies its own modules and write policy.
+This walkthrough intentionally declares its
 own `text.open` and `client.open`. Only `prelude` and `commands` are reserved.
 
 For a REPL, [repl-core](../client/repl-core/README.md) is an optional no-I/O facility.

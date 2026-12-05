@@ -1,4 +1,5 @@
 use super::*;
+use fipe_host_runner::PrepareProfile;
 use std::cell::Cell;
 
 /// A store over `inner` that counts what a check finds, misses and

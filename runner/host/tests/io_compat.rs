@@ -1,14 +1,13 @@
 //! Legacy byte completion through Standard's streams and file commands.
-use fipe::{
-    admit::{
-        CheckedMachine, CheckedSession, Limits, ProducerLimits, RunLimits,
-    },
-    check,
-    embed::{Outcome, Reply},
-    session::Session,
-    vm::Machine,
+use fipe_admit::admit::{
+    CheckedMachine, CheckedSession, Limits, ProducerLimits, RunLimits,
 };
-use fipe_host::{declarations, interface, load, load_checked, Host, Policy};
+use fipe_check::check;
+use fipe_embed::embed::{Outcome, Reply};
+use fipe_host::{declarations, interface, Host, Policy};
+use fipe_host_runner::{load, load_checked, HostRun};
+use fipe_session::session::Session;
+use fipe_vm::vm::Machine;
 use std::{
     cell::RefCell,
     collections::VecDeque,
@@ -301,7 +300,7 @@ fn run(
                 panic!("no file module")
             };
             assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-            let program = fipe::check::program(report.unit.as_ref().unwrap());
+            let program = check::program(report.unit.as_ref().unwrap());
             let mut outcome = machine.run(&program);
             while let Outcome::Request(request) = outcome {
                 let reply = if let Err(error) = host.flush() {

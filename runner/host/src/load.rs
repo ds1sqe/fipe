@@ -1,14 +1,16 @@
 //! A script and the file modules it `use`s, read, checked against the
 //! std host's declarations and compiled.
-use crate::SourceProfile;
-use fipe::{
-    admit::{Executable, Limits, PrepareError, ProducerLimits, Store},
-    ast::{Entry, Module},
-    check::{self, Standalone},
-    lex::lex,
-    parse::parse,
-    token::{Source, Span},
+use crate::PrepareProfile;
+use fipe_admit::admit::{
+    Executable, Limits, PrepareError, ProducerLimits, Store,
 };
+use fipe_ast::ast::{Entry, Module};
+use fipe_base::token::{Source, Span};
+use fipe_check::check::{self, Standalone};
+use fipe_host::{declarations, SourceProfile};
+use fipe_lex::lex::lex;
+use fipe_parse::parse::parse;
+use fipe_semantic::{decl, resolve};
 use std::{
     fmt, fs, io,
     path::{Path, PathBuf},
@@ -25,7 +27,7 @@ pub struct Script {
 
 /// A script checked for the guarded runtime: its [`Executable`], as
 /// [`Executable::check_script`] produces it, run by
-/// [`Host::run`](crate::Host::run).
+/// [`HostRun::run`](crate::HostRun::run).
 pub struct CheckedScript {
     pub(crate) executable: Executable,
     /// The source of each namespace a Fault may name, as [`Script::sources`].
@@ -118,7 +120,7 @@ pub fn load(path: &Path) -> Result<Script, LoadError> {
     let graph = Graph::read(path)?;
     let program = Standalone::check(
         &graph.main,
-        &crate::declarations(),
+        &declarations(),
         &graph.modules,
         check::Options::default(),
         Some(&graph.home),
@@ -206,7 +208,7 @@ fn checked(
             &graph.entry.text,
             &graph.home,
             files,
-            &crate::declarations(),
+            &declarations(),
             check::Options::default(),
             Limits::default(),
             ProducerLimits::default(),
@@ -215,7 +217,7 @@ fn checked(
             &graph.entry.text,
             &graph.home,
             files,
-            &crate::declarations(),
+            &declarations(),
             check::Options::default(),
             Limits::default(),
             ProducerLimits::default(),
@@ -350,7 +352,7 @@ impl Graph {
         graph.discover(
             graph.home.clone(),
             path.to_path_buf(),
-            fipe::resolve::imported_modules(&graph.main),
+            resolve::imported_modules(&graph.main),
         )?;
         Ok(graph)
     }
@@ -409,7 +411,7 @@ impl Graph {
         // The owner's imports of the profile's library resolve too.
         let mut modules = self.profile.library_modules();
         modules.extend_from_slice(&self.modules);
-        let (prior, errors) = fipe::resolve::resolve_partial_at(
+        let (prior, errors) = resolve::resolve_partial_at(
             module,
             &self.profile.declarations(),
             &modules,
@@ -430,7 +432,7 @@ impl Graph {
                     .collect(),
             ));
         }
-        let roots = fipe::resolve::imported_modules_after(fragment, &prior);
+        let roots = resolve::imported_modules_after(fragment, &prior);
         let mut overlay = self.clone();
         overlay.discover(file.stem.clone(), file.path.clone(), roots)?;
         Ok(overlay)
@@ -464,7 +466,7 @@ impl Graph {
                     }
                     continue;
                 }
-                let Some(stem) = fipe::resolve::module_key(Some(&owner), &root)
+                let Some(stem) = resolve::module_key(Some(&owner), &root)
                 else {
                     continue;
                 };
@@ -486,7 +488,7 @@ impl Graph {
                 pending.push((
                     stem.clone(),
                     file.clone(),
-                    fipe::resolve::imported_modules(&module),
+                    resolve::imported_modules(&module),
                 ));
                 self.modules.push((stem.clone(), module));
                 self.files.push(File {
@@ -616,13 +618,13 @@ fn diagnostic(
             what,
             reason,
         } => {
-            use fipe::resolve::Origin;
+            use resolve::Origin;
             let message = what.describe(reason);
             match origin {
                 Origin::File(stem) => in_file(stem, *span, message),
                 Origin::Prelude => located(
                     Path::new("prelude.fipe"),
-                    fipe::decl::prelude_source(),
+                    decl::prelude_source(),
                     *span,
                     message,
                 ),

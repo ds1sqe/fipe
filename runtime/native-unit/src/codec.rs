@@ -17,6 +17,7 @@ use fipe_check::check::{self, NativeRoute, Standalone};
 use fipe_embed::embed::Request;
 use fipe_hir::hir;
 pub use fipe_host::SourceProfile;
+use fipe_host_runner::PrepareProfile;
 use fipe_lex::lex::lex;
 use fipe_library::library;
 use fipe_mir::mir::{self, Program};

@@ -17,7 +17,8 @@ use fipe_admit::admit::{
 use fipe_ast::ast;
 use fipe_base::token::{Source, Span};
 use fipe_check::check;
-use fipe_host::{Environment, Graph, SourceProfile, TimeGroups};
+use fipe_host::{Environment, SourceProfile, TimeGroups};
+use fipe_host_runner::{Graph, PrepareProfile};
 use fipe_lex::lex::lex;
 use fipe_parse::parse::parse_partial;
 use fipe_semantic::{decl::Declarations, resolve, resolve::Origin};

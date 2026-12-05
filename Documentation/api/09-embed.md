@@ -44,14 +44,14 @@ or bind calls to handlers before effects. Run them with
 `cargo run -p fipe --example embed` and
 `cargo run -p fipe --example custom_host`.
 
-For the standard filesystem/environment host, use a path dependency on this
-checkout's `adaptor/host/host` directory. Its matching version is `0.2.3-dev`, which
-is unpublished; the registry dependency `fipe-host = "=0.2.3-dev"` requires
-publication first. Its [contract](../../adaptor/host/host/README.md) and
-`load_checked`, `Policy`, `Host::run` API cover real scripts: `Host::run` proves
-a run against `Host::profile`, the std handler table, before its first effect or
-input read, as `fipe run` does (see its README §Guarded runtime). `load` +
-`Host::run_trusted` is the legacy trusted path, with no admission. Applications defining their
+For the standard filesystem/environment host, use path dependencies on
+`adaptor/host/host` and `runner/host`. Both packages use the unpublished
+version `0.2.3-dev`. The [provider](../../adaptor/host/host/README.md)
+supplies `Policy` and the `Host::profile` handler table. The
+[runner](../../runner/host/README.md) supplies `load_checked` and
+`HostRun::run`, which proves a run against that table before its first effect
+or input read, as `fipe run` does. Its `load` and `HostRun::run_trusted`
+provide the legacy trusted path without admission. Applications defining their
 own capabilities can depend on `fipe` alone. Pin matching prerelease versions
 across the packages you use.
 

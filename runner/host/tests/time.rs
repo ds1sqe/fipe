@@ -4,17 +4,16 @@
 //! deadline overflows refused before any wait. A sleep runs on the
 //! engine's timer job: `Host::dispatch` parks it, a plain dispatch
 //! blocks on it.
-use fipe::{
-    admit::{
-        CallId, CheckedMachine, Executable, Limits, ProducerLimits, RunLimits,
-    },
-    check::{self, Standalone},
-    embed::{Outcome, Reply, Request},
-    hir::Tables,
-    value::Value,
-    vm::Fault,
+use fipe_admit::admit::{
+    CallId, CheckedMachine, Executable, Limits, ProducerLimits, RunLimits,
 };
-use fipe_host::{load_checked, Graph, Host, Policy, TimeGroups};
+use fipe_check::check::{self, Standalone};
+use fipe_embed::embed::{Outcome, Reply, Request};
+use fipe_hir::hir::Tables;
+use fipe_host::{Host, Policy, TimeGroups};
+use fipe_host_runner::{load_checked, Graph, HostRun};
+use fipe_value::value::Value;
+use fipe_vm::vm::Fault;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -89,7 +88,7 @@ fn vm(path: &Path, grants: TimeGroups) -> (Value, u64, usize) {
         main,
         &fipe_host::declarations(),
         graph.modules(),
-        fipe::check::Options::default(),
+        check::Options::default(),
         Some(file.stem()),
     )
     .unwrap();
@@ -430,7 +429,7 @@ fn refused_sleeps_start_no_engine_job() {
         main,
         &fipe_host::declarations(),
         graph.modules(),
-        fipe::check::Options::default(),
+        check::Options::default(),
         Some(file.stem()),
     )
     .unwrap();

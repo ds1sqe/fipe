@@ -1,4 +1,5 @@
 //! Run the same checked probe that the clients inspect against the CLI's host.
+use fipe_host_runner::{load_checked, HostRun};
 use std::{fs, path::Path};
 
 pub fn controls(dir: &Path) -> fipe_host::Host {
@@ -10,7 +11,7 @@ pub fn controls(dir: &Path) -> fipe_host::Host {
     let mut host =
         fipe_host::Host::new(fipe_host::Policy::new(dir, &[]).unwrap());
     let (result, exit) =
-        host.run(&fipe_host::load_checked(&path).unwrap(), &mut &[][..], None);
+        host.run(&load_checked(&path).unwrap(), &mut &[][..], None);
     let result = result.unwrap();
     assert_eq!(exit, 0, "{result:?}");
     assert_eq!(result.success, b"(7, \"formatted\", 3, 42)\n");

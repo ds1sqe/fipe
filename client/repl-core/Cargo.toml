@@ -28,5 +28,6 @@ fipe-vm.workspace = true
 workspace = true
 
 [dev-dependencies]
+fipe-host-runner.workspace = true
 fipe-format.workspace = true
 fipe-host.workspace = true

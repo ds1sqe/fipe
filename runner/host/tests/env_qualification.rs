@@ -9,19 +9,17 @@
 //! checked machine's charge units, and whether two replies share one
 //! text (pointer identity). Timings are the ignored test at the end,
 //! for a release build.
-use fipe::{
-    admit::{
-        CheckedMachine, Executable, Limits as InterfaceLimits, ProducerLimits,
-        Profile, RunBound, RunError, RunLimits,
-    },
-    check,
-    embed::{Outcome, Reply},
-    value::Value,
+use fipe_admit::admit::{
+    CheckedMachine, Executable, Limits as InterfaceLimits, ProducerLimits,
+    Profile, RunBound, RunError, RunLimits,
 };
+use fipe_check::check;
+use fipe_embed::embed::{Outcome, Reply};
 use fipe_host::{
-    load, load_checked, EnvGrants, EnvScope, Environment, Host, Policy,
-    SourceProfile,
+    EnvGrants, EnvScope, Environment, Host, Policy, SourceProfile,
 };
+use fipe_host_runner::{load, load_checked, HostRun, PrepareProfile};
+use fipe_value::value::Value;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -547,7 +545,7 @@ fn vars_reply_admission_work_is_linear_in_its_length() {
 }
 
 /// The matrix's wall times, for a release build: `cargo test --release
-/// -p fipe-host --test env_qualification -- --ignored --nocapture`.
+/// -p fipe-host-runner --test env_qualification -- --ignored --nocapture`.
 /// A record, not a threshold.
 #[test]
 #[ignore = "timings, for a release build"]

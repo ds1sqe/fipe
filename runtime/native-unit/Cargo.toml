@@ -9,6 +9,7 @@ description = "The native unit codec and the fipe-native build command"
 include = ["/src/**", "/README.md", "/LICENSE-*"]
 
 [dependencies]
+fipe-host-runner.workspace = true
 fipe-admit.workspace = true
 fipe-ast.workspace = true
 fipe-base.workspace = true

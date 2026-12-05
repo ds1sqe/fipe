@@ -163,6 +163,7 @@ reviewed delivery requires explicit authorization.
 
 The `fipe` facade re-exports modules from its pipeline crates and depends on
 nothing else.
+`fipe-host-runner` loads and runs scripts on `fipe-host`.
 `fipe-host` depends directly on `fipe` and `fipe-host-runtime`.
 `fipe-host-runtime` uses `fipe-host-contract`, `fipe-io` and pipeline
 crates directly.
@@ -187,7 +188,7 @@ the archives themselves.
 
 ## Compatibility and support
 
-All 37 workspace packages use a supported Rust floor of **1.98.1**. This is a
+All 38 workspace packages use a supported Rust floor of **1.98.1**. This is a
 chosen support floor, not a claim that it is the oldest compiler that can build
 Fipe. The floor stays fixed through final `0.2.x` patch releases.
 

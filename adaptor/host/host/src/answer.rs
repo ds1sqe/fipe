@@ -319,7 +319,7 @@ impl Host {
 
     /// Answer a checked call by its member's body. While the output
     /// streams are failed, the call gets that failure without its
-    /// effect, as [`Host::run`] answers a call after a failed flush.
+    /// effect, as `fipe_host_runner::HostRun::run` answers a call after a failed flush.
     fn invoke(
         &mut self,
         member: &Member,

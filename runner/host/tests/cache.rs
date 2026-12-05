@@ -5,10 +5,10 @@
 mod common;
 
 use common::{copy, date_stale, files, host};
-use fipe::admit::Store;
-use fipe_host::{
-    cache::Cache, load_checked, load_checked_cached, CheckedScript, Host,
-    Policy, SourceProfile,
+use fipe_admit::admit::Store;
+use fipe_host::{Host, Policy, SourceProfile};
+use fipe_host_runner::{
+    cache::Cache, load_checked, load_checked_cached, CheckedScript, HostRun,
 };
 use std::{
     cell::Cell,
@@ -55,7 +55,7 @@ fn fresh(group: &str, name: &str, route: &str) -> PathBuf {
     let dir = scratch(&format!("{name}-{route}"));
     copy(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../Documentation")
+            .join("../../Documentation")
             .join(group),
         &dir,
     );

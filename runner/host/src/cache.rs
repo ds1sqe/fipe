@@ -4,6 +4,7 @@
 //! name of the shape `<build16>/<kind>-<key64>` and each file carrying
 //! the name and a checksum of its payload, so a torn, flipped or moved
 //! entry is refused. Nothing here knows what an entry means.
+use fipe_admit::admit;
 use std::{
     env, error, fmt,
     fs::{self, DirBuilder, File, OpenOptions},
@@ -110,7 +111,7 @@ impl Cache {
         Ok(cache)
     }
 
-    /// The canonical root, which a [`crate::Policy`] should deny.
+    /// The canonical root, which a [`fipe_host::Policy`] should deny.
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
@@ -247,7 +248,7 @@ impl Cache {
 
 /// The store Core's cached checks read and write, under Core's own
 /// `<build16>/<kind>-<key64>` names.
-impl fipe::admit::Store for Cache {
+impl admit::Store for Cache {
     fn get(&self, name: &str) -> Option<Vec<u8>> {
         Self::get(self, name)
     }

@@ -18,7 +18,7 @@ paths_only() { # paths_only DIR [ARGS]: the normal and build tree of
     [ -n "$out" ] && ! printf '%s\n' "$out" | grep -v ' (/' | grep -q .
 }
 
-# Normal and build edges reach only path packages: none under adaptor/,
+# Normal and build edges reach only path packages: none under adaptor/, runner/,
 # runtime/, client/, language-support/ or backend/codegen-* for the crate;
 # only path packages for the backend; only path
 # packages besides what fipe-host brings for the driver and runtime.
@@ -31,10 +31,10 @@ ws=${ws%/Cargo.toml}
         dir=/${dir%" (*)"}
         dir=${dir%")"}
         case ${dir#"$ws"/} in
-            adaptor/*|runtime/*|client/*|language-support/*|backend/codegen-*) exit 1 ;;
+            adaptor/*|runner/*|runtime/*|client/*|language-support/*|backend/codegen-*) exit 1 ;;
         esac
     done
-probe "crate: normal and build edges reach only path packages, none under adaptor/, runtime/, client/, language-support/ or backend/codegen-*" $?
+probe "crate: normal and build edges reach only path packages, none under adaptor/, runner/, runtime/, client/, language-support/ or backend/codegen-*" $?
 paths_only backend/codegen-x64-elf
 probe "backend/codegen-x64-elf: normal and build edges reach only path packages" $?
 for package in runtime/native-unit runtime/native; do

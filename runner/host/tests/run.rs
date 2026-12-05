@@ -4,7 +4,12 @@
 mod common;
 
 use common::{Shared, Temp};
-use fipe_host::{load, Host, LoadError, Policy};
+use fipe_host::{Host, Policy};
+use fipe_host_runner::{load, Graph, HostRun, LoadError};
+use fipe_lex::lex;
+use fipe_parse::parse;
+use fipe_value::value;
+use fipe_vm::vm;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -436,10 +441,10 @@ impl std::io::Write for FailingOutput {
     }
 }
 
-fn output_fault(result: &Result<fipe::value::Value, fipe::vm::Fault>) -> &str {
+fn output_fault(result: &Result<value::Value, vm::Fault>) -> &str {
     match result {
-        Err(fipe::vm::Fault {
-            reason: fipe::value::Reason::Host(message),
+        Err(vm::Fault {
+            reason: value::Reason::Host(message),
             ..
         }) => message,
         other => panic!("expected Host output fault, got {other:?}"),
@@ -720,21 +725,20 @@ fn retained_graph_keeps_paths_modules_and_case_overlays_coherent() {
     temp.file("actual/owner/child.fipe", "pub n = 7\n");
     temp.file("extra.fipe", "pub n = 8\n");
     temp.file("alias.fipe", "broken syntax (\n");
-    let graph = fipe_host::Graph::read(&path).unwrap();
+    let graph = Graph::read(&path).unwrap();
     assert_eq!(graph.entry().0.path(), path);
     let owner = graph.file("actual.owner").unwrap();
     assert_eq!(owner.path(), temp.path("actual/owner.fipe"));
     assert_eq!(graph.files().count(), graph.modules().len());
     let fragment =
-        fipe::parse::parse(fipe::lex::lex("use alias.n\nuse extra\nTrue"))
-            .unwrap();
+        parse::parse(lex::lex("use alias.n\nuse extra\nTrue")).unwrap();
     let overlay = graph.with_imports(Some("actual.owner"), &fragment).unwrap();
     assert_eq!(overlay.modules().len(), graph.modules().len() + 1);
     assert!(graph.file("extra").is_none());
     assert!(overlay.file("extra").is_some());
     assert_eq!(overlay.file("actual.owner").unwrap().text(), owner.text());
     for pattern in ["(alias)", "(alias, other)", "Box { alias }"] {
-        let fragment = fipe::parse::parse(fipe::lex::lex(&format!(
+        let fragment = parse::parse(lex::lex(&format!(
             "{pattern} = value\nuse alias.n\nTrue"
         )))
         .unwrap();
@@ -749,9 +753,9 @@ fn grouped_tuple_and_record_shadows_never_read_decoy_files() {
     let temp = Temp::new();
     let path = temp.file("entry.fipe", "seed = 7\n");
     temp.file("shadow.fipe", "broken syntax (\n");
-    let graph = fipe_host::Graph::read(&path).unwrap();
+    let graph = Graph::read(&path).unwrap();
     for pattern in ["(shadow)", "(shadow, other)", "Box { shadow }"] {
-        let fragment = fipe::parse::parse(fipe::lex::lex(&format!(
+        let fragment = parse::parse(lex::lex(&format!(
             "{pattern} = value\nuse shadow.n\nTrue"
         )))
         .unwrap();

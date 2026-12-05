@@ -15,6 +15,7 @@ use crate::{
 };
 use fipe_admit::admit::{self, AcquireError, RunError, RunLimits};
 use fipe_hir::hir;
+use fipe_host_runner::{admission_words, exit_code, read_input, refusal};
 use fipe_mir::mir::Program;
 use fipe_native::codec::{self, Frame};
 use fipe_value::value::Value;
@@ -176,7 +177,7 @@ fn started_on(
             if host.flush().is_err() {
                 return 1;
             }
-            i32::from(fipe_host::exit_code(&result, &tables))
+            i32::from(exit_code(&result, &tables))
         }
     }
 }
@@ -199,7 +200,7 @@ fn admitted(
 ) -> Result<(Program, Option<Value>, bool), i32> {
     let read =
         machine.begin_external(code, RunLimits::default(), |descriptor| {
-            fipe_host::read_input(descriptor, &mut std::io::stdin().lock())
+            read_input(descriptor, &mut std::io::stdin().lock())
         });
     let input = match read {
         Ok(input) => input,
@@ -216,7 +217,7 @@ fn admitted(
             eprintln!(
                 "the run is not admitted for {}: {}",
                 std::path::Path::new(&entry).display(),
-                fipe_host::admission_words(&error)
+                admission_words(&error)
             );
             return Err(2);
         }
@@ -239,7 +240,7 @@ fn refused(
     sources: &[(String, String)],
     reason: &str,
 ) -> i32 {
-    let fault = fipe_host::refusal(program, reason);
+    let fault = refusal(program, reason);
     let tables = program.tables.borrow();
     eprintln!("{}", fipe_host::located(&fault, &tables, sources));
     2
@@ -270,7 +271,7 @@ fn ran(
     if let Some(named) = misfit {
         return Err(STATE.with_borrow(|state| {
             let program = &state.as_ref().expect("the run's state").program;
-            fipe_host::refusal(program, &format!("the input is not {named}"))
+            refusal(program, &format!("the input is not {named}"))
         }));
     }
     let mut out = Value::Unit;

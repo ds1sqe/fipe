@@ -271,7 +271,7 @@ policy limits. Ordinary documentation consumers do not execute examples.
 
 ## Generated Markdown consumer
 
-`fipe doc FILE -o DIR` consumes the retained `fipe_host::Graph`, validates it with
+`fipe doc FILE -o DIR` consumes the retained `fipe_host_runner::Graph`, validates it with
 `check_at` in the original entry home, and uses each original file's final
 `Resolved::exports` to select API cards. Identical name/target/site exports are
 one identity even when a nominal predicate occupies both namespaces. Supplied

@@ -7,7 +7,8 @@ use fipe_base::token::{Source, Span};
 use fipe_check::check::{self, Context, ContextError};
 use fipe_embed::embed::{Outcome, Reply, Request};
 use fipe_hir::hir;
-use fipe_host::{File, Graph, Host, LoadError, Policy, SourceProfile};
+use fipe_host::{Host, Policy, SourceProfile};
+use fipe_host_runner::{File, Graph, LoadError, PrepareProfile};
 use fipe_lex::lex;
 use fipe_library::library;
 use fipe_parse::parse;
@@ -176,8 +177,8 @@ impl From<&str> for Failure {
         message.to_string().into()
     }
 }
-impl From<fipe_host::LoadError> for Failure {
-    fn from(error: fipe_host::LoadError) -> Self {
+impl From<LoadError> for Failure {
+    fn from(error: LoadError) -> Self {
         Self {
             code: if matches!(error, LoadError::Read { .. }) {
                 2

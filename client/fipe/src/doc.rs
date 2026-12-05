@@ -9,6 +9,7 @@ use fipe_ast::{
 use fipe_base::token::Span;
 use fipe_check::check;
 use fipe_host::SourceProfile;
+use fipe_host_runner::{File, Graph, PrepareProfile};
 use fipe_library::library::Prepared;
 use fipe_semantic::{
     decl::{self, Declarations, Kind, Namespace},
@@ -194,7 +195,7 @@ fn generate(
     output: &Path,
     profile: SourceProfile,
 ) -> Result<(), (u8, String)> {
-    let graph = fipe_host::Graph::read_in(input, profile)
+    let graph = Graph::read_in(input, profile)
         .map_err(|error| (2, error.to_string()))?;
     let declarations = profile.declarations();
     let prepared = profile.prepared();
@@ -289,7 +290,7 @@ fn generate(
 }
 
 fn file_source(
-    file: &fipe_host::File,
+    file: &File,
     module: &Module,
     entry: bool,
     declarations: &Declarations,

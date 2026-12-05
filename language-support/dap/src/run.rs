@@ -14,6 +14,7 @@ use fipe_admit::admit::{
 };
 use fipe_embed::embed::Reply;
 use fipe_hir::hir;
+use fipe_host_runner::HostRun;
 use fipe_value::value::Value;
 use fipe_vm::vm::{Frame, Stop};
 use std::{rc::Rc, time::Duration};
@@ -127,7 +128,7 @@ impl Answers for fipe_host::Host {
         machine: &mut CheckedMachine<'static, Self, Reply>,
         limits: RunLimits,
     ) -> Result<(CallId, Option<Reply>), RunError> {
-        Self::dispatch(self, machine, limits)
+        HostRun::dispatch(self, machine, limits)
     }
     fn poll(&mut self, tables: &hir::Tables) -> Option<Reply> {
         Self::poll(self, tables)

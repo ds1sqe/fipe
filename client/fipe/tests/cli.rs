@@ -8,6 +8,7 @@ mod common;
 mod runtime;
 use common::scratch;
 use fipe_format::format;
+use fipe_host_runner::{cache, load_checked, HostRun};
 use fipe_semantic::decl;
 use runtime::runtime;
 use std::{
@@ -1271,7 +1272,7 @@ fn standard_sink_inspects_values_without_calling_the_host() {
         include_str!("../../../tests/fixtures/inspection/preview.fipe"),
     )
     .unwrap();
-    let script = fipe_host::load_checked(&path).unwrap();
+    let script = load_checked(&path).unwrap();
     let (result, exit) = host.run(&script, &mut &[][..], None);
     let result = result.unwrap();
     assert!(result.trace.is_empty(), "{:?}", result.trace);
@@ -1761,7 +1762,7 @@ fn concurrent_runs_on_an_empty_cache_leave_valid_entries() {
         kinds(&store),
         ["context", "interface", "producer", "script"]
     );
-    let cache = fipe_host::cache::Cache::at(&store).unwrap();
+    let cache = cache::Cache::at(&store).unwrap();
     for (_, path) in entries(&store) {
         let name = path.strip_prefix("v1").unwrap().to_str().unwrap();
         assert!(cache.read(name).is_ok(), "{name}");

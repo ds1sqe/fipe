@@ -1,9 +1,9 @@
 # fipe-dap
 
 A debug adapter for Fipe: the Debug Adapter Protocol over stdio, as a
-package beside the pipeline crates. It depends on the pipeline crates and
-`fipe-host` by path and on `serde_json`; the pipeline crates depend on
-nothing of it. Every value the adapter shows is the VM's and every stop
+package beside the pipeline crates. It depends on the pipeline crates, `fipe-host` and
+`fipe-host-runner` by path, and on `serde_json`. The pipeline crates are independent of the adapter.
+Every value the adapter shows is the VM's and every stop
 is one the VM took, on the guarded runtime (`fipe_admit::admit`): the
 program is checked by `Executable::check_script` (or `check_prepared_script`
 under a host profile with a library), and `CheckedMachine::begin` (or

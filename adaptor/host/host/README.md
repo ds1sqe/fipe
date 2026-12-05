@@ -1,11 +1,12 @@
 # fipe-host: the std host
 
-`fipe-host` implements Standard in the [layer ownership model](../../../Documentation/architecture.md).
+`fipe-host` provides Standard’s declarations, policy and handlers in the [layer ownership model](../../../Documentation/architecture.md).
 It is optional for application embedding: a custom Host can use `fipe` alone
 and supply its own declarations and request replies.
 
-The std host runs a Fipe script against the real machine: its files,
-its arguments and its environment. `fipe run`, `fipe repl`, a live DAP
+The [std runner](../../../runner/host/README.md) runs scripts against the
+host’s files, arguments and environment. It supplies the loaders, `Graph`,
+and the `HostRun` and `PrepareProfile` extension traits. `fipe run`, `fipe repl`, a live DAP
 launch and a native executable answer through it, so one script gives
 the same bytes and exit code under each (under `fipe run`, once
 admission admits it; see [Guarded runtime](#guarded-runtime)). This README is the host's
@@ -64,7 +65,7 @@ names them directly.
 | `time_effects.monotonic_now` | `() -> Result<Instant, Error>` | a reading of the host's monotonic clock |
 | `time_effects.elapsed` | `Instant -> Instant -> Result<Duration, Error>` | the nanoseconds between two readings, without reading the clock; `Order` when reversed |
 | `time_effects.wall_now` | `() -> Result<Timestamp, Error>` | the wall clock in nanoseconds since the Unix epoch |
-| `time_effects.sleep` | `Duration -> Result<(), Error>` | waits on an engine timer job until the duration has passed on the monotonic clock: a plain dispatch blocks the run, `Host::dispatch` parks the call until `Host::poll` answers it; `Overflow` before any wait when the deadline cannot be held |
+| `time_effects.sleep` | `Duration -> Result<(), Error>` | waits on an engine timer job until the duration has passed on the monotonic clock: a plain dispatch blocks the run, `HostRun::dispatch` parks the call until `Host::poll` answers it; `Overflow` before any wait when the deadline cannot be held |
 
 Each call is granted by group (`monotonic_now` and `elapsed`, `wall_now`,
 `sleep`) through `Host::with_time`. `Host::new` grants none: a call
@@ -77,7 +78,7 @@ span, with exit 2.
 ## Runners
 
 `fipe run`, `fipe repl` and `fipe build` ([`client/fipe`](../../../client/fipe/README.md))
-run through `load_checked` + `Host::run`, `Host::answer` and a built executable's
+run through `load_checked` + `HostRun::run`, `Host::answer` and a built executable's
 in-process host ([`backend/codegen-x64-elf`](../../../backend/codegen-x64-elf/README.md) §Running); a
 runner streams the output as the run makes it (`Host::streaming`),
 after each host call and at the end. `fipe repl` shows each line's value
@@ -99,7 +100,7 @@ declaration returns a `Result` (`rm`, `fs.remove`), a `Host` Fault
 otherwise (`put`, `append`). The host spawns no process.
 
 `fipe run` reuses a legacy script's check from the compilation cache
-(`load_checked_cached` + `Host::with_cache`): `FIPE_CACHE_DIR`, else
+(`load_checked_cached` + `HostRun::with_cache`): `FIPE_CACHE_DIR`, else
 `$XDG_CACHE_HOME/fipe` or `~/.cache/fipe`; an empty `FIPE_CACHE_DIR`
 disables it, and a root another user could write into runs cold. A
 hit gives the cold result and is charged the cold totals. No write,
@@ -142,8 +143,8 @@ Natural = text => text | lines | len` then `count`.
 
 ## Streaming output failures
 
-`Host::run` and `Host::run_trusted` flush earlier main lines before performing the next request,
-and flushes output made by a request before continuing the VM. A newly observed
+`HostRun::run` and `HostRun::run_trusted` flush earlier main lines before performing the next request,
+and flush output made by a request before continuing the VM. A newly observed
 write or flush failure ends that run with exit1; earlier effects remain and later
 request effects are not performed. A primary Fault remains primary. An input
 refusal, or reusing a Host whose writers already failed, retains pre-run exit2.
@@ -163,7 +164,7 @@ fatal adapter path are separately tracked; this is not a whole-REPL output claim
 
 ## Guarded runtime
 
-`Host::run` serves the guarded runtime
+`HostRun::run` serves the guarded runtime
 ([runtime admission](../../../Documentation/runtime-admission.md)); `fipe run`
 runs every script through it.
 
@@ -175,7 +176,7 @@ runs every script through it.
 - `load_checked` reads the same graph as `load` and checks it with
   `Executable::check_script` (`check_at` semantics), returning every
   diagnostic located as `load` locates it.
-- `Host::run` refuses a known failed stream first, then proves the
+- `HostRun::run` refuses a known failed stream first, then proves the
   whole run before reading the input once (only for a `String` or
   `Vec<U8>` spot), and only then resets the sink. A refusal exits 2 with
   no effect and nothing else written; pending sink output is preserved
@@ -191,7 +192,7 @@ runs every script through it.
   show no line, column or source fragment, including for entry, used-module
   and prelude code. An admitted run keeps the sink policy, exit codes and
   output-failure precedence above.
-- Nothing falls back to the trusted path. `load` + `Host::run_trusted`
+- Nothing falls back to the trusted path. `load` + `HostRun::run_trusted`
   remains the explicit legacy trusted path: no admission, effects as the
   run goes, for trusted scripts only. `fipe repl` and both live and replay
   DAP launches also use the checked path. `fipe test` and native executables

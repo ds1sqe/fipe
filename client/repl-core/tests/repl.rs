@@ -4,6 +4,7 @@ use fipe_admit::admit::{
 use fipe_base::token;
 use fipe_embed::embed::Reply;
 use fipe_format::format;
+use fipe_host_runner::{HostRun, PrepareProfile};
 use fipe_lex::lex;
 use fipe_parse::parse;
 use fipe_repl_core::{DriveError, Out, Repl, RequestId};

@@ -1,0 +1,154 @@
+use fipe_admit::admit::{check_cached, Limits, Store};
+use fipe_ast::ast;
+use fipe_host::SourceProfile;
+use fipe_host_contract::Interface;
+use fipe_lex::lex;
+use fipe_library::library::{self, Prepared, Source};
+use fipe_parse::parse;
+use std::cell::OnceCell;
+
+const STANDARD_SOURCES: &[Source<'static>] = &[
+    Source {
+        name: "std",
+        text: "pub use self.path\npub use self.codec\npub use self.env\npub use self.time",
+        dependencies: &["std.path", "std.codec", "std.env", "std.time"],
+    },
+    library::path::PATH,
+    library::json::CODEC,
+    library::json::JSON,
+    library::env::ENV,
+    library::time::TIME,
+];
+
+thread_local! {
+    // A `Prepared` shares its data through an `Rc`, so each thread
+    // prepares its own and none leaves it.
+    static PREPARED: [OnceCell<Prepared>; 2] =
+        const { [OnceCell::new(), OnceCell::new()] };
+}
+
+/// Prepare the library and interface for a script. Implemented only for [`SourceProfile`].
+///
+/// ```
+/// use fipe_host::SourceProfile;
+/// use fipe_host_runner::PrepareProfile;
+///
+/// fn modules(profile: impl PrepareProfile) -> usize {
+///     profile.library_modules().len()
+/// }
+/// assert!(modules(SourceProfile::Standard) > 0);
+/// ```
+pub trait PrepareProfile: crate::sealed::SourceProfile + Sized {
+    /// The library prepared over [`SourceProfile::declarations`], once per thread;
+    /// Legacy has none.
+    ///
+    /// # Panics
+    /// When the compiled library does not prepare, a defect the tests
+    /// catch.
+    ///
+    /// ```
+    /// use fipe_host::SourceProfile;
+    /// use fipe_host_runner::PrepareProfile;
+    ///
+    /// assert!(SourceProfile::Legacy.prepared().is_none());
+    /// assert!(SourceProfile::Standard.prepared().is_some());
+    /// ```
+    #[must_use]
+    fn prepared(self) -> Option<Prepared>;
+
+    /// The prepared library's sources parsed as file modules, in
+    /// prepared order, for a tool that resolves a graph file against
+    /// them; Legacy has none.
+    ///
+    /// # Panics
+    /// When a compiled library source does not parse, a defect the tests
+    /// catch.
+    ///
+    /// ```
+    /// use fipe_host::SourceProfile;
+    /// use fipe_host_runner::PrepareProfile;
+    ///
+    /// let modules = SourceProfile::Standard.library_modules();
+    /// assert!(modules.iter().any(|(name, _)| name == "std"));
+    /// ```
+    #[must_use]
+    fn library_modules(self) -> Vec<(String, ast::Module)>;
+
+    /// The declarations as the guarded runtime's header, reused from
+    /// `store` when it holds this build's entry; [`fipe_host::Host::profile`] binds
+    /// it.
+    ///
+    /// # Panics
+    /// When the declarations do not form an interface, a defect the
+    /// tests catch.
+    ///
+    /// ```
+    /// use fipe_host::{Host, SourceProfile};
+    /// use fipe_host_runner::PrepareProfile;
+    ///
+    /// let interface = SourceProfile::Legacy.interface(None);
+    /// assert!(Host::profile(interface).is_ok());
+    /// ```
+    #[must_use]
+    fn interface(self, store: Option<&dyn Store>) -> Interface;
+}
+
+impl PrepareProfile for SourceProfile {
+    fn prepared(self) -> Option<Prepared> {
+        let (at, sources, bindings) = match self {
+            Self::Legacy => return None,
+            Self::Standard => {
+                (0, self::STANDARD_SOURCES, library::env::BINDINGS)
+            }
+            Self::None => (1, library::SOURCES, &[][..]),
+        };
+        Some(PREPARED.with(|cells| {
+            cells[at]
+                .get_or_init(|| {
+                    // The sources are compiled in and trusted, so only
+                    // their own size bounds them.
+                    let limits = library::Limits {
+                        modules: sources.len(),
+                        source_bytes: usize::MAX,
+                    };
+                    library::prepare_bound(
+                        sources,
+                        &["std"],
+                        &self.declarations(),
+                        limits,
+                        bindings,
+                    )
+                    .unwrap_or_else(|error| {
+                        panic!("the {self:?} library: {error:?}")
+                    })
+                })
+                .clone()
+        }))
+    }
+
+    fn library_modules(self) -> Vec<(String, ast::Module)> {
+        self.prepared().map_or_else(Vec::new, |prepared| {
+            prepared
+                .sources()
+                .map(|(name, text)| {
+                    let module =
+                        parse::parse(lex::lex(text)).unwrap_or_else(|errors| {
+                            panic!("the {self:?} library's {name}: {errors:?}")
+                        });
+                    (name.to_owned(), module)
+                })
+                .collect()
+        })
+    }
+
+    fn interface(self, store: Option<&dyn Store>) -> Interface {
+        let declarations = self.declarations();
+        let limits = Limits::default();
+        store
+            .map_or_else(
+                || Interface::check(&declarations, &[], limits),
+                |store| check_cached(&declarations, &[], limits, store),
+            )
+            .unwrap_or_else(|error| panic!("the {self:?} interface: {error:?}"))
+    }
+}

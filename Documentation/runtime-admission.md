@@ -874,7 +874,7 @@ or a fallback when updating.
 catalog. Most variants also carry `at: Locator`, bounded coordinates of the
 refusal: optional body, block, node, source and member indexes, plus a source
 span. A locator copies no source text or values. The Standard host cannot prove
-which file owns a locator's span, so `Host::run` and `fipe run` omit admission
+which file owns a locator's span, so `fipe_host_runner::HostRun::run` and `fipe run` omit admission
 sites and show the entry path as run context:
 `the run is not admitted for FILE: <why>`. This also applies to refusals
 inside used modules and the prelude. Guarded input and output refusals
@@ -918,8 +918,8 @@ Sources: [`RunError`](../driver/admit/src/admit/runtime.rs),
   later refusal or Fault.
 - **Consumed input.** A delayed-input entry refused after its read, or whose
   reader fails, does not restore the input the reader consumed.
-- **Other routes.** Standard's `Host::run`, and so `fipe run`, uses this path;
-  `Host::run_trusted` keeps the legacy one. FFI providers can bind entries
+- **Other routes.** Standard's `HostRun::run`, and so `fipe run`, uses this path;
+  `HostRun::run_trusted` keeps the legacy one. FFI providers can bind entries
   through `Provider::bind` for checked dispatch; the C/Rust provider proof
   exercises this path. The REPL and the debug adapter also use this path
   ([client/repl-core/README.md](../client/repl-core/README.md),

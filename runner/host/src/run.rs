@@ -1,0 +1,651 @@
+use crate::{
+    cache::Cache, input, read_input, CheckedScript, PrepareProfile, Script,
+};
+use fipe_admit::admit::{
+    AcquireError, CheckedMachine, RunBound, RunError, RunLimits, RunView,
+};
+use fipe_check::check;
+use fipe_embed::embed::{
+    self,
+    run::{self, Fault, Observation},
+    Outcome, Reply,
+};
+use fipe_hir::hir;
+use fipe_host::{Host, Sink};
+use fipe_host_contract::{profile::CallId, Interface};
+use fipe_mir::mir::Program;
+use fipe_value::value::{Prelude, Reason, Value};
+use std::{io::Read, rc::Rc};
+
+/// Why a checked run was refused before any effect or output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The output streams failed before; nothing was proved or read.
+    Output(String),
+    /// The admission gate refused a program proof or its input: before input was read,
+    /// or after, when the read value does not fit.
+    Admission(RunError),
+    /// The input: a spot that takes neither text nor bytes (unread),
+    /// a stream that cannot be read, or text that is not UTF-8.
+    Input(String),
+}
+
+/// A checked run refused before any effect, with exit 2.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub refusal: Refusal,
+    /// The located refusal on the error output, unless the streams
+    /// took it.
+    pub error: Vec<u8>,
+}
+
+/// Run scripts and dispatch calls on the std host. Implemented only for [`Host`].
+///
+/// ```
+/// use fipe_host::{Host, Policy};
+/// use fipe_host_runner::HostRun;
+///
+/// fn runner() -> impl HostRun {
+///     Host::new(Policy::none())
+/// }
+/// let host = runner();
+/// ```
+pub trait HostRun: crate::sealed::Host + Sized {
+    /// Run a [`load_checked`](crate::load_checked) script under a budget, admission first
+    /// (the C8 order); `fipe run` runs scripts this way:
+    ///
+    /// 1. A known failed stream refuses the run; nothing is proved,
+    ///    reset or read.
+    /// 2. [`CheckedMachine::run_with_input_from`] proves the whole run
+    ///    against [`fipe_host::Host::profile`], then reads `input` once, only for
+    ///    a `String` or `Vec<U8>` spot, then proves the value and
+    ///    commits.
+    /// 3. Only then is the sink reset; each call is answered by its
+    ///    entry; main lines and Faults are written by the sink policy
+    ///    and flushed before each effect, after each call and at the end.
+    ///
+    /// A refusal is written to the error output with exit 2; the script
+    /// made no effect and wrote nothing else; pending sink output is
+    /// preserved without being flushed. A gate refusal gives the entry
+    /// path as run context: `the run is not admitted for <path>: <why>`.
+    /// Locators do not prove source ownership, so no source site is shown;
+    /// input and output refusals keep the words of
+    /// [`HostRun::run_trusted`]. Nothing falls back to the trusted path.
+    ///
+    /// An admitted run gives its observation and the exit code: 0 a
+    /// value, 1 an `Err` value, Fault or new output failure. A failure of
+    /// the final flush turns only a successful result into that Fault; a
+    /// secondary output failure preserves a primary Fault.
+    ///
+    /// The script's [`fipe_host::SourceProfile`] picks the interface and so the
+    /// handler table; a member this host does not implement for it is
+    /// refused `MissingMember`.
+    ///
+    /// # Panics
+    /// When the std profile does not bind its own cold interface, a
+    /// defect the tests catch.
+    ///
+    /// ```
+    /// use fipe_host::{Host, Policy};
+    /// use fipe_host_runner::{load_checked, HostRun};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let dir = std::env::temp_dir().join(format!("fipe-run-{}", std::process::id()));
+    /// std::fs::create_dir(&dir)?;
+    /// let path = dir.join("main.fipe");
+    /// std::fs::write(&path, "42")?;
+    /// let script = load_checked(&path)?;
+    /// let mut host = Host::new(Policy::none());
+    /// let (result, exit) = host.run(&script, &mut std::io::empty(), None);
+    /// std::fs::remove_dir_all(dir)?;
+    /// assert_eq!(exit, 0);
+    /// assert_eq!(result.unwrap().success, b"42\n");
+    /// # Ok(())
+    /// # }
+    /// ```
+    fn run(
+        &mut self,
+        script: &CheckedScript,
+        input: &mut dyn Read,
+        budget: Option<u64>,
+    ) -> (Result<Observation, Refused>, u8);
+
+    /// Run a [`load`](crate::load)ed script on the legacy trusted path, with no
+    /// admission: the run starts at once and each host call is answered
+    /// as it comes, so a script makes its effects before anything it
+    /// reaches later could be refused. Use it only for trusted scripts;
+    /// [`HostRun::run`] proves the run first.
+    ///
+    /// Host input comes from `input` when the last line opens a `String`
+    /// or `Vec<U8>` spot; main lines and Faults are written by the sink
+    /// policy. The observation and the exit code: 0 a value, 1 an `Err`
+    /// value, Fault or new output failure, 2 input or a known failed
+    /// stream refused before any effect. A secondary output failure
+    /// preserves a primary Fault.
+    ///
+    /// ```
+    /// use fipe_host::{Host, Policy};
+    /// use fipe_host_runner::{load, HostRun};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let dir = std::env::temp_dir().join(format!("fipe-run_trusted-{}", std::process::id()));
+    /// std::fs::create_dir(&dir)?;
+    /// let path = dir.join("main.fipe");
+    /// std::fs::write(&path, "42")?;
+    /// let script = load(&path)?;
+    /// let mut host = Host::new(Policy::none());
+    /// let (result, exit) = host.run_trusted(&script, &mut std::io::empty(), None);
+    /// std::fs::remove_dir_all(dir)?;
+    /// assert_eq!(exit, 0);
+    /// assert_eq!(result.success, b"42\n");
+    /// # Ok(())
+    /// # }
+    /// ```
+    fn run_trusted(
+        &mut self,
+        script: &Script,
+        input: &mut dyn Read,
+        budget: Option<u64>,
+    ) -> (Observation, u8);
+
+    /// Dispatch the machine's owed call to its entry, as
+    /// [`CheckedMachine::dispatch`] does, except that a granted positive
+    /// `time_effects.sleep` parks on the engine timer instead of
+    /// blocking: the reply is then `None` and the call stays owed until
+    /// [`Host::poll`] gives its reply. Only this method parks, so a
+    /// plain `machine.dispatch(host)` always answers. One call is parked
+    /// at a time: a new park abandons an earlier parked operation.
+    ///
+    /// # Errors
+    /// The [`CheckedMachine::dispatch`] refusals.
+    ///
+    /// ```
+    /// use fipe_admit::admit::{CheckedMachine, RunLimits};
+    /// use fipe_host::{interface, Host, Policy};
+    /// use fipe_host_runner::HostRun;
+    /// use std::rc::Rc;
+    ///
+    /// let mut host = Host::new(Policy::none());
+    /// let profile = Rc::new(Host::profile(interface()).unwrap());
+    /// let mut machine = CheckedMachine::new(profile, None);
+    /// // The machine has no outstanding call.
+    /// assert!(host.dispatch(&mut machine, RunLimits::default()).is_err());
+    /// ```
+    fn dispatch(
+        &mut self,
+        machine: &mut CheckedMachine<'static, Self, Reply>,
+        limits: RunLimits,
+    ) -> Result<(CallId, Option<Reply>), RunError>;
+
+    /// The same host reusing each profile's interface from `cache`, and
+    /// refusing every script write, append and removal at or under the
+    /// cache's root, even inside a write root. Load the script with
+    /// [`load_checked_cached`](crate::load_checked_cached) over the same cache.
+    ///
+    /// ```
+    /// use fipe_host::{Host, Policy};
+    /// use fipe_host_runner::{cache::Cache, HostRun};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let dir = std::env::temp_dir().join(format!("fipe-cache-doc-{}", std::process::id()));
+    /// std::fs::create_dir(&dir)?;
+    /// let cache = Cache::at(&dir.join("cache"))?;
+    /// let host = Host::new(Policy::none()).with_cache(cache);
+    /// std::fs::remove_dir_all(dir)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    fn with_cache(self, cache: Cache) -> Self;
+}
+
+impl HostRun for Host {
+    fn run(
+        &mut self,
+        script: &CheckedScript,
+        input: &mut dyn Read,
+        budget: Option<u64>,
+    ) -> (Result<Observation, Refused>, u8) {
+        if let Some((_, message)) = self.output_error.as_deref() {
+            let reason = format!("cannot write output: {message}");
+            return self.refuse_checked(script, Refusal::Output(reason));
+        }
+        let source = script.profile;
+        let profile =
+            Rc::clone(self.profiles[source as usize].get_or_init(|| {
+                let cache = self
+                    .cache
+                    .as_ref()
+                    .map(|root| Cache { root: root.clone() });
+                let store = cache.as_ref().map(|cache| cache as _);
+                Rc::new(bound(Self::profile, source.interface(store), || {
+                    source.interface(None)
+                }))
+            }));
+        let limits = RunLimits::default();
+        let mut machine = CheckedMachine::new(profile, budget);
+        let started = machine.run_with_input_from(
+            &script.executable,
+            limits,
+            |descriptor| read_input(descriptor, input),
+        );
+        let outcome = match started {
+            Ok(outcome) => outcome,
+            Err(AcquireError::Refused(error)) => {
+                return self.refuse_checked(script, Refusal::Admission(error));
+            }
+            Err(AcquireError::Reader(reason)) => {
+                return self.refuse_checked(script, Refusal::Input(reason));
+            }
+        };
+        self.sink = Sink::new();
+        let (mut result, trace) =
+            self.drive_checked(&mut machine, outcome, limits);
+        let view = machine.view().expect("an admitted run installs its code");
+        match &result {
+            Err(fault) => {
+                self.sink.fault(fault, view.tables(), &script.sources);
+            }
+            Ok(value) => {
+                self.sink.ending(value, machine.lines(), view.tables());
+            }
+        }
+        let mut exit = exit_code(&result, view.tables());
+        if let Err(error) = self.flush() {
+            if result.is_ok() {
+                result = Err(main_fault(
+                    &view,
+                    format!("cannot write output: {error}"),
+                ));
+                exit = 1;
+            }
+        }
+        let observation = Observation {
+            result,
+            trace,
+            success: std::mem::take(&mut self.sink.success),
+            error: std::mem::take(&mut self.sink.error),
+        };
+        (Ok(observation), exit)
+    }
+
+    fn run_trusted(
+        &mut self,
+        script: &Script,
+        input: &mut dyn Read,
+        budget: Option<u64>,
+    ) -> (Observation, u8) {
+        script
+            .program
+            .with_data_machine(budget, |program, machine| {
+                self.sink = Sink::new();
+                if let Err(error) = self.flush() {
+                    return self.refuse(
+                        program,
+                        &script.sources,
+                        &format!("cannot write output: {error}"),
+                    );
+                }
+                let outcome = match self::input(program, input) {
+                    Ok(input) => match machine.start(input) {
+                        Ok(outcome) => outcome,
+                        Err(error) => {
+                            return self.refuse(
+                                program,
+                                &script.sources,
+                                &error.to_string(),
+                            )
+                        }
+                    },
+                    Err(reason) => {
+                        return self.refuse(program, &script.sources, &reason)
+                    }
+                };
+                let (mut result, trace) = self.drive(machine, program, outcome);
+                let tables = program.tables.borrow();
+                match &result {
+                    Err(fault) => {
+                        self.sink.fault(fault, &tables, &script.sources);
+                    }
+                    Ok(value) => {
+                        self.sink.ending(value, machine.lines(), &tables);
+                    }
+                }
+                let mut exit = exit_code(&result, &tables);
+                drop(tables);
+                if let Err(error) = self.flush() {
+                    if result.is_ok() {
+                        result = Err(refusal(
+                            program,
+                            &format!("cannot write output: {error}"),
+                        ));
+                        exit = 1;
+                    }
+                }
+                let observation = Observation {
+                    result,
+                    trace,
+                    success: std::mem::take(&mut self.sink.success),
+                    error: std::mem::take(&mut self.sink.error),
+                };
+                (observation, exit)
+            })
+    }
+
+    fn dispatch(
+        &mut self,
+        machine: &mut CheckedMachine<'static, Self, Reply>,
+        limits: RunLimits,
+    ) -> Result<(CallId, Option<Reply>), RunError> {
+        self.time.parking = true;
+        let dispatched = machine.dispatch(self, limits);
+        // A sleep that parks clears the flag.
+        let parked = !self.time.parking;
+        self.time.parking = false;
+        let (call, reply) = dispatched?.into_parts();
+        Ok((call, (!parked).then_some(reply)))
+    }
+
+    fn with_cache(mut self, cache: Cache) -> Self {
+        self.policy = self.policy.deny_canonical(cache.root().to_path_buf());
+        self.cache = Some(cache.root);
+        self
+    }
+}
+
+pub trait RunInternals: Sized {
+    fn drive(
+        &mut self,
+        machine: &mut check::Execution<'_>,
+        program: &Program,
+        outcome: Outcome<Result<Value, Fault>>,
+    ) -> (Result<Value, Fault>, Vec<(embed::Request, embed::Reply)>);
+
+    fn refuse(
+        &mut self,
+        program: &Program,
+        sources: &[(String, String)],
+        reason: &str,
+    ) -> (Observation, u8);
+
+    fn drive_checked(
+        &mut self,
+        machine: &mut CheckedMachine<'static, Self, Reply>,
+        outcome: Outcome<Result<Value, Fault>>,
+        limits: RunLimits,
+    ) -> (Result<Value, Fault>, Vec<(embed::Request, embed::Reply)>);
+
+    fn refuse_checked(
+        &mut self,
+        script: &CheckedScript,
+        refusal: Refusal,
+    ) -> (Result<Observation, Refused>, u8);
+}
+
+impl RunInternals for Host {
+    /// Answer each request until the run ends: its result and trace.
+    fn drive(
+        &mut self,
+        machine: &mut check::Execution<'_>,
+        program: &Program,
+        mut outcome: Outcome<Result<Value, Fault>>,
+    ) -> (Result<Value, Fault>, Vec<(embed::Request, embed::Reply)>) {
+        let mut trace = Vec::new();
+        loop {
+            match outcome {
+                Outcome::Done(result) => {
+                    self.sink.lines(machine.lines(), &program.tables.borrow());
+                    return (result, trace);
+                }
+                Outcome::Request(request) => {
+                    let reply = {
+                        let tables = program.tables.borrow();
+                        self.sink.lines(machine.lines(), &tables);
+                        if let Err(error) = self.flush() {
+                            Reply::Value(Err(format!(
+                                "cannot write output: {error}"
+                            )))
+                        } else {
+                            let reply = self.answer(&request, &tables);
+                            match (reply, self.flush()) {
+                                (reply @ Reply::Value(Err(_)), _)
+                                | (reply, Ok(())) => reply,
+                                (_, Err(error)) => Reply::Value(Err(format!(
+                                    "cannot write output: {error}"
+                                ))),
+                            }
+                        }
+                    };
+                    trace.push((request, reply.clone()));
+                    outcome = machine.reply(reply);
+                }
+            }
+        }
+    }
+
+    /// A run refused before any effect: a `Host` Fault at the last line,
+    /// written to the error output, and exit 2.
+    fn refuse(
+        &mut self,
+        program: &Program,
+        sources: &[(String, String)],
+        reason: &str,
+    ) -> (Observation, u8) {
+        let fault = refusal(program, reason);
+        self.sink.fault(&fault, &program.tables.borrow(), sources);
+        // Flush retains a secondary stream failure; the refusal stays primary.
+        let _secondary_output_error = self.flush().err();
+        let observation = Observation {
+            result: Err(fault),
+            trace: Vec::new(),
+            success: std::mem::take(&mut self.sink.success),
+            error: std::mem::take(&mut self.sink.error),
+        };
+        (observation, 2)
+    }
+
+    /// Dispatch each owed call to its entry until the run ends: its
+    /// result and trace. The output is written and flushed around each
+    /// call as [`HostRun::run_trusted`] does.
+    fn drive_checked(
+        &mut self,
+        machine: &mut CheckedMachine<'static, Self, Reply>,
+        mut outcome: Outcome<Result<Value, Fault>>,
+        limits: RunLimits,
+    ) -> (Result<Value, Fault>, Vec<(embed::Request, embed::Reply)>) {
+        let mut trace = Vec::new();
+        loop {
+            let view =
+                machine.view().expect("an admitted run installs its code");
+            self.sink.lines(machine.lines(), view.tables());
+            drop(view);
+            let request = match outcome {
+                Outcome::Done(result) => return (result, trace),
+                Outcome::Request(request) => request,
+            };
+            // A failed flush leaves the streams failed, so the entry
+            // answers this call with that failure and no effect.
+            let pre = self.flush();
+            let dispatched = machine.dispatch(self, limits);
+            let replied = dispatched.and_then(|dispatched| {
+                let (call, reply) = dispatched.into_parts();
+                let reply = match (pre, reply) {
+                    (Err(_), reply)
+                    | (Ok(()), reply @ Reply::Value(Err(_))) => reply,
+                    (Ok(()), reply) => match self.flush() {
+                        Ok(()) => reply,
+                        Err(error) => Reply::Value(Err(format!(
+                            "cannot write output: {error}"
+                        ))),
+                    },
+                };
+                trace.push((request, reply.clone()));
+                machine.reply(&call, reply, limits)
+            });
+            outcome = match replied {
+                Ok(outcome) => outcome,
+                // Admission bound every call, so only a dispatch or a
+                // reply the machine refuses (a reply that does not fit
+                // its declared shape) gets here: a host defect, after
+                // effects, so a Fault rather than a refusal.
+                Err(error) => {
+                    machine.abandon();
+                    let view = machine
+                        .view()
+                        .expect("an admitted run installs its code");
+                    let fault = main_fault(
+                        &view,
+                        format!("the run cannot continue: {error:?}"),
+                    );
+                    return (Err(fault), trace);
+                }
+            };
+        }
+    }
+
+    /// A checked run refused before any effect, written to the error
+    /// output, and exit 2: a gate refusal with the entry as run context,
+    /// any other as the legacy run's Fault at the entry's last line.
+    fn refuse_checked(
+        &mut self,
+        script: &CheckedScript,
+        refusal: Refusal,
+    ) -> (Result<Observation, Refused>, u8) {
+        let (line, column) = script.last_line;
+        let fault = |reason: String| {
+            format!(
+                "fault in main at {line}:{column}: {}\n",
+                Reason::Host(reason)
+            )
+        };
+        let message = match &refusal {
+            Refusal::Output(reason) | Refusal::Input(reason) => {
+                fault(reason.clone())
+            }
+            // The legacy run's own words for an input spot it cannot take.
+            Refusal::Admission(RunError::InputArity { spots }) => {
+                fault(run::InputError { spots: *spots }.to_string())
+            }
+            Refusal::Admission(error) => not_admitted(script, error),
+        };
+        let pending = std::mem::take(&mut self.sink);
+        self.sink.error.extend(message.as_bytes());
+        // Flush retains a secondary stream failure; the refusal stays primary.
+        let _secondary_output_error = self.flush().err();
+        let error = std::mem::take(&mut self.sink.error);
+        self.sink = pending;
+        (Err(Refused { refusal, error }), 2)
+    }
+}
+
+/// The entry path is run context: locators cannot prove source ownership.
+pub fn not_admitted(script: &CheckedScript, error: &RunError) -> String {
+    format!(
+        "the run is not admitted for {}: {}\n",
+        script.path.display(),
+        admission_words(error)
+    )
+}
+
+/// The profile `bind` makes over `interface`, which may come from the
+/// cache; when it does not bind, as a forged entry might not, the one
+/// over `cold`, the interface checked again without the cache.
+pub fn bound<P>(
+    bind: impl Fn(Interface) -> Result<P, RunError>,
+    interface: Interface,
+    cold: impl FnOnce() -> Interface,
+) -> P {
+    bind(interface)
+        .or_else(|_| bind(cold()))
+        .unwrap_or_else(|error| panic!("the std profile: {error:?}"))
+}
+
+/// What a gate refusal means to a script's author, as [`HostRun::run`]
+/// words it.
+#[must_use]
+pub fn admission_words(error: &RunError) -> String {
+    match error {
+        RunError::Incomplete { .. } => {
+            "admission cannot follow every host call this code may make".into()
+        }
+        RunError::MissingMember { .. } => {
+            "the std host does not implement this member".into()
+        }
+        RunError::IncompatibleInterface { .. } => {
+            "the std host's handler does not fit this member's declaration"
+                .into()
+        }
+        RunError::UnsupportedTransport { .. } => {
+            "the std host cannot carry this member's values".into()
+        }
+        RunError::MissingIntrinsic { .. }
+        | RunError::IncompatibleIntrinsic { .. } => {
+            "this runtime lacks an intrinsic the code uses".into()
+        }
+        RunError::ValueProof { .. } => {
+            "admission cannot prove an internal value's type or provenance"
+                .into()
+        }
+        RunError::InputMismatch { .. }
+        | RunError::InvalidInputReference { .. } => {
+            "the input does not fit the script's input spot".into()
+        }
+        RunError::LimitExceeded { bound, .. } => {
+            let bound = match bound {
+                RunBound::Nodes => "nodes",
+                RunBound::Edges => "edges",
+                RunBound::Members => "members",
+                RunBound::Work => "work",
+            };
+            format!("the run exceeds the admission limit on {bound}")
+        }
+        RunError::InputArity { spots } => {
+            run::InputError { spots: *spots }.to_string()
+        }
+        // A defect of the std profile or admission itself, named by its variant.
+        error => {
+            let debug = format!("{error:?}");
+            let name = debug.split([' ', '{']).next().unwrap_or_default();
+            format!("an internal admission error ({name})")
+        }
+    }
+}
+
+/// A `Host` Fault at the installed main line, as [`refusal`] makes one.
+fn main_fault(view: &RunView<'_>, reason: String) -> Fault {
+    let node = &view.tables().nodes[view.bodies()[view.main()].node];
+    Fault {
+        span: node.span,
+        namespace: node.namespace,
+        reason: Reason::Host(reason),
+    }
+}
+
+/// The `Host` Fault of a run refused before any effect, at the
+/// program's last line.
+#[must_use]
+pub fn refusal(program: &Program, reason: &str) -> Fault {
+    let tables = program.tables.borrow();
+    let node = &tables.nodes[program.bodies[program.main].node];
+    Fault {
+        span: node.span,
+        namespace: node.namespace,
+        reason: Reason::Host(String::from(reason)),
+    }
+}
+
+/// The exit code of a run that ended: 0 a value, 1 an `Err` value or
+/// a Fault.
+#[must_use]
+pub fn exit_code(result: &Result<Value, Fault>, tables: &hir::Tables) -> u8 {
+    match result {
+        Err(_) => 1,
+        Ok(Value::Record(record))
+            if Some(record.meaning) == Prelude::new(tables).result
+                && record.constructor == 1 =>
+        {
+            1
+        }
+        Ok(_) => 0,
+    }
+}

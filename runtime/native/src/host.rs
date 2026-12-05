@@ -15,6 +15,7 @@ use fipe_admit::admit::{CheckedMachine, ExternalCall, RunLimits, Store};
 use fipe_embed::embed::{Reply, Request};
 use fipe_hir::hir::{self, Tables};
 use fipe_host::{EnvGrants, Environment, Policy, SourceProfile, TimeGroups};
+use fipe_host_runner::PrepareProfile;
 use fipe_native::codec::{self, Frame};
 use fipe_value::value::Value;
 use std::{

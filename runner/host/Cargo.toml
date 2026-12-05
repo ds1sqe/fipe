@@ -1,0 +1,32 @@
+[package]
+name = "fipe-host-runner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Loads and runs scripts on the Fipe std host"
+license.workspace = true
+repository.workspace = true
+include = ["/src/**", "/README.md", "/LICENSE-*", "/Cargo.lock"]
+
+[dependencies]
+fipe-admit.workspace = true
+fipe-ast.workspace = true
+fipe-base.workspace = true
+fipe-check.workspace = true
+fipe-embed.workspace = true
+fipe-hir.workspace = true
+fipe-host.workspace = true
+fipe-host-contract.workspace = true
+fipe-lex.workspace = true
+fipe-library.workspace = true
+fipe-mir.workspace = true
+fipe-parse.workspace = true
+fipe-semantic.workspace = true
+fipe-value.workspace = true
+
+[dev-dependencies]
+fipe-session.workspace = true
+fipe-vm.workspace = true
+
+[lints]
+workspace = true

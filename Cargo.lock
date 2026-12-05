@@ -157,6 +157,7 @@ dependencies = [
  "fipe-format",
  "fipe-hir",
  "fipe-host",
+ "fipe-host-runner",
  "fipe-lex",
  "fipe-library",
  "fipe-native",
@@ -231,6 +232,7 @@ dependencies = [
  "fipe-embed",
  "fipe-hir",
  "fipe-host",
+ "fipe-host-runner",
  "fipe-lex",
  "fipe-mir",
  "fipe-parse",
@@ -306,6 +308,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "fipe-host-runner"
+version = "0.2.3-dev"
+dependencies = [
+ "fipe-admit",
+ "fipe-ast",
+ "fipe-base",
+ "fipe-check",
+ "fipe-embed",
+ "fipe-hir",
+ "fipe-host",
+ "fipe-host-contract",
+ "fipe-lex",
+ "fipe-library",
+ "fipe-mir",
+ "fipe-parse",
+ "fipe-semantic",
+ "fipe-session",
+ "fipe-value",
+ "fipe-vm",
+]
+
+[[package]]
 name = "fipe-host-runtime"
 version = "0.2.3-dev"
 dependencies = [
@@ -378,6 +402,7 @@ dependencies = [
  "fipe-format",
  "fipe-hir",
  "fipe-host",
+ "fipe-host-runner",
  "fipe-lex",
  "fipe-parse",
  "fipe-semantic",
@@ -407,6 +432,7 @@ dependencies = [
  "fipe-embed",
  "fipe-hir",
  "fipe-host",
+ "fipe-host-runner",
  "fipe-lex",
  "fipe-library",
  "fipe-mir",
@@ -427,6 +453,7 @@ dependencies = [
  "fipe-embed",
  "fipe-hir",
  "fipe-host",
+ "fipe-host-runner",
  "fipe-lex",
  "fipe-library",
  "fipe-mir",
@@ -481,6 +508,7 @@ dependencies = [
  "fipe-format",
  "fipe-hir",
  "fipe-host",
+ "fipe-host-runner",
  "fipe-lex",
  "fipe-library",
  "fipe-mir",

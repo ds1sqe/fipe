@@ -147,7 +147,7 @@ Handlers remain responsible for grants, service availability and correct replies
 
 Core, Embed and the Host contract are available from `fipe` alone. An
 application Host supplies its own capabilities; the optional Standard
-implementation is `fipe-host`. The [layer ownership guide](Documentation/architecture.md)
+provider is `fipe-host` and its runner is `fipe-host-runner`. The [layer ownership guide](Documentation/architecture.md)
 explains the boundaries and dependency direction. VM fuel and admission limits
 are logical work bounds, not time or memory limits.
 
@@ -157,9 +157,9 @@ For a driver that already trusts its program and handler routing,
 path: `check` + `compile` + `Machine::run`/`reply`. That path does not prove
 host membership or bind calls to handlers before effects.
 
-For scripts that need the standard host, use
-[`fipe-host`](adaptor/host/host/README.md): `load_checked`, `Policy` and `Host::run`
-provide loading, write roots and execution proved before its first effect.
+For scripts that need the standard host, use the [standard runner](runner/host/README.md).
+Its `load_checked` loads the script, `fipe_host::Policy` sets its write roots,
+and `HostRun::run` proves the run before its first effect.
 See the [embedding API](Documentation/api/09-embed.md) for sessions and stepping.
 
 ## Choose a package
@@ -168,7 +168,8 @@ See the [embedding API](Documentation/api/09-embed.md) for sessions and stepping
 | --- | --- |
 | `fipe` | Parse, check, compile and evaluate; embed your own host |
 | [`fipe-host-contract`](driver/host-contract/README.md) | Types a host provider builds and receives, without the VM |
-| [`fipe-host`](adaptor/host/host/README.md) | Run scripts with filesystem, arguments, environment and output |
+| [`fipe-host`](adaptor/host/host/README.md) | Provide filesystem, arguments, environment and output |
+| [`fipe-host-runner`](runner/host/README.md) | Load and run scripts on the std host |
 | [`fipe-cli`](client/fipe/README.md) | Install the `fipe` command |
 | [`fipe-repl-core`](client/repl-core/README.md) / [`fipe-repl`](client/repl/README.md) | Embed a REPL without I/O / use its terminal driver |
 | [`fipe-codegen-x64-elf`](backend/codegen-x64-elf/README.md) / [`fipe-native-runtime`](runtime/native/README.md) | Generate x86-64 Linux executables / supply their runtime |

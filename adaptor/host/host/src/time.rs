@@ -2,7 +2,7 @@
 //! monotonic source, shared by the Instants and the sleeps, and the
 //! platform wall clock, each call under the grants of
 //! [`crate::Host::with_time`]. A sleep runs on the engine's timer job:
-//! a plain dispatch blocks on it, [`crate::Host::dispatch`] parks it.
+//! a plain dispatch blocks on it, `fipe_host_runner::HostRun::dispatch` parks it.
 use crate::answer::constructor;
 use fipe::{
     embed::Reply,
@@ -26,7 +26,7 @@ pub struct Time {
     /// they name one: readings over other tables get a new binding of
     /// the same source. Boxed to keep `Host` small.
     clock: Option<Box<(Option<ResourceType>, ClockDomain)>>,
-    /// Set only inside [`crate::Host::dispatch`]: a sleep then parks and
+    /// Set only inside `fipe_host_runner::HostRun::dispatch`: a sleep then parks and
     /// clears it.
     pub parking: bool,
     parked: Option<Parked>,

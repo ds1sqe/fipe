@@ -53,9 +53,10 @@ mod format;
 
 use fipe_admit::admit::Executable;
 use fipe_codegen_x64_elf::{elf, link, lower};
-use fipe_host::{
-    cache::Cache, load, load_checked_cached, load_checked_in, EnvGrants,
-    Environment, Host, LoadError, Policy, SourceProfile,
+use fipe_host::{EnvGrants, Environment, Host, Policy, SourceProfile};
+use fipe_host_runner::{
+    cache::Cache, load, load_checked_cached, load_checked_in, HostRun,
+    LoadError, PrepareProfile,
 };
 use fipe_native::codec::{self, Envelope, NativeInput, Recorded, Unit};
 use std::{

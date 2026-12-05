@@ -333,7 +333,7 @@ clippy --locked --offline --all-targets -- -D warnings -D clippy::all
 -D clippy::pedantic -D clippy::nursery`, `cargo doc`. Then
 `sh backend/codegen-x64-elf/scripts/probes.sh` checks the depgraph on normal
 and build edges (`fipe` reaches only path packages, none under `adaptor/`,
-`runtime/`, `client/`, `language-support/` or `backend/codegen-*`; this
+`runner/`, `runtime/`, `client/`, `language-support/` or `backend/codegen-*`; this
 package only path packages; `runtime/native-unit` and `runtime/native` only
 path packages besides what `fipe-host` brings), the unsafe boundary (only
 `../../runtime/native/src/abi.rs` and its test module `abi_tests.rs`) and

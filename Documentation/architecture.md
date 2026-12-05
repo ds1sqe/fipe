@@ -9,7 +9,7 @@ and uses Embed and Core. An application's Host is an alternative to Standard.
 | Core | Language rules, checking, compilation and evaluation | `fipe`; uses only `core` and `alloc` |
 | Embed | Driver-facing requests, replies, outcomes, sessions and stepping; exposes line values for the driver | `fipe`; uses Core. Optional `fipe-repl-core` supplies a REPL state machine without I/O |
 | Host | Declarations, source lookup, answering calls, permission and resource policy, and presentation of values | The request/reply contract is available from `fipe` alone; an application implements it through Embed, without a mandatory Rust trait |
-| Standard | OS-backed source loading, filesystem and environment operations, write roots and sink policy | `fipe-host`; depends on `fipe` and uses `std` |
+| Standard | OS-backed source loading, filesystem and environment operations, write roots and sink policy | `fipe-host-runner` loads and runs scripts on `fipe-host`, which uses `fipe` and `std` |
 
 Core, Embed and the Host contract are `no_std` + `alloc` and perform no OS
 I/O: they do not read paths, environment variables or clocks. `no_std` alone
@@ -27,7 +27,7 @@ so an application may supply its own `text.open` and `fs.fs`. See the
 
 ## Standard CLI path
 
-`fipe run` in `fipe-cli` uses `fipe-host` to load and check sources, prove the
+`fipe run` in `fipe-cli` uses `fipe-host-runner` to load and check sources, prove the
 run against Standard's handler table ([runtime admission](runtime-admission.md))
 and run the VM. Core checks and evaluates; Embed returns call requests and line values;
 Standard answers with OS operations and applies its sink policy. Standard owns

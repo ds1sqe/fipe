@@ -1,9 +1,9 @@
 //! The Standard and None source profiles on the checked path: the
 //! prepared `std` resolves and runs, the handler table follows the
 //! profile, and an adjacent `std.fipe` is refused at its import.
-use fipe_host::{
-    load_checked, load_checked_in, Diagnostic, Host, LoadError, Policy,
-    SourceProfile, TimeGroups,
+use fipe_host::{Host, Policy, SourceProfile, TimeGroups};
+use fipe_host_runner::{
+    load_checked, load_checked_in, Diagnostic, HostRun, LoadError,
 };
 use std::{
     fs,

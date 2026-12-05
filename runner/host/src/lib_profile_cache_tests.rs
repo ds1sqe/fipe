@@ -1,10 +1,17 @@
-use super::*;
+use crate::run::{bound, not_admitted, Refusal, RunInternals};
+use crate::{load_checked, HostRun, PrepareProfile};
+use fipe_admit::admit;
+use fipe_admit::admit::{Limits, RunError};
+use fipe_host::{Host, Policy, SourceProfile};
+use fipe_host_contract::Interface;
+use fipe_semantic::decl::Declarations;
 use std::path::Path;
+use std::{io, rc::Rc};
 
 #[test]
 fn a_refusal_without_a_span_gives_only_run_context() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../Documentation/examples/hello.fipe");
+        .join("../../Documentation/examples/hello.fipe");
     let script = load_checked(&path).unwrap();
     assert_eq!(
             not_admitted(&script, &RunError::InvalidCall),
@@ -18,11 +25,11 @@ fn a_refusal_without_a_span_gives_only_run_context() {
 #[test]
 fn an_internal_value_refusal_keeps_its_program_proof_wording() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../Documentation/examples");
+        .join("../../Documentation/examples");
     let script = load_checked(&dir.join("hello.fipe")).unwrap();
     let mut host = Host::new(Policy::new(&dir, &[]).unwrap());
     let error = RunError::ValueProof {
-        at: fipe::admit::Locator::default(),
+        at: admit::Locator::default(),
     };
     let (result, exit) =
         host.refuse_checked(&script, Refusal::Admission(error));
@@ -41,7 +48,7 @@ fn an_internal_value_refusal_keeps_its_program_proof_wording() {
 #[test]
 fn checked_runs_on_one_host_share_one_profile() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../Documentation/examples");
+        .join("../../Documentation/examples");
     let script = load_checked(&dir.join("hello.fipe")).unwrap();
     let mut host = Host::new(Policy::new(&dir, &[]).unwrap());
     let cell = &host.profiles[SourceProfile::Legacy as usize];

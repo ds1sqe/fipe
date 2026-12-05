@@ -49,7 +49,7 @@ of the 20 pipeline crates directly and on the other three through them.
 Inspect the current package graph with
 `cargo tree --workspace --edges normal,build --locked`.
 
-The normal and build dependencies give this order for the 37 workspace
+The normal and build dependencies give this order for the 38 workspace
 packages. Packages on the same line can be published in any order.
 
 1. `fipe-base`, `fipe-io`, `tree-sitter-fipe`
@@ -64,8 +64,9 @@ packages. Packages on the same line can be published in any order.
 10. `fipe-admit`
 11. `fipe`, `fipe-host-runtime`, `fipe-repl-core`
 12. `fipe-host`, `fipe-repl`
-13. `fipe-dap`, `fipe-lsp`, `fipe-native`
-14. `fipe-cli`, `fipe-native-runtime`
+13. `fipe-host-runner`, `fipe-lsp`
+14. `fipe-dap`, `fipe-native`
+15. `fipe-cli`, `fipe-native-runtime`
 
 `fipe-ffi` uses `fipe-codegen-x64-elf` and `fipe-codegen-llvm` in its
 development graph, so include those edges when rehearsing the full workspace
@@ -86,7 +87,8 @@ line: `tree-sitter-fipe` (line 1) names `fipe-base`, `fipe-ast`,
 `fipe-codegen-llvm`, `fipe-vm`, `fipe-check`, `fipe-library` and
 `fipe-session`; `fipe-codegen-llvm` (line 6) names `fipe-check`;
 `fipe-ffi` (line 7) names `fipe-check`; and
-`fipe-repl-core` (line 11) names `fipe-host`. `scripts/ci.sh package`
+`fipe-repl-core` (line 11) names `fipe-host` and `fipe-host-runner`.
+`fipe-lsp` (line 13) also names `fipe-host-runner`. `scripts/ci.sh package`
 does not exercise the order: it packages the whole workspace in one
 `cargo package --workspace` run and compiles the shipped tests with
 every unpacked archive patched in, so these dev-dependencies resolve

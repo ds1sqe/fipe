@@ -7,13 +7,19 @@
 //! `FIPE_PARITY_TABLE` set, the table is written to that path.
 //!
 //! Admission of these scripts takes seconds each even optimized, so the
-//! smoke is ignored by default: `cargo test --release -p fipe-host
+//! smoke is ignored by default: `cargo test --release -p fipe-host-runner
 //! --test parity -- --ignored`.
 mod common;
 
 use common::{copy, date_stale, files, host, input};
-use fipe::admit::RunError;
-use fipe_host::{load, load_checked, Host, LoadError, Refusal};
+use fipe_admit::admit;
+use fipe_admit::admit::RunError;
+use fipe_check::check;
+use fipe_host::Host;
+use fipe_host_runner::{
+    load, load_checked, Graph, HostRun, LoadError, Refusal,
+};
+use fipe_semantic::decl;
 use std::{
     fmt::Write as _,
     fs,
@@ -45,7 +51,7 @@ const SCRIPTS: &[(&str, &str, &[&str], Option<&str>)] = &[
 /// A fresh copy of a documentation directory for one run.
 fn fresh(group: &str, name: &str, route: &str) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../Documentation")
+        .join("../../Documentation")
         .join(group);
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("parity")
@@ -97,7 +103,7 @@ fn refusal_gate(refusal: &Refusal) -> String {
 #[test]
 fn refusal_gate_does_not_guess_a_source_fragment() {
     let refusal = Refusal::Admission(RunError::Incomplete {
-        at: fipe::admit::Locator::default(),
+        at: admit::Locator::default(),
     });
     assert_eq!(refusal_gate(&refusal), "gate c: Incomplete");
 }
@@ -211,8 +217,8 @@ fn checked_runs_match_legacy_runs_byte_for_byte() {
 
 /// The Standard header before time was registered: its first five
 /// namespaces, without `time_types` and `time_effects`.
-fn plain_header() -> fipe::decl::Declarations {
-    let mut header = fipe::decl::Declarations::new();
+fn plain_header() -> decl::Declarations {
+    let mut header = decl::Declarations::new();
     for &(name, source) in &fipe_host::sources()[..5] {
         if name == "commands" {
             header.commands(source).unwrap();
@@ -229,16 +235,16 @@ fn native_transport_of_standard_scripts_with_unused_time() {
     let mut refused = Vec::new();
     for (group, name, _, _) in SCRIPTS {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../Documentation")
+            .join("../../Documentation")
             .join(group)
             .join(format!("{name}.fipe"));
-        let graph = fipe_host::Graph::read(&path).unwrap();
+        let graph = Graph::read(&path).unwrap();
         let (file, main) = graph.entry();
-        let code = fipe::check::Standalone::check(
+        let code = check::Standalone::check(
             main,
             &header,
             graph.modules(),
-            fipe::check::Options::default(),
+            check::Options::default(),
             Some(file.stem()),
         )
         .unwrap();
@@ -255,14 +261,14 @@ fn script_fuel(
     args: &[&str],
     file: Option<&str>,
     checked: bool,
-    header: &fipe::decl::Declarations,
+    header: &decl::Declarations,
 ) -> u64 {
-    use fipe::{
-        admit::{CheckedMachine, Executable, InputDescriptor, RunLimits},
-        check::Standalone,
-        embed::Outcome,
-        value::Value,
+    use fipe_admit::admit::{
+        CheckedMachine, Executable, InputDescriptor, RunLimits,
     };
+    use fipe_check::check::Standalone;
+    use fipe_embed::embed::Outcome;
+    use fipe_value::value::Value;
     let dir = fresh(
         group,
         name,
@@ -289,7 +295,7 @@ fn script_fuel(
             .replace("/etc", "./listing");
         fs::write(&script, source).unwrap();
     }
-    let graph = fipe_host::Graph::read(&script).unwrap();
+    let graph = Graph::read(&script).unwrap();
     let (entry, main) = graph.entry();
     let bytes = input(&dir, file);
     let mut host = host(&dir, args);
@@ -303,8 +309,8 @@ fn script_fuel(
             entry.stem(),
             files,
             header,
-            fipe::check::Options::default(),
-            fipe::admit::Limits::default(),
+            check::Options::default(),
+            admit::Limits::default(),
             RunLimits::default(),
         )
         .unwrap()
@@ -335,13 +341,13 @@ fn script_fuel(
             main,
             header,
             graph.modules(),
-            fipe::check::Options::default(),
+            check::Options::default(),
             Some(entry.stem()),
         )
         .unwrap();
         code.with_data_machine(None, |program, machine| {
-            let input =
-                fipe_host::input(program, &mut bytes.as_slice()).unwrap();
+            let input = fipe_host_runner::input(program, &mut bytes.as_slice())
+                .unwrap();
             let mut outcome = machine.start(input).unwrap();
             while let Outcome::Request(request) = outcome {
                 outcome = machine

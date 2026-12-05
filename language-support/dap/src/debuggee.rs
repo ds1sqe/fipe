@@ -15,6 +15,7 @@ use crate::{
 use fipe_admit::admit::{self, AcquireError, Executable, RunView};
 use fipe_embed::embed::Request;
 use fipe_hir::hir::{Kind, Tables};
+use fipe_host_runner::exit_code;
 use fipe_value::value::{structural::show, Prelude, Value};
 use fipe_vm::vm::{self, Fault, Frame, Stop};
 use serde_json::{json, Value as Json};
@@ -344,7 +345,7 @@ impl Debuggee {
                                 machine.lines(),
                                 view.tables(),
                             );
-                            fipe_host::exit_code(&Ok(value), view.tables())
+                            exit_code(&Ok(value), view.tables())
                         }
                     };
                     self.send_sink(out);

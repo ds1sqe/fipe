@@ -43,7 +43,7 @@ rustdoc-args = ["--document-private-items"]
 members = [
     "language-support/dap", "client/fipe", "adaptor/host/ffi", "adaptor/host/host", "backend/codegen-llvm", "language-support/lsp",
     "backend/codegen-x64-elf", "backend/codegen-core", "runtime/native",
-    "adaptor/host/io", "adaptor/host/host-runtime",
+    "adaptor/host/io", "adaptor/host/host-runtime", "runner/host",
     "client/repl", "client/repl-core", "language-support/tree-sitter",
     "base", "program", "program/hir", "program/value", "program/mir", "program/embed",
     "frontend/ast", "frontend/lex", "frontend/parse", "frontend/format", "frontend/semantic",
@@ -107,6 +107,7 @@ fipe-host-contract = { version = "=0.2.3-dev", path = "driver/host-contract" }
 fipe-admit = { version = "=0.2.3-dev", path = "driver/admit" }
 fipe-native = { version = "=0.2.3-dev", path = "runtime/native-unit" }
 fipe = { version = "=0.2.3-dev", path = "." }
+fipe-host-runner = { version = "=0.2.3-dev", path = "runner/host" }
 fipe-host = { version = "=0.2.3-dev", path = "adaptor/host/host" }
 fipe-codegen-core = { version = "=0.2.3-dev", path = "backend/codegen-core" }
 fipe-codegen-llvm = { version = "=0.2.3-dev", path = "backend/codegen-llvm" }
