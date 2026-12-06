@@ -8,11 +8,22 @@ description = "Fipe, an embeddable functional pipeline language"
 repository.workspace = true
 include = [
     "/src/**", "/tests/**", "/examples/**", "/Documentation/**", "/Cargo.toml",
-    "/Cargo.lock", "/README.md", "/LICENSE-*",
+    "/client/fipe/src/**", "/Cargo.lock", "/README.md", "/LICENSE-*",
 ]
 license.workspace = true
 keywords = ["interpreter","compiler"]
 categories =["compilers"]
+
+[features]
+default = ["cli"]
+cli = [
+    "dep:fipe-codegen-llvm",
+    "dep:fipe-codegen-x64-elf",
+    "dep:fipe-host",
+    "dep:fipe-host-runner",
+    "dep:fipe-native",
+    "dep:fipe-repl",
+]
 
 [dependencies]
 fipe-base.workspace = true
@@ -32,6 +43,48 @@ fipe-library.workspace = true
 fipe-session.workspace = true
 fipe-analysis.workspace = true
 fipe-admit.workspace = true
+fipe-codegen-llvm = { workspace = true, optional = true }
+fipe-codegen-x64-elf = { workspace = true, optional = true }
+fipe-host = { workspace = true, optional = true }
+fipe-host-runner = { workspace = true, optional = true }
+fipe-native = { workspace = true, optional = true }
+fipe-repl = { workspace = true, optional = true }
+
+[[bin]]
+name = "fipe"
+path = "client/fipe/src/main.rs"
+required-features = ["cli"]
+doc = false
+
+[[test]]
+name = "cli"
+path = "client/fipe/tests/cli.rs"
+required-features = ["cli"]
+
+[[test]]
+name = "doc"
+path = "client/fipe/tests/doc.rs"
+required-features = ["cli"]
+
+[[test]]
+name = "doctest"
+path = "client/fipe/tests/doctest.rs"
+required-features = ["cli"]
+
+[[test]]
+name = "dogfood"
+path = "client/fipe/tests/dogfood.rs"
+required-features = ["cli"]
+
+[[test]]
+name = "qualification"
+path = "client/fipe/tests/qualification.rs"
+required-features = ["cli"]
+
+[[test]]
+name = "tour"
+path = "client/fipe/tests/tour.rs"
+required-features = ["cli"]
 
 [lints]
 workspace = true
@@ -41,7 +94,7 @@ rustdoc-args = ["--document-private-items"]
 
 [workspace]
 members = [
-    "language-support/dap", "client/fipe", "adaptor/host/ffi", "adaptor/host/host", "backend/codegen-llvm", "language-support/lsp",
+    "language-support/dap", "adaptor/host/ffi", "adaptor/host/host", "backend/codegen-llvm", "language-support/lsp",
     "backend/codegen-x64-elf", "backend/codegen-core", "runtime/native",
     "adaptor/host/io", "adaptor/host/host-runtime", "runner/host",
     "client/repl", "client/repl-core", "language-support/tree-sitter",

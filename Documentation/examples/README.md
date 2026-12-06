@@ -5,7 +5,7 @@
 From the repository root:
 
 ```sh
-cargo run -p fipe-cli -- run Documentation/examples/hello.fipe
+cargo run -p fipe -- run Documentation/examples/hello.fipe
 ```
 
 The result is `12`. Once installed, use
@@ -17,7 +17,7 @@ summation and filesystem reports; each file's opening comment gives its input
 and invocation. For example:
 
 ```sh
-cargo run -p fipe-cli -- run Documentation/dogfood/calc.fipe \
+cargo run -p fipe -- run Documentation/dogfood/calc.fipe \
   < Documentation/dogfood/input/sums.txt
 ```
 

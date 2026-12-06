@@ -1,9 +1,11 @@
 # Development
 
 Run commands from the repository root. All Rust crates are members of one
-Cargo workspace with one `Cargo.lock` and `target/` directory. `cargo test`
-selects `fipe`, its 20 pipeline crates and the `fipe-program` facade.
-`--workspace` selects all packages, and `-p fipe-cli` (for example) selects
+Cargo workspace with one `Cargo.lock` and `target/` directory. `cargo build` and
+`cargo test` at the root select `fipe`, its 20 pipeline crates and the
+`fipe-program` facade. With the default `cli` feature they also build the
+command and its dependencies, including both code generators.
+`--workspace` selects all packages, and `-p fipe` (for example) selects
 one. Commands from a member directory still select that member and use the
 shared target directory.
 
@@ -16,15 +18,14 @@ tree-sitter and native linking; native execution tests require x86-64 Linux.
 LLVM integration uses `clang-23`, or the compiler named by `FIPE_CLANG`.
 
 ```sh
-cargo build -p fipe-cli -p fipe-lsp -p fipe-dap --release --locked
+cargo build -p fipe -p fipe-lsp -p fipe-dap --release --locked
 cargo run -p fipe --example embed_checked
 cargo run -p fipe --example custom_host_checked
-cargo run -p fipe-cli -- run Documentation/examples/hello.fipe
+cargo run -p fipe -- run Documentation/examples/hello.fipe
 ```
 
 The binaries are `target/release/fipe`, `fipe-lsp` and `fipe-dap`.
-`cargo install --path client/fipe --locked` installs the command from this
-checkout. The [examples index](examples/README.md) distinguishes runnable
+`cargo install --path . --locked` installs the command from this checkout. The [examples index](examples/README.md) distinguishes runnable
 standard-host scripts from the language/conformance examples.
 
 ## Verify a change
@@ -56,7 +57,7 @@ For a single package, `--unit` works with a library alone. Both `--unit` and
 `--doc` fail if the package has no library. `--integration` fails if the
 selected packages have no matching integration target.
 
-`cargo test -p fipe-cli --test tour` checks the README, tour and
+`cargo test -p fipe --test tour` checks the README, tour and
 agent guide's Fipe snippets against the standard host.
 
 The core tests use Python 3 to check the generated transfer mappings in
@@ -161,15 +162,16 @@ reviewed delivery requires explicit authorization.
 
 ## Package boundaries
 
-The `fipe` facade re-exports modules from its pipeline crates and depends on
-nothing else.
+The `fipe` package contains the library, which re-exports pipeline modules,
+and the command, enabled by the default `cli` feature. To embed the library
+alone, set `default-features = false` on the `fipe` dependency.
 `fipe-host-runner` loads and runs scripts on `fipe-host`.
 `fipe-host` uses `fipe-host-contract`, `fipe-host-runtime` and pipeline
 crates directly.
 `fipe-host-runtime` uses `fipe-host-contract`, `fipe-io` and pipeline
 crates directly.
 The `fipe-program` facade, `fipe-codegen-core`, both code generators,
-`fipe-cli`, `fipe-dap`, `fipe-ffi`, `fipe-lsp`, `fipe-native`,
+`fipe-dap`, `fipe-ffi`, `fipe-lsp`, `fipe-native`,
 `fipe-native-runtime`, `fipe-repl` and `fipe-repl-core` name pipeline crates
 directly, as do the Rust tests in `tree-sitter-fipe`.
 
@@ -189,7 +191,7 @@ the archives themselves.
 
 ## Compatibility and support
 
-All 38 workspace packages use a supported Rust floor of **1.98.1**. This is a
+All 37 workspace packages use a supported Rust floor of **1.98.1**. This is a
 chosen support floor, not a claim that it is the oldest compiler that can build
 Fipe. The floor stays fixed through final `0.2.x` patch releases.
 

@@ -49,7 +49,7 @@ of the 20 pipeline crates directly and on the other three through them.
 Inspect the current package graph with
 `cargo tree --workspace --edges normal,build --locked`.
 
-The normal and build dependencies give this order for the 38 workspace
+The normal and build dependencies give this order for the 37 workspace
 packages. Packages on the same line can be published in any order.
 
 1. `fipe-base`, `fipe-io`, `tree-sitter-fipe`
@@ -62,11 +62,11 @@ packages. Packages on the same line can be published in any order.
 8. `fipe-analysis`, `fipe-library`
 9. `fipe-session`
 10. `fipe-admit`
-11. `fipe`, `fipe-host-runtime`, `fipe-repl-core`
+11. `fipe-host-runtime`, `fipe-repl-core`
 12. `fipe-host`, `fipe-repl`
 13. `fipe-host-runner`, `fipe-lsp`
 14. `fipe-dap`, `fipe-native`
-15. `fipe-cli`, `fipe-native-runtime`
+15. `fipe`, `fipe-native-runtime`
 
 `fipe-ffi` uses `fipe-codegen-x64-elf` and `fipe-codegen-llvm` in its
 development graph, so include those edges when rehearsing the full workspace
@@ -101,11 +101,13 @@ the path, and the published manifest uses the registry version. Keep those
 versions in sync. A future release must use a new version for any package
 whose published contents change; crates.io versions cannot be overwritten.
 
+`fipe-cli` gets no further version.
+
 After publication, substitute the version just published for `VERSION` in
 the following checks. Run them from outside the checkout.
 
 ```sh
-cargo install fipe-cli --version VERSION --locked
+cargo install fipe --version VERSION --locked
 cargo install fipe-lsp fipe-dap --version VERSION --locked
 ```
 

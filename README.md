@@ -46,6 +46,8 @@ Install the command with Rust and Cargo:
 cargo install fipe-cli --version 0.2.2 --locked
 ```
 
+`fipe-cli` gets no further version, and from 0.2.3 the command is installed with `cargo install fipe`.
+
 Save the example above as `hello.fipe`, then:
 
 ```sh
@@ -166,11 +168,10 @@ See the [embedding API](Documentation/api/09-embed.md) for sessions and stepping
 
 | Package | Use it for |
 | --- | --- |
-| `fipe` | Parse, check, compile and evaluate; embed your own host |
+| `fipe` | Parse, check, compile and evaluate, embed your own host, or install the [`fipe` command](client/fipe/README.md) (feature `cli`, on by default) |
 | [`fipe-host-contract`](driver/host-contract/README.md) | Types a host provider builds and receives, without the VM |
 | [`fipe-host`](adaptor/host/host/README.md) | Provide filesystem, arguments, environment and output |
 | [`fipe-host-runner`](runner/host/README.md) | Load and run scripts on the std host |
-| [`fipe-cli`](client/fipe/README.md) | Install the `fipe` command |
 | [`fipe-repl-core`](client/repl-core/README.md) / [`fipe-repl`](client/repl/README.md) | Embed a REPL without I/O / use its terminal driver |
 | [`fipe-codegen-x64-elf`](backend/codegen-x64-elf/README.md) / [`fipe-native-runtime`](runtime/native/README.md) | Generate x86-64 Linux executables / supply their runtime |
 | [`fipe-codegen-llvm`](backend/codegen-llvm/README.md) | Generate LLVM IR and compile it with Clang |
@@ -195,7 +196,7 @@ needs the declarations of your host for host-specific completion and checks.
 From a checkout, try the standard-host script and the two embedding examples:
 
 ```sh
-cargo run -p fipe-cli -- run Documentation/examples/hello.fipe
+cargo run -p fipe -- run Documentation/examples/hello.fipe
 cargo run -p fipe --example embed_checked
 cargo run -p fipe --example custom_host_checked
 ```

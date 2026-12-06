@@ -413,11 +413,11 @@ fn carried_written_rows_pay_one_price_on_every_machine() {
                            f: time_types.Instant -> Integer = _ => 1\n";
     const L: &str =
         "type L: Len { n: I64 }\nimpl L: Len { len = self => 99 }\n";
-    let dispatch =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../../backend/codegen-x64-elf/tests/fixtures/drift/dispatch.fipe",
-        ))
-        .unwrap();
+    let dispatch = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("backend/codegen-x64-elf/tests/fixtures/drift/dispatch.fipe"),
+    )
+    .unwrap();
     let dir = scratch("carried-written-rows");
     let header: Vec<(String, String)> = fipe_host::sources()
         .iter()
@@ -1104,7 +1104,7 @@ fn fmt_generates_commented_defaults_without_overwriting() {
         format::Options::default()
     );
     let checked_sample =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fipefmt.yaml");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("fipefmt.yaml");
     assert_eq!(
         fs::read_to_string(checked_sample).unwrap(),
         fipe_host::format::TEMPLATE

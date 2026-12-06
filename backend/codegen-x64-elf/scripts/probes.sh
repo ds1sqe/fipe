@@ -24,7 +24,7 @@ paths_only() { # paths_only DIR [ARGS]: the normal and build tree of
 # packages besides what fipe-host brings for the driver and runtime.
 ws=$(cargo locate-project --workspace --offline --message-format plain)
 ws=${ws%/Cargo.toml}
-[ -n "$ws" ] && paths_only . -p fipe && printf '%s\n' "$out" |
+[ -n "$ws" ] && paths_only . -p fipe --no-default-features && printf '%s\n' "$out" |
     while IFS= read -r line; do
         dir=${line##*" (/"}
         [ "$dir" != "$line" ] || exit 1
@@ -34,7 +34,7 @@ ws=${ws%/Cargo.toml}
             adaptor/*|runner/*|runtime/*|client/*|language-support/*|backend/codegen-*) exit 1 ;;
         esac
     done
-probe "crate: normal and build edges reach only path packages, none under adaptor/, runner/, runtime/, client/, language-support/ or backend/codegen-*" $?
+probe "crate: with default features off, normal and build edges reach only path packages, none under adaptor/, runner/, runtime/, client/, language-support/ or backend/codegen-*" $?
 paths_only backend/codegen-x64-elf
 probe "backend/codegen-x64-elf: normal and build edges reach only path packages" $?
 for package in runtime/native-unit runtime/native; do

@@ -50,7 +50,7 @@ A checked session costs more to start than a legacy one: building it and its
 first line check the prelude interface (about half a second in a release
 build), once per session and per `:host` reload.
 
-Use `fipe-repl` for a terminal driver, or `fipe-cli` for the `fipe repl`
+Use `fipe-repl` for a terminal driver, or install `fipe` for the `fipe repl`
 command with filesystem and environment access through the standard host.
 See the crate's API documentation for the request/response protocol.
 

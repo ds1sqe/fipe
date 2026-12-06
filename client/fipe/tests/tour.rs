@@ -4,8 +4,7 @@ use std::{fs, path::Path, process::Command};
 
 #[test]
 fn every_tour_snippet_checks() {
-    let tour =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Documentation/tour");
+    let tour = Path::new(env!("CARGO_MANIFEST_DIR")).join("Documentation/tour");
     let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tour");
     let _ = fs::remove_dir_all(&scratch);
     fs::create_dir_all(&scratch).unwrap();

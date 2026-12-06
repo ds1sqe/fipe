@@ -11,7 +11,7 @@ use std::{
 
 fn dogfood() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../Documentation/dogfood")
+        .join("Documentation/dogfood")
         .canonicalize()
         .unwrap()
 }

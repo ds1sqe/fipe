@@ -68,7 +68,7 @@ case "$mode" in
             test -z "${CARGO_BUILD_TARGET:-}"
             unset PYTHONOPTIMIZE
             timeout --kill-after=5s 600s cargo +1.98.1 build \
-                -p fipe-cli -p fipe-repl -p fipe-dap \
+                -p fipe -p fipe-repl -p fipe-dap \
                 --locked --offline ${profile_arg:+"$profile_arg"}
             process_bin=$(python3 -c \
                 'import os,sys; print(os.path.abspath(sys.argv[1]) + "/" + sys.argv[2])' \
@@ -117,28 +117,29 @@ case "$mode" in
         ;;
     vm)
         fetch
-        cargo_ci build -p fipe-cli -p fipe-lsp -p fipe-dap \
+        cargo_ci build -p fipe -p fipe-lsp -p fipe-dap \
             --locked --offline ${profile_arg:+"$profile_arg"}
-        cargo_ci test -p fipe -p fipe-repl-core -p fipe-lsp -p fipe-dap \
+        cargo_ci test -p fipe --no-default-features --locked --offline ${profile_arg:+"$profile_arg"}
+        cargo_ci test -p fipe-repl-core -p fipe-lsp -p fipe-dap \
             "${pipeline[@]/#/-p}" -p fipe-program \
             --locked --offline ${profile_arg:+"$profile_arg"}
         # Host run.rs has Unix-only source; CLI cli.rs also contains native tests.
         cargo_ci test -p fipe-host --test declarations --test admission_callers \
             --test admission_transfer --locked --offline ${profile_arg:+"$profile_arg"}
-        cargo_ci test -p fipe-cli --test tour --test dogfood \
+        cargo_ci test -p fipe --test tour --test dogfood \
             --locked --offline ${profile_arg:+"$profile_arg"}
         for test in the_repl_shows_values_and_performs_effects_through_the_std_host \
             check_exits_by_the_worst_file \
             native_build_rejects_unsupported_hosts_before_effects \
             repl_eof_drains_trailing_input_and_effects_without_quit; do
-            cargo_ci test -p fipe-cli --test cli --locked --offline \
+            cargo_ci test -p fipe --test cli --locked --offline \
                 ${profile_arg:+"$profile_arg"} "$test" -- --exact
         done
-        cargo_ci run -p fipe --example embed_checked --locked --offline ${profile_arg:+"$profile_arg"}
-        cargo_ci run -p fipe --example custom_host_checked --locked --offline ${profile_arg:+"$profile_arg"}
-        cargo_ci run -p fipe --example embed --locked --offline ${profile_arg:+"$profile_arg"}
-        cargo_ci run -p fipe --example custom_host --locked --offline ${profile_arg:+"$profile_arg"}
-        cargo_ci run -p fipe --example minimal_host --locked --offline ${profile_arg:+"$profile_arg"}
+        cargo_ci run -p fipe --no-default-features --example embed_checked --locked --offline ${profile_arg:+"$profile_arg"}
+        cargo_ci run -p fipe --no-default-features --example custom_host_checked --locked --offline ${profile_arg:+"$profile_arg"}
+        cargo_ci run -p fipe --no-default-features --example embed --locked --offline ${profile_arg:+"$profile_arg"}
+        cargo_ci run -p fipe --no-default-features --example custom_host --locked --offline ${profile_arg:+"$profile_arg"}
+        cargo_ci run -p fipe --no-default-features --example minimal_host --locked --offline ${profile_arg:+"$profile_arg"}
         ;;
     features)
         fetch
@@ -162,7 +163,7 @@ edition = "2021"
 publish = false
 [workspace]
 [dependencies]
-fipe = { path = "$PWD" }
+fipe = { path = "$PWD", default-features = false }
 fipe-repl-core = { path = "$PWD/client/repl-core" }
 TOML
         cat >"$consumer/src/lib.rs" <<'RS'
@@ -195,7 +196,7 @@ PY
 import json, sys
 m = json.load(open(sys.argv[1]))
 packages = [p for p in m['packages'] if p['id'] in m['workspace_members']]
-assert len(packages) == 38
+assert len(packages) == 37
 assert all(p['rust_version'] == '1.98.1' for p in packages)
 PY
         rm -f "$metadata"
