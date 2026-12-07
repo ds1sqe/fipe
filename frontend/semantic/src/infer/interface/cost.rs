@@ -190,14 +190,6 @@ fn charge_arm(arm: &ast::Arm, meter: &mut InterfaceMeter) -> Result<(), Error> {
     Ok(())
 }
 // Charge each arena/list slot before visiting it, plus copied bytes; duplicates count.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one charge per arena slot, in a fixed order"
-)]
-#[expect(
-    clippy::excessive_nesting,
-    reason = "nesting ratchet: restructure when this function is next changed"
-)]
 pub(super) fn charge_module(
     module: &ast::Module,
     meter: &mut InterfaceMeter,
@@ -206,180 +198,219 @@ pub(super) fn charge_module(
     charge_doc(module.doc.as_ref(), meter)?;
     meter.work(module.expressions.len() as u64)?;
     for expr in &module.expressions {
-        match &expr.kind {
-            ExprKind::Group(ids)
-            | ExprKind::Block(ids)
-            | ExprKind::Tuple(ids)
-            | ExprKind::List(ids) => {
-                meter.work(ids.len() as u64)?;
-            }
-            ExprKind::Instance { name, arguments } => {
-                meter.work(arguments.len() as u64)?;
-                charge_name(name, meter)?;
-            }
-            ExprKind::Literal(literal) => meter.work(literal_cost(literal))?,
-            ExprKind::Name(name)
-            | ExprKind::Selector(name)
-            | ExprKind::With { key: name, .. } => charge_name(name, meter)?,
-            ExprKind::Record { name, fields } => {
-                charge_name(name, meter)?;
-                meter.work(fields.len() as u64)?;
-                for field in fields {
-                    charge_name(&field.name, meter)?;
-                }
-            }
-            ExprKind::Field { field, .. } => charge_name(field, meter)?,
-            ExprKind::Word(text) | ExprKind::Path(text) => {
-                meter.work(text.len() as u64)?;
-            }
-            ExprKind::Call { arguments, .. } => {
-                meter.work(arguments.len() as u64)?;
-                for arg in arguments {
-                    if let ast::ArgumentKind::Flag { name, .. } = &arg.kind {
-                        meter.work(name.len() as u64)?;
-                    }
-                }
-            }
-            ExprKind::Bind { doc, .. } => charge_doc(doc.as_ref(), meter)?,
-            ExprKind::Arms(arms) => {
-                meter.work(arms.len() as u64)?;
-                for arm in arms {
-                    charge_arm(arm, meter)?;
-                }
-            }
-            _ => {}
-        }
+        charge_expression(expr, meter)?;
     }
     meter.work(module.patterns.len() as u64)?;
     for pattern in &module.patterns {
-        match &pattern.kind {
-            PatternKind::Tuple(ids) | PatternKind::List(ids) => {
-                meter.work(ids.len() as u64)?;
-            }
-            PatternKind::Name(name)
-            | PatternKind::Constructor { name, .. }
-            | PatternKind::Default { name, .. } => charge_name(name, meter)?,
-            PatternKind::Literal(literal) => {
-                meter.work(literal_cost(literal))?;
-            }
-            PatternKind::Record { name, fields, .. } => {
-                charge_name(name, meter)?;
-                meter.work(fields.len() as u64)?;
-                for field in fields {
-                    charge_name(&field.name, meter)?;
-                }
-            }
-            _ => {}
-        }
+        charge_pattern(pattern, meter)?;
     }
     meter.work(module.types.len() as u64)?;
     for ty in &module.types {
-        match &ty.kind {
-            TypeKind::Sum(ids)
-            | TypeKind::Tuple(ids)
-            | TypeKind::Both(ids)
-            | TypeKind::Either(ids) => {
-                meter.work(ids.len() as u64)?;
-            }
-            TypeKind::Named { name, arguments } => {
-                meter.work(arguments.len() as u64)?;
-                charge_name(name, meter)?;
-            }
-            TypeKind::Labeled { name, .. } => charge_name(name, meter)?,
-            TypeKind::Number(number) => {
-                meter.work(number.bit_length() as u64)?;
-            }
-            TypeKind::Qualified { constraints, .. } => {
-                meter.work(constraints.len() as u64)?;
-                for constraint in constraints {
-                    match &constraint.kind {
-                        ast::ConstraintKind::Named { variable, .. } => {
-                            charge_name(variable, meter)?;
-                        }
-                        ast::ConstraintKind::Member { member, .. } => {
-                            charge_name(member, meter)?;
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
+        charge_type(ty, meter)?;
     }
     meter.work(module.entries.len() as u64)?;
     for entry in &module.entries {
         if let Entry::Item(item) = entry {
-            charge_doc(item.doc.as_ref(), meter)?;
-            match &item.kind {
-                ItemKind::Use { names } => {
-                    meter.work(names.len() as u64)?;
-                    for name in names {
-                        meter.work(name.parts.len() as u64)?;
-                        meter.work(name.segments.len() as u64)?;
-                        for part in &name.segments {
-                            meter.work(part.len() as u64)?;
-                        }
-                        if let Some(alias) = &name.alias {
-                            charge_name(alias, meter)?;
-                        }
-                    }
+            charge_item(item, meter)?;
+        }
+    }
+    Ok(())
+}
+fn charge_expression(
+    expr: &ast::Expr,
+    meter: &mut InterfaceMeter,
+) -> Result<(), Error> {
+    match &expr.kind {
+        ExprKind::Group(ids)
+        | ExprKind::Block(ids)
+        | ExprKind::Tuple(ids)
+        | ExprKind::List(ids) => {
+            meter.work(ids.len() as u64)?;
+        }
+        ExprKind::Instance { name, arguments } => {
+            meter.work(arguments.len() as u64)?;
+            charge_name(name, meter)?;
+        }
+        ExprKind::Literal(literal) => meter.work(literal_cost(literal))?,
+        ExprKind::Name(name)
+        | ExprKind::Selector(name)
+        | ExprKind::With { key: name, .. } => charge_name(name, meter)?,
+        ExprKind::Record { name, fields } => {
+            charge_name(name, meter)?;
+            meter.work(fields.len() as u64)?;
+            for field in fields {
+                charge_name(&field.name, meter)?;
+            }
+        }
+        ExprKind::Field { field, .. } => charge_name(field, meter)?,
+        ExprKind::Word(text) | ExprKind::Path(text) => {
+            meter.work(text.len() as u64)?;
+        }
+        ExprKind::Call { arguments, .. } => {
+            meter.work(arguments.len() as u64)?;
+            for arg in arguments {
+                if let ast::ArgumentKind::Flag { name, .. } = &arg.kind {
+                    meter.work(name.len() as u64)?;
                 }
-                ItemKind::Declare { name, .. } => charge_name(name, meter)?,
-                ItemKind::Type {
-                    name,
-                    parameters,
-                    members,
-                    limits,
-                    ..
-                } => {
-                    charge_name(name, meter)?;
-                    meter.work(parameters.len() as u64)?;
-                    for p in parameters {
-                        charge_name(&p.name, meter)?;
+            }
+        }
+        ExprKind::Bind { doc, .. } => charge_doc(doc.as_ref(), meter)?,
+        ExprKind::Arms(arms) => {
+            meter.work(arms.len() as u64)?;
+            for arm in arms {
+                charge_arm(arm, meter)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+fn charge_pattern(
+    pattern: &ast::Pattern,
+    meter: &mut InterfaceMeter,
+) -> Result<(), Error> {
+    match &pattern.kind {
+        PatternKind::Tuple(ids) | PatternKind::List(ids) => {
+            meter.work(ids.len() as u64)?;
+        }
+        PatternKind::Name(name)
+        | PatternKind::Constructor { name, .. }
+        | PatternKind::Default { name, .. } => charge_name(name, meter)?,
+        PatternKind::Literal(literal) => {
+            meter.work(literal_cost(literal))?;
+        }
+        PatternKind::Record { name, fields, .. } => {
+            charge_name(name, meter)?;
+            meter.work(fields.len() as u64)?;
+            for field in fields {
+                charge_name(&field.name, meter)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+fn charge_type(
+    ty: &ast::Type,
+    meter: &mut InterfaceMeter,
+) -> Result<(), Error> {
+    match &ty.kind {
+        TypeKind::Sum(ids)
+        | TypeKind::Tuple(ids)
+        | TypeKind::Both(ids)
+        | TypeKind::Either(ids) => {
+            meter.work(ids.len() as u64)?;
+        }
+        TypeKind::Named { name, arguments } => {
+            meter.work(arguments.len() as u64)?;
+            charge_name(name, meter)?;
+        }
+        TypeKind::Labeled { name, .. } => charge_name(name, meter)?,
+        TypeKind::Number(number) => {
+            meter.work(number.bit_length() as u64)?;
+        }
+        TypeKind::Qualified { constraints, .. } => {
+            meter.work(constraints.len() as u64)?;
+            for constraint in constraints {
+                match &constraint.kind {
+                    ast::ConstraintKind::Named { variable, .. } => {
+                        charge_name(variable, meter)?;
                     }
-                    meter.work(members.as_ref().map_or(0, Vec::len) as u64)?;
-                    for member in members.iter().flatten() {
-                        match member {
-                            ast::Member::Field(field) => {
-                                charge_field(field, meter)?;
-                            }
-                            ast::Member::Constructor {
-                                name,
-                                fields,
-                                doc,
-                                ..
-                            } => {
-                                charge_name(name, meter)?;
-                                charge_doc(doc.as_ref(), meter)?;
-                                meter.work(fields.len() as u64)?;
-                                for field in fields {
-                                    charge_field(field, meter)?;
-                                }
-                            }
-                        }
-                    }
-                    meter.work(limits.len() as u64)?;
-                    for limit in limits {
-                        if let ast::Limit::Member { name, .. } = limit {
-                            charge_name(name, meter)?;
-                        }
-                    }
-                }
-                ItemKind::Impl { members, .. } => {
-                    meter.work(members.len() as u64)?;
-                    for member in members {
-                        match member {
-                            ast::ImplMember::Named { name, doc, .. } => {
-                                charge_name(name, meter)?;
-                                charge_doc(doc.as_ref(), meter)?;
-                            }
-                            ast::ImplMember::Constructor { arm, doc } => {
-                                charge_arm(arm, meter)?;
-                                charge_doc(doc.as_ref(), meter)?;
-                            }
-                        }
+                    ast::ConstraintKind::Member { member, .. } => {
+                        charge_name(member, meter)?;
                     }
                 }
             }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+fn charge_item(
+    item: &ast::Item,
+    meter: &mut InterfaceMeter,
+) -> Result<(), Error> {
+    charge_doc(item.doc.as_ref(), meter)?;
+    match &item.kind {
+        ItemKind::Use { names } => {
+            meter.work(names.len() as u64)?;
+            for name in names {
+                meter.work(name.parts.len() as u64)?;
+                meter.work(name.segments.len() as u64)?;
+                for part in &name.segments {
+                    meter.work(part.len() as u64)?;
+                }
+                if let Some(alias) = &name.alias {
+                    charge_name(alias, meter)?;
+                }
+            }
+        }
+        ItemKind::Declare { name, .. } => charge_name(name, meter)?,
+        ItemKind::Type {
+            name,
+            parameters,
+            members,
+            limits,
+            ..
+        } => {
+            charge_name(name, meter)?;
+            meter.work(parameters.len() as u64)?;
+            for p in parameters {
+                charge_name(&p.name, meter)?;
+            }
+            meter.work(members.as_ref().map_or(0, Vec::len) as u64)?;
+            for member in members.iter().flatten() {
+                charge_member(member, meter)?;
+            }
+            meter.work(limits.len() as u64)?;
+            for limit in limits {
+                if let ast::Limit::Member { name, .. } = limit {
+                    charge_name(name, meter)?;
+                }
+            }
+        }
+        ItemKind::Impl { members, .. } => {
+            meter.work(members.len() as u64)?;
+            for member in members {
+                charge_impl_member(member, meter)?;
+            }
+        }
+    }
+    Ok(())
+}
+fn charge_member(
+    member: &ast::Member,
+    meter: &mut InterfaceMeter,
+) -> Result<(), Error> {
+    match member {
+        ast::Member::Field(field) => {
+            charge_field(field, meter)?;
+        }
+        ast::Member::Constructor {
+            name, fields, doc, ..
+        } => {
+            charge_name(name, meter)?;
+            charge_doc(doc.as_ref(), meter)?;
+            meter.work(fields.len() as u64)?;
+            for field in fields {
+                charge_field(field, meter)?;
+            }
+        }
+    }
+    Ok(())
+}
+fn charge_impl_member(
+    member: &ast::ImplMember,
+    meter: &mut InterfaceMeter,
+) -> Result<(), Error> {
+    match member {
+        ast::ImplMember::Named { name, doc, .. } => {
+            charge_name(name, meter)?;
+            charge_doc(doc.as_ref(), meter)?;
+        }
+        ast::ImplMember::Constructor { arm, doc } => {
+            charge_arm(arm, meter)?;
+            charge_doc(doc.as_ref(), meter)?;
         }
     }
     Ok(())
