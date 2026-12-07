@@ -1,0 +1,254 @@
+//! Projecting a code site: a checked expression, or parsed code with the
+//! decisions its probe supplies, under its binders and scope.
+use super::{
+    invalid,
+    projection::nominal,
+    projector::Projector,
+    written::{code_scope, is_written_body},
+};
+use crate::{
+    ast::{self, Entry, ItemKind},
+    infer::Infer,
+    meter::interface::Error,
+    resolve::{self, Origin},
+    typed::{self, contract::SourceExpression, files::FileCache},
+    types::Var,
+};
+use alloc::{string::String, vec::Vec};
+
+impl Projector<'_> {
+    pub(super) fn checked_code(
+        &mut self,
+        module: &ast::Module,
+        home: &Origin,
+        expression: &typed::DeclaredExpression,
+    ) -> Result<(), Error> {
+        if !self.code_active.insert((home.clone(), expression.value.0)) {
+            self.tag(222)?;
+            return Ok(());
+        }
+        let old_locals = core::mem::take(&mut self.locals);
+        let old_variables = core::mem::take(&mut self.variables);
+        let old_rigids = core::mem::take(&mut self.rigids);
+        let source = SourceExpression {
+            origin: home.clone(),
+            module: self.arena(home)?,
+            value: expression.value,
+        };
+        self.rigids = self.code_binders(&source)?.0;
+        for (_, site) in code_scope(module, expression.value).0 {
+            let index = self.locals.len();
+            self.locals.insert(site, index);
+        }
+        self.expr(
+            module,
+            home,
+            &expression.resolved,
+            Some(&expression.typed),
+            expression.value,
+        )?;
+        self.locals = old_locals;
+        self.variables = old_variables;
+        self.rigids = old_rigids;
+        self.code_active.remove(&(home.clone(), expression.value.0));
+        Ok(())
+    }
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "nesting ratchet: restructure when this function is next changed"
+    )]
+    pub(super) fn code_binders(
+        &mut self,
+        source: &SourceExpression,
+    ) -> Result<(Vec<(String, Var)>, usize), Error> {
+        if let Some(contract) = self.contexts.iter().rev().find(|contract| {
+            contract.body.as_ref().is_some_and(|body| {
+                body.origin == source.origin && body.value == source.value
+            }) || contract.places.iter().any(|place| {
+                place.default.as_ref().is_some_and(|default| {
+                    default.origin == source.origin
+                        && default.value == source.value
+                })
+            })
+        }) {
+            self.meter.work(
+                (source.module.types.len() + source.module.entries.len() + 1)
+                    as u64,
+            )?;
+            let empty = ast::Module::default();
+            let resolved = self
+                .probes
+                .resolved(&empty, self.declarations, self.context)
+                .map_err(|()| invalid(0, source.module.span))?;
+            let cache = FileCache::fresh(self.context);
+            let mut query = Infer::new(
+                &empty,
+                &resolved,
+                self.declarations,
+                self.context.files,
+                None,
+                &[],
+                &cache,
+            );
+            query.capture_contracts = false;
+            let binders = query.source_binders(contract);
+            if let Some(error) = query.state.errors.first() {
+                return Err(invalid(0, error.span));
+            }
+            return Ok(binders);
+        }
+        for named in &self.named_contexts {
+            let relevant = named.predicates.iter().any(|p| p.origin == source.origin && p.value == source.value)
+                || named.shape.constructors.iter().flat_map(|c| &c.fields).any(|f| matches!(&f.default, Some(typed::DefaultValue::Declared {origin,value}) if *origin == source.origin && *value == source.value));
+            if relevant {
+                if let Some(name) = nominal(&named.shape.ty) {
+                    if let Some(module) = self.module(&name.origin) {
+                        for entry in &module.entries {
+                            if let Entry::Item(ast::Item {
+                                kind:
+                                    ItemKind::Type {
+                                        name: found,
+                                        parameters,
+                                        ..
+                                    },
+                                ..
+                            }) = entry
+                            {
+                                if super::last(found) == name.name {
+                                    return Ok((
+                                        parameters
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(i, p)| {
+                                                (
+                                                    super::last(&p.name),
+                                                    Var(super::count(i)),
+                                                )
+                                            })
+                                            .collect(),
+                                        parameters.len(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok((Vec::new(), 0))
+    }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "saves and restores projector state around one code walk"
+    )]
+    pub(super) fn code(
+        &mut self,
+        source: &SourceExpression,
+    ) -> Result<(), Error> {
+        self.modules.insert(source.origin.clone());
+        if !self
+            .code_active
+            .insert((source.origin.clone(), source.value.0))
+        {
+            self.tag(222)?;
+            return Ok(());
+        }
+        let old_locals = core::mem::take(&mut self.locals);
+        let old_variables = core::mem::take(&mut self.variables);
+        let old_rigids = core::mem::take(&mut self.rigids);
+        let (binders, _) = self.code_binders(source)?;
+        self.rigids.clone_from(&binders);
+        let (spots, owner) = code_scope(&source.module, source.value);
+        for (_, site) in &spots {
+            let index = self.locals.len();
+            self.locals.insert(*site, index);
+        }
+        let checked = self
+            .checked
+            .iter()
+            .find(|c| c.origin == source.origin && c.value == source.value)
+            .cloned();
+        let is_body = is_written_body(&source.module, source.value)
+            || self.sources.iter().any(|s| {
+                s.body.as_ref().is_some_and(|b| {
+                    b.origin == source.origin && b.value == source.value
+                })
+            });
+        if is_body {
+            let checked =
+                checked.ok_or_else(|| invalid(0, source.module.span))?;
+            self.tag(220)?;
+            self.expr(
+                &source.module,
+                &source.origin,
+                &checked.resolved,
+                Some(&checked.typed),
+                source.value,
+            )?;
+        } else {
+            // The source stays parsed. A disposable real checker query supplies
+            // decisions without marking a lazy expression consumed or valid.
+            self.tag(221)?;
+            let resolved =
+                self.resolved_expression(source, &spots, owner.as_deref())?;
+            self.expr(
+                &source.module,
+                &source.origin,
+                &resolved,
+                None,
+                source.value,
+            )?;
+            let head_default =
+                resolve::declared_pattern_scope(&source.module, source.value)
+                    .is_some();
+            let parent = head_default
+                .then(|| {
+                    self.checked
+                        .iter()
+                        .find(|c| {
+                            c.origin == source.origin
+                                && is_written_body(&source.module, c.value)
+                                && c.typed.expr(source.value).is_some()
+                        })
+                        .cloned()
+                })
+                .flatten();
+            let probe = if parent.is_some() {
+                parent
+            } else {
+                self.probe(source, &spots)?
+            };
+            self.boolean(probe.is_some())?;
+            if let Some(probe) = probe {
+                self.locals.clear();
+                self.variables.clear();
+                self.rigids.clone_from(&binders);
+                if !head_default {
+                    let (_, count) = self.code_binders(source)?;
+                    self.variables.extend(
+                        (0..count).map(|i| {
+                            (Var(super::count(i)), Var(super::count(i)))
+                        }),
+                    );
+                }
+                for (_, site) in &spots {
+                    let index = self.locals.len();
+                    self.locals.insert(*site, index);
+                }
+                self.expr(
+                    &source.module,
+                    &source.origin,
+                    &probe.resolved,
+                    Some(&probe.typed),
+                    source.value,
+                )?;
+            }
+        }
+        self.locals = old_locals;
+        self.variables = old_variables;
+        self.rigids = old_rigids;
+        self.code_active
+            .remove(&(source.origin.clone(), source.value.0));
+        Ok(())
+    }
+}

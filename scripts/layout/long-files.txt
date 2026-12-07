@@ -28,7 +28,6 @@
 1967 frontend/semantic/src/infer/claims.rs
 1848 frontend/semantic/src/infer/dot.rs
 1019 frontend/semantic/src/infer/hidden.rs
-4828 frontend/semantic/src/infer/interface.rs
 1728 frontend/semantic/src/infer/lower.rs
 1030 frontend/semantic/src/infer/record.rs
 3766 frontend/semantic/src/infer/spots.rs
