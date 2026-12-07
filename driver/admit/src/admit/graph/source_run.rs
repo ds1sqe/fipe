@@ -16,11 +16,12 @@ mod sources;
 use super::super::machine;
 #[cfg(test)]
 use super::flow::Feasible;
+use super::guards::GuardSource;
+use super::invalid;
 #[cfg(test)]
 use super::{ArgumentSource, Context};
 use super::{
-    CallableView, GuardSource, OperandUse, RunBound, RunError, RunMeter, Trace,
-    ValueSource,
+    CallableView, OperandUse, RunBound, RunError, RunMeter, Trace, ValueSource,
 };
 #[cfg(test)]
 use crate::hir::owned::Forest;
@@ -390,12 +391,6 @@ impl<'a, 't> SourceRun<'a, 't> {
             self.results[0].complete = false;
         }
         Ok(self.results.swap_remove(0))
-    }
-}
-
-fn invalid() -> RunError {
-    RunError::InvalidReference {
-        at: super::Locator::default(),
     }
 }
 

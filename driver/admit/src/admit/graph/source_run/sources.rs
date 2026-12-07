@@ -1,6 +1,6 @@
 use super::super::super::machine;
+use super::super::guards::GuardRoot;
 use super::super::native_outputs::MapLayout;
-use super::super::GuardRoot;
 use super::super::Trace;
 use super::invalid;
 use super::{RunBound, RunError, SourceRun, SourceWork, ValueSource};

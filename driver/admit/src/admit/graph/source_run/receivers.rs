@@ -7,6 +7,7 @@ use super::{
     SourceResult, SourceRun, SourceWork, Trace, ValueSource,
 };
 use crate::meter::{Locator, RunMeter};
+use crate::value::Value;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
@@ -401,10 +402,6 @@ impl<'a> Trace<'a> {
     /// Open a resolved receiver as the VM's `admit_receiver_only` does. For a
     /// full comparison pair, keep only the paired operand sources that enter
     /// this row, each opened against its receiver; `Some(false)` when none do.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one VM `admit_receiver_only` mirror; its early exits follow the VM order"
-    )]
     pub(in super::super) fn open_resolved_receiver(
         &self,
         view: &mut CallableView<'a>,
@@ -412,9 +409,6 @@ impl<'a> Trace<'a> {
         program: &'a crate::mir::Program,
         meter: &Rc<RunMeter>,
     ) -> Result<Option<bool>, RunError> {
-        let invalid = || RunError::InvalidReference {
-            at: Locator::default(),
-        };
         let body = self.view_body(view, program)?;
         let Some(context) =
             program.receiver_contexts.get(body).and_then(Option::as_ref)
@@ -467,13 +461,8 @@ impl<'a> Trace<'a> {
                         if *kind != AggregateKind::Pack)
                 }) =>
             {
-                for source in sources {
-                    meter.work(1)?;
-                    if !self
-                        .constructed_fits(source, body, view, program, meter)?
-                    {
-                        return Ok(None);
-                    }
+                if !self.constructed_fit(sources, body, view, program, meter)? {
+                    return Ok(None);
                 }
                 None
             }
@@ -483,26 +472,9 @@ impl<'a> Trace<'a> {
             let Some(receiver) = receiver else {
                 return Ok(Some(true));
             };
-            let Some(opened) = machine::receiver_openings(
-                program,
-                body,
-                &view.meanings.0,
-                &[receiver],
-                meter,
-            )?
-            else {
-                return Ok(Some(false));
-            };
-            for (index, value) in opened {
-                let target =
-                    view.arguments.get_mut(index).ok_or_else(invalid)?;
-                meter.nodes(1)?;
-                meter.edges(1)?;
-                *target = Some(ArgumentSource::Sources(alloc::vec![
-                    ValueSource::Value(value)
-                ]));
-            }
-            return Ok(Some(true));
+            return Ok(Some(open_single_receiver(
+                view, body, receiver, program, meter,
+            )?));
         }
         let Some(ArgumentSource::Sources(others)) =
             view.arguments.get(1).and_then(Option::as_ref)
@@ -515,9 +487,65 @@ impl<'a> Trace<'a> {
         )?;
         meter.nodes(1)?;
         meter.edges(others.len())?;
+        let Some((opened_receiver, kept)) = self.pair_operands(
+            receiver,
+            others.clone(),
+            body,
+            view,
+            program,
+            meter,
+        )?
+        else {
+            return Ok(None);
+        };
+        if kept.is_empty() {
+            return Ok(Some(false));
+        }
+        if let Some(opened) = opened_receiver {
+            meter.nodes(1)?;
+            meter.edges(1)?;
+            view.arguments[0] =
+                Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(
+                    opened
+                )]));
+        }
+        meter.nodes(1)?;
+        meter.edges(kept.len())?;
+        view.arguments[1] = Some(ArgumentSource::Sources(kept));
+        Ok(Some(true))
+    }
+    /// Whether every receiver source constructed at the call fits the row.
+    fn constructed_fit(
+        &self,
+        sources: &[ValueSource<'a>],
+        body: usize,
+        view: &CallableView<'a>,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        for source in sources {
+            meter.work(1)?;
+            if !self.constructed_fits(source, body, view, program, meter)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+    /// The paired operand sources that enter this row, with the receiver as
+    /// the last opened pair left it; `None` for an operand the graph does not
+    /// model.
+    fn pair_operands(
+        &self,
+        receiver: Option<&'a Value>,
+        others: Vec<ValueSource<'a>>,
+        body: usize,
+        view: &CallableView<'a>,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<PairedOperands<'a>>, RunError> {
         let mut opened_receiver = None;
         let mut kept = Vec::new();
-        for other in others.clone() {
+        for other in others {
             meter.work(1)?;
             match (receiver, other) {
                 (_, ValueSource::Aggregate { kind, .. })
@@ -532,22 +560,13 @@ impl<'a> Trace<'a> {
                     }
                 }
                 (Some(value), ValueSource::Value(other)) => {
-                    if let Some(opened) = machine::receiver_openings(
+                    if let Some(pair) = open_pair(
                         program,
                         body,
                         &view.meanings.0,
-                        &[value, other],
+                        (value, other),
                         meter,
                     )? {
-                        let mut pair = (value, other);
-                        for (index, opened) in opened {
-                            meter.work(1)?;
-                            match index {
-                                0 => pair.0 = opened,
-                                1 => pair.1 = opened,
-                                _ => return Err(invalid()),
-                            }
-                        }
                         opened_receiver = Some(pair.0);
                         kept.push(ValueSource::Value(pair.1));
                     }
@@ -566,21 +585,7 @@ impl<'a> Trace<'a> {
                 _ => return Ok(None),
             }
         }
-        if kept.is_empty() {
-            return Ok(Some(false));
-        }
-        if let Some(opened) = opened_receiver {
-            meter.nodes(1)?;
-            meter.edges(1)?;
-            view.arguments[0] =
-                Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(
-                    opened
-                )]));
-        }
-        meter.nodes(1)?;
-        meter.edges(kept.len())?;
-        view.arguments[1] = Some(ArgumentSource::Sources(kept));
-        Ok(Some(true))
+        Ok(Some((opened_receiver, kept)))
     }
     /// Whether a receiver or paired operand constructed at the call has the
     /// selected row's receiver type; a tuple or array is typed by its place.
@@ -619,4 +624,70 @@ impl<'a> Trace<'a> {
             meter,
         )
     }
+}
+
+/// The kept operand sources of a comparison pair, with the receiver as the
+/// last opened pair left it.
+type PairedOperands<'a> = (Option<&'a Value>, Vec<ValueSource<'a>>);
+
+/// Write a lone receiver's openings into the view's arguments; `false` when
+/// it does not open.
+fn open_single_receiver<'a>(
+    view: &mut CallableView<'a>,
+    body: usize,
+    receiver: &'a Value,
+    program: &'a crate::mir::Program,
+    meter: &Rc<RunMeter>,
+) -> Result<bool, RunError> {
+    let Some(opened) = machine::receiver_openings(
+        program,
+        body,
+        &view.meanings.0,
+        &[receiver],
+        meter,
+    )?
+    else {
+        return Ok(false);
+    };
+    for (index, value) in opened {
+        let target = view.arguments.get_mut(index).ok_or_else(invalid)?;
+        meter.nodes(1)?;
+        meter.edges(1)?;
+        *target =
+            Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(
+                value
+            )]));
+    }
+    Ok(true)
+}
+
+/// A receiver and operand value opened together; `None` when they do not
+/// open.
+fn open_pair<'a>(
+    program: &crate::mir::Program,
+    body: usize,
+    meanings: &[crate::hir::Type],
+    (value, other): (&'a Value, &'a Value),
+    meter: &Rc<RunMeter>,
+) -> Result<Option<(&'a Value, &'a Value)>, RunError> {
+    let Some(opened) = machine::receiver_openings(
+        program,
+        body,
+        meanings,
+        &[value, other],
+        meter,
+    )?
+    else {
+        return Ok(None);
+    };
+    let mut pair = (value, other);
+    for (index, opened) in opened {
+        meter.work(1)?;
+        match index {
+            0 => pair.0 = opened,
+            1 => pair.1 = opened,
+            _ => return Err(invalid()),
+        }
+    }
+    Ok(Some(pair))
 }

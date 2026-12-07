@@ -451,7 +451,7 @@ impl<'a> SourceRun<'a, '_> {
         item: &OperandUse,
         index: usize,
         goal: usize,
-        (main, stores): super::super::MainStores,
+        (main, stores): super::super::globals::MainStores,
     ) -> Result<(), RunError> {
         let trace = &mut *self.trace;
         let program = self.program;

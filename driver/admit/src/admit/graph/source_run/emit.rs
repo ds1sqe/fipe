@@ -1,4 +1,5 @@
-use super::super::{AggregateKind, MapLayout, NativeOutputKind, Value};
+use super::super::native_outputs::{MapLayout, NativeOutputKind};
+use super::super::{AggregateKind, Value};
 use super::super::{CallResult, Trace};
 use super::invalid;
 use super::{

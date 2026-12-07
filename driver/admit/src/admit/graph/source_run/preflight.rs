@@ -1,8 +1,8 @@
 use super::super::super::machine;
+use super::super::data_only::primitive_type;
+use super::super::native_outputs::MapLayout;
 use super::super::Trace;
-use super::super::{
-    primitive_type, AggregateKind, ArgumentSource, MapLayout, Value,
-};
+use super::super::{AggregateKind, ArgumentSource, Value};
 use super::invalid;
 use super::{
     Demand, OperandUse, RunBound, RunError, SourceResult, SourceRun,

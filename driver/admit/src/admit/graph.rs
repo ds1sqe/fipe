@@ -35,13 +35,14 @@ use alloc::{rc::Rc, vec::Vec};
 #[cfg(test)]
 use callables::CallableParts;
 use core::cell::OnceCell;
-use data_only::primitive_type;
 use defaults::{DefaultPart, DefaultSource};
 pub(super) use flow::EntryFacts;
 use flow::{Feasible, Predecessors};
-use globals::MainStores;
-use guards::{GuardRoot, GuardSource};
-use native_outputs::{MapLayout, MappedOutput, NativeOutput, NativeOutputKind};
+#[cfg(test)]
+use guards::GuardRoot;
+#[cfg(test)]
+use native_outputs::{MapLayout, NativeOutputKind};
+use native_outputs::{MappedOutput, NativeOutput};
 pub(super) use roots::InputRoots;
 use source_run::SourceWork;
 #[cfg(test)]
@@ -390,6 +391,13 @@ pub(super) struct Context<'a> {
     pub(super) meanings: Rc<Forest>,
     origin: Option<ValueSource<'a>>,
     arguments: Vec<Option<ArgumentSource<'a>>>,
+}
+/// The error a trace step returns when the trace or the program it reads is
+/// not as the step expects.
+fn invalid() -> RunError {
+    RunError::InvalidReference {
+        at: Locator::default(),
+    }
 }
 #[cfg(test)]
 mod tests;
