@@ -152,6 +152,10 @@ case "$mode" in
         # Runner-less lib and tests: an unfulfilled dead-code expectation fails.
         RUSTFLAGS="-D warnings" cargo_ci check -p fipe-host-runtime --no-default-features --lib --locked --offline
         RUSTFLAGS="-D warnings" cargo_ci check -p fipe-host-runtime --no-default-features --all-targets --locked --offline
+        RUSTFLAGS="-D warnings" cargo_ci check -p fipe-host-runtime --lib --locked --offline
+        RUSTFLAGS="-D warnings" cargo_ci check -p fipe-host-runtime --all-targets --locked --offline
+        RUSTFLAGS="-D warnings" cargo_ci check -p fipe-host-runtime --features test-support --lib --locked --offline
+        RUSTFLAGS="-D warnings" cargo_ci check -p fipe-host-runtime --features test-support --all-targets --locked --offline
         cargo_ci check -p fipe-host-runtime --no-default-features --features runner --locked --offline
         cargo_ci build -p fipe-repl --no-default-features --features linux --locked --offline \
             --config 'profile.dev.panic="abort"'

@@ -172,11 +172,15 @@ alone, set `default-features = false` on the `fipe` dependency.
 `fipe-host-runner` loads and runs scripts on `fipe-host`.
 `fipe-host` uses `fipe-host-contract`, `fipe-host-runtime` and pipeline
 crates directly.
-`fipe-host-runtime` uses `fipe-host-contract`, `fipe-io` and pipeline
-crates directly; its checked work runner, and the pipeline crates only that
-runner needs, are behind its off-by-default `runner` feature.
+`fipe-host-runtime` uses `fipe-io` and pipeline crates directly, and
+`fipe-host-contract` when `native-io`, `data` or `runner` is enabled; its
+checked work runner, and the pipeline crates only that runner needs, are
+behind its off-by-default `runner` feature.
 `cargo test -p fipe-host-runtime` without that feature runs the engine tests
-only; `--features runner` adds the runner tests.
+only; `--features runner` adds the runner tests. Likewise
+`scripts/test.sh -p fipe-host-runtime` runs only the 28 engine tests; the
+workspace run or `cargo test -p fipe-host-runtime --features runner` runs
+the rest.
 The `fipe-program` facade, `fipe-codegen-core`, both code generators,
 `fipe-dap`, `fipe-ffi`, `fipe-lsp`, `fipe-native`,
 `fipe-native-runtime`, `fipe-repl` and `fipe-repl-core` name pipeline crates
