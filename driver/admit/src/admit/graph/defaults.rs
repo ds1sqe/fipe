@@ -39,11 +39,35 @@ pub(super) struct DefaultPart<'a> {
     pub(super) source_complete: bool,
 }
 
+impl DefaultPart<'_> {
+    /// A part of `call` with pending kind and nothing yet attached.
+    const fn pending(
+        call: usize,
+        parent: Option<usize>,
+        schema: Rc<Forest>,
+    ) -> Self {
+        DefaultPart {
+            call,
+            parent,
+            schema,
+            kind: machine::DefaultPartKind::Pending,
+            selected: None,
+            intrinsic: None,
+            children: Vec::new(),
+            context: None,
+            function: None,
+            declaration: None,
+            invocation: None,
+            global: None,
+            initializer_used: false,
+            values: Vec::new(),
+            complete: false,
+            source_complete: false,
+        }
+    }
+}
+
 impl<'a> Trace<'a> {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one plan step; selection, cycle check, owner and children share slot state"
-    )]
     fn default_part(
         &mut self,
         program: &'a crate::mir::Program,
@@ -53,7 +77,7 @@ impl<'a> Trace<'a> {
         slot: Option<usize>,
         meter: &Rc<RunMeter>,
     ) -> Result<usize, RunError> {
-        use machine::{DefaultPartKind as Kind, DefaultTarget};
+        use machine::DefaultPartKind as Kind;
         let invalid = || RunError::InvalidReference {
             at: Locator::default(),
         };
@@ -76,39 +100,20 @@ impl<'a> Trace<'a> {
         };
         // Only structural descent can cycle. Written selection precedes this
         // check, since an actual implementation may terminate recursive data.
-        let mut cycle = false;
-        if !matches!(kind, Kind::Written | Kind::Leaf(_) | Kind::Pending) {
-            let mut prior = parent;
-            while let Some(index) = prior {
-                meter.work(1)?;
-                let ancestor = self.defaults.get(index).ok_or_else(invalid)?;
-                if typework::types_equal(&ancestor.schema.0[0], ty, meter)? {
-                    cycle = true;
-                    break;
-                }
-                prior = ancestor.parent;
-            }
-        }
+        let cycle =
+            if matches!(kind, Kind::Written | Kind::Leaf(_) | Kind::Pending) {
+                false
+            } else {
+                self.default_cycle(parent, ty, meter)?
+            };
         meter.nodes(4)?;
         meter.edges(parts.0.len())?;
         let index = slot.unwrap_or(self.defaults.len());
         let owner = DefaultPart {
-            call,
-            parent,
-            schema: Rc::new(schema),
             kind: if cycle { Kind::Pending } else { kind },
             selected: selected.map(Rc::new),
             intrinsic,
-            children: Vec::new(),
-            context: None,
-            function: None,
-            declaration: None,
-            invocation: None,
-            global: None,
-            initializer_used: false,
-            values: Vec::new(),
-            complete: false,
-            source_complete: false,
+            ..DefaultPart::pending(call, parent, Rc::new(schema))
         };
         if slot.is_some() {
             self.defaults[index] = owner;
@@ -119,76 +124,7 @@ impl<'a> Trace<'a> {
             return Ok(index);
         }
         if matches!(kind, Kind::Written) {
-            let selected = Rc::clone(
-                self.defaults[index].selected.as_ref().ok_or_else(invalid)?,
-            );
-            if let Some(target) = machine::default_target(
-                program,
-                self.shapes,
-                &selected,
-                &self.defaults[index].schema.0[0],
-                meter,
-            )? {
-                match target {
-                    DefaultTarget::Definition {
-                        body,
-                        meanings,
-                        invocation,
-                    } => {
-                        meter.nodes(2)?;
-                        let context = self.insert(
-                            body,
-                            Rc::new(meanings),
-                            Some(ValueSource::DefaultPart(index)),
-                            Vec::new(),
-                            meter,
-                        )?;
-                        self.defaults[index].context = Some(context);
-                        self.defaults[index].invocation =
-                            Some(Rc::new(invocation));
-                    }
-                    DefaultTarget::Function {
-                        body,
-                        meanings,
-                        invocation,
-                    } => {
-                        meter.nodes(2)?;
-                        self.defaults[index].function =
-                            Some((body, Rc::new(meanings)));
-                        self.defaults[index].invocation =
-                            Some(Rc::new(invocation));
-                    }
-                    DefaultTarget::Declared {
-                        declaration,
-                        invocation,
-                    } => {
-                        meter.nodes(1)?;
-                        self.defaults[index].declaration = Some(declaration);
-                        self.defaults[index].invocation =
-                            Some(Rc::new(invocation));
-                    }
-                    DefaultTarget::Global {
-                        definition,
-                        context,
-                        invocation,
-                    } => {
-                        self.defaults[index].global = Some(definition);
-                        self.defaults[index].invocation =
-                            Some(Rc::new(invocation));
-                        if let Some((body, meanings)) = context {
-                            meter.nodes(1)?;
-                            let context = self.insert(
-                                body,
-                                Rc::new(meanings),
-                                Some(ValueSource::DefaultPart(index)),
-                                Vec::new(),
-                                meter,
-                            )?;
-                            self.defaults[index].context = Some(context);
-                        }
-                    }
-                }
-            }
+            self.written_default_target(program, index, meter)?;
         }
         // Children are queued by the owner loop, rather than recursively built.
         // Move their Forest into a flat temporary owner until that loop consumes it.
@@ -202,27 +138,117 @@ impl<'a> Trace<'a> {
         meter.edges(parts.0.len())?;
         for ty in parts.0.drain(..) {
             let child = self.defaults.len();
-            self.defaults.push(DefaultPart {
+            self.defaults.push(DefaultPart::pending(
                 call,
-                parent: Some(index),
-                schema: Rc::new(Forest(alloc::vec![ty])),
-                kind: Kind::Pending,
-                selected: None,
-                intrinsic: None,
-                children: Vec::new(),
-                context: None,
-                function: None,
-                declaration: None,
-                invocation: None,
-                global: None,
-                initializer_used: false,
-                values: Vec::new(),
-                complete: false,
-                source_complete: false,
-            });
+                Some(index),
+                Rc::new(Forest(alloc::vec![ty])),
+            ));
             self.defaults[index].children.push(child);
         }
         Ok(index)
+    }
+
+    /// Whether a part above `parent` has a schema type equal to `ty`.
+    fn default_cycle(
+        &self,
+        parent: Option<usize>,
+        ty: &hir::Type,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        let mut prior = parent;
+        while let Some(index) = prior {
+            meter.work(1)?;
+            let ancestor = self.defaults.get(index).ok_or_else(invalid)?;
+            if typework::types_equal(&ancestor.schema.0[0], ty, meter)? {
+                return Ok(true);
+            }
+            prior = ancestor.parent;
+        }
+        Ok(false)
+    }
+
+    /// For the written part at `index`, record where its implementation
+    /// lives: a definition context, a function, a declaration or a global.
+    fn written_default_target(
+        &mut self,
+        program: &'a crate::mir::Program,
+        index: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        use machine::DefaultTarget;
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        let selected = Rc::clone(
+            self.defaults[index].selected.as_ref().ok_or_else(invalid)?,
+        );
+        if let Some(target) = machine::default_target(
+            program,
+            self.shapes,
+            &selected,
+            &self.defaults[index].schema.0[0],
+            meter,
+        )? {
+            match target {
+                DefaultTarget::Definition {
+                    body,
+                    meanings,
+                    invocation,
+                } => {
+                    meter.nodes(2)?;
+                    let context = self.insert(
+                        body,
+                        Rc::new(meanings),
+                        Some(ValueSource::DefaultPart(index)),
+                        Vec::new(),
+                        meter,
+                    )?;
+                    self.defaults[index].context = Some(context);
+                    self.defaults[index].invocation = Some(Rc::new(invocation));
+                }
+                DefaultTarget::Function {
+                    body,
+                    meanings,
+                    invocation,
+                } => {
+                    meter.nodes(2)?;
+                    self.defaults[index].function =
+                        Some((body, Rc::new(meanings)));
+                    self.defaults[index].invocation = Some(Rc::new(invocation));
+                }
+                DefaultTarget::Declared {
+                    declaration,
+                    invocation,
+                } => {
+                    meter.nodes(1)?;
+                    self.defaults[index].declaration = Some(declaration);
+                    self.defaults[index].invocation = Some(Rc::new(invocation));
+                }
+                DefaultTarget::Global {
+                    definition,
+                    context,
+                    invocation,
+                } => {
+                    self.defaults[index].global = Some(definition);
+                    self.defaults[index].invocation = Some(Rc::new(invocation));
+                    if let Some((body, meanings)) = context {
+                        meter.nodes(1)?;
+                        let context = self.insert(
+                            body,
+                            Rc::new(meanings),
+                            Some(ValueSource::DefaultPart(index)),
+                            Vec::new(),
+                            meter,
+                        )?;
+                        self.defaults[index].context = Some(context);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Build the flat default part tree of `call`'s output; returns its root.
