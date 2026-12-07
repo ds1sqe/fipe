@@ -10,7 +10,11 @@ use crate::{
     meter::interface::{Bound, Error},
     resolve::Origin,
     token::Span,
-    typed::{self, contract::SourceExpression, Selected},
+    typed::{
+        self,
+        contract::{SourceExpression, UseSite},
+        Selected,
+    },
     types::{Type, Var},
 };
 use alloc::{rc::Rc, string::String, vec::Vec};
@@ -69,12 +73,7 @@ impl Projector<'_> {
             } else {
                 origin
             };
-            if self.sources.iter().any(|s| {
-                s.member.origin == *origin && s.member.declaration == *site
-            }) || self
-                .module(origin)
-                .is_some_and(|m| written_at(m, *site).is_some())
-            {
+            if self.contract_site(origin, *site) {
                 self.instance(origin, *site, arguments, home)?;
             }
         }
@@ -183,7 +182,6 @@ impl Projector<'_> {
         self.atom(Atom::Type(ty.clone()))?;
         self.code_types(&ty, home)
     }
-    #[expect(clippy::too_many_lines, reason = "one arm per selection kind")]
     fn selected(
         &mut self,
         _module: &ast::Module,
@@ -198,39 +196,7 @@ impl Projector<'_> {
                 } else {
                     191
                 })?;
-                let origin = if *origin == Origin::This {
-                    home
-                } else {
-                    origin
-                };
-                if self
-                    .sources
-                    .iter()
-                    .any(|s| s.member.origin == *origin && s.member.declaration == *site)
-                    || self
-                        .module(origin)
-                        .is_some_and(|m| written_at(m, *site).is_some())
-                    || self.module(origin).is_some_and(|m| {
-                    m.entries.iter().any(|entry| match entry {
-                        Entry::Item(ast::Item {
-                            kind: ItemKind::Declare { name, .. },
-                            ..
-                        }) => name.span == *site,
-                        Entry::Item(ast::Item {
-                            kind: ItemKind::Impl { members, .. },
-                            ..
-                        }) => members.iter().any(
-                            |m| matches!(m,ast::ImplMember::Named{name,..} if name.span==*site),
-                        ),
-                        _ => false,
-                    })
-                }) {
-                    self.dependency(origin, *site)?;
-                } else {
-                    let next = self.locals.len();
-                    let index = *self.locals.entry(*site).or_insert(next);
-                    self.atom(Atom::Local(index))?;
-                }
+                self.selected_site(home, origin, *site)?;
             }
             Selected::Static { head, name } => {
                 self.tag(192)?;
@@ -296,6 +262,42 @@ impl Projector<'_> {
             }
         }
         Ok(())
+    }
+    /// The member a value or declared selection depends on, else the
+    /// local index of its site, numbered on first sight.
+    fn selected_site(
+        &mut self,
+        home: &Origin,
+        origin: &Origin,
+        site: Span,
+    ) -> Result<(), Error> {
+        let origin = if *origin == Origin::This {
+            home
+        } else {
+            origin
+        };
+        if self.contract_site(origin, site)
+            || self
+                .module(origin)
+                .is_some_and(|m| declares_member(m, site))
+        {
+            self.dependency(origin, site)?;
+        } else {
+            let next = self.locals.len();
+            let index = *self.locals.entry(site).or_insert(next);
+            self.atom(Atom::Local(index))?;
+        }
+        Ok(())
+    }
+    /// Whether a source contract or a written binding of `origin` is at
+    /// `site`.
+    fn contract_site(&self, origin: &Origin, site: Span) -> bool {
+        self.sources
+            .iter()
+            .any(|s| s.member.origin == *origin && s.member.declaration == site)
+            || self
+                .module(origin)
+                .is_some_and(|m| written_at(m, site).is_some())
     }
     pub(super) fn default(
         &mut self,
@@ -381,10 +383,6 @@ impl Projector<'_> {
         }
         Ok(())
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one projection per typed decision table, in a fixed order"
-    )]
     pub(super) fn decisions(
         &mut self,
         module: &ast::Module,
@@ -404,56 +402,12 @@ impl Projector<'_> {
             )?;
         }
         if let Some(accesses) = typed.accesses.get(&key) {
-            self.count(accesses.len())?;
-            for access in accesses {
-                self.selected_prototype(
-                    module,
-                    home,
-                    &access.selected,
-                    &access.meanings,
-                    Some(&access.callee),
-                )?;
-                self.checked_type(&access.head, home)?;
-                self.checked_type(&access.callee, home)?;
-                self.checked_type(&access.result, home)?;
-                for meaning in &access.meanings {
-                    self.checked_type(meaning, home)?;
-                }
-            }
+            self.access_decisions(module, home, accesses)?;
         } else {
             self.count(0)?;
         }
         if let Some(bound) = typed.bound.get(&key) {
-            self.boolean(true)?;
-            self.count(bound.spots.len())?;
-            for (_, ty) in &bound.spots {
-                self.checked_type(ty, home)?;
-            }
-            self.count(bound.supplies.len())?;
-            for (index, supply) in &bound.supplies {
-                self.count(*index)?;
-                self.tag(match supply {
-                    typed::Supply::Expression(_) => 210,
-                    typed::Supply::Flag(_) => 211,
-                    typed::Supply::Pipe(_) => 212,
-                    typed::Supply::Head(_) => 213,
-                    typed::Supply::Element(_) => 214,
-                })?;
-            }
-            self.count(bound.open.len())?;
-            for index in &bound.open {
-                self.count(*index)?;
-            }
-            self.count(bound.defaults.len())?;
-            for (index, default) in &bound.defaults {
-                let owned = self.arena(home)?;
-                self.count(*index)?;
-                self.default(default, home, &owned)?;
-            }
-            self.count(bound.applied.len())?;
-            for (ty, _) in &bound.applied {
-                self.checked_type(ty, home)?;
-            }
+            self.bound_decisions(home, bound)?;
         } else {
             self.boolean(false)?;
         }
@@ -503,6 +457,74 @@ impl Projector<'_> {
             let owned = self.arena(home)?;
             self.default(default, home, &owned)?;
         }
+        self.use_decisions(home, typed, span)
+    }
+    /// The accesses checked at a span: their count, then each access's
+    /// selection and types.
+    fn access_decisions(
+        &mut self,
+        module: &ast::Module,
+        home: &Origin,
+        accesses: &[typed::Access],
+    ) -> Result<(), Error> {
+        self.count(accesses.len())?;
+        for access in accesses {
+            self.selected_prototype(
+                module,
+                home,
+                &access.selected,
+                &access.meanings,
+                Some(&access.callee),
+            )?;
+            self.checked_type(&access.head, home)?;
+            self.checked_type(&access.callee, home)?;
+            self.checked_type(&access.result, home)?;
+            for meaning in &access.meanings {
+                self.checked_type(meaning, home)?;
+            }
+        }
+        Ok(())
+    }
+    /// The bound call checked at a span: spots, supplies, open slots,
+    /// defaults and applied types.
+    fn bound_decisions(
+        &mut self,
+        home: &Origin,
+        bound: &typed::Bound,
+    ) -> Result<(), Error> {
+        self.boolean(true)?;
+        self.count(bound.spots.len())?;
+        for (_, ty) in &bound.spots {
+            self.checked_type(ty, home)?;
+        }
+        self.count(bound.supplies.len())?;
+        for (index, supply) in &bound.supplies {
+            self.count(*index)?;
+            self.tag(supply_tag(supply))?;
+        }
+        self.count(bound.open.len())?;
+        for index in &bound.open {
+            self.count(*index)?;
+        }
+        self.count(bound.defaults.len())?;
+        for (index, default) in &bound.defaults {
+            let owned = self.arena(home)?;
+            self.count(*index)?;
+            self.default(default, home, &owned)?;
+        }
+        self.count(bound.applied.len())?;
+        for (ty, _) in &bound.applied {
+            self.checked_type(ty, home)?;
+        }
+        Ok(())
+    }
+    /// The host uses the checker recorded at a span.
+    fn use_decisions(
+        &mut self,
+        home: &Origin,
+        typed: &typed::Typed,
+        span: Span,
+    ) -> Result<(), Error> {
         let uses: Vec<_> = typed
             .host_uses
             .iter()
@@ -510,20 +532,7 @@ impl Projector<'_> {
             .collect();
         self.count(uses.len())?;
         for (site, usage) in uses {
-            let (kind, index) = match site {
-                crate::typed::contract::UseSite::Callee(_) => (0, 0),
-                crate::typed::contract::UseSite::Access(_, index) => {
-                    (1, *index)
-                }
-                crate::typed::contract::UseSite::Pattern(_) => (2, 0),
-                crate::typed::contract::UseSite::Cast(_) => (3, 0),
-                crate::typed::contract::UseSite::Member(_, index) => {
-                    (4, *index)
-                }
-                crate::typed::contract::UseSite::Default(_, index) => {
-                    (5, *index)
-                }
-            };
+            let (kind, index) = use_site_tag(site);
             self.tag(kind)?;
             self.count(index)?;
             self.dependency(
@@ -547,5 +556,43 @@ impl Projector<'_> {
             }
         }
         Ok(())
+    }
+}
+/// Whether a `declare` item or a named impl member of `module` is written
+/// at `site`.
+fn declares_member(module: &ast::Module, site: Span) -> bool {
+    module.entries.iter().any(|entry| match entry {
+        Entry::Item(ast::Item {
+            kind: ItemKind::Declare { name, .. },
+            ..
+        }) => name.span == site,
+        Entry::Item(ast::Item {
+            kind: ItemKind::Impl { members, .. },
+            ..
+        }) => members.iter().any(
+            |m| matches!(m,ast::ImplMember::Named{name,..} if name.span==site),
+        ),
+        _ => false,
+    })
+}
+/// The tag a bound call's supply is written with.
+const fn supply_tag(supply: &typed::Supply) -> u8 {
+    match supply {
+        typed::Supply::Expression(_) => 210,
+        typed::Supply::Flag(_) => 211,
+        typed::Supply::Pipe(_) => 212,
+        typed::Supply::Head(_) => 213,
+        typed::Supply::Element(_) => 214,
+    }
+}
+/// The tag a host use's site is written with, and its index.
+const fn use_site_tag(site: &UseSite) -> (u8, usize) {
+    match site {
+        UseSite::Callee(_) => (0, 0),
+        UseSite::Access(_, index) => (1, *index),
+        UseSite::Pattern(_) => (2, 0),
+        UseSite::Cast(_) => (3, 0),
+        UseSite::Member(_, index) => (4, *index),
+        UseSite::Default(_, index) => (5, *index),
     }
 }
