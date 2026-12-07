@@ -259,8 +259,8 @@ impl Host {
         host.state.borrow_mut().caller = Some(Caller::new(caller));
         Ok(host)
     }
-    /// Acquire the standalone caller's io budget. With `runner`, scopes
-    /// use `Scope::budget`.
+    /// Acquire the standalone caller's io budget. With the `runner` feature,
+    /// scopes use `Scope::budget`.
     pub fn budget(&self) -> Result<Budget, Kind> {
         let state = self.state.borrow();
         Budget::acquire(
@@ -402,20 +402,72 @@ impl Retirement {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "runner"), expect(dead_code))]
+#[cfg_attr(not(any(feature = "data", feature = "runner")), expect(dead_code))]
 pub(crate) enum DataOp {
+    #[cfg_attr(
+        all(feature = "data", not(feature = "runner")),
+        expect(dead_code)
+    )]
     Record,
+    #[cfg_attr(
+        all(feature = "data", not(feature = "runner")),
+        expect(dead_code)
+    )]
     Field,
+    #[cfg_attr(
+        all(feature = "data", not(feature = "runner")),
+        expect(dead_code)
+    )]
     Read,
+    #[cfg_attr(
+        all(feature = "data", not(feature = "runner")),
+        expect(dead_code)
+    )]
     Write,
+    #[cfg_attr(
+        all(feature = "data", not(feature = "runner")),
+        expect(dead_code)
+    )]
     Schema,
+    #[cfg_attr(
+        all(feature = "data", not(feature = "runner")),
+        expect(dead_code)
+    )]
     RequestSchema,
+    #[cfg_attr(
+        all(feature = "data", not(feature = "runner")),
+        expect(dead_code)
+    )]
     RequestField,
+    #[cfg_attr(
+        all(feature = "data", not(feature = "runner")),
+        expect(dead_code)
+    )]
     ReadSchema,
+    #[cfg_attr(
+        all(feature = "data", not(feature = "runner")),
+        expect(dead_code)
+    )]
     Get,
+    #[cfg_attr(
+        all(feature = "data", not(feature = "runner")),
+        expect(dead_code)
+    )]
     Set,
+    #[cfg_attr(
+        all(feature = "data", not(feature = "runner")),
+        expect(dead_code)
+    )]
     Load,
+    #[cfg_attr(
+        all(feature = "data", not(feature = "runner")),
+        expect(dead_code)
+    )]
     Store,
+    #[cfg_attr(
+        all(feature = "data", not(feature = "runner")),
+        expect(dead_code)
+    )]
     FetchAdd,
 }
 

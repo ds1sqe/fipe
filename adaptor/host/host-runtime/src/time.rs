@@ -14,6 +14,7 @@ use std::{
 
 mod wait;
 #[cfg(test)]
+#[cfg(feature = "runner")]
 pub(crate) use wait::Gate;
 pub(crate) use wait::TimerWait;
 use wait::{ClockState, NativeClock};
@@ -145,6 +146,7 @@ impl ClockSource {
     }
 
     #[cfg(test)]
+    #[cfg(feature = "runner")]
     pub(crate) const fn last_standard_sample(&self) -> Option<Instant> {
         match self.mode {
             Mode::Standard { last, .. } => Some(last),
@@ -356,6 +358,7 @@ impl Clock {
         TimerWait::new(self.native.clone(), due.offset)
     }
     #[cfg(test)]
+    #[cfg(feature = "runner")]
     pub(crate) fn last_standard_sample(&self) -> Option<Instant> {
         self.native.lock().source.last_standard_sample()
     }

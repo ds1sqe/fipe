@@ -70,7 +70,7 @@ pub(super) struct DataState {
     pub(super) metadata: Vec<Rc<RefCell<MetadataCell>>>,
     pub(super) metadata_limits: MetadataLimits,
     #[cfg_attr(
-        not(any(feature = "runner", feature = "test-support")),
+        not(any(feature = "runner", feature = "test-support", test)),
         expect(dead_code)
     )]
     pub(super) metadata_available: bool,

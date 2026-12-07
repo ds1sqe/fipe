@@ -31,8 +31,8 @@ impl Caller {
 ///
 /// Clones and reacquisitions share the caller's two Books; nothing refills
 /// them, and a reset does not either. Use [`Host::budget`] for the
-/// standalone caller and, with `runner`, `crate::work::Scope::budget`
-/// for a scope.
+/// standalone caller. With the `runner` feature, scopes use
+/// `Scope::budget`.
 #[derive(Clone)]
 pub struct Budget {
     host: ResourceDomain,
@@ -67,7 +67,7 @@ impl Budget {
     /// A foreign Host, an older session or another caller is refused before
     /// either Book is touched; so is a caller that no longer starts work.
     // The engine's io entries are its first caller outside the tests.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, feature = "runner")), allow(dead_code))]
     pub(crate) fn reserve(
         &self,
         host: &Host,

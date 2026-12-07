@@ -108,18 +108,18 @@ impl Buffer {
     }
 }
 pub struct View {
-    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
+    #[cfg_attr(not(any(feature = "runner", test)), expect(dead_code))]
     pub buffer: Buffer,
-    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
+    #[cfg_attr(not(any(feature = "runner", test)), expect(dead_code))]
     pub offset: usize,
-    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
+    #[cfg_attr(not(any(feature = "runner", test)), expect(dead_code))]
     pub len: usize,
-    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
+    #[cfg_attr(not(any(feature = "runner", test)), expect(dead_code))]
     revision: u64,
     _charge: Charge,
 }
 impl View {
-    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
+    #[cfg_attr(not(any(feature = "runner", test)), expect(dead_code))]
     pub fn lease(&self) -> Result<Lease, Refusal> {
         let mut b = match self.buffer.storage.bytes.try_lock() {
             Ok(b) => b,

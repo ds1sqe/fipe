@@ -141,7 +141,7 @@ pub(super) struct NativeState {
     pub(super) observers: Vec<Weak<()>>,
     pub(super) observe_granted: bool,
     #[cfg_attr(
-        not(any(feature = "runner", feature = "test-support")),
+        not(any(feature = "runner", feature = "test-support", test)),
         expect(dead_code)
     )]
     pub(super) fail_setup: bool,

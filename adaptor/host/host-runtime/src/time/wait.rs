@@ -310,6 +310,7 @@ impl NativeClock {
     ) -> T {
         inspect(&mut self.lock().probes)
     }
+    #[cfg(feature = "runner")]
     pub(crate) fn transition_probe(&self, notify: std::sync::mpsc::Sender<()>) {
         *self.transition_probe.lock().unwrap() = Some(notify);
     }
@@ -319,6 +320,7 @@ impl NativeClock {
             let _ = probe.send(());
         }
     }
+    #[cfg(feature = "runner")]
     pub(crate) fn spurious_wake(&self) {
         self.waits.notify_all();
     }

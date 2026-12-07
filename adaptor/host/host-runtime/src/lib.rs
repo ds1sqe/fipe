@@ -1,11 +1,11 @@
-//! Native lifecycle ownership, scoped work and physical debt retirement.
-//! With no default features, this std runtime provides the control,
-//! accounting and clock engines; the off-by-default `runner` feature adds the
-//! checked Context, Scope and Execution. `native-io` adds File/Stream reads,
-//! retained native storage and byte views; `data` independently adds the data
-//! registry and metadata requests. Both facets are enabled by default for
-//! existing consumers. Application scenarios and the single-read Driver live
-//! in the fixture. The off-by-default `test-support` feature exposes fixture fault/probe controls.
+//! Native lifecycle ownership, scoped work and physical debt retirement. With
+//! no default features, this std runtime provides the control, accounting and
+//! clock engines; the off-by-default `runner` feature adds the checked Context,
+//! Scope and Execution. `native-io` adds File/Stream reads, retained native
+//! storage and byte views; `data` independently adds the data registry and
+//! metadata requests. Both facets are on by default for existing consumers.
+//! Application scenarios and the single-read Driver live in the fixture. The
+//! off-by-default `test-support` feature exposes fixture fault/probe controls.
 #![cfg_attr(
     all(feature = "native-io", not(feature = "test-support")),
     doc = r"

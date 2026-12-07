@@ -1007,7 +1007,7 @@ impl Registry {
             Ok(self.key(&subject.witness, subject.id, 2))
         }
     }
-    #[cfg(all(test, feature = "native-io"))]
+    #[cfg(all(test, feature = "native-io", feature = "runner"))]
     pub(crate) const fn exhaust_generation_for_test(&mut self) {
         self.generation = u64::MAX;
     }
@@ -1522,12 +1522,15 @@ impl Operation {
         }
     }
 }
-#[cfg_attr(not(feature = "runner"), expect(dead_code))]
 struct FieldLease {
     provider: SharedRecord,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     offset: usize,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     write: bool,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     next_revision: Option<u64>,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     next_success: u64,
     attempted: bool,
 }

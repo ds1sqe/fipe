@@ -43,10 +43,11 @@ fipe-value.workspace = true
 
 [dev-dependencies]
 fipe-analysis.workspace = true
-# Path-only, so packaging drops it: the package's own tests see `runner`.
-fipe-host-runtime = { path = ".", default-features = false, features = ["runner"] }
 fipe-semantic.workspace = true
 fipe-session.workspace = true
+
+[package.metadata.docs.rs]
+features = ["runner"]
 
 [[test]]
 name = "engine_clock"

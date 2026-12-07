@@ -128,3 +128,4 @@ history retains neither provider backing nor a physical-use lease. Pending cells
 own descriptor reservations until publication, cancellation, reset, or disposal;
 exported history only keeps its charged payload. The original File Driver's
 Progress enum is unchanged. See [metadata-facts.md](metadata-facts.md).
+The Work Context and scopes need `fipe-host-runtime`'s `runner` feature.

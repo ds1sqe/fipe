@@ -3,7 +3,9 @@
 The optional `lifecycle-host` fixture exposes two explicit delayed calls in
 `app.data`: `request_schema: Record -> Schema` and
 `request_field: Field -> Field`. Existing `schema`, `field`, and native
-`Host::data_schema` remain synchronous.
+`Host::data_schema` remain synchronous. `Context`, `Progress::Metadata`,
+`MetadataTicket` and `Scope` need `fipe-host-runtime`'s `runner` feature:
+`fipe-host-runtime = { version = "=0.2.3-dev", features = ["runner"] }`.
 
 ```fipe
 data.read_schema (data.request_schema (data.record "r")) "counter"

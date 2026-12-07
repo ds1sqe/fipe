@@ -175,6 +175,8 @@ crates directly.
 `fipe-host-runtime` uses `fipe-host-contract`, `fipe-io` and pipeline
 crates directly; its checked work runner, and the pipeline crates only that
 runner needs, are behind its off-by-default `runner` feature.
+`cargo test -p fipe-host-runtime` without that feature runs the engine tests
+only; `--features runner` adds the runner tests.
 The `fipe-program` facade, `fipe-codegen-core`, both code generators,
 `fipe-dap`, `fipe-ffi`, `fipe-lsp`, `fipe-native`,
 `fipe-native-runtime`, `fipe-repl` and `fipe-repl-core` name pipeline crates
