@@ -1,6 +1,9 @@
-//! Callable parts of a type: retaining the callables a context returns or an
-//! argument carries.
+//! Callable parts of a type: retaining the callables that flow inside the
+//! trace, those a context returns or an argument carries. Callables that come
+//! from outside the trace (the input, replies, stored values) are retained by
+//! `roots.rs`.
 use super::super::machine;
+use super::apply::CallSite;
 use super::callbacks::collection_parameter;
 use super::native_outputs::MapLayout;
 use super::source_run::SourceWork;
@@ -46,6 +49,42 @@ impl<'a> Trace<'a> {
             &CallableParts::Return(context),
             meter,
         )
+    }
+
+    /// Retain the callable parts of each argument of a call against its
+    /// parameter type. Returns whether every argument's parts are complete.
+    pub(super) fn retain_argument_parts(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        site: CallSite<'_>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let CallSite {
+            context,
+            site: (block, before),
+            args,
+            shape,
+        } = site;
+        let mut complete = true;
+        for (operand, expected) in args.iter().zip(shape.parameters()) {
+            meter.work(1)?;
+            complete &= self.retain_callable_parts(
+                program,
+                references,
+                typework::copy_type(expected, meter)?,
+                &CallableParts::Argument(OperandUse {
+                    default: None,
+                    context,
+                    block,
+                    before,
+                    operand: *operand,
+                    fields: Vec::new(),
+                }),
+                meter,
+            )?;
+        }
+        Ok(complete)
     }
 
     #[expect(

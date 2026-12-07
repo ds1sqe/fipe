@@ -1,10 +1,12 @@
-//! Callable roots: collecting the callables a value holds, checking their
-//! parts, and retaining them as contexts of the trace.
+//! Callable roots: the callables that come into the trace from outside it (the
+//! input, replies, stored values). Collecting the callables such a value holds,
+//! checking their parts, and retaining them as contexts of the trace; callables
+//! that flow inside the trace are retained by `callables.rs`.
 use super::super::machine;
 use super::{ArgumentSource, EnteredBy, StoredRoots, Trace, ValueSource};
 use crate::hir::owned::Forest;
 use crate::hir::{self, Type};
-use crate::meter::{Locator, RunError, RunMeter};
+use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::value::{typework, Prelude, Value};
 use alloc::rc::Rc;
 use alloc::vec::Vec;
@@ -113,14 +115,6 @@ impl<'a> InputRoots<'a> {
     }
     /// Validate actual captured and supplied values before any code requirement
     /// can be published. Each new typed callback joins this same bounded queue.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one bounded queue: each callable's checks feed the callbacks it appends"
-    )]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(in super::super) fn closure_parts(
         &mut self,
         program: &crate::mir::Program,
@@ -148,12 +142,7 @@ impl<'a> InputRoots<'a> {
             let shape = shapes
                 .get(closure.body)
                 .and_then(Option::as_ref)
-                .ok_or_else(|| RunError::InvalidInputReference {
-                    at: Locator {
-                        body: Some(closure.body),
-                        ..Locator::default()
-                    },
-                })?;
+                .ok_or_else(|| invalid_input(closure.body))?;
             prototype.retain_root(program, shape, closure, &meanings.0)?;
             machine::visit_closure_parts(
                 program,
@@ -176,50 +165,12 @@ impl<'a> InputRoots<'a> {
                         prelude,
                         meter,
                         |value, expected| {
-                            if !matches!(
-                                expected.0.first(),
-                                Some(hir::Type::Function { .. })
-                            ) {
-                                return Ok(());
-                            }
-                            if !instantiated
-                                && !machine::concrete_type(
-                                    &expected.0[0],
-                                    meter,
-                                )?
-                            {
-                                return Ok(());
-                            }
-                            let mut known = false;
-                            for prior in &self.callables {
-                                meter.work(1)?;
-                                if !matches!((prior.value,value),(Value::Function(a),Value::Function(b)) if Rc::ptr_eq(a,b))
-                                {
-                                    continue;
-                                }
-                                known = if let Some(prior) = &prior.expected {
-                                    typework::types_equal(
-                                        &prior.0[0],
-                                        &expected.0[0],
-                                        meter,
-                                    )?
-                                } else {
-                                    false
-                                };
-                                if known {
-                                    break;
-                                }
-                            }
-                            if !known {
-                                meter.nodes(1)?;
-                                meter.edges(1)?;
-                                self.callables.push(CallableRoot {
-                                    value,
-                                    expected: Some(expected),
-                                    meanings: None,
-                                });
-                            }
-                            Ok(())
+                            self.queue_typed_callable(
+                                value,
+                                expected,
+                                instantiated,
+                                meter,
+                            )
                         },
                         |_, _, packed| {
                             Ok(Some((
@@ -232,12 +183,7 @@ impl<'a> InputRoots<'a> {
                         },
                     )?;
                     if !valid.0 {
-                        return Err(RunError::InvalidInputReference {
-                            at: Locator {
-                                body: Some(closure.body),
-                                ..Locator::default()
-                            },
-                        });
+                        return Err(invalid_input(closure.body));
                     }
                     Ok(())
                 },
@@ -245,18 +191,75 @@ impl<'a> InputRoots<'a> {
             if prototype.settle()? == crate::types::LengthState::Inconsistent
                 || !prototype.validate(program, shapes, prelude)?
             {
-                return Err(RunError::InvalidInputReference {
-                    at: Locator {
-                        body: Some(closure.body),
-                        ..Locator::default()
-                    },
-                });
+                return Err(invalid_input(closure.body));
             }
             meter.nodes(1)?;
             self.callables[index].meanings = Some(Rc::new(meanings));
             index += 1;
         }
         Ok(())
+    }
+    /// Queue a function-typed part as a callable root unless an equal root
+    /// is queued; an uninstantiated root queues only concrete types.
+    fn queue_typed_callable(
+        &mut self,
+        value: &'a Value,
+        expected: Forest,
+        instantiated: bool,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunBound> {
+        if !matches!(expected.0.first(), Some(hir::Type::Function { .. })) {
+            return Ok(());
+        }
+        if !instantiated && !machine::concrete_type(&expected.0[0], meter)? {
+            return Ok(());
+        }
+        if !self.queued(value, &expected.0[0], meter)? {
+            meter.nodes(1)?;
+            meter.edges(1)?;
+            self.callables.push(CallableRoot {
+                value,
+                expected: Some(expected),
+                meanings: None,
+            });
+        }
+        Ok(())
+    }
+    /// Whether a root of the same function with an equal expectation is
+    /// queued already.
+    fn queued(
+        &self,
+        value: &Value,
+        expected: &hir::Type,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunBound> {
+        for prior in &self.callables {
+            meter.work(1)?;
+            if !matches!((prior.value,value),(Value::Function(a),Value::Function(b)) if Rc::ptr_eq(a,b))
+            {
+                continue;
+            }
+            let known = if let Some(prior) = &prior.expected {
+                typework::types_equal(&prior.0[0], expected, meter)?
+            } else {
+                false
+            };
+            if known {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// The refusal of a queued callable: its body has no shape, or its parts
+/// do not validate.
+fn invalid_input(body: usize) -> RunError {
+    RunError::InvalidInputReference {
+        at: Locator {
+            body: Some(body),
+            ..Locator::default()
+        },
     }
 }
 

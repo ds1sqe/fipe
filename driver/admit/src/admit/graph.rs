@@ -1,6 +1,9 @@
-//! Typed roots for the pure admission graph. Collecting roots is not admission.
-//! Memo lookup and insertion are charged, so a previously exact quota may now
-//! refuse; outcomes otherwise stay unchanged.
+//! The admission trace's state: `Trace` with its tables (`Call`, `Context`,
+//! `EnteredBy`, `StoredRoots`) and the value-source types every child module
+//! reads; the children that build and read the trace are mounted here.
+//! Collecting roots is not admission. The trace's memos (`stored_roots`,
+//! `preflight_values`) charge their lookup and insertion, so a previously exact
+//! quota may now refuse; outcomes otherwise stay unchanged.
 mod apply;
 mod callables;
 mod callbacks;
@@ -320,6 +323,7 @@ const _: () = {
     assert!(size_of::<ValueSource<'static>>() <= slot);
     assert!(size_of::<DefaultPart<'static>>() <= slot);
 };
+
 pub(super) struct Trace<'a> {
     predecessors: Option<OnceCell<Predecessors>>,
     program: &'a crate::mir::Program,
