@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     ast,
-    decl::Declarations,
+    decl::{Declarations, Namespace},
     meter::interface::{Bound, Error, InterfaceMeter, Limits},
     resolve::Origin,
 };
@@ -64,10 +64,6 @@ pub fn copy_files_without(
 }
 
 type DeclaredContext = (usize, (Declarations, Origin));
-#[expect(
-    clippy::too_many_lines,
-    reason = "the declaration preflight's ordered checks share one meter"
-)]
 pub(super) fn preflight_context(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
@@ -88,6 +84,38 @@ pub(super) fn preflight_context(
     {
         validate(module, index, meter)?;
     }
+    check_namespace_rules(declarations, meter)?;
+    check_module_names(declarations, meter)?;
+    let mut declared_contexts = Vec::new();
+    for (index, namespace) in core::iter::once(&declarations.prelude)
+        .chain(declarations.commands.iter())
+        .chain(declarations.modules.iter())
+        .enumerate()
+    {
+        let context = declared_context(declarations, index, namespace, meter)?;
+        declared_contexts.push((index, context));
+    }
+    // Preparation above reads ASTs and table names/sizes, never table locators.
+    for (index, namespace) in core::iter::once(&declarations.prelude)
+        .chain(declarations.commands.iter())
+        .chain(declarations.modules.iter())
+        .enumerate()
+    {
+        charge_metadata(namespace, meter)?;
+        if !namespace.metadata_matches_source() {
+            return Err(invalid(index, namespace.module.span));
+        }
+    }
+    check_files(declarations, files, meter)?;
+    Ok(declared_contexts)
+}
+
+/// Each namespace's module has no resource-header error and no spot error;
+/// the scan is charged before it is read.
+fn check_namespace_rules(
+    declarations: &Declarations,
+    meter: &mut InterfaceMeter,
+) -> Result<(), Error> {
     for (index, namespace) in core::iter::once(&declarations.prelude)
         .chain(declarations.commands.iter())
         .chain(declarations.modules.iter())
@@ -111,6 +139,15 @@ pub(super) fn preflight_context(
             return Err(invalid(index, error.span));
         }
     }
+    Ok(())
+}
+
+/// The prelude and commands keep their names, and every module name is valid,
+/// unique and free of conflicts.
+fn check_module_names(
+    declarations: &Declarations,
+    meter: &mut InterfaceMeter,
+) -> Result<(), Error> {
     if declarations.prelude.name != "prelude"
         || declarations
             .commands
@@ -151,62 +188,64 @@ pub(super) fn preflight_context(
             ));
         }
     }
-    let mut declared_contexts = Vec::new();
-    for (index, namespace) in core::iter::once(&declarations.prelude)
-        .chain(declarations.commands.iter())
-        .chain(declarations.modules.iter())
-        .enumerate()
-    {
-        let mut others = Vec::new();
-        if index != 0 {
-            meter.work(1)?;
-            others.push(("prelude", &declarations.prelude.module));
-            meter.work(declarations.modules.len() as u64)?;
-            for other in &declarations.modules {
-                if other.name != namespace.name {
-                    meter.work(1)?;
-                    others.push((other.name.as_str(), &other.module));
-                }
+    Ok(())
+}
+
+/// The modules a namespace sees (none for the prelude), its claims checked
+/// against them, and its declared context.
+fn declared_context(
+    declarations: &Declarations,
+    index: usize,
+    namespace: &Namespace,
+    meter: &mut InterfaceMeter,
+) -> Result<(Declarations, Origin), Error> {
+    let mut others = Vec::new();
+    if index != 0 {
+        meter.work(1)?;
+        others.push(("prelude", &declarations.prelude.module));
+        meter.work(declarations.modules.len() as u64)?;
+        for other in &declarations.modules {
+            if other.name != namespace.name {
+                meter.work(1)?;
+                others.push((other.name.as_str(), &other.module));
             }
         }
-        let mut errors = Vec::new();
-        crate::decl::claims::check_with_work(
-            &namespace.module,
-            &others,
-            &mut errors,
-            &mut |amount| meter.work(amount),
-        )?;
-        if let Some(error) = errors.first() {
-            return Err(invalid(index, error.span));
-        }
-        let context = namespace.declared_context_with_work(
-            &others,
-            &mut |name, module| {
-                meter.work(1)?;
-                meter.work(declarations.modules.len() as u64)?;
-                let source = core::iter::once(&declarations.prelude)
-                    .chain(declarations.commands.iter())
-                    .chain(declarations.modules.iter())
-                    .find(|namespace| namespace.name == name)
-                    .ok_or_else(|| invalid(index, module.span))?;
-                charge_module(module, meter)?;
-                charge_metadata(source, meter)
-            },
-        )?;
-        meter.work(2)?;
-        declared_contexts.push((index, context));
     }
-    // Preparation above reads ASTs and table names/sizes, never table locators.
-    for (index, namespace) in core::iter::once(&declarations.prelude)
-        .chain(declarations.commands.iter())
-        .chain(declarations.modules.iter())
-        .enumerate()
-    {
-        charge_metadata(namespace, meter)?;
-        if !namespace.metadata_matches_source() {
-            return Err(invalid(index, namespace.module.span));
-        }
+    let mut errors = Vec::new();
+    crate::decl::claims::check_with_work(
+        &namespace.module,
+        &others,
+        &mut errors,
+        &mut |amount| meter.work(amount),
+    )?;
+    if let Some(error) = errors.first() {
+        return Err(invalid(index, error.span));
     }
+    let context = namespace.declared_context_with_work(
+        &others,
+        &mut |name, module| {
+            meter.work(1)?;
+            meter.work(declarations.modules.len() as u64)?;
+            let source = core::iter::once(&declarations.prelude)
+                .chain(declarations.commands.iter())
+                .chain(declarations.modules.iter())
+                .find(|namespace| namespace.name == name)
+                .ok_or_else(|| invalid(index, module.span))?;
+            charge_module(module, meter)?;
+            charge_metadata(source, meter)
+        },
+    )?;
+    meter.work(2)?;
+    Ok(context)
+}
+
+/// File stems are non-empty and unique, and no file declares resources or
+/// breaks a spot rule.
+fn check_files(
+    declarations: &Declarations,
+    files: &[(String, ast::Module)],
+    meter: &mut InterfaceMeter,
+) -> Result<(), Error> {
     let mut stems = BTreeSet::new();
     for (stem, module) in files {
         meter.work(stem.len() as u64)?;
@@ -232,5 +271,5 @@ pub(super) fn preflight_context(
             return Err(invalid(index, error.span));
         }
     }
-    Ok(declared_contexts)
+    Ok(())
 }

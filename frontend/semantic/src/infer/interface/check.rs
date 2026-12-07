@@ -8,12 +8,16 @@ use super::{
     projector::Projector,
 };
 use crate::{
-    ast::{self, Entry, ExprKind, ItemKind},
-    decl::{Declarations, Kind},
+    ast::{self, Entry, ExprKind, ItemKind, TypeId},
+    decl::{Declarations, Declared, Kind, Namespace},
     infer::{catalog::Interface, declare::check_declarations, Infer},
     meter::interface::{Error, InterfaceMeter, Limits},
-    resolve::{self, sources::SourceContext, Origin},
-    typed::{self, contract::SourceContract, files::FileCache},
+    resolve::{self, sources::SourceContext, Origin, Resolved},
+    typed::{
+        self,
+        contract::SourceContract,
+        files::{CheckedFile, FileCache},
+    },
 };
 use alloc::{rc::Rc, string::String, vec::Vec};
 
@@ -54,14 +58,6 @@ fn check_mode(
     )
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the interface check's ordered phases share one meter and cache"
-)]
-#[expect(
-    clippy::excessive_nesting,
-    reason = "nesting ratchet: restructure when this function is next changed"
-)]
 pub(super) fn check_with(
     declarations: &Declarations,
     context: SourceContext<'_>,
@@ -81,9 +77,15 @@ pub(super) fn check_with(
             return Err(invalid(index, error.span));
         }
     }
-    let cache = FileCache::fresh(context);
-    let mut sources = Vec::new();
-    let mut checked = Vec::new();
+    let mut checking = Checking {
+        cache: FileCache::fresh(context),
+        sources: Vec::new(),
+        checked: Vec::new(),
+        meter,
+        declarations,
+        context,
+        capture_intrinsics,
+    };
     for (module_index, (home, namespace)) in
         core::iter::once((Origin::Prelude, &declarations.prelude))
             .filter(|_| capture_intrinsics)
@@ -96,45 +98,56 @@ pub(super) fn check_with(
             )
             .enumerate()
     {
+        checking.namespace(module_index, &home, namespace)?;
+    }
+    checking.cached_expressions();
+    checking.project(probes)
+}
+
+/// One check in progress: the facts each step reads, the meter and file cache
+/// its queries share, and the source contracts and checked expressions gathered
+/// so far.
+///
+/// The fields drop in declaration order, as the locals they replace did:
+/// `FileCache`'s drop drains the typed files it still owns.
+struct Checking<'a> {
+    checked: Vec<typed::DeclaredExpression>,
+    sources: Vec<Rc<SourceContract>>,
+    cache: FileCache,
+    meter: InterfaceMeter,
+    declarations: &'a Declarations,
+    context: SourceContext<'a>,
+    capture_intrinsics: bool,
+}
+
+impl<'a> Checking<'a> {
+    /// Resolves and types one namespace's module with one query, takes the
+    /// source contract of each declared value and named impl member, and keeps
+    /// the checked bodies of the namespace's own members.
+    fn namespace(
+        &mut self,
+        module_index: usize,
+        home: &Origin,
+        namespace: &'a Namespace,
+    ) -> Result<(), Error> {
         let module = &namespace.module;
-        meter.work(
+        self.meter.work(
             (module.expressions.len()
                 + module.patterns.len()
                 + module.types.len()
                 + 1) as u64,
         )?;
-        let resolve_catalog = if capture_intrinsics {
-            resolve::resolve_original_context_catalog
-        } else {
-            resolve::resolve_declared_catalog
-        };
-        if let Some(error) =
-            resolve_catalog(module, declarations, &home, context).first()
-        {
-            return Err(invalid(module_index, error.span));
-        }
-        let resolve_source = if capture_intrinsics {
-            resolve::resolve_original_context_source
-        } else {
-            resolve::resolve_declared_source_in_sources
-        };
-        let (source_resolved, errors) =
-            resolve_source(module, declarations, &home, context);
-        if let Some((site, _)) =
-            errors.iter().find(|(_, errors)| !errors.is_empty())
-        {
-            return Err(invalid(module_index, *site));
-        }
+        let source_resolved = self.resolve(module_index, home, module)?;
         let mut query = Infer::new(
             module,
             &source_resolved,
-            declarations,
-            files,
+            self.declarations,
+            self.context.files,
             None,
             &[],
-            &cache,
+            &self.cache,
         );
-        query.capture_intrinsics = capture_intrinsics;
+        query.capture_intrinsics = self.capture_intrinsics;
         query.declared_home = Some(home.clone());
         query.declare();
         query.declare_source_bindings();
@@ -142,111 +155,26 @@ pub(super) fn check_with(
             if matches!(declaration.kind, Kind::Type { .. }) {
                 continue;
             }
-            meter.members(1)?;
-            meter.work(1)?;
-            let source = if matches!(declaration.kind, Kind::Binding { .. }) {
-                query
-                    .declared_value(&home, &declaration.name, declaration.span)
-                    .source_contract
-            } else {
-                let annotation = module
-                    .entries
-                    .iter()
-                    .find_map(|entry| match entry {
-                        Entry::Item(ast::Item {
-                            kind: ItemKind::Declare { name, ty },
-                            ..
-                        }) if super::last(name) == declaration.name => {
-                            Some(*ty)
-                        }
-                        _ => None,
-                    })
-                    .ok_or_else(|| invalid(module_index, declaration.span))?;
-                let mut vars =
-                    super::lower::Vars::new(super::lower::SelfKind::None);
-                let scope = query
-                    .scope(&home)
-                    .ok_or_else(|| invalid(module_index, declaration.span))?;
-                let (slots, result, self_spot) =
-                    query.signature(&scope, annotation, &mut vars);
-                query.original_signature(
-                    crate::typed::contract::Member {
-                        origin: home.clone(),
-                        owner: None,
-                        name: declaration.name.clone(),
-                        declaration: declaration.span,
-                        claim: None,
-                        provider: true,
-                    },
-                    &slots,
-                    &result,
-                    self_spot,
-                    &vars,
-                )
-            };
-            let Some(source) = source else {
-                return Err(invalid(module_index, declaration.span));
-            };
-            sources.push(source);
+            self.meter.members(1)?;
+            self.meter.work(1)?;
+            let source = declared_source(
+                &mut query,
+                module,
+                home,
+                declaration,
+                module_index,
+            )?;
+            self.sources.push(source);
         }
-        for entry in &module.entries {
-            if let Entry::Item(ast::Item {
-                kind:
-                    ItemKind::Impl {
-                        target, members, ..
-                    },
-                ..
-            }) = entry
-            {
-                let owner = match super::lower::named(module, *target) {
-                    Some(owner) => owner,
-                    // Original array implementations have no nominal owner word;
-                    // original_supplied obtains their actual target from the impl.
-                    None if capture_intrinsics && home == Origin::Prelude => {
-                        String::new()
-                    }
-                    None => {
-                        return Err(invalid(
-                            module_index,
-                            module.types[target.0].span,
-                        ))
-                    }
-                };
-                for member in members {
-                    let ast::ImplMember::Named {
-                        name,
-                        annotation,
-                        value,
-                        ..
-                    } = member
-                    else {
-                        continue;
-                    };
-                    meter.members(1)?;
-                    meter.work(1)?;
-                    let source = if value.is_none() {
-                        query.original_supplied(
-                            &home,
-                            &owner,
-                            module,
-                            annotation.ok_or_else(|| {
-                                invalid(module_index, name.span)
-                            })?,
-                            name,
-                        )
-                    } else {
-                        let index = query
-                            .items
-                            .iter()
-                            .position(|item| item.site == name.span)
-                            .ok_or_else(|| invalid(module_index, name.span))?;
-                        query.item_callee(index, name.span).source_contract
-                    }
-                    .ok_or_else(|| invalid(module_index, name.span))?;
-                    sources.push(source);
-                }
-            }
-        }
+        impl_sources(
+            &mut query,
+            module,
+            home,
+            self.capture_intrinsics,
+            module_index,
+            &mut self.meter,
+            &mut self.sources,
+        )?;
         if let Some(error) = query.state.errors.first() {
             return Err(invalid(module_index, error.span));
         }
@@ -256,10 +184,10 @@ pub(super) fn check_with(
         }
         let typed = Rc::new(typed);
         let source_resolved = Rc::new(source_resolved);
-        for source in &sources {
-            if source.member.origin == home {
+        for source in &self.sources {
+            if source.member.origin == *home {
                 if let Some(body) = &source.body {
-                    checked.push(typed::DeclaredExpression {
+                    self.checked.push(typed::DeclaredExpression {
                         origin: home.clone(),
                         value: body.value,
                         resolved: Rc::clone(&source_resolved),
@@ -268,65 +196,260 @@ pub(super) fn check_with(
                 }
             }
         }
+        Ok(())
     }
-    // These are actual checked decisions produced while obtaining original
-    // schemes; parsed defaults are kept parsed when the checker never used them.
-    checked.extend(cache.expressions.borrow().values().cloned());
-    for (stem, file) in cache.files.borrow().iter() {
-        let home = Origin::File(stem.clone());
-        if let Some((_, module)) = files.iter().find(|(name, _)| name == stem) {
-            for entry in &module.entries {
-                if let Entry::Line(id) = entry {
-                    if let ExprKind::Bind { value, .. } =
-                        module.expressions[id.0].kind
-                    {
-                        checked.push(typed::DeclaredExpression {
-                            origin: home.clone(),
-                            value,
-                            resolved: Rc::clone(&file.resolved),
-                            typed: Rc::clone(&file.typed).into(),
-                        });
-                    }
-                }
+
+    /// Resolves a namespace's catalog, then its source, refusing the first
+    /// error of each.
+    fn resolve(
+        &self,
+        module_index: usize,
+        home: &Origin,
+        module: &'a ast::Module,
+    ) -> Result<Resolved, Error> {
+        let resolve_catalog = if self.capture_intrinsics {
+            resolve::resolve_original_context_catalog
+        } else {
+            resolve::resolve_declared_catalog
+        };
+        if let Some(error) =
+            resolve_catalog(module, self.declarations, home, self.context)
+                .first()
+        {
+            return Err(invalid(module_index, error.span));
+        }
+        let resolve_source = if self.capture_intrinsics {
+            resolve::resolve_original_context_source
+        } else {
+            resolve::resolve_declared_source_in_sources
+        };
+        let (source_resolved, errors) =
+            resolve_source(module, self.declarations, home, self.context);
+        if let Some((site, _)) =
+            errors.iter().find(|(_, errors)| !errors.is_empty())
+        {
+            return Err(invalid(module_index, *site));
+        }
+        Ok(source_resolved)
+    }
+
+    /// Adds the checked decisions the file cache made and the written bindings
+    /// of each file it checked.
+    fn cached_expressions(&mut self) {
+        // These are actual checked decisions produced while obtaining original
+        // schemes; parsed defaults are kept parsed when the checker never used them.
+        self.checked
+            .extend(self.cache.expressions.borrow().values().cloned());
+        for (stem, file) in self.cache.files.borrow().iter() {
+            let home = Origin::File(stem.clone());
+            if let Some((_, module)) =
+                self.context.files.iter().find(|(name, _)| name == stem)
+            {
+                file_bindings(&mut self.checked, &home, module, file);
             }
         }
     }
-    let mut projections = Vec::new();
-    for source in &sources {
-        meter.work(checked.len() as u64)?;
-        let mut projector = Projector::new(
-            declarations,
-            context,
-            &sources,
-            &checked,
-            &mut meter,
-            probes,
-        );
-        projector.contract(source)?;
-        projector.drain()?;
-        projections.push(Projection {
-            identity: Identity::new(source),
-            available: source_available(source, declarations),
-            atoms: Atoms::built(projector.atoms),
-            modules: projector
-                .modules
-                .into_iter()
-                .filter(|origin| *origin != Origin::Prelude)
-                .collect(),
-            members: projector.dependencies.len()
-                + projector.instances.len()
-                + 1,
-        });
+
+    /// Projects each source contract with its own projector and builds the
+    /// interface.
+    fn project(mut self, probes: &mut Probes) -> Result<Interface, Error> {
+        let mut projections = Vec::new();
+        for source in &self.sources {
+            self.meter.work(self.checked.len() as u64)?;
+            let mut projector = Projector::new(
+                self.declarations,
+                self.context,
+                &self.sources,
+                &self.checked,
+                &mut self.meter,
+                probes,
+            );
+            projector.contract(source)?;
+            projector.drain()?;
+            projections.push(Projection {
+                identity: Identity::new(source),
+                available: source_available(source, self.declarations),
+                atoms: Atoms::built(projector.atoms),
+                modules: projector
+                    .modules
+                    .into_iter()
+                    .filter(|origin| *origin != Origin::Prelude)
+                    .collect(),
+                members: projector.dependencies.len()
+                    + projector.instances.len()
+                    + 1,
+            });
+        }
+        #[cfg(test)]
+        {
+            probes.usage = Some(self.meter.usage());
+        }
+        Ok(Interface {
+            members: Rc::new(crate::typed::contract::Contracts(self.sources)),
+            projections: Rc::new(projections),
+            checked: Rc::new(self.checked),
+        })
     }
-    #[cfg(test)]
-    {
-        probes.usage = Some(meter.usage());
-    }
-    Ok(Interface {
-        members: Rc::new(crate::typed::contract::Contracts(sources)),
-        projections: Rc::new(projections),
-        checked: Rc::new(checked),
+}
+
+/// A declared value's source contract: a binding's from its declared value, a
+/// `declare`'s from its written signature.
+fn declared_source(
+    query: &mut Infer<'_>,
+    module: &ast::Module,
+    home: &Origin,
+    declaration: &Declared,
+    module_index: usize,
+) -> Result<Rc<SourceContract>, Error> {
+    let source = if matches!(declaration.kind, Kind::Binding { .. }) {
+        query
+            .declared_value(home, &declaration.name, declaration.span)
+            .source_contract
+    } else {
+        let annotation = declare_annotation(module, &declaration.name)
+            .ok_or_else(|| invalid(module_index, declaration.span))?;
+        let mut vars = super::lower::Vars::new(super::lower::SelfKind::None);
+        let scope = query
+            .scope(home)
+            .ok_or_else(|| invalid(module_index, declaration.span))?;
+        let (slots, result, self_spot) =
+            query.signature(&scope, annotation, &mut vars);
+        query.original_signature(
+            crate::typed::contract::Member {
+                origin: home.clone(),
+                owner: None,
+                name: declaration.name.clone(),
+                declaration: declaration.span,
+                claim: None,
+                provider: true,
+            },
+            &slots,
+            &result,
+            self_spot,
+            &vars,
+        )
+    };
+    let Some(source) = source else {
+        return Err(invalid(module_index, declaration.span));
+    };
+    Ok(source)
+}
+
+/// The type the module's `declare` of `declared` writes.
+fn declare_annotation(module: &ast::Module, declared: &str) -> Option<TypeId> {
+    module.entries.iter().find_map(|entry| match entry {
+        Entry::Item(ast::Item {
+            kind: ItemKind::Declare { name, ty },
+            ..
+        }) if super::last(name) == declared => Some(*ty),
+        _ => None,
     })
+}
+
+/// The source contract of each named member of each impl in the module.
+fn impl_sources<'a>(
+    query: &mut Infer<'a>,
+    module: &'a ast::Module,
+    home: &Origin,
+    capture_intrinsics: bool,
+    module_index: usize,
+    meter: &mut InterfaceMeter,
+    sources: &mut Vec<Rc<SourceContract>>,
+) -> Result<(), Error> {
+    for entry in &module.entries {
+        let Entry::Item(ast::Item {
+            kind:
+                ItemKind::Impl {
+                    target, members, ..
+                },
+            ..
+        }) = entry
+        else {
+            continue;
+        };
+        let owner = impl_owner(
+            module,
+            *target,
+            home,
+            capture_intrinsics,
+            module_index,
+        )?;
+        for member in members {
+            let ast::ImplMember::Named {
+                name,
+                annotation,
+                value,
+                ..
+            } = member
+            else {
+                continue;
+            };
+            meter.members(1)?;
+            meter.work(1)?;
+            let source = if value.is_none() {
+                query.original_supplied(
+                    home,
+                    &owner,
+                    module,
+                    annotation
+                        .ok_or_else(|| invalid(module_index, name.span))?,
+                    name,
+                )
+            } else {
+                let index = query
+                    .items
+                    .iter()
+                    .position(|item| item.site == name.span)
+                    .ok_or_else(|| invalid(module_index, name.span))?;
+                query.item_callee(index, name.span).source_contract
+            }
+            .ok_or_else(|| invalid(module_index, name.span))?;
+            sources.push(source);
+        }
+    }
+    Ok(())
+}
+
+/// The owner word an impl's members are declared under.
+fn impl_owner(
+    module: &ast::Module,
+    target: TypeId,
+    home: &Origin,
+    capture_intrinsics: bool,
+    module_index: usize,
+) -> Result<String, Error> {
+    match super::lower::named(module, target) {
+        Some(owner) => Ok(owner),
+        // Original array implementations have no nominal owner word;
+        // original_supplied obtains their actual target from the impl.
+        None if capture_intrinsics && *home == Origin::Prelude => {
+            Ok(String::new())
+        }
+        None => Err(invalid(module_index, module.types[target.0].span)),
+    }
+}
+
+/// Adds each binding a file's lines write, as a checked expression of that
+/// file.
+fn file_bindings(
+    checked: &mut Vec<typed::DeclaredExpression>,
+    home: &Origin,
+    module: &ast::Module,
+    file: &CheckedFile,
+) {
+    for entry in &module.entries {
+        if let Entry::Line(id) = entry {
+            if let ExprKind::Bind { value, .. } = module.expressions[id.0].kind
+            {
+                checked.push(typed::DeclaredExpression {
+                    origin: home.clone(),
+                    value,
+                    resolved: Rc::clone(&file.resolved),
+                    typed: Rc::clone(&file.typed).into(),
+                });
+            }
+        }
+    }
 }
 
 fn source_available(
