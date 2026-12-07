@@ -318,10 +318,6 @@ impl<'a> Trace<'a> {
             }
         }
     }
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn guard_argument(
         &mut self,
         job: &GuardSource<'a>,
@@ -350,35 +346,9 @@ impl<'a> Trace<'a> {
                     meter.edges(sources.len())?;
                     let mut guarded = Vec::new();
                     for source in sources {
-                        if let Some(mut inner) = self.view_state(
-                            source,
-                            program,
-                            self.shapes,
-                            meter,
-                        )? {
-                            self.append_guards(
-                                &mut inner, job.root, &job.path, program, meter,
-                            )?;
-                            let prototype = if complete {
-                                None
-                            } else {
-                                Some(self.view_entry(&inner, program, meter)?)
-                            };
-                            let index = self.insert_view(inner, meter)?;
-                            if let Some((body, meanings, arguments)) = prototype
-                            {
-                                self.insert(
-                                    body,
-                                    meanings,
-                                    Some(ValueSource::View(index)),
-                                    arguments,
-                                    meter,
-                                )?;
-                            }
-                            guarded.push(ValueSource::View(index));
-                        } else {
-                            guarded.push(source);
-                        }
+                        guarded.push(self.guarded_source(
+                            job, source, complete, program, meter,
+                        )?);
                     }
                     source = Some(ArgumentSource::Sources(guarded));
                 }
@@ -415,6 +385,40 @@ impl<'a> Trace<'a> {
             }
         }
         Ok((source, ready))
+    }
+    /// The view standing for one callable source with the job's guards
+    /// appended, entered as a prototype context when its sources were
+    /// incomplete; the source itself when it has no view.
+    fn guarded_source(
+        &mut self,
+        job: &GuardSource<'a>,
+        source: ValueSource<'a>,
+        complete: bool,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<ValueSource<'a>, RunError> {
+        let Some(mut inner) =
+            self.view_state(source, program, self.shapes, meter)?
+        else {
+            return Ok(source);
+        };
+        self.append_guards(&mut inner, job.root, &job.path, program, meter)?;
+        let prototype = if complete {
+            None
+        } else {
+            Some(self.view_entry(&inner, program, meter)?)
+        };
+        let index = self.insert_view(inner, meter)?;
+        if let Some((body, meanings, arguments)) = prototype {
+            self.insert(
+                body,
+                meanings,
+                Some(ValueSource::View(index)),
+                arguments,
+                meter,
+            )?;
+        }
+        Ok(ValueSource::View(index))
     }
     pub(super) fn admission_jobs(
         &self,

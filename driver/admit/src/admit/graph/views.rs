@@ -23,7 +23,7 @@ pub(super) struct CallableView<'a> {
     pub(super) guards: Vec<GuardSource<'a>>,
     pub(super) captures: Vec<(usize, ValueSource<'a>)>,
 }
-impl CallableView<'_> {
+impl<'a> CallableView<'a> {
     pub(super) fn copied(
         &self,
         meter: &Rc<RunMeter>,
@@ -62,6 +62,18 @@ impl CallableView<'_> {
             guards,
             captures: self.captures.clone(),
         })
+    }
+    /// A view with meanings only: nothing supplied, and no arguments,
+    /// guards or captures.
+    const fn bare(source: ValueSource<'a>, meanings: Rc<Forest>) -> Self {
+        Self {
+            source,
+            meanings,
+            supplied: 0,
+            arguments: Vec::new(),
+            guards: Vec::new(),
+            captures: Vec::new(),
+        }
     }
 }
 
@@ -142,10 +154,6 @@ impl<'a> Trace<'a> {
         }
         Ok(())
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one match over source kinds; each arm builds the same view"
-    )]
     pub(super) fn view_state(
         &self,
         source: ValueSource<'a>,
@@ -166,47 +174,7 @@ impl<'a> Trace<'a> {
                 ))
             }
             ValueSource::Value(Value::Function(closure)) => {
-                let meanings = machine::closure_context(
-                    program, shapes, closure, None, meter,
-                )?;
-                meter.nodes(1)?;
-                meter.edges(
-                    closure
-                        .filled
-                        .len()
-                        .checked_add(closure.guards.len())
-                        .ok_or_else(|| meter.refuse(RunBound::Edges))?,
-                )?;
-                let mut arguments = Vec::new();
-                for value in &closure.filled {
-                    meter.nodes(1)?;
-                    meter.edges(1)?;
-                    arguments.push(Some(ArgumentSource::Sources(alloc::vec![
-                        ValueSource::Value(value)
-                    ])));
-                }
-                let mut guards = Vec::new();
-                for guard in &closure.guards {
-                    self.guard_references(
-                        GuardRoot::Retained(guard),
-                        program,
-                        meter,
-                    )?;
-                    meter.nodes(1)?;
-                    guards.push(GuardSource {
-                        root: GuardRoot::Retained(guard),
-                        path: Vec::new(),
-                        spot: guard.spot,
-                    });
-                }
-                CallableView {
-                    source,
-                    meanings: Rc::new(meanings),
-                    supplied: closure.filled.len(),
-                    arguments,
-                    guards,
-                    captures: Vec::new(),
-                }
+                self.function_view(source, closure, program, shapes, meter)?
             }
             ValueSource::DefaultPart(index) => {
                 let part = self.defaults.get(index).ok_or_else(|| {
@@ -218,14 +186,7 @@ impl<'a> Trace<'a> {
                     return Ok(None);
                 };
                 meter.edges(1)?;
-                CallableView {
-                    source,
-                    meanings: Rc::clone(meanings),
-                    supplied: 0,
-                    arguments: Vec::new(),
-                    guards: Vec::new(),
-                    captures: Vec::new(),
-                }
+                CallableView::bare(source, Rc::clone(meanings))
             }
             ValueSource::Closure {
                 context,
@@ -247,14 +208,7 @@ impl<'a> Trace<'a> {
                     meter,
                 )?;
                 meter.nodes(1)?;
-                CallableView {
-                    source,
-                    meanings: Rc::new(meanings),
-                    supplied: 0,
-                    arguments: Vec::new(),
-                    guards: Vec::new(),
-                    captures: Vec::new(),
-                }
+                CallableView::bare(source, Rc::new(meanings))
             }
             _ => return Ok(None),
         };
@@ -286,6 +240,53 @@ impl<'a> Trace<'a> {
             }
         }
         Ok(Some(view))
+    }
+    /// The view of a function value: its meanings, its filled arguments and
+    /// its retained guards.
+    fn function_view(
+        &self,
+        source: ValueSource<'a>,
+        closure: &'a Rc<crate::value::Closure>,
+        program: &'a crate::mir::Program,
+        shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
+        meter: &Rc<RunMeter>,
+    ) -> Result<CallableView<'a>, RunError> {
+        let meanings =
+            machine::closure_context(program, shapes, closure, None, meter)?;
+        meter.nodes(1)?;
+        meter.edges(
+            closure
+                .filled
+                .len()
+                .checked_add(closure.guards.len())
+                .ok_or_else(|| meter.refuse(RunBound::Edges))?,
+        )?;
+        let mut arguments = Vec::new();
+        for value in &closure.filled {
+            meter.nodes(1)?;
+            meter.edges(1)?;
+            arguments.push(Some(ArgumentSource::Sources(alloc::vec![
+                ValueSource::Value(value)
+            ])));
+        }
+        let mut guards = Vec::new();
+        for guard in &closure.guards {
+            self.guard_references(GuardRoot::Retained(guard), program, meter)?;
+            meter.nodes(1)?;
+            guards.push(GuardSource {
+                root: GuardRoot::Retained(guard),
+                path: Vec::new(),
+                spot: guard.spot,
+            });
+        }
+        Ok(CallableView {
+            source,
+            meanings: Rc::new(meanings),
+            supplied: closure.filled.len(),
+            arguments,
+            guards,
+            captures: Vec::new(),
+        })
     }
     pub(super) fn prepare_view(
         &mut self,
