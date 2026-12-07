@@ -13,7 +13,6 @@
 1314 driver/admit/src/admit/cache/tests.rs
 2595 driver/admit/src/admit/producer.rs
 3008 driver/admit/src/admit/runtime.rs
-2593 driver/admit/src/admit/transfer/source.rs
 1069 driver/check/src/check/evaluate.rs
 1047 driver/library/library/std/codec/csv.fipe
 1232 driver/library/library/std/codec/json.fipe

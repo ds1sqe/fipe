@@ -1,3 +1,2 @@
 adaptor/host/host/tests/checkpoint_s5.rs scenario 5 (memory route); rename it after what it covers
 compile/src/compile/parts.rs names a concept, the parts a composite value splits into, not a page
-driver/admit/src/admit/transfer/source.rs include!("schema.rs") assembles the generated transfer schema; make schema.rs a module

@@ -62,7 +62,7 @@ base; lines 1100 > src/big.rs; expect pass "listed file shrank"
 base; lines 10 > src/big.rs; expect fail "stale long list entry"
 base; mkdir -p language-support/tree-sitter/src; lines 1500 > language-support/tree-sitter/src/parser.c
 expect pass "generated parser.c"
-base; mkdir -p driver/admit/src/admit/transfer; lines 1500 > driver/admit/src/admit/transfer/schema.rs
+base; mkdir -p driver/admit/src/admit/transfer/source; lines 1500 > driver/admit/src/admit/transfer/source/schema.rs
 expect pass "generated schema.rs"
 base; mkdir -p tools/target; lines 1001 > tools/target/output.rs; expect pass "find prunes target"
 

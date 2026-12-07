@@ -65,7 +65,7 @@ selected packages have no matching integration target.
 agent guide's Fipe snippets against the standard host.
 
 The core tests use Python 3 to check the generated transfer mappings in
-`driver/admit/src/admit/transfer/schema.rs`. After changing a mapped Rust product or
+`driver/admit/src/admit/transfer/source/schema.rs`. After changing a mapped Rust product or
 the generator's omission list, run `python3 scripts/generate-source-schemas.py`
 from the repository root and commit the regenerated file with the change.
 
