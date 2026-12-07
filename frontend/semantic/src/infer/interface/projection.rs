@@ -206,10 +206,6 @@ impl Projection {
     }
     /// The authenticated transfer owner may retain this actual projection.
     /// Copying it does not certify MIR, host membership or a destination run.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "explicit bounded copy of each private projection atom"
-    )]
     pub fn transfer_copy(
         &self,
         meter: &mut TransferMeter,
@@ -228,161 +224,7 @@ impl Projection {
         meter.payload::<Atom>(source.len())?;
         meter.grow(&mut atoms, source.len())?;
         for atom in source {
-            meter.node()?;
-            meter.add(TransferBound::Bytes, 1)?;
-            let atom = match atom {
-                Atom::Tag(tag) => {
-                    meter.add(TransferBound::Bytes, 1)?;
-                    Atom::Tag(*tag)
-                }
-                Atom::Count(count) | Atom::Local(count) => {
-                    meter.add(TransferBound::Bytes, 8)?;
-                    if matches!(atom, Atom::Count(_)) {
-                        Atom::Count(*count)
-                    } else {
-                        Atom::Local(*count)
-                    }
-                }
-                Atom::Bool(value) => {
-                    meter.add(TransferBound::Bytes, 1)?;
-                    Atom::Bool(*value)
-                }
-                Atom::Text(text) => Atom::Text(meter.text(text)?),
-                Atom::Literal(literal) => {
-                    Atom::Literal(typed::transfer::literal(meter, literal)?)
-                }
-                Atom::Type(ty) => Atom::Type(
-                    source_type(meter, ty)?.0.pop().expect("one type"),
-                ),
-                Atom::Bounds(types) => {
-                    meter.payload::<Type>(types.len())?;
-                    let mut copied = crate::types::SourceTypes::default();
-                    meter.grow(&mut copied.0, types.len())?;
-                    for ty in types {
-                        copied.0.push(
-                            source_type(meter, ty)?.0.pop().expect("one bound"),
-                        );
-                    }
-                    Atom::Bounds(core::mem::take(&mut copied.0))
-                }
-                Atom::Obligations(obligations) => {
-                    meter.payload::<Obligation>(obligations.len())?;
-                    let mut copied = ProjectionObligations(Vec::new());
-                    meter.grow(&mut copied.0, obligations.len())?;
-                    for obligation in obligations {
-                        meter.node()?;
-                        meter.add(TransferBound::Bytes, 1)?;
-                        let (left, right) = match obligation {
-                            Obligation::Claim { head, class, .. } => {
-                                (head, class)
-                            }
-                            Obligation::Member { head, ty, .. } => (head, ty),
-                        };
-                        let mut left = source_type(meter, left)?;
-                        let mut right = source_type(meter, right)?;
-                        copied.0.push(match obligation {
-                            Obligation::Claim { dot, .. } => {
-                                meter.add(TransferBound::Bytes, 16)?;
-                                Obligation::Claim {
-                                    head: left.0.pop().expect("head"),
-                                    class: right.0.pop().expect("class"),
-                                    dot: *dot,
-                                }
-                            }
-                            Obligation::Member { name, dot, .. } => {
-                                meter.add(TransferBound::Bytes, 16)?;
-                                let name = meter.text(name)?;
-                                Obligation::Member {
-                                    head: left.0.pop().expect("head"),
-                                    ty: right.0.pop().expect("member type"),
-                                    name,
-                                    dot: *dot,
-                                }
-                            }
-                        });
-                    }
-                    Atom::Obligations(core::mem::take(&mut copied.0))
-                }
-                Atom::Global(identity) => {
-                    meter.payload::<Identity>(1)?;
-                    meter.allocation::<Identity>(1)?;
-                    Atom::Global(Box::new(identity.transfer_copy(meter)?))
-                }
-                Atom::Origin(origin) => {
-                    Atom::Origin(self::origin(meter, origin)?)
-                }
-                Atom::Place(place) => {
-                    use typed::Place as P;
-                    meter.add(TransferBound::Bytes, 1)?;
-                    Atom::Place(match place {
-                        P::Binding(name) => P::Binding(meter.text(name)?),
-                        P::Parameter(name) => {
-                            meter.add(TransferBound::Bytes, 1)?;
-                            P::Parameter(
-                                name.as_deref()
-                                    .map(|name| meter.text(name))
-                                    .transpose()?,
-                            )
-                        }
-                        P::Field { owner, name } => P::Field {
-                            owner: meter.text(owner)?,
-                            name: meter.text(name)?,
-                        },
-                        P::Part(index) => {
-                            meter.add(TransferBound::Bytes, 8)?;
-                            P::Part(*index)
-                        }
-                        P::Result => P::Result,
-                        P::Element => P::Element,
-                        P::Payload => P::Payload,
-                    })
-                }
-                Atom::Forms(form) => {
-                    meter.add(TransferBound::Bytes, 1)?;
-                    Atom::Forms(match form {
-                        crate::types::Lit::Int {
-                            negative,
-                            magnitude,
-                        } => {
-                            meter.add(TransferBound::Bytes, 1)?;
-                            crate::types::Lit::Int {
-                                negative: *negative,
-                                magnitude: meter.magnitude(magnitude)?,
-                            }
-                        }
-                        crate::types::Lit::Float { whole } => {
-                            meter.add(TransferBound::Bytes, 1)?;
-                            crate::types::Lit::Float {
-                                whole: whole
-                                    .as_ref()
-                                    .map(|(negative, magnitude)| {
-                                        meter.add(TransferBound::Bytes, 1)?;
-                                        Ok::<_, TransferError>((
-                                            *negative,
-                                            meter.magnitude(magnitude)?,
-                                        ))
-                                    })
-                                    .transpose()?,
-                            }
-                        }
-                        crate::types::Lit::Text => crate::types::Lit::Text,
-                        crate::types::Lit::Bytes => crate::types::Lit::Bytes,
-                    })
-                }
-                // These are Copy enums with no data or allocation-bearing fields.
-                Atom::Binary(_)
-                | Atom::Pipe(_)
-                | Atom::Call(_)
-                | Atom::Derived(_)
-                | Atom::Cast(_)
-                | Atom::Mode(_)
-                | Atom::Rebuild(_)
-                | Atom::Conversion(_) => {
-                    meter.add(TransferBound::Bytes, 1)?;
-                    atom.clone()
-                }
-            };
-            atoms.push(atom);
+            atoms.push(atom.transfer_copy(meter)?);
         }
         copied.atoms = Atoms::built(atoms);
         meter.payload::<Origin>(self.modules.len())?;
@@ -425,6 +267,195 @@ impl Identity {
         }
         Ok(copied)
     }
+}
+
+impl Atom {
+    /// One atom's bounded copy: its node and first byte, then its payload.
+    fn transfer_copy(
+        &self,
+        meter: &mut TransferMeter,
+    ) -> Result<Self, TransferError> {
+        meter.node()?;
+        meter.add(TransferBound::Bytes, 1)?;
+        let atom = match self {
+            Self::Tag(tag) => {
+                meter.add(TransferBound::Bytes, 1)?;
+                Self::Tag(*tag)
+            }
+            Self::Count(count) | Self::Local(count) => {
+                meter.add(TransferBound::Bytes, 8)?;
+                if matches!(self, Self::Count(_)) {
+                    Self::Count(*count)
+                } else {
+                    Self::Local(*count)
+                }
+            }
+            Self::Bool(value) => {
+                meter.add(TransferBound::Bytes, 1)?;
+                Self::Bool(*value)
+            }
+            Self::Text(text) => Self::Text(meter.text(text)?),
+            Self::Literal(literal) => {
+                Self::Literal(typed::transfer::literal(meter, literal)?)
+            }
+            Self::Type(ty) => {
+                Self::Type(source_type(meter, ty)?.0.pop().expect("one type"))
+            }
+            Self::Bounds(types) => Self::Bounds(transfer_bounds(types, meter)?),
+            Self::Obligations(obligations) => {
+                Self::Obligations(transfer_obligations(obligations, meter)?)
+            }
+            Self::Global(identity) => {
+                meter.payload::<Identity>(1)?;
+                meter.allocation::<Identity>(1)?;
+                Self::Global(Box::new(identity.transfer_copy(meter)?))
+            }
+            Self::Origin(origin) => Self::Origin(self::origin(meter, origin)?),
+            Self::Place(place) => {
+                meter.add(TransferBound::Bytes, 1)?;
+                Self::Place(transfer_place(place, meter)?)
+            }
+            Self::Forms(form) => {
+                meter.add(TransferBound::Bytes, 1)?;
+                Self::Forms(transfer_form(form, meter)?)
+            }
+            // These are Copy enums with no data or allocation-bearing fields.
+            Self::Binary(_)
+            | Self::Pipe(_)
+            | Self::Call(_)
+            | Self::Derived(_)
+            | Self::Cast(_)
+            | Self::Mode(_)
+            | Self::Rebuild(_)
+            | Self::Conversion(_) => {
+                meter.add(TransferBound::Bytes, 1)?;
+                self.clone()
+            }
+        };
+        Ok(atom)
+    }
+}
+
+/// A bounds atom's types, copied under the guard that drops a partial copy.
+fn transfer_bounds(
+    types: &[Type],
+    meter: &mut TransferMeter,
+) -> Result<Vec<Type>, TransferError> {
+    meter.payload::<Type>(types.len())?;
+    let mut copied = crate::types::SourceTypes::default();
+    meter.grow(&mut copied.0, types.len())?;
+    for ty in types {
+        copied
+            .0
+            .push(source_type(meter, ty)?.0.pop().expect("one bound"));
+    }
+    Ok(core::mem::take(&mut copied.0))
+}
+
+/// An obligations atom's list, copied under the guard that drops a partial
+/// copy.
+fn transfer_obligations(
+    obligations: &[Obligation],
+    meter: &mut TransferMeter,
+) -> Result<Vec<Obligation>, TransferError> {
+    meter.payload::<Obligation>(obligations.len())?;
+    let mut copied = ProjectionObligations(Vec::new());
+    meter.grow(&mut copied.0, obligations.len())?;
+    for obligation in obligations {
+        meter.node()?;
+        meter.add(TransferBound::Bytes, 1)?;
+        let (left, right) = match obligation {
+            Obligation::Claim { head, class, .. } => (head, class),
+            Obligation::Member { head, ty, .. } => (head, ty),
+        };
+        let mut left = source_type(meter, left)?;
+        let mut right = source_type(meter, right)?;
+        copied.0.push(match obligation {
+            Obligation::Claim { dot, .. } => {
+                meter.add(TransferBound::Bytes, 16)?;
+                Obligation::Claim {
+                    head: left.0.pop().expect("head"),
+                    class: right.0.pop().expect("class"),
+                    dot: *dot,
+                }
+            }
+            Obligation::Member { name, dot, .. } => {
+                meter.add(TransferBound::Bytes, 16)?;
+                let name = meter.text(name)?;
+                Obligation::Member {
+                    head: left.0.pop().expect("head"),
+                    ty: right.0.pop().expect("member type"),
+                    name,
+                    dot: *dot,
+                }
+            }
+        });
+    }
+    Ok(core::mem::take(&mut copied.0))
+}
+
+/// A place's bounded copy; the caller charges its first byte.
+fn transfer_place(
+    place: &typed::Place,
+    meter: &mut TransferMeter,
+) -> Result<typed::Place, TransferError> {
+    use typed::Place as P;
+    Ok(match place {
+        P::Binding(name) => P::Binding(meter.text(name)?),
+        P::Parameter(name) => {
+            meter.add(TransferBound::Bytes, 1)?;
+            P::Parameter(
+                name.as_deref().map(|name| meter.text(name)).transpose()?,
+            )
+        }
+        P::Field { owner, name } => P::Field {
+            owner: meter.text(owner)?,
+            name: meter.text(name)?,
+        },
+        P::Part(index) => {
+            meter.add(TransferBound::Bytes, 8)?;
+            P::Part(*index)
+        }
+        P::Result => P::Result,
+        P::Element => P::Element,
+        P::Payload => P::Payload,
+    })
+}
+
+/// A literal form's bounded copy; the caller charges its first byte.
+fn transfer_form(
+    form: &crate::types::Lit,
+    meter: &mut TransferMeter,
+) -> Result<crate::types::Lit, TransferError> {
+    Ok(match form {
+        crate::types::Lit::Int {
+            negative,
+            magnitude,
+        } => {
+            meter.add(TransferBound::Bytes, 1)?;
+            crate::types::Lit::Int {
+                negative: *negative,
+                magnitude: meter.magnitude(magnitude)?,
+            }
+        }
+        crate::types::Lit::Float { whole } => {
+            meter.add(TransferBound::Bytes, 1)?;
+            crate::types::Lit::Float {
+                whole: whole
+                    .as_ref()
+                    .map(|(negative, magnitude)| {
+                        meter.add(TransferBound::Bytes, 1)?;
+                        Ok::<_, TransferError>((
+                            *negative,
+                            meter.magnitude(magnitude)?,
+                        ))
+                    })
+                    .transpose()?,
+            }
+        }
+        crate::types::Lit::Text => crate::types::Lit::Text,
+        crate::types::Lit::Bytes => crate::types::Lit::Bytes,
+    })
 }
 
 struct ProjectionObligations(Vec<Obligation>);
