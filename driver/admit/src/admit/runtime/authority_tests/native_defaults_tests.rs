@@ -4,7 +4,7 @@ use crate::admit::producer::CheckedSession;
 use crate::admit::{Limits, ProducerLimits, ProfileLimits};
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
     use super::super::super::profile::{Entry, Transport};
     let mut declarations = crate::decl::Declarations::new();
@@ -151,7 +151,6 @@ fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn expanded_record_default_binds_its_actual_literal_native_child() {
     let mut producer = CheckedSession::new(
         crate::decl::Declarations::new(),

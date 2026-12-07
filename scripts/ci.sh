@@ -132,8 +132,13 @@ case "$mode" in
             check_exits_by_the_worst_file \
             native_build_rejects_unsupported_hosts_before_effects \
             repl_eof_drains_trailing_input_and_effects_without_quit; do
+            # Cargo exits 0 when the name matches no test.
+            log=$(mktemp "${TMPDIR:-/tmp}/fipe-cli-exact.XXXXXX")
             cargo_ci test -p fipe --test cli --locked --offline \
-                ${profile_arg:+"$profile_arg"} "$test" -- --exact
+                ${profile_arg:+"$profile_arg"} "$test" -- --exact | tee "$log"
+            grep -q '^test result: ok\. 1 passed;' "$log" ||
+                { echo "$test: expected one test to run and pass" >&2; exit 1; }
+            rm -f -- "$log"
         done
         cargo_ci run -p fipe --no-default-features --example embed_checked --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci run -p fipe --no-default-features --example custom_host_checked --locked --offline ${profile_arg:+"$profile_arg"}

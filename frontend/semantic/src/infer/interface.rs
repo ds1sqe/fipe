@@ -558,7 +558,7 @@ fn check_mode(
     )
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the interface check's ordered phases share one meter and cache"
 )]
@@ -884,7 +884,7 @@ pub fn copy_files_without(
 }
 
 type DeclaredContext = (usize, (Declarations, Origin));
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the declaration preflight's ordered checks share one meter"
 )]
@@ -1247,7 +1247,7 @@ fn equivalent(
     Ok(true)
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one structural walk over every arena of a module"
 )]
@@ -2148,7 +2148,7 @@ impl<'a> Projector<'a> {
         }
         Ok((Vec::new(), 0))
     }
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "saves and restores projector state around one code walk"
     )]
@@ -2259,7 +2259,7 @@ impl<'a> Projector<'a> {
             .remove(&(source.origin.clone(), source.value.0));
         Ok(())
     }
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one detached context query, built and read in order"
     )]
@@ -3002,7 +3002,7 @@ impl<'a> Projector<'a> {
         }
         Ok(())
     }
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one detached contract query, built and read in order"
     )]
@@ -3384,7 +3384,7 @@ impl<'a> Projector<'a> {
         self.atom(Atom::Type(ty.clone()))?;
         self.code_types(&ty, home)
     }
-    #[allow(clippy::too_many_lines, reason = "one arm per selection kind")]
+    #[expect(clippy::too_many_lines, reason = "one arm per selection kind")]
     fn selected(
         &mut self,
         _module: &ast::Module,
@@ -3582,7 +3582,7 @@ impl<'a> Projector<'a> {
         }
         Ok(())
     }
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one projection per typed decision table, in a fixed order"
     )]
@@ -3749,7 +3749,7 @@ impl<'a> Projector<'a> {
         }
         Ok(())
     }
-    #[allow(clippy::too_many_lines, reason = "one arm per expression kind")]
+    #[expect(clippy::too_many_lines, reason = "one arm per expression kind")]
     fn expr(
         &mut self,
         module: &ast::Module,
@@ -3987,7 +3987,7 @@ impl<'a> Projector<'a> {
         }
         Ok(())
     }
-    #[allow(clippy::too_many_lines, reason = "one arm per pattern kind")]
+    #[expect(clippy::too_many_lines, reason = "one arm per pattern kind")]
     fn pattern(
         &mut self,
         module: &ast::Module,
@@ -4272,7 +4272,7 @@ fn binding_named(module: &ast::Module, name: &str) -> Option<(Span, ExprId)> {
         (super::last(n) == name).then_some((p.span, value))
     })
 }
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one search over the declaration scopes of a code site"
 )]
@@ -4568,7 +4568,7 @@ fn charge_arm(arm: &ast::Arm, meter: &mut InterfaceMeter) -> Result<(), Error> {
     Ok(())
 }
 // Charge each arena/list slot before visiting it, plus copied bytes; duplicates count.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one charge per arena slot, in a fixed order"
 )]

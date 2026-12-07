@@ -184,7 +184,7 @@ fn conversion(
 }
 
 impl fmt::Display for Reason {
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Mismatch {

@@ -70,7 +70,7 @@ fn current_type_is_the_vm_current_at_its_price() {
     assert!(matches!(foreign, Err(Reason::Host(_))));
 }
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn pack_current_is_the_vm_pack_at_its_price() {
     use crate::value::{resource::ResourceDomain, Packed};
     let check = || {

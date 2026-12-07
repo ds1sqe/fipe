@@ -569,7 +569,7 @@ pub fn spell(ty: &hir::Type, tables: &hir::Tables) -> String {
     spell_with(ty, tables, &typework::Work::new(None))
         .expect("ordinary type spelling")
 }
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one worklist spelling with an arm per type variant"
 )]

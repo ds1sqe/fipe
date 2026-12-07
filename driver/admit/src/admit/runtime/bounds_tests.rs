@@ -449,7 +449,7 @@ fn served(
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn recursive_and_shared_dag_programs_limit_without_panic_at_run() {
     const DEPTH: usize = 40;
     let mut source = session(ALL);

@@ -6,7 +6,7 @@ use crate::{
 };
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn stored_closure_identity_initializer_and_original_fuel_survive_checked_witnesses(
 ) {
     let mut declarations = crate::decl::Declarations::new();
@@ -239,7 +239,7 @@ fn row_record(code: &Code, label: &str) -> hir::Instantiation {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn row_evidence_withdraw_reuse_and_limit_rollback_keep_original_snapshots() {
     let mut declarations = crate::decl::Declarations::new();
     declarations.commands("pub inspect: () -> Integer").unwrap();
@@ -369,7 +369,7 @@ fn row_evidence_withdraw_reuse_and_limit_rollback_keep_original_snapshots() {
         .is_empty());
 }
 
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 #[expect(
     clippy::excessive_nesting,
     reason = "nesting ratchet: restructure when this function is next changed"

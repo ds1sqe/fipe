@@ -520,8 +520,16 @@ fn run_child(index: usize, case: &Case, overall: Instant) {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", SELECTOR, "--nocapture", "--test-threads=1"])
         .env(CHILD, index.to_string())
+        .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    // Read while polling: a child blocked on a full pipe would time out.
+    let mut pipe = child.stdout.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        let mut stdout = Vec::new();
+        std::io::Read::read_to_end(&mut pipe, &mut stdout).unwrap();
+        stdout
+    });
     let deadline = Instant::now() + Duration::from_secs(2);
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -542,6 +550,16 @@ fn run_child(index: usize, case: &Case, overall: Instant) {
         "case {} failed: {status}; input={:?}",
         case.id,
         case.source
+    );
+    // A selector that matches nothing runs zero tests and exits 0.
+    let stdout = reader.join().unwrap();
+    let stdout = String::from_utf8_lossy(&stdout);
+    assert!(
+        stdout.lines().any(|line| line == "running 1 test")
+            && stdout
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed;")),
+        "child did not run exactly one test; its stdout:\n{stdout}"
     );
 }
 #[test]

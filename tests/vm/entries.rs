@@ -3629,8 +3629,16 @@ fn public_deep_probe(mode: &'static str, selector: &'static str) {
                         "--test-threads=1",
                     ])
                     .env(CHILD, stack)
+                    .stdout(std::process::Stdio::piped())
                     .spawn()
                     .unwrap();
+            // Read while polling: a child blocked on a full pipe would time out.
+            let mut pipe = child.stdout.take().unwrap();
+            let reader = std::thread::spawn(move || {
+                let mut stdout = Vec::new();
+                std::io::Read::read_to_end(&mut pipe, &mut stdout).unwrap();
+                stdout
+            });
             let deadline =
                 std::time::Instant::now() + std::time::Duration::from_secs(15);
             let (status, timed_out) = loop {
@@ -3647,8 +3655,20 @@ fn public_deep_probe(mode: &'static str, selector: &'static str) {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             };
+            let stdout = reader.join().unwrap();
             eprintln!("PUBLIC_DEEP mode={mode} stack={stack} status={status} timed_out={timed_out}");
             passed &= !timed_out && status.success();
+            if status.success() {
+                // A selector that matches nothing runs zero tests and exits 0.
+                let stdout = String::from_utf8_lossy(&stdout);
+                assert!(
+                    stdout.lines().any(|line| line == "running 1 test")
+                        && stdout.lines().any(|line| {
+                            line.starts_with("test result: ok. 1 passed;")
+                        }),
+                    "child did not run exactly one test; its stdout:\n{stdout}"
+                );
+            }
         }
         assert!(passed, "public58 child failure; preserve reached phase");
         return;

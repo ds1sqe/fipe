@@ -28,7 +28,7 @@ impl Infer<'_> {
     /// A value of this module's impls: an instance of the member's
     /// scheme, typing its group first when it can be; a copy inside the
     /// group or before it can be typed.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one instance per item status, sharing the group state"
     )]

@@ -348,7 +348,7 @@ fn ordered_children(
     Ok(())
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one comparison step with an arm per value pair"
 )]
@@ -603,7 +603,7 @@ fn record_pieces(
     Ok(())
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one display step with an arm per value variant"
 )]

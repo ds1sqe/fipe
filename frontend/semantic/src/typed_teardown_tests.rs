@@ -16,7 +16,7 @@ fn public_fields_move_out_of_typed() {
     assert!(checks.is_empty() && main.is_none());
 }
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn deep_metadata_drop_uses_original_owners_without_recursive_destruction() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)

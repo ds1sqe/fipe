@@ -14,7 +14,7 @@ fn actual_generic_read_keeps_arguments_results_and_witnesses() {
 fn actual_generic_default_keeps_arguments_results_and_witnesses() {
     supplied_shapes("default");
 }
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn supplied_shapes(operation: &str) {
     for order in [["Integer", "String"], ["String", "Integer"]] {
         let mut declarations = crate::decl::Declarations::new();

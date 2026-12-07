@@ -454,7 +454,7 @@ impl Pending {
     }
 
     /// One move: with the value a call returned, or none to begin.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one state machine step with an arm per pending state"
     )]

@@ -25,7 +25,7 @@ pub(super) const fn is_float(value: &Value) -> bool {
 }
 
 /// A native with its arguments: the value, or the frame to start.
-#[allow(clippy::too_many_lines)]
+#[expect(clippy::too_many_lines)]
 pub(super) fn immediate(
     native: Native,
     args: Vec<Value>,

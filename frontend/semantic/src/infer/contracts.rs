@@ -304,7 +304,7 @@ impl<'a> Infer<'a> {
         )
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one contract query whose steps share the detached query state"
     )]
@@ -658,7 +658,7 @@ impl<'a> Infer<'a> {
             named,
         })
     }
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one detached query over the named seeds and their members"
     )]

@@ -1,4 +1,6 @@
 # Clippy counts the impl block and the function body. A threshold of 6 allows
 # 4 levels inside a method and 5 inside a free function, which has no impl.
-# A single threshold cannot enforce 4 inside both.
+# A single threshold cannot enforce 4 inside both, so scripts/check.sh runs a
+# second pass at threshold 5 that keeps only free functions; the ones nested 5
+# deep today are listed in scripts/layout/free-nesting.txt.
 excessive-nesting-threshold = 6

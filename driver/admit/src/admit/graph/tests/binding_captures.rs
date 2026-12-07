@@ -326,12 +326,22 @@ fn deep_nonprefix_admission_chains_use_the_source_worklist() {
             .unwrap();
         return;
     }
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "admit::graph::tests::binding_captures::deep_nonprefix_admission_chains_use_the_source_worklist", "--nocapture", "--test-threads=1"])
-        .env(CHILD, "1").status().unwrap();
+        .env(CHILD, "1").stderr(std::process::Stdio::inherit()).output().unwrap();
+    let status = output.status;
     assert!(
         status.success(),
         "owned small-stack source-chain child: {status}"
+    );
+    // A selector that matches nothing runs zero tests and exits 0.
+    let stdout = std::string::String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.lines().any(|line| line == "running 1 test")
+            && stdout
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed;")),
+        "child did not run exactly one test; its stdout:\n{stdout}"
     );
 }
 

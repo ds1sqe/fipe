@@ -480,7 +480,7 @@ fn concrete_row_context_keeps_receiver_and_bindings() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn withdrawal_prunes_row_contexts_before_slots_are_reused() {
     use fipe::admit::Operation;
     let declarations = host("pub echo: a -> a\npub type resource Rd<T>\npub first: Rd<()>\nimpl Rd<a>: Show { show: (self: Self) -> String }\npub type resource Other<T>\npub second: Other<()>\nimpl Other<a>: Show { show: (self: Self) -> String }");

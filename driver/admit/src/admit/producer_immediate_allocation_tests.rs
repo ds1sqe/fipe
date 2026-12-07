@@ -5,7 +5,7 @@ use crate::{
     vm::Machine,
 };
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn genuine_leaf_show_and_concat_keep_values_fuel_and_exact_quotas() {
     let big = "9".repeat(512);
     for (source, expected) in [

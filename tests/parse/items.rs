@@ -215,7 +215,7 @@ fn bindings_carry_patterns_annotations_and_arm_heads() {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "One item corpus, checked member by member"
 )]

@@ -3,6 +3,7 @@
 # sub-rule has a case that fails if that rule is disabled.
 set -euo pipefail
 check=$(cd "$(dirname "$0")/.." && pwd)/check-layout.sh
+filter=$(cd "$(dirname "$0")" && pwd)/free-nesting.py
 work=$(mktemp -d "${TMPDIR:-/tmp}/check-layout.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cases=0
@@ -278,4 +279,66 @@ lines 1001 > src/untracked.rs; expect pass "untracked file ignored"
 lines 1501 > ../ext.rs; ln -s ../../ext.rs src/link.rs; git add src/link.rs
 expect pass "tracked symlink skipped"
 git add src/untracked.rs; expect fail "tracked long file"
+
+# free-nesting.py on hand-written Clippy JSON; no Clippy run.
+mkdir -p "$work/nest/src"
+cd "$work/nest"
+cat > src/lib.rs <<'RS'
+fn deep() {
+    x
+}
+pub(crate) fn outer() {
+    fn inner() {
+        x
+    }
+}
+impl T {
+    fn method() {
+        x
+    }
+}
+fn script() {
+    let s = r#"
+}
+fn fake() {
+"#;
+    x
+}
+fn array() -> [u8; 2] {
+    x
+}
+RS
+nest() { # nest ok|FAILURE-WORD name list-lines hit-lines...
+    local result=$1 name=$2 status=0
+    printf '%s' "$3" > list
+    shift 3
+    for line in "$@"; do
+        printf '{"reason":"compiler-message","message":{"level":"warning","rendered":"",'
+        printf '"code":{"code":"clippy::excessive_nesting"},'
+        printf '"spans":[{"file_name":"src/lib.rs","line_start":%s,"is_primary":true}]}}\n' "$line"
+    done | python3 "$filter" list . > "$work/out" 2>&1 || status=$?
+    case "$result:$status" in
+        ok:0) ;;
+        ok:*) echo "FAIL $name: expected pass, got exit $status"; cat "$work/out"; exit 1 ;;
+        *:1) grep -q "^free-nesting: FAIL: $result" "$work/out" ||
+            { echo "FAIL $name: expected $result"; cat "$work/out"; exit 1; } ;;
+        *) echo "FAIL $name: expected $result, got exit $status"; cat "$work/out"; exit 1 ;;
+    esac
+    cases=$((cases + 1))
+}
+nest ok "listed deep function" $'src/lib.rs deep\n' 2
+nest unlisted "unlisted deep function" '' 2
+nest stale "listed function without a hit" $'src/lib.rs deep\n'
+nest ok "nested function counts toward the outer one" $'src/lib.rs outer\n' 6
+nest ok "method ignored" '' 11
+nest ok "braces in a raw string" $'src/lib.rs script\n' 19
+nest ok "array in the signature" $'src/lib.rs array\n' 22
+nest order "unsorted list" $'src/lib.rs deep\nsrc/lib.rs array\n' 2 22
+nest duplicate "duplicate entry" $'src/lib.rs deep\nsrc/lib.rs deep\n' 2
+status=0
+echo '{"reason":"compiler-message","message":{"level":"error","rendered":"error: probe\n","code":null,"spans":[]}}' |
+    python3 "$filter" list . > "$work/out" 2>&1 || status=$?
+[[ $status == 1 ]] && grep -q '^error: probe$' "$work/out" ||
+    { echo "FAIL compiler error: expected its rendered text"; cat "$work/out"; exit 1; }
+cases=$((cases + 1))
 echo "OK: check-layout self-test ($cases cases)"

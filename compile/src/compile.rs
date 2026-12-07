@@ -165,7 +165,7 @@ fn lower_evaluation(
 }
 
 /// The runtime value of a prepared constant, through the original checked policy.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one worklist rebuild with an arm per constant variant"
 )]

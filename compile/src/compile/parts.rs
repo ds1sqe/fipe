@@ -140,7 +140,7 @@ impl<'a> Builder<'_, 'a> {
     }
 
     /// An irrefutable binding pattern: its parts into locals.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one worklist lowering with an arm per pattern kind"
     )]

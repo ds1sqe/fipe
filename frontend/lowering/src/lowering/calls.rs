@@ -270,7 +270,7 @@ impl Index {
     }
 
     /// The operation a selection lowers to, for the node that holds it.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one exhaustive match over selection kinds"
     )]
@@ -392,7 +392,7 @@ impl Index {
         (kind, evidence)
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one pass over dispatch sites with an arm per row shape"
     )]

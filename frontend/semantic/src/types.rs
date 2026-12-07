@@ -241,7 +241,7 @@ fn sum_terms(
     Ok((names, constant))
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one worklist copy with an arm per type variant"
 )]
@@ -1125,7 +1125,7 @@ impl Subst {
             }
         }
     }
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one exhaustive match over operation pairs"
     )]
@@ -1273,7 +1273,7 @@ impl Subst {
         Ok(())
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one exhaustive match over sum operation shapes"
     )]
@@ -1538,7 +1538,7 @@ impl Subst {
 
     /// One finite enumeration position. None yields without claiming refusal.
     /// Replayed positions use the same immutable problem and pure physical check.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one enumeration step over a shared trial substitution"
     )]

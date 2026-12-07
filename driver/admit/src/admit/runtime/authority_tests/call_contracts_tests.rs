@@ -4,7 +4,7 @@ use crate::admit::producer::CheckedSession;
 use crate::admit::{Limits, ProducerLimits, ProfileLimits, RunLimits};
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
     use super::super::super::profile::{Entry, Transport};
     fn profile(

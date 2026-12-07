@@ -1,7 +1,7 @@
 1591 adaptor/host/host-runtime/src/data.rs
 1097 adaptor/host/host-runtime/tests/engine_clock.rs
 1629 adaptor/host/host/tests/admission_transfer.rs
-5616 backend/codegen-x64-elf/tests/equivalence.rs
+5627 backend/codegen-x64-elf/tests/equivalence.rs
 1252 backend/vm/src/vm/calls.rs
 1027 backend/vm/src/vm/pending.rs
 1453 backend/vm/src/vm/resource.rs
@@ -59,5 +59,5 @@
 1104 tests/resolve.rs
 6037 tests/session.rs
 4688 tests/vm/dispatch.rs
-9347 tests/vm/entries.rs
+9367 tests/vm/entries.rs
 4999 tests/vm/resources.rs

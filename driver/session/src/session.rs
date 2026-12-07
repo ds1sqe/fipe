@@ -814,7 +814,7 @@ impl Session {
         )
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one session line's ordered stages share the pending state"
     )]

@@ -7,7 +7,7 @@ use crate::{
 use alloc::{boxed::Box, rc::Rc, vec};
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn genuine_generic_rows_keep_forward_bindings_and_quota_boundaries() {
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("host", "pub type resource R<A, B>\npub left: R<Integer, String>\npub other: R<Integer, Integer>\nimpl R<a, b>: Eq { eq: Self -> (self: Self) -> Bool }").unwrap();

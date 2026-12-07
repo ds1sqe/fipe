@@ -592,7 +592,7 @@ fn canonical_display_retains_semantic_payloads() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "One complete module token oracle")]
+#[expect(clippy::too_many_lines, reason = "One complete module token oracle")]
 fn opening_module_is_one_complete_token_stream() {
     tokens(
         include_str!("fixtures/opening.fipe"),

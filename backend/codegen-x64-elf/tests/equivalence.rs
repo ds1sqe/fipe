@@ -2567,15 +2567,26 @@ fn shared_size_case(test_name: &str, depth: usize) {
             &unit,
             &program,
         );
-        let status = Command::new("timeout")
+        let output = Command::new("timeout")
             .arg("60")
             .arg(std::env::current_exe().unwrap())
             .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
             .env("FIPE_SIZE_PROBE_CHILD", test_name)
             .env("FIPE_SIZE_PROBE_EXECUTABLE", executable)
-            .status()
+            .stderr(std::process::Stdio::inherit())
+            .output()
             .unwrap();
+        let status = output.status;
         assert!(status.success(), "bounded execution worker exited {status}");
+        // A selector that matches nothing runs zero tests and exits 0.
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.lines().any(|line| line == "running 1 test")
+                && stdout
+                    .lines()
+                    .any(|line| line.starts_with("test result: ok. 1 passed;")),
+            "child did not run exactly one test; its stdout:\n{stdout}"
+        );
         return;
     }
     let start = std::time::Instant::now();

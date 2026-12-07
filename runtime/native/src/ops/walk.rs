@@ -246,7 +246,7 @@ pub fn ordering_of(value: &Value) -> Ordering {
 }
 
 /// Order by tag, a written `cmp` where a record's meaning has one.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one comparison walk with an arm per value pair, as the VM's"
 )]

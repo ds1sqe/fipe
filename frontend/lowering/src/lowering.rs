@@ -165,7 +165,7 @@ impl Index {
             .expect("unlimited source type lowering")
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one worklist translation with an arm per type input shape"
     )]

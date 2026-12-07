@@ -771,7 +771,7 @@ fn evaluate(
     evaluate_context(unit, node, budget, &contexts, checked)
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one prepare, run and settle sequence over a single machine"
 )]
@@ -918,7 +918,7 @@ fn constant(value: &Value) -> Option<hir::Constant> {
         .expect("ordinary constant conversion is unbounded")
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one worklist conversion with an arm per value variant"
 )]

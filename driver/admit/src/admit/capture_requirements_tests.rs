@@ -11,7 +11,7 @@ use crate::value::copy::Copier;
 use alloc::{rc::Rc, vec, vec::Vec};
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn bounded_requirements_copy_preserves_original_generic_uses() {
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("host", "pub echo: a -> a").unwrap();
@@ -213,7 +213,7 @@ fn bounded_requirements_copy_preserves_original_generic_uses() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn changed_row_target_invalidates_every_row_context() {
     let old = hir::DispatchRow {
         input_contract: None,

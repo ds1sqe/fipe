@@ -27,7 +27,7 @@ fn frames(machine: &Machine) -> Vec<Option<FrameShape>> {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn actual_generic_captured_shadowed_with_projects_original_types_while_suspended(
 ) {
     let mut declarations = crate::decl::Declarations::new();

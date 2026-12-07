@@ -1567,7 +1567,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// that fits the owed result's frozen shape and domain; then the graph of
     /// every callable the reply carries, against the current run's binding.
     /// Borrows the Machine immutably, so a refusal consumes nothing.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the reply gate's ordered checks share one borrowed run state"
     )]
@@ -2448,7 +2448,7 @@ struct Bindings<'trace> {
     deferred: Vec<DeferredTransport<'trace>>,
 }
 impl<'binding, H, R> CheckedMachine<'binding, H, R> {
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one metered pass over traced calls with an arm per call kind"
     )]

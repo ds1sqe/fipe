@@ -142,7 +142,7 @@ impl Invoke {
 impl Machine {
     /// A call terminator's callee with its arguments in hand.
     #[allow(clippy::too_many_arguments)]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one exhaustive match over callee kinds"
     )]
@@ -417,7 +417,7 @@ impl Machine {
 
     /// A selected row's target with the arguments in hand.
     #[allow(clippy::too_many_arguments)]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one exhaustive match over row targets"
     )]
@@ -978,7 +978,7 @@ impl Machine {
         self.call_value_shaped(program, function, args, None, back, node)
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one closure application from arity check to entry"
     )]

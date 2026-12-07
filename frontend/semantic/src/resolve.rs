@@ -2034,7 +2034,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// Replay import bindings in their own module's source order.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "ordered replay preserves raw diagnostics and bound-owner shadows"
     )]

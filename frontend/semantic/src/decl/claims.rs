@@ -85,7 +85,7 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
         });
         Ok(())
     }
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one ordered pass over a module's claim entries"
     )]
@@ -545,7 +545,7 @@ impl<E, F: FnMut(u64) -> Result<(), E>> Work<'_, F> {
             _ => Ok(false),
         }
     }
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one ordered pass over a module's entries, charging work as it goes"
     )]

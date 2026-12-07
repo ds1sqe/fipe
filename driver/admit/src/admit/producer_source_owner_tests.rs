@@ -7,10 +7,20 @@ use crate::value::copy::Copier;
 fn genuine_checked_defaults_release_both_last_owner_orders() {
     const CHILD: &str = "FIPE_CHECKED_SOURCE_OWNER_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "admit::producer::source_owner_tests::genuine_checked_defaults_release_both_last_owner_orders", "--nocapture"])
-            .env(CHILD, "small").status().unwrap();
+            .env(CHILD, "small").stderr(std::process::Stdio::inherit()).output().unwrap();
+        let status = output.status;
         assert!(status.success(), "checked source owner child: {status}");
+        // A selector that matches nothing runs zero tests and exits 0.
+        let stdout = std::string::String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.lines().any(|line| line == "running 1 test")
+                && stdout
+                    .lines()
+                    .any(|line| line.starts_with("test result: ok. 1 passed;")),
+            "child did not run exactly one test; its stdout:\n{stdout}"
+        );
         return;
     }
     std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {

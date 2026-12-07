@@ -59,10 +59,6 @@ fn source_owner(
     Ok(None)
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "one metered capture of a body's ordered parts"
-)]
 pub(super) fn capture_shape(
     builder: &Builder<'_, '_>,
     meter: &Rc<RunMeter>,

@@ -3,7 +3,7 @@ use super::support::{checked, meter, source};
 use crate::admit::ProfileLimits;
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn authentic_runtime_owner_checks_join_keys_before_body_reuse() {
     let mut producer = source();
     let first = checked(

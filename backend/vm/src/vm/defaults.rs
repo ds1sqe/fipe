@@ -200,7 +200,7 @@ fn meaning_default(
     None
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one state machine step with an arm per default state"
 )]

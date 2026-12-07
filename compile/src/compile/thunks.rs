@@ -516,7 +516,7 @@ impl super::Lowering<'_> {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one pass that lowers each adapter's ordered parts"
     )]

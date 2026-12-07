@@ -61,7 +61,7 @@ fn fixture(style: usize) -> String {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 #[expect(
     clippy::excessive_nesting,
     reason = "nesting ratchet: restructure when this function is next changed"

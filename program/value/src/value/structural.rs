@@ -157,7 +157,7 @@ pub fn show_with<'a>(
 ) -> Result<String, Reason> {
     show_impl(value, tables, true, charge)
 }
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one worklist display with an arm per value variant"
 )]

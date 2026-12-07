@@ -6,7 +6,7 @@ use crate::{
 };
 use core::fmt::Write as _;
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn nested_show_eq_cmp_sort_and_count_keep_original_generic_types() {
     for order in [["Integer", "String"], ["String", "Integer"]] {
         let mut declarations = crate::decl::Declarations::new();

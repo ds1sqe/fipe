@@ -179,7 +179,7 @@ impl Builder<'_, '_> {
     /// A dispatch with every spot in hand: its row's target when the
     /// receiver is concrete, else the run-time callee with every row's
     /// body lowered. A field row is read in place.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one dispatch lowering whose row cases share the spot state"
     )]

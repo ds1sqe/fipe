@@ -4,7 +4,7 @@ use crate::embed::run::Stop;
 use crate::value::resource::Values;
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn original_machine_release_sites_drain_deep_values_after_exhaustion() {
     std::thread::Builder::new()
         .stack_size(64 * 1024)

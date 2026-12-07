@@ -222,66 +222,71 @@ def check_test_modules(lib, sources, tests):
         print("guard", path, "has no mod declaration reachable from", lib)
 
 
-paths = os.fsdecode(sys.stdin.buffer.read()).split("\0")[:-1]
-separator = paths.index("--")
-tests = set(map(Path, paths[:separator]))
-production = list(map(Path, paths[separator + 1:]))
-exempt = set(map(Path, sys.argv[1:]))
-modules = {}
-owners = {}
-crate_root = re.compile(
-    r"(?:(?:base|program|program/[^/]+|frontend/[^/]+|compile|backend/vm|driver/[^/]+|"
-    r"runtime/native-unit)/)?src/lib\.rs"
-)
-for lib in sorted(production):
-    if not crate_root.fullmatch(lib.as_posix()):
-        continue
-    root_code = mask_literals_and_comments(lib.read_text(encoding="utf-8"))
-    modules[lib.parent] = set(re.findall(r"\bmod\s+(?:r#)?(\w+)\s*;", root_code))
-    # The facade's re-exported modules share one namespace. It does not re-export fipe-native.
-    if lib == Path("runtime/native-unit/src/lib.rs"):
-        continue
-    for name in sorted(modules[lib.parent]):
-        if name in owners:
-            print("duplicate", name, "declared in both", owners[name], "and", lib)
-        else:
-            owners[name] = lib
-crate_src = {}
-for path in [*production, *tests]:
-    for parent in path.parents:
-        if parent in modules:
-            crate_src[path] = parent
-            break
-tests.intersection_update(crate_src)
-seen = set()
-sources = {src: {} for src in modules}
-for path in [*production, *tests]:
-    source = path.read_text(encoding="utf-8")
-    src = crate_src.get(path)
-    if src is None and "test" not in source:
-        continue
-    literals = {}
-    code = mask_literals_and_comments(source, literals if src else None)
-    if src:
-        sources[src][path] = code, literals
-        if path in tests:
+def main():
+    paths = os.fsdecode(sys.stdin.buffer.read()).split("\0")[:-1]
+    separator = paths.index("--")
+    tests = set(map(Path, paths[:separator]))
+    production = list(map(Path, paths[separator + 1:]))
+    exempt = set(map(Path, sys.argv[1:]))
+    modules = {}
+    owners = {}
+    crate_root = re.compile(
+        r"(?:(?:base|program|program/[^/]+|frontend/[^/]+|compile|backend/vm|driver/[^/]+|"
+        r"runtime/native-unit)/)?src/lib\.rs"
+    )
+    for lib in sorted(production):
+        if not crate_root.fullmatch(lib.as_posix()):
             continue
-        for include in INCLUDE.finditer(code):
-            target = path.parent / literal_path(literals[include.start(1)])
-            target = Path(os.path.relpath(target))
-            if target in tests:
-                print("guard", path, "includes test-named file", target)
-    if path in exempt:
-        continue
-    line = inline_line(code)
-    if line:
-        print(line, path)
-    if src and path != src / "lib.rs":
-        for edge, offset in module_edges(path, src, code, modules[src]):
-            if edge not in seen:
-                seen.add(edge)
-                line = 1 + code.count("\n", 0, offset)
-                print("edge", *edge, f"{path}:{line}")
+        root_code = mask_literals_and_comments(lib.read_text(encoding="utf-8"))
+        modules[lib.parent] = set(re.findall(r"\bmod\s+(?:r#)?(\w+)\s*;", root_code))
+        # The facade's re-exported modules share one namespace. It does not re-export fipe-native.
+        if lib == Path("runtime/native-unit/src/lib.rs"):
+            continue
+        for name in sorted(modules[lib.parent]):
+            if name in owners:
+                print("duplicate", name, "declared in both", owners[name], "and", lib)
+            else:
+                owners[name] = lib
+    crate_src = {}
+    for path in [*production, *tests]:
+        for parent in path.parents:
+            if parent in modules:
+                crate_src[path] = parent
+                break
+    tests.intersection_update(crate_src)
+    seen = set()
+    sources = {src: {} for src in modules}
+    for path in [*production, *tests]:
+        source = path.read_text(encoding="utf-8")
+        src = crate_src.get(path)
+        if src is None and "test" not in source:
+            continue
+        literals = {}
+        code = mask_literals_and_comments(source, literals if src else None)
+        if src:
+            sources[src][path] = code, literals
+            if path in tests:
+                continue
+            for include in INCLUDE.finditer(code):
+                target = path.parent / literal_path(literals[include.start(1)])
+                target = Path(os.path.relpath(target))
+                if target in tests:
+                    print("guard", path, "includes test-named file", target)
+        if path in exempt:
+            continue
+        line = inline_line(code)
+        if line:
+            print(line, path)
+        if src and path != src / "lib.rs":
+            for edge, offset in module_edges(path, src, code, modules[src]):
+                if edge not in seen:
+                    seen.add(edge)
+                    line = 1 + code.count("\n", 0, offset)
+                    print("edge", *edge, f"{path}:{line}")
 
-for src, files in sources.items():
-    check_test_modules(src / "lib.rs", files, tests.intersection(files))
+    for src, files in sources.items():
+        check_test_modules(src / "lib.rs", files, tests.intersection(files))
+
+
+if __name__ == "__main__":
+    main()

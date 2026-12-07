@@ -4,6 +4,19 @@ use crate::value::typework::{materialize, Work};
 use crate::value::{Prelude, Value};
 use alloc::{boxed::Box, rc::Rc, vec, vec::Vec};
 
+/// Fails unless a child test binary ran exactly one test and it passed: a
+/// selector that matches nothing runs zero tests and exits 0.
+fn assert_ran_one_test(stdout: &[u8]) {
+    let stdout = std::string::String::from_utf8_lossy(stdout);
+    assert!(
+        stdout.lines().any(|line| line == "running 1 test")
+            && stdout
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed;")),
+        "child did not run exactly one test; its stdout:\n{stdout}"
+    );
+}
+
 fn deep(depth: usize) -> Type {
     let mut ty = Type::Unit;
     for _ in 0..depth {
@@ -17,11 +30,14 @@ fn resource_materialized_witness_survives_body_handoff_and_normal_return() {
     const CHILD: &str = "FIPE_RESOURCE_NORMAL_HANDOFF_CHILD";
     if std::env::var_os(CHILD).is_none() {
         for mode in ["normal", "small"] {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "check::vm_resource_ownership_tests::resource_materialized_witness_survives_body_handoff_and_normal_return", "--nocapture"])
             .env(CHILD, mode)
-            .status().unwrap();
+            .stderr(std::process::Stdio::inherit())
+            .output().unwrap();
+            let status = output.status;
             assert!(status.success(), "{mode} body handoff child: {status}");
+            assert_ran_one_test(&output.stdout);
         }
         return;
     }
@@ -96,14 +112,19 @@ fn last_owner_probe(owner: &'static str, test: &'static str) {
     if std::env::var_os(CHILD).is_none() {
         let mut passed = true;
         for mode in ["normal", "small"] {
-            let status =
+            let output =
                 std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", test, "--nocapture"])
                     .env(CHILD, mode)
-                    .status()
+                    .stderr(std::process::Stdio::inherit())
+                    .output()
                     .unwrap();
+            let status = output.status;
             std::eprintln!("OWNER {owner} {mode} STATUS {status}");
             passed &= status.success();
+            if status.success() {
+                assert_ran_one_test(&output.stdout);
+            }
         }
         assert!(passed, "{owner} last-owner subprocess failure");
         return;
@@ -257,9 +278,13 @@ fn resource_default_build_last_owner_drop() {
     if std::env::var_os(CHILD).is_none() {
         let mut passed = true;
         for mode in ["normal", "small"] {
-            let status = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "check::vm_resource_ownership_tests::resource_default_build_last_owner_drop", "--nocapture"]).env(CHILD, mode).status().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "check::vm_resource_ownership_tests::resource_default_build_last_owner_drop", "--nocapture"]).env(CHILD, mode).stderr(std::process::Stdio::inherit()).output().unwrap();
+            let status = output.status;
             std::eprintln!("DEFAULT {mode} STATUS {status}");
             passed &= status.success();
+            if status.success() {
+                assert_ran_one_test(&output.stdout);
+            }
         }
         assert!(passed);
         return;

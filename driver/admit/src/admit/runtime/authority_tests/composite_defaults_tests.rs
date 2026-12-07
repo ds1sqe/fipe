@@ -5,7 +5,7 @@ use crate::admit::{Limits, ProducerLimits, ProfileLimits};
 use crate::hir::Derived;
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
     let mut producer = CheckedSession::new(
         crate::decl::Declarations::new(),
@@ -228,7 +228,7 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn actual_composite_default_specializes_each_generic_written_value_initializer()
 {
     use crate::{
@@ -472,7 +472,7 @@ fn actual_composite_default_specializes_each_generic_written_value_initializer()
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 #[expect(
     clippy::excessive_nesting,
     reason = "nesting ratchet: restructure when this function is next changed"

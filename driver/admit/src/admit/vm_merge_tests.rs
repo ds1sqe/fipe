@@ -5,7 +5,7 @@ use crate::vm::merge::{merge_with_map, prepare};
 use alloc::rc::Rc;
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn prepared_join_reuses_original_mapping_without_mutating_kept_program() {
     let mut source = crate::admit::producer::CheckedSession::new(
         crate::decl::Declarations::new(),

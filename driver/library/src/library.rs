@@ -145,7 +145,7 @@ pub fn prepare(
 ///
 /// # Panics
 /// Only if an internal checker invariant is broken.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one ordered preparation pipeline whose steps share refusal state"
 )]

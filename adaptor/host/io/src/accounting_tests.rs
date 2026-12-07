@@ -6,6 +6,19 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Fails unless a child test binary ran exactly one test and it passed: a
+/// selector that matches nothing runs zero tests and exits 0.
+fn assert_ran_one_test(stdout: &[u8]) {
+    let stdout = std::string::String::from_utf8_lossy(stdout);
+    assert!(
+        stdout.lines().any(|line| line == "running 1 test")
+            && stdout
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed;")),
+        "child did not run exactly one test; its stdout:\n{stdout}"
+    );
+}
+
 fn bounded(name: &str, test: impl FnOnce()) {
     struct Probe(Child);
     impl Drop for Probe {
@@ -22,15 +35,23 @@ fn bounded(name: &str, test: impl FnOnce()) {
         Command::new(env::current_exe().unwrap())
             .args(["--exact", name])
             .env("FIPE_IO_LOCK_PROBE", name)
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
             .unwrap(),
     );
+    // Read while polling: a child blocked on a full pipe would stall.
+    let mut pipe = probe.0.stdout.take().unwrap();
+    let reader = thread::spawn(move || {
+        let mut stdout = std::vec::Vec::new();
+        std::io::Read::read_to_end(&mut pipe, &mut stdout).unwrap();
+        stdout
+    });
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
         if let Some(status) = probe.0.try_wait().unwrap() {
             assert!(status.success(), "lock probe failed: {status}");
+            assert_ran_one_test(&reader.join().unwrap());
             return;
         }
         thread::sleep(Duration::from_millis(10));
@@ -382,11 +403,18 @@ fn aliased_books_are_refused_without_changing_counters() {
                     "accounting::tests::aliased_books_are_refused_without_changing_counters",
                 ])
                 .env("FIPE_IO_ALIAS_PROBE", "1")
-                .stdout(Stdio::null())
+                .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()
                 .unwrap(),
         );
+    // Read while polling: a child blocked on a full pipe would stall.
+    let mut pipe = probe.0.stdout.take().unwrap();
+    let reader = thread::spawn(move || {
+        let mut stdout = std::vec::Vec::new();
+        std::io::Read::read_to_end(&mut pipe, &mut stdout).unwrap();
+        stdout
+    });
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         if let Some(status) = probe.0.try_wait().unwrap() {
@@ -394,6 +422,7 @@ fn aliased_books_are_refused_without_changing_counters() {
                 status.success(),
                 "alias reservation probe failed: {status}"
             );
+            assert_ran_one_test(&reader.join().unwrap());
             return;
         }
         thread::sleep(Duration::from_millis(10));

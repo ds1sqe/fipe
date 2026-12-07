@@ -180,7 +180,7 @@ impl Copier {
             hir::Form::Bytes(bytes) => hir::Form::Bytes(self.scalars(bytes)?),
         })
     }
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one worklist copy with an arm per pattern variant"
     )]
@@ -315,7 +315,7 @@ impl Copier {
         }
         Ok(done.0.pop().expect("one copied pattern"))
     }
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one exhaustive copy with an arm per IR node kind"
     )]

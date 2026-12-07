@@ -1,3 +1,7 @@
+#![expect(
+    clippy::too_many_lines,
+    reason = "scenario tests and fixture tables read as one script"
+)]
 mod admit_projection;
 mod binding_captures;
 mod call_contexts;

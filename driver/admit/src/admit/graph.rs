@@ -9342,10 +9342,6 @@ fn borrowed_values<'a>(
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "scenario tests and fixture tables read as one script"
-)]
 mod tests;
 
 #[cfg(test)]

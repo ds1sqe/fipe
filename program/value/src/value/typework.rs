@@ -612,7 +612,7 @@ pub mod predicate {
     }
 
     /// Exact predicate syntax copy. This never substitutes a creator parameter or Session.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one worklist copy with an arm per predicate variant"
     )]

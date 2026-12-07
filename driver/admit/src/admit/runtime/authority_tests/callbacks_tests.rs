@@ -4,7 +4,7 @@ use crate::admit::producer::CheckedSession;
 use crate::admit::{Limits, ProducerLimits, ProfileLimits};
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn native_only_callback_arguments_retain_their_actual_host_binding() {
     use super::super::super::profile::{Entry, Transport};
     let mut declarations = crate::decl::Declarations::new();
@@ -170,7 +170,7 @@ fn native_map_empty_inputs_do_not_invent_callback_entry() {
 fn native_map_future_data_inputs_enter_the_callback_once() {
     native_map_unavailable_input(true);
 }
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn native_map_unavailable_input(future: bool) {
     use super::super::super::profile::{Entry, Transport};
     let mut declarations = crate::decl::Declarations::new();

@@ -116,7 +116,7 @@ pub fn select_with_meter(
 }
 
 /// Original row matching order, with bounded copies of each owned binding.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one worklist unification with an arm per type pair"
 )]

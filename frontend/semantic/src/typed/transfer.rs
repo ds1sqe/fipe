@@ -285,7 +285,7 @@ fn reserve_source_type(
     Ok(())
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one worklist copy with an arm per source type variant"
 )]

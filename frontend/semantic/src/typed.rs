@@ -282,7 +282,7 @@ impl Teardown {
             Self::obligations(&mut named.members);
         }
     }
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one teardown that moves every Typed field onto the worklist"
     )]

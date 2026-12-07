@@ -39,7 +39,7 @@ pub const fn leaf(value: &Value) -> bool {
 
 /// A native with its arguments at `node`, `result` its call's result
 /// type: the value.
-#[allow(clippy::too_many_lines)]
+#[expect(clippy::too_many_lines)]
 pub fn immediate(
     ctx: &Ctx,
     native: Native,

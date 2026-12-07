@@ -73,7 +73,7 @@ impl Copier {
 
     /// Every actual indexed table is copied; no public Tables clone or borrowed
     /// mutable producer context can become executable snapshot authority.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "copies every table field in declaration order under one meter"
     )]
@@ -241,7 +241,7 @@ impl Drop for Constants {
     }
 }
 impl Copier {
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one worklist copy with an arm per constant variant"
     )]

@@ -545,7 +545,7 @@ impl<'a> Joining<'a> {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one metered join whose phases share the body order"
     )]

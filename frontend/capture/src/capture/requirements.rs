@@ -134,7 +134,7 @@ impl Requirements {
         self.uses.push(entry);
         Ok(result)
     }
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one metered pass over checked uses, bodies and rows that fills one result"
     )]
@@ -374,7 +374,7 @@ impl Requirements {
         )
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one metered join whose phases shift indices into one shared result"
     )]
@@ -645,7 +645,7 @@ impl Requirements {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one metered retain pass whose phases share the failure and liveness state"
     )]

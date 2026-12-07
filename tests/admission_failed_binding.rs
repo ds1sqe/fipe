@@ -542,7 +542,7 @@ fn callable_outcomes_survive_type_changing_copies_and_later_matches() {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "paired input and session regression matrix"
 )]

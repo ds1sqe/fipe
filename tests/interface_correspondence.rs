@@ -667,7 +667,7 @@ fn parsed_generic_arguments_retain_original_binder_positions() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "one end-to-end test scenario")]
+#[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn public_namespace_metadata_must_match_its_source() {
     use fipe::decl::Kind;
     let original = host("pub x = 1\npub f: (n: Integer = x) -> Integer\npub g: String -> String\npub v: Integer\npub type R {pub x: Integer}");
