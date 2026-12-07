@@ -4,6 +4,7 @@ use super::{
     invalid,
     projection::nominal,
     projector::Projector,
+    syntax::Syntax,
     written::{code_scope, is_written_body},
 };
 use crate::{
@@ -42,10 +43,12 @@ impl<'a> Projector<'a> {
             self.locals.insert(site, index);
         }
         self.expr(
-            module,
-            home,
-            &expression.resolved,
-            Some(&expression.typed),
+            Syntax {
+                module,
+                home,
+                resolved: &expression.resolved,
+                typed: Some(&expression.typed),
+            },
             expression.value,
         )?;
         self.locals = old_locals;
@@ -178,10 +181,12 @@ impl<'a> Projector<'a> {
                 checked.ok_or_else(|| invalid(0, source.module.span))?;
             self.tag(220)?;
             self.expr(
-                &source.module,
-                &source.origin,
-                &checked.resolved,
-                Some(&checked.typed),
+                Syntax {
+                    module: &source.module,
+                    home: &source.origin,
+                    resolved: &checked.resolved,
+                    typed: Some(&checked.typed),
+                },
                 source.value,
             )?;
         } else {
@@ -209,10 +214,12 @@ impl<'a> Projector<'a> {
         self.tag(221)?;
         let resolved = self.resolved_expression(source, spots, owner)?;
         self.expr(
-            &source.module,
-            &source.origin,
-            &resolved,
-            None,
+            Syntax {
+                module: &source.module,
+                home: &source.origin,
+                resolved: &resolved,
+                typed: None,
+            },
             source.value,
         )?;
         let head_default =
@@ -240,10 +247,12 @@ impl<'a> Projector<'a> {
             }
             self.number_locals(spots);
             self.expr(
-                &source.module,
-                &source.origin,
-                &probe.resolved,
-                Some(&probe.typed),
+                Syntax {
+                    module: &source.module,
+                    home: &source.origin,
+                    resolved: &probe.resolved,
+                    typed: Some(&probe.typed),
+                },
                 source.value,
             )?;
         }
