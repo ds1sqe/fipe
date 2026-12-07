@@ -11,12 +11,13 @@ use crate::{
     infer::Infer,
     meter::interface::Error,
     resolve::{self, Origin},
+    token::Span,
     typed::{self, contract::SourceExpression, files::FileCache},
-    types::Var,
+    types::{Type, Var},
 };
 use alloc::{string::String, vec::Vec};
 
-impl Projector<'_> {
+impl<'a> Projector<'a> {
     pub(super) fn checked_code(
         &mut self,
         module: &ast::Module,
@@ -53,10 +54,6 @@ impl Projector<'_> {
         self.code_active.remove(&(home.clone(), expression.value.0));
         Ok(())
     }
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn code_binders(
         &mut self,
         source: &SourceExpression,
@@ -97,50 +94,55 @@ impl Projector<'_> {
             }
             return Ok(binders);
         }
+        Ok(self.named_binders(source))
+    }
+    /// The written parameters, numbered in order, of the first named context
+    /// whose predicate or field default is this site.
+    fn named_binders(
+        &self,
+        source: &SourceExpression,
+    ) -> (Vec<(String, Var)>, usize) {
         for named in &self.named_contexts {
             let relevant = named.predicates.iter().any(|p| p.origin == source.origin && p.value == source.value)
                 || named.shape.constructors.iter().flat_map(|c| &c.fields).any(|f| matches!(&f.default, Some(typed::DefaultValue::Declared {origin,value}) if *origin == source.origin && *value == source.value));
             if relevant {
-                if let Some(name) = nominal(&named.shape.ty) {
-                    if let Some(module) = self.module(&name.origin) {
-                        for entry in &module.entries {
-                            if let Entry::Item(ast::Item {
-                                kind:
-                                    ItemKind::Type {
-                                        name: found,
-                                        parameters,
-                                        ..
-                                    },
-                                ..
-                            }) = entry
-                            {
-                                if super::last(found) == name.name {
-                                    return Ok((
-                                        parameters
-                                            .iter()
-                                            .enumerate()
-                                            .map(|(i, p)| {
-                                                (
-                                                    super::last(&p.name),
-                                                    Var(super::count(i)),
-                                                )
-                                            })
-                                            .collect(),
-                                        parameters.len(),
-                                    ));
-                                }
-                            }
-                        }
-                    }
+                if let Some(parameters) = self.type_parameters(&named.shape.ty)
+                {
+                    return (
+                        parameters
+                            .iter()
+                            .enumerate()
+                            .map(|(i, p)| {
+                                (super::last(&p.name), Var(super::count(i)))
+                            })
+                            .collect(),
+                        parameters.len(),
+                    );
                 }
             }
         }
-        Ok((Vec::new(), 0))
+        (Vec::new(), 0)
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "saves and restores projector state around one code walk"
-    )]
+    /// The written parameters of the type item a nominal type names: the
+    /// first type item of its module with that last name.
+    fn type_parameters(&self, ty: &Type) -> Option<&'a [ast::TypeParameter]> {
+        let name = nominal(ty)?;
+        let module = self.module(&name.origin)?;
+        module.entries.iter().find_map(|entry| match entry {
+            Entry::Item(ast::Item {
+                kind:
+                    ItemKind::Type {
+                        name: found,
+                        parameters,
+                        ..
+                    },
+                ..
+            }) if super::last(found) == name.name => {
+                Some(parameters.as_slice())
+            }
+            _ => None,
+        })
+    }
     pub(super) fn code(
         &mut self,
         source: &SourceExpression,
@@ -159,10 +161,7 @@ impl Projector<'_> {
         let (binders, _) = self.code_binders(source)?;
         self.rigids.clone_from(&binders);
         let (spots, owner) = code_scope(&source.module, source.value);
-        for (_, site) in &spots {
-            let index = self.locals.len();
-            self.locals.insert(*site, index);
-        }
+        self.number_locals(&spots);
         let checked = self
             .checked
             .iter()
@@ -186,63 +185,7 @@ impl Projector<'_> {
                 source.value,
             )?;
         } else {
-            // The source stays parsed. A disposable real checker query supplies
-            // decisions without marking a lazy expression consumed or valid.
-            self.tag(221)?;
-            let resolved =
-                self.resolved_expression(source, &spots, owner.as_deref())?;
-            self.expr(
-                &source.module,
-                &source.origin,
-                &resolved,
-                None,
-                source.value,
-            )?;
-            let head_default =
-                resolve::declared_pattern_scope(&source.module, source.value)
-                    .is_some();
-            let parent = head_default
-                .then(|| {
-                    self.checked
-                        .iter()
-                        .find(|c| {
-                            c.origin == source.origin
-                                && is_written_body(&source.module, c.value)
-                                && c.typed.expr(source.value).is_some()
-                        })
-                        .cloned()
-                })
-                .flatten();
-            let probe = if parent.is_some() {
-                parent
-            } else {
-                self.probe(source, &spots)?
-            };
-            self.boolean(probe.is_some())?;
-            if let Some(probe) = probe {
-                self.locals.clear();
-                self.variables.clear();
-                self.rigids.clone_from(&binders);
-                if !head_default {
-                    let (_, count) = self.code_binders(source)?;
-                    self.variables.extend(
-                        (0..count).map(|i| {
-                            (Var(super::count(i)), Var(super::count(i)))
-                        }),
-                    );
-                }
-                for (_, site) in &spots {
-                    let index = self.locals.len();
-                    self.locals.insert(*site, index);
-                }
-                self.expr(
-                    &source.module,
-                    &source.origin,
-                    &probe.resolved,
-                    Some(&probe.typed),
-                    source.value,
-                )?;
-            }
+            self.parsed_code(source, &binders, &spots, owner.as_deref())?;
         }
         self.locals = old_locals;
         self.variables = old_variables;
@@ -250,5 +193,81 @@ impl Projector<'_> {
         self.code_active
             .remove(&(source.origin.clone(), source.value.0));
         Ok(())
+    }
+    /// Walks a site that stays parsed: under its own resolution, then again
+    /// under the decisions of the checked body that covers it or of its
+    /// probe.
+    fn parsed_code(
+        &mut self,
+        source: &SourceExpression,
+        binders: &[(String, Var)],
+        spots: &[(String, Span)],
+        owner: Option<&str>,
+    ) -> Result<(), Error> {
+        // The source stays parsed. A disposable real checker query supplies
+        // decisions without marking a lazy expression consumed or valid.
+        self.tag(221)?;
+        let resolved = self.resolved_expression(source, spots, owner)?;
+        self.expr(
+            &source.module,
+            &source.origin,
+            &resolved,
+            None,
+            source.value,
+        )?;
+        let head_default =
+            resolve::declared_pattern_scope(&source.module, source.value)
+                .is_some();
+        let parent =
+            head_default.then(|| self.enclosing_body(source)).flatten();
+        let probe = if parent.is_some() {
+            parent
+        } else {
+            self.probe(source, spots)?
+        };
+        self.boolean(probe.is_some())?;
+        if let Some(probe) = probe {
+            self.locals.clear();
+            self.variables.clear();
+            self.rigids.clear();
+            self.rigids.extend_from_slice(binders);
+            if !head_default {
+                let (_, count) = self.code_binders(source)?;
+                self.variables.extend(
+                    (0..count)
+                        .map(|i| (Var(super::count(i)), Var(super::count(i)))),
+                );
+            }
+            self.number_locals(spots);
+            self.expr(
+                &source.module,
+                &source.origin,
+                &probe.resolved,
+                Some(&probe.typed),
+                source.value,
+            )?;
+        }
+        Ok(())
+    }
+    /// The checked written body whose typing covers this site.
+    fn enclosing_body(
+        &self,
+        source: &SourceExpression,
+    ) -> Option<typed::DeclaredExpression> {
+        self.checked
+            .iter()
+            .find(|c| {
+                c.origin == source.origin
+                    && is_written_body(&source.module, c.value)
+                    && c.typed.expr(source.value).is_some()
+            })
+            .cloned()
+    }
+    /// Numbers each scope spot as a local, in order.
+    fn number_locals(&mut self, spots: &[(String, Span)]) {
+        for (_, site) in spots {
+            let index = self.locals.len();
+            self.locals.insert(*site, index);
+        }
     }
 }

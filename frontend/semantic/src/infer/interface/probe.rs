@@ -1,17 +1,23 @@
 //! The detached queries for parsed code (its resolution, its typing probe) and
 //! the memo that keeps both for one check.
-use super::{invalid, projection::nominal, projector::Projector};
+use super::{
+    check::file_bindings, invalid, projection::nominal, projector::Projector,
+};
 #[cfg(test)]
 use crate::meter::interface::Limits;
 use crate::{
-    ast::{self, Entry, ExprKind},
+    ast,
     decl::Declarations,
     infer::Infer,
     limits::meanings::meaning,
     meter::interface::Error,
     resolve::{self, sources::SourceContext, Origin, Resolved},
     token::Span,
-    typed::{self, contract::SourceExpression, files::FileCache},
+    typed::{
+        self,
+        contract::{self, Named, SourceExpression},
+        files::FileCache,
+    },
     types::Type,
 };
 use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
@@ -127,108 +133,14 @@ impl Projector<'_> {
         }
         Ok(resolved)
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one detached context query, built and read in order"
-    )]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn probe(
         &mut self,
         source: &SourceExpression,
         spots: &[(String, Span)],
     ) -> Result<Option<typed::DeclaredExpression>, Error> {
-        let mut context = None;
-        for contract in self.contexts.iter().rev() {
-            for (index, place) in contract.places.iter().enumerate() {
-                if place.default.as_ref().is_some_and(|d| {
-                    d.origin == source.origin && d.value == source.value
-                }) {
-                    let earlier = contract.places[..index]
-                        .iter()
-                        .filter_map(|p| {
-                            let typed::Place::Parameter(Some(name)) = &p.place
-                            else {
-                                return None;
-                            };
-                            let site = spots.iter().find(|(n, _)| n == name)?.1;
-                            Some(super::Slot {
-                                place_kind: p.place.clone(),
-                                name: Some(name.clone()),
-                                ty: p.ty.clone(),
-                                default: false,
-                                value: None,
-                                site,
-                            })
-                        })
-                        .collect::<Vec<_>>();
-                    context = Some((
-                        place.ty.clone(),
-                        earlier,
-                        contract.member.owner.clone(),
-                        false,
-                    ));
-                    break;
-                }
-            }
-            if context.is_some() {
-                break;
-            }
-        }
-        for named in self.named_contexts.iter().rev() {
-            if context.is_some() {
-                break;
-            }
-
-            if named
-                .predicates
-                .iter()
-                .any(|d| d.origin == source.origin && d.value == source.value)
-            {
-                context = Some((
-                    super::prelude("Bool"),
-                    Vec::new(),
-                    Some(named.shape.ty.clone()),
-                    true,
-                ));
-                break;
-            }
-            for constructor in &named.shape.constructors {
-                for field in &constructor.fields {
-                    if matches!(&field.default,Some(typed::DefaultValue::Declared{origin,value}) if *origin==source.origin && *value==source.value)
-                    {
-                        let earlier = constructor
-                            .fields
-                            .iter()
-                            .filter_map(|f| {
-                                let site =
-                                    spots.iter().find(|(n, _)| *n == f.name)?.1;
-                                Some(super::Slot {
-                                    place_kind: typed::Place::Field {
-                                        owner: nominal(&named.shape.ty)?.name,
-                                        name: f.name.clone(),
-                                    },
-                                    name: Some(f.name.clone()),
-                                    ty: f.ty.clone(),
-                                    default: false,
-                                    value: None,
-                                    site,
-                                })
-                            })
-                            .collect();
-                        context = Some((
-                            field.ty.clone(),
-                            earlier,
-                            Some(named.shape.ty.clone()),
-                            false,
-                        ));
-                        break;
-                    }
-                }
-            }
-        }
+        let context = self
+            .place_context(source, spots)
+            .or_else(|| self.named_context(source, spots));
         let Some((ty, mut earlier, owner, predicate)) = context else {
             return Ok(None);
         };
@@ -243,41 +155,15 @@ impl Projector<'_> {
             .probes
             .resolved(&empty, self.declarations, self.context)
             .map_err(|()| invalid(0, source.module.span))?;
-        let mut variables = Vec::new();
-        ty.variables(&mut variables);
-        for slot in &earlier {
-            slot.ty.variables(&mut variables);
-        }
-        if let Some(owner) = &owner {
-            owner.variables(&mut variables);
-        }
-        let (_, binder_count) = self.code_binders(source)?;
-        let reserve = binder_count.max(
-            variables
-                .iter()
-                .map(|v| v.0 as usize + 1)
-                .max()
-                .unwrap_or(0),
-        );
+        let reserve =
+            self.reserved_variables(source, &ty, &earlier, owner.as_ref())?;
         // Charges above are paid on a hit too, so metering is unchanged. The
         // origin names the module (`Projector::module`), so the expression
         // key is complete.
         let key = (source.origin.clone(), source.value.0);
         let input = ProbeInput {
             ty: ty.clone(),
-            earlier: earlier
-                .iter()
-                .map(|slot| {
-                    (
-                        slot.place_kind.clone(),
-                        slot.name.clone(),
-                        slot.ty.clone(),
-                        slot.default,
-                        slot.value.map(|value| value.0),
-                        slot.site,
-                    )
-                })
-                .collect(),
+            earlier: earlier.iter().map(slot_input).collect(),
             owner: owner.clone(),
             predicate,
             spots: spots.to_vec(),
@@ -311,28 +197,9 @@ impl Projector<'_> {
         }
         if let Some(owner) = owner.as_ref().filter(|_| predicate) {
             let limited = query.limited(owner.clone());
-            earlier.push(super::Slot {
-                place_kind: typed::Place::Parameter(Some(String::from("self"))),
-                name: Some(String::from("self")),
-                ty: meaning(&limited).clone(),
-                default: false,
-                value: None,
-                site: spots
-                    .first()
-                    .map_or_else(Span::default, |(_, site)| *site),
-            });
+            earlier.push(self_slot(meaning(&limited).clone(), spots));
         }
-        let slot = super::Slot {
-            place_kind: typed::Place::Result,
-            name: None,
-            ty,
-            default: true,
-            value: Some(source.value),
-            site: source
-                .module
-                .expr(source.value)
-                .map_or_else(Span::default, |e| e.span),
-        };
+        let slot = result_slot(source, ty);
         let (_, valid) = query.declared_context(
             &source.origin,
             &slot,
@@ -353,27 +220,7 @@ impl Projector<'_> {
             .borrow()
             .get(&(source.origin.clone(), source.value.0))
             .cloned();
-        self.checked
-            .extend(cache.expressions.borrow().values().cloned());
-        for (stem, file) in cache.files.borrow().iter() {
-            let origin = Origin::File(stem.clone());
-            if let Some(module) = self.module(&origin) {
-                for entry in &module.entries {
-                    if let Entry::Line(id) = entry {
-                        if let ExprKind::Bind { value, .. } =
-                            module.expressions[id.0].kind
-                        {
-                            self.checked.push(typed::DeclaredExpression {
-                                origin: origin.clone(),
-                                value,
-                                resolved: Rc::clone(&file.resolved),
-                                typed: Rc::clone(&file.typed).into(),
-                            });
-                        }
-                    }
-                }
-            }
-        }
+        self.cached_expressions(&cache);
         let appended = self.checked[checked_before..].to_vec();
         self.probes.done.entry(key).or_default().push(Probed {
             input,
@@ -381,5 +228,211 @@ impl Projector<'_> {
             appended,
         });
         Ok(result)
+    }
+    /// The slot of the innermost contract place whose default is this site.
+    fn place_context(
+        &self,
+        source: &SourceExpression,
+        spots: &[(String, Span)],
+    ) -> Option<(Type, Vec<super::Slot>, Option<Type>, bool)> {
+        for contract in self.contexts.iter().rev() {
+            for (index, place) in contract.places.iter().enumerate() {
+                if place.default.as_ref().is_some_and(|d| {
+                    d.origin == source.origin && d.value == source.value
+                }) {
+                    let earlier =
+                        parameter_slots(&contract.places[..index], spots);
+                    return Some((
+                        place.ty.clone(),
+                        earlier,
+                        contract.member.owner.clone(),
+                        false,
+                    ));
+                }
+            }
+        }
+        None
+    }
+    /// The slot of the first named context, from the last, whose predicate
+    /// or a constructor field default is this site.
+    fn named_context(
+        &self,
+        source: &SourceExpression,
+        spots: &[(String, Span)],
+    ) -> Option<(Type, Vec<super::Slot>, Option<Type>, bool)> {
+        for named in self.named_contexts.iter().rev() {
+            if named
+                .predicates
+                .iter()
+                .any(|d| d.origin == source.origin && d.value == source.value)
+            {
+                return Some((
+                    super::prelude("Bool"),
+                    Vec::new(),
+                    Some(named.shape.ty.clone()),
+                    true,
+                ));
+            }
+
+            if let Some(context) = field_context(named, source, spots) {
+                return Some(context);
+            }
+        }
+        None
+    }
+    /// The fresh variables a probe's query reserves: the code's binder count,
+    /// or one past the highest variable the slot types name if that is more.
+    fn reserved_variables(
+        &mut self,
+        source: &SourceExpression,
+        ty: &Type,
+        earlier: &[super::Slot],
+        owner: Option<&Type>,
+    ) -> Result<usize, Error> {
+        let mut variables = Vec::new();
+        ty.variables(&mut variables);
+        for slot in earlier {
+            slot.ty.variables(&mut variables);
+        }
+        if let Some(owner) = owner {
+            owner.variables(&mut variables);
+        }
+        let (_, binder_count) = self.code_binders(source)?;
+        Ok(binder_count.max(
+            variables
+                .iter()
+                .map(|v| v.0 as usize + 1)
+                .max()
+                .unwrap_or(0),
+        ))
+    }
+    /// Adds the checked decisions the file cache made and the written bindings
+    /// of each file it checked.
+    fn cached_expressions(&mut self, cache: &FileCache) {
+        self.checked
+            .extend(cache.expressions.borrow().values().cloned());
+        for (stem, file) in cache.files.borrow().iter() {
+            let origin = Origin::File(stem.clone());
+            if let Some(module) = self.module(&origin) {
+                file_bindings(&mut self.checked, &origin, module, file);
+            }
+        }
+    }
+}
+
+/// The slot of a constructor field whose default is this site. When fields of
+/// several constructors match, the last constructor wins; within one
+/// constructor, the first matching field.
+fn field_context(
+    named: &Named,
+    source: &SourceExpression,
+    spots: &[(String, Span)],
+) -> Option<(Type, Vec<super::Slot>, Option<Type>, bool)> {
+    let mut context = None;
+    for constructor in &named.shape.constructors {
+        for field in &constructor.fields {
+            if matches!(&field.default,Some(typed::DefaultValue::Declared{origin,value}) if *origin==source.origin && *value==source.value)
+            {
+                let earlier = field_slots(named, &constructor.fields, spots);
+                context = Some((
+                    field.ty.clone(),
+                    earlier,
+                    Some(named.shape.ty.clone()),
+                    false,
+                ));
+                break;
+            }
+        }
+    }
+    context
+}
+
+/// The named parameters among `places` that have a spot, as slots at their
+/// spots.
+fn parameter_slots(
+    places: &[contract::Place],
+    spots: &[(String, Span)],
+) -> Vec<super::Slot> {
+    places
+        .iter()
+        .filter_map(|p| {
+            let typed::Place::Parameter(Some(name)) = &p.place else {
+                return None;
+            };
+            let site = spots.iter().find(|(n, _)| n == name)?.1;
+            Some(super::Slot {
+                place_kind: p.place.clone(),
+                name: Some(name.clone()),
+                ty: p.ty.clone(),
+                default: false,
+                value: None,
+                site,
+            })
+        })
+        .collect()
+}
+
+/// A constructor's fields that have a spot, as slots of the named type at
+/// their spots.
+fn field_slots(
+    named: &Named,
+    fields: &[typed::FieldShape],
+    spots: &[(String, Span)],
+) -> Vec<super::Slot> {
+    fields
+        .iter()
+        .filter_map(|f| {
+            let site = spots.iter().find(|(n, _)| *n == f.name)?.1;
+            Some(super::Slot {
+                place_kind: typed::Place::Field {
+                    owner: nominal(&named.shape.ty)?.name,
+                    name: f.name.clone(),
+                },
+                name: Some(f.name.clone()),
+                ty: f.ty.clone(),
+                default: false,
+                value: None,
+                site,
+            })
+        })
+        .collect()
+}
+
+fn slot_input(slot: &super::Slot) -> SlotInput {
+    (
+        slot.place_kind.clone(),
+        slot.name.clone(),
+        slot.ty.clone(),
+        slot.default,
+        slot.value.map(|value| value.0),
+        slot.site,
+    )
+}
+
+/// The `self` parameter a predicate's query sees, of type `ty`, at the first
+/// spot.
+fn self_slot(ty: Type, spots: &[(String, Span)]) -> super::Slot {
+    super::Slot {
+        place_kind: typed::Place::Parameter(Some(String::from("self"))),
+        name: Some(String::from("self")),
+        ty,
+        default: false,
+        value: None,
+        site: spots.first().map_or_else(Span::default, |(_, site)| *site),
+    }
+}
+
+/// The slot the default fills: the result, of type `ty`, at the default.
+fn result_slot(source: &SourceExpression, ty: Type) -> super::Slot {
+    super::Slot {
+        place_kind: typed::Place::Result,
+        name: None,
+        ty,
+        default: true,
+        value: Some(source.value),
+        site: source
+            .module
+            .expr(source.value)
+            .map_or_else(Span::default, |e| e.span),
     }
 }

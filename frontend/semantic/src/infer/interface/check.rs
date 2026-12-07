@@ -431,7 +431,7 @@ fn impl_owner(
 
 /// Adds each binding a file's lines write, as a checked expression of that
 /// file.
-fn file_bindings(
+pub(super) fn file_bindings(
     checked: &mut Vec<typed::DeclaredExpression>,
     home: &Origin,
     module: &ast::Module,
