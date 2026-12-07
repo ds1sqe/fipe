@@ -1,7 +1,7 @@
 //! Type tests that let a reader skip value sources: data-only, primitive and
 //! prelude types, and the types a projection reaches.
 use super::super::machine;
-use super::Trace;
+use super::{invalid, Trace};
 use crate::hir::{self, Type};
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
 use crate::value::{typework, Prelude};
@@ -272,10 +272,6 @@ impl Trace<'_> {
 
     /// Every type `fields` (innermost last) can project out of `ty`, or
     /// `None` where a projection is not a field of it.
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn projected(
         &self,
         program: &crate::mir::Program,
@@ -283,9 +279,6 @@ impl Trace<'_> {
         fields: &[usize],
         meter: &Rc<RunMeter>,
     ) -> Result<Option<Vec<hir::Type>>, RunError> {
-        let invalid = || RunError::InvalidReference {
-            at: Locator::default(),
-        };
         let tables = program.tables.borrow();
         let mut current =
             core::mem::take(&mut typework::copy_type(ty, meter)?.0);
@@ -293,54 +286,62 @@ impl Trace<'_> {
             let mut next = Vec::new();
             for ty in &current {
                 meter.work(1)?;
-                let mut projected =
-                    |ty: &hir::Type,
-                     parameters: &[usize],
-                     arguments: &[hir::Type]| {
-                        let mut ty = typework::project_type(
-                            ty, parameters, arguments, &tables, meter,
-                        )?;
-                        next.append(&mut ty.0);
-                        Ok::<_, RunError>(())
-                    };
-                match ty {
-                    hir::Type::Tuple(parts) => match parts.get(*field) {
-                        Some(part) => projected(part, &[], &[])?,
-                        None => return Ok(None),
-                    },
-                    hir::Type::Array { element, .. } => {
-                        projected(element, &[], &[])?;
-                    }
-                    hir::Type::Meaning { index, arguments }
-                        if Some(*index) == self.prelude.vec
-                            || Some(*index) == self.prelude.deque =>
-                    {
-                        projected(
-                            arguments.first().ok_or_else(invalid)?,
-                            &[],
-                            &[],
-                        )?;
-                    }
-                    hir::Type::Meaning { index, arguments } => {
-                        let meaning =
-                            tables.meanings.get(*index).ok_or_else(invalid)?;
-                        for constructor in &meaning.constructors {
-                            if let Some(original) =
-                                constructor.fields.get(*field)
-                            {
-                                projected(
-                                    &original.ty,
-                                    &meaning.parameters,
-                                    arguments,
-                                )?;
-                            }
-                        }
-                    }
-                    _ => return Ok(None),
+                if !self.field_types(&tables, ty, *field, &mut next, meter)? {
+                    return Ok(None);
                 }
             }
             current = next;
         }
         Ok(Some(current))
+    }
+
+    /// Append to `next` every type field `field` of `ty` can hold; `false`
+    /// where `field` is not a field of `ty`.
+    fn field_types(
+        &self,
+        tables: &hir::Tables,
+        ty: &hir::Type,
+        field: usize,
+        next: &mut Vec<hir::Type>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let mut projected =
+            |ty: &hir::Type, parameters: &[usize], arguments: &[hir::Type]| {
+                let mut ty = typework::project_type(
+                    ty, parameters, arguments, tables, meter,
+                )?;
+                next.append(&mut ty.0);
+                Ok::<_, RunError>(())
+            };
+        match ty {
+            hir::Type::Tuple(parts) => match parts.get(field) {
+                Some(part) => projected(part, &[], &[])?,
+                None => return Ok(false),
+            },
+            hir::Type::Array { element, .. } => {
+                projected(element, &[], &[])?;
+            }
+            hir::Type::Meaning { index, arguments }
+                if Some(*index) == self.prelude.vec
+                    || Some(*index) == self.prelude.deque =>
+            {
+                projected(arguments.first().ok_or_else(invalid)?, &[], &[])?;
+            }
+            hir::Type::Meaning { index, arguments } => {
+                let meaning =
+                    tables.meanings.get(*index).ok_or_else(invalid)?;
+                for constructor in &meaning.constructors {
+                    if let Some(original) = constructor.fields.get(field) {
+                        projected(
+                            &original.ty,
+                            &meaning.parameters,
+                            arguments,
+                        )?;
+                    }
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 }

@@ -1,9 +1,10 @@
 //! The admission trace's state: `Trace` with its tables (`Call`, `Context`,
 //! `EnteredBy`, `StoredRoots`) and the value-source types every child module
 //! reads; the children that build and read the trace are mounted here.
-//! Collecting roots is not admission. The trace's memos (`stored_roots`,
-//! `preflight_values`) charge their lookup and insertion, so a previously exact
-//! quota may now refuse; outcomes otherwise stay unchanged.
+//! Collecting roots is not admission. The trace's memos (for example
+//! `stored_roots`, `preflight_values`, and the contexts and views that `insert`
+//! and `insert_view` intern) charge their lookup and insertion, so a previously
+//! exact quota may now refuse; outcomes otherwise stay unchanged.
 mod apply;
 mod callables;
 mod callbacks;
@@ -17,8 +18,8 @@ mod globals;
 mod guards;
 mod incomplete;
 mod native_outputs;
+mod native_rows;
 mod roots;
-mod rows;
 mod sites;
 mod source_run;
 mod views;

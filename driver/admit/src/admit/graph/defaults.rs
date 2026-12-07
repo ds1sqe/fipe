@@ -148,7 +148,7 @@ impl<'a> Trace<'a> {
         Ok(index)
     }
 
-    /// Whether a part above `parent` has a schema type equal to `ty`.
+    /// Whether `parent` or a part above it has a schema type equal to `ty`.
     fn default_cycle(
         &self,
         parent: Option<usize>,

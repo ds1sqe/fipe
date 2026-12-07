@@ -3,7 +3,7 @@
 use super::super::machine;
 use super::data_only::primitive_type;
 use super::source_run::SourceWork;
-use super::{ArgumentSource, CallResult, Trace, ValueSource};
+use super::{invalid, ArgumentSource, CallResult, Trace, ValueSource};
 use crate::hir::owned::Forest;
 use crate::hir::{self, Type};
 use crate::meter::{Locator, RunBound, RunError, RunMeter};
@@ -26,13 +26,6 @@ fn host_opaque(program: &crate::mir::Program, ty: &hir::Type) -> bool {
 }
 
 impl<'a> Trace<'a> {
-    /// `Walk::cmp` orders each pair of actual keys through the written `cmp`
-    /// row of the receiver key, as `member_invoke` calls it: enter that row's
-    /// body with the receiver key at its spot and every key as the other.
-    /// A key without a written root row is walked structurally, and every
-    /// written row reachable below it is entered the same way with the keys'
-    /// projected fields; a reachable row the graph cannot place leaves the
-    /// Sort incomplete.
     /// The value sources of sort keys, and whether every key is modeled.
     fn key_sources(
         &mut self,
@@ -62,6 +55,13 @@ impl<'a> Trace<'a> {
         }
         Ok((sources, complete))
     }
+    /// `Walk::cmp` orders each pair of actual keys through the written `cmp`
+    /// row of the receiver key, as `member_invoke` calls it: enter that row's
+    /// body with the receiver key at its spot and every key as the other.
+    /// A key without a written root row is walked structurally, and every
+    /// written row reachable below it is entered the same way with the keys'
+    /// projected fields; a reachable row the graph cannot place leaves the
+    /// Sort incomplete.
     pub(super) fn sort_comparisons(
         &mut self,
         program: &'a crate::mir::Program,
@@ -531,14 +531,10 @@ impl<'a> Trace<'a> {
         // ponytail: a fixed visit cap stands in for a finite-shape proof of
         // non-uniform recursive types; past it the native stays incomplete.
         const VISITS: usize = 64;
-        let invalid = || RunError::InvalidReference {
-            at: Locator::default(),
-        };
         let Some(written) = Self::written_receivers(program, labels, meter)?
         else {
             return Ok(false);
         };
-        let tables = program.tables.borrow();
         let mut seen: Vec<hir::Type> = Vec::new();
         let mut pending = Vec::new();
         for ty in parameters {
@@ -560,42 +556,62 @@ impl<'a> Trace<'a> {
             }
             meter.nodes(1)?;
             seen.push(ty.clone());
-            let mut push =
-                |ty: &Type, parameters: &[usize], arguments: &[Type]| {
-                    let mut ty = typework::project_type(
-                        ty, parameters, arguments, &tables, meter,
-                    )?;
-                    pending.append(&mut ty.0);
-                    Ok::<_, RunError>(())
-                };
-            match &ty {
-                hir::Type::Tuple(parts) => {
-                    for part in parts {
-                        push(part, &[], &[])?;
-                    }
-                }
-                hir::Type::Array { element, .. } => push(element, &[], &[])?,
-                hir::Type::Meaning { index, arguments } => {
-                    if written.contains(index) || host_opaque(program, &ty) {
-                        return Ok(false);
-                    }
-                    let meaning =
-                        tables.meanings.get(*index).ok_or_else(invalid)?;
-                    if Some(*index) == self.prelude.vec
-                        || Some(*index) == self.prelude.deque
-                    {
-                        for argument in arguments {
-                            push(argument, &[], &[])?;
-                        }
-                    }
-                    for constructor in &meaning.constructors {
-                        for field in &constructor.fields {
-                            push(&field.ty, &meaning.parameters, arguments)?;
-                        }
-                    }
-                }
-                _ => return Ok(false),
+            if matches!(&ty, hir::Type::Meaning { index, .. }
+                if written.contains(index))
+                || host_opaque(program, &ty)
+            {
+                return Ok(false);
             }
+            if !self.queue_positions(program, &ty, &mut pending, meter)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Queue the positions a structural walk meets directly below `ty`: the
+    /// parts of a tuple, the element of an array, the argument of a `Vec` or
+    /// `Deque` and the fields of every constructor of a meaning. `false` for
+    /// any other type, where the walk cannot follow.
+    fn queue_positions(
+        &self,
+        program: &crate::mir::Program,
+        ty: &hir::Type,
+        pending: &mut Vec<hir::Type>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let tables = program.tables.borrow();
+        let mut push = |ty: &Type, parameters: &[usize], arguments: &[Type]| {
+            let mut ty = typework::project_type(
+                ty, parameters, arguments, &tables, meter,
+            )?;
+            pending.append(&mut ty.0);
+            Ok::<_, RunError>(())
+        };
+        match ty {
+            hir::Type::Tuple(parts) => {
+                for part in parts {
+                    push(part, &[], &[])?;
+                }
+            }
+            hir::Type::Array { element, .. } => push(element, &[], &[])?,
+            hir::Type::Meaning { index, arguments } => {
+                let meaning =
+                    tables.meanings.get(*index).ok_or_else(invalid)?;
+                if Some(*index) == self.prelude.vec
+                    || Some(*index) == self.prelude.deque
+                {
+                    for argument in arguments {
+                        push(argument, &[], &[])?;
+                    }
+                }
+                for constructor in &meaning.constructors {
+                    for field in &constructor.fields {
+                        push(&field.ty, &meaning.parameters, arguments)?;
+                    }
+                }
+            }
+            _ => return Ok(false),
         }
         Ok(true)
     }
@@ -612,14 +628,6 @@ impl<'a> Trace<'a> {
     /// row at a generic instance or at a type that is not data-only, and a
     /// row that is not a plain function or that admits its input by a
     /// contract stay unmodelled.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one explicit-stack walk over the walked types' positions"
-    )]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn walk_rows(
         &mut self,
         program: &crate::mir::Program,
@@ -628,7 +636,7 @@ impl<'a> Trace<'a> {
         parameters: &[hir::Type],
         meter: &Rc<RunMeter>,
     ) -> Result<(Vec<usize>, bool), RunError> {
-        use machine::{WalkedComparison, WalkedMember};
+        use machine::WalkedMember;
         // ponytail: the same visit cap as `walk_modeled`.
         const VISITS: usize = 64;
         let member = match labels {
@@ -640,9 +648,6 @@ impl<'a> Trace<'a> {
                 Vec::new(),
                 self.walk_modeled(program, labels, parameters, meter)?,
             ));
-        };
-        let invalid = || RunError::InvalidReference {
-            at: Locator::default(),
         };
         let Some(written) = Self::written_receivers(program, labels, meter)?
         else {
@@ -674,77 +679,71 @@ impl<'a> Trace<'a> {
             if host_opaque(program, &ty) {
                 return Ok((targets, false));
             }
-            if let hir::Type::Meaning { index, arguments } = &ty {
-                if written.contains(index) {
-                    // Without a static type the walk selects by the tag
-                    // alone, which names an instance only when it has no
-                    // arguments.
-                    if !arguments.is_empty() {
-                        return Ok((targets, false));
-                    }
-                    match machine::walked_row(
+            if let hir::Type::Meaning { index, .. } = &ty {
+                if written.contains(index)
+                    && !self.enter_walked_row(
                         program,
-                        self.shapes,
+                        live,
                         (member, &result),
                         &ty,
-                        None,
-                        &self.prelude,
+                        &mut targets,
                         meter,
-                    )? {
-                        WalkedComparison::Structural => (),
-                        WalkedComparison::Unmodeled => {
-                            return Ok((targets, false));
-                        }
-                        WalkedComparison::Definition(body, meanings, _) => {
-                            if !self.data_only(program, &ty, meter)? {
-                                return Ok((targets, false));
-                            }
-                            let Some(target) = self.enter_row(
-                                program, live, body, meanings, meter,
-                            )?
-                            else {
-                                return Ok((targets, false));
-                            };
-                            targets.push(target);
-                        }
-                    }
+                    )?
+                {
+                    return Ok((targets, false));
                 }
             }
-            let tables = program.tables.borrow();
-            let mut push =
-                |ty: &Type, parameters: &[usize], arguments: &[Type]| {
-                    let mut ty = typework::project_type(
-                        ty, parameters, arguments, &tables, meter,
-                    )?;
-                    pending.append(&mut ty.0);
-                    Ok::<_, RunError>(())
-                };
-            match &ty {
-                hir::Type::Tuple(parts) => {
-                    for part in parts {
-                        push(part, &[], &[])?;
-                    }
-                }
-                hir::Type::Array { element, .. } => push(element, &[], &[])?,
-                hir::Type::Meaning { index, arguments } => {
-                    let meaning =
-                        tables.meanings.get(*index).ok_or_else(invalid)?;
-                    if Some(*index) == self.prelude.vec
-                        || Some(*index) == self.prelude.deque
-                    {
-                        for argument in arguments {
-                            push(argument, &[], &[])?;
-                        }
-                    }
-                    for constructor in &meaning.constructors {
-                        for field in &constructor.fields {
-                            push(&field.ty, &meaning.parameters, arguments)?;
-                        }
-                    }
-                }
-                _ => return Ok((targets, false)),
+            if !self.queue_positions(program, &ty, &mut pending, meter)? {
+                return Ok((targets, false));
             }
         }
         Ok((targets, true))
+    }
+
+    /// Enter the written row a structural walk selects at the meaning `ty`,
+    /// pushing its context onto `targets`. `false` where the graph cannot
+    /// model the row: `ty` has arguments, the row is unmodelled, `ty` is not
+    /// data-only, or its body cannot be entered.
+    fn enter_walked_row(
+        &mut self,
+        program: &crate::mir::Program,
+        live: bool,
+        (member, result): (machine::WalkedMember, &hir::Type),
+        ty: &hir::Type,
+        targets: &mut Vec<usize>,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        use machine::WalkedComparison;
+        // Without a static type the walk selects by the tag alone, which
+        // names an instance only when it has no arguments.
+        if matches!(ty, hir::Type::Meaning { arguments, .. }
+            if !arguments.is_empty())
+        {
+            return Ok(false);
+        }
+        match machine::walked_row(
+            program,
+            self.shapes,
+            (member, result),
+            ty,
+            None,
+            &self.prelude,
+            meter,
+        )? {
+            WalkedComparison::Structural => (),
+            WalkedComparison::Unmodeled => return Ok(false),
+            WalkedComparison::Definition(body, meanings, _) => {
+                if !self.data_only(program, ty, meter)? {
+                    return Ok(false);
+                }
+                let Some(target) =
+                    self.enter_row(program, live, body, meanings, meter)?
+                else {
+                    return Ok(false);
+                };
+                targets.push(target);
+            }
+        }
+        Ok(true)
     }
 }
