@@ -11,6 +11,7 @@ use crate::{
         self, Entry, ExprId, ExprKind, ItemKind, PatternId, PatternKind,
         TypeId, TypeKind,
     },
+    infer::{count, last},
     meter::interface::Error,
     resolve::{Origin, Resolved, Target},
     token::Span,
@@ -65,7 +66,7 @@ impl Projector<'_> {
                             Entry::Item(ast::Item {
                                 kind: ItemKind::Declare { name: n, .. },
                                 ..
-                            }) if super::last(n) == *name => Some(n.span),
+                            }) if last(n) == *name => Some(n.span),
                             _ => None,
                         })
                     {
@@ -98,9 +99,8 @@ impl Projector<'_> {
                 {
                     *index
                 } else {
-                    let index = Var(super::count(
-                        self.variables.len() + self.rigids.len(),
-                    ));
+                    let index =
+                        Var(count(self.variables.len() + self.rigids.len()));
                     self.rigids.push((name.clone(), index));
                     index
                 };
@@ -175,7 +175,7 @@ impl Projector<'_> {
             } => self.call_expression(code, *callee, arguments, *style)?,
             ExprKind::Field { value, field } => {
                 self.expr(code, *value)?;
-                self.text(&super::last(field))?;
+                self.text(&last(field))?;
             }
             ExprKind::Not { operator, value } => {
                 self.operator_decisions(code, *operator)?;
@@ -206,7 +206,7 @@ impl Projector<'_> {
                 ..
             } => self.bind_expression(code, *pattern, *annotation, *value)?,
             ExprKind::With { key, value, body } => {
-                self.text(&super::last(key))?;
+                self.text(&last(key))?;
                 self.expr(code, *value)?;
                 self.expr(code, *body)?;
             }
@@ -349,7 +349,7 @@ impl Projector<'_> {
         self.written_target(code, code.resolved.expr(id), name)?;
         self.count(fields.len())?;
         for field in fields {
-            self.text(&super::last(&field.name))?;
+            self.text(&last(&field.name))?;
             self.expr(code, field.value)?;
         }
         Ok(())
@@ -475,7 +475,7 @@ impl Projector<'_> {
                 self.boolean(rest.is_some())?;
                 self.count(fields.len())?;
                 for field in fields {
-                    self.text(&super::last(&field.name))?;
+                    self.text(&last(&field.name))?;
                     self.boolean(field.pattern.is_some())?;
                     if let Some(id) = field.pattern {
                         self.pattern(code, id)?;
@@ -587,7 +587,7 @@ impl Projector<'_> {
                             self.target(
                                 module,
                                 home,
-                                &Target::Variable(super::last(variable)),
+                                &Target::Variable(last(variable)),
                             )?;
                         }
                         ast::ConstraintKind::Member { member, ty } => {
@@ -614,7 +614,7 @@ impl Projector<'_> {
             }
             TypeKind::Labeled { name, ty, default } => {
                 self.tag(51)?;
-                self.text(&super::last(name))?;
+                self.text(&last(name))?;
                 self.syntax_type(code, *ty)?;
                 self.boolean(default.is_some())?;
                 if let Some(id) = default {

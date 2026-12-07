@@ -10,7 +10,9 @@ use super::{
 use crate::{
     ast::{self, Entry, ExprKind, ItemKind, TypeId},
     decl::{Declarations, Declared, Kind, Namespace},
-    infer::{catalog::Interface, declare::check_declarations, Infer},
+    infer::{
+        catalog::Interface, declare::check_declarations, last, lower, Infer,
+    },
     meter::interface::{Error, InterfaceMeter, Limits},
     resolve::{self, sources::SourceContext, Origin, Resolved},
     typed::{
@@ -308,7 +310,7 @@ fn declared_source(
     } else {
         let annotation = declare_annotation(module, &declaration.name)
             .ok_or_else(|| invalid(module_index, declaration.span))?;
-        let mut vars = super::lower::Vars::new(super::lower::SelfKind::None);
+        let mut vars = lower::Vars::new(lower::SelfKind::None);
         let scope = query
             .scope(home)
             .ok_or_else(|| invalid(module_index, declaration.span))?;
@@ -341,7 +343,7 @@ fn declare_annotation(module: &ast::Module, declared: &str) -> Option<TypeId> {
         Entry::Item(ast::Item {
             kind: ItemKind::Declare { name, ty },
             ..
-        }) if super::last(name) == declared => Some(*ty),
+        }) if last(name) == declared => Some(*ty),
         _ => None,
     })
 }
@@ -418,7 +420,7 @@ fn impl_owner(
     capture_intrinsics: bool,
     module_index: usize,
 ) -> Result<String, Error> {
-    match super::lower::named(module, target) {
+    match lower::named(module, target) {
         Some(owner) => Ok(owner),
         // Original array implementations have no nominal owner word;
         // original_supplied obtains their actual target from the impl.

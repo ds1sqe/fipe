@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     ast::{self, Entry, ItemKind},
+    infer::count,
     limits::meanings::{canonical_body_type, meaning, walked_members},
     meter::interface::{Bound, Error},
     resolve::Origin,
@@ -157,7 +158,7 @@ impl Projector<'_> {
         for variable in variables {
             if !self.variables.iter().any(|(v, _)| *v == variable) {
                 let index =
-                    Var(super::count(self.variables.len() + self.rigids.len()));
+                    Var(count(self.variables.len() + self.rigids.len()));
                 self.variables.push((variable, index));
             }
         }
@@ -166,7 +167,7 @@ impl Projector<'_> {
         for name in names {
             if !self.rigids.iter().any(|(n, _)| *n == name) {
                 let index =
-                    Var(super::count(self.variables.len() + self.rigids.len()));
+                    Var(count(self.variables.len() + self.rigids.len()));
                 self.rigids.push((name, index));
             }
         }

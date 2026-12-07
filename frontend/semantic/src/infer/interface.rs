@@ -20,7 +20,6 @@ pub use compatible::{compatible, compatible_builtin_type, corresponding};
 pub use preflight::{copy_files_without, preflight_declarations};
 pub use projection::Projection;
 
-use super::{contracts, count, files, last, lower, prelude, Slot};
 #[cfg(test)]
 use crate::{
     ast::{self, ExprId, ExprKind, PatternKind, TypeKind},

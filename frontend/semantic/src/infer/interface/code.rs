@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     ast::{self, Entry, ItemKind},
-    infer::Infer,
+    infer::{count, last, Infer},
     meter::interface::Error,
     resolve::{self, Origin},
     token::Span,
@@ -115,9 +115,7 @@ impl<'a> Projector<'a> {
                         parameters
                             .iter()
                             .enumerate()
-                            .map(|(i, p)| {
-                                (super::last(&p.name), Var(super::count(i)))
-                            })
+                            .map(|(i, p)| (last(&p.name), Var(count(i))))
                             .collect(),
                         parameters.len(),
                     );
@@ -140,9 +138,7 @@ impl<'a> Projector<'a> {
                         ..
                     },
                 ..
-            }) if super::last(found) == name.name => {
-                Some(parameters.as_slice())
-            }
+            }) if last(found) == name.name => Some(parameters.as_slice()),
             _ => None,
         })
     }
@@ -240,10 +236,9 @@ impl<'a> Projector<'a> {
             self.rigids.extend_from_slice(binders);
             if !head_default {
                 let (_, count) = self.code_binders(source)?;
-                self.variables.extend(
-                    (0..count)
-                        .map(|i| (Var(super::count(i)), Var(super::count(i)))),
-                );
+                self.variables.extend((0..count).map(|i| {
+                    (Var(super::super::count(i)), Var(super::super::count(i)))
+                }));
             }
             self.number_locals(spots);
             self.expr(

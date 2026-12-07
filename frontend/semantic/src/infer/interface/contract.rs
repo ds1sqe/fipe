@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     ast::{self, Entry, ItemKind},
-    infer::Infer,
+    infer::{last, Infer},
     meter::interface::Error,
     resolve::Origin,
     token::Span,
@@ -95,7 +95,7 @@ impl Projector<'_> {
                 Entry::Item(item) => match &item.kind {
                     ItemKind::Type { name, .. }
                         if nominal(&named.shape.ty)
-                            .is_some_and(|ty| ty.name == super::last(name)) =>
+                            .is_some_and(|ty| ty.name == last(name)) =>
                     {
                         Some(item.public)
                     }

@@ -8,7 +8,7 @@ use crate::meter::interface::Limits;
 use crate::{
     ast,
     decl::Declarations,
-    infer::Infer,
+    infer::{prelude, Infer, Slot},
     limits::meanings::meaning,
     meter::interface::Error,
     resolve::{self, sources::SourceContext, Origin, Resolved},
@@ -234,7 +234,7 @@ impl Projector<'_> {
         &self,
         source: &SourceExpression,
         spots: &[(String, Span)],
-    ) -> Option<(Type, Vec<super::Slot>, Option<Type>, bool)> {
+    ) -> Option<(Type, Vec<Slot>, Option<Type>, bool)> {
         for contract in self.contexts.iter().rev() {
             for (index, place) in contract.places.iter().enumerate() {
                 if place.default.as_ref().is_some_and(|d| {
@@ -259,7 +259,7 @@ impl Projector<'_> {
         &self,
         source: &SourceExpression,
         spots: &[(String, Span)],
-    ) -> Option<(Type, Vec<super::Slot>, Option<Type>, bool)> {
+    ) -> Option<(Type, Vec<Slot>, Option<Type>, bool)> {
         for named in self.named_contexts.iter().rev() {
             if named
                 .predicates
@@ -267,7 +267,7 @@ impl Projector<'_> {
                 .any(|d| d.origin == source.origin && d.value == source.value)
             {
                 return Some((
-                    super::prelude("Bool"),
+                    prelude("Bool"),
                     Vec::new(),
                     Some(named.shape.ty.clone()),
                     true,
@@ -286,7 +286,7 @@ impl Projector<'_> {
         &mut self,
         source: &SourceExpression,
         ty: &Type,
-        earlier: &[super::Slot],
+        earlier: &[Slot],
         owner: Option<&Type>,
     ) -> Result<usize, Error> {
         let mut variables = Vec::new();
@@ -327,7 +327,7 @@ fn field_context(
     named: &Named,
     source: &SourceExpression,
     spots: &[(String, Span)],
-) -> Option<(Type, Vec<super::Slot>, Option<Type>, bool)> {
+) -> Option<(Type, Vec<Slot>, Option<Type>, bool)> {
     let mut context = None;
     for constructor in &named.shape.constructors {
         for field in &constructor.fields {
@@ -352,7 +352,7 @@ fn field_context(
 fn parameter_slots(
     places: &[contract::Place],
     spots: &[(String, Span)],
-) -> Vec<super::Slot> {
+) -> Vec<Slot> {
     places
         .iter()
         .filter_map(|p| {
@@ -360,7 +360,7 @@ fn parameter_slots(
                 return None;
             };
             let site = spots.iter().find(|(n, _)| n == name)?.1;
-            Some(super::Slot {
+            Some(Slot {
                 place_kind: p.place.clone(),
                 name: Some(name.clone()),
                 ty: p.ty.clone(),
@@ -378,12 +378,12 @@ fn field_slots(
     named: &Named,
     fields: &[typed::FieldShape],
     spots: &[(String, Span)],
-) -> Vec<super::Slot> {
+) -> Vec<Slot> {
     fields
         .iter()
         .filter_map(|f| {
             let site = spots.iter().find(|(n, _)| *n == f.name)?.1;
-            Some(super::Slot {
+            Some(Slot {
                 place_kind: typed::Place::Field {
                     owner: nominal(&named.shape.ty)?.name,
                     name: f.name.clone(),
@@ -398,7 +398,7 @@ fn field_slots(
         .collect()
 }
 
-fn slot_input(slot: &super::Slot) -> SlotInput {
+fn slot_input(slot: &Slot) -> SlotInput {
     (
         slot.place_kind.clone(),
         slot.name.clone(),
@@ -411,8 +411,8 @@ fn slot_input(slot: &super::Slot) -> SlotInput {
 
 /// The `self` parameter a predicate's query sees, of type `ty`, at the first
 /// spot.
-fn self_slot(ty: Type, spots: &[(String, Span)]) -> super::Slot {
-    super::Slot {
+fn self_slot(ty: Type, spots: &[(String, Span)]) -> Slot {
+    Slot {
         place_kind: typed::Place::Parameter(Some(String::from("self"))),
         name: Some(String::from("self")),
         ty,
@@ -423,8 +423,8 @@ fn self_slot(ty: Type, spots: &[(String, Span)]) -> super::Slot {
 }
 
 /// The slot the default fills: the result, of type `ty`, at the default.
-fn result_slot(source: &SourceExpression, ty: Type) -> super::Slot {
-    super::Slot {
+fn result_slot(source: &SourceExpression, ty: Type) -> Slot {
+    Slot {
         place_kind: typed::Place::Result,
         name: None,
         ty,

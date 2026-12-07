@@ -4,6 +4,7 @@ use crate::{
     ast::{
         self, Entry, ExprId, ExprKind, ItemKind, PatternKind, TypeId, TypeKind,
     },
+    infer::{last, lower},
     resolve,
     token::Span,
 };
@@ -19,9 +20,7 @@ pub(super) fn written_at(
                 if module.pattern(*pattern)?.span == site =>
             {
                 match &module.pattern(*pattern)?.kind {
-                    PatternKind::Name(name) => {
-                        Some((super::last(name), *value))
-                    }
+                    PatternKind::Name(name) => Some((last(name), *value)),
                     _ => None,
                 }
             }
@@ -35,7 +34,7 @@ pub(super) fn written_at(
                 name,
                 value: Some(value),
                 ..
-            } if name.span == site => Some((super::last(name), *value)),
+            } if name.span == site => Some((last(name), *value)),
             _ => None,
         }),
         Entry::Item(_) => None,
@@ -55,7 +54,7 @@ pub(super) fn binding_named(
         let PatternKind::Name(n) = &p.kind else {
             return None;
         };
-        (super::last(n) == name).then_some((p.span, value))
+        (last(n) == name).then_some((p.span, value))
     })
 }
 pub(super) fn code_scope(
@@ -112,7 +111,7 @@ fn parameters_before(
                     if *default == Some(value) {
                         return Some(earlier);
                     }
-                    earlier.push((super::last(name), name.span));
+                    earlier.push((last(name), name.span));
                 }
                 id = *result;
             }
@@ -143,10 +142,7 @@ fn item_scope(
                 } = member
                 {
                     if let Some(scope) = parameters_before(module, *ty, value) {
-                        return Some((
-                            scope,
-                            super::lower::named(module, *target),
-                        ));
+                        return Some((scope, lower::named(module, *target)));
                     }
                 }
             }
@@ -178,7 +174,7 @@ fn type_scope(
     {
         return Some((
             vec![(String::from("self"), name.span)],
-            Some(super::last(name)),
+            Some(last(name)),
         ));
     }
     let mut earlier = Vec::new();
@@ -186,13 +182,13 @@ fn type_scope(
         match member {
             ast::Member::Field(field) => {
                 if field.default == Some(value) {
-                    return Some((earlier, Some(super::last(name))));
+                    return Some((earlier, Some(last(name))));
                 }
-                earlier.push((super::last(&field.name), field.name.span));
+                earlier.push((last(&field.name), field.name.span));
             }
             ast::Member::Constructor { fields, .. } => {
                 if let Some(earlier) = fields_before(fields, value) {
-                    return Some((earlier, Some(super::last(name))));
+                    return Some((earlier, Some(last(name))));
                 }
             }
         }
@@ -209,7 +205,7 @@ fn fields_before(
         if field.default == Some(value) {
             return Some(earlier);
         }
-        earlier.push((super::last(&field.name), field.name.span));
+        earlier.push((last(&field.name), field.name.span));
     }
     None
 }

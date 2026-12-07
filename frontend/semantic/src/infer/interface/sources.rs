@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     ast::{self, Entry, ExprId, ExprKind, ItemKind, TypeId},
-    infer::Infer,
+    infer::{contracts, files, last, lower, Infer},
     meter::interface::Error,
     resolve::Origin,
     token::Span,
@@ -95,7 +95,7 @@ impl Projector<'_> {
         cache: &FileCache,
         site: Span,
     ) -> Result<(), Error> {
-        let checked = super::files::check_file(
+        let checked = files::check_file(
             stem,
             self.declarations,
             self.context.files,
@@ -172,20 +172,16 @@ impl Projector<'_> {
             claim,
         } = declared;
         let scope = query.scope(origin).ok_or_else(|| invalid(0, site))?;
-        let mut vars = super::lower::Vars::new(super::lower::SelfKind::None);
+        let mut vars = lower::Vars::new(lower::SelfKind::None);
         let owner = target.map(|target| query.lower(&scope, target, &mut vars));
         if let Some(owner) = &owner {
-            vars.self_kind = super::lower::SelfKind::Type(owner.clone());
+            vars.self_kind = lower::SelfKind::Type(owner.clone());
         }
         let claim = claim.map(|claim| query.lower(&scope, claim, &mut vars));
         let (slots, result, explicit) =
             query.signature(&scope, annotation, &mut vars);
         let self_spot = if owner.is_some() {
-            super::contracts::supplied_self_spot(
-                &super::last(name),
-                &slots,
-                explicit,
-            )
+            contracts::supplied_self_spot(&last(name), &slots, explicit)
         } else {
             explicit
         };
@@ -214,7 +210,7 @@ impl Projector<'_> {
             crate::typed::contract::Member {
                 origin: origin.clone(),
                 owner,
-                name: super::last(name),
+                name: last(name),
                 declaration: site,
                 claim,
                 provider: true,
