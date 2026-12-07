@@ -6,15 +6,14 @@ use crate::admit::machine::{
 use crate::value::{current, typework};
 use crate::vm::shape::project_context;
 
+/// One step of [`Prototype::projected`]'s explicit stack: read a scratch
+/// part, or build a former from its last `n` results.
+enum Job<'t> {
+    Read(&'t crate::types::Type),
+    Build(&'t crate::types::Type, usize),
+}
+
 impl<'a> Prototype<'a> {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one ordered projection of a retained closure's images"
-    )]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn retained_images(
         &mut self,
         closure: &crate::value::Closure,
@@ -24,25 +23,58 @@ impl<'a> Prototype<'a> {
         scope: usize,
         tables: &hir::Tables,
     ) -> Result<(), crate::admit::RunError> {
-        let mut retained = None;
+        let retained = self.retained_scope(closure)?;
+        let (own, local_hidden) = Self::owner_parameters(shape, tables)?;
+        let work = typework::Work::bounded(Rc::clone(&self.meter));
+        for id in body
+            .hidden
+            .iter()
+            .chain(shape.parameters.iter().take(shape.creator))
+        {
+            let scans = own
+                .len()
+                .checked_add(local_hidden.len())
+                .ok_or_else(|| self.limit())?;
+            self.meter
+                .work(u64::try_from(scans).map_err(|_| self.limit())?)?;
+            if own.contains(id) || local_hidden.contains(id) {
+                continue;
+            }
+            if self.capture_quantifies(*id, shape, tables)? {
+                continue;
+            }
+            let image = self
+                .parameter_image(*id, body, shape, meanings, tables, &work)?;
+            self.record_images(&image, scope, retained, &work)?;
+        }
+        Ok(())
+    }
+    /// The scope that retains `closure`'s images: the one it was given
+    /// before, else a fresh one.
+    fn retained_scope(
+        &mut self,
+        closure: &crate::value::Closure,
+    ) -> Result<usize, crate::admit::RunError> {
         for &(prior, index) in &self.retained {
             self.meter.work(1)?;
             if core::ptr::eq(prior, closure) {
-                retained = Some(index);
-                break;
+                return Ok(index);
             }
         }
-        let retained = if let Some(index) = retained {
-            index
-        } else {
-            let index = self.next_scope;
-            self.next_scope =
-                self.next_scope.checked_add(1).ok_or_else(|| self.limit())?;
-            self.meter.edges(1)?;
-            self.retained.push((closure, index));
-            index
-        };
-        let (own, local_hidden) = match shape.owner {
+        let index = self.next_scope;
+        self.next_scope =
+            self.next_scope.checked_add(1).ok_or_else(|| self.limit())?;
+        self.meter.edges(1)?;
+        self.retained.push((closure, index));
+        Ok(index)
+    }
+    /// The parameters the body's owner declares itself, and the hidden
+    /// parameters of a local function: neither is the creator's to image.
+    fn owner_parameters<'t>(
+        shape: &crate::mir::shape::BodyShape,
+        tables: &'t hir::Tables,
+    ) -> Result<(&'t [usize], &'t [usize]), crate::admit::RunError> {
+        Ok(match shape.owner {
             Some(hir::InstantiationTarget::Definition(index)) => (
                 tables
                     .definitions
@@ -72,80 +104,89 @@ impl<'a> Prototype<'a> {
                 } => (parameters.as_slice(), hidden.as_slice()),
                 _ => (&[][..], &[][..]),
             },
-        };
-        let work = typework::Work::bounded(Rc::clone(&self.meter));
-        for id in body
-            .hidden
-            .iter()
-            .chain(shape.parameters.iter().take(shape.creator))
+        })
+    }
+    /// Whether a slot the local function captures quantifies parameter `id`.
+    fn capture_quantifies(
+        &self,
+        id: usize,
+        shape: &crate::mir::shape::BodyShape,
+        tables: &hir::Tables,
+    ) -> Result<bool, crate::admit::RunError> {
+        if let hir::Kind::Function { captures, .. } =
+            &tables.nodes[shape.source_node].kind
         {
-            let scans = own
-                .len()
-                .checked_add(local_hidden.len())
-                .ok_or_else(|| self.limit())?;
-            self.meter
-                .work(u64::try_from(scans).map_err(|_| self.limit())?)?;
-            if own.contains(id) || local_hidden.contains(id) {
-                continue;
+            for slot in captures {
+                self.meter.work(1)?;
+                let parameters = &tables
+                    .slots
+                    .get(*slot)
+                    .ok_or_else(Self::invalid)?
+                    .parameters;
+                self.meter.work(
+                    u64::try_from(parameters.len())
+                        .map_err(|_| self.limit())?,
+                )?;
+                if parameters.contains(&id) {
+                    return Ok(true);
+                }
             }
-            let mut quantified = false;
-            if let hir::Kind::Function { captures, .. } =
-                &tables.nodes[shape.source_node].kind
-            {
-                for slot in captures {
+        }
+        Ok(false)
+    }
+    /// A parameter of the body projected in its creator's context.
+    fn parameter_image(
+        &self,
+        id: usize,
+        body: &crate::mir::Body,
+        shape: &crate::mir::shape::BodyShape,
+        meanings: &[Type],
+        tables: &hir::Tables,
+        work: &typework::Work,
+    ) -> Result<Forest, crate::admit::RunError> {
+        project_context(
+            &Type::Parameter(id),
+            body,
+            shape,
+            meanings,
+            tables,
+            work,
+        )
+        .map_err(|_| {
+            self.meter
+                .exhausted()
+                .map_or_else(Self::invalid, Into::into)
+        })
+    }
+    /// Record that each parameter `image` names in `scope` is retained in
+    /// `retained`, once.
+    fn record_images(
+        &mut self,
+        image: &Forest,
+        scope: usize,
+        retained: usize,
+        work: &typework::Work,
+    ) -> Result<(), crate::admit::RunError> {
+        self.charge(1, 1, 1)?;
+        let mut pending = alloc::vec![&image.0[0]];
+        while let Some(part) = pending.pop() {
+            self.meter.work(1)?;
+            if let Type::Parameter(parameter) = part {
+                let mut known = false;
+                for &(prior, id, _) in &self.images {
                     self.meter.work(1)?;
-                    let parameters = &tables
-                        .slots
-                        .get(*slot)
-                        .ok_or_else(Self::invalid)?
-                        .parameters;
-                    self.meter.work(
-                        u64::try_from(parameters.len())
-                            .map_err(|_| self.limit())?,
-                    )?;
-                    if parameters.contains(id) {
-                        quantified = true;
+                    if prior == scope && id == *parameter {
+                        known = true;
                         break;
                     }
                 }
-            }
-            if quantified {
-                continue;
-            }
-            let image = project_context(
-                &Type::Parameter(*id),
-                body,
-                shape,
-                meanings,
-                tables,
-                &work,
-            )
-            .map_err(|_| {
-                self.meter
-                    .exhausted()
-                    .map_or_else(Self::invalid, Into::into)
-            })?;
-            self.charge(1, 1, 1)?;
-            let mut pending = alloc::vec![&image.0[0]];
-            while let Some(part) = pending.pop() {
-                self.meter.work(1)?;
-                if let Type::Parameter(parameter) = part {
-                    let mut known = false;
-                    for &(prior, id, _) in &self.images {
-                        self.meter.work(1)?;
-                        if prior == scope && id == *parameter {
-                            known = true;
-                            break;
-                        }
-                    }
-                    if !known {
-                        self.meter.edges(1)?;
-                        self.images.push((scope, *parameter, retained));
-                    }
+                if !known {
+                    self.meter.edges(1)?;
+                    self.images.push((scope, *parameter, retained));
                 }
-                current::children(part, &mut pending, &work)
-                    .map_err(|_| self.limit())?;
             }
+            current::children(part, &mut pending, work)
+                .map_err(|_| self.limit())?;
         }
         Ok(())
     }
@@ -211,19 +252,8 @@ impl<'a> Prototype<'a> {
                 continue;
             }
             let work = typework::Work::bounded(Rc::clone(&self.meter));
-            let image = project_context(
-                &Type::Parameter(id),
-                body,
-                shape,
-                meanings,
-                &tables,
-                &work,
-            )
-            .map_err(|_| {
-                self.meter
-                    .exhausted()
-                    .map_or_else(Self::invalid, Into::into)
-            })?;
+            let image = self
+                .parameter_image(id, body, shape, meanings, &tables, &work)?;
             let image = self.convert(
                 &image.0[0],
                 PrototypeNamespace::Image(scope),
@@ -258,23 +288,10 @@ impl<'a> Prototype<'a> {
         let actual = self.view(program, shapes, child, &meanings.0, scope)?;
         self.equation(&required.0[0], &actual.0[0])
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one explicit-stack projection; each arm is one type former"
-    )]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(in crate::admit::machine) fn projected(
         &self,
         root: &crate::types::Type,
     ) -> Result<Forest, crate::admit::RunError> {
-        use crate::types::Type as S;
-        enum Job<'a> {
-            Read(&'a S),
-            Build(&'a S, usize),
-        }
         self.charge(2, 1, 1)?;
         let mut pending = alloc::vec![Job::Read(root)];
         let mut built = Forest::default();
@@ -282,160 +299,168 @@ impl<'a> Prototype<'a> {
             self.meter.work(1)?;
             match job {
                 Job::Read(ty) => {
-                    self.charge(1, 1, 1)?;
-                    match ty {
-                        S::Unit => built.0.push(Type::Unit),
-                        // Unsolved scratch variables keep the original open-domain
-                        // meaning; they are never published as invocation witnesses.
-                        S::Var(var) => {
-                            built.0.push(Type::Parameter(var.0 as usize));
-                        }
-                        S::Rigid(name) => {
-                            self.meter.work(
-                                u64::try_from(name.len())
-                                    .map_err(|_| self.limit())?,
-                            )?;
-                            if let Some(id) = name
-                                .strip_prefix("session")
-                                .and_then(|id| id.parse().ok())
-                            {
-                                built.0.push(Type::Session(id));
-                            } else {
-                                let id: u32 = name
-                                    .strip_prefix("image")
-                                    .and_then(|id| id.parse().ok())
-                                    .ok_or_else(Self::invalid)?;
-                                let mut known = false;
-                                for &(_, _, _, _, var) in &self.variables {
-                                    self.meter.work(1)?;
-                                    if var.0 == id {
-                                        known = true;
-                                        break;
-                                    }
-                                }
-                                if !known {
-                                    return Err(Self::invalid());
-                                }
-                                built.0.push(Type::Parameter(id as usize));
-                            }
-                        }
-                        S::Number(value) => {
-                            let limbs = value.bit_length() / 64 + 1;
-                            self.charge(
-                                1,
-                                limbs,
-                                u64::try_from(limbs)
-                                    .map_err(|_| self.limit())?,
-                            )?;
-                            built.0.push(Type::Number(value.clone()));
-                        }
-                        S::Array { element, length }
-                        | S::Function {
-                            parameter: element,
-                            result: length,
-                        } => {
-                            self.charge(0, 3, 3)?;
-                            pending.push(Job::Build(ty, 2));
-                            pending.push(Job::Read(length));
-                            pending.push(Job::Read(element));
-                        }
-                        S::Tuple(parts)
-                        | S::Either(parts)
-                        | S::Sum(parts)
-                        | S::Named {
-                            arguments: parts, ..
-                        } => {
-                            let n = parts.len();
-                            let extent =
-                                n.checked_add(1).ok_or_else(|| self.limit())?;
-                            self.charge(
-                                0,
-                                extent,
-                                u64::try_from(extent)
-                                    .map_err(|_| self.limit())?,
-                            )?;
-                            pending.push(Job::Build(ty, n));
-                            for part in parts.iter().rev() {
-                                pending.push(Job::Read(part));
-                            }
-                        }
-                        _ => return Err(Self::invalid()),
-                    }
+                    self.project_part(ty, &mut pending, &mut built)?;
                 }
                 Job::Build(ty, n) => {
-                    self.charge(
-                        1,
-                        n,
-                        u64::try_from(n).map_err(|_| self.limit())?,
-                    )?;
-                    let mut parts =
-                        Forest(built.0.split_off(built.0.len() - n));
-                    let result = match ty {
-                        S::Array { .. } | S::Function { .. } => {
-                            self.charge(2, 2, 2)?;
-                            let second = alloc::boxed::Box::new(
-                                parts.0.pop().expect("second"),
-                            );
-                            let first = alloc::boxed::Box::new(
-                                parts.0.pop().expect("first"),
-                            );
-                            if matches!(ty, S::Array { .. }) {
-                                Type::Array {
-                                    element: first,
-                                    length: second,
-                                }
-                            } else {
-                                Type::Function {
-                                    parameter: first,
-                                    result: second,
-                                }
-                            }
-                        }
-                        S::Tuple(_) => {
-                            Type::Tuple(core::mem::take(&mut parts.0))
-                        }
-                        S::Either(_) => {
-                            Type::Packed(core::mem::take(&mut parts.0))
-                        }
-                        S::Sum(_) => Type::Sum(core::mem::take(&mut parts.0)),
-                        S::Named { name, .. } => {
-                            self.meter.work(
-                                u64::try_from(name.name.len())
-                                    .map_err(|_| self.limit())?,
-                            )?;
-                            match (&name.origin, name.name.as_str()) {
-                                (crate::resolve::Origin::This, "all") => {
-                                    Type::All(core::mem::take(&mut parts.0))
-                                }
-                                (
-                                    crate::resolve::Origin::This,
-                                    "alternatives",
-                                ) => Type::Sum(core::mem::take(&mut parts.0)),
-                                (crate::resolve::Origin::This, "not")
-                                    if parts.0.len() == 1 =>
-                                {
-                                    self.charge(1, 1, 1)?;
-                                    Type::Not(alloc::boxed::Box::new(
-                                        parts.0.pop().expect("not operand"),
-                                    ))
-                                }
-                                (
-                                    crate::resolve::Origin::Line(index),
-                                    "meaning",
-                                ) => Type::Meaning {
-                                    index: *index,
-                                    arguments: core::mem::take(&mut parts.0),
-                                },
-                                _ => return Err(Self::invalid()),
-                            }
-                        }
-                        _ => unreachable!("scheduled source constructor"),
-                    };
-                    built.0.push(result);
+                    let former = self.projected_former(ty, n, &mut built)?;
+                    built.0.push(former);
                 }
             }
         }
         Ok(built)
+    }
+    /// Read one scratch part: a leaf is projected onto `built`; a former
+    /// schedules its own build after its children's reads.
+    fn project_part<'t>(
+        &self,
+        ty: &'t crate::types::Type,
+        pending: &mut alloc::vec::Vec<Job<'t>>,
+        built: &mut Forest,
+    ) -> Result<(), crate::admit::RunError> {
+        use crate::types::Type as S;
+        self.charge(1, 1, 1)?;
+        match ty {
+            S::Unit => built.0.push(Type::Unit),
+            // Unsolved scratch variables keep the original open-domain
+            // meaning; they are never published as invocation witnesses.
+            S::Var(var) => {
+                built.0.push(Type::Parameter(var.0 as usize));
+            }
+            S::Rigid(name) => built.0.push(self.rigid_parameter(name)?),
+            S::Number(value) => {
+                let limbs = value.bit_length() / 64 + 1;
+                self.charge(
+                    1,
+                    limbs,
+                    u64::try_from(limbs).map_err(|_| self.limit())?,
+                )?;
+                built.0.push(Type::Number(value.clone()));
+            }
+            S::Array { element, length }
+            | S::Function {
+                parameter: element,
+                result: length,
+            } => {
+                self.charge(0, 3, 3)?;
+                pending.push(Job::Build(ty, 2));
+                pending.push(Job::Read(length));
+                pending.push(Job::Read(element));
+            }
+            S::Tuple(parts)
+            | S::Either(parts)
+            | S::Sum(parts)
+            | S::Named {
+                arguments: parts, ..
+            } => {
+                let n = parts.len();
+                let extent = n.checked_add(1).ok_or_else(|| self.limit())?;
+                self.charge(
+                    0,
+                    extent,
+                    u64::try_from(extent).map_err(|_| self.limit())?,
+                )?;
+                pending.push(Job::Build(ty, n));
+                for part in parts.iter().rev() {
+                    pending.push(Job::Read(part));
+                }
+            }
+            _ => return Err(Self::invalid()),
+        }
+        Ok(())
+    }
+    /// The parameter a rigid name stands for: a session, or an image
+    /// variable this prototype made.
+    fn rigid_parameter(
+        &self,
+        name: &str,
+    ) -> Result<Type, crate::admit::RunError> {
+        self.meter
+            .work(u64::try_from(name.len()).map_err(|_| self.limit())?)?;
+        if let Some(id) =
+            name.strip_prefix("session").and_then(|id| id.parse().ok())
+        {
+            return Ok(Type::Session(id));
+        }
+        let id: u32 = name
+            .strip_prefix("image")
+            .and_then(|id| id.parse().ok())
+            .ok_or_else(Self::invalid)?;
+        let mut known = false;
+        for &(_, _, _, _, var) in &self.variables {
+            self.meter.work(1)?;
+            if var.0 == id {
+                known = true;
+                break;
+            }
+        }
+        if !known {
+            return Err(Self::invalid());
+        }
+        Ok(Type::Parameter(id as usize))
+    }
+    /// Build a scheduled former from the last `n` projected parts.
+    fn projected_former(
+        &self,
+        ty: &crate::types::Type,
+        n: usize,
+        built: &mut Forest,
+    ) -> Result<Type, crate::admit::RunError> {
+        use crate::types::Type as S;
+        self.charge(1, n, u64::try_from(n).map_err(|_| self.limit())?)?;
+        let mut parts = Forest(built.0.split_off(built.0.len() - n));
+        Ok(match ty {
+            S::Array { .. } | S::Function { .. } => {
+                self.charge(2, 2, 2)?;
+                let second =
+                    alloc::boxed::Box::new(parts.0.pop().expect("second"));
+                let first =
+                    alloc::boxed::Box::new(parts.0.pop().expect("first"));
+                if matches!(ty, S::Array { .. }) {
+                    Type::Array {
+                        element: first,
+                        length: second,
+                    }
+                } else {
+                    Type::Function {
+                        parameter: first,
+                        result: second,
+                    }
+                }
+            }
+            S::Tuple(_) => Type::Tuple(core::mem::take(&mut parts.0)),
+            S::Either(_) => Type::Packed(core::mem::take(&mut parts.0)),
+            S::Sum(_) => Type::Sum(core::mem::take(&mut parts.0)),
+            S::Named { name, .. } => self.named_former(name, parts)?,
+            _ => unreachable!("scheduled source constructor"),
+        })
+    }
+    /// The original former a private nominal name encodes.
+    fn named_former(
+        &self,
+        name: &crate::types::TypeName,
+        mut parts: Forest,
+    ) -> Result<Type, crate::admit::RunError> {
+        self.meter
+            .work(u64::try_from(name.name.len()).map_err(|_| self.limit())?)?;
+        Ok(match (&name.origin, name.name.as_str()) {
+            (crate::resolve::Origin::This, "all") => {
+                Type::All(core::mem::take(&mut parts.0))
+            }
+            (crate::resolve::Origin::This, "alternatives") => {
+                Type::Sum(core::mem::take(&mut parts.0))
+            }
+            (crate::resolve::Origin::This, "not") if parts.0.len() == 1 => {
+                self.charge(1, 1, 1)?;
+                Type::Not(alloc::boxed::Box::new(
+                    parts.0.pop().expect("not operand"),
+                ))
+            }
+            (crate::resolve::Origin::Line(index), "meaning") => Type::Meaning {
+                index: *index,
+                arguments: core::mem::take(&mut parts.0),
+            },
+            _ => return Err(Self::invalid()),
+        })
     }
     pub(crate) fn retain_root(
         &mut self,
