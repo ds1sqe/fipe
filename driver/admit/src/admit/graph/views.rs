@@ -65,7 +65,10 @@ impl<'a> CallableView<'a> {
     }
     /// A view with meanings only: nothing supplied, and no arguments,
     /// guards or captures.
-    const fn bare(source: ValueSource<'a>, meanings: Rc<Forest>) -> Self {
+    pub(super) const fn bare(
+        source: ValueSource<'a>,
+        meanings: Rc<Forest>,
+    ) -> Self {
         Self {
             source,
             meanings,
