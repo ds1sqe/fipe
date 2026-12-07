@@ -167,44 +167,45 @@ fn equivalent(
         meter.work(atom_cost(a) + atom_cost(b))?;
         match (a, b) {
             (Atom::Bounds(a), Atom::Bounds(b)) => {
-                if a.len() != b.len() {
+                if !same_elements(a, b, type_cost, meter)? {
                     return Ok(false);
-                }
-                let mut used = vec![false; b.len()];
-                for x in a {
-                    let mut found = None;
-                    for (i, y) in b.iter().enumerate() {
-                        meter.work(type_cost(x) + type_cost(y))?;
-                        if !used[i] && x == y {
-                            found = Some(i);
-                            break;
-                        }
-                    }
-                    let Some(i) = found else { return Ok(false) };
-                    used[i] = true;
                 }
             }
             (Atom::Obligations(a), Atom::Obligations(b)) => {
-                if a.len() != b.len() {
+                if !same_elements(a, b, obligation_cost, meter)? {
                     return Ok(false);
-                }
-                let mut used = vec![false; b.len()];
-                for x in a {
-                    let mut found = None;
-                    for (i, y) in b.iter().enumerate() {
-                        meter.work(obligation_cost(x) + obligation_cost(y))?;
-                        if !used[i] && x == y {
-                            found = Some(i);
-                            break;
-                        }
-                    }
-                    let Some(i) = found else { return Ok(false) };
-                    used[i] = true;
                 }
             }
             _ if a != b => return Ok(false),
             _ => {}
         }
+    }
+    Ok(true)
+}
+
+/// Whether `b` holds the elements of `a` in any order, each matched once.
+/// Each comparison is charged `cost(x) + cost(y)` before it is made.
+fn same_elements<T: PartialEq>(
+    a: &[T],
+    b: &[T],
+    cost: fn(&T) -> u64,
+    meter: &mut InterfaceMeter,
+) -> Result<bool, Error> {
+    if a.len() != b.len() {
+        return Ok(false);
+    }
+    let mut used = vec![false; b.len()];
+    for x in a {
+        let mut found = None;
+        for (i, y) in b.iter().enumerate() {
+            meter.work(cost(x) + cost(y))?;
+            if !used[i] && x == y {
+                found = Some(i);
+                break;
+            }
+        }
+        let Some(i) = found else { return Ok(false) };
+        used[i] = true;
     }
     Ok(true)
 }

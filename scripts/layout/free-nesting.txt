@@ -27,7 +27,6 @@ frontend/capture/src/capture/resources.rs assess_unit
 frontend/format/src/format/layout.rs bodies
 frontend/lowering/src/lowering/calls.rs declaration_arity
 frontend/semantic/src/infer/declare.rs check_declarations
-frontend/semantic/src/infer/interface/compatible.rs equivalent
 frontend/semantic/src/resolve.rs declared_resolver
 frontend/semantic/src/resolve.rs resolve_declared_catalog_mode
 frontend/semantic/src/resolve.rs top_bindings
