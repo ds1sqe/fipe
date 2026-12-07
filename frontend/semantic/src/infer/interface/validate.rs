@@ -8,16 +8,7 @@ use crate::{
     },
     meter::interface::{Error, InterfaceMeter},
 };
-use alloc::vec::Vec;
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one structural walk over every arena of a module"
-)]
-#[expect(
-    clippy::excessive_nesting,
-    reason = "nesting ratchet: restructure when this function is next changed"
-)]
 pub(super) fn validate(
     module: &ast::Module,
     index: usize,
@@ -37,26 +28,64 @@ pub(super) fn validate(
         return Err(invalid(index, module.span));
     }
     meter.work(module.span.end as u64)?;
-    let expr = |id: ExprId| {
-        module
-            .expr(id)
-            .map(|_| ())
-            .ok_or_else(|| invalid(index, module.span))
-    };
-    let pattern = |id: PatternId| {
-        module
-            .pattern(id)
-            .map(|_| ())
-            .ok_or_else(|| invalid(index, module.span))
-    };
-    let ty = |id: TypeId| {
-        module
-            .ty(id)
-            .map(|_| ())
-            .ok_or_else(|| invalid(index, module.span))
-    };
+    let ids = ModuleIds { module, index };
     meter.work(module.expressions.len() as u64)?;
     for expression in &module.expressions {
+        ids.expression_ids(expression, meter)?;
+    }
+    meter.work(module.patterns.len() as u64)?;
+    for p in &module.patterns {
+        ids.pattern_ids(p, meter)?;
+    }
+    meter.work(module.types.len() as u64)?;
+    for t in &module.types {
+        ids.type_ids(t, meter)?;
+    }
+    meter.work(module.entries.len() as u64)?;
+    for entry in &module.entries {
+        ids.entry_ids(entry, meter)?;
+    }
+    Ok(())
+}
+
+/// The module whose ids are checked against its own arenas, and the
+/// index its refusals name.
+struct ModuleIds<'a> {
+    module: &'a ast::Module,
+    index: usize,
+}
+
+impl ModuleIds<'_> {
+    /// The expression id is in its arena, else the module's refusal.
+    fn expr(&self, id: ExprId) -> Result<(), Error> {
+        self.module
+            .expr(id)
+            .map(|_| ())
+            .ok_or_else(|| invalid(self.index, self.module.span))
+    }
+
+    /// The pattern id is in its arena, else the module's refusal.
+    fn pattern(&self, id: PatternId) -> Result<(), Error> {
+        self.module
+            .pattern(id)
+            .map(|_| ())
+            .ok_or_else(|| invalid(self.index, self.module.span))
+    }
+
+    /// The type id is in its arena, else the module's refusal.
+    fn ty(&self, id: TypeId) -> Result<(), Error> {
+        self.module
+            .ty(id)
+            .map(|_| ())
+            .ok_or_else(|| invalid(self.index, self.module.span))
+    }
+
+    /// The ids one expression holds, each list charged before it is read.
+    fn expression_ids(
+        &self,
+        expression: &ast::Expr,
+        meter: &mut InterfaceMeter,
+    ) -> Result<(), Error> {
         match &expression.kind {
             ExprKind::Group(ids)
             | ExprKind::Block(ids)
@@ -64,48 +93,48 @@ pub(super) fn validate(
             | ExprKind::List(ids) => {
                 meter.work(ids.len() as u64)?;
                 for id in ids {
-                    expr(*id)?;
+                    self.expr(*id)?;
                 }
             }
             ExprKind::Outcome {
                 payload: Some(id), ..
             } => {
-                expr(*id)?;
+                self.expr(*id)?;
             }
             ExprKind::Instance { arguments, .. } => {
                 meter.work(arguments.len() as u64)?;
                 for id in arguments {
-                    ty(*id)?;
+                    self.ty(*id)?;
                 }
             }
             ExprKind::Record { fields, .. } => {
                 meter.work(fields.len() as u64)?;
                 for field in fields {
-                    expr(field.value)?;
+                    self.expr(field.value)?;
                 }
             }
             ExprKind::Call {
                 callee, arguments, ..
             } => {
-                expr(*callee)?;
+                self.expr(*callee)?;
                 meter.work(arguments.len() as u64)?;
                 for arg in arguments {
                     match arg.kind {
                         ast::ArgumentKind::Positional(id)
                         | ast::ArgumentKind::Flag {
                             value: Some(id), ..
-                        } => expr(id)?,
+                        } => self.expr(id)?,
                         ast::ArgumentKind::Flag { .. } => {}
                     }
                 }
             }
             ExprKind::Field { value, .. } | ExprKind::Not { value, .. } => {
-                expr(*value)?;
+                self.expr(*value)?;
             }
             ExprKind::Binary { left, right, .. }
             | ExprKind::Pipe { left, right, .. } => {
-                expr(*left)?;
-                expr(*right)?;
+                self.expr(*left)?;
+                self.expr(*right)?;
             }
             ExprKind::Bind {
                 pattern: p,
@@ -113,72 +142,78 @@ pub(super) fn validate(
                 value,
                 ..
             } => {
-                pattern(*p)?;
+                self.pattern(*p)?;
                 if let Some(id) = annotation {
-                    ty(*id)?;
+                    self.ty(*id)?;
                 }
-                expr(*value)?;
+                self.expr(*value)?;
             }
             ExprKind::With { value, body, .. } => {
-                expr(*value)?;
-                expr(*body)?;
+                self.expr(*value)?;
+                self.expr(*body)?;
             }
             ExprKind::If {
                 condition,
                 then_body,
                 else_body,
             } => {
-                expr(*condition)?;
-                expr(*then_body)?;
+                self.expr(*condition)?;
+                self.expr(*then_body)?;
                 if let Some(id) = else_body {
-                    expr(*id)?;
+                    self.expr(*id)?;
                 }
             }
             ExprKind::Arms(arms) => {
                 meter.work(arms.len() as u64)?;
                 for arm in arms {
-                    meter.work(arm.patterns.len() as u64)?;
-                    for id in &arm.patterns {
-                        pattern(*id)?;
-                    }
-                    if let Some(id) = arm.guard {
-                        expr(id)?;
-                    }
-                    expr(arm.body)?;
+                    self.arm_ids(arm, meter)?;
                 }
             }
             _ => {}
         }
+        Ok(())
     }
-    meter.work(module.patterns.len() as u64)?;
-    for p in &module.patterns {
-        match &p.kind {
+
+    /// The ids one pattern holds, each list charged before it is read.
+    fn pattern_ids(
+        &self,
+        pattern: &ast::Pattern,
+        meter: &mut InterfaceMeter,
+    ) -> Result<(), Error> {
+        match &pattern.kind {
             PatternKind::Constructor { payload, .. }
-            | PatternKind::Group(payload) => pattern(*payload)?,
-            PatternKind::Default { value, .. } => expr(*value)?,
+            | PatternKind::Group(payload) => self.pattern(*payload)?,
+            PatternKind::Default { value, .. } => self.expr(*value)?,
             PatternKind::Tuple(ids) | PatternKind::List(ids) => {
                 meter.work(ids.len() as u64)?;
                 for id in ids {
-                    pattern(*id)?;
+                    self.pattern(*id)?;
                 }
             }
             PatternKind::Outcome {
                 payload: Some(id), ..
-            } => pattern(*id)?,
+            } => self.pattern(*id)?,
             PatternKind::Record { fields, .. } => {
                 meter.work(fields.len() as u64)?;
                 for field in fields {
                     if let Some(id) = field.pattern {
-                        pattern(id)?;
+                        self.pattern(id)?;
                     }
                 }
             }
             _ => {}
         }
+        Ok(())
     }
-    meter.work(module.types.len() as u64)?;
-    for t in &module.types {
-        match &t.kind {
+
+    /// The ids one written type holds, each list charged before it is
+    /// read.
+    fn type_ids(
+        &self,
+        ty: &ast::Type,
+        meter: &mut InterfaceMeter,
+    ) -> Result<(), Error> {
+        match &ty.kind {
             TypeKind::Named { arguments, .. }
             | TypeKind::Sum(arguments)
             | TypeKind::Tuple(arguments)
@@ -186,46 +221,57 @@ pub(super) fn validate(
             | TypeKind::Either(arguments) => {
                 meter.work(arguments.len() as u64)?;
                 for id in arguments {
-                    ty(*id)?;
+                    self.ty(*id)?;
                 }
             }
             TypeKind::Array { element, length } => {
-                ty(*element)?;
-                ty(*length)?;
+                self.ty(*element)?;
+                self.ty(*length)?;
             }
-            TypeKind::Not(id) => ty(*id)?,
+            TypeKind::Not(id) => self.ty(*id)?,
             TypeKind::Function { parameter, result } => {
-                ty(*parameter)?;
-                ty(*result)?;
+                self.ty(*parameter)?;
+                self.ty(*result)?;
             }
             TypeKind::Qualified {
                 constraints,
                 ty: id,
             } => {
-                ty(*id)?;
+                self.ty(*id)?;
                 meter.work(constraints.len() as u64)?;
                 for c in constraints {
                     match c.kind {
-                        ast::ConstraintKind::Named { class, .. } => ty(class)?,
-                        ast::ConstraintKind::Member { ty: id, .. } => ty(id)?,
+                        ast::ConstraintKind::Named { class, .. } => {
+                            self.ty(class)?;
+                        }
+                        ast::ConstraintKind::Member { ty: id, .. } => {
+                            self.ty(id)?;
+                        }
                     }
                 }
             }
             TypeKind::Labeled {
                 ty: id, default, ..
             } => {
-                ty(*id)?;
+                self.ty(*id)?;
                 if let Some(id) = default {
-                    expr(*id)?;
+                    self.expr(*id)?;
                 }
             }
             _ => {}
         }
+        Ok(())
     }
-    meter.work(module.entries.len() as u64)?;
-    for entry in &module.entries {
+
+    /// One entry: a line's expression, a `use`'s names, a `declare`'s
+    /// type, or a type or impl item's ids.
+    fn entry_ids(
+        &self,
+        entry: &Entry,
+        meter: &mut InterfaceMeter,
+    ) -> Result<(), Error> {
         match entry {
-            Entry::Line(id) => expr(*id)?,
+            Entry::Line(id) => self.expr(*id)?,
             Entry::Item(item) => match &item.kind {
                 ItemKind::Use { names } => {
                     meter.work(names.len() as u64)?;
@@ -233,11 +279,11 @@ pub(super) fn validate(
                         if name.segments.is_empty()
                             || name.parts.len() != name.segments.len()
                         {
-                            return Err(invalid(index, item.span));
+                            return Err(invalid(self.index, item.span));
                         }
                     }
                 }
-                ItemKind::Declare { ty: id, .. } => ty(*id)?,
+                ItemKind::Declare { ty: id, .. } => self.ty(*id)?,
                 ItemKind::Type {
                     parameters,
                     base,
@@ -245,85 +291,128 @@ pub(super) fn validate(
                     limits,
                     ..
                 } => {
-                    meter.work(parameters.len() as u64)?;
-                    for p in parameters {
-                        if let Some(id) = p.bound {
-                            ty(id)?;
-                        }
-                        if let Some(id) = p.default {
-                            ty(id)?;
-                        }
-                    }
-                    if let Some(id) = base {
-                        ty(*id)?;
-                    }
-                    meter.work(members.as_ref().map_or(0, Vec::len) as u64)?;
-                    for member in members.iter().flatten() {
-                        match member {
-                            ast::Member::Field(field) => {
-                                ty(field.ty)?;
-                                if let Some(id) = field.default {
-                                    expr(id)?;
-                                }
-                            }
-                            ast::Member::Constructor { fields, .. } => {
-                                meter.work(fields.len() as u64)?;
-                                for field in fields {
-                                    ty(field.ty)?;
-                                    if let Some(id) = field.default {
-                                        expr(id)?;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    meter.work(limits.len() as u64)?;
-                    for limit in limits {
-                        match limit {
-                            ast::Limit::Test(id) => expr(*id)?,
-                            ast::Limit::Member { ty: id, .. } => ty(*id)?,
-                        }
-                    }
+                    self.type_item_ids(
+                        parameters,
+                        *base,
+                        members.as_deref(),
+                        limits,
+                        meter,
+                    )?;
                 }
                 ItemKind::Impl {
                     target,
                     claim,
                     members,
                 } => {
-                    ty(*target)?;
-                    if let Some(id) = claim {
-                        ty(*id)?;
-                    }
-                    meter.work(members.len() as u64)?;
-                    for member in members {
-                        match member {
-                            ast::ImplMember::Named {
-                                annotation,
-                                value,
-                                ..
-                            } => {
-                                if let Some(id) = annotation {
-                                    ty(*id)?;
-                                }
-                                if let Some(id) = value {
-                                    expr(*id)?;
-                                }
-                            }
-                            ast::ImplMember::Constructor { arm, .. } => {
-                                meter.work(arm.patterns.len() as u64)?;
-                                for id in &arm.patterns {
-                                    pattern(*id)?;
-                                }
-                                if let Some(id) = arm.guard {
-                                    expr(id)?;
-                                }
-                                expr(arm.body)?;
-                            }
-                        }
-                    }
+                    self.impl_item_ids(*target, *claim, members, meter)?;
                 }
             },
         }
+        Ok(())
     }
-    Ok(())
+
+    /// A type item's parameter bounds and defaults, base, members and
+    /// limits, each list charged before it is read.
+    fn type_item_ids(
+        &self,
+        parameters: &[ast::TypeParameter],
+        base: Option<TypeId>,
+        members: Option<&[ast::Member]>,
+        limits: &[ast::Limit],
+        meter: &mut InterfaceMeter,
+    ) -> Result<(), Error> {
+        meter.work(parameters.len() as u64)?;
+        for p in parameters {
+            if let Some(id) = p.bound {
+                self.ty(id)?;
+            }
+            if let Some(id) = p.default {
+                self.ty(id)?;
+            }
+        }
+        if let Some(id) = base {
+            self.ty(id)?;
+        }
+        meter.work(members.map_or(0, <[ast::Member]>::len) as u64)?;
+        for member in members.into_iter().flatten() {
+            match member {
+                ast::Member::Field(field) => self.field_ids(field)?,
+                ast::Member::Constructor { fields, .. } => {
+                    meter.work(fields.len() as u64)?;
+                    for field in fields {
+                        self.field_ids(field)?;
+                    }
+                }
+            }
+        }
+        meter.work(limits.len() as u64)?;
+        for limit in limits {
+            match limit {
+                ast::Limit::Test(id) => self.expr(*id)?,
+                ast::Limit::Member { ty: id, .. } => self.ty(*id)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// An impl's target, claim and members, the members charged before
+    /// they are read.
+    fn impl_item_ids(
+        &self,
+        target: TypeId,
+        claim: Option<TypeId>,
+        members: &[ast::ImplMember],
+        meter: &mut InterfaceMeter,
+    ) -> Result<(), Error> {
+        self.ty(target)?;
+        if let Some(id) = claim {
+            self.ty(id)?;
+        }
+        meter.work(members.len() as u64)?;
+        for member in members {
+            match member {
+                ast::ImplMember::Named {
+                    annotation, value, ..
+                } => {
+                    if let Some(id) = annotation {
+                        self.ty(*id)?;
+                    }
+                    if let Some(id) = value {
+                        self.expr(*id)?;
+                    }
+                }
+                ast::ImplMember::Constructor { arm, .. } => {
+                    self.arm_ids(arm, meter)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// An arm's patterns, charged before they are read, then its guard
+    /// and body.
+    fn arm_ids(
+        &self,
+        arm: &ast::Arm,
+        meter: &mut InterfaceMeter,
+    ) -> Result<(), Error> {
+        meter.work(arm.patterns.len() as u64)?;
+        for id in &arm.patterns {
+            self.pattern(*id)?;
+        }
+        if let Some(id) = arm.guard {
+            self.expr(id)?;
+        }
+        self.expr(arm.body)?;
+        Ok(())
+    }
+
+    /// A field's type and default.
+    fn field_ids(&self, field: &ast::Field) -> Result<(), Error> {
+        self.ty(field.ty)?;
+        if let Some(id) = field.default {
+            self.expr(id)?;
+        }
+        Ok(())
+    }
 }
