@@ -1,6 +1,10 @@
 //! A fixed encoded record. Checked resource identities never grant native access.
 use crate::buffer::{Accounting, Book, Charge, Dimension, Ledger, Limits};
 use crate::work::Site;
+use fipe_io::AccountingError;
+#[cfg(test)]
+#[cfg(feature = "runner")]
+use fipe_semantic::decl;
 use fipe_value::value::{
     resource::{ResourceDomain, ResourceType},
     Value,
@@ -15,6 +19,7 @@ use std::{
     },
 };
 
+#[cfg_attr(not(feature = "runner"), expect(dead_code))]
 pub(crate) const API: &str = "pub type resource Record\npub type resource Field\npub type resource Schema\npub record: String -> Record\npub field: Record -> String -> Field\npub read: Field -> Integer\npub write: Field -> Integer -> ()\npub schema: Record -> Schema\npub request_schema: Record -> Schema\npub request_field: Field -> Field\npub read_schema: Schema -> String -> Integer\npub get: Record -> Integer\npub set: Record -> Integer -> ()\npub load: Record -> Integer\npub store: Record -> Integer -> ()\npub fetch_add: Record -> Integer -> Integer";
 use crate::work::DataOp;
 const HARD: usize = 4;
@@ -81,16 +86,14 @@ impl MetadataLimits {
 }
 /// Opaque source declarations do not establish a runtime length.
 #[cfg(test)]
+#[cfg(feature = "runner")]
 fn declared_length(
-    namespace: &fipe_semantic::decl::Namespace,
+    namespace: &decl::Namespace,
     name: &str,
 ) -> std::result::Result<usize, MetadataError> {
     match namespace.ty(name) {
         Some(decl)
-            if matches!(
-                decl.kind,
-                fipe_semantic::decl::Kind::Type { opaque: true, .. }
-            ) =>
+            if matches!(decl.kind, decl::Kind::Type { opaque: true, .. }) =>
         {
             Err(MetadataError::Unknown)
         }
@@ -104,8 +107,8 @@ fn declared_length(
 type Result<T> = std::result::Result<T, DataError>;
 fn charge(book: &Book, amounts: &[(Dimension, u64)]) -> Result<Charge> {
     Charge::reserve(book, None, amounts).map_err(|e| match e {
-        fipe_io::AccountingError::Budget(d) => DataError::Budget(d),
-        fipe_io::AccountingError::Exhausted => DataError::Exhausted,
+        AccountingError::Budget(d) => DataError::Budget(d),
+        AccountingError::Exhausted => DataError::Exhausted,
     })
 }
 // Independent grants, one per right.
@@ -128,6 +131,7 @@ pub enum FieldId {
     Tag,
 }
 impl FieldId {
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     fn named(name: &str) -> Result<Self> {
         match name {
             "counter" => Ok(Self::Counter),
@@ -135,6 +139,7 @@ impl FieldId {
             _ => Err(DataError::Unsupported),
         }
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     const fn name(self) -> &'static str {
         match self {
             Self::Counter => "counter",
@@ -310,6 +315,7 @@ struct Provider {
     identity: Arc<()>,
     limits: DataLimits,
     book: Book,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     observations: Arc<AtomicUsize>,
     #[cfg(test)]
     gate: Mutex<Option<Arc<TestGate>>>,
@@ -408,6 +414,7 @@ impl RecordState {
     fn write(&mut self, offset: usize, value: i64) {
         self.bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     fn fields(&self) -> [FieldSchema; 2] {
         let ids = match self.order {
             FieldOrder::CounterTag => [FieldId::Counter, FieldId::Tag],
@@ -719,23 +726,35 @@ struct Binding {
     name: String,
     attachment: Attachment,
     revision: u64,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     record: Option<(u64, ResourceType)>,
 }
 pub(crate) struct FieldEntry {
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     access: Access,
     binding: usize,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     binding_revision: u64,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     source: u64,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     schema: u64,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     data: u64,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     field: FieldSchema,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     layout: RecordLayout,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     read: bool,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     write: bool,
     _charge: Charge,
 }
 struct FieldSlot {
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     id: u64,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     witness: ResourceType,
     entry: Rc<FieldEntry>,
 }
@@ -746,12 +765,18 @@ struct SchemaSlot {
     observation: SchemaObservation,
 }
 pub(crate) struct MetadataSubject {
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     generation: u64,
     binding: usize,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     revision: u64,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     provider: Arc<()>,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     witness: ResourceType,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     field: Option<(bool, bool)>,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     id: u64,
     reserved: Cell<bool>,
 }
@@ -764,6 +789,7 @@ impl MetadataSubject {
 pub(crate) struct Registry {
     domain: ResourceDomain,
     generation: u64,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     next: u64,
     bindings: Vec<Binding>,
     fields: Vec<FieldSlot>,
@@ -784,6 +810,7 @@ impl Default for Registry {
     }
 }
 impl Registry {
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     fn reserved(&self, provider: Option<&Arc<()>>) -> usize {
         self.reservations
             .iter()
@@ -800,6 +827,7 @@ impl Registry {
         clippy::suspicious_operation_groupings,
         clippy::too_many_lines
     )]
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(crate) fn capture_metadata(
         &mut self,
         kind: MetadataKind,
@@ -915,6 +943,7 @@ impl Registry {
         }
         Ok((subject, observation, field.map(|(_, f)| f.field.id)))
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(crate) fn publish_metadata(
         &mut self,
         subject: &MetadataSubject,
@@ -982,6 +1011,7 @@ impl Registry {
     pub(crate) const fn exhaust_generation_for_test(&mut self) {
         self.generation = u64::MAX;
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(crate) fn preflight_reset(&self) -> Result<()> {
         next(self.generation)?;
         for b in &self.bindings {
@@ -989,6 +1019,7 @@ impl Registry {
         }
         Ok(())
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(crate) fn reset(&mut self) {
         self.generation += 1;
         self.next = 0;
@@ -1067,6 +1098,7 @@ impl Registry {
         }
         Ok(())
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     fn key(&self, ty: &ResourceType, id: u64, kind: u8) -> Value {
         let mut key = Vec::with_capacity(17);
         key.push(kind);
@@ -1094,6 +1126,7 @@ impl Registry {
             r.resource_type().clone(),
         ))
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     fn record(&self, value: &Value) -> Result<usize> {
         let (id, ty) = self.decode(value, 0)?;
         let i = self
@@ -1106,6 +1139,7 @@ impl Registry {
         }
         Ok(i)
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     fn field(&self, value: &Value) -> Result<Rc<FieldEntry>> {
         let (id, ty) = self.decode(value, 1)?;
         let slot = self
@@ -1149,6 +1183,7 @@ impl Registry {
         let (access, obs) = self.schema(value)?;
         Ok(Operation::Observe(access, obs))
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     fn issue(&mut self) -> Result<u64> {
         let id = next(self.next)?;
         self.next = id;
@@ -1157,6 +1192,7 @@ impl Registry {
     // One dispatch over the data members; `b`/`p`/`s` name binding,
     // provider and state in every arm.
     #[allow(clippy::many_single_char_names, clippy::too_many_lines)]
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(crate) fn prepare(
         &mut self,
         op: DataOp,
@@ -1350,6 +1386,7 @@ impl Registry {
         }
     }
 }
+#[cfg_attr(not(feature = "runner"), expect(dead_code))]
 fn integer(value: &Value) -> Result<i64> {
     match value {
         Value::Int(n) => Ok(*n),
@@ -1378,16 +1415,25 @@ fn schema_check(
 }
 #[derive(Clone, Copy)]
 pub(crate) enum Row {
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     Get,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     Set,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     Load,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     Store,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     Add,
 }
 pub(crate) enum Operation {
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     Value(Value),
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     Field(Rc<FieldEntry>, Option<Value>),
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     Row(Access, Row, Option<Value>),
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     SchemaRead(Access, SchemaObservation, String),
     Observe(Access, SchemaObservation),
 }
@@ -1403,6 +1449,7 @@ impl Operation {
         }
         Ok(o)
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(crate) fn run(self) -> Result<Value> {
         match self {
             Self::Value(v) => Ok(v),
@@ -1475,6 +1522,7 @@ impl Operation {
         }
     }
 }
+#[cfg_attr(not(feature = "runner"), expect(dead_code))]
 struct FieldLease {
     provider: SharedRecord,
     offset: usize,
@@ -1484,6 +1532,7 @@ struct FieldLease {
     attempted: bool,
 }
 impl FieldEntry {
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     fn lease(&self, value: Option<&Value>) -> Result<FieldLease> {
         let write = value.is_some();
         let mut s = self.access.provider.lock()?;
@@ -1520,6 +1569,7 @@ impl FieldEntry {
     }
 }
 impl FieldLease {
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     fn read(mut self) -> Result<i64> {
         if self.write {
             return Err(DataError::Type);
@@ -1531,6 +1581,7 @@ impl FieldLease {
         self.attempted = true;
         Ok(n)
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     fn write(mut self, n: i64) -> Result<()> {
         if !self.write {
             return Err(DataError::Type);
@@ -1582,10 +1633,12 @@ impl FieldLease {
 // test keeps one complete protocol scenario and its assertions together.
 #[allow(clippy::many_single_char_names, clippy::too_many_lines)]
 #[cfg(test)]
+#[cfg(feature = "runner")]
 mod tests;
 
 // Short names track Context, checked code, execution and metadata ticket.
 // Each test keeps the complete source-association scenario together.
 #[allow(clippy::many_single_char_names, clippy::too_many_lines)]
 #[cfg(test)]
+#[cfg(feature = "runner")]
 mod metadata_source_tests;

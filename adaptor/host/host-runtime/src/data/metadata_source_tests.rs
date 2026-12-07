@@ -17,6 +17,7 @@ use fipe_semantic::{
     decl::{Declarations, Kind},
     resolve::Origin,
 };
+use fipe_value::value;
 use std::rc::Rc;
 
 #[test]
@@ -69,9 +70,7 @@ fn delayed_reorder_bytes_and_matching_poison_leave_no_result_entry() {
         };
         assert_eq!(
             f.reason,
-            fipe_value::value::Reason::Host(
-                if poison { "Failed" } else { "Stale" }.into()
-            )
+            value::Reason::Host(if poison { "Failed" } else { "Stale" }.into())
         );
         assert_eq!(f.span, history.site().span);
         let p = c.prepare("data.schema (data.record \"r\")").unwrap();

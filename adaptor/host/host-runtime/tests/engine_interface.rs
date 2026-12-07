@@ -6,6 +6,7 @@ use fipe_host_runtime::{
         Refusal, ScopedProgress, Selection, TaskEnd, TimeGroups, Withheld,
     },
 };
+use fipe_library::library;
 use fipe_library::library::time::SOURCES;
 use fipe_value::value::Value;
 
@@ -194,8 +195,7 @@ fn unknown_sources_refuse_at_construction_and_preparation() {
 
 #[test]
 fn known_sources_are_reused_and_duplicate_names_refuse() {
-    const DUPLICATES: &[fipe_library::library::Source<'static>] =
-        &[SOURCES[0], SOURCES[0]];
+    const DUPLICATES: &[library::Source<'static>] = &[SOURCES[0], SOURCES[0]];
     let mut context = context("use std.time");
     let mut host = host();
     for _ in 0..2 {

@@ -18,6 +18,7 @@ impl Caller {
         })
     }
     /// Refuse new starts; accepted charges keep the Book alive.
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(crate) fn close(&self) {
         self.open.set(false);
     }
@@ -30,7 +31,8 @@ impl Caller {
 ///
 /// Clones and reacquisitions share the caller's two Books; nothing refills
 /// them, and a reset does not either. Use [`Host::budget`] for the
-/// standalone caller and [`crate::work::Scope::budget`] for a scope.
+/// standalone caller and, with `runner`, `crate::work::Scope::budget`
+/// for a scope.
 #[derive(Clone)]
 pub struct Budget {
     host: ResourceDomain,
@@ -94,5 +96,6 @@ impl Budget {
 }
 
 #[cfg(test)]
+#[cfg(feature = "runner")]
 #[path = "budget_tests.rs"]
 mod tests;

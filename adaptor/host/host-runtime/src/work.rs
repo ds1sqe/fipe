@@ -2,6 +2,8 @@
 pub use crate::buffer::{Accounting, Dimension, Limits, Snapshot};
 use crate::buffer::{Book, Charge, Ledger};
 use crate::io::{Budget, Caller, Kind};
+use fipe_io::AccountingError;
+use fipe_value::value;
 #[cfg(feature = "native-io")]
 mod native_io;
 #[cfg(feature = "native-io")]
@@ -9,18 +11,24 @@ pub use native_io::*;
 #[cfg(feature = "data")]
 mod data;
 use crate::time::{ClockSource, Due, Error as ClockError, Reading, WallSource};
+#[cfg(feature = "runner")]
 mod time;
 mod timer;
 #[cfg(feature = "data")]
 pub use data::*;
 use std::time::Duration;
 pub use timer::Sleep;
+#[cfg(feature = "runner")]
 mod context;
+#[cfg(feature = "runner")]
 mod interface;
+#[cfg(feature = "runner")]
 mod routing;
+#[cfg(feature = "runner")]
 mod scope;
 use crate::time::ClockDomain;
 pub use crate::time::TimeGroups;
+#[cfg(feature = "runner")]
 pub use context::{Checked, Context, Execution};
 use fipe_base::token::Span;
 use fipe_embed::embed::run::Fault;
@@ -28,10 +36,13 @@ use fipe_value::value::{
     resource::{ResourceDomain, ResourceType},
     Value,
 };
+#[cfg(feature = "runner")]
 pub use interface::{IoGroups, Selection, Withheld};
-#[cfg(feature = "data")]
+#[cfg(all(feature = "data", feature = "runner"))]
 pub use routing::data::{MetadataPublishError, MetadataTicket};
+#[cfg(feature = "runner")]
 pub use routing::{Observer, Progress};
+#[cfg(feature = "runner")]
 pub use scope::*;
 use std::{
     cell::RefCell,
@@ -67,13 +78,11 @@ pub enum Refusal {
     Clock,
     Budget(Dimension),
 }
-impl From<fipe_io::AccountingError> for Refusal {
-    fn from(error: fipe_io::AccountingError) -> Self {
+impl From<AccountingError> for Refusal {
+    fn from(error: AccountingError) -> Self {
         match error {
-            fipe_io::AccountingError::Exhausted => Self::Exhausted,
-            fipe_io::AccountingError::Budget(dimension) => {
-                Self::Budget(dimension)
-            }
+            AccountingError::Exhausted => Self::Exhausted,
+            AccountingError::Budget(dimension) => Self::Budget(dimension),
         }
     }
 }
@@ -156,7 +165,7 @@ impl Site {
         Fault {
             span: self.span,
             namespace: self.namespace,
-            reason: fipe_value::value::Reason::Host(format!("{error:?}")),
+            reason: value::Reason::Host(format!("{error:?}")),
         }
     }
 }
@@ -250,7 +259,8 @@ impl Host {
         host.state.borrow_mut().caller = Some(Caller::new(caller));
         Ok(host)
     }
-    /// Acquire the standalone caller's io budget; scopes use [`Scope::budget`].
+    /// Acquire the standalone caller's io budget. With `runner`, scopes
+    /// use `Scope::budget`.
     pub fn budget(&self) -> Result<Budget, Kind> {
         let state = self.state.borrow();
         Budget::acquire(
@@ -392,6 +402,7 @@ impl Retirement {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "runner"), expect(dead_code))]
 pub(crate) enum DataOp {
     Record,
     Field,
@@ -441,14 +452,15 @@ use state::State;
 // Short names track Context, Host, streams and Work. Each test keeps
 // one complete Work protocol scenario and its assertions together.
 #[allow(clippy::many_single_char_names, clippy::too_many_lines)]
-#[cfg(all(test, feature = "native-io"))]
+#[cfg(all(test, feature = "native-io", feature = "runner"))]
 mod tests;
 
 // Short names track record, Context, Host, execution and request. Each
 // test keeps one complete metadata protocol scenario together.
 #[allow(clippy::many_single_char_names, clippy::too_many_lines)]
-#[cfg(all(test, feature = "data"))]
+#[cfg(all(test, feature = "data", feature = "runner"))]
 mod metadata_protocol_tests;
 
 #[cfg(test)]
+#[cfg(feature = "runner")]
 mod common_tests;

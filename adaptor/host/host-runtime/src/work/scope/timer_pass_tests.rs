@@ -3,6 +3,7 @@ use crate::{
     time::ClockSource,
     work::{Selection, TimeGroups, Withheld},
 };
+use fipe_library::library;
 use std::{os::unix::net::UnixStream, time::Instant};
 
 #[test]
@@ -18,7 +19,7 @@ fn mixed_timer_and_read_dispatch_honors_both_pass_allowances() {
             work: Some(Withheld(&[])),
             ..Selection::default()
         },
-        fipe_library::library::time::SOURCES,
+        library::time::SOURCES,
         "use std.time\nuse app.work",
     )
     .unwrap();

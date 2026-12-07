@@ -1,5 +1,6 @@
 use super::super::*;
 use crate::work::{Context, Host, Progress};
+use fipe_value::value;
 use std::time::Duration;
 
 // Each checked session line costs seconds in a debug build (worker
@@ -36,7 +37,7 @@ pub(super) fn refusal(p: Progress, name: &str) {
     let Progress::Done(Err(f)) = p else {
         panic!("expected {name}")
     };
-    assert_eq!(f.reason, fipe_value::value::Reason::Host(name.into()));
+    assert_eq!(f.reason, value::Reason::Host(name.into()));
 }
 pub(super) fn setup(
     limits: DataLimits,

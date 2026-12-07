@@ -1,3 +1,4 @@
+//! Sleep routing, pending timer answers and timer cancellation.
 use super::{Association, Observer, Pending, Route, Running};
 use crate::time::Failure;
 use crate::work::interface::Call;

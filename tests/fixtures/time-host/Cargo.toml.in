@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 fipe = { version = "=0.2.3-dev", default-features = false }
-fipe-host-runtime = { version = "=0.2.3-dev", default-features = false }
+fipe-host-runtime = { version = "=0.2.3-dev", default-features = false, features = ["runner"] }
 
 [lints.rust]
 unsafe_code = "forbid"

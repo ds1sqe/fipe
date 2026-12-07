@@ -78,24 +78,33 @@ impl WorkReport {
 }
 pub(super) struct ViewEntry {
     pub(super) name: String,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) view: View,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) witness: Option<ResourceType>,
     pub(super) granted: bool,
 }
 pub(super) enum Provider {
-    File { owner: Box<Owner>, path: PathBuf },
+    File {
+        owner: Box<Owner>,
+        #[cfg_attr(not(feature = "runner"), expect(dead_code))]
+        path: PathBuf,
+    },
     Stream(Option<UnixStream>),
 }
 pub(super) struct Endpoint {
     pub(super) name: String,
     pub(super) provider: Provider,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) witness: Option<ResourceType>,
     pub(super) start_granted: bool,
     pub(super) closed: bool,
     pub(super) busy: bool,
 }
 pub(super) enum NativeJob {
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     File(ReadJob),
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     Stream { stream: UnixStream, bytes: [u8; 3] },
 }
 pub(super) struct ReadWork {
@@ -131,6 +140,10 @@ pub(super) struct NativeState {
     pub(super) endpoints: Vec<Endpoint>,
     pub(super) observers: Vec<Weak<()>>,
     pub(super) observe_granted: bool,
+    #[cfg_attr(
+        not(any(feature = "runner", feature = "test-support")),
+        expect(dead_code)
+    )]
     pub(super) fail_setup: bool,
     pub(super) views: Vec<ViewEntry>,
 }
@@ -359,6 +372,7 @@ impl State {
         self.native.endpoints[work.kind.read().expect("read entry").endpoint]
             .busy = false;
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) fn deliver(
         &mut self,
         i: usize,
@@ -381,6 +395,7 @@ impl State {
         self.operations.works[i].status.deliveries += 1;
         terminal_value(terminal)
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) fn key(&self, witness: &ResourceType, slot: u64) -> Value {
         let mut key = self.generation.to_le_bytes().to_vec();
         key.extend(slot.to_le_bytes());
@@ -405,6 +420,7 @@ impl State {
         }
         Ok(i)
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) fn acquire(
         &mut self,
         name: &str,
@@ -438,6 +454,7 @@ impl State {
         endpoint.witness = Some(witness.clone());
         Ok(self.key(witness, i as u64))
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) fn start(
         &mut self,
         value: &Value,
@@ -449,6 +466,7 @@ impl State {
     }
     // One admission sequence: each refusal comes before the first effect.
     #[allow(clippy::too_many_lines)]
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) fn start_into(
         &mut self,
         value: &Value,
@@ -851,6 +869,7 @@ impl Host {
     }
 }
 
+#[cfg_attr(not(feature = "runner"), expect(dead_code))]
 fn terminal_value(terminal: Terminal) -> Result<Value, String> {
     match terminal {
         Terminal::Text(text) => Ok(Value::text(&text)),

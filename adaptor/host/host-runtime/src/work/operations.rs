@@ -34,6 +34,7 @@ impl Control {
 pub(super) enum WorkKind {
     Timer(Box<Timer>),
     #[cfg(feature = "native-io")]
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     Read(ReadWork),
 }
 #[cfg(feature = "native-io")]
@@ -48,6 +49,7 @@ impl WorkKind {
 
 impl WorkKind {
     #[cfg_attr(not(feature = "native-io"), allow(clippy::unnecessary_wraps))]
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) fn timer(&self) -> Option<&Timer> {
         match self {
             Self::Timer(timer) => Some(timer.as_ref()),
@@ -75,6 +77,7 @@ pub(super) struct Work {
     pub(super) job: Option<Job>,
     pub(super) control: Rc<RefCell<Control>>,
     pub(super) scope: Option<u64>,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) task: Option<u64>,
     pub(super) charge: Option<Charge>,
 }
@@ -155,6 +158,7 @@ pub(super) struct Debt {
     pub(super) job: DebtJob,
     pub(super) control: Rc<RefCell<Control>>,
     pub(super) charge: Option<Charge>,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) scope: Option<u64>,
 }
 impl Debt {
@@ -272,6 +276,7 @@ impl State {
                 .filter(|w| w.job.is_some())
                 .count()
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) fn scope_physical(&self, scope: u64) -> usize {
         self.operations
             .works
@@ -397,6 +402,7 @@ impl State {
             }
         }
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) fn begin_pass(&mut self, attempts: usize) {
         self.pass_attempts = Some(attempts);
         self.operations.pass_started.fill(false);

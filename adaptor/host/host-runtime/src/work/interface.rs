@@ -5,11 +5,13 @@ use super::time::TimeReply;
 use super::{DataOp, Rc, Refusal, Span, TimeGroups, Value};
 use fipe_admit::admit::CheckedMachine;
 use fipe_base::meter::{interface::Limits as InterfaceLimits, ProfileLimits};
+use fipe_host_contract::declarations;
 use fipe_host_contract::{
     profile::{Entry as Handler, Profile, Transport},
     Interface,
 };
 use fipe_semantic::decl::Declarations;
+use fipe_semantic::resolve;
 use fipe_value::value::resource::{ResourceStep, ResourceType};
 
 /// Canonical facets installed in a context. `None` omits a facet entirely.
@@ -184,16 +186,12 @@ pub(super) type WorkProfile = Profile<'static, (), Call>;
 pub(super) fn declarations(selection: &Selection<'_>) -> Declarations {
     let mut declarations = Declarations::new();
     if selection.time.is_some() {
-        for &(namespace, text) in
-            fipe_host_contract::declarations::time::DECLARATIONS
-        {
+        for &(namespace, text) in declarations::time::DECLARATIONS {
             declarations.module(namespace, text).unwrap();
         }
     }
     if selection.io.is_some() {
-        for &(namespace, text) in
-            fipe_host_contract::declarations::io::DECLARATIONS
-        {
+        for &(namespace, text) in declarations::io::DECLARATIONS {
             declarations.module(namespace, text).unwrap();
         }
     }
@@ -221,9 +219,7 @@ pub(super) fn profile(
         .iter()
         .enumerate()
         .filter_map(|(selector, source)| {
-            let fipe_semantic::resolve::Origin::Host(namespace) =
-                &source.member.origin
-            else {
+            let resolve::Origin::Host(namespace) = &source.member.origin else {
                 return None;
             };
             let label = source.member.name.as_str();

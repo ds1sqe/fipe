@@ -1,4 +1,7 @@
 use super::*;
+use fipe_embed::embed;
+use fipe_semantic::decl;
+use fipe_session::session;
 #[test]
 fn poisoned_native_storage_still_retires() {
     let owner = Owner::new(PathBuf::from("never-open"), Ownership::Session);
@@ -32,14 +35,12 @@ fn poisoned_native_storage_still_retires() {
 fn injected_spawn_refusal_retires_buffer_and_preserves_file() {
     let mut owner = Owner::new(PathBuf::from("/dev/null"), Ownership::Session);
     owner.grant_read(true);
-    let mut declarations = fipe_semantic::decl::Declarations::new();
+    let mut declarations = decl::Declarations::new();
     declarations
         .module("io", "pub type resource File\npub acquire: () -> File")
         .unwrap();
-    let mut session = fipe_session::session::Session::new(declarations);
-    let fipe_embed::embed::Outcome::Done(report) =
-        session.line("io.acquire ()")
-    else {
+    let mut session = session::Session::new(declarations);
+    let embed::Outcome::Done(report) = session.line("io.acquire ()") else {
         panic!("checked File witness");
     };
     let witness =
@@ -95,14 +96,12 @@ fn unavailable_proc_diagnostic_does_not_strand_a_real_read() {
         Err(io::Error::from(io::ErrorKind::PermissionDenied)),
         -1,
     );
-    let mut declarations = fipe_semantic::decl::Declarations::new();
+    let mut declarations = decl::Declarations::new();
     declarations
         .module("io", "pub type resource File\npub acquire: () -> File")
         .unwrap();
-    let mut session = fipe_session::session::Session::new(declarations);
-    let fipe_embed::embed::Outcome::Done(report) =
-        session.line("io.acquire ()")
-    else {
+    let mut session = session::Session::new(declarations);
+    let embed::Outcome::Done(report) = session.line("io.acquire ()") else {
         panic!("checked File witness");
     };
     let witness =

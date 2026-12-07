@@ -173,7 +173,8 @@ alone, set `default-features = false` on the `fipe` dependency.
 `fipe-host` uses `fipe-host-contract`, `fipe-host-runtime` and pipeline
 crates directly.
 `fipe-host-runtime` uses `fipe-host-contract`, `fipe-io` and pipeline
-crates directly.
+crates directly; its checked work runner, and the pipeline crates only that
+runner needs, are behind its off-by-default `runner` feature.
 The `fipe-program` facade, `fipe-codegen-core`, both code generators,
 `fipe-dap`, `fipe-ffi`, `fipe-lsp`, `fipe-native`,
 `fipe-native-runtime`, `fipe-repl` and `fipe-repl-core` name pipeline crates

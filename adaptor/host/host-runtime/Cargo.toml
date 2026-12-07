@@ -11,28 +11,58 @@ include = ["/src/**", "/README.md", "/LICENSE-*"]
 [features]
 # With default features off, consumers get only the common engine and clock.
 default = ["native-io", "data"]
-native-io = []
-data = []
+native-io = ["dep:fipe-host-contract"]
+data = ["dep:fipe-host-contract"]
 test-support = []
+runner = [
+    "dep:fipe-admit",
+    "dep:fipe-ast",
+    "dep:fipe-check",
+    "dep:fipe-hir",
+    "dep:fipe-host-contract",
+    "dep:fipe-lex",
+    "dep:fipe-library",
+    "dep:fipe-parse",
+    "dep:fipe-semantic",
+]
 
 [dependencies]
-fipe-admit.workspace = true
-fipe-ast.workspace = true
+fipe-admit = { workspace = true, optional = true }
+fipe-ast = { workspace = true, optional = true }
 fipe-base.workspace = true
-fipe-check.workspace = true
+fipe-check = { workspace = true, optional = true }
 fipe-embed.workspace = true
-fipe-hir.workspace = true
-fipe-host-contract.workspace = true
+fipe-hir = { workspace = true, optional = true }
+fipe-host-contract = { workspace = true, optional = true }
 fipe-io = { workspace = true, features = ["std"] }
-fipe-lex.workspace = true
-fipe-library.workspace = true
-fipe-parse.workspace = true
-fipe-semantic.workspace = true
+fipe-lex = { workspace = true, optional = true }
+fipe-library = { workspace = true, optional = true }
+fipe-parse = { workspace = true, optional = true }
+fipe-semantic = { workspace = true, optional = true }
 fipe-value.workspace = true
 
 [dev-dependencies]
 fipe-analysis.workspace = true
+# Path-only, so packaging drops it: the package's own tests see `runner`.
+fipe-host-runtime = { path = ".", default-features = false, features = ["runner"] }
+fipe-semantic.workspace = true
 fipe-session.workspace = true
+
+[[test]]
+name = "engine_clock"
+required-features = ["runner"]
+
+[[test]]
+name = "engine_interface"
+required-features = ["runner"]
+
+[[test]]
+name = "engine_time"
+required-features = ["runner"]
+
+[[test]]
+name = "failed_source_reply"
+required-features = ["runner"]
 
 [lints]
 workspace = true

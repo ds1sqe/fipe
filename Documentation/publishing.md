@@ -46,11 +46,11 @@ cargo publish --workspace --locked
 
 Cargo publishes in dependency order. The root `fipe` package depends on 17
 of the 20 pipeline crates directly and on the other three through them.
-Inspect the current package graph with
-`cargo tree --workspace --edges normal,build --locked`.
+Inspect the current package graph, optional dependencies included, with
+`cargo tree --workspace --all-features --edges normal,build --locked`.
 
-The normal and build dependencies give this order for the 37 workspace
-packages. Packages on the same line can be published in any order.
+The normal and build dependencies, optional ones included, give this order
+for the 37 workspace packages. Packages on the same line can be published in any order.
 
 1. `fipe-base`, `fipe-io`, `tree-sitter-fipe`
 2. `fipe-ast`, `fipe-hir`

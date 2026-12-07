@@ -279,6 +279,7 @@ impl Owner {
     pub fn begin_read(&self, alias: &Value) -> Result<ReadJob, Refusal> {
         self.begin_read_buffer(alias, None)
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(crate) fn begin_read_into(
         &self,
         alias: &Value,

@@ -2,6 +2,8 @@ use super::*;
 use crate::work::Context;
 use fipe_base::meter::{RunError, RunLimits};
 use fipe_embed::embed::Outcome;
+use fipe_library::library;
+use fipe_semantic::resolve;
 
 // Exhaustive independently of the registry table: a new enum variant also
 // needs an expected canonical member here before this test can compile.
@@ -83,7 +85,7 @@ fn context(time: bool) -> Context {
             work: cfg!(feature = "native-io").then_some(Withheld(&[])),
             data: cfg!(feature = "data").then_some(Withheld(&[])),
         },
-        fipe_library::library::time::SOURCES,
+        library::time::SOURCES,
         &imports,
     )
     .unwrap()
@@ -97,8 +99,7 @@ fn registry_and_profiles_have_exactly_the_selected_members() {
         let mut actual: Vec<_> = members
             .iter()
             .filter_map(|member| {
-                let fipe_semantic::resolve::Origin::Host(namespace) =
-                    &member.member.origin
+                let resolve::Origin::Host(namespace) = &member.member.origin
                 else {
                     return None;
                 };
@@ -294,7 +295,7 @@ fn known_source_is_not_requested_again_after_the_constructor_supplies_it() {
             time: Some(TimeGroups::default()),
             ..Selection::default()
         },
-        fipe_library::library::time::SOURCES,
+        library::time::SOURCES,
         "use std.time",
     )
     .unwrap();

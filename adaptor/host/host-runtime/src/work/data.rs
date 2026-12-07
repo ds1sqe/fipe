@@ -17,6 +17,7 @@ pub(super) struct MetadataAssociation {
 }
 /// Copied historical metadata. It cannot authorize later native access.
 pub struct MetadataReply {
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) association: MetadataAssociation,
     pub(super) snapshot: SchemaObservation,
     pub(super) field: Option<FieldId>,
@@ -49,6 +50,7 @@ impl MetadataReply {
     }
 }
 pub(super) struct MetadataCell {
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) association: MetadataAssociation,
     pub(super) subject: Rc<MetadataSubject>,
     pub(super) prepared: Option<MetadataReply>,
@@ -67,6 +69,10 @@ impl MetadataCell {
 pub(super) struct DataState {
     pub(super) metadata: Vec<Rc<RefCell<MetadataCell>>>,
     pub(super) metadata_limits: MetadataLimits,
+    #[cfg_attr(
+        not(any(feature = "runner", feature = "test-support")),
+        expect(dead_code)
+    )]
     pub(super) metadata_available: bool,
     pub(super) registry: Rc<RefCell<crate::data::Registry>>,
 }

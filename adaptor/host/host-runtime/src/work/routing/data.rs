@@ -1,3 +1,4 @@
+//! Data call routing and the metadata ticket, capture and publication.
 use super::{Pending, Route, Running};
 use crate::data::{MetadataError, MetadataKind};
 use crate::work::data::{MetadataAssociation, MetadataCell};

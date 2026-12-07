@@ -335,6 +335,7 @@ dependencies = [
  "fipe-embed",
  "fipe-hir",
  "fipe-host-contract",
+ "fipe-host-runtime",
  "fipe-io",
  "fipe-lex",
  "fipe-library",

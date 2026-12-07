@@ -1,9 +1,11 @@
+//! `Context`, `Checked` and `Execution`: preparing and running checked work.
 use super::interface::{declarations, profile, Machine, WorkProfile};
 use super::routing::Running;
 use super::{
     Host, Progress, Rc, RefCell, Refusal, ResourceDomain, Selection, Status,
     Value, Weak, Withheld,
 };
+use fipe_admit::admit;
 use fipe_admit::admit::{CheckedSession, Executable};
 use fipe_ast::ast::{Entry, ExprKind, ItemKind};
 use fipe_base::meter::{
@@ -11,6 +13,10 @@ use fipe_base::meter::{
 };
 use fipe_check::check;
 use fipe_embed::embed::{Outcome, Reply, Request};
+use fipe_lex::lex;
+use fipe_library::library;
+use fipe_parse::parse;
+use fipe_semantic::decl;
 
 pub(super) struct ContextState {
     pub(super) identity: ResourceDomain,
@@ -36,8 +42,8 @@ pub(super) const fn refusal(error: &RunError) -> Refusal {
 /// expression, with local block bindings. Every execution uses one profile.
 pub struct Context {
     pub(super) session: CheckedSession,
-    pub(super) declarations: fipe_semantic::decl::Declarations,
-    sources: &'static [fipe_library::library::Source<'static>],
+    pub(super) declarations: decl::Declarations,
+    sources: &'static [library::Source<'static>],
     imports: String,
     pub(super) profile: Rc<WorkProfile>,
     source: Rc<str>,
@@ -71,7 +77,7 @@ impl Context {
     /// return [`Refusal::Source`].
     pub fn new(
         selection: &Selection<'_>,
-        sources: &'static [fipe_library::library::Source<'static>],
+        sources: &'static [library::Source<'static>],
         imports: &str,
     ) -> Result<Self, Refusal> {
         selection.validate()?;
@@ -87,8 +93,8 @@ impl Context {
         Self::with_profile(declarations, sources, imports, profile)
     }
     fn with_profile(
-        declarations: fipe_semantic::decl::Declarations,
-        sources: &'static [fipe_library::library::Source<'static>],
+        declarations: decl::Declarations,
+        sources: &'static [library::Source<'static>],
         imports: &str,
         profile: Rc<WorkProfile>,
     ) -> Result<Self, Refusal> {
@@ -116,9 +122,9 @@ impl Context {
     }
     fn line(
         session: &mut CheckedSession,
-        sources: &[fipe_library::library::Source<'_>],
+        sources: &[library::Source<'_>],
         source: &str,
-    ) -> Result<fipe_admit::admit::CheckedReport, Refusal> {
+    ) -> Result<admit::CheckedReport, Refusal> {
         let mut outcome = session.line(source);
         loop {
             match outcome {
@@ -171,8 +177,8 @@ impl Context {
     }
     pub fn prepare(&mut self, source: &str) -> Result<Checked, Refusal> {
         let serial = self.serial.checked_add(1).ok_or(Refusal::Exhausted)?;
-        let module = fipe_parse::parse::parse_line(fipe_lex::lex::lex(source))
-            .map_err(|_| Refusal::Source)?;
+        let module =
+            parse::parse_line(lex::lex(source)).map_err(|_| Refusal::Source)?;
         let mut expressions = 0;
         for entry in &module.entries {
             match entry {

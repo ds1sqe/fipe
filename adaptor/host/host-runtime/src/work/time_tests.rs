@@ -4,6 +4,7 @@ use crate::{
     time::ClockSource,
     work::{Context, Limits, Progress, Refusal, Selection},
 };
+use fipe_library::library;
 fn context(monotonic: bool, wall: bool) -> Context {
     Context::new(
         &Selection {
@@ -14,7 +15,7 @@ fn context(monotonic: bool, wall: bool) -> Context {
             }),
             ..Selection::default()
         },
-        fipe_library::library::time::SOURCES,
+        library::time::SOURCES,
         "use std.time",
     )
     .unwrap()

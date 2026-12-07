@@ -1,5 +1,6 @@
 use super::*;
 use crate::data::{DataGrants, DataLimits, MetadataError, SharedRecord};
+use fipe_value::value;
 fn setup() -> (SharedRecord, Context, Host, Scope, Task) {
     let r = SharedRecord::new([2, 7], DataLimits::default()).unwrap();
     let mut h = Host::with_limits(Limits::default()).unwrap();
@@ -86,10 +87,7 @@ fn metadata_clock_fault_abandons_queued_reply_before_delivery() {
     let TaskEnd::Fault { fault, .. } = &result.end else {
         panic!("clock fault")
     };
-    assert_eq!(
-        fault.reason,
-        fipe_value::value::Reason::Host("Unavailable".into())
-    );
+    assert_eq!(fault.reason, value::Reason::Host("Unavailable".into()));
     assert_eq!(result.publications, 1);
     assert!(scope.entries[0].running.borrow().pending.is_none());
     assert_eq!(record.status().unwrap().successful_reads(), 0);

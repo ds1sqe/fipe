@@ -1,3 +1,4 @@
+//! The `app.work` declarations and native read routing.
 use super::{Association, Observer, Pending, Route, Running, WorkPending};
 use crate::work::interface::{Call, WorkOp};
 use crate::work::operations::LIMIT;

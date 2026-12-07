@@ -20,6 +20,7 @@ pub(super) struct State {
     /// The configured standalone io caller; it survives reset.
     pub(super) caller: Option<Rc<crate::io::Caller>>,
     pub(super) cancel_granted: bool,
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) next_scope: u64,
     pub(super) active_scope: Option<(u64, Book, Option<Deadline>, u64)>,
     pub(super) clock: crate::time::Clock,
@@ -42,6 +43,10 @@ impl State {
             u64::try_from(duration.as_nanos()).map_err(|_| Refusal::Clock)?;
         self.clock.due_after(nanos).map_err(|_| Refusal::Clock)
     }
+    #[cfg_attr(
+        not(any(feature = "runner", feature = "native-io")),
+        expect(dead_code)
+    )]
     pub(super) fn identity(
         &self,
         value: &Value,
@@ -61,6 +66,7 @@ impl State {
             r.resource_type().clone(),
         ))
     }
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) fn scoped_input(&self, value: &Value) -> Result<(), Refusal> {
         let check = |value: &Value| {
             let (id, ty) = self.identity(value)?;

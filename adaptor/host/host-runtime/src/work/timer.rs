@@ -13,6 +13,7 @@ pub(super) const RECHECK: Duration = Duration::from_millis(1);
 pub(super) struct Timer {
     // The engine holds an erased value because it cannot name the runner's
     // types. The runner fills and reads it.
+    #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) owner: Option<Box<dyn core::any::Any>>,
     pub(super) abandoned: bool,
 }
@@ -21,7 +22,7 @@ pub(super) struct Timer {
 /// engine refusal.
 pub(super) enum Admit {
     Time(Error),
-    Refused(Refusal),
+    Refused(#[cfg_attr(not(feature = "runner"), expect(dead_code))] Refusal),
 }
 
 /// A sleep the engine runs for a call another machine owes, from
@@ -370,4 +371,5 @@ impl State {
 }
 
 #[cfg(test)]
+#[cfg(feature = "runner")]
 mod tests;

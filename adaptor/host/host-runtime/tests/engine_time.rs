@@ -6,6 +6,7 @@ use fipe_host_runtime::{
         ScopedProgress, Selection, TaskEnd, TimeGroups,
     },
 };
+use fipe_library::library;
 use fipe_library::library::time::SOURCES;
 use fipe_value::value::{resource::ResourceDomain, Reason, Value};
 use std::{rc::Rc, time::Duration};
@@ -567,17 +568,17 @@ fn every_prepare_refusal_preserves_existing_instants_and_imports() {
     let sources = Box::leak(Box::new([
         SOURCES[0],
         SOURCES[1],
-        fipe_library::library::Source {
+        library::Source {
             name: "bad_syntax",
             text: "pub n = {",
             dependencies: &[],
         },
-        fipe_library::library::Source {
+        library::Source {
             name: "bad_type",
             text: "pub n = 1 + ()",
             dependencies: &[],
         },
-        fipe_library::library::Source {
+        library::Source {
             name: "bad_resource",
             text: "pub type resource Fake",
             dependencies: &[],
