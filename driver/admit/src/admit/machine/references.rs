@@ -648,16 +648,7 @@ impl References<'_> {
         }
         Ok(())
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "test scenario: one linear fixture and its assertions"
-    )]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn run(&mut self) -> Result<(), crate::value::Reason> {
-        use crate::mir::{Callee, Statement, Terminator, Witness};
         while let Some((body_index, block_index)) = self.pending.pop() {
             self.at = crate::admit::Locator {
                 body: Some(body_index),
@@ -665,19 +656,11 @@ impl References<'_> {
                 ..crate::admit::Locator::default()
             };
             self.work.nodes(1)?;
-            let mut known_body = false;
-            let mut known = false;
-            for prior in &self.seen {
-                self.work.proof(1)?;
-                known_body |= prior.0 == body_index;
-                if *prior == (body_index, block_index) {
-                    known = true;
-                    break;
-                }
-            }
-            if known {
-                continue;
-            }
+            let known_body = match self.seen(body_index, block_index)? {
+                Seen::Block => continue,
+                Seen::Body => true,
+                Seen::Neither => false,
+            };
             let program = self.program;
             let body =
                 program.bodies.get(body_index).ok_or_else(Self::invalid)?;
@@ -694,142 +677,215 @@ impl References<'_> {
             for (index, node) in block.nodes.iter().enumerate() {
                 self.work.nodes(1)?;
                 let tables = program.tables.borrow();
-                if !self.empty_unit_body(body_index, &tables)? {
-                    self.check(body_index, Space::Node, *node)?;
-                    let original =
-                        tables.nodes.get(*node).ok_or_else(Self::invalid)?;
-                    self.check(
-                        body_index,
-                        Space::Namespace,
-                        original.namespace,
-                    )?;
-                    self.at.node = Some(*node);
-                    self.at.span = original.span;
-                } else if !Self::unit_placeholder(block, index) {
-                    return Err(Self::invalid());
-                }
+                self.locate(body_index, block, index, *node, &tables)?;
                 let Some(statement) = block.statements.get(index) else {
                     break;
                 };
-                super::globals::in_statement(statement, &mut |operand| {
-                    self.operand(body_index, operand)
-                })?;
-                match statement {
-                    Statement::Assign(dest, value) => {
-                        if *dest >= body.locals.len() {
-                            return Err(Self::invalid());
-                        }
-                        self.rvalue(body_index, value)?;
-                    }
-                    Statement::Charge(nodes) => {
-                        self.work.proof(
-                            u64::try_from(nodes.len())
-                                .map_err(|_| self.work.overflow())?,
-                        )?;
-                        for node in nodes {
-                            self.check(body_index, Space::Node, *node)?;
-                            if tables.nodes.get(*node).is_none() {
-                                return Err(Self::invalid());
-                            }
-                        }
-                    }
-                    Statement::Store { definition, .. } => {
-                        self.check(body_index, Space::Definition, *definition)?;
-                        if tables.definitions.get(*definition).is_none() {
-                            return Err(Self::invalid());
-                        }
-                    }
-                    Statement::Enter { entry, .. } => {
-                        self.check(body_index, Space::Entry, *entry)?;
-                        let entry = tables
-                            .entries
-                            .get(*entry)
-                            .ok_or_else(Self::invalid)?;
-                        self.predicate(body_index, &entry.predicate, &tables)?;
-                    }
-                    Statement::Push { key, .. } => {
-                        self.check(body_index, Space::Key, *key)?;
-                        if tables.keys.get(*key).is_none() {
-                            return Err(Self::invalid());
-                        }
-                    }
-                    Statement::Pop | Statement::Line(_) => (),
-                }
+                self.statement(body_index, body, statement, &tables)?;
             }
-            super::globals::in_terminator(&block.terminator, &mut |operand| {
-                self.operand(body_index, operand)
-            })?;
-            match &block.terminator {
-                Terminator::Goto(target) => self.queue(body_index, *target)?,
-                Terminator::Switch {
-                    cases, otherwise, ..
-                } => {
-                    for (_, target) in cases {
-                        self.work.proof(1)?;
-                        self.queue(body_index, *target)?;
-                    }
-                    if let Some(target) = otherwise {
-                        self.queue(body_index, *target)?;
-                    }
-                }
-                Terminator::Test {
-                    predicate,
-                    pass,
-                    fail,
-                    ..
-                } => {
-                    self.predicate(
-                        body_index,
-                        predicate,
-                        &program.tables.borrow(),
-                    )?;
-                    self.queue(body_index, *pass)?;
-                    self.queue(body_index, *fail)?;
-                }
-                Terminator::Call {
-                    callee,
-                    meanings,
-                    dest,
-                    target,
-                    ..
-                } => {
-                    let tables = program.tables.borrow();
-                    if *dest >= body.locals.len() {
-                        return Err(Self::invalid());
-                    }
-                    for ty in meanings {
-                        self.ty(body_index, ty, &tables)?;
-                    }
-                    match callee {
-                        Callee::Body(body) => self.queue(*body, 0)?,
-                        Callee::Host(index) | Callee::Native(index) => {
-                            self.check(body_index, Space::Declaration, *index)?;
-                            if tables.declarations.get(*index).is_none() {
-                                return Err(Self::invalid());
-                            }
-                        }
-                        Callee::Derived { ty, .. } => {
-                            self.ty(body_index, ty, &tables)?;
-                        }
-                        Callee::Dispatch { member, witness } => {
-                            self.check(body_index, Space::Dispatch, *member)?;
-                            if tables.dispatch.get(*member).is_none() {
-                                return Err(Self::invalid());
-                            }
-                            match witness {
-                                Witness::Meaning(ty) => {
-                                    self.ty(body_index, ty, &tables)?;
-                                }
-                                Witness::Value(_) => (),
-                            }
-                        }
-                        Callee::Value(_) => (),
-                    }
-                    self.queue(body_index, *target)?;
-                }
-                Terminator::Return | Terminator::Unreachable => (),
-            }
+            self.terminator(body_index, body, &block.terminator)?;
         }
         Ok(())
     }
+    /// What the walk has already seen of a block: the block itself, only
+    /// its body, or neither. Each prior entry scanned costs one proof unit.
+    fn seen(
+        &self,
+        body_index: usize,
+        block_index: usize,
+    ) -> Result<Seen, crate::value::Reason> {
+        let mut known_body = false;
+        for prior in &self.seen {
+            self.work.proof(1)?;
+            known_body |= prior.0 == body_index;
+            if *prior == (body_index, block_index) {
+                return Ok(Seen::Block);
+            }
+        }
+        Ok(if known_body {
+            Seen::Body
+        } else {
+            Seen::Neither
+        })
+    }
+    /// Locate a block's node for the errors that follow, or accept it as an
+    /// exempt unit body's placeholder.
+    fn locate(
+        &mut self,
+        body_index: usize,
+        block: &crate::mir::Block,
+        index: usize,
+        node: usize,
+        tables: &hir::Tables,
+    ) -> Result<(), crate::value::Reason> {
+        if !self.empty_unit_body(body_index, tables)? {
+            self.check(body_index, Space::Node, node)?;
+            let original = tables.nodes.get(node).ok_or_else(Self::invalid)?;
+            self.check(body_index, Space::Namespace, original.namespace)?;
+            self.at.node = Some(node);
+            self.at.span = original.span;
+        } else if !Self::unit_placeholder(block, index) {
+            return Err(Self::invalid());
+        }
+        Ok(())
+    }
+    /// The references a statement names: its operands, then its own kind's.
+    fn statement(
+        &mut self,
+        body_index: usize,
+        body: &crate::mir::Body,
+        statement: &crate::mir::Statement,
+        tables: &hir::Tables,
+    ) -> Result<(), crate::value::Reason> {
+        use crate::mir::Statement;
+        super::globals::in_statement(statement, &mut |operand| {
+            self.operand(body_index, operand)
+        })?;
+        match statement {
+            Statement::Assign(dest, value) => {
+                if *dest >= body.locals.len() {
+                    return Err(Self::invalid());
+                }
+                self.rvalue(body_index, value)?;
+            }
+            Statement::Charge(nodes) => {
+                self.work.proof(
+                    u64::try_from(nodes.len())
+                        .map_err(|_| self.work.overflow())?,
+                )?;
+                for node in nodes {
+                    self.check(body_index, Space::Node, *node)?;
+                    if tables.nodes.get(*node).is_none() {
+                        return Err(Self::invalid());
+                    }
+                }
+            }
+            Statement::Store { definition, .. } => {
+                self.check(body_index, Space::Definition, *definition)?;
+                if tables.definitions.get(*definition).is_none() {
+                    return Err(Self::invalid());
+                }
+            }
+            Statement::Enter { entry, .. } => {
+                self.check(body_index, Space::Entry, *entry)?;
+                let entry =
+                    tables.entries.get(*entry).ok_or_else(Self::invalid)?;
+                self.predicate(body_index, &entry.predicate, tables)?;
+            }
+            Statement::Push { key, .. } => {
+                self.check(body_index, Space::Key, *key)?;
+                if tables.keys.get(*key).is_none() {
+                    return Err(Self::invalid());
+                }
+            }
+            Statement::Pop | Statement::Line(_) => (),
+        }
+        Ok(())
+    }
+    /// The references a terminator names: its operands, then its own
+    /// kind's, queueing each successor block.
+    fn terminator(
+        &mut self,
+        body_index: usize,
+        body: &crate::mir::Body,
+        terminator: &crate::mir::Terminator,
+    ) -> Result<(), crate::value::Reason> {
+        use crate::mir::Terminator;
+        let program = self.program;
+        super::globals::in_terminator(terminator, &mut |operand| {
+            self.operand(body_index, operand)
+        })?;
+        match terminator {
+            Terminator::Goto(target) => self.queue(body_index, *target)?,
+            Terminator::Switch {
+                cases, otherwise, ..
+            } => {
+                for (_, target) in cases {
+                    self.work.proof(1)?;
+                    self.queue(body_index, *target)?;
+                }
+                if let Some(target) = otherwise {
+                    self.queue(body_index, *target)?;
+                }
+            }
+            Terminator::Test {
+                predicate,
+                pass,
+                fail,
+                ..
+            } => {
+                self.predicate(
+                    body_index,
+                    predicate,
+                    &program.tables.borrow(),
+                )?;
+                self.queue(body_index, *pass)?;
+                self.queue(body_index, *fail)?;
+            }
+            Terminator::Call {
+                callee,
+                meanings,
+                dest,
+                target,
+                ..
+            } => {
+                let tables = program.tables.borrow();
+                if *dest >= body.locals.len() {
+                    return Err(Self::invalid());
+                }
+                for ty in meanings {
+                    self.ty(body_index, ty, &tables)?;
+                }
+                self.callee(body_index, callee, &tables)?;
+                self.queue(body_index, *target)?;
+            }
+            Terminator::Return | Terminator::Unreachable => (),
+        }
+        Ok(())
+    }
+    /// The references a call's callee names; a body callee is queued.
+    fn callee(
+        &mut self,
+        body_index: usize,
+        callee: &crate::mir::Callee,
+        tables: &hir::Tables,
+    ) -> Result<(), crate::value::Reason> {
+        use crate::mir::{Callee, Witness};
+        match callee {
+            Callee::Body(body) => self.queue(*body, 0)?,
+            Callee::Host(index) | Callee::Native(index) => {
+                self.check(body_index, Space::Declaration, *index)?;
+                if tables.declarations.get(*index).is_none() {
+                    return Err(Self::invalid());
+                }
+            }
+            Callee::Derived { ty, .. } => {
+                self.ty(body_index, ty, tables)?;
+            }
+            Callee::Dispatch { member, witness } => {
+                self.check(body_index, Space::Dispatch, *member)?;
+                if tables.dispatch.get(*member).is_none() {
+                    return Err(Self::invalid());
+                }
+                match witness {
+                    Witness::Meaning(ty) => {
+                        self.ty(body_index, ty, tables)?;
+                    }
+                    Witness::Value(_) => (),
+                }
+            }
+            Callee::Value(_) => (),
+        }
+        Ok(())
+    }
+}
+
+/// What the reference walk has already seen of a block it pops.
+enum Seen {
+    /// The block itself: it is not walked again.
+    Block,
+    /// Another block of its body: the body's own checks are done.
+    Body,
+    /// Nothing of its body yet.
+    Neither,
 }
