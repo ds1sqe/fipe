@@ -3,6 +3,7 @@ use crate::admit::machine::{
     PrototypeNamespace, Rc, Type,
 };
 use crate::value::typework::{copy_type, types_equal};
+use core::ops::ControlFlow;
 
 impl<'a> Prototype<'a> {
     fn solved_source(
@@ -219,14 +220,6 @@ impl<'a> Prototype<'a> {
             )
         })
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one bounded fixpoint pass over the branch's obligations"
-    )]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn validate_branch(
         &mut self,
         program: &crate::mir::Program,
@@ -261,231 +254,27 @@ impl<'a> Prototype<'a> {
             spent += 1;
             // Unification can change a variable's representative. Compare old
             // typed facts in the current substitution, avoiding fresh-use churn.
-            for (_, expected) in &mut facts {
-                self.meter.work(1)?;
-                let source = self.convert(
-                    &expected.0[0],
-                    PrototypeNamespace::Solved,
-                    false,
-                    &tables,
-                )?;
-                let meter = Rc::clone(&self.meter);
-                let mut charge = |nodes, edges, work| {
-                    meter
-                        .reserve(crate::admit::Charges {
-                            nodes,
-                            edges,
-                            work,
-                            ..Default::default()
-                        })
-                        .map_err(|_| ())
-                };
-                let solved = self
-                    .subst
-                    .apply_using(
-                        &source.0[0],
-                        &mut crate::hir::sum::TypeWork::bounded(&mut charge),
-                    )
-                    .map_err(|_| self.limit())?;
-                *expected = self.projected(&solved.0[0])?;
-            }
-            self.meter.nodes(3)?;
-            let mut fresh = alloc::vec::Vec::new();
-            let mut unknown = alloc::vec::Vec::new();
-            let mut choices = alloc::vec::Vec::new();
-            let mut valid = true;
-            for (value, ty, scope) in &self.obligations {
-                self.meter.work(1)?;
-                let projected = self.solved_source(&self.subst, &ty.0[0])?;
-                let inspected = inspect_typed(
-                    value,
-                    &projected.0[0],
-                    &tables,
-                    prelude,
-                    &self.meter,
-                    |value, expected| {
-                        if matches!(
-                            expected.0.first(),
-                            Some(Type::Function { .. } | Type::Array { .. })
-                        ) {
-                            self.meter.edges(1)?;
-                            fresh.push((value, expected));
-                        }
-                        Ok(())
-                    },
-                    |actual, parts, packed| {
-                        for (known, view, source) in &schemas {
-                            self.meter.work(1)?;
-                            if *view != *scope || !core::ptr::eq(*known, actual)
-                            {
-                                continue;
-                            }
-                            let source =
-                                self.solved_source(&self.subst, &source.0[0])?;
-                            let mut exact = false;
-                            for part in parts {
-                                self.meter.work(1)?;
-                                if types_equal(part, &source.0[0], &self.meter)?
-                                {
-                                    exact = true;
-                                    break;
-                                }
-                            }
-                            if !exact {
-                                self.charge(
-                                    1,
-                                    parts.len(),
-                                    u64::try_from(parts.len())
-                                        .map_err(|_| self.limit())?,
-                                )?;
-                                let mut copied = Forest(alloc::vec::Vec::new());
-                                for part in parts {
-                                    let mut copy =
-                                        copy_type(part, &self.meter)?;
-                                    copied.0.push(
-                                        copy.0
-                                            .pop()
-                                            .expect("copied alternative"),
-                                    );
-                                }
-                                self.charge(1, 1, 1)?;
-                                let packed = Type::Packed(core::mem::take(
-                                    &mut copied.0,
-                                ));
-                                copied.0.push(packed);
-                                self.meter.edges(1)?;
-                                choices.push((actual, *scope, copied));
-                            }
-                            return Ok(Some((source, true)));
-                        }
-                        self.meter.edges(1)?;
-                        unknown.push((actual, *scope));
-                        Ok(Some((
-                            copy_type(packed.source_type(), &self.meter)?,
-                            true,
-                        )))
-                    },
-                )?;
-                valid &= inspected.0;
-            }
-            if !unknown.is_empty() {
-                for (value, scope) in unknown {
-                    let mut known = false;
-                    for (prior, view, _) in &schemas {
-                        self.meter.work(1)?;
-                        if *view == scope && core::ptr::eq(*prior, value) {
-                            known = true;
-                            break;
-                        }
-                    }
-                    if known {
-                        continue;
-                    }
-                    let crate::value::Value::Packed(packed) = value else {
-                        unreachable!("observed Packed")
-                    };
-                    let source = self.source_schema(
-                        packed.source_type(),
-                        scope,
-                        &tables,
-                    )?;
-                    self.meter.edges(1)?;
-                    schemas.push((value, scope, source));
-                }
+            self.refresh_facts(&mut facts, &tables)?;
+            let observed = self.observe(&schemas, &tables, prelude)?;
+            if !observed.unknown.is_empty() {
+                self.learn_schemas(observed.unknown, &mut schemas, &tables)?;
                 continue;
             }
-            if !valid {
+            if !observed.valid {
                 return Ok(ProofStep::Contradiction);
             }
-            let mut selected = false;
-            for (value, scope, expected) in choices {
-                let mut known = false;
-                for (prior, view, ty) in &chosen {
-                    self.meter.work(1)?;
-                    if *view != scope || !core::ptr::eq(*prior, value) {
-                        continue;
-                    }
-                    let source = self.convert(
-                        &ty.0[0],
-                        PrototypeNamespace::Solved,
-                        false,
-                        &tables,
-                    )?;
-                    let projected =
-                        self.solved_source(&self.subst, &source.0[0])?;
-                    if types_equal(
-                        &projected.0[0],
-                        &expected.0[0],
-                        &self.meter,
-                    )? {
-                        known = true;
-                        break;
-                    }
-                }
-                if known {
-                    continue;
-                }
-                let Type::Packed(parts) = &expected.0[0] else {
-                    unreachable!("copied choice")
-                };
-                let Some(&index) = prefix.get(chosen.len()) else {
-                    return Ok(ProofStep::Choice(parts.len()));
-                };
-                let Some(part) = parts.get(index) else {
-                    return Ok(ProofStep::Contradiction);
-                };
-                let required = self.convert(
-                    part,
-                    PrototypeNamespace::Solved,
-                    false,
-                    &tables,
-                )?;
-                let mut source = None;
-                for candidate in &schemas {
-                    self.meter.work(1)?;
-                    if candidate.1 == scope && core::ptr::eq(candidate.0, value)
-                    {
-                        source = Some(candidate);
-                        break;
-                    }
-                }
-                let source = source.expect("observed scoped source");
-                // Keep source borrowed only through the bounded copy, before
-                // unification mutates the same original substitution.
-                let actual =
-                    self.solved_source(&self.subst, &source.2 .0[0])?;
-                let actual = self.convert(
-                    &actual.0[0],
-                    PrototypeNamespace::Solved,
-                    false,
-                    &tables,
-                )?;
-                if !self.equation(&required.0[0], &actual.0[0])? {
-                    return Ok(ProofStep::Contradiction);
-                }
-                self.meter.edges(1)?;
-                chosen.push((value, scope, expected));
-                selected = true;
+            match self.select_choices(
+                observed.choices,
+                &mut chosen,
+                &schemas,
+                prefix,
+                &tables,
+            )? {
+                ControlFlow::Break(step) => return Ok(step),
+                ControlFlow::Continue(true) => continue,
+                ControlFlow::Continue(false) => {}
             }
-            if selected {
-                continue;
-            }
-            for (value, expected) in fresh {
-                let mut known = false;
-                for (prior, ty) in &facts {
-                    self.meter.work(1)?;
-                    if core::ptr::eq(*prior, value)
-                        && types_equal(&ty.0[0], &expected.0[0], &self.meter)?
-                    {
-                        known = true;
-                        break;
-                    }
-                }
-                if !known {
-                    self.meter.edges(1)?;
-                    facts.push((value, expected));
-                }
-            }
+            self.learn_facts(observed.fresh, &mut facts)?;
             if processed == facts.len() {
                 match self.freeze_sources(&schemas, &prefix[chosen.len()..])? {
                     ProofStep::Compatible => {
@@ -501,52 +290,19 @@ impl<'a> Prototype<'a> {
                 let value = facts[processed].0;
                 let expected = &facts[processed].1;
                 // These IDs are scratch Subst variables, never original IR IDs.
-                if let Type::Array { length, .. } = &expected.0[0] {
+                let holds = if let Type::Array { length, .. } = &expected.0[0] {
                     let crate::value::Value::Seq(values) = value else {
                         unreachable!("typed array domain")
                     };
-                    let length = self.convert(
-                        length,
-                        PrototypeNamespace::Solved,
-                        true,
-                        &tables,
-                    )?;
-                    self.charge(1, 1, 1)?;
-                    let actual = crate::types::Type::Number(
-                        u64::try_from(values.len())
-                            .map_err(|_| self.limit())?
-                            .into(),
-                    );
-                    if !self.equation(&length.0[0], &actual)? {
-                        return Ok(ProofStep::Contradiction);
-                    }
+                    self.length_holds(length, values.len(), &tables)?
                 } else {
                     let crate::value::Value::Function(child) = value else {
                         unreachable!("typed callable domain")
                     };
-                    let expected = self.convert(
-                        &expected.0[0],
-                        PrototypeNamespace::Solved,
-                        false,
-                        &tables,
-                    )?;
-                    let scope = self.next_scope;
-                    self.next_scope = self
-                        .next_scope
-                        .checked_add(1)
-                        .ok_or_else(|| self.limit())?;
-                    let meanings = closure_context(
-                        program,
-                        shapes,
-                        child,
-                        None,
-                        &self.meter,
-                    )?;
-                    let actual =
-                        self.view(program, shapes, child, &meanings.0, scope)?;
-                    if !self.equation(&expected.0[0], &actual.0[0])? {
-                        return Ok(ProofStep::Contradiction);
-                    }
+                    self.view_holds(program, shapes, child, expected, &tables)?
+                };
+                if !holds {
+                    return Ok(ProofStep::Contradiction);
                 }
                 processed += 1;
             }
@@ -554,6 +310,326 @@ impl<'a> Prototype<'a> {
                 return Ok(ProofStep::Contradiction);
             }
         }
+    }
+    /// Restate each typed fact in the current substitution.
+    fn refresh_facts(
+        &mut self,
+        facts: &mut [(&'a crate::value::Value, Forest)],
+        tables: &hir::Tables,
+    ) -> Result<(), crate::admit::RunError> {
+        for (_, expected) in facts {
+            self.meter.work(1)?;
+            let source = self.convert(
+                &expected.0[0],
+                PrototypeNamespace::Solved,
+                false,
+                tables,
+            )?;
+            *expected = self.solved_source(&self.subst, &source.0[0])?;
+        }
+        Ok(())
+    }
+    /// Inspect every obligation's value against its type in the current
+    /// substitution, and collect what the pass observed.
+    fn observe(
+        &self,
+        schemas: &[(
+            &'a crate::value::Value,
+            usize,
+            crate::types::SourceTypes,
+        )],
+        tables: &hir::Tables,
+        prelude: &crate::value::Prelude,
+    ) -> Result<Observed<'a>, crate::admit::RunError> {
+        self.meter.nodes(3)?;
+        let mut observed = Observed {
+            fresh: alloc::vec::Vec::new(),
+            unknown: alloc::vec::Vec::new(),
+            choices: alloc::vec::Vec::new(),
+            valid: true,
+        };
+        for (value, ty, scope) in &self.obligations {
+            self.meter.work(1)?;
+            let projected = self.solved_source(&self.subst, &ty.0[0])?;
+            let inspected = inspect_typed(
+                value,
+                &projected.0[0],
+                tables,
+                prelude,
+                &self.meter,
+                |value, expected| {
+                    if matches!(
+                        expected.0.first(),
+                        Some(Type::Function { .. } | Type::Array { .. })
+                    ) {
+                        self.meter.edges(1)?;
+                        observed.fresh.push((value, expected));
+                    }
+                    Ok(())
+                },
+                |actual, parts, packed| {
+                    let Some(source) =
+                        self.scoped_schema(schemas, actual, *scope)?
+                    else {
+                        self.meter.edges(1)?;
+                        observed.unknown.push((actual, *scope));
+                        return Ok(Some((
+                            copy_type(packed.source_type(), &self.meter)?,
+                            true,
+                        )));
+                    };
+                    let source =
+                        self.solved_source(&self.subst, &source.0[0])?;
+                    if !self.exact_part(parts, &source.0[0])? {
+                        let copied = self.packed_choice(parts)?;
+                        self.meter.edges(1)?;
+                        observed.choices.push((actual, *scope, copied));
+                    }
+                    Ok(Some((source, true)))
+                },
+            )?;
+            observed.valid &= inspected.0;
+        }
+        Ok(observed)
+    }
+    /// The schema of a packed value in its scope, scanning the known
+    /// schemas in order.
+    fn scoped_schema<'s>(
+        &self,
+        schemas: &'s [(
+            &'a crate::value::Value,
+            usize,
+            crate::types::SourceTypes,
+        )],
+        value: &crate::value::Value,
+        scope: usize,
+    ) -> Result<Option<&'s crate::types::SourceTypes>, crate::admit::RunError>
+    {
+        for (known, view, source) in schemas {
+            self.meter.work(1)?;
+            if *view == scope && core::ptr::eq(*known, value) {
+                return Ok(Some(source));
+            }
+        }
+        Ok(None)
+    }
+    /// Whether one of a packed value's inspected parts is exactly `source`.
+    fn exact_part(
+        &self,
+        parts: &[Type],
+        source: &Type,
+    ) -> Result<bool, crate::admit::RunError> {
+        for part in parts {
+            self.meter.work(1)?;
+            if types_equal(part, source, &self.meter)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    /// A packed value's inspected parts, copied as one packed choice.
+    fn packed_choice(
+        &self,
+        parts: &[Type],
+    ) -> Result<Forest, crate::admit::RunError> {
+        self.charge(
+            1,
+            parts.len(),
+            u64::try_from(parts.len()).map_err(|_| self.limit())?,
+        )?;
+        let mut copied = Forest(alloc::vec::Vec::new());
+        for part in parts {
+            let mut copy = copy_type(part, &self.meter)?;
+            copied.0.push(copy.0.pop().expect("copied alternative"));
+        }
+        self.charge(1, 1, 1)?;
+        let packed = Type::Packed(core::mem::take(&mut copied.0));
+        copied.0.push(packed);
+        Ok(copied)
+    }
+    /// Give each packed value first met in its scope a schema of its own.
+    fn learn_schemas(
+        &mut self,
+        unknown: alloc::vec::Vec<(&'a crate::value::Value, usize)>,
+        schemas: &mut alloc::vec::Vec<(
+            &'a crate::value::Value,
+            usize,
+            crate::types::SourceTypes,
+        )>,
+        tables: &hir::Tables,
+    ) -> Result<(), crate::admit::RunError> {
+        for (value, scope) in unknown {
+            if self.scoped_schema(schemas, value, scope)?.is_some() {
+                continue;
+            }
+            let crate::value::Value::Packed(packed) = value else {
+                unreachable!("observed Packed")
+            };
+            let source =
+                self.source_schema(packed.source_type(), scope, tables)?;
+            self.meter.edges(1)?;
+            schemas.push((value, scope, source));
+        }
+        Ok(())
+    }
+    /// Take the branch's choice for each packed value whose part is not
+    /// chosen yet. Breaks with the step that ends the branch; continues
+    /// with whether a choice was taken.
+    fn select_choices(
+        &mut self,
+        choices: alloc::vec::Vec<(&'a crate::value::Value, usize, Forest)>,
+        chosen: &mut alloc::vec::Vec<(&'a crate::value::Value, usize, Forest)>,
+        schemas: &[(
+            &'a crate::value::Value,
+            usize,
+            crate::types::SourceTypes,
+        )],
+        prefix: &[usize],
+        tables: &hir::Tables,
+    ) -> Result<ControlFlow<ProofStep, bool>, crate::admit::RunError> {
+        let mut selected = false;
+        for (value, scope, expected) in choices {
+            if self.already_chosen(chosen, value, scope, &expected, tables)? {
+                continue;
+            }
+            let Type::Packed(parts) = &expected.0[0] else {
+                unreachable!("copied choice")
+            };
+            let Some(&index) = prefix.get(chosen.len()) else {
+                return Ok(ControlFlow::Break(ProofStep::Choice(parts.len())));
+            };
+            let Some(part) = parts.get(index) else {
+                return Ok(ControlFlow::Break(ProofStep::Contradiction));
+            };
+            if !self.choose(part, value, scope, schemas, tables)? {
+                return Ok(ControlFlow::Break(ProofStep::Contradiction));
+            }
+            self.meter.edges(1)?;
+            chosen.push((value, scope, expected));
+            selected = true;
+        }
+        Ok(ControlFlow::Continue(selected))
+    }
+    /// Whether an earlier choice for the value in its scope still has the
+    /// observed type in the current substitution.
+    fn already_chosen(
+        &mut self,
+        chosen: &[(&'a crate::value::Value, usize, Forest)],
+        value: &crate::value::Value,
+        scope: usize,
+        expected: &Forest,
+        tables: &hir::Tables,
+    ) -> Result<bool, crate::admit::RunError> {
+        for (prior, view, ty) in chosen {
+            self.meter.work(1)?;
+            if *view != scope || !core::ptr::eq(*prior, value) {
+                continue;
+            }
+            let source = self.convert(
+                &ty.0[0],
+                PrototypeNamespace::Solved,
+                false,
+                tables,
+            )?;
+            let projected = self.solved_source(&self.subst, &source.0[0])?;
+            if types_equal(&projected.0[0], &expected.0[0], &self.meter)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    /// Unify the chosen part with the value's schema; false on a
+    /// contradiction.
+    fn choose(
+        &mut self,
+        part: &Type,
+        value: &crate::value::Value,
+        scope: usize,
+        schemas: &[(
+            &'a crate::value::Value,
+            usize,
+            crate::types::SourceTypes,
+        )],
+        tables: &hir::Tables,
+    ) -> Result<bool, crate::admit::RunError> {
+        let required =
+            self.convert(part, PrototypeNamespace::Solved, false, tables)?;
+        let source = self
+            .scoped_schema(schemas, value, scope)?
+            .expect("observed scoped source");
+        // Keep source borrowed only through the bounded copy, before
+        // unification mutates the same original substitution.
+        let actual = self.solved_source(&self.subst, &source.0[0])?;
+        let actual = self.convert(
+            &actual.0[0],
+            PrototypeNamespace::Solved,
+            false,
+            tables,
+        )?;
+        self.equation(&required.0[0], &actual.0[0])
+    }
+    /// Record each fresh typed value not already a fact with that type.
+    fn learn_facts(
+        &self,
+        fresh: alloc::vec::Vec<(&'a crate::value::Value, Forest)>,
+        facts: &mut alloc::vec::Vec<(&'a crate::value::Value, Forest)>,
+    ) -> Result<(), crate::admit::RunError> {
+        for (value, expected) in fresh {
+            let mut known = false;
+            for (prior, ty) in facts.iter() {
+                self.meter.work(1)?;
+                if core::ptr::eq(*prior, value)
+                    && types_equal(&ty.0[0], &expected.0[0], &self.meter)?
+                {
+                    known = true;
+                    break;
+                }
+            }
+            if !known {
+                self.meter.edges(1)?;
+                facts.push((value, expected));
+            }
+        }
+        Ok(())
+    }
+    /// Whether an array's length type can equal its actual length.
+    fn length_holds(
+        &mut self,
+        length: &Type,
+        count: usize,
+        tables: &hir::Tables,
+    ) -> Result<bool, crate::admit::RunError> {
+        let length =
+            self.convert(length, PrototypeNamespace::Solved, true, tables)?;
+        self.charge(1, 1, 1)?;
+        let actual = crate::types::Type::Number(
+            u64::try_from(count).map_err(|_| self.limit())?.into(),
+        );
+        self.equation(&length.0[0], &actual)
+    }
+    /// Whether a callable's view, in a fresh scope, can equal its expected
+    /// function type.
+    fn view_holds(
+        &mut self,
+        program: &crate::mir::Program,
+        shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
+        child: &'a crate::value::Closure,
+        expected: &Forest,
+        tables: &hir::Tables,
+    ) -> Result<bool, crate::admit::RunError> {
+        let expected = self.convert(
+            &expected.0[0],
+            PrototypeNamespace::Solved,
+            false,
+            tables,
+        )?;
+        let scope = self.next_scope;
+        self.next_scope =
+            self.next_scope.checked_add(1).ok_or_else(|| self.limit())?;
+        let meanings =
+            closure_context(program, shapes, child, None, &self.meter)?;
+        let actual = self.view(program, shapes, child, &meanings.0, scope)?;
+        self.equation(&expected.0[0], &actual.0[0])
     }
     pub(crate) fn settle(
         &mut self,
@@ -573,4 +649,18 @@ impl<'a> Prototype<'a> {
             .settle_using(&mut crate::hir::sum::TypeWork::bounded(&mut charge))
             .map_err(|_| self.limit())
     }
+}
+
+/// What one pass of [`Prototype::validate_branch`] observed in the
+/// obligations' values.
+struct Observed<'a> {
+    /// Function and array values with their expected types.
+    fresh: alloc::vec::Vec<(&'a crate::value::Value, Forest)>,
+    /// Packed values with no schema in their scope yet.
+    unknown: alloc::vec::Vec<(&'a crate::value::Value, usize)>,
+    /// Packed values no inspected part matches exactly, with the parts to
+    /// choose from.
+    choices: alloc::vec::Vec<(&'a crate::value::Value, usize, Forest)>,
+    /// Whether every value inspected as its type.
+    valid: bool,
 }
