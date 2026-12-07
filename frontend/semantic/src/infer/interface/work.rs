@@ -11,7 +11,11 @@ use crate::{
     meter::interface::Error,
     resolve::Origin,
     token::Span,
-    typed::{contract::SourceContract, files::FileCache, Selected},
+    typed::{
+        contract::{Named, SourceContract},
+        files::FileCache,
+        Selected,
+    },
     types::{Obligation, Type},
 };
 use alloc::{rc::Rc, vec::Vec};
@@ -339,10 +343,6 @@ impl Projector<'_> {
         });
         Ok(())
     }
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn walk_derived(
         &mut self,
         ty: &Type,
@@ -350,55 +350,8 @@ impl Projector<'_> {
         home: &Origin,
     ) -> Result<(), Error> {
         self.bindings.clear();
-        let mut fields = Vec::new();
-        match meaning(ty) {
-            Type::Tuple(parts) => fields.extend(parts.iter().cloned()),
-            Type::Array { element, .. } => fields.push((**element).clone()),
-            Type::Named { name, arguments } => {
-                if let Some(schema) =
-                    self.named_contexts.iter().find(|schema| {
-                        nominal(&schema.shape.ty).as_ref() == Some(name)
-                    })
-                {
-                    let Type::Named {
-                        arguments: parameters,
-                        ..
-                    } = &schema.shape.ty
-                    else {
-                        return Err(invalid(0, Span::default()));
-                    };
-                    let bindings: Vec<_> = parameters
-                        .iter()
-                        .zip(arguments)
-                        .filter_map(|(parameter, argument)| {
-                            if let Type::Var(var) = parameter {
-                                Some((*var, argument.clone()))
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-                    for constructor in &schema.shape.constructors {
-                        for field in &constructor.fields {
-                            if kind != Derived::Default
-                                || field.default.is_none()
-                            {
-                                fields.push(crate::types::replace(
-                                    &field.ty, &bindings,
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-        let (name, receiverless) = match kind {
-            Derived::Eq => ("eq", false),
-            Derived::Cmp => ("cmp", false),
-            Derived::Show => ("show", false),
-            Derived::Default => ("default", true),
-        };
+        let fields = self.derived_fields(ty, kind)?;
+        let (name, receiverless) = derived_member(kind);
         self.tag(227)?;
         self.checked_type(ty, home)?;
         self.count(fields.len())?;
@@ -411,5 +364,77 @@ impl Projector<'_> {
             }
         }
         Ok(())
+    }
+    /// The field types a derived member of `ty` reads: tuple parts, the
+    /// array element, or the fields of a named type whose schema is known;
+    /// none otherwise.
+    fn derived_fields(
+        &self,
+        ty: &Type,
+        kind: Derived,
+    ) -> Result<Vec<Type>, Error> {
+        let mut fields = Vec::new();
+        match meaning(ty) {
+            Type::Tuple(parts) => fields.extend(parts.iter().cloned()),
+            Type::Array { element, .. } => fields.push((**element).clone()),
+            Type::Named { name, arguments } => {
+                if let Some(schema) =
+                    self.named_contexts.iter().find(|schema| {
+                        nominal(&schema.shape.ty).as_ref() == Some(name)
+                    })
+                {
+                    fields = schema_fields(schema, arguments, kind)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(fields)
+    }
+}
+
+/// A named type's field types with its parameters bound to `arguments`,
+/// without the defaulted fields when deriving `Default`.
+fn schema_fields(
+    schema: &Named,
+    arguments: &[Type],
+    kind: Derived,
+) -> Result<Vec<Type>, Error> {
+    let Type::Named {
+        arguments: parameters,
+        ..
+    } = &schema.shape.ty
+    else {
+        return Err(invalid(0, Span::default()));
+    };
+    let bindings: Vec<_> = parameters
+        .iter()
+        .zip(arguments)
+        .filter_map(|(parameter, argument)| {
+            if let Type::Var(var) = parameter {
+                Some((*var, argument.clone()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let mut fields = Vec::new();
+    for constructor in &schema.shape.constructors {
+        for field in &constructor.fields {
+            if kind != Derived::Default || field.default.is_none() {
+                fields.push(crate::types::replace(&field.ty, &bindings));
+            }
+        }
+    }
+    Ok(fields)
+}
+
+/// The member a derived kind needs of each field, and whether it takes no
+/// receiver.
+const fn derived_member(kind: Derived) -> (&'static str, bool) {
+    match kind {
+        Derived::Eq => ("eq", false),
+        Derived::Cmp => ("cmp", false),
+        Derived::Show => ("show", false),
+        Derived::Default => ("default", true),
     }
 }

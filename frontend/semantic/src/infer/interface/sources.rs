@@ -7,7 +7,7 @@ use super::{
     written::written_at,
 };
 use crate::{
-    ast::{self, Entry, ExprKind, ItemKind},
+    ast::{self, Entry, ExprId, ExprKind, ItemKind, TypeId},
     infer::Infer,
     meter::interface::Error,
     resolve::Origin,
@@ -15,7 +15,7 @@ use crate::{
     typed::{
         self,
         contract::{SourceContract, SourceExpression},
-        files::FileCache,
+        files::{CheckedFile, FileCache},
     },
     types::Type,
 };
@@ -42,14 +42,6 @@ impl Projector<'_> {
         self.source_cache.insert(key, Rc::clone(&source));
         Ok(source)
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one detached contract query, built and read in order"
-    )]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn foreign_contract(
         &mut self,
         origin: &Origin,
@@ -82,131 +74,103 @@ impl Projector<'_> {
         query.contract_modules.clone_from(&self.arenas);
         if let Origin::File(stem) = origin {
             if !self.checked.iter().any(|c| c.origin == *origin) {
-                let checked = super::files::check_file(
-                    stem,
-                    self.declarations,
-                    self.context.files,
-                    &cache,
-                    &[],
-                )
-                .ok_or_else(|| invalid(0, site))?;
-                if !checked.resolve_errors.is_empty()
-                    || !checked.type_errors.is_empty()
-                {
-                    return Err(invalid(0, site));
-                }
-                for entry in &module.entries {
-                    match entry {
-                        Entry::Line(id) => {
-                            if let ExprKind::Bind { value, .. } =
-                                module.expressions[id.0].kind
-                            {
-                                self.checked.push(typed::DeclaredExpression {
-                                    origin: origin.clone(),
-                                    value,
-                                    resolved: Rc::clone(&checked.resolved),
-                                    typed: Rc::clone(&checked.typed).into(),
-                                });
-                            }
-                        }
-                        Entry::Item(ast::Item {
-                            kind: ItemKind::Impl { members, .. },
-                            ..
-                        }) => {
-                            for member in members {
-                                if let ast::ImplMember::Named {
-                                    value: Some(value),
-                                    ..
-                                } = member
-                                {
-                                    self.checked.push(
-                                        typed::DeclaredExpression {
-                                            origin: origin.clone(),
-                                            value: *value,
-                                            resolved: Rc::clone(
-                                                &checked.resolved,
-                                            ),
-                                            typed: Rc::clone(&checked.typed)
-                                                .into(),
-                                        },
-                                    );
-                                }
-                            }
-                        }
-                        Entry::Item(_) => {}
-                    }
-                }
-                self.checked
-                    .extend(cache.expressions.borrow().values().cloned());
+                self.checked_file(origin, stem, module, &cache, site)?;
             }
         }
         if let Some((name, value)) = written_at(module, site) {
-            let checked = self
-                .checked
-                .iter()
-                .find(|c| c.origin == *origin && c.value == value)
-                .ok_or_else(|| invalid(0, site))?;
-            let scheme = checked
-                .typed
-                .schemes
-                .get(&(site.start, site.end))
-                .cloned()
-                .or_else(|| {
-                    checked
-                        .typed
-                        .frozen
-                        .iter()
-                        .find(|(key, _)| *key == (site.start, site.end))
-                        .map(|(_, local)| local.scheme.clone())
-                })
-                .ok_or_else(|| invalid(0, site))?;
-            return Ok(query.query_original_written(
-                origin,
-                &name,
-                site,
-                value,
-                &scheme.rehome(origin),
+            return self
+                .written_contract(&mut query, origin, site, &name, value);
+        }
+        let declared =
+            declared_at(module, site).ok_or_else(|| invalid(0, site))?;
+        self.declared_contract(&mut query, origin, site, declared)
+    }
+    /// Checks a file no check has typed yet and keeps the values it binds
+    /// and the decisions its check cached; refuses a file with errors.
+    fn checked_file(
+        &mut self,
+        origin: &Origin,
+        stem: &str,
+        module: &ast::Module,
+        cache: &FileCache,
+        site: Span,
+    ) -> Result<(), Error> {
+        let checked = super::files::check_file(
+            stem,
+            self.declarations,
+            self.context.files,
+            cache,
+            &[],
+        )
+        .ok_or_else(|| invalid(0, site))?;
+        if !checked.resolve_errors.is_empty() || !checked.type_errors.is_empty()
+        {
+            return Err(invalid(0, site));
+        }
+        file_values(&mut self.checked, origin, module, &checked);
+        self.checked
+            .extend(cache.expressions.borrow().values().cloned());
+        Ok(())
+    }
+    /// The original contract of a written binding, under the scheme the
+    /// checker gave its site.
+    fn written_contract(
+        &self,
+        query: &mut Infer<'_>,
+        origin: &Origin,
+        site: Span,
+        name: &str,
+        value: ExprId,
+    ) -> Result<Rc<SourceContract>, Error> {
+        let checked = self
+            .checked
+            .iter()
+            .find(|c| c.origin == *origin && c.value == value)
+            .ok_or_else(|| invalid(0, site))?;
+        let scheme = checked
+            .typed
+            .schemes
+            .get(&(site.start, site.end))
+            .cloned()
+            .or_else(|| {
                 checked
                     .typed
                     .frozen
                     .iter()
                     .find(|(key, _)| *key == (site.start, site.end))
-                    .and_then(|(_, local)| {
-                        local.owner.as_ref().map(|ty| ty.rehome(origin))
-                    }),
-            ));
-        }
-        let found = module
-            .entries
-            .iter()
-            .find_map(|entry| match entry {
-                Entry::Item(ast::Item {
-                    kind: ItemKind::Declare { name, ty },
-                    ..
-                }) if name.span == site => Some((name, *ty, None, None)),
-                Entry::Item(ast::Item {
-                    kind:
-                        ItemKind::Impl {
-                            target,
-                            claim,
-                            members,
-                        },
-                    ..
-                }) => members.iter().find_map(|m| match m {
-                    ast::ImplMember::Named {
-                        name,
-                        annotation: Some(ty),
-                        value: None,
-                        ..
-                    } if name.span == site => {
-                        Some((name, *ty, Some(*target), *claim))
-                    }
-                    _ => None,
-                }),
-                _ => None,
+                    .map(|(_, local)| local.scheme.clone())
             })
             .ok_or_else(|| invalid(0, site))?;
-        let (name, annotation, target, claim) = found;
+        Ok(query.query_original_written(
+            origin,
+            name,
+            site,
+            value,
+            &scheme.rehome(origin),
+            checked
+                .typed
+                .frozen
+                .iter()
+                .find(|(key, _)| *key == (site.start, site.end))
+                .and_then(|(_, local)| {
+                    local.owner.as_ref().map(|ty| ty.rehome(origin))
+                }),
+        ))
+    }
+    /// Lowers a member written by its signature alone into a new contract.
+    fn declared_contract(
+        &mut self,
+        query: &mut Infer<'_>,
+        origin: &Origin,
+        site: Span,
+        declared: SignatureOnly<'_>,
+    ) -> Result<Rc<SourceContract>, Error> {
+        let SignatureOnly {
+            name,
+            annotation,
+            target,
+            claim,
+        } = declared;
         let scope = query.scope(origin).ok_or_else(|| invalid(0, site))?;
         let mut vars = super::lower::Vars::new(super::lower::SelfKind::None);
         let owner = target.map(|target| query.lower(&scope, target, &mut vars));
@@ -262,4 +226,99 @@ impl Projector<'_> {
             None,
         ))
     }
+}
+
+/// A member written by its signature alone: a `declare`, or an annotated
+/// impl member without a body.
+#[derive(Clone, Copy)]
+struct SignatureOnly<'m> {
+    name: &'m ast::Name,
+    annotation: TypeId,
+    /// The impl's target type; `None` for a `declare`.
+    target: Option<TypeId>,
+    /// The impl's claim (`impl Target: Claim`), if any.
+    claim: Option<TypeId>,
+}
+
+/// Each value a checked file's lines bind and its impls' named members
+/// define, in entry order.
+fn file_values(
+    checked: &mut Vec<typed::DeclaredExpression>,
+    origin: &Origin,
+    module: &ast::Module,
+    file: &CheckedFile,
+) {
+    for entry in &module.entries {
+        match entry {
+            Entry::Line(id) => {
+                if let ExprKind::Bind { value, .. } =
+                    module.expressions[id.0].kind
+                {
+                    checked.push(typed::DeclaredExpression {
+                        origin: origin.clone(),
+                        value,
+                        resolved: Rc::clone(&file.resolved),
+                        typed: Rc::clone(&file.typed).into(),
+                    });
+                }
+            }
+            Entry::Item(ast::Item {
+                kind: ItemKind::Impl { members, .. },
+                ..
+            }) => {
+                for member in members {
+                    if let ast::ImplMember::Named {
+                        value: Some(value), ..
+                    } = member
+                    {
+                        checked.push(typed::DeclaredExpression {
+                            origin: origin.clone(),
+                            value: *value,
+                            resolved: Rc::clone(&file.resolved),
+                            typed: Rc::clone(&file.typed).into(),
+                        });
+                    }
+                }
+            }
+            Entry::Item(_) => {}
+        }
+    }
+}
+
+/// The member written by its signature alone at `site`, if any.
+fn declared_at(module: &ast::Module, site: Span) -> Option<SignatureOnly<'_>> {
+    module.entries.iter().find_map(|entry| match entry {
+        Entry::Item(ast::Item {
+            kind: ItemKind::Declare { name, ty },
+            ..
+        }) if name.span == site => Some(SignatureOnly {
+            name,
+            annotation: *ty,
+            target: None,
+            claim: None,
+        }),
+        Entry::Item(ast::Item {
+            kind:
+                ItemKind::Impl {
+                    target,
+                    claim,
+                    members,
+                },
+            ..
+        }) => members.iter().find_map(|m| match m {
+            ast::ImplMember::Named {
+                name,
+                annotation: Some(ty),
+                value: None,
+                ..
+            } if name.span == site => Some(SignatureOnly {
+                name,
+                annotation: *ty,
+                target: Some(*target),
+                claim: *claim,
+            }),
+            _ => None,
+        }),
+        _ => None,
+    })
 }
