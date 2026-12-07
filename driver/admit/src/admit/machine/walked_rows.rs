@@ -21,10 +21,6 @@ pub enum DispatchedRow {
 /// genuine row/site, never an invented MIR closure-creation position.
 /// `receiver_type` replaces the operand's projected type when the receiver was
 /// opened from a pack built at the call; it is the pack's actual source type.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one ordered validation of the adapter call site, its receiver and the selected row"
-)]
 pub fn dispatched_adapter_context(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
@@ -35,7 +31,7 @@ pub fn dispatched_adapter_context(
     meter: &Rc<RunMeter>,
 ) -> Result<Option<DispatchedRow>, crate::admit::RunError> {
     use crate::{
-        admit::{Locator, RunError},
+        admit::Locator,
         mir::{Callee, Terminator, Witness},
         value::Reason,
     };
@@ -48,14 +44,12 @@ pub fn dispatched_adapter_context(
     };
     let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
-        let invalid =
-            || Reason::Host("invalid dispatched receiver context".into());
-        let caller = program.bodies.get(site.0).ok_or_else(invalid)?;
+        let caller = program.bodies.get(site.0).ok_or_else(invalid_context)?;
         let caller_shape = shapes
             .get(site.0)
             .and_then(Option::as_ref)
-            .ok_or_else(invalid)?;
-        let block = caller.blocks.get(site.1).ok_or_else(invalid)?;
+            .ok_or_else(invalid_context)?;
+        let block = caller.blocks.get(site.1).ok_or_else(invalid_context)?;
         let Terminator::Call {
             callee: Callee::Dispatch { member, witness },
             args,
@@ -67,126 +61,40 @@ pub fn dispatched_adapter_context(
         };
         work.proof(u64::try_from(args.len()).map_err(|_| work.overflow())?)?;
         let tables = program.tables.borrow();
+        let call = DispatchCall {
+            program,
+            shapes,
+            tables: &tables,
+            prelude,
+            work: &work,
+            caller,
+            caller_shape,
+            caller_meanings,
+            member: *member,
+        };
         let operand = match witness {
             Witness::Value(operand) => operand,
-            Witness::Meaning(ty) => {
-                // `Self.x`: the projected witness alone decides the row; only a
-                // receiverless declared row runs without an adapter or a body.
-                let ty = project_context(
-                    ty,
-                    caller,
-                    caller_shape,
-                    caller_meanings,
-                    &tables,
-                    &work,
-                )?;
-                if !super::resource::concrete(&ty.0[0], &work)? {
-                    return Ok(None);
-                }
-                let Some(selected) = super::dispatch::select_for(
-                    &tables,
-                    prelude,
-                    *member,
-                    Some(&ty.0[0]),
-                    None,
-                    &work,
-                )?
-                else {
-                    return Ok(None);
-                };
-                let row = tables
-                    .dispatch
-                    .get(*member)
-                    .and_then(|member| member.rows.get(selected.row))
-                    .ok_or_else(invalid)?;
-                return Ok(match row.target {
-                    hir::Implementation::Declared(declaration)
-                        if row.receiver_spot.is_none() =>
-                    {
-                        Some(DispatchedRow::Declared(declaration))
-                    }
-                    _ => None,
-                });
-            }
+            Witness::Meaning(ty) => return call.declared_row(ty),
         };
-        let mut spots = args
-            .iter()
-            .enumerate()
-            .filter_map(|(index, value)| (value == operand).then_some(index));
-        let from = spots.next().ok_or_else(invalid)?;
-        if spots.next().is_some() {
-            return Err(invalid());
-        }
-        if from != 0 {
+        if witness_spot(args, operand)? != 0 {
             return Ok(None);
         }
-        let ty = if let Some(ty) = receiver_type {
-            Some(typework::materialize(
-                ty,
-                &[],
-                &[],
-                &tables,
-                &work,
-                &mut Ok,
-            )?)
-        } else if let crate::mir::Operand::Local(local) = operand {
-            Some(project_context(
-                &caller.locals.get(*local).ok_or_else(invalid)?.ty,
-                caller,
-                caller_shape,
-                caller_meanings,
-                &tables,
-                &work,
-            )?)
-        } else {
-            None
-        };
+        let ty = call.receiver_type(operand, receiver_type)?;
         if receiver.is_none() {
             // Without an actual value the concrete type must decide the head:
             // a constructed meaning, a primitive scalar or a structural tuple or array.
             let Some(ty) = &ty else {
                 return Ok(None);
             };
-            if !super::resource::concrete(&ty.0[0], &work)? {
-                return Ok(None);
-            }
-            let decided = match &ty.0[0] {
-                Type::Meaning { index, .. } => {
-                    let meaning =
-                        tables.meanings.get(*index).ok_or_else(invalid)?;
-                    !meaning.resource
-                        && (!meaning.constructors.is_empty()
-                            || [
-                                prelude.integer,
-                                prelude.f32,
-                                prelude.f64,
-                                prelude.string,
-                            ]
-                            .contains(&Some(*index)))
-                }
-                Type::Tuple(_) | Type::Array { .. } => true,
-                _ => false,
-            };
-            if !decided {
+            if !call.decides_head(&ty.0[0])? {
                 return Ok(None);
             }
         }
-        let Some(selected) = super::dispatch::select_for(
-            &tables,
-            prelude,
-            *member,
-            ty.as_ref().map(|ty| &ty.0[0]),
-            receiver,
-            &work,
-        )?
+        let Some((selected, row)) =
+            call.select(ty.as_ref().map(|ty| &ty.0[0]), receiver)?
         else {
             return Ok(None);
         };
-        let row = tables
-            .dispatch
-            .get(*member)
-            .and_then(|member| member.rows.get(selected.row))
-            .ok_or_else(invalid)?;
         if let hir::Implementation::Field(index) = row.target {
             // A packed field receiver opens first; that opening stays unmodeled.
             return Ok((!matches!(
@@ -195,67 +103,278 @@ pub fn dispatched_adapter_context(
             ))
             .then_some(DispatchedRow::Field(index)));
         }
-        let mut adapter = None;
-        for candidate in &program.receiver_adapters {
-            work.proof(1)?;
-            if candidate.member == *member && candidate.row == selected.row {
-                adapter = Some(candidate);
-                break;
-            }
-        }
-        let Some(adapter) = adapter else {
+        let Some(adapter) = call.adapter(selected.row)? else {
             return Ok(None);
         };
-        let body = program.bodies.get(adapter.body).ok_or_else(invalid)?;
-        let shape = shapes
-            .get(adapter.body)
-            .and_then(Option::as_ref)
-            .ok_or_else(invalid)?;
-        if body.captures != 0 || shape.source_node != body.node {
-            return Err(invalid());
-        }
-        let mut projected = super::calls::adapter_prefix(
-            program,
+        let projected = call.adapter_context(
             adapter,
             row,
             &selected.bindings,
-            &work,
+            meanings,
+            invocation,
         )?;
-        if program
+        Ok(Some(DispatchedRow::Adapter(
+            *member,
+            selected.row,
+            adapter.body,
+            projected,
+        )))
+    })();
+    result.map_err(|_: Reason| refused(meter, at))
+}
+
+/// The error a failed check reports at `at`: the bound the meter
+/// exhausted, else an invalid reference.
+fn refused(
+    meter: &RunMeter,
+    at: crate::admit::Locator,
+) -> crate::admit::RunError {
+    meter
+        .exhausted()
+        .map_or(crate::admit::RunError::InvalidReference { at }, |bound| {
+            crate::admit::RunError::LimitExceeded { bound, at }
+        })
+}
+
+/// The one argument position the witness operand fills; the operand must
+/// appear exactly once.
+fn witness_spot(
+    args: &[crate::mir::Operand],
+    operand: &crate::mir::Operand,
+) -> Result<usize, crate::value::Reason> {
+    let mut spots = args
+        .iter()
+        .enumerate()
+        .filter_map(|(index, value)| (value == operand).then_some(index));
+    let from = spots.next().ok_or_else(invalid_context)?;
+    if spots.next().is_some() {
+        return Err(invalid_context());
+    }
+    Ok(from)
+}
+
+/// The reason a [`dispatched_adapter_context`] check refuses the call.
+fn invalid_context() -> crate::value::Reason {
+    crate::value::Reason::Host("invalid dispatched receiver context".into())
+}
+
+/// One Dispatch call [`dispatched_adapter_context`] validates: its member,
+/// the caller whose body, shape and meanings its types are projected in,
+/// and the program, tables, prelude and work every step reads.
+struct DispatchCall<'c> {
+    program: &'c crate::mir::Program,
+    shapes: &'c [Option<Rc<crate::mir::shape::BodyShape>>],
+    tables: &'c hir::Tables,
+    prelude: &'c crate::value::Prelude,
+    work: &'c typework::Work,
+    caller: &'c crate::mir::Body,
+    caller_shape: &'c crate::mir::shape::BodyShape,
+    caller_meanings: &'c [Type],
+    member: usize,
+}
+
+impl<'c> DispatchCall<'c> {
+    /// A type of the call, projected in the caller's context.
+    fn project(&self, ty: &Type) -> Result<Forest, crate::value::Reason> {
+        project_context(
+            ty,
+            self.caller,
+            self.caller_shape,
+            self.caller_meanings,
+            self.tables,
+            self.work,
+        )
+    }
+
+    /// The member's row for a receiver of type `ty` (or the actual
+    /// `receiver`), as `select_for` chooses it.
+    fn select(
+        &self,
+        ty: Option<&Type>,
+        receiver: Option<&crate::value::Value>,
+    ) -> Result<
+        Option<(crate::mir::dispatch::Selected, &'c hir::DispatchRow)>,
+        crate::value::Reason,
+    > {
+        let Some(selected) = super::dispatch::select_for(
+            self.tables,
+            self.prelude,
+            self.member,
+            ty,
+            receiver,
+            self.work,
+        )?
+        else {
+            return Ok(None);
+        };
+        let row = self
+            .tables
+            .dispatch
+            .get(self.member)
+            .and_then(|member| member.rows.get(selected.row))
+            .ok_or_else(invalid_context)?;
+        Ok(Some((selected, row)))
+    }
+
+    /// The declared row a meaning witness `ty` selects by itself.
+    fn declared_row(
+        &self,
+        ty: &Type,
+    ) -> Result<Option<DispatchedRow>, crate::value::Reason> {
+        // `Self.x`: the projected witness alone decides the row; only a
+        // receiverless declared row runs without an adapter or a body.
+        let ty = self.project(ty)?;
+        if !super::resource::concrete(&ty.0[0], self.work)? {
+            return Ok(None);
+        }
+        let Some((_, row)) = self.select(Some(&ty.0[0]), None)? else {
+            return Ok(None);
+        };
+        Ok(match row.target {
+            hir::Implementation::Declared(declaration)
+                if row.receiver_spot.is_none() =>
+            {
+                Some(DispatchedRow::Declared(declaration))
+            }
+            _ => None,
+        })
+    }
+
+    /// The receiver's type: the pack's actual source type when the
+    /// receiver was opened from a pack built at the call, else a local
+    /// operand's type projected in the caller's context.
+    fn receiver_type(
+        &self,
+        operand: &crate::mir::Operand,
+        receiver_type: Option<&Type>,
+    ) -> Result<Option<Forest>, crate::value::Reason> {
+        Ok(if let Some(ty) = receiver_type {
+            Some(typework::materialize(
+                ty,
+                &[],
+                &[],
+                self.tables,
+                self.work,
+                &mut Ok,
+            )?)
+        } else if let crate::mir::Operand::Local(local) = operand {
+            Some(
+                self.project(
+                    &self
+                        .caller
+                        .locals
+                        .get(*local)
+                        .ok_or_else(invalid_context)?
+                        .ty,
+                )?,
+            )
+        } else {
+            None
+        })
+    }
+
+    /// Whether a concrete receiver type alone decides the row's head: a
+    /// constructed meaning, a primitive scalar or a structural tuple or
+    /// array.
+    fn decides_head(&self, ty: &Type) -> Result<bool, crate::value::Reason> {
+        if !super::resource::concrete(ty, self.work)? {
+            return Ok(false);
+        }
+        Ok(match ty {
+            Type::Meaning { index, .. } => {
+                let meaning = self
+                    .tables
+                    .meanings
+                    .get(*index)
+                    .ok_or_else(invalid_context)?;
+                let prelude = self.prelude;
+                !meaning.resource
+                    && (!meaning.constructors.is_empty()
+                        || [
+                            prelude.integer,
+                            prelude.f32,
+                            prelude.f64,
+                            prelude.string,
+                        ]
+                        .contains(&Some(*index)))
+            }
+            Type::Tuple(_) | Type::Array { .. } => true,
+            _ => false,
+        })
+    }
+
+    /// The receiver adapter the program generated for the member's
+    /// selected row, if any.
+    fn adapter(
+        &self,
+        row: usize,
+    ) -> Result<Option<&'c crate::mir::ReceiverAdapter>, crate::value::Reason>
+    {
+        for candidate in &self.program.receiver_adapters {
+            self.work.proof(1)?;
+            if candidate.member == self.member && candidate.row == row {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The selected adapter body's witnesses: the row's prefix, the
+    /// protocol result's callable, the hidden parameters projected in
+    /// the caller's context and the call's explicit instantiation.
+    fn adapter_context(
+        &self,
+        adapter: &crate::mir::ReceiverAdapter,
+        row: &hir::DispatchRow,
+        bindings: &[(usize, Type)],
+        meanings: &[Type],
+        invocation: &InvocationShape,
+    ) -> Result<Forest, crate::value::Reason> {
+        let body = self
+            .program
+            .bodies
+            .get(adapter.body)
+            .ok_or_else(invalid_context)?;
+        let shape = self
+            .shapes
+            .get(adapter.body)
+            .and_then(Option::as_ref)
+            .ok_or_else(invalid_context)?;
+        if body.captures != 0 || shape.source_node != body.node {
+            return Err(invalid_context());
+        }
+        let mut projected = super::calls::adapter_prefix(
+            self.program,
+            adapter,
+            row,
+            bindings,
+            self.work,
+        )?;
+        if self
+            .program
             .receiver_contexts
             .get(adapter.body)
             .and_then(Option::as_ref)
-            .ok_or_else(invalid)?
+            .ok_or_else(invalid_context)?
             .protocol_result
             .is_some()
         {
             if meanings.len() != 1 {
-                return Err(invalid());
+                return Err(invalid_context());
             }
-            let mut callable = project_context(
-                meanings.last().ok_or_else(invalid)?,
-                caller,
-                caller_shape,
-                caller_meanings,
-                &tables,
-                &work,
-            )?;
-            work.pay(1)?;
-            work.edges(1)?;
-            projected.0.push(callable.0.pop().ok_or_else(invalid)?);
+            let mut callable =
+                self.project(meanings.last().ok_or_else(invalid_context)?)?;
+            self.work.pay(1)?;
+            self.work.edges(1)?;
+            projected
+                .0
+                .push(callable.0.pop().ok_or_else(invalid_context)?);
         }
         if projected.0.len() != body.hidden.len() {
-            return Err(invalid());
+            return Err(invalid_context());
         }
-        extend_parameters(&mut projected, shape, true, &work, |ty| {
-            project_context(
-                ty,
-                caller,
-                caller_shape,
-                caller_meanings,
-                &tables,
-                &work,
-            )
+        extend_parameters(&mut projected, shape, true, self.work, |ty| {
+            self.project(ty)
         })?;
         if let Some(explicit) = invocation
             .instantiation
@@ -267,24 +386,12 @@ pub fn dispatched_adapter_context(
                 shape,
                 &mut projected,
                 explicit,
-                &tables,
-                &work,
+                self.tables,
+                self.work,
             )?;
         }
-        Ok(Some(DispatchedRow::Adapter(
-            *member,
-            selected.row,
-            adapter.body,
-            projected,
-        )))
-    })();
-    result.map_err(|_: Reason| {
-        meter
-            .exhausted()
-            .map_or(RunError::InvalidReference { at }, |bound| {
-                RunError::LimitExceeded { bound, at }
-            })
-    })
+        Ok(projected)
+    }
 }
 
 /// How a sort's comparison walk orders two keys of `key` type at its root.
@@ -622,10 +729,6 @@ type KeyPosition = (
 /// row the graph cannot enter at a known field: a declared row, a packed or
 /// open type, a written row at an opaque type (see [`walked_row`]), or a
 /// written row under a sequence or multi-constructor record.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one explicit-stack walk over the key's positions"
-)]
 pub fn nested_comparisons(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
@@ -633,19 +736,10 @@ pub fn nested_comparisons(
     prelude: &crate::value::Prelude,
     meter: &Rc<RunMeter>,
 ) -> Result<Option<alloc::vec::Vec<NestedComparison>>, crate::admit::RunError> {
-    use crate::{
-        admit::{Locator, RunError},
-        value::Reason,
-    };
+    use crate::{admit::Locator, value::Reason};
     use alloc::vec::Vec;
     let at = Locator::default();
-    let refuse = |_: Reason| {
-        meter
-            .exhausted()
-            .map_or(RunError::InvalidReference { at }, |bound| {
-                RunError::LimitExceeded { bound, at }
-            })
-    };
+    let refuse = |_: Reason| refused(meter, at);
     let work = typework::Work::bounded(Rc::clone(meter));
     let mut found = Vec::new();
     let mut unplaced: Vec<Type> = Vec::new();
@@ -679,72 +773,11 @@ pub fn nested_comparisons(
                 }
             }
         }
-        let tables = program.tables.borrow();
-        let child = |path: &Option<Vec<usize>>, field: Option<usize>| {
-            path.as_ref().zip(field).map(|(path, field)| {
-                let mut path = path.clone();
-                path.push(field);
-                path
-            })
+        let Some(children) =
+            key_children(program, &ty, path.as_deref(), prelude, &work, meter)?
+        else {
+            return Ok(None);
         };
-        let mut children: Vec<(Type, Option<Vec<usize>>)> = Vec::new();
-        match &ty {
-            Type::Unit | Type::Number(_) | Type::Function { .. } => (),
-            Type::Tuple(parts) => {
-                for (index, part) in parts.iter().enumerate() {
-                    children.push((part.clone(), child(&path, Some(index))));
-                }
-            }
-            // The element count is not a type-level field path here.
-            Type::Array { element, .. } => {
-                children.push(((**element).clone(), None));
-            }
-            Type::Meaning { index, arguments }
-                if Some(*index) == prelude.vec
-                    || Some(*index) == prelude.deque =>
-            {
-                if let Some(element) = arguments.first() {
-                    children.push((element.clone(), None));
-                }
-            }
-            Type::Meaning { index, arguments } => {
-                let meaning = tables
-                    .meanings
-                    .get(*index)
-                    .ok_or(RunError::InvalidReference { at })?;
-                let single = meaning.constructors.len() == 1;
-                for constructor in &meaning.constructors {
-                    for (field, original) in
-                        constructor.fields.iter().enumerate()
-                    {
-                        let mut projected = typework::materialize(
-                            &original.ty,
-                            &meaning.parameters,
-                            arguments,
-                            &tables,
-                            &work,
-                            &mut Ok,
-                        )
-                        .map_err(refuse)?;
-                        let projected = projected
-                            .0
-                            .pop()
-                            .ok_or(RunError::InvalidReference { at })?;
-                        children.push((
-                            projected,
-                            child(&path, single.then_some(field)),
-                        ));
-                    }
-                }
-            }
-            Type::Packed(_)
-            | Type::Parameter(_)
-            | Type::Session(_)
-            | Type::All(_)
-            | Type::Not(_)
-            | Type::Sum(_) => return Ok(None),
-        }
-        drop(tables);
         for (child, mut path) in children.into_iter().rev() {
             work.pay(
                 u64::try_from(above.len().saturating_add(unplaced.len()))
@@ -771,6 +804,114 @@ pub fn nested_comparisons(
         }
     }
     Ok(Some(found))
+}
+
+/// A position directly below a key: its type and its forward field path.
+type KeyChild = (Type, Option<alloc::vec::Vec<usize>>);
+
+/// The positions `Walk::cmp` recurses into directly below a key of type
+/// `ty` at `path`, as `ordered_children` and `child` project them; `None`
+/// for a packed or open type.
+fn key_children(
+    program: &crate::mir::Program,
+    ty: &Type,
+    path: Option<&[usize]>,
+    prelude: &crate::value::Prelude,
+    work: &typework::Work,
+    meter: &RunMeter,
+) -> Result<Option<alloc::vec::Vec<KeyChild>>, crate::admit::RunError> {
+    let tables = program.tables.borrow();
+    let mut children = alloc::vec::Vec::new();
+    match ty {
+        Type::Unit | Type::Number(_) | Type::Function { .. } => (),
+        Type::Tuple(parts) => {
+            for (index, part) in parts.iter().enumerate() {
+                children.push((part.clone(), child_path(path, Some(index))));
+            }
+        }
+        // The element count is not a type-level field path here.
+        Type::Array { element, .. } => {
+            children.push(((**element).clone(), None));
+        }
+        Type::Meaning { index, arguments }
+            if Some(*index) == prelude.vec || Some(*index) == prelude.deque =>
+        {
+            if let Some(element) = arguments.first() {
+                children.push((element.clone(), None));
+            }
+        }
+        Type::Meaning { index, arguments } => {
+            record_fields(
+                *index,
+                arguments,
+                path,
+                &tables,
+                work,
+                meter,
+                &mut children,
+            )?;
+        }
+        Type::Packed(_)
+        | Type::Parameter(_)
+        | Type::Session(_)
+        | Type::All(_)
+        | Type::Not(_)
+        | Type::Sum(_) => return Ok(None),
+    }
+    Ok(Some(children))
+}
+
+/// The fields of every constructor of a record meaning, projected with
+/// its `arguments`; a field keeps a path only when the meaning has a
+/// single constructor.
+fn record_fields(
+    index: usize,
+    arguments: &[Type],
+    path: Option<&[usize]>,
+    tables: &hir::Tables,
+    work: &typework::Work,
+    meter: &RunMeter,
+    children: &mut alloc::vec::Vec<KeyChild>,
+) -> Result<(), crate::admit::RunError> {
+    let at = crate::admit::Locator::default();
+    let meaning = tables
+        .meanings
+        .get(index)
+        .ok_or(crate::admit::RunError::InvalidReference { at })?;
+    let single = meaning.constructors.len() == 1;
+    for constructor in &meaning.constructors {
+        for (field, original) in constructor.fields.iter().enumerate() {
+            let mut projected = typework::materialize(
+                &original.ty,
+                &meaning.parameters,
+                arguments,
+                tables,
+                work,
+                &mut Ok,
+            )
+            .map_err(|_| refused(meter, at))?;
+            let projected = projected
+                .0
+                .pop()
+                .ok_or(crate::admit::RunError::InvalidReference { at })?;
+            children
+                .push((projected, child_path(path, single.then_some(field))));
+        }
+    }
+    Ok(())
+}
+
+/// A child position's forward field path: the parent's path extended by
+/// `field`, when both are known.
+fn child_path(
+    path: Option<&[usize]>,
+    field: Option<usize>,
+) -> Option<alloc::vec::Vec<usize>> {
+    path.zip(field).map(|(path, field)| {
+        let mut path = path.to_vec();
+        path.push(field);
+        path
+    })
 }
 
 pub fn protocol_body_context(
