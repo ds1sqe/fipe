@@ -1,7 +1,13 @@
+use super::super::super::machine;
+use super::super::native_outputs::MapLayout;
 use super::super::GuardRoot;
+use super::super::Trace;
 use super::invalid;
 use super::{RunBound, RunError, SourceRun, SourceWork, ValueSource};
+use crate::meter::{Locator, RunMeter};
 use crate::mir::Terminator;
+use crate::value::structural::DefaultLeaf;
+use alloc::rc::Rc;
 
 impl SourceRun<'_, '_> {
     pub(in super::super) fn outcome_sources(
@@ -183,5 +189,63 @@ impl SourceRun<'_, '_> {
             }
         }
         Ok(())
+    }
+}
+
+impl<'a> Trace<'a> {
+    fn switch_source_key(
+        &self,
+        source: ValueSource<'a>,
+        program: &crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<usize>, RunError> {
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        Ok(match source {
+            ValueSource::Value(value) => machine::switch_value_key(value),
+            ValueSource::DefaultPart(index) => {
+                use machine::DefaultPartKind as Kind;
+                match self.defaults.get(index).ok_or_else(invalid)?.kind {
+                    Kind::Record { constructor, .. }
+                    | Kind::Leaf(DefaultLeaf::Record { constructor, .. }) => {
+                        Some(constructor)
+                    }
+                    Kind::Leaf(DefaultLeaf::Integer) => Some(0),
+                    _ => None,
+                }
+            }
+            ValueSource::DefaultLeaf(source) => match source.evidence.leaf {
+                DefaultLeaf::Record { constructor, .. } => Some(constructor),
+                DefaultLeaf::Integer => Some(0),
+                _ => None,
+            },
+            ValueSource::MappedOutput(index) => {
+                let output =
+                    self.mapped_outputs.get(index).ok_or_else(invalid)?;
+                match output.layout {
+                    MapLayout::Sequence(_)
+                    | MapLayout::SequenceSelection(_) => None,
+                    MapLayout::Record { constructor, .. } => Some(constructor),
+                }
+            }
+            ValueSource::Aggregate {
+                context,
+                block,
+                statement,
+                ..
+            } => {
+                let parent = self.contexts.get(context).ok_or_else(invalid)?;
+                machine::switch_aggregate_key(
+                    program,
+                    self.shapes,
+                    (parent.body, block, statement),
+                    &parent.meanings.0,
+                    meter,
+                )?
+            }
+            ValueSource::Outcome { key, .. } => Some(key),
+            _ => None,
+        })
     }
 }

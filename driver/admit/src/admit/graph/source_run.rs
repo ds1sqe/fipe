@@ -12,10 +12,21 @@ mod read;
 mod receivers;
 mod sources;
 
+#[cfg(test)]
+use super::super::machine;
+#[cfg(test)]
+use super::flow::Feasible;
+#[cfg(test)]
+use super::{ArgumentSource, Context};
 use super::{
-    CallableView, Demand, GuardSource, OperandUse, RunBound, RunError,
-    RunMeter, Trace, ValueSource,
+    CallableView, GuardSource, OperandUse, RunBound, RunError, RunMeter, Trace,
+    ValueSource,
 };
+#[cfg(test)]
+use crate::hir::owned::Forest;
+use crate::meter::Locator;
+#[cfg(test)]
+use crate::value::Value;
 use alloc::{rc::Rc, vec::Vec};
 
 pub(super) enum SourceWork<'a> {
@@ -489,4 +500,205 @@ impl<'a> SourceWork<'a> {
         }
         Ok(())
     }
+}
+
+/// The projection a queued source work reads and the result it feeds.
+#[derive(Clone, Copy)]
+pub(super) struct Demand<'f> {
+    pub(super) fields: &'f [usize],
+    pub(super) goal: usize,
+}
+
+impl<'a> Trace<'a> {
+    pub(super) fn preflight_source(
+        &mut self,
+        source: ValueSource<'a>,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        Ok(self
+            .source_work(
+                program,
+                references,
+                SourceWork::Preflight { source, goal: 0 },
+                meter,
+            )?
+            .complete)
+    }
+    pub(super) fn return_sources(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        context: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<ValueSource<'a>>, bool), RunError> {
+        self.return_fields(program, references, context, &[], meter)
+    }
+    pub(super) fn return_fields(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        context: usize,
+        fields: &[usize],
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<ValueSource<'a>>, bool), RunError> {
+        let body = self
+            .contexts
+            .get(context)
+            .ok_or_else(|| RunError::InvalidReference {
+                at: Locator::default(),
+            })?
+            .body;
+        meter.nodes(1)?;
+        let mut values = Vec::new();
+        let mut complete = true;
+        let mut found = false;
+        for &(current, block) in references {
+            meter.work(1)?;
+            if current != body || !self.contexts[context].feasible.block(block)
+            {
+                continue;
+            }
+            let current = program
+                .bodies
+                .get(body)
+                .and_then(|body| body.blocks.get(block))
+                .ok_or_else(|| RunError::InvalidReference {
+                    at: Locator::default(),
+                })?;
+            if !matches!(current.terminator, crate::mir::Terminator::Return) {
+                continue;
+            }
+            found = true;
+            let (sources, ready) = self.sources(
+                program,
+                references,
+                OperandUse {
+                    default: None,
+                    context,
+                    block,
+                    before: current.statements.len(),
+                    operand: crate::mir::Operand::Local(0),
+                    fields: {
+                        meter.edges(fields.len())?;
+                        meter.work(
+                            u64::try_from(fields.len())
+                                .map_err(|_| meter.refuse(RunBound::Work))?,
+                        )?;
+                        fields.to_vec()
+                    },
+                },
+                meter,
+            )?;
+            complete &= ready;
+            for source in sources {
+                meter.work(
+                    u64::try_from(values.len())
+                        .map_err(|_| meter.refuse(RunBound::Work))?,
+                )?;
+                if !values.contains(&source) {
+                    meter.edges(1)?;
+                    values.push(source);
+                }
+            }
+        }
+        Ok((values, complete && found))
+    }
+    /// A single source worklist keeps complete callee sets before forwarding
+    /// neutral admission arguments. Unsupported transformations remain incomplete.
+    pub(super) fn sources(
+        &mut self,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        query: OperandUse,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(Vec<ValueSource<'a>>, bool), RunError> {
+        let result = self.source_work(
+            program,
+            references,
+            SourceWork::Read {
+                value: query,
+                goal: 0,
+            },
+            meter,
+        )?;
+        Ok((result.values, result.complete))
+    }
+}
+#[cfg(test)]
+pub(super) fn borrowed_values<'a>(
+    program: &'a crate::mir::Program,
+    body_index: usize,
+    query: OperandUse,
+    origin: Option<&'a Value>,
+    references: &[(usize, usize)],
+    meter: &Rc<RunMeter>,
+) -> Result<Vec<&'a Value>, RunError> {
+    let mut arguments = Vec::new();
+    if let Some(Value::Function(closure)) = origin {
+        meter.nodes(1)?;
+        meter.edges(closure.filled.len())?;
+        for value in &closure.filled {
+            meter.nodes(1)?;
+            meter.edges(1)?;
+            arguments.push(Some(ArgumentSource::Sources(alloc::vec![
+                ValueSource::Value(value)
+            ])));
+        }
+    }
+    let mut trace = Trace {
+        predecessors: None,
+        program,
+        contexts: alloc::vec![Context {
+            entered_by: None,
+            returned_complete: false,
+            outcome_copies: core::cell::RefCell::default(),
+            feasible: Rc::new(Feasible::build(
+                program,
+                &[],
+                &[],
+                body_index,
+                None,
+                meter
+            )?),
+            body: body_index,
+            meanings: Rc::new(Forest::default()),
+            origin: origin.map(ValueSource::Value),
+            arguments
+        }],
+        calls: Vec::new(),
+        views: Vec::new(),
+        guard_entries: Vec::new(),
+        outputs: Vec::new(),
+        mapped_outputs: Vec::new(),
+        defaults: Vec::new(),
+        shapes: &[],
+        machine: None,
+        prepared: None,
+        facts: None,
+        prelude: machine::checked_prelude(&program.tables.borrow(), meter)?,
+        input: None,
+        input_complete: true,
+        roots: Vec::new(),
+        global_entries: Vec::new(),
+        unmodeled: Vec::new(),
+        unadmitted: Vec::new(),
+        applied: Vec::new(),
+        stored_reads: Vec::new(),
+        preflight_values: Vec::new(),
+        stored_roots: Vec::new(),
+    };
+    let (sources, _complete) =
+        trace.sources(program, references, query, meter)?;
+    Ok(sources
+        .into_iter()
+        .filter_map(|source| {
+            if let ValueSource::Value(value) = source {
+                Some(value)
+            } else {
+                None
+            }
+        })
+        .collect())
 }

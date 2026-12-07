@@ -1,10 +1,13 @@
 use super::super::{AggregateKind, MapLayout, NativeOutputKind, Value};
+use super::super::{CallResult, Trace};
 use super::invalid;
 use super::{
     Demand, RunBound, RunError, SourceResult, SourceRun, SourceWork,
     ValueSource,
 };
+use crate::meter::{Locator, RunMeter};
 use crate::mir::{Operand, Rvalue, Statement};
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 impl<'a> SourceRun<'a, '_> {
@@ -430,5 +433,87 @@ impl<'a> SourceRun<'a, '_> {
             self.results[goal].values.push(source);
         }
         Ok(())
+    }
+}
+
+impl<'a> Trace<'a> {
+    pub(in super::super) fn emit_completed(
+        &self,
+        result: CallResult,
+        demand: Demand<'_>,
+        pending: &mut Vec<SourceWork<'a>>,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        meter.work(1)?;
+        let source = match result {
+            CallResult::Body(_) => None,
+            CallResult::View(index) => Some(ValueSource::View(index)),
+            CallResult::NativeOutput(index) => {
+                let output = self.outputs.get(index).ok_or_else(|| {
+                    RunError::InvalidReference {
+                        at: Locator::default(),
+                    }
+                })?;
+                // The initial accumulator is the original value itself.
+                Some(if output.kind == NativeOutputKind::FoldInitial {
+                    output.source
+                } else {
+                    ValueSource::NativeOutput(index)
+                })
+            }
+            CallResult::MappedOutput(index) => {
+                Some(ValueSource::MappedOutput(index))
+            }
+            CallResult::DefaultLeaf(source) => {
+                Some(ValueSource::DefaultLeaf(source))
+            }
+            CallResult::DefaultPart(part) => {
+                Some(ValueSource::DefaultPart(part))
+            }
+            CallResult::Data => Some(ValueSource::Data),
+        };
+        let CallResult::Body(target) = result else {
+            let source = source.expect("every other result is a source");
+            SourceWork::emit(
+                pending,
+                source,
+                demand.fields,
+                demand.goal,
+                meter,
+            )?;
+            return Ok(true);
+        };
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        let entered = self.contexts.get(target).ok_or_else(invalid)?;
+        let mut found = false;
+        for &(body, block) in references {
+            meter.work(1)?;
+            if body != entered.body || !entered.feasible.block(block) {
+                continue;
+            }
+            let block_value = program
+                .bodies
+                .get(body)
+                .and_then(|body| body.blocks.get(block))
+                .ok_or_else(invalid)?;
+            if matches!(block_value.terminator, crate::mir::Terminator::Return)
+            {
+                found = true;
+                SourceWork::read(
+                    pending,
+                    target,
+                    (block, block_value.statements.len()),
+                    crate::mir::Operand::Local(0),
+                    demand,
+                    None,
+                    meter,
+                )?;
+            }
+        }
+        Ok(found)
     }
 }

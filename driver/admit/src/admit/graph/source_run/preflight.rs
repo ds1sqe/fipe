@@ -1,3 +1,5 @@
+use super::super::super::machine;
+use super::super::Trace;
 use super::super::{
     primitive_type, AggregateKind, ArgumentSource, MapLayout, Value,
 };
@@ -6,7 +8,9 @@ use super::{
     Demand, OperandUse, RunBound, RunError, SourceResult, SourceRun,
     SourceWork, ValueSource,
 };
+use crate::meter::RunMeter;
 use crate::mir::{Operand, Rvalue, Statement};
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 impl<'a> SourceRun<'a, '_> {
@@ -448,6 +452,30 @@ impl<'a> SourceRun<'a, '_> {
                 goal: child,
             });
         }
+        Ok(())
+    }
+}
+
+impl<'a> Trace<'a> {
+    pub(in super::super) fn preflight_stored(
+        &mut self,
+        value: &'a Value,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        // The proof fixes the tables; this validation has no caller schema.
+        // Borrow the Value itself, not a payload shared by different views.
+        meter.work(1)?;
+        for prior in &self.preflight_values {
+            meter.work(1)?;
+            if core::ptr::eq(*prior, value) {
+                return Ok(());
+            }
+        }
+        machine::preflight_value(self.program, value, meter)?;
+        meter.nodes(1)?;
+        meter.edges(1)?;
+        meter.work(1)?;
+        self.preflight_values.push(value);
         Ok(())
     }
 }

@@ -1,9 +1,13 @@
+use super::super::super::machine;
+use super::super::AggregateKind;
 use super::super::ArgumentSource;
 use super::invalid;
 use super::{
     AdmissionUse, CallableView, Demand, GuardSource, RunBound, RunError,
     SourceResult, SourceRun, SourceWork, Trace, ValueSource,
 };
+use crate::meter::{Locator, RunMeter};
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 impl<'a> SourceRun<'a, '_> {
@@ -342,5 +346,277 @@ impl<'a> SourceRun<'a, '_> {
             done: true,
         });
         Ok(())
+    }
+}
+
+impl<'a> Trace<'a> {
+    pub(in super::super) fn open_receiver(
+        &mut self,
+        view: &mut CallableView<'a>,
+        count: usize,
+        program: &'a crate::mir::Program,
+        references: &[(usize, usize)],
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<bool>, RunError> {
+        let body = self.view_body(view, program)?;
+        if program
+            .receiver_contexts
+            .get(body)
+            .and_then(Option::as_ref)
+            .is_none()
+        {
+            return Ok(Some(true));
+        }
+        let copied = view.copied(meter)?;
+        let result = self.source_work(
+            program,
+            references,
+            SourceWork::Receiver {
+                view: copied,
+                count,
+                goal: 0,
+            },
+            meter,
+        )?;
+        if !result.complete {
+            return Ok(None);
+        }
+        let Some(source) = result.values.first() else {
+            return Ok(Some(false));
+        };
+        let ValueSource::View(index) = source else {
+            return Err(RunError::InvalidReference {
+                at: Locator::default(),
+            });
+        };
+        *view = self
+            .views
+            .get(*index)
+            .ok_or_else(|| RunError::InvalidReference {
+                at: Locator::default(),
+            })?
+            .copied(meter)?;
+        Ok(Some(true))
+    }
+    /// Open a resolved receiver as the VM's `admit_receiver_only` does. For a
+    /// full comparison pair, keep only the paired operand sources that enter
+    /// this row, each opened against its receiver; `Some(false)` when none do.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one VM `admit_receiver_only` mirror; its early exits follow the VM order"
+    )]
+    pub(in super::super) fn open_resolved_receiver(
+        &self,
+        view: &mut CallableView<'a>,
+        count: usize,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<bool>, RunError> {
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        let body = self.view_body(view, program)?;
+        let Some(context) =
+            program.receiver_contexts.get(body).and_then(Option::as_ref)
+        else {
+            return Ok(Some(true));
+        };
+        if count > program.bodies[body].arity {
+            return Err(invalid());
+        }
+        if count == 0 {
+            return Ok(Some(true));
+        }
+        // A primitive scalar receiver is never a package, and its paired
+        // operand shares that type: there is nothing to open.
+        if machine::primitive_local(
+            program,
+            self.shapes,
+            body,
+            1,
+            &view.meanings.0,
+            &self.prelude,
+            meter,
+        )? {
+            return Ok(Some(true));
+        }
+        let paired = context.comparison
+            != crate::mir::ReceiverComparison::Other
+            && count > 1;
+        if paired && count != 2 {
+            return Ok(None);
+        }
+        meter.nodes(1)?;
+        meter.edges(count)?;
+        let Some(ArgumentSource::Sources(sources)) =
+            view.arguments.first().and_then(Option::as_ref)
+        else {
+            return Ok(None);
+        };
+        meter.work(
+            u64::try_from(sources.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        // The receiver is either constructed here, which is never a package,
+        // or exactly one actual value.
+        let receiver = match sources.as_slice() {
+            [ValueSource::Value(value)] => Some(*value),
+            _ if !sources.is_empty()
+                && sources.iter().all(|source| {
+                    matches!(source, ValueSource::Aggregate { kind, .. }
+                        if *kind != AggregateKind::Pack)
+                }) =>
+            {
+                for source in sources {
+                    meter.work(1)?;
+                    if !self
+                        .constructed_fits(source, body, view, program, meter)?
+                    {
+                        return Ok(None);
+                    }
+                }
+                None
+            }
+            _ => return Ok(None),
+        };
+        if !paired {
+            let Some(receiver) = receiver else {
+                return Ok(Some(true));
+            };
+            let Some(opened) = machine::receiver_openings(
+                program,
+                body,
+                &view.meanings.0,
+                &[receiver],
+                meter,
+            )?
+            else {
+                return Ok(Some(false));
+            };
+            for (index, value) in opened {
+                let target =
+                    view.arguments.get_mut(index).ok_or_else(invalid)?;
+                meter.nodes(1)?;
+                meter.edges(1)?;
+                *target = Some(ArgumentSource::Sources(alloc::vec![
+                    ValueSource::Value(value)
+                ]));
+            }
+            return Ok(Some(true));
+        }
+        let Some(ArgumentSource::Sources(others)) =
+            view.arguments.get(1).and_then(Option::as_ref)
+        else {
+            return Ok(None);
+        };
+        meter.work(
+            u64::try_from(others.len())
+                .map_err(|_| meter.refuse(RunBound::Work))?,
+        )?;
+        meter.nodes(1)?;
+        meter.edges(others.len())?;
+        let mut opened_receiver = None;
+        let mut kept = Vec::new();
+        for other in others.clone() {
+            meter.work(1)?;
+            match (receiver, other) {
+                (_, ValueSource::Aggregate { kind, .. })
+                    if kind != AggregateKind::Pack =>
+                {
+                    // A constructed operand of another meaning compares false
+                    // (eq) or faults (cmp); neither enters this row.
+                    if self
+                        .constructed_fits(&other, body, view, program, meter)?
+                    {
+                        kept.push(other);
+                    }
+                }
+                (Some(value), ValueSource::Value(other)) => {
+                    if let Some(opened) = machine::receiver_openings(
+                        program,
+                        body,
+                        &view.meanings.0,
+                        &[value, other],
+                        meter,
+                    )? {
+                        let mut pair = (value, other);
+                        for (index, opened) in opened {
+                            meter.work(1)?;
+                            match index {
+                                0 => pair.0 = opened,
+                                1 => pair.1 = opened,
+                                _ => return Err(invalid()),
+                            }
+                        }
+                        opened_receiver = Some(pair.0);
+                        kept.push(ValueSource::Value(pair.1));
+                    }
+                }
+                (None, ValueSource::Value(other)) => {
+                    if let Some(opened) = machine::constructed_pair(
+                        program,
+                        body,
+                        &view.meanings.0,
+                        other,
+                        meter,
+                    )? {
+                        kept.push(ValueSource::Value(opened));
+                    }
+                }
+                _ => return Ok(None),
+            }
+        }
+        if kept.is_empty() {
+            return Ok(Some(false));
+        }
+        if let Some(opened) = opened_receiver {
+            meter.nodes(1)?;
+            meter.edges(1)?;
+            view.arguments[0] =
+                Some(ArgumentSource::Sources(alloc::vec![ValueSource::Value(
+                    opened
+                )]));
+        }
+        meter.nodes(1)?;
+        meter.edges(kept.len())?;
+        view.arguments[1] = Some(ArgumentSource::Sources(kept));
+        Ok(Some(true))
+    }
+    /// Whether a receiver or paired operand constructed at the call has the
+    /// selected row's receiver type; a tuple or array is typed by its place.
+    fn constructed_fits(
+        &self,
+        source: &ValueSource<'a>,
+        body: usize,
+        view: &CallableView<'a>,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let ValueSource::Aggregate {
+            kind,
+            context,
+            block,
+            statement,
+        } = *source
+        else {
+            return Ok(false);
+        };
+        if kind != AggregateKind::Record {
+            return Ok(kind != AggregateKind::Pack);
+        }
+        let parent = self.contexts.get(context).ok_or_else(|| {
+            RunError::InvalidReference {
+                at: Locator::default(),
+            }
+        })?;
+        machine::constructed_receiver(
+            program,
+            self.shapes,
+            (parent.body, block, statement),
+            &parent.meanings.0,
+            body,
+            &view.meanings.0,
+            meter,
+        )
     }
 }

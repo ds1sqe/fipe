@@ -1,10 +1,13 @@
+use super::super::Trace;
 use super::super::{EnteredBy, Predecessors};
 use super::invalid;
 use super::{
     Demand, OperandUse, RunBound, RunError, SourceResult, SourceRun,
     SourceWork, ValueSource,
 };
+use crate::meter::{Locator, RunMeter};
 use crate::mir::{Operand, Statement, Terminator};
+use crate::value::Value;
 use alloc::{rc::Rc, vec::Vec};
 
 impl<'a> SourceRun<'a, '_> {
@@ -485,5 +488,93 @@ impl<'a> SourceRun<'a, '_> {
             )?;
         }
         Ok(())
+    }
+}
+
+impl<'a> Trace<'a> {
+    fn source_base(
+        &self,
+        source: ValueSource<'a>,
+    ) -> Result<ValueSource<'a>, RunError> {
+        match source {
+            ValueSource::View(index) => self
+                .views
+                .get(index)
+                .map(|view| view.source)
+                .filter(|source| !matches!(source, ValueSource::View(_)))
+                .ok_or_else(|| RunError::InvalidReference {
+                    at: Locator::default(),
+                }),
+            _ => Ok(source),
+        }
+    }
+    pub(in super::super) fn read_capture(
+        &self,
+        pending: &mut Vec<SourceWork<'a>>,
+        source: ValueSource<'a>,
+        index: usize,
+        demand: Demand<'_>,
+        program: &'a crate::mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        if let ValueSource::View(view) = source {
+            let view = self.views.get(view).ok_or_else(invalid)?;
+            for (slot, value) in &view.captures {
+                meter.work(1)?;
+                if *slot == index {
+                    SourceWork::emit(
+                        pending,
+                        *value,
+                        demand.fields,
+                        demand.goal,
+                        meter,
+                    )?;
+                    return Ok(true);
+                }
+            }
+        }
+        match self.source_base(source)? {
+            ValueSource::Value(Value::Function(closure)) => SourceWork::emit(
+                pending,
+                ValueSource::Value(
+                    closure.captures.get(index).ok_or_else(invalid)?,
+                ),
+                demand.fields,
+                demand.goal,
+                meter,
+            )?,
+            ValueSource::Closure {
+                context,
+                block,
+                statement,
+            } => {
+                let parent = self.contexts.get(context).ok_or_else(invalid)?;
+                let Some(crate::mir::Statement::Assign(
+                    _,
+                    crate::mir::Rvalue::Closure { captures, .. },
+                )) = program
+                    .bodies
+                    .get(parent.body)
+                    .and_then(|body| body.blocks.get(block))
+                    .and_then(|block| block.statements.get(statement))
+                else {
+                    return Err(invalid());
+                };
+                SourceWork::read(
+                    pending,
+                    context,
+                    (block, statement),
+                    *captures.get(index).ok_or_else(invalid)?,
+                    demand,
+                    None,
+                    meter,
+                )?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 }

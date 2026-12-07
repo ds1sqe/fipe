@@ -11,7 +11,6 @@
 4195 client/repl-core/tests/repl.rs
 1247 compile/src/compile.rs
 1314 driver/admit/src/admit/cache/tests.rs
-9352 driver/admit/src/admit/graph.rs
 2595 driver/admit/src/admit/producer.rs
 3008 driver/admit/src/admit/runtime.rs
 2593 driver/admit/src/admit/transfer/source.rs
