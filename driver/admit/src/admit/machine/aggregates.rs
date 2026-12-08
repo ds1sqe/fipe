@@ -181,10 +181,6 @@ pub fn aggregate_operands<'a>(
     })
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one ordered validation of the aggregate's source site and schema"
-)]
 pub fn aggregate_schema<'a>(
     program: &'a crate::mir::Program,
     shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
@@ -203,8 +199,6 @@ pub fn aggregate_schema<'a>(
         block: Some(site.1),
         ..Locator::default()
     };
-    let invalid =
-        || crate::value::Reason::Host("invalid aggregate source schema".into());
     let body = program
         .bodies
         .get(site.0)
@@ -236,7 +230,7 @@ pub fn aggregate_schema<'a>(
     let result = (|| {
         let tables = program.tables.borrow();
         let actual = project_context(
-            &body.locals.get(*local).ok_or_else(invalid)?.ty,
+            &body.locals.get(*local).ok_or_else(invalid_schema)?.ty,
             body,
             shape,
             creator_meanings,
@@ -244,59 +238,28 @@ pub fn aggregate_schema<'a>(
             &work,
         )?;
         if !typework::equal_current(&actual.0[0], expected, &work)? {
-            return Err(invalid());
+            return Err(invalid_schema());
         }
         work.nodes(1)?;
         work.edges(operands.len())?;
-        let mut types = Forest::default();
-        let mut identity_layer = false;
-        match value {
-            crate::mir::Rvalue::Tuple(parts) => {
-                let Type::Tuple(fields) = &actual.0[0] else {
-                    return Err(invalid());
-                };
-                if fields.len() != parts.len() {
-                    return Err(invalid());
-                }
-                for field in fields {
-                    let mut ty = typework::materialize(
-                        field,
-                        &[],
-                        &[],
-                        &tables,
-                        &work,
-                        &mut Ok,
-                    )?;
-                    types.0.append(&mut ty.0);
-                }
-            }
+        let (types, identity_layer) = match value {
+            crate::mir::Rvalue::Tuple(parts) => (
+                tuple_parts(&actual.0[0], parts.len(), &tables, &work)?,
+                false,
+            ),
             crate::mir::Rvalue::Array(_)
-            | crate::mir::Rvalue::Repeat { .. } => {
-                let element = match &actual.0[0] {
-                    Type::Array { element, .. } => &**element,
-                    Type::Meaning { index, arguments }
-                        if [prelude.vec, prelude.deque]
-                            .contains(&Some(*index))
-                            && arguments.len() == 1 =>
-                    {
-                        &arguments[0]
-                    }
-                    _ => return Err(invalid()),
-                };
-                for _ in operands {
-                    let mut ty = typework::materialize(
-                        element,
-                        &[],
-                        &[],
-                        &tables,
-                        &work,
-                        &mut Ok,
-                    )?;
-                    types.0.append(&mut ty.0);
-                }
-            }
+            | crate::mir::Rvalue::Repeat { .. } => (
+                element_parts(
+                    &actual.0[0],
+                    operands.len(),
+                    prelude,
+                    &tables,
+                    &work,
+                )?,
+                false,
+            ),
             crate::mir::Rvalue::Pack { tag, .. } => {
-                let mut source = project_context(
+                let source = project_context(
                     tag,
                     body,
                     shape,
@@ -304,30 +267,12 @@ pub fn aggregate_schema<'a>(
                     &tables,
                     &work,
                 )?;
-                if let Type::Packed(parts) = &actual.0[0] {
-                    let mut found = false;
-                    for part in parts {
-                        work.proof(1)?;
-                        if typework::equal_current(part, &source.0[0], &work)? {
-                            found = true;
-                            break;
-                        }
-                    }
-                    if !found {
-                        if !typework::equal_current(
-                            &source.0[0],
-                            &actual.0[0],
-                            &work,
-                        )? {
-                            return Err(invalid());
-                        }
-                        identity_layer = true;
-                    }
-                }
-                types.0.append(&mut source.0);
+                let identity_layer =
+                    identity_layer(&actual.0[0], &source.0[0], &work)?;
+                (source, identity_layer)
             }
-            _ => return Err(invalid()),
-        }
+            _ => return Err(invalid_schema()),
+        };
         Ok::<_, crate::value::Reason>((types, identity_layer))
     })();
     result
@@ -337,6 +282,85 @@ pub fn aggregate_schema<'a>(
                 .exhausted()
                 .map_or(RunError::InvalidInputReference { at }, Into::into)
         })
+}
+
+/// The refusal of an aggregate whose source schema does not hold.
+fn invalid_schema() -> crate::value::Reason {
+    crate::value::Reason::Host("invalid aggregate source schema".into())
+}
+
+/// A tuple's schema: each field of the actual tuple type, which has one
+/// field per part.
+fn tuple_parts(
+    actual: &Type,
+    count: usize,
+    tables: &hir::Tables,
+    work: &typework::Work,
+) -> Result<Forest, crate::value::Reason> {
+    let Type::Tuple(fields) = actual else {
+        return Err(invalid_schema());
+    };
+    if fields.len() != count {
+        return Err(invalid_schema());
+    }
+    let mut types = Forest::default();
+    for field in fields {
+        let mut ty =
+            typework::materialize(field, &[], &[], tables, work, &mut Ok)?;
+        types.0.append(&mut ty.0);
+    }
+    Ok(types)
+}
+
+/// An array's or repeat's schema: the element of the actual sequence type
+/// (an array, or a prelude `Vec` or `Deque`), once per operand.
+fn element_parts(
+    actual: &Type,
+    count: usize,
+    prelude: &crate::value::Prelude,
+    tables: &hir::Tables,
+    work: &typework::Work,
+) -> Result<Forest, crate::value::Reason> {
+    let element = match actual {
+        Type::Array { element, .. } => &**element,
+        Type::Meaning { index, arguments }
+            if [prelude.vec, prelude.deque].contains(&Some(*index))
+                && arguments.len() == 1 =>
+        {
+            &arguments[0]
+        }
+        _ => return Err(invalid_schema()),
+    };
+    let mut types = Forest::default();
+    for _ in 0..count {
+        let mut ty =
+            typework::materialize(element, &[], &[], tables, work, &mut Ok)?;
+        types.0.append(&mut ty.0);
+    }
+    Ok(types)
+}
+
+/// Whether packing `source` adds an identity layer: the actual type is a
+/// packed type that lists no part equal to `source`, so it must equal
+/// `source` itself.
+fn identity_layer(
+    actual: &Type,
+    source: &Type,
+    work: &typework::Work,
+) -> Result<bool, crate::value::Reason> {
+    let Type::Packed(parts) = actual else {
+        return Ok(false);
+    };
+    for part in parts {
+        work.proof(1)?;
+        if typework::equal_current(part, source, work)? {
+            return Ok(false);
+        }
+    }
+    if !typework::equal_current(source, actual, work)? {
+        return Err(invalid_schema());
+    }
+    Ok(true)
 }
 
 pub fn packed_source_link(
