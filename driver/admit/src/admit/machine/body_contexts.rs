@@ -64,10 +64,6 @@ pub(super) fn initial_body_context(
     Ok(meanings)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one ordered projection of the emitted body's meanings, parameters, instantiation and invocation"
-)]
 pub fn emitted_body_context(
     program: &crate::mir::Program,
     shapes: &[Option<Rc<crate::mir::shape::BodyShape>>],
@@ -77,10 +73,7 @@ pub fn emitted_body_context(
     invocation: Option<&InvocationShape>,
     meter: &Rc<RunMeter>,
 ) -> Result<(usize, Forest), crate::admit::RunError> {
-    use crate::{
-        admit::{Locator, RunError},
-        value::Reason,
-    };
+    use crate::admit::{Locator, RunError};
     let at = Locator {
         body: Some(site.0),
         block: Some(site.1),
@@ -88,117 +81,41 @@ pub fn emitted_body_context(
     };
     let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
-        let invalid = || {
-            SpecializationError::from(Reason::Host(
-                "invalid emitted body context".into(),
-            ))
-        };
-        let caller = program.bodies.get(site.0).ok_or_else(invalid)?;
+        let caller = program.bodies.get(site.0).ok_or_else(invalid_context)?;
         let caller_shape = shapes
             .get(site.0)
             .and_then(Option::as_ref)
-            .ok_or_else(invalid)?;
-        let block = caller.blocks.get(site.1).ok_or_else(invalid)?;
-        let (index, meanings, captures) = if let Some(statement) = creation {
-            let Some(crate::mir::Statement::Assign(
-                _,
-                crate::mir::Rvalue::Closure {
-                    body,
-                    meanings,
-                    captures,
-                },
-            )) = block.statements.get(statement)
-            else {
-                return Err(invalid());
-            };
-            (*body, meanings.as_slice(), captures.len())
-        } else {
-            let crate::mir::Terminator::Call {
-                callee: crate::mir::Callee::Body(index),
-                args,
-                meanings,
-                ..
-            } = &block.terminator
-            else {
-                return Err(invalid());
-            };
-            if program
-                .bodies
-                .get(*index)
-                .is_none_or(|body| body.arity != args.len())
-            {
-                return Err(invalid());
-            }
-            (*index, meanings.as_slice(), 0)
-        };
-        let body = program.bodies.get(index).ok_or_else(invalid)?;
+            .ok_or_else(invalid_context)?;
+        let block = caller.blocks.get(site.1).ok_or_else(invalid_context)?;
+        let (index, meanings, captures) =
+            emitted_target(program, block, creation)?;
+        let body = program.bodies.get(index).ok_or_else(invalid_context)?;
         let shape = shapes
             .get(index)
             .and_then(Option::as_ref)
-            .ok_or_else(invalid)?;
+            .ok_or_else(invalid_context)?;
         if body.captures != captures
             || body.hidden.len() != meanings.len()
             || shape.source_node != body.node
         {
-            return Err(invalid());
+            return Err(invalid_context());
         }
         let tables = program.tables.borrow();
-        let mut projected = Forest::default();
-        work.edges(meanings.len())?;
-        for ty in meanings {
-            let mut ty = project_context(
-                ty,
-                caller,
-                caller_shape,
-                caller_meanings,
-                &tables,
-                &work,
-            )?;
-            projected.0.append(&mut ty.0);
-        }
-        extend_parameters(
-            &mut projected,
-            shape,
-            creation.is_some(),
-            &work,
-            |ty| {
-                project_context(
-                    ty,
-                    caller,
-                    caller_shape,
-                    caller_meanings,
-                    &tables,
-                    &work,
-                )
-            },
-        )?;
-        let mut explicit = None;
-        if let Some(statement) = creation {
-            let next =
-                statement.checked_add(1).ok_or_else(|| work.overflow())?;
-            work.proof(
-                u64::try_from(caller_shape.creations.len())
-                    .map_err(|_| work.overflow())?
-                    .saturating_add(1),
-            )?;
-            if let Some((_, record)) = caller_shape
-                .creations
-                .iter()
-                .find(|(position, _)| *position == (site.1, next))
-            {
-                explicit =
-                    Some(project_record(record, &tables, &work, &mut |ty| {
-                        project_context(
-                            ty,
-                            caller,
-                            caller_shape,
-                            caller_meanings,
-                            &tables,
-                            &work,
-                        )
-                    })?);
+        let frame = CallerFrame {
+            body: caller,
+            shape: caller_shape,
+            meanings: caller_meanings,
+            tables: &tables,
+            work: &work,
+        };
+        let mut projected =
+            frame.target_context(meanings, shape, creation.is_some())?;
+        let explicit = match creation {
+            Some(statement) => {
+                frame.created_instantiation(site.1, statement)?
             }
-        }
+            None => None,
+        };
         if let Some(explicit) = explicit
             .as_ref()
             .or_else(|| {
@@ -221,20 +138,7 @@ pub fn emitted_body_context(
             // callable where its result belongs; the VM peels it on entry
             // (`admit_call_receiver`), so the invoked body's shape is matched
             // against the peeled result, as `closure_meanings` does.
-            if let Some(result) = program
-                .receiver_contexts
-                .get(index)
-                .and_then(Option::as_ref)
-                .and_then(|context| context.protocol_result.as_ref())
-            {
-                let mut peeled = super::calls::peel_protocol_result(
-                    &mut projected,
-                    result,
-                    &work,
-                )?;
-                projected.0[result.meaning] =
-                    peeled.0.pop().ok_or_else(invalid)?;
-            }
+            peel_receiver_result(program, index, &mut projected, &work)?;
             let actual = invocation.callable(&work, &tables)?;
             specialize_meanings(
                 (body, shape),
@@ -257,4 +161,150 @@ pub fn emitted_body_context(
             SpecializationError::Reason(_) => RunError::InvalidReference { at },
         }
     })
+}
+
+fn invalid_context() -> SpecializationError {
+    SpecializationError::from(crate::value::Reason::Host(
+        "invalid emitted body context".into(),
+    ))
+}
+
+/// The body a site emits, with the meanings the site supplies and the
+/// captures it gives: the body of the closure created by `creation`, or
+/// else the body the block's terminator calls with its full arity.
+fn emitted_target<'a>(
+    program: &crate::mir::Program,
+    block: &'a crate::mir::Block,
+    creation: Option<usize>,
+) -> Result<(usize, &'a [Type], usize), SpecializationError> {
+    if let Some(statement) = creation {
+        let Some(crate::mir::Statement::Assign(
+            _,
+            crate::mir::Rvalue::Closure {
+                body,
+                meanings,
+                captures,
+            },
+        )) = block.statements.get(statement)
+        else {
+            return Err(invalid_context());
+        };
+        return Ok((*body, meanings.as_slice(), captures.len()));
+    }
+    let crate::mir::Terminator::Call {
+        callee: crate::mir::Callee::Body(index),
+        args,
+        meanings,
+        ..
+    } = &block.terminator
+    else {
+        return Err(invalid_context());
+    };
+    if program
+        .bodies
+        .get(*index)
+        .is_none_or(|body| body.arity != args.len())
+    {
+        return Err(invalid_context());
+    }
+    Ok((*index, meanings.as_slice(), 0))
+}
+
+/// The caller's frame: the body, shape and meanings the emitted body's
+/// types are projected in.
+struct CallerFrame<'a> {
+    body: &'a crate::mir::Body,
+    shape: &'a crate::mir::shape::BodyShape,
+    meanings: &'a [Type],
+    tables: &'a crate::hir::Tables,
+    work: &'a typework::Work,
+}
+
+impl CallerFrame<'_> {
+    fn project(&self, ty: &Type) -> Result<Forest, crate::value::Reason> {
+        project_context(
+            ty,
+            self.body,
+            self.shape,
+            self.meanings,
+            self.tables,
+            self.work,
+        )
+    }
+
+    /// The emitted body's context: the site's meanings projected here,
+    /// then the body's parameters (a closure's creator suffix projected,
+    /// the rest symbolic).
+    fn target_context(
+        &self,
+        meanings: &[Type],
+        shape: &crate::mir::shape::BodyShape,
+        capture_creator: bool,
+    ) -> Result<Forest, crate::value::Reason> {
+        let mut projected = Forest::default();
+        self.work.edges(meanings.len())?;
+        for ty in meanings {
+            let mut ty = self.project(ty)?;
+            projected.0.append(&mut ty.0);
+        }
+        extend_parameters(
+            &mut projected,
+            shape,
+            capture_creator,
+            self.work,
+            |ty| self.project(ty),
+        )?;
+        Ok(projected)
+    }
+
+    /// The explicit instantiation the caller's shape records for the closure
+    /// created at `statement` of `block`, projected here.
+    fn created_instantiation(
+        &self,
+        block: usize,
+        statement: usize,
+    ) -> Result<Option<crate::hir::Instantiation>, crate::value::Reason> {
+        let next = statement
+            .checked_add(1)
+            .ok_or_else(|| self.work.overflow())?;
+        self.work.proof(
+            u64::try_from(self.shape.creations.len())
+                .map_err(|_| self.work.overflow())?
+                .saturating_add(1),
+        )?;
+        let Some((_, record)) = self
+            .shape
+            .creations
+            .iter()
+            .find(|(position, _)| *position == (block, next))
+        else {
+            return Ok(None);
+        };
+        project_record(record, self.tables, self.work, &mut |ty| {
+            self.project(ty)
+        })
+        .map(Some)
+    }
+}
+
+/// An invoked receiver adapter's context holds the caller's full callable
+/// at its protocol result's meaning; that meaning becomes the peeled result.
+fn peel_receiver_result(
+    program: &crate::mir::Program,
+    index: usize,
+    projected: &mut Forest,
+    work: &typework::Work,
+) -> Result<(), SpecializationError> {
+    if let Some(result) = program
+        .receiver_contexts
+        .get(index)
+        .and_then(Option::as_ref)
+        .and_then(|context| context.protocol_result.as_ref())
+    {
+        let mut peeled =
+            super::calls::peel_protocol_result(projected, result, work)?;
+        projected.0[result.meaning] =
+            peeled.0.pop().ok_or_else(invalid_context)?;
+    }
+    Ok(())
 }
