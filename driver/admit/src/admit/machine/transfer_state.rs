@@ -194,28 +194,29 @@ pub fn transfer_pending_initializers(
             meter.work(1)?;
             for statement in &block.statements {
                 meter.work(1)?;
-                if let crate::mir::Statement::Store { definition, .. } =
-                    statement
-                {
-                    if *reads.get(*definition).ok_or_else(invalid)? {
-                        needed = true;
-                    }
+                let crate::mir::Statement::Store { definition, .. } = statement
+                else {
+                    continue;
+                };
+                if *reads.get(*definition).ok_or_else(invalid)? {
+                    needed = true;
                 }
             }
         }
-        if needed {
-            meter.grow(&mut selected, 1)?;
-            selected.push((*module, *body));
-            for block in &init.blocks {
+        if !needed {
+            continue;
+        }
+        meter.grow(&mut selected, 1)?;
+        selected.push((*module, *body));
+        for block in &init.blocks {
+            meter.work(1)?;
+            for statement in &block.statements {
                 meter.work(1)?;
-                for statement in &block.statements {
-                    meter.work(1)?;
-                    if let crate::mir::Statement::Store { definition, .. } =
-                        statement
-                    {
-                        reads[*definition] = false;
-                    }
-                }
+                let crate::mir::Statement::Store { definition, .. } = statement
+                else {
+                    continue;
+                };
+                reads[*definition] = false;
             }
         }
     }
@@ -419,21 +420,22 @@ pub fn transfer_value_generations(
         let result = (|| {
             let tables = program.tables.borrow();
             scan.constant(0, value, &tables)?;
-            if let crate::value::Value::Function(function) = value {
-                let shape = shapes
-                    .get(function.body)
-                    .and_then(Option::as_ref)
-                    .ok_or_else(References::invalid)?;
-                scan.check(0, Space::Node, shape.source_node)?;
-                for ty in &function.meanings {
-                    scan.ty(0, ty, &tables)?;
-                }
-                for guard in &function.guards {
-                    scan.check(0, Space::Entry, guard.entry)?;
-                    scan.predicate(0, &guard.predicate, &tables)?;
-                    for (_, meaning) in guard.witnesses.iter() {
-                        scan.ty(0, meaning.as_type(), &tables)?;
-                    }
+            let crate::value::Value::Function(function) = value else {
+                return Ok(());
+            };
+            let shape = shapes
+                .get(function.body)
+                .and_then(Option::as_ref)
+                .ok_or_else(References::invalid)?;
+            scan.check(0, Space::Node, shape.source_node)?;
+            for ty in &function.meanings {
+                scan.ty(0, ty, &tables)?;
+            }
+            for guard in &function.guards {
+                scan.check(0, Space::Entry, guard.entry)?;
+                scan.predicate(0, &guard.predicate, &tables)?;
+                for (_, meaning) in guard.witnesses.iter() {
+                    scan.ty(0, meaning.as_type(), &tables)?;
                 }
             }
             Ok::<_, crate::value::Reason>(())
