@@ -101,79 +101,85 @@ pub fn pattern(
     Ok(crate::value::copy::Patterns(alloc::vec![pattern]))
 }
 
+/// The identity of a shared value: its kind and its allocation. Scalars,
+/// text, meanings and resources have none.
+fn alias_key(value: &crate::value::Value) -> Option<(u8, usize)> {
+    use crate::value::Value as V;
+    match value {
+        V::Seq(value) | V::Tuple(value) => {
+            Some((0, Rc::as_ptr(value) as usize))
+        }
+        V::Record(value) => Some((1, Rc::as_ptr(value) as usize)),
+        V::Function(value) => Some((2, Rc::as_ptr(value) as usize)),
+        V::Packed(value) => Some((3, Rc::as_ptr(value) as usize)),
+        V::Unit
+        | V::Int(_)
+        | V::Big(_)
+        | V::F32(_)
+        | V::F64(_)
+        | V::Text(_)
+        | V::Meaning(_)
+        | V::Resource(_) => None,
+    }
+}
+
+/// Visit each value `value` holds directly.
+fn visit_children<'a>(
+    value: &'a crate::value::Value,
+    mut visit: impl FnMut(&'a crate::value::Value) -> Result<(), TransferError>,
+) -> Result<(), TransferError> {
+    use crate::value::Value as V;
+    match value {
+        V::Seq(values) | V::Tuple(values) => {
+            for value in values.iter() {
+                visit(value)?;
+            }
+        }
+        V::Record(record) => {
+            for value in &record.fields {
+                visit(value)?;
+            }
+        }
+        V::Function(function) => {
+            for value in function.captures.iter().chain(&function.filled) {
+                visit(value)?;
+            }
+        }
+        V::Packed(packed) => visit(packed.value())?,
+        V::Unit
+        | V::Int(_)
+        | V::Big(_)
+        | V::F32(_)
+        | V::F64(_)
+        | V::Text(_)
+        | V::Meaning(_)
+        | V::Resource(_) => (),
+    }
+    Ok(())
+}
+
+type Height = ((u8, usize), Option<usize>);
+type Heights = BTreeMap<(u8, usize), Option<usize>>;
+
+/// A shared value's key and its height if the walk has seen it (`None`
+/// while it is still open), charged as a lookup among the seen values.
+fn seen_height(
+    value: &crate::value::Value,
+    seen: &Heights,
+    meter: &TransferMeter,
+) -> Result<Option<Height>, TransferError> {
+    let Some(key) = alias_key(value) else {
+        return Ok(None);
+    };
+    meter.identity_work(seen.len())?;
+    Ok(seen.get(&key).map(|height| (key, *height)))
+}
+
 /// Iterative value-DAG heights include paths through already seen aliases.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one exhaustive value-DAG height walk"
-)]
 pub fn value_depth(
     meter: &mut TransferMeter,
     root: &crate::value::Value,
 ) -> Result<(), TransferError> {
-    use crate::value::Value as V;
-    fn key(value: &V) -> Option<(u8, usize)> {
-        match value {
-            V::Seq(value) | V::Tuple(value) => {
-                Some((0, Rc::as_ptr(value) as usize))
-            }
-            V::Record(value) => Some((1, Rc::as_ptr(value) as usize)),
-            V::Function(value) => Some((2, Rc::as_ptr(value) as usize)),
-            V::Packed(value) => Some((3, Rc::as_ptr(value) as usize)),
-            V::Unit
-            | V::Int(_)
-            | V::Big(_)
-            | V::F32(_)
-            | V::F64(_)
-            | V::Text(_)
-            | V::Meaning(_)
-            | V::Resource(_) => None,
-        }
-    }
-    fn children<'a>(
-        value: &'a V,
-        mut visit: impl FnMut(&'a V) -> Result<(), TransferError>,
-    ) -> Result<(), TransferError> {
-        match value {
-            V::Seq(values) | V::Tuple(values) => {
-                for value in values.iter() {
-                    visit(value)?;
-                }
-            }
-            V::Record(record) => {
-                for value in &record.fields {
-                    visit(value)?;
-                }
-            }
-            V::Function(function) => {
-                for value in function.captures.iter().chain(&function.filled) {
-                    visit(value)?;
-                }
-            }
-            V::Packed(packed) => visit(packed.value())?,
-            V::Unit
-            | V::Int(_)
-            | V::Big(_)
-            | V::F32(_)
-            | V::F64(_)
-            | V::Text(_)
-            | V::Meaning(_)
-            | V::Resource(_) => (),
-        }
-        Ok(())
-    }
-    type Height = ((u8, usize), Option<usize>);
-    type Heights = BTreeMap<(u8, usize), Option<usize>>;
-    fn find(
-        value: &V,
-        seen: &Heights,
-        meter: &TransferMeter,
-    ) -> Result<Option<Height>, TransferError> {
-        let Some(key) = key(value) else {
-            return Ok(None);
-        };
-        meter.identity_work(seen.len())?;
-        Ok(seen.get(&key).map(|height| (key, *height)))
-    }
     let mut seen = Heights::new();
     let mut pending = Vec::new();
     meter.grow(&mut pending, 1)?;
@@ -181,14 +187,14 @@ pub fn value_depth(
     while let Some((value, depth, leave)) = pending.pop() {
         meter.work(1)?;
         meter.depth(depth)?;
-        let Some(key) = key(value) else {
+        let Some(key) = alias_key(value) else {
             continue;
         };
-        let prior = find(value, &seen, meter)?;
+        let prior = seen_height(value, &seen, meter)?;
         if leave {
             let mut height = 1;
-            children(value, |child| {
-                let child = match find(child, &seen, meter)? {
+            visit_children(value, |child| {
+                let child = match seen_height(child, &seen, meter)? {
                     Some((_, Some(height))) => height,
                     Some((_, None)) => return Err(invalid()),
                     None => 1,
@@ -209,7 +215,7 @@ pub fn value_depth(
             meter.grow(&mut pending, 1)?;
             pending.push((value, depth, true));
             let depth = depth.checked_add(1).ok_or_else(invalid)?;
-            children(value, |child| {
+            visit_children(value, |child| {
                 meter.grow(&mut pending, 1)?;
                 pending.push((child, depth, false));
                 Ok(())
