@@ -922,3 +922,19 @@ fn walked_comparison_written_criterion_matches_installed_natives() {
         "both a prelude and a host cmp row are checked"
     );
 }
+
+#[test]
+fn then_over_a_stored_inactive_value_passes_it_through() {
+    // The stored `Nothing` is an actual record of constructor 1: `then`
+    // passes it through and never enters the callback.
+    receiver_trace(None, "nothing: Maybe<Integer> = Nothing\nwrapper: Integer -> Integer = k => { r = Maybe.then (x => Just (x + k)) nothing\n7 }\n",
+        5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(7), |traced| {
+            assert_eq!(traced.entered_operations("then"), [true]);
+            assert!(!traced.entered(traced.wrapper_closure(0)), "the callback stays unentered");
+            let wrapper = traced_body(traced.program, "wrapper");
+            let then = traced.trace.calls.iter().find(|call| call.site.0 == wrapper).unwrap();
+            assert!(then.targets.is_empty());
+            assert!(matches!(then.results.as_slice(), [CallResult::NativeOutput(_)]),
+                "the passed-through value is the call's one output");
+        });
+}

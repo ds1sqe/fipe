@@ -659,3 +659,13 @@ fn host_declared_receiverless_row_is_incomplete_not_refused() {
         "{incomplete:?}"
     );
 }
+
+#[test]
+fn derived_default_receiver_enters_the_row_its_type_selects() {
+    // The graph does not follow a derived default as a receiver; the row
+    // selected by the receiver's type alone is entered instead.
+    receiver_trace(None, "type M: Default { n: Integer = 2 }\nimpl M { op = self delta => self.n + delta }\ncall = r => r.op 1\nwrapper: Integer -> Integer = k => call M.default\n",
+        5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(3), |traced| {
+            assert_eq!(traced.entered_rows(), ["op:M"]);
+        });
+}
