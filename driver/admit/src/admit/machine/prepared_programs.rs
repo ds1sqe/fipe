@@ -351,10 +351,6 @@ impl ReadyProgram {
         (program, owners, code)
     }
 }
-#[expect(
-    clippy::too_many_lines,
-    reason = "one ordered admission pass: each check guards the state the next step installs"
-)]
 pub fn prepare_program(
     machine: &super::Machine,
     code: &crate::admit::producer::Executable,
@@ -367,36 +363,12 @@ pub fn prepare_program(
     let invalid = || RunError::InvalidReference {
         at: Locator::default(),
     };
-    let kept = if fresh {
-        0
+    let (kept, kept_program) = if fresh {
+        (0, None)
     } else {
-        machine.program.as_ref().ok_or_else(invalid)?.bodies.len()
-    };
-    if !fresh
-        && (machine.admission_shapes.len() != kept || kept_owners.len() != kept)
-    {
-        return Err(RunError::StaleContext {
-            at: Locator::default(),
-        });
-    }
-    let kept_program = if fresh {
-        None
-    } else {
-        meter.work(1)?;
-        meter.edges(2)?;
-        let program = machine.program.as_ref().ok_or_else(invalid)?;
-        let catalog = kept_catalog.ok_or_else(invalid)?;
-        if !Rc::ptr_eq(&program.tables, &catalog.tables)
-            || machine.globals.len() > catalog.tables.borrow().definitions.len()
-        {
-            return Err(RunError::StaleContext {
-                at: Locator::default(),
-            });
-        }
-        Some(KeptProgram {
-            program: Some(Rc::clone(program)),
-            catalog: Rc::clone(catalog),
-        })
+        let (kept, program) =
+            KeptProgram::checked(machine, kept_owners, kept_catalog, meter)?;
+        (kept, Some(program))
     };
     let joined = super::merge::prepare(
         machine.program.as_deref(),
@@ -428,34 +400,7 @@ pub fn prepare_program(
     }
     shapes.resize(program.bodies.len(), None);
     owners.resize(program.bodies.len(), Rc::clone(&code.0.catalog));
-    meter.work(
-        u64::try_from(joined.mapping.len())
-            .map_err(|_| meter.refuse(RunBound::Work))?,
-    )?;
-    for (source, target) in joined.mapping.iter().enumerate() {
-        if let Some(target) = target {
-            let body = program.bodies.get(*target).ok_or_else(invalid)?;
-            let shape = &code.0.shapes[source];
-            if shape.source_node != body.node {
-                return Err(invalid());
-            }
-            if let Some(existing) = &shapes[*target] {
-                if existing.source_node != body.node {
-                    return Err(invalid());
-                }
-            } else {
-                meter.edges(1)?;
-                shapes[*target] = Some(Rc::clone(shape));
-            }
-        }
-    }
-    meter.work(
-        u64::try_from(shapes.len())
-            .map_err(|_| meter.refuse(RunBound::Work))?,
-    )?;
-    if shapes.iter().any(Option::is_none) {
-        return Err(invalid());
-    }
+    mapped_shapes(&mut shapes, &joined, &code.0.shapes, meter)?;
     let tables = program.tables.borrow();
     let globals = tables.definitions.len().saturating_sub(if fresh {
         0
@@ -491,6 +436,93 @@ pub fn prepare_program(
         retained_catalog: None,
         retained_modules: None,
     })
+}
+
+impl KeptProgram {
+    /// The installed program a preparation keeps, with the catalog that owns
+    /// it, and its body count. Stale unless the machine's shapes and the kept
+    /// owners cover every kept body, the catalog owns the program's tables
+    /// and the machine holds no more globals than it defines.
+    fn checked(
+        machine: &super::Machine,
+        kept_owners: &[Rc<crate::admit::producer::Catalog>],
+        kept_catalog: Option<&Rc<crate::admit::producer::Catalog>>,
+        meter: &RunMeter,
+    ) -> Result<(usize, Self), crate::admit::RunError> {
+        use crate::admit::{Locator, RunError};
+        let invalid = || RunError::InvalidReference {
+            at: Locator::default(),
+        };
+        let kept = machine.program.as_ref().ok_or_else(invalid)?.bodies.len();
+        if machine.admission_shapes.len() != kept || kept_owners.len() != kept {
+            return Err(RunError::StaleContext {
+                at: Locator::default(),
+            });
+        }
+        meter.work(1)?;
+        meter.edges(2)?;
+        let program = machine.program.as_ref().ok_or_else(invalid)?;
+        let catalog = kept_catalog.ok_or_else(invalid)?;
+        if !Rc::ptr_eq(&program.tables, &catalog.tables)
+            || machine.globals.len() > catalog.tables.borrow().definitions.len()
+        {
+            return Err(RunError::StaleContext {
+                at: Locator::default(),
+            });
+        }
+        Ok((
+            kept,
+            Self {
+                program: Some(Rc::clone(program)),
+                catalog: Rc::clone(catalog),
+            },
+        ))
+    }
+}
+
+/// Each joined body the compiled code maps to takes the code's shape, which
+/// must name the body's node, as must a kept shape already there. Every body
+/// then has a shape.
+fn mapped_shapes(
+    shapes: &mut [Option<Rc<crate::mir::shape::BodyShape>>],
+    joined: &super::merge::Prepared,
+    code_shapes: &[Rc<crate::mir::shape::BodyShape>],
+    meter: &RunMeter,
+) -> Result<(), crate::admit::RunError> {
+    use crate::admit::{Locator, RunError};
+    let invalid = || RunError::InvalidReference {
+        at: Locator::default(),
+    };
+    let program = joined.program();
+    meter.work(
+        u64::try_from(joined.mapping.len())
+            .map_err(|_| meter.refuse(RunBound::Work))?,
+    )?;
+    for (source, target) in joined.mapping.iter().enumerate() {
+        if let Some(target) = target {
+            let body = program.bodies.get(*target).ok_or_else(invalid)?;
+            let shape = &code_shapes[source];
+            if shape.source_node != body.node {
+                return Err(invalid());
+            }
+            if let Some(existing) = &shapes[*target] {
+                if existing.source_node != body.node {
+                    return Err(invalid());
+                }
+            } else {
+                meter.edges(1)?;
+                shapes[*target] = Some(Rc::clone(shape));
+            }
+        }
+    }
+    meter.work(
+        u64::try_from(shapes.len())
+            .map_err(|_| meter.refuse(RunBound::Work))?,
+    )?;
+    if shapes.iter().any(Option::is_none) {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 /// Prepare the installed physical body map without joining or replaying main.
