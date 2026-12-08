@@ -1,6 +1,7 @@
 use super::super::super::machine;
 use super::super::data_only::primitive_type;
 use super::super::native_outputs::MapLayout;
+use super::super::views::CallableView;
 use super::super::Trace;
 use super::super::{AggregateKind, ArgumentSource, Value};
 use super::invalid;
@@ -10,6 +11,7 @@ use super::{
 };
 use crate::meter::RunMeter;
 use crate::mir::{Operand, Rvalue, Statement};
+use crate::value::Closure;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
@@ -207,10 +209,6 @@ impl<'a> SourceRun<'a, '_> {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the source interpreter: collect and schedule a source's operand queries"
-    )]
     fn preflight_source_queries(
         &mut self,
         source: ValueSource<'a>,
@@ -228,28 +226,196 @@ impl<'a> SourceRun<'a, '_> {
             statement,
         } = source
         {
-            let parent = trace.contexts.get(context).ok_or_else(invalid)?;
-            let Some(Statement::Assign(_, value)) = program
+            self.aggregate_queries(
+                kind,
+                (context, block, statement),
+                owner,
+                &mut queries,
+            )?;
+        } else {
+            let Some(view) =
+                trace.view_state(source, program, trace.shapes, meter)?
+            else {
+                self.results[owner].complete = false;
+                return Ok(());
+            };
+            let body = trace.view_body(&view, program)?;
+            self.supplied_arguments(&view, body, owner, &mut queries)?;
+            match view.source {
+                ValueSource::Closure {
+                    context,
+                    block,
+                    statement,
+                } => {
+                    self.closure_captures(
+                        &view,
+                        (context, block, statement),
+                        owner,
+                        &mut queries,
+                    )?;
+                }
+                ValueSource::Value(Value::Function(closure)) => {
+                    self.function_captures(&view, closure, owner)?;
+                }
+                ValueSource::Dispatch { .. }
+                // Only closure views add capture work here.
+                | ValueSource::DefaultPart(_) => (),
+                _ => self.results[owner].complete = false,
+            }
+        }
+        for query in queries {
+            self.queue_query(query, owner)?;
+        }
+        Ok(())
+    }
+
+    /// Collect the operands the aggregate statement at (`context`, `block`,
+    /// `statement`) builds from.
+    fn aggregate_queries(
+        &mut self,
+        kind: AggregateKind,
+        (context, block, statement): (usize, usize, usize),
+        owner: usize,
+        queries: &mut Vec<OperandUse>,
+    ) -> Result<(), RunError> {
+        let trace = &*self.trace;
+        let program = self.program;
+        let meter = self.meter;
+        let parent = trace.contexts.get(context).ok_or_else(invalid)?;
+        let Some(Statement::Assign(_, value)) = program
+            .bodies
+            .get(parent.body)
+            .and_then(|body| body.blocks.get(block))
+            .and_then(|block| block.statements.get(statement))
+        else {
+            return Err(invalid());
+        };
+        if AggregateKind::of(value) != Some(kind) {
+            return Err(invalid());
+        }
+        let (fields, ready) = crate::admit::machine::aggregate_operands(
+            value,
+            &parent.meanings.0,
+            meter,
+        )?;
+        self.results[owner].complete &= ready;
+        meter.nodes(fields.len())?;
+        meter.edges(fields.len())?;
+        for operand in fields {
+            meter.work(1)?;
+            queries.push(OperandUse {
+                default: None,
+                context,
+                block,
+                before: statement,
+                operand: *operand,
+                fields: Vec::new(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Preflight the sources of a view's supplied arguments, and collect
+    /// the operands it reads them from.
+    fn supplied_arguments(
+        &mut self,
+        view: &CallableView<'a>,
+        body: usize,
+        owner: usize,
+        queries: &mut Vec<OperandUse>,
+    ) -> Result<(), RunError> {
+        let meter = self.meter;
+        for (index, argument) in
+            view.arguments.iter().enumerate().take(view.supplied)
+        {
+            meter.work(1)?;
+            match argument {
+                Some(ArgumentSource::Sources(sources)) => {
+                    if sources.is_empty() {
+                        self.results[owner].complete &=
+                            self.holds_no_callable(view, body, index + 1)?;
+                    }
+                    for source in sources {
+                        SourceWork::reserve(0, meter)?;
+                        self.pending.push(SourceWork::Preflight {
+                            source: *source,
+                            goal: owner,
+                        });
+                    }
+                }
+                Some(ArgumentSource::Operand(query)) => {
+                    SourceWork::reserve(query.fields.len(), meter)?;
+                    queries.push(query.clone());
+                }
+                None => {
+                    self.results[owner].complete &=
+                        self.holds_no_callable(view, body, index + 1)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the view's parameter `local` of `body` holds no callable to
+    /// preflight: it is primitive or data-only.
+    fn holds_no_callable(
+        &self,
+        view: &CallableView<'a>,
+        body: usize,
+        local: usize,
+    ) -> Result<bool, RunError> {
+        let trace = &*self.trace;
+        let program = self.program;
+        let meter = self.meter;
+        Ok(crate::admit::machine::primitive_local(
+            program,
+            trace.shapes,
+            body,
+            local,
+            &view.meanings.0,
+            &trace.prelude,
+            meter,
+        )? || trace.data_local(
+            program,
+            (body, local),
+            &view.meanings.0,
+            &[],
+            meter,
+        )?)
+    }
+
+    /// Preflight the captures of a closure view: each slot the view
+    /// supplies, else the operand the closure statement captures.
+    fn closure_captures(
+        &mut self,
+        view: &CallableView<'a>,
+        (context, block, statement): (usize, usize, usize),
+        owner: usize,
+        queries: &mut Vec<OperandUse>,
+    ) -> Result<(), RunError> {
+        let trace = &*self.trace;
+        let program = self.program;
+        let meter = self.meter;
+        let parent = trace.contexts.get(context).ok_or_else(invalid)?;
+        let Some(Statement::Assign(_, Rvalue::Closure { captures, .. })) =
+            program
                 .bodies
                 .get(parent.body)
                 .and_then(|body| body.blocks.get(block))
                 .and_then(|block| block.statements.get(statement))
-            else {
-                return Err(invalid());
-            };
-            if AggregateKind::of(value) != Some(kind) {
-                return Err(invalid());
-            }
-            let (fields, ready) = crate::admit::machine::aggregate_operands(
-                value,
-                &parent.meanings.0,
-                meter,
-            )?;
-            self.results[owner].complete &= ready;
-            meter.nodes(fields.len())?;
-            meter.edges(fields.len())?;
-            for operand in fields {
-                meter.work(1)?;
+        else {
+            return Err(invalid());
+        };
+        meter.nodes(captures.len())?;
+        meter.edges(captures.len())?;
+        for (index, operand) in captures.iter().enumerate() {
+            if let Some(source) = view_capture(view, index, meter)? {
+                SourceWork::reserve(0, meter)?;
+                self.pending.push(SourceWork::Preflight {
+                    source,
+                    goal: owner,
+                });
+            } else {
                 queries.push(OperandUse {
                     default: None,
                     context,
@@ -259,201 +425,109 @@ impl<'a> SourceRun<'a, '_> {
                     fields: Vec::new(),
                 });
             }
-        } else {
-            let Some(view) =
-                trace.view_state(source, program, trace.shapes, meter)?
-            else {
-                self.results[owner].complete = false;
-                return Ok(());
-            };
-            let body = trace.view_body(&view, program)?;
-            for (index, argument) in
-                view.arguments.iter().enumerate().take(view.supplied)
-            {
-                meter.work(1)?;
-                match argument {
-                    Some(ArgumentSource::Sources(sources)) => {
-                        if sources.is_empty() {
-                            self.results[owner].complete &=
-                                crate::admit::machine::primitive_local(
-                                    program,
-                                    trace.shapes,
-                                    body,
-                                    index + 1,
-                                    &view.meanings.0,
-                                    &trace.prelude,
-                                    meter,
-                                )? || trace.data_local(
-                                    program,
-                                    (body, index + 1),
-                                    &view.meanings.0,
-                                    &[],
-                                    meter,
-                                )?;
-                        }
-                        for source in sources {
-                            SourceWork::reserve(0, meter)?;
-                            self.pending.push(SourceWork::Preflight {
-                                source: *source,
-                                goal: owner,
-                            });
-                        }
-                    }
-                    Some(ArgumentSource::Operand(query)) => {
-                        SourceWork::reserve(query.fields.len(), meter)?;
-                        queries.push(query.clone());
-                    }
-                    None => {
-                        self.results[owner].complete &=
-                            crate::admit::machine::primitive_local(
-                                program,
-                                trace.shapes,
-                                body,
-                                index + 1,
-                                &view.meanings.0,
-                                &trace.prelude,
-                                meter,
-                            )? || trace.data_local(
-                                program,
-                                (body, index + 1),
-                                &view.meanings.0,
-                                &[],
-                                meter,
-                            )?;
-                    }
-                }
-            }
-            match view.source {
-                ValueSource::Closure {
-                    context,
-                    block,
-                    statement,
-                } => {
-                    let parent =
-                        trace.contexts.get(context).ok_or_else(invalid)?;
-                    let Some(Statement::Assign(
-                        _,
-                        Rvalue::Closure { captures, .. },
-                    )) = program
-                        .bodies
-                        .get(parent.body)
-                        .and_then(|body| body.blocks.get(block))
-                        .and_then(|block| block.statements.get(statement))
-                    else {
-                        return Err(invalid());
-                    };
-                    meter.nodes(captures.len())?;
-                    meter.edges(captures.len())?;
-                    for (index, operand) in captures.iter().enumerate() {
-                        meter.work(
-                            u64::try_from(view.captures.len())
-                                .map_err(|_| meter.refuse(RunBound::Work))?
-                                .checked_add(1)
-                                .ok_or_else(|| meter.refuse(RunBound::Work))?,
-                        )?;
-                        if let Some((_, source)) = view
-                            .captures
-                            .iter()
-                            .find(|(slot, _)| *slot == index)
-                        {
-                            SourceWork::reserve(0, meter)?;
-                            self.pending.push(SourceWork::Preflight {
-                                source: *source,
-                                goal: owner,
-                            });
-                        } else {
-                            queries.push(OperandUse {
-                                default: None,
-                                context,
-                                block,
-                                before: statement,
-                                operand: *operand,
-                                fields: Vec::new(),
-                            });
-                        }
-                    }
-                }
-                ValueSource::Value(Value::Function(closure)) => {
-                    for (index, value) in closure.captures.iter().enumerate() {
-                        meter.work(
-                            u64::try_from(view.captures.len())
-                                .map_err(|_| meter.refuse(RunBound::Work))?
-                                .checked_add(1)
-                                .ok_or_else(|| meter.refuse(RunBound::Work))?,
-                        )?;
-                        let source = view
-                            .captures
-                            .iter()
-                            .find(|(slot, _)| *slot == index)
-                            .map_or(
-                                ValueSource::Value(value),
-                                |(_, source)| *source,
-                            );
-                        SourceWork::reserve(0, meter)?;
-                        self.pending.push(SourceWork::Preflight {
-                            source,
-                            goal: owner,
-                        });
-                    }
-                }
-                ValueSource::Dispatch { .. }
-                // Only closure views add capture work here.
-                | ValueSource::DefaultPart(_) => (),
-                _ => self.results[owner].complete = false,
-            }
         }
-        for query in queries {
-            meter.nodes(2)?;
-            meter.edges(1)?;
-            let child = self.results.len();
-            // Any primitive scalar place, not only a parameter,
-            // holds no callable part to preflight.
-            let empty = if query.fields.is_empty() {
-                if let Operand::Local(local) = query.operand {
-                    let context = trace
-                        .contexts
-                        .get(query.context)
-                        .ok_or_else(invalid)?;
-                    meter.nodes(1)?;
-                    primitive_type(
-                        &crate::admit::machine::local_context(
-                            program,
-                            trace.shapes,
-                            context.body,
-                            local,
-                            &context.meanings.0,
-                            meter,
-                        )?
-                        .0[0],
-                        &trace.prelude,
-                    )
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            self.results.push(SourceResult {
-                values: Vec::new(),
-                complete: true,
-                done: false,
-            });
+        Ok(())
+    }
+
+    /// Preflight the captures of a function value: each slot the view
+    /// supplies, else the value the function holds.
+    fn function_captures(
+        &mut self,
+        view: &CallableView<'a>,
+        closure: &'a Closure,
+        owner: usize,
+    ) -> Result<(), RunError> {
+        let meter = self.meter;
+        for (index, value) in closure.captures.iter().enumerate() {
+            let source = view_capture(view, index, meter)?
+                .unwrap_or(ValueSource::Value(value));
             SourceWork::reserve(0, meter)?;
-            self.pending.push(SourceWork::PreflightSources {
-                sources: child,
+            self.pending.push(SourceWork::Preflight {
+                source,
                 goal: owner,
-                allow_empty: empty,
-            });
-            SourceWork::reserve(0, meter)?;
-            self.pending.push(SourceWork::Done { goal: child });
-            SourceWork::reserve(query.fields.len(), meter)?;
-            self.pending.push(SourceWork::Read {
-                value: query,
-                goal: child,
             });
         }
         Ok(())
     }
+
+    /// Queue the preflight of one operand query: its own result, read
+    /// whole; a primitive scalar place may have no source.
+    fn queue_query(
+        &mut self,
+        query: OperandUse,
+        owner: usize,
+    ) -> Result<(), RunError> {
+        let trace = &*self.trace;
+        let program = self.program;
+        let meter = self.meter;
+        meter.nodes(2)?;
+        meter.edges(1)?;
+        let child = self.results.len();
+        // Any primitive scalar place, not only a parameter,
+        // holds no callable part to preflight.
+        let empty = if query.fields.is_empty() {
+            if let Operand::Local(local) = query.operand {
+                let context =
+                    trace.contexts.get(query.context).ok_or_else(invalid)?;
+                meter.nodes(1)?;
+                primitive_type(
+                    &crate::admit::machine::local_context(
+                        program,
+                        trace.shapes,
+                        context.body,
+                        local,
+                        &context.meanings.0,
+                        meter,
+                    )?
+                    .0[0],
+                    &trace.prelude,
+                )
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        self.results.push(SourceResult {
+            values: Vec::new(),
+            complete: true,
+            done: false,
+        });
+        SourceWork::reserve(0, meter)?;
+        self.pending.push(SourceWork::PreflightSources {
+            sources: child,
+            goal: owner,
+            allow_empty: empty,
+        });
+        SourceWork::reserve(0, meter)?;
+        self.pending.push(SourceWork::Done { goal: child });
+        SourceWork::reserve(query.fields.len(), meter)?;
+        self.pending.push(SourceWork::Read {
+            value: query,
+            goal: child,
+        });
+        Ok(())
+    }
+}
+
+/// The source a view supplies for capture `slot`, charged as a scan of the
+/// view's captures.
+fn view_capture<'a>(
+    view: &CallableView<'a>,
+    slot: usize,
+    meter: &RunMeter,
+) -> Result<Option<ValueSource<'a>>, RunError> {
+    meter.work(
+        u64::try_from(view.captures.len())
+            .map_err(|_| meter.refuse(RunBound::Work))?
+            .checked_add(1)
+            .ok_or_else(|| meter.refuse(RunBound::Work))?,
+    )?;
+    Ok(view
+        .captures
+        .iter()
+        .find(|(index, _)| *index == slot)
+        .map(|(_, source)| *source))
 }
 
 impl<'a> Trace<'a> {
