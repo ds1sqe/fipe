@@ -310,19 +310,22 @@ tree_product!(
     crate::typed::transfer::source_type,
     |root| drop(crate::types::SourceTypes(alloc::vec![root]))
 );
-tree_product!(Type, Forest, super::copy::ir_type, |root| drop(Forest(
-    alloc::vec![root]
-)));
+tree_product!(
+    Type,
+    Forest,
+    crate::admit::transfer::copy::ir_type,
+    |root| drop(Forest(alloc::vec![root]))
+);
 tree_product!(
     crate::hir::Predicate,
     crate::hir::owned::Predicates,
-    super::copy::predicate,
+    crate::admit::transfer::copy::predicate,
     |root| drop(crate::hir::owned::Predicates(alloc::vec![root]))
 );
 tree_product!(
     crate::hir::Pattern,
     crate::value::copy::Patterns,
-    super::copy::pattern,
+    crate::admit::transfer::copy::pattern,
     |root| drop(crate::value::copy::Patterns(alloc::vec![root]))
 );
 

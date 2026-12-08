@@ -229,7 +229,10 @@ impl Product for crate::value::Value {
                 FrozenValue::F64(v.to_bits().freeze(out)?)
             }
             Self::Big(v) => {
-                if !super::canonical_big(v.negative, &v.magnitude) {
+                if !crate::admit::transfer::canonical_big(
+                    v.negative,
+                    &v.magnitude,
+                ) {
                     return Err(invalid());
                 }
                 FrozenValue::Big(v.freeze(out)?)
@@ -345,7 +348,7 @@ impl Product for Rc<Witnesses> {
 impl Product for crate::hir::owned::Meaning {
     type Owned = crate::hir::owned::Forest;
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
-        super::copy::ir_type(out.meter, self.as_type())
+        crate::admit::transfer::copy::ir_type(out.meter, self.as_type())
     }
     fn thaw(value: &mut Self::Owned, input: &mut Import<'_>) -> Result<Self> {
         Ok(Self::new(<Type as Product>::thaw(value, input)?))

@@ -1,6 +1,5 @@
 //! Owned source products. Shared ownership becomes typed private ordinals;
 //! source syntax, compiler bodies and handler proof remain distinct.
-use super::{canonical_big, copy};
 use crate::codec::{Codec, DecodeError, Reader, Result as Decoded, Writer};
 use crate::meter::transfer::TransferBound;
 use crate::meter::transfer::{invalid, TransferError, TransferMeter};

@@ -67,14 +67,14 @@ impl Snapshot {
                 )
                 .ok_or_else(invalid)?,
         )?;
-        super::copy::value_depth(meter, &run.root)?;
+        crate::admit::transfer::copy::value_depth(meter, &run.root)?;
         for global in &run.globals {
             if let Global::Completed(value) = global {
-                super::copy::value_depth(meter, value)?;
+                crate::admit::transfer::copy::value_depth(meter, value)?;
             }
         }
         for value in &run.program.constants {
-            super::copy::value_depth(meter, value)?;
+            crate::admit::transfer::copy::value_depth(meter, value)?;
         }
         freeze_graph(run, meter)
     }
@@ -86,14 +86,14 @@ impl Snapshot {
         let mut input = self.import(meter)?;
         let mut run = Owner::new(Run::thaw(&mut self.root, &mut input)?);
         let value = run.0.as_ref().expect("staged run");
-        super::copy::value_depth(input.meter, &value.root)?;
+        crate::admit::transfer::copy::value_depth(input.meter, &value.root)?;
         for global in &value.globals {
             if let Global::Completed(value) = global {
-                super::copy::value_depth(input.meter, value)?;
+                crate::admit::transfer::copy::value_depth(input.meter, value)?;
             }
         }
         for value in &value.program.constants {
-            super::copy::value_depth(input.meter, value)?;
+            crate::admit::transfer::copy::value_depth(input.meter, value)?;
         }
         let program = &value.program;
         let tables = program.tables.borrow();
