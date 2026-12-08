@@ -490,38 +490,15 @@ impl<'a> Trace<'a> {
             }
             if let Terminator::Switch { value, .. } = &prior.terminator {
                 if *value == item.operand {
-                    let query = OperandUse {
-                        default: None,
-                        context: item.context,
-                        block: predecessor,
-                        before: prior.statements.len(),
-                        operand: item.operand,
-                        fields: Vec::new(),
-                    };
-                    let (sources, fresh) = SourceResult::query(
-                        &query,
+                    SourceWork::switch(
+                        pending,
                         switch_inputs,
                         results,
+                        item,
+                        (predecessor, prior.statements.len()),
+                        goal,
                         meter,
                     )?;
-                    SourceWork::reserve(item.fields.len(), meter)?;
-                    pending.push(SourceWork::SwitchSources {
-                        sources,
-                        goal,
-                        context: item.context,
-                        block: predecessor,
-                        target: item.block,
-                        fields: item.fields.clone(),
-                    });
-                    if fresh {
-                        SourceWork::reserve(0, meter)?;
-                        pending.push(SourceWork::Done { goal: sources });
-                        SourceWork::reserve(0, meter)?;
-                        pending.push(SourceWork::Read {
-                            value: query,
-                            goal: sources,
-                        });
-                    }
                     continue;
                 }
             }

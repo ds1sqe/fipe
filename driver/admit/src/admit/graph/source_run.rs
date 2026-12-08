@@ -234,6 +234,49 @@ impl<'a> SourceWork<'a> {
         Ok(())
     }
 
+    /// Queue the sources a switch on the read operand gave to the arm
+    /// from `predecessor` (block, its statement count) into the read's
+    /// block, sharing one whole-operand query per switch.
+    fn switch(
+        pending: &mut Vec<Self>,
+        inputs: &mut Vec<(OperandUse, usize)>,
+        results: &mut Vec<SourceResult<'a>>,
+        value: &OperandUse,
+        predecessor: (usize, usize),
+        goal: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        let query = OperandUse {
+            default: None,
+            context: value.context,
+            block: predecessor.0,
+            before: predecessor.1,
+            operand: value.operand,
+            fields: Vec::new(),
+        };
+        let (sources, fresh) =
+            SourceResult::query(&query, inputs, results, meter)?;
+        Self::reserve(value.fields.len(), meter)?;
+        pending.push(Self::SwitchSources {
+            sources,
+            goal,
+            context: value.context,
+            block: predecessor.0,
+            target: value.block,
+            fields: value.fields.clone(),
+        });
+        if fresh {
+            Self::reserve(0, meter)?;
+            pending.push(Self::Done { goal: sources });
+            Self::reserve(0, meter)?;
+            pending.push(Self::Read {
+                value: query,
+                goal: sources,
+            });
+        }
+        Ok(())
+    }
+
     pub(super) fn reserve(
         fields: usize,
         meter: &RunMeter,

@@ -164,10 +164,6 @@ impl<'a> SourceRun<'a, '_> {
         Ok(false)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the source interpreter: follow the feasible predecessors of a global read"
-    )]
     fn read_global_predecessors(
         trace: &super::Trace<'a>,
         (item, index, goal): (&OperandUse, usize, usize),
@@ -201,38 +197,15 @@ impl<'a> SourceRun<'a, '_> {
             found = true;
             if let Terminator::Switch { value, .. } = &prior.terminator {
                 if *value == item.operand {
-                    let query = OperandUse {
-                        default: None,
-                        context: item.context,
-                        block: predecessor,
-                        before: prior.statements.len(),
-                        operand: item.operand,
-                        fields: Vec::new(),
-                    };
-                    let (sources, fresh) = SourceResult::query(
-                        &query,
+                    SourceWork::switch(
+                        pending,
                         switch_inputs,
                         results,
+                        item,
+                        (predecessor, prior.statements.len()),
+                        goal,
                         meter,
                     )?;
-                    SourceWork::reserve(item.fields.len(), meter)?;
-                    pending.push(SourceWork::SwitchSources {
-                        sources,
-                        goal,
-                        context: item.context,
-                        block: predecessor,
-                        target: item.block,
-                        fields: item.fields.clone(),
-                    });
-                    if fresh {
-                        SourceWork::reserve(0, meter)?;
-                        pending.push(SourceWork::Done { goal: sources });
-                        SourceWork::reserve(0, meter)?;
-                        pending.push(SourceWork::Read {
-                            value: query,
-                            goal: sources,
-                        });
-                    }
                     continue;
                 }
             }
