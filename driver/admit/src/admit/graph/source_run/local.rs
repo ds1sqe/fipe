@@ -7,18 +7,11 @@ use super::{
 use crate::{
     hir,
     mir::{self, Operand, Rvalue, Statement, Terminator},
+    vm::shape::InvocationShape,
 };
 use alloc::{rc::Rc, vec::Vec};
 
 impl<'a> Trace<'a> {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the source interpreter: resolve local definitions and predecessor sources"
-    )]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn read_local(
         &self,
         (mut item, local, goal): (OperandUse, usize, usize),
@@ -44,270 +37,14 @@ impl<'a> Trace<'a> {
             match &block.statements[index] {
                 Statement::Assign(target, value) if *target == local => {
                     defined = true;
-                    match value {
-                        Rvalue::Use(operand) => {
-                            let site = (context.body, item.block, index);
-                            let copied =
-                                crate::admit::machine::outcome_passthrough(
-                                    program, site, meter,
-                                )?
-                                .is_some();
-                            if copied {
-                                let _schema = self.outcome_schema(
-                                    item.context,
-                                    item.block,
-                                    index,
-                                    program,
-                                    meter,
-                                )?;
-                                if item.fields.is_empty() {
-                                    SourceWork::outcome(
-                                        pending,
-                                        outcome_inputs,
-                                        results,
-                                        &item,
-                                        (index, *operand),
-                                        goal,
-                                        meter,
-                                    )?;
-                                    break;
-                                }
-                            }
-                            SourceWork::read(
-                                pending,
-                                item.context,
-                                (item.block, index),
-                                *operand,
-                                Demand {
-                                    fields: &item.fields,
-                                    goal,
-                                },
-                                None,
-                                meter,
-                            )?;
-                        }
-                        Rvalue::Field(operand, field) => {
-                            meter.edges(1)?;
-                            item.fields.push(*field);
-                            SourceWork::read(
-                                pending,
-                                item.context,
-                                (item.block, index),
-                                *operand,
-                                Demand {
-                                    fields: &item.fields,
-                                    goal,
-                                },
-                                None,
-                                meter,
-                            )?;
-                        }
-                        value
-                            if item.fields.is_empty()
-                                && AggregateKind::of(value).is_some() =>
-                        {
-                            SourceWork::emit(
-                                pending,
-                                ValueSource::Aggregate {
-                                    kind: AggregateKind::of(value)
-                                        .expect("matched actual aggregate"),
-                                    context: item.context,
-                                    block: item.block,
-                                    statement: index,
-                                },
-                                &[],
-                                goal,
-                                meter,
-                            )?;
-                        }
-                        Rvalue::Tuple(parts)
-                        | Rvalue::Array(parts)
-                        | Rvalue::Construct { fields: parts, .. } => {
-                            if let Some(field) = item.fields.pop() {
-                                if let Some(operand) = parts.get(field) {
-                                    SourceWork::read(
-                                        pending,
-                                        item.context,
-                                        (item.block, index),
-                                        *operand,
-                                        Demand {
-                                            fields: &item.fields,
-                                            goal,
-                                        },
-                                        None,
-                                        meter,
-                                    )?;
-                                } else {
-                                    results[goal].complete = false;
-                                }
-                            } else {
-                                results[goal].complete = false;
-                            }
-                        }
-                        Rvalue::Repeat { value, length } => {
-                            if let Some(field) = item.fields.pop() {
-                                let length =
-                                    crate::admit::machine::repeat_length(
-                                        length,
-                                        &context.meanings.0,
-                                        meter,
-                                    )?;
-                                if length.is_none() {
-                                    results[goal].complete = false;
-                                }
-                                if length.is_none_or(|length| {
-                                    u64::try_from(field)
-                                        .is_ok_and(|field| field < length)
-                                }) {
-                                    SourceWork::read(
-                                        pending,
-                                        item.context,
-                                        (item.block, index),
-                                        *value,
-                                        Demand {
-                                            fields: &item.fields,
-                                            goal,
-                                        },
-                                        None,
-                                        meter,
-                                    )?;
-                                } else {
-                                    results[goal].complete = false;
-                                }
-                            } else {
-                                results[goal].complete = false;
-                            }
-                        }
-                        Rvalue::Wrap { value, .. } => {
-                            if item.fields.pop() == Some(0) {
-                                SourceWork::read(
-                                    pending,
-                                    item.context,
-                                    (item.block, index),
-                                    *value,
-                                    Demand {
-                                        fields: &item.fields,
-                                        goal,
-                                    },
-                                    None,
-                                    meter,
-                                )?;
-                            } else {
-                                results[goal].complete = false;
-                            }
-                        }
-                        Rvalue::Pack { value, .. } => {
-                            if item.fields.pop().is_some() {
-                                SourceWork::read(
-                                    pending,
-                                    item.context,
-                                    (item.block, index),
-                                    *value,
-                                    Demand {
-                                        fields: &item.fields,
-                                        goal,
-                                    },
-                                    None,
-                                    meter,
-                                )?;
-                            } else {
-                                results[goal].complete = false;
-                            }
-                        }
-                        Rvalue::Closure { .. } if item.fields.is_empty() => {
-                            SourceWork::emit(
-                                pending,
-                                ValueSource::Closure {
-                                    context: item.context,
-                                    block: item.block,
-                                    statement: index,
-                                },
-                                &[],
-                                goal,
-                                meter,
-                            )?;
-                        }
-                        Rvalue::Admit { values, spot } => {
-                            if let Some(part) = item.fields.pop() {
-                                if part > 1 {
-                                    return Err(invalid());
-                                }
-                                let operand = values[1];
-                                meter.nodes(2)?;
-                                meter.edges(1)?;
-                                let callee = results.len();
-                                results.push(SourceResult {
-                                    values: Vec::new(),
-                                    complete: true,
-                                    done: false,
-                                });
-                                SourceWork::reserve(0, meter)?;
-                                pending.push(SourceWork::FinishAdmission {
-                                    goal,
-                                    callee,
-                                    value: OperandUse {
-                                        default: None,
-                                        context: item.context,
-                                        block: item.block,
-                                        before: index,
-                                        operand,
-                                        fields: core::mem::take(
-                                            &mut item.fields,
-                                        ),
-                                    },
-                                    part,
-                                    spot: *spot,
-                                });
-                                SourceWork::reserve(0, meter)?;
-                                pending.push(SourceWork::Done { goal: callee });
-                                SourceWork::read(
-                                    pending,
-                                    item.context,
-                                    (item.block, index),
-                                    values[0],
-                                    Demand {
-                                        fields: &[],
-                                        goal: callee,
-                                    },
-                                    None,
-                                    meter,
-                                )?;
-                            } else {
-                                results[goal].complete = false;
-                            }
-                        }
-                        // A cast, conversion or length making a
-                        // data-only value: `Data`.
-                        Rvalue::Cast { .. }
-                        | Rvalue::Convert { .. }
-                        | Rvalue::Length(_) => {
-                            let ty = crate::admit::machine::local_context(
-                                program,
-                                self.shapes,
-                                context.body,
-                                local,
-                                &context.meanings.0,
-                                meter,
-                            )?;
-                            if self.projected_data_only(
-                                program,
-                                ty.0.first().ok_or_else(invalid)?,
-                                &item.fields,
-                                meter,
-                            )? {
-                                SourceWork::emit(
-                                    pending,
-                                    ValueSource::Data,
-                                    &[],
-                                    goal,
-                                    meter,
-                                )?;
-                            } else {
-                                results[goal].complete = false;
-                            }
-                        }
-                        _ => results[goal].complete = false,
-                    }
+                    self.read_local_assign(
+                        (&mut item, local, goal),
+                        (index, value),
+                        context,
+                        (program, meter),
+                        (pending, results),
+                        outcome_inputs,
+                    )?;
                     break;
                 }
                 Statement::Enter {
@@ -365,6 +102,360 @@ impl<'a> Trace<'a> {
                     (pending, results),
                 )?;
             }
+        }
+        Ok(())
+    }
+
+    /// Read a local the statement at `index` assigns, by the kind of its
+    /// value.
+    fn read_local_assign(
+        &self,
+        (item, local, goal): (&mut OperandUse, usize, usize),
+        (index, value): (usize, &Rvalue),
+        context: &Context<'a>,
+        (program, meter): (&'a mir::Program, &Rc<RunMeter>),
+        (pending, results): (
+            &mut Vec<SourceWork<'a>>,
+            &mut Vec<SourceResult<'a>>,
+        ),
+        outcome_inputs: &mut Vec<(OperandUse, usize)>,
+    ) -> Result<(), RunError> {
+        match value {
+            Rvalue::Use(operand) => {
+                self.read_local_use(
+                    (item, goal),
+                    (index, *operand),
+                    context,
+                    (program, meter),
+                    (pending, results),
+                    outcome_inputs,
+                )?;
+            }
+            Rvalue::Field(operand, field) => {
+                meter.edges(1)?;
+                item.fields.push(*field);
+                Self::read_assigned(
+                    pending,
+                    item,
+                    (index, *operand),
+                    goal,
+                    meter,
+                )?;
+            }
+            value
+                if item.fields.is_empty()
+                    && AggregateKind::of(value).is_some() =>
+            {
+                SourceWork::emit(
+                    pending,
+                    ValueSource::Aggregate {
+                        kind: AggregateKind::of(value)
+                            .expect("matched actual aggregate"),
+                        context: item.context,
+                        block: item.block,
+                        statement: index,
+                    },
+                    &[],
+                    goal,
+                    meter,
+                )?;
+            }
+            Rvalue::Tuple(_)
+            | Rvalue::Array(_)
+            | Rvalue::Construct { .. }
+            | Rvalue::Repeat { .. }
+            | Rvalue::Wrap { .. }
+            | Rvalue::Pack { .. } => {
+                Self::read_local_aggregate_part(
+                    (item, index, goal),
+                    value,
+                    context,
+                    meter,
+                    (pending, results),
+                )?;
+            }
+            Rvalue::Closure { .. } if item.fields.is_empty() => {
+                SourceWork::emit(
+                    pending,
+                    ValueSource::Closure {
+                        context: item.context,
+                        block: item.block,
+                        statement: index,
+                    },
+                    &[],
+                    goal,
+                    meter,
+                )?;
+            }
+            Rvalue::Admit { values, spot } => {
+                Self::read_local_admit(
+                    (item, index, goal),
+                    (values, *spot),
+                    meter,
+                    (pending, results),
+                )?;
+            }
+            // A cast, conversion or length making a
+            // data-only value: `Data`.
+            Rvalue::Cast { .. }
+            | Rvalue::Convert { .. }
+            | Rvalue::Length(_) => {
+                self.read_local_data(
+                    (item, local, goal),
+                    context,
+                    (program, meter),
+                    (pending, results),
+                )?;
+            }
+            _ => results[goal].complete = false,
+        }
+        Ok(())
+    }
+
+    /// Queue the read of `operand` before the statement at `index`, which
+    /// assigns the local from it, under the read's remaining fields.
+    fn read_assigned(
+        pending: &mut Vec<SourceWork<'a>>,
+        item: &OperandUse,
+        (index, operand): (usize, Operand),
+        goal: usize,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        SourceWork::read(
+            pending,
+            item.context,
+            (item.block, index),
+            operand,
+            Demand {
+                fields: &item.fields,
+                goal,
+            },
+            None,
+            meter,
+        )
+    }
+
+    /// Read a local copied from `operand`; a copy that passes a recorded
+    /// outcome through, read whole, reads the outcome's sources.
+    fn read_local_use(
+        &self,
+        (item, goal): (&OperandUse, usize),
+        (index, operand): (usize, Operand),
+        context: &Context<'a>,
+        (program, meter): (&'a mir::Program, &Rc<RunMeter>),
+        (pending, results): (
+            &mut Vec<SourceWork<'a>>,
+            &mut Vec<SourceResult<'a>>,
+        ),
+        outcome_inputs: &mut Vec<(OperandUse, usize)>,
+    ) -> Result<(), RunError> {
+        let site = (context.body, item.block, index);
+        let copied =
+            crate::admit::machine::outcome_passthrough(program, site, meter)?
+                .is_some();
+        if copied {
+            let _schema = self.outcome_schema(
+                item.context,
+                item.block,
+                index,
+                program,
+                meter,
+            )?;
+            if item.fields.is_empty() {
+                return SourceWork::outcome(
+                    pending,
+                    outcome_inputs,
+                    results,
+                    item,
+                    (index, operand),
+                    goal,
+                    meter,
+                );
+            }
+        }
+        Self::read_assigned(pending, item, (index, operand), goal, meter)
+    }
+
+    /// Read the part a projection pops out of an aggregate: the operand
+    /// that holds the popped field; the read is incomplete when the
+    /// aggregate may hold no such field.
+    fn read_local_aggregate_part(
+        (item, index, goal): (&mut OperandUse, usize, usize),
+        value: &Rvalue,
+        context: &Context<'a>,
+        meter: &Rc<RunMeter>,
+        (pending, results): (
+            &mut Vec<SourceWork<'a>>,
+            &mut Vec<SourceResult<'a>>,
+        ),
+    ) -> Result<(), RunError> {
+        match value {
+            Rvalue::Tuple(parts)
+            | Rvalue::Array(parts)
+            | Rvalue::Construct { fields: parts, .. } => {
+                if let Some(field) = item.fields.pop() {
+                    if let Some(operand) = parts.get(field) {
+                        Self::read_assigned(
+                            pending,
+                            item,
+                            (index, *operand),
+                            goal,
+                            meter,
+                        )?;
+                    } else {
+                        results[goal].complete = false;
+                    }
+                } else {
+                    results[goal].complete = false;
+                }
+            }
+            Rvalue::Repeat { value, length } => {
+                if let Some(field) = item.fields.pop() {
+                    let length = crate::admit::machine::repeat_length(
+                        length,
+                        &context.meanings.0,
+                        meter,
+                    )?;
+                    if length.is_none() {
+                        results[goal].complete = false;
+                    }
+                    if length.is_none_or(|length| {
+                        u64::try_from(field).is_ok_and(|field| field < length)
+                    }) {
+                        Self::read_assigned(
+                            pending,
+                            item,
+                            (index, *value),
+                            goal,
+                            meter,
+                        )?;
+                    } else {
+                        results[goal].complete = false;
+                    }
+                } else {
+                    results[goal].complete = false;
+                }
+            }
+            Rvalue::Wrap { value, .. } => {
+                if item.fields.pop() == Some(0) {
+                    Self::read_assigned(
+                        pending,
+                        item,
+                        (index, *value),
+                        goal,
+                        meter,
+                    )?;
+                } else {
+                    results[goal].complete = false;
+                }
+            }
+            Rvalue::Pack { value, .. } => {
+                if item.fields.pop().is_some() {
+                    Self::read_assigned(
+                        pending,
+                        item,
+                        (index, *value),
+                        goal,
+                        meter,
+                    )?;
+                } else {
+                    results[goal].complete = false;
+                }
+            }
+            _ => results[goal].complete = false,
+        }
+        Ok(())
+    }
+
+    /// Read a part of an `Admit` pair (0 the callable, 1 the admitted
+    /// argument): the callable's sources are read into their own result,
+    /// and finishing admits each of them with the argument.
+    fn read_local_admit(
+        (item, index, goal): (&mut OperandUse, usize, usize),
+        (values, spot): (&[Operand; 2], usize),
+        meter: &Rc<RunMeter>,
+        (pending, results): (
+            &mut Vec<SourceWork<'a>>,
+            &mut Vec<SourceResult<'a>>,
+        ),
+    ) -> Result<(), RunError> {
+        if let Some(part) = item.fields.pop() {
+            if part > 1 {
+                return Err(invalid());
+            }
+            let operand = values[1];
+            meter.nodes(2)?;
+            meter.edges(1)?;
+            let callee = results.len();
+            results.push(SourceResult {
+                values: Vec::new(),
+                complete: true,
+                done: false,
+            });
+            SourceWork::reserve(0, meter)?;
+            pending.push(SourceWork::FinishAdmission {
+                goal,
+                callee,
+                value: OperandUse {
+                    default: None,
+                    context: item.context,
+                    block: item.block,
+                    before: index,
+                    operand,
+                    fields: core::mem::take(&mut item.fields),
+                },
+                part,
+                spot,
+            });
+            SourceWork::reserve(0, meter)?;
+            pending.push(SourceWork::Done { goal: callee });
+            SourceWork::read(
+                pending,
+                item.context,
+                (item.block, index),
+                values[0],
+                Demand {
+                    fields: &[],
+                    goal: callee,
+                },
+                None,
+                meter,
+            )?;
+        } else {
+            results[goal].complete = false;
+        }
+        Ok(())
+    }
+
+    /// Read a local a cast, conversion or length assigns: `Data` when the
+    /// projected value at the local's type is data-only.
+    fn read_local_data(
+        &self,
+        (item, local, goal): (&OperandUse, usize, usize),
+        context: &Context<'a>,
+        (program, meter): (&'a mir::Program, &Rc<RunMeter>),
+        (pending, results): (
+            &mut Vec<SourceWork<'a>>,
+            &mut Vec<SourceResult<'a>>,
+        ),
+    ) -> Result<(), RunError> {
+        let ty = crate::admit::machine::local_context(
+            program,
+            self.shapes,
+            context.body,
+            local,
+            &context.meanings.0,
+            meter,
+        )?;
+        if self.projected_data_only(
+            program,
+            ty.0.first().ok_or_else(invalid)?,
+            &item.fields,
+            meter,
+        )? {
+            SourceWork::emit(pending, ValueSource::Data, &[], goal, meter)?;
+        } else {
+            results[goal].complete = false;
         }
         Ok(())
     }
@@ -460,10 +551,6 @@ impl<'a> Trace<'a> {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the source interpreter: accumulate primitive and data-only call results"
-    )]
     fn read_local_call_results(
         &self,
         (item, local, goal): (&OperandUse, usize, usize),
@@ -499,29 +586,13 @@ impl<'a> Trace<'a> {
             // generic result is read at the
             // destination's type in this context.
             if call.complete && scalar.is_none() {
-                let mut primitive = self.projected_primitive(
+                scalar = Some(self.primitive_call_result(
+                    (item, local),
+                    context,
+                    &call.shape,
                     program,
-                    call.shape.result(),
-                    &item.fields,
                     meter,
-                )?;
-                if !primitive {
-                    let local_type = crate::admit::machine::local_context(
-                        program,
-                        self.shapes,
-                        context.body,
-                        local,
-                        &context.meanings.0,
-                        meter,
-                    )?;
-                    primitive = self.projected_primitive(
-                        program,
-                        local_type.0.first().ok_or_else(invalid)?,
-                        &item.fields,
-                        meter,
-                    )?;
-                }
-                scalar = Some(primitive);
+                )?);
             }
             targets |= call.complete && scalar == Some(true);
             // A complete call with no modeled result
@@ -532,48 +603,13 @@ impl<'a> Trace<'a> {
             if call.complete && call.results.is_empty() && scalar == Some(false)
             {
                 if data.is_none() {
-                    let mut found = self.projected_data_only(
+                    data = Some(self.data_only_call_result(
+                        (item, local),
+                        (context, prior),
+                        &call.shape,
                         program,
-                        call.shape.result(),
-                        &item.fields,
                         meter,
-                    )?;
-                    if !found {
-                        let local_type = crate::admit::machine::local_context(
-                            program,
-                            self.shapes,
-                            context.body,
-                            local,
-                            &context.meanings.0,
-                            meter,
-                        )?;
-                        found = self.projected_data_only(
-                            program,
-                            local_type.0.first().ok_or_else(invalid)?,
-                            &item.fields,
-                            meter,
-                        )?;
-                    }
-                    // A native may fold an argument
-                    // of a written meaning through
-                    // its `Items` implementation,
-                    // which the graph does not model.
-                    if found
-                        && !matches!(
-                            prior.terminator,
-                            Terminator::Call {
-                                callee: crate::mir::Callee::Host(_),
-                                ..
-                            }
-                        )
-                    {
-                        found = Trace::prelude_arguments(
-                            program,
-                            call.shape.parameters(),
-                            meter,
-                        )?;
-                    }
-                    data = Some(found);
+                    )?);
                 }
                 if data == Some(true) {
                     targets = true;
@@ -627,6 +663,94 @@ impl<'a> Trace<'a> {
             results[goal].complete = false;
         }
         Ok(())
+    }
+
+    /// Whether the read projects a primitive scalar out of a call's result:
+    /// at the call's result type, else at the destination's type in this
+    /// context.
+    fn primitive_call_result(
+        &self,
+        (item, local): (&OperandUse, usize),
+        context: &Context<'a>,
+        shape: &InvocationShape,
+        program: &'a mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let mut primitive = self.projected_primitive(
+            program,
+            shape.result(),
+            &item.fields,
+            meter,
+        )?;
+        if !primitive {
+            let local_type = crate::admit::machine::local_context(
+                program,
+                self.shapes,
+                context.body,
+                local,
+                &context.meanings.0,
+                meter,
+            )?;
+            primitive = self.projected_primitive(
+                program,
+                local_type.0.first().ok_or_else(invalid)?,
+                &item.fields,
+                meter,
+            )?;
+        }
+        Ok(primitive)
+    }
+
+    /// Whether the read projects data-only values out of a call's result,
+    /// at the call's result type, else at the destination's type, and a
+    /// call other than a Host reply takes only prelude arguments.
+    fn data_only_call_result(
+        &self,
+        (item, local): (&OperandUse, usize),
+        (context, prior): (&Context<'a>, &mir::Block),
+        shape: &InvocationShape,
+        program: &'a mir::Program,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let mut found = self.projected_data_only(
+            program,
+            shape.result(),
+            &item.fields,
+            meter,
+        )?;
+        if !found {
+            let local_type = crate::admit::machine::local_context(
+                program,
+                self.shapes,
+                context.body,
+                local,
+                &context.meanings.0,
+                meter,
+            )?;
+            found = self.projected_data_only(
+                program,
+                local_type.0.first().ok_or_else(invalid)?,
+                &item.fields,
+                meter,
+            )?;
+        }
+        // A native may fold an argument
+        // of a written meaning through
+        // its `Items` implementation,
+        // which the graph does not model.
+        if found
+            && !matches!(
+                prior.terminator,
+                Terminator::Call {
+                    callee: crate::mir::Callee::Host(_),
+                    ..
+                }
+            )
+        {
+            found =
+                Trace::prelude_arguments(program, shape.parameters(), meter)?;
+        }
+        Ok(found)
     }
 
     fn read_local_parameter(
