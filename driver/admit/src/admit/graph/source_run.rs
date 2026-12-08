@@ -12,22 +12,12 @@ mod read;
 mod receivers;
 mod sources;
 
-#[cfg(test)]
-use super::super::machine;
-#[cfg(test)]
-use super::flow::Feasible;
 use super::guards::GuardSource;
 use super::invalid;
-#[cfg(test)]
-use super::{ArgumentSource, Context};
 use super::{
     CallableView, OperandUse, RunBound, RunError, RunMeter, Trace, ValueSource,
 };
-#[cfg(test)]
-use crate::hir::owned::Forest;
 use crate::meter::Locator;
-#[cfg(test)]
-use crate::value::Value;
 use alloc::{rc::Rc, vec::Vec};
 
 pub(super) enum SourceWork<'a> {
@@ -663,80 +653,4 @@ impl<'a> Trace<'a> {
         )?;
         Ok((result.values, result.complete))
     }
-}
-#[cfg(test)]
-pub(super) fn borrowed_values<'a>(
-    program: &'a crate::mir::Program,
-    body_index: usize,
-    query: OperandUse,
-    origin: Option<&'a Value>,
-    references: &[(usize, usize)],
-    meter: &Rc<RunMeter>,
-) -> Result<Vec<&'a Value>, RunError> {
-    let mut arguments = Vec::new();
-    if let Some(Value::Function(closure)) = origin {
-        meter.nodes(1)?;
-        meter.edges(closure.filled.len())?;
-        for value in &closure.filled {
-            meter.nodes(1)?;
-            meter.edges(1)?;
-            arguments.push(Some(ArgumentSource::Sources(alloc::vec![
-                ValueSource::Value(value)
-            ])));
-        }
-    }
-    let mut trace = Trace {
-        predecessors: None,
-        program,
-        contexts: alloc::vec![Context {
-            entered_by: None,
-            returned_complete: false,
-            outcome_copies: core::cell::RefCell::default(),
-            feasible: Rc::new(Feasible::build(
-                program,
-                &[],
-                &[],
-                body_index,
-                None,
-                meter
-            )?),
-            body: body_index,
-            meanings: Rc::new(Forest::default()),
-            origin: origin.map(ValueSource::Value),
-            arguments
-        }],
-        calls: Vec::new(),
-        views: Vec::new(),
-        guard_entries: Vec::new(),
-        outputs: Vec::new(),
-        mapped_outputs: Vec::new(),
-        defaults: Vec::new(),
-        shapes: &[],
-        machine: None,
-        prepared: None,
-        facts: None,
-        prelude: machine::checked_prelude(&program.tables.borrow(), meter)?,
-        input: None,
-        input_complete: true,
-        roots: Vec::new(),
-        global_entries: Vec::new(),
-        unmodeled: Vec::new(),
-        unadmitted: Vec::new(),
-        applied: Vec::new(),
-        stored_reads: Vec::new(),
-        preflight_values: Vec::new(),
-        stored_roots: Vec::new(),
-    };
-    let (sources, _complete) =
-        trace.sources(program, references, query, meter)?;
-    Ok(sources
-        .into_iter()
-        .filter_map(|source| {
-            if let ValueSource::Value(value) = source {
-                Some(value)
-            } else {
-                None
-            }
-        })
-        .collect())
 }
