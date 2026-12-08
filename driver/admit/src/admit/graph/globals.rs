@@ -372,8 +372,9 @@ impl Trace<'_> {
         if let Callee::Native(declaration) = callee {
             if native_closed(program, *declaration, call, meter)? {
                 // These operations write no globals themselves. Their
-                // actual callback and guard/initializer effects remain
-                // in the same selected-target worklist below.
+                // actual callback and guard/initializer effects are
+                // entered here into the caller's worklist, which visits
+                // each.
                 for &target in &call.targets {
                     walk.enter(target, meter)?;
                 }

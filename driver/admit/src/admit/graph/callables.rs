@@ -785,9 +785,6 @@ impl<'a> Trace<'a> {
                 block,
                 statement,
             } => {
-                let invalid = || RunError::InvalidReference {
-                    at: Locator::default(),
-                };
                 let parent = self.contexts.get(context).ok_or_else(invalid)?;
                 let Some(crate::mir::Statement::Assign(
                     local,
