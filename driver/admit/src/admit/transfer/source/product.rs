@@ -716,7 +716,7 @@ macro_rules! product_struct {
         product_struct!($frozen, $original, {$($field: $ty,)* $(; $($omitted),+)?}, fields);
     };
     ($frozen:ident, $original:path, {$($field:ident: $ty:ty),* $(,)? $(; $($omitted:ident),+)?}, $release:ident) => {
-        pub struct $frozen { $(pub(super) $field: <$ty as Product>::Owned,)* }
+        pub struct $frozen { $(pub(in crate::admit::transfer::source) $field: <$ty as Product>::Owned,)* }
         crate::codec::codec_struct!($frozen { $($field),* });
         impl Product for $original {
             type Owned = $frozen;
