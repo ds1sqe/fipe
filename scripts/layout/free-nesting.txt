@@ -15,7 +15,6 @@ driver/admit/src/admit/graph/tests/filter_sources.rs selection_chain
 driver/admit/src/admit/graph/tests/guard_carriers.rs higher_order_guard_carrier
 driver/admit/src/admit/graph/tests/partial_application.rs returned_partial_adapters_project_body_results_without_changing_stored_callables
 driver/admit/src/admit/machine/aggregates.rs aggregate_schema
-driver/admit/src/admit/machine/default_plans.rs default_part_plan
 driver/admit/src/admit/machine/prepared_program_tests.rs exact_program_proof_budget_preserves_repeated_execution_fuel_and_owed_shapes
 driver/admit/src/admit/machine/proof_replay_tests.rs numeric_source_alignment_handles_sums_roles_and_quota_replay
 driver/admit/src/admit/machine/proof_replay_tests.rs prefix_rounds_do_not_starve_later_choices_and_restore_at_every_quota
