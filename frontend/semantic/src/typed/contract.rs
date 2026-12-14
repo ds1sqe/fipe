@@ -108,7 +108,7 @@ impl core::fmt::Debug for Contracts {
 
 impl Drop for Contracts {
     fn drop(&mut self) {
-        typed::drain_contracts(core::mem::take(&mut self.0));
+        typed::teardown::drain_contracts(core::mem::take(&mut self.0));
     }
 }
 
@@ -162,7 +162,7 @@ impl Drop for ContractLink {
     fn drop(&mut self) {
         if let Some(source) = self.0.take() {
             if Rc::strong_count(&source) == 1 {
-                typed::drain_contracts([source]);
+                typed::teardown::drain_contracts([source]);
             }
         }
     }
