@@ -506,64 +506,6 @@ impl Typed {
             None
         }
     }
-
-    /// Recursive uses were checked monomorphically before generalization.
-    pub(crate) fn complete_references(&mut self, subst: &Subst) {
-        for usage in self.host_uses.values_mut() {
-            *usage = usage.applied(subst);
-        }
-        for row in self
-            .dispatch
-            .iter_mut()
-            .flat_map(|dispatch| &mut dispatch.rows)
-        {
-            row.host_contract =
-                row.host_contract.as_ref().map(|usage| usage.applied(subst));
-        }
-        for contract in self.member_contracts.values_mut() {
-            contract.selected = contract.selected.applied(subst);
-            contract.meanings =
-                contract.meanings.iter().map(|ty| subst.apply(ty)).collect();
-            contract.receiver = subst.apply(&contract.receiver);
-            contract.callable = subst.apply(&contract.callable);
-        }
-        for (span, selected) in &self.selected {
-            let Selected::Value {
-                origin: crate::resolve::Origin::This,
-                site,
-            } = selected
-            else {
-                continue;
-            };
-            let Some(scheme) = self.schemes.get(&(site.start, site.end)) else {
-                continue;
-            };
-            if self
-                .meaning_arguments
-                .get(span)
-                .is_some_and(|args| args.len() == scheme.variables.len())
-            {
-                continue;
-            }
-            let Some(actual) = self.callee_types.get(span) else {
-                continue;
-            };
-            let mut subst = subst.clone();
-            let fresh: Vec<_> = scheme
-                .variables
-                .iter()
-                .map(|var| (*var, Type::Var(subst.fresh())))
-                .collect();
-            let template = crate::types::replace(&scheme.ty, &fresh);
-            subst
-                .unify(&template, actual)
-                .expect("checked reference matches its scheme");
-            self.meaning_arguments.insert(
-                *span,
-                fresh.iter().map(|(_, ty)| subst.apply(ty)).collect(),
-            );
-        }
-    }
 }
 
 /// One generic member's checked receiver alternatives.

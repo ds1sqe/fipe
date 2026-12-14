@@ -184,8 +184,68 @@ fn conversion(
 }
 
 impl fmt::Display for Reason {
-    #[expect(clippy::too_many_lines)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Mismatch { .. }
+            | Self::TypeDepth
+            | Self::Occurs
+            | Self::Ambiguous { .. }
+            | Self::GenericValue { .. } => self.fmt_types(f),
+            Self::NothingPayload
+            | Self::OutcomeText { .. }
+            | Self::UnknownFamily
+            | Self::OpenSpot
+            | Self::NeedsMaybeOrResult
+            | Self::NeedsOutcome
+            | Self::FamilyClash { .. }
+            | Self::NoPayload { .. }
+            | Self::MissingPayload { .. } => self.fmt_outcome(f),
+            Self::ClaimBlock { .. }
+            | Self::MissingClaim { .. }
+            | Self::MissingMember { .. }
+            | Self::NoField { .. }
+            | Self::MissingField { .. }
+            | Self::PrivateMember { .. }
+            | Self::PrivateField { .. }
+            | Self::NoConstructor { .. } => self.fmt_members(f),
+            Self::CallReading { .. }
+            | Self::NotAFunction
+            | Self::ExtraArgument
+            | Self::LiteralApplied
+            | Self::PositionalBool
+            | Self::UnknownSpot { .. }
+            | Self::FlagOperand { .. }
+            | Self::DuplicateSupply { .. }
+            | Self::Spots { .. }
+            | Self::DeclarationValue { .. }
+            | Self::Default { .. }
+            | Self::NonBoolChaining
+            | Self::FilledSpot => self.fmt_call(f),
+            Self::Conversion { .. }
+            | Self::ConflictingConversion
+            | Self::NoCommonMeaning { .. }
+            | Self::OutOfRange
+            | Self::NotExact { .. }
+            | Self::NoBracketForm { .. } => self.fmt_literals(f),
+            Self::ResourceInFile { module } => write!(f, "resource declarations in file `{module}` require host registration"),
+            Self::NotRecord => f.write_str("not a record type or constructor"),
+            Self::IfWithoutElse => f.write_str(
+                "an `if` without `else` is `()`, so its body may have no \
+                 value: add an `else`",
+            ),
+            Self::NotYetChecked { form } => {
+                write!(f, "not yet checked: {form}")
+            }
+            Self::Discarded => f.write_str("a line before the last must be ()"),
+            Self::Limit { message } => f.write_str(message),
+            Self::ImportCycle => f.write_str("import cycle"),
+        }
+    }
+}
+
+impl Reason {
+    /// Format type mismatches, inference failures and unresolved generic types.
+    fn fmt_types(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Mismatch {
                 expected,
@@ -218,19 +278,25 @@ impl fmt::Display for Reason {
                 expected.beside(actual),
                 actual.beside(expected)
             ),
-            Self::CallReading { style } => match style {
-                crate::ast::CallStyle::Space => f.write_str(
-                    "written as one tuple argument; the argument-list \
-                     reading binds",
-                ),
-                crate::ast::CallStyle::Parenthesized => f.write_str(
-                    "written as an argument list; the tuple reading binds",
-                ),
-            },
             Self::TypeDepth => {
                 f.write_str("inferred type nesting limit exceeded")
             }
             Self::Occurs => f.write_str("a type that would contain itself"),
+            Self::Ambiguous { class } => {
+                write!(f, "ambiguous: `{class}` on an unknown type")
+            }
+            Self::GenericValue { name } => write!(
+                f,
+                "`{name}` leaves generic a type its value tests: annotate \
+                 `{name}` with that type fixed"
+            ),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Format outcome families, operators and payload patterns.
+    fn fmt_outcome(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
             Self::NothingPayload => f.write_str("Nothing has no payload"),
             Self::OutcomeText { family } => {
                 write!(f, "{family} cannot enter a text place; use || or |:")
@@ -238,6 +304,31 @@ impl fmt::Display for Reason {
             Self::UnknownFamily => {
                 f.write_str("no outcome family is known here")
             }
+            Self::OpenSpot => {
+                f.write_str("`|!` on Maybe needs a value, not an open spot")
+            }
+            Self::NeedsMaybeOrResult => f.write_str(
+                "`||` and `&&` need Bool, Maybe or Result on their left",
+            ),
+            Self::NeedsOutcome => f.write_str(
+                "`|:` and `|!` need Maybe, Result or Either on their left",
+            ),
+            Self::FamilyClash { left, right } => {
+                write!(f, "`||` mixes two outcome families: {left} and {right}")
+            }
+            Self::NoPayload { name } => write!(f, "`{name}` takes no payload"),
+            Self::MissingPayload { good, ty } => write!(
+                f,
+                "`[{}]` needs a payload of {ty}",
+                if *good { ':' } else { '!' }
+            ),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Format claims, member and field access, and constructor availability.
+    fn fmt_members(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
             Self::ClaimBlock { claim, problem } => {
                 write!(f, "claim {claim} {problem}")
             }
@@ -250,27 +341,39 @@ impl fmt::Display for Reason {
             Self::NoField { ty, .. } => {
                 write!(f, "no such field or member on {ty}")
             }
-            Self::Conversion {
-                source,
-                target,
-                candidates,
-            } => conversion(f, source.as_ref(), target, candidates),
-            Self::ConflictingConversion => f.write_str(
-                "a conversion for this source meaning is already declared",
-            ),
-            Self::NoCommonMeaning { forms } => write!(
+            Self::MissingField { name } => {
+                write!(f, "missing field `{name}`")
+            }
+            Self::PrivateMember { member } => {
+                write!(f, "member `{member}` is private")
+            }
+            Self::PrivateField { field } => {
+                write!(f, "field `{field}` is private")
+            }
+            Self::NoConstructor { field } => write!(
                 f,
-                "no meaning reads all literal forms: {}",
-                forms.join(", ")
+                "no constructor outside the module: private field \
+                 `{field}` has no default"
             ),
-            Self::ResourceInFile { module } => write!(f, "resource declarations in file `{module}` require host registration"),
-            Self::NotRecord => f.write_str("not a record type or constructor"),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Format call readings, arguments, spot defaults and pipe supplies.
+    fn fmt_call(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use core::fmt::Display;
+        match self {
+            Self::CallReading { style } => match style {
+                crate::ast::CallStyle::Space => f.write_str(
+                    "written as one tuple argument; the argument-list \
+                     reading binds",
+                ),
+                crate::ast::CallStyle::Parenthesized => f.write_str(
+                    "written as an argument list; the tuple reading binds",
+                ),
+            },
             Self::NotAFunction => f.write_str("not a function"),
             Self::ExtraArgument => f.write_str("one argument too many"),
-            Self::IfWithoutElse => f.write_str(
-                "an `if` without `else` is `()`, so its body may have no \
-                 value: add an `else`",
-            ),
             Self::LiteralApplied => f.write_str("a literal takes no operands"),
             Self::PositionalBool => f.write_str(
                 "a Bool spot takes no positional operand: pipe the value \
@@ -306,23 +409,26 @@ impl fmt::Display for Reason {
                  filled, so the piped value has no place; give the \
                  function a spot for it",
             ),
-            Self::OpenSpot => {
-                f.write_str("`|!` on Maybe needs a value, not an open spot")
-            }
-            Self::NeedsMaybeOrResult => f.write_str(
-                "`||` and `&&` need Bool, Maybe or Result on their left",
+            _ => unreachable!(),
+        }
+    }
+
+    /// Format conversions and the meanings and ranges of literals.
+    fn fmt_literals(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Conversion {
+                source,
+                target,
+                candidates,
+            } => conversion(f, source.as_ref(), target, candidates),
+            Self::ConflictingConversion => f.write_str(
+                "a conversion for this source meaning is already declared",
             ),
-            Self::NeedsOutcome => f.write_str(
-                "`|:` and `|!` need Maybe, Result or Either on their left",
+            Self::NoCommonMeaning { forms } => write!(
+                f,
+                "no meaning reads all literal forms: {}",
+                forms.join(", ")
             ),
-            Self::NotYetChecked { form } => {
-                write!(f, "not yet checked: {form}")
-            }
-            Self::Discarded => f.write_str("a line before the last must be ()"),
-            Self::MissingField { name } => {
-                write!(f, "missing field `{name}`")
-            }
-            Self::Limit { message } => f.write_str(message),
             Self::OutOfRange => {
                 f.write_str("integer out of range for its type")
             }
@@ -337,35 +443,7 @@ impl fmt::Display for Reason {
                 "`[:…]` and `[!…]` need a Maybe or Result place; {ty} has \
                  no bracket form"
             ),
-            Self::FamilyClash { left, right } => {
-                write!(f, "`||` mixes two outcome families: {left} and {right}")
-            }
-            Self::NoPayload { name } => write!(f, "`{name}` takes no payload"),
-            Self::MissingPayload { good, ty } => write!(
-                f,
-                "`[{}]` needs a payload of {ty}",
-                if *good { ':' } else { '!' }
-            ),
-            Self::Ambiguous { class } => {
-                write!(f, "ambiguous: `{class}` on an unknown type")
-            }
-            Self::GenericValue { name } => write!(
-                f,
-                "`{name}` leaves generic a type its value tests: annotate \
-                 `{name}` with that type fixed"
-            ),
-            Self::ImportCycle => f.write_str("import cycle"),
-            Self::PrivateMember { member } => {
-                write!(f, "member `{member}` is private")
-            }
-            Self::PrivateField { field } => {
-                write!(f, "field `{field}` is private")
-            }
-            Self::NoConstructor { field } => write!(
-                f,
-                "no constructor outside the module: private field \
-                 `{field}` has no default"
-            ),
+            _ => unreachable!(),
         }
     }
 }

@@ -1,3 +1,4 @@
+//! Known values of operations and the limits on their contents.
 use super::{
     binary, call_head, construction_fields, declared_takes, exact, first_input,
     format, has_limits, integer_type, literal_fact, named_arguments, spot_test,
@@ -390,10 +391,6 @@ impl Pass<'_> {
     /// The pairs `(a, c)` of a declared scheme's limits saying that the
     /// argument of type `c` holds values of type `a`: `Items<a> c`, or a
     /// member limit on `c` taking a function of `a`, as `c.map`.
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn contents_limits(
         &self,
         module: &Module,
@@ -420,25 +417,22 @@ impl Pass<'_> {
         for constraint in constraints {
             match &constraint.kind {
                 crate::ast::ConstraintKind::Named { class, variable } => {
-                    if let Type::Named { name, arguments } =
+                    let Type::Named { name, arguments } =
                         self.syntax_type(module, origin, *class)
-                    {
-                        if let (true, [a]) = (
-                            name.origin == Origin::Prelude
-                                && name.name == "Items",
-                            arguments.as_slice(),
-                        ) {
-                            let Some(a) = self::variable(a) else { continue };
-                            pairs.push((
-                                String::from(a),
-                                variable
-                                    .segments
-                                    .last()
-                                    .cloned()
-                                    .unwrap_or_default(),
-                            ));
-                        }
-                    }
+                    else {
+                        continue;
+                    };
+                    let (true, [a]) = (
+                        name.origin == Origin::Prelude && name.name == "Items",
+                        arguments.as_slice(),
+                    ) else {
+                        continue;
+                    };
+                    let Some(a) = self::variable(a) else { continue };
+                    pairs.push((
+                        String::from(a),
+                        variable.segments.last().cloned().unwrap_or_default(),
+                    ));
                 }
                 crate::ast::ConstraintKind::Member { member, ty } => {
                     let Some(receiver) = member.segments.first() else {
@@ -446,10 +440,8 @@ impl Pass<'_> {
                     };
                     let mut ty = self.syntax_type(module, origin, *ty);
                     while let Type::Function { parameter, result } = ty {
-                        if let Type::Function { parameter, .. } = *parameter {
-                            if let Some(a) = variable(&parameter) {
-                                pairs.push((String::from(a), receiver.clone()));
-                            }
+                        if let Some(a) = callback_variable(&parameter) {
+                            pairs.push((String::from(a), receiver.clone()));
                         }
                         ty = *result;
                     }
@@ -458,4 +450,12 @@ impl Pass<'_> {
         }
         pairs
     }
+}
+
+/// Return the variable a callback takes as its input.
+fn callback_variable(ty: &Type) -> Option<&str> {
+    let Type::Function { parameter, .. } = ty else {
+        return None;
+    };
+    variable(parameter)
 }

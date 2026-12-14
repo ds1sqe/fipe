@@ -1,7 +1,9 @@
+//! Construction and default entries, their frequency, owner
+//! and holding checks.
 use super::{
-    call_head, construction_fields, spot_test, Entry, Error, ExprId, ExprKind,
+    call_head, construction_fields, spot_test, Entry, ExprId, ExprKind,
     ItemKind, Limit, Origin, Pass, PipeOp, Span, String, Target, Type,
-    TypeName, TypeReason, Vec,
+    TypeName, Vec,
 };
 use crate::hir::{Derived, Projection};
 use crate::typed::known::Known;
@@ -158,10 +160,6 @@ impl Pass<'_> {
     /// known of the default. A declared field default is an expression
     /// checked where it is written, and a written `default` member
     /// constructs its value in its own body.
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn default_entry(
         &mut self,
         value: &crate::typed::DefaultValue,
@@ -174,36 +172,11 @@ impl Pass<'_> {
                 ty: Type::Named { name, arguments },
                 fields: values,
             } => {
-                let Some(module) = self.owner(&name.origin) else {
+                let Some(parts) =
+                    self.default_record_parts(name, values, place, frequency)
+                else {
                     return Known::default();
                 };
-                let declared: Vec<_> =
-                    construction_fields(module, &name.name, &name.name)
-                        .into_iter()
-                        .map(|field| {
-                            (field.name.segments.last().cloned(), field.default)
-                        })
-                        .collect();
-                let mut parts: Vec<(String, Known)> = Vec::new();
-                if declared.len() == values.len() {
-                    for (index, ((label, default), (_, _, value))) in
-                        declared.into_iter().zip(values).enumerate()
-                    {
-                        let fact = if let Some(default) = default {
-                            self.owner(&name.origin)
-                                .map_or_else(Known::default, |module| {
-                                    spot_test(module, default, &parts)
-                                })
-                        } else {
-                            self.path.push(Projection::Field(index));
-                            let fact =
-                                self.default_entry(value, place, frequency);
-                            self.path.pop();
-                            fact
-                        };
-                        parts.push((label.unwrap_or_default(), fact));
-                    }
-                }
                 let mut known = Known {
                     parts,
                     ..Known::default()
@@ -254,6 +227,44 @@ impl Pass<'_> {
         }
     }
 
+    /// Gather each default field's facts with earlier fields in scope.
+    fn default_record_parts(
+        &mut self,
+        name: &TypeName,
+        values: &[(Span, Type, crate::typed::DefaultValue)],
+        place: Span,
+        frequency: Frequency,
+    ) -> Option<Vec<(String, Known)>> {
+        let module = self.owner(&name.origin)?;
+        let declared: Vec<_> =
+            construction_fields(module, &name.name, &name.name)
+                .into_iter()
+                .map(|field| {
+                    (field.name.segments.last().cloned(), field.default)
+                })
+                .collect();
+        let mut parts: Vec<(String, Known)> = Vec::new();
+        if declared.len() == values.len() {
+            for (index, ((label, default), (_, _, value))) in
+                declared.into_iter().zip(values).enumerate()
+            {
+                let fact = if let Some(default) = default {
+                    self.owner(&name.origin)
+                        .map_or_else(Known::default, |module| {
+                            spot_test(module, default, &parts)
+                        })
+                } else {
+                    self.path.push(Projection::Field(index));
+                    let fact = self.default_entry(value, place, frequency);
+                    self.path.pop();
+                    fact
+                };
+                parts.push((label.unwrap_or_default(), fact));
+            }
+        }
+        Some(parts)
+    }
+
     /// Whether `place` stands in a test of `name` itself, where its
     /// default (`self.default`) is the value under test, not entered.
     fn in_own_test(&self, name: &TypeName, place: Span) -> bool {
@@ -278,35 +289,6 @@ impl Pass<'_> {
                         })
                     })
             })
-    }
-
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
-    pub(super) fn check_purity(&mut self) {
-        for entry in &self.module.entries {
-            if let Entry::Item(item) = entry {
-                if let ItemKind::Type { limits, .. } = &item.kind {
-                    for limit in limits {
-                        if let Limit::Test(id) = limit {
-                            if self.typed.expr(*id).is_some()
-                                && !self.pure_test(*id)
-                            {
-                                self.errors.push(Error {
-                                    span: self.module.expressions[id.0].span,
-                                    reason: TypeReason::Limit {
-                                        message: String::from(
-                                            "a limit test must be pure",
-                                        ),
-                                    },
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     pub(super) fn frequency(&self, span: Span) -> Frequency {

@@ -1,6 +1,9 @@
+//! Purity of expressions, tests and supplied bodies, including
+//! the check for impure limit tests.
 use super::phase::{first_argument, operator_member, type_head};
 use super::{
-    ExprId, ExprKind, Frame, Module, Origin, Pass, Span, Target, Type,
+    Error, ExprId, ExprKind, Frame, Limit, Module, Origin, Pass, Span, String,
+    Target, Type, TypeReason,
 };
 use crate::ast::{ArgumentKind, Entry, ImplMember, ItemKind};
 use crate::limits::meanings::{meaning, walked_members};
@@ -401,6 +404,30 @@ impl Pass<'_> {
 
     fn pure_name(&self, target: Option<&Target>) -> bool {
         self.pure_target(target, &mut Vec::new())
+    }
+
+    pub(super) fn check_purity(&mut self) {
+        for entry in &self.module.entries {
+            let Entry::Item(item) = entry else {
+                continue;
+            };
+            let ItemKind::Type { limits, .. } = &item.kind else {
+                continue;
+            };
+            for limit in limits {
+                let Limit::Test(id) = limit else {
+                    continue;
+                };
+                if self.typed.expr(*id).is_some() && !self.pure_test(*id) {
+                    self.errors.push(Error {
+                        span: self.module.expressions[id.0].span,
+                        reason: TypeReason::Limit {
+                            message: String::from("a limit test must be pure"),
+                        },
+                    });
+                }
+            }
+        }
     }
 
     pub(super) fn pure_test(&self, id: ExprId) -> bool {

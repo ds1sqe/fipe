@@ -110,10 +110,6 @@ impl Infer<'_> {
             .collect()
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn close_default_rows(
         &mut self,
         receivers: &[Type],
@@ -157,33 +153,34 @@ impl Infer<'_> {
                 let saved = self.snapshot();
                 let mut children = Vec::new();
                 for (index, row) in found.iter_mut().enumerate() {
-                    if matches!(
+                    if !matches!(
                         row.selected,
                         crate::typed::Selected::Derived {
                             kind: Derived::Default,
                             ..
                         }
                     ) {
-                        let value = plans
-                            .iter()
-                            .find(|(ty, _)| self.apply(ty) == row.receiver)
-                            .map_or_else(
-                                || {
-                                    self.default_value(
-                                        &row.receiver,
-                                        crate::token::Span::default(),
-                                    )
-                                },
-                                |(_, value)| value.clone(),
-                            );
-                        let value = self.dynamic_default_value(value);
-                        // Structural defaults still dispatch their children.
-                        children.extend(deferred_default_receivers(&value));
-                        if value.has_expression() {
-                            row.default = Some(value);
-                        } else {
-                            structural.push((position, index, value));
-                        }
+                        continue;
+                    }
+                    let value = plans
+                        .iter()
+                        .find(|(ty, _)| self.apply(ty) == row.receiver)
+                        .map_or_else(
+                            || {
+                                self.default_value(
+                                    &row.receiver,
+                                    crate::token::Span::default(),
+                                )
+                            },
+                            |(_, value)| value.clone(),
+                        );
+                    let value = self.dynamic_default_value(value);
+                    // Structural defaults still dispatch their children.
+                    children.extend(deferred_default_receivers(&value));
+                    if value.has_expression() {
+                        row.default = Some(value);
+                    } else {
+                        structural.push((position, index, value));
                     }
                 }
                 let count = self.state.subst.count();

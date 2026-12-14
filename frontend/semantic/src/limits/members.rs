@@ -1,3 +1,4 @@
+//! Purity of resolved targets, constructors and members.
 use super::Origin::Line;
 use super::{Origin, Pass, Target};
 use crate::ast::{Entry, ImplMember, ItemKind};
@@ -274,10 +275,6 @@ impl Pass<'_> {
     /// Whether every written `name` member of `owner` (of any type when
     /// `None`) is pure; only accepted lines that write an `impl` are
     /// read.
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn pure_member_uncached(
         &self,
         name: &str,
@@ -337,55 +334,62 @@ impl Pass<'_> {
                     continue;
                 }
                 for member in members {
-                    if let ImplMember::Named { name: n, value, .. } = member {
-                        if n.segments.last().is_none_or(|n| n != name) {
-                            continue;
-                        }
-                        written = true;
-                        if origin == Origin::Prelude {
-                            continue;
-                        }
-                        let Some(value) = value else {
-                            return false;
-                        };
-                        if matches!(origin, Origin::Host(_) | Origin::Commands)
-                            && self.supplied_body_purity(
-                                self.typed, &origin, *value,
-                            ) == Some(false)
-                        {
-                            return false;
-                        }
-                        if let Origin::File(stem) = &origin {
-                            if self.cache.files.borrow().get(stem).is_some_and(
-                                |c| {
-                                    !self.pure_tree(
-                                        module,
-                                        &c.resolved,
-                                        *value,
-                                        visited,
-                                    )
-                                },
-                            ) {
-                                return false;
-                            }
-                        }
-                        let resolved = match &origin {
-                            Origin::This => Some(self.resolved),
-                            Origin::Line(i) => {
-                                self.frame.map(|f| &f.lines()[*i].resolved)
-                            }
-                            _ => None,
-                        };
-                        if resolved.is_some_and(|r| {
-                            !self.pure_tree(module, r, *value, visited)
-                        }) {
-                            return false;
-                        }
+                    let ImplMember::Named { name: n, value, .. } = member
+                    else {
+                        continue;
+                    };
+                    if n.segments.last().is_none_or(|n| n != name) {
+                        continue;
+                    }
+                    written = true;
+                    if !self
+                        .pure_written_member(module, &origin, *value, visited)
+                    {
+                        return false;
                     }
                 }
             }
         }
         // A derived operation may enter a written row on any nested value.
         !may_derive || written || self.pure_member(name, visited)
+    }
+
+    /// Check the written body's purity in its defining module.
+    fn pure_written_member(
+        &self,
+        module: &crate::ast::Module,
+        origin: &Origin,
+        value: Option<crate::ast::ExprId>,
+        visited: &mut Vec<Target>,
+    ) -> bool {
+        if *origin == Origin::Prelude {
+            return true;
+        }
+        let Some(value) = value else {
+            return false;
+        };
+        if matches!(origin, Origin::Host(_) | Origin::Commands)
+            && self.supplied_body_purity(self.typed, origin, value)
+                == Some(false)
+        {
+            return false;
+        }
+        if let Origin::File(stem) = origin {
+            if self.cache.files.borrow().get(stem).is_some_and(|c| {
+                !self.pure_tree(module, &c.resolved, value, visited)
+            }) {
+                return false;
+            }
+        }
+        let resolved = match origin {
+            Origin::This => Some(self.resolved),
+            Origin::Line(i) => self.frame.map(|f| &f.lines()[*i].resolved),
+            _ => None,
+        };
+        if resolved.is_some_and(|r| !self.pure_tree(module, r, value, visited))
+        {
+            return false;
+        }
+        true
     }
 }

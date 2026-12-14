@@ -322,10 +322,6 @@ fn module_result_span(module: &Module, span: Span) -> Span {
 }
 
 impl Infer<'_> {
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn record_pattern_equals(&mut self) {
         if !self.state.errors.is_empty() {
             return;
@@ -358,26 +354,36 @@ impl Infer<'_> {
                 ),
                 self_slot: 1,
             };
-            if !matches!(head, Type::Var(_) | Type::Rigid(_)) {
-                if let Some(callee) = self.self_function("eq", &head, span) {
-                    self.record_host_use(
-                        crate::typed::contract::UseSite::Pattern(span),
-                        &callee,
-                    );
-                    if let Some(spots) = &callee.spots {
-                        for spot in spots {
-                            self.unify(&spot.ty, &head, span, span);
-                        }
-                    }
-                    if let Some(selected) = &callee.selected {
-                        comparison.selected = selected.clone();
-                        comparison.meanings.clone_from(&callee.meanings);
-                        comparison.ty = self.apply(&callee.whole());
-                        comparison.self_slot = callee.self_slot.unwrap_or(1);
+            self.select_pattern_equality(&head, span, &mut comparison);
+            self.insert(|s| &mut s.pattern_equals, id, comparison);
+        }
+    }
+
+    /// Resolve literal equality and refine the comparison when selected.
+    fn select_pattern_equality(
+        &mut self,
+        head: &Type,
+        span: Span,
+        comparison: &mut crate::typed::Comparison,
+    ) {
+        if !matches!(head, Type::Var(_) | Type::Rigid(_)) {
+            if let Some(callee) = self.self_function("eq", head, span) {
+                self.record_host_use(
+                    crate::typed::contract::UseSite::Pattern(span),
+                    &callee,
+                );
+                if let Some(spots) = &callee.spots {
+                    for spot in spots {
+                        self.unify(&spot.ty, head, span, span);
                     }
                 }
+                if let Some(selected) = &callee.selected {
+                    comparison.selected = selected.clone();
+                    comparison.meanings.clone_from(&callee.meanings);
+                    comparison.ty = self.apply(&callee.whole());
+                    comparison.self_slot = callee.self_slot.unwrap_or(1);
+                }
             }
-            self.insert(|s| &mut s.pattern_equals, id, comparison);
         }
     }
 }

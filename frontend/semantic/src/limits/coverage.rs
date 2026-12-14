@@ -539,10 +539,6 @@ impl Pass<'_> {
         self.uncovered(&rows, &types[1..])
             .map(|w| core::iter::once(String::from("_")).chain(w).collect())
     }
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn gates_cover(&self, rows: &[Vec<Pattern>], types: &[Type]) -> bool {
         let gates: Vec<_> = rows
             .iter()
@@ -558,35 +554,47 @@ impl Pass<'_> {
                 .and_then(|(m, b, _)| {
                     b.map(|b| self.syntax_type(m, &gate.origin, b))
                 });
-            if let Some(other) = opposite.as_ref().and_then(|b| {
+            let Some(other) = opposite.as_ref().and_then(|b| {
                 gates
                     .iter()
                     .find(|g| self.negated_gate(b, core::slice::from_ref(g)))
-            }) {
-                let covers = [gate, other].iter().all(|g| {
-                    let rows: Vec<_> = rows
-                        .iter()
-                        .filter_map(|r| {
-                            let mut row = match &r[0] {
-                                Pattern::Any => vec![Pattern::Any],
-                                Pattern::Gate(n, p) if n == *g => {
-                                    vec![(**p).clone()]
-                                }
-                                Pattern::Gate(_, _) => return None,
-                                p => vec![p.clone()],
-                            };
-                            row.extend_from_slice(&r[1..]);
-                            Some(row)
-                        })
-                        .collect();
-                    self.uncovered(&rows, types).is_none()
-                });
-                if covers {
-                    return true;
-                }
+            }) else {
+                continue;
+            };
+            let covers = self.both_gates_cover(rows, types, gate, other);
+            if covers {
+                return true;
             }
         }
 
         false
+    }
+
+    /// Check that each side of a complementary gate pair covers its rows.
+    fn both_gates_cover(
+        &self,
+        rows: &[Vec<Pattern>],
+        types: &[Type],
+        gate: &TypeName,
+        other: &TypeName,
+    ) -> bool {
+        [gate, other].iter().all(|g| {
+            let rows: Vec<_> = rows
+                .iter()
+                .filter_map(|r| {
+                    let mut row = match &r[0] {
+                        Pattern::Any => vec![Pattern::Any],
+                        Pattern::Gate(n, p) if n == *g => {
+                            vec![(**p).clone()]
+                        }
+                        Pattern::Gate(_, _) => return None,
+                        p => vec![p.clone()],
+                    };
+                    row.extend_from_slice(&r[1..]);
+                    Some(row)
+                })
+                .collect();
+            self.uncovered(&rows, types).is_none()
+        })
     }
 }

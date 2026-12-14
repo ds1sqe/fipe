@@ -28,10 +28,6 @@ impl Infer<'_> {
     /// A value of this module's impls: an instance of the member's
     /// scheme, typing its group first when it can be; a copy inside the
     /// group or before it can be typed.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one instance per item status, sharing the group state"
-    )]
     pub(super) fn item_callee(&mut self, index: usize, span: Span) -> Callee {
         let item = &self.items[index];
         let (ty, heads, group) =
@@ -43,23 +39,8 @@ impl Infer<'_> {
                 return self.item_callee(index, span);
             }
             Status::Pending | Status::Typing => {
-                let pending =
-                    matches!(self.state.status[index], Status::Pending);
                 let (ty, owner) =
-                    self.copy_member(&ty, owner.as_ref(), pending);
-                let used = Use {
-                    lexical_owner: self.state.lexical_owner.clone(),
-                    item: index,
-                    ty: ty.clone(),
-                    owner: owner.clone(),
-                    span,
-                    checked: false,
-                };
-                if pending {
-                    self.state.deferred.push(used);
-                } else {
-                    self.state.uses.push(used);
-                }
+                    self.record_member_use(index, span, &ty, owner.as_ref());
                 (ty, Vec::new(), owner)
             }
             Status::Done(member) => self.instantiate_member(
@@ -75,6 +56,43 @@ impl Infer<'_> {
             origin: crate::resolve::Origin::This,
             site: self.items[index].site,
         });
+        self.overlay_declared_item(index, span, &mut callee);
+        callee
+    }
+
+    /// Record a monomorphic use for the group's check or a deferred check.
+    fn record_member_use(
+        &mut self,
+        index: usize,
+        span: Span,
+        ty: &Type,
+        owner: Option<&Type>,
+    ) -> (Type, Option<Type>) {
+        let pending = matches!(self.state.status[index], Status::Pending);
+        let (ty, owner) = self.copy_member(ty, owner, pending);
+        let used = Use {
+            lexical_owner: self.state.lexical_owner.clone(),
+            item: index,
+            ty: ty.clone(),
+            owner: owner.clone(),
+            span,
+            checked: false,
+        };
+        if pending {
+            self.state.deferred.push(used);
+        } else {
+            self.state.uses.push(used);
+        }
+        (ty, owner)
+    }
+
+    /// Capture the original contract and overlay the declared signature.
+    fn overlay_declared_item(
+        &mut self,
+        index: usize,
+        span: Span,
+        callee: &mut Callee,
+    ) {
         if let Some(home) = self.declared_home.clone() {
             let site = self.items[index].site;
             let original = match self.state.status[index].clone() {
@@ -92,35 +110,7 @@ impl Infer<'_> {
                 _ => None,
             };
             if let Some(member) = original.filter(|_| self.capture_contracts) {
-                let value =
-                    self.module.entries.iter().find_map(|entry| match entry {
-                        crate::ast::Entry::Line(id) => {
-                            match self.module.expressions[id.0].kind {
-                                crate::ast::ExprKind::Bind {
-                                    pattern,
-                                    value,
-                                    ..
-                                } if self.module.patterns[pattern.0].span
-                                    == site =>
-                                {
-                                    Some(value)
-                                }
-                                _ => None,
-                            }
-                        }
-                        crate::ast::Entry::Item(crate::ast::Item {
-                            kind: crate::ast::ItemKind::Impl { members, .. },
-                            ..
-                        }) => members.iter().find_map(|entry| match entry {
-                            crate::ast::ImplMember::Named {
-                                name,
-                                value,
-                                ..
-                            } if name.span == site => *value,
-                            _ => None,
-                        }),
-                        crate::ast::Entry::Item(_) => None,
-                    });
+                let value = self.written_item_value(site);
                 let name = match &self.items[index].key {
                     super::Key::Binding(name)
                     | super::Key::Member(_, name)
@@ -145,7 +135,7 @@ impl Infer<'_> {
                     | super::Key::Constructor(name) => name.clone(),
                 };
                 self.overlay_declared_signature(
-                    &mut callee,
+                    callee,
                     self.module,
                     annotation,
                     &home,
@@ -154,7 +144,34 @@ impl Infer<'_> {
                 );
             }
         }
-        callee
+    }
+
+    /// Find the body written at a binding or impl member's declaration.
+    fn written_item_value(&self, site: Span) -> Option<crate::ast::ExprId> {
+        self.module.entries.iter().find_map(|entry| match entry {
+            crate::ast::Entry::Line(id) => {
+                match self.module.expressions[id.0].kind {
+                    crate::ast::ExprKind::Bind { pattern, value, .. }
+                        if self.module.patterns[pattern.0].span == site =>
+                    {
+                        Some(value)
+                    }
+                    _ => None,
+                }
+            }
+            crate::ast::Entry::Item(crate::ast::Item {
+                kind: crate::ast::ItemKind::Impl { members, .. },
+                ..
+            }) => members.iter().find_map(|entry| match entry {
+                crate::ast::ImplMember::Named { name, value, .. }
+                    if name.span == site =>
+                {
+                    *value
+                }
+                _ => None,
+            }),
+            crate::ast::Entry::Item(_) => None,
+        })
     }
 
     fn copy_member(

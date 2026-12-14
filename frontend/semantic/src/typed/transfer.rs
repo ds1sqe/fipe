@@ -173,10 +173,6 @@ pub fn literal(
     })
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one exhaustive source-type reservation walk"
-)]
 fn reserve_source_type(
     meter: &mut TransferMeter,
     source: &Type,
@@ -190,60 +186,7 @@ fn reserve_source_type(
         // Includes coexisting copier worklists, split buffers and growth.
         meter.allocation::<Type>(8)?;
         meter.add(TransferBound::Bytes, 1)?;
-        let children = match source {
-            Type::Unit => 0,
-            Type::Var(_) => {
-                meter.add(TransferBound::Bytes, 4)?;
-                0
-            }
-            Type::Number(number) => {
-                let bytes = number
-                    .bit_length()
-                    .div_ceil(64)
-                    .checked_mul(8)
-                    .ok_or_else(invalid)?;
-                meter.add(
-                    TransferBound::Bytes,
-                    bytes.checked_add(8).ok_or_else(invalid)?,
-                )?;
-                meter.add(TransferBound::Payload, bytes)?;
-                meter.allocation::<u8>(bytes)?;
-                0
-            }
-            Type::Rigid(name) => {
-                meter.reserve_text(name)?;
-                0
-            }
-            Type::Named { name, arguments } => {
-                meter.add(TransferBound::Bytes, 1)?;
-                match &name.origin {
-                    Origin::Host(name) | Origin::File(name) => {
-                        meter.reserve_text(name)?;
-                    }
-                    Origin::Line(_) => meter.add(TransferBound::Bytes, 8)?,
-                    Origin::This | Origin::Prelude | Origin::Commands => (),
-                }
-                meter.reserve_text(&name.name)?;
-                arguments.len()
-            }
-            Type::Sum(parts)
-            | Type::Tuple(parts)
-            | Type::Either(parts)
-            | Type::Both(parts) => parts.len(),
-            Type::Not(_) => 1,
-            Type::Array {
-                element: _,
-                length: _,
-            }
-            | Type::Function {
-                parameter: _,
-                result: _,
-            }
-            | Type::Limited {
-                name: _,
-                meaning: _,
-            } => 2,
-        };
+        let children = reserve_node(meter, source)?;
         meter.payload::<Type>(children)?;
         meter.grow(&mut pending, children)?;
         meter.allocation::<Type>(children)?;
@@ -285,19 +228,76 @@ fn reserve_source_type(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one worklist copy with an arm per source type variant"
-)]
+/// Reserve one node's own bytes, text and payload and return its child count.
+fn reserve_node(
+    meter: &mut TransferMeter,
+    source: &Type,
+) -> Result<usize, TransferError> {
+    Ok(match source {
+        Type::Unit => 0,
+        Type::Var(_) => {
+            meter.add(TransferBound::Bytes, 4)?;
+            0
+        }
+        Type::Number(number) => {
+            let bytes = number
+                .bit_length()
+                .div_ceil(64)
+                .checked_mul(8)
+                .ok_or_else(invalid)?;
+            meter.add(
+                TransferBound::Bytes,
+                bytes.checked_add(8).ok_or_else(invalid)?,
+            )?;
+            meter.add(TransferBound::Payload, bytes)?;
+            meter.allocation::<u8>(bytes)?;
+            0
+        }
+        Type::Rigid(name) => {
+            meter.reserve_text(name)?;
+            0
+        }
+        Type::Named { name, arguments } => {
+            meter.add(TransferBound::Bytes, 1)?;
+            match &name.origin {
+                Origin::Host(name) | Origin::File(name) => {
+                    meter.reserve_text(name)?;
+                }
+                Origin::Line(_) => meter.add(TransferBound::Bytes, 8)?,
+                Origin::This | Origin::Prelude | Origin::Commands => (),
+            }
+            meter.reserve_text(&name.name)?;
+            arguments.len()
+        }
+        Type::Sum(parts)
+        | Type::Tuple(parts)
+        | Type::Either(parts)
+        | Type::Both(parts) => parts.len(),
+        Type::Not(_) => 1,
+        Type::Array {
+            element: _,
+            length: _,
+        }
+        | Type::Function {
+            parameter: _,
+            result: _,
+        }
+        | Type::Limited {
+            name: _,
+            meaning: _,
+        } => 2,
+    })
+}
+
+enum Job<'a> {
+    Read(&'a Type),
+    Finish(&'a Type, usize),
+}
+
 pub fn copy_source_type(
     meter: &RunMeter,
     root: &crate::types::Type,
 ) -> Result<SourceTypes, RunBound> {
-    use crate::types::Type as T;
-    enum Job<'a> {
-        Read(&'a T),
-        Finish(&'a T, usize),
-    }
     meter.edges(1)?;
     let mut pending = alloc::vec![Job::Read(root)];
     let mut done = SourceTypes::default();
@@ -305,109 +305,125 @@ pub fn copy_source_type(
         meter.work(1)?;
         match job {
             Job::Read(ty) => {
-                meter.nodes(1)?;
-                match ty {
-                    T::Unit => done.0.push(T::Unit),
-                    T::Number(n) => {
-                        meter.work(
-                            u64::try_from(n.bit_length().div_ceil(64))
-                                .map_err(|_| RunBound::Work)?,
-                        )?;
-                        done.0.push(T::Number(n.clone()));
-                    }
-                    T::Var(var) => done.0.push(T::Var(*var)),
-                    T::Rigid(name) => {
-                        done.0.push(T::Rigid(copy_text(meter, name)?));
-                    }
-                    T::Named { arguments, .. }
-                    | T::Sum(arguments)
-                    | T::Tuple(arguments)
-                    | T::Either(arguments)
-                    | T::Both(arguments) => {
-                        meter.edges(
-                            arguments
-                                .len()
-                                .checked_add(1)
-                                .ok_or(RunBound::Edges)?,
-                        )?;
-                        pending.push(Job::Finish(ty, arguments.len()));
-                        pending.extend(arguments.iter().rev().map(Job::Read));
-                    }
-                    T::Not(inner) => {
-                        meter.edges(2)?;
-                        pending.push(Job::Finish(ty, 1));
-                        pending.push(Job::Read(inner));
-                    }
-                    T::Limited {
-                        name: a,
-                        meaning: b,
-                    }
-                    | T::Array {
-                        element: a,
-                        length: b,
-                    }
-                    | T::Function {
-                        parameter: a,
-                        result: b,
-                    } => {
-                        meter.edges(3)?;
-                        pending.push(Job::Finish(ty, 2));
-                        pending.push(Job::Read(b));
-                        pending.push(Job::Read(a));
-                    }
-                }
+                read_source_type(meter, ty, &mut pending, &mut done)?;
             }
             Job::Finish(ty, count) => {
-                let mut parts =
-                    SourceTypes(done.0.split_off(done.0.len() - count));
-                let copied = match ty {
-                    T::Named { name, .. } => {
-                        let name = crate::types::TypeName {
-                            origin: copy_origin(meter, &name.origin)?,
-                            name: copy_text(meter, &name.name)?,
-                        };
-                        T::Named {
-                            name,
-                            arguments: core::mem::take(&mut parts.0),
-                        }
-                    }
-                    T::Sum(_) => T::Sum(core::mem::take(&mut parts.0)),
-                    T::Tuple(_) => T::Tuple(core::mem::take(&mut parts.0)),
-                    T::Either(_) => T::Either(core::mem::take(&mut parts.0)),
-                    T::Both(_) => T::Both(core::mem::take(&mut parts.0)),
-                    T::Not(_) => {
-                        T::Not(Box::new(parts.0.pop().expect("negated type")))
-                    }
-                    T::Limited { .. }
-                    | T::Array { .. }
-                    | T::Function { .. } => {
-                        let b = Box::new(parts.0.pop().expect("second type"));
-                        let a = Box::new(parts.0.pop().expect("first type"));
-                        match ty {
-                            T::Limited { .. } => T::Limited {
-                                name: a,
-                                meaning: b,
-                            },
-                            T::Array { .. } => T::Array {
-                                element: a,
-                                length: b,
-                            },
-                            T::Function { .. } => T::Function {
-                                parameter: a,
-                                result: b,
-                            },
-                            _ => unreachable!("binary type job"),
-                        }
-                    }
-                    T::Unit | T::Number(_) | T::Var(_) | T::Rigid(_) => {
-                        unreachable!("leaf type has no finish job")
-                    }
-                };
-                done.0.push(copied);
+                finish_source_type(meter, ty, count, &mut done)?;
             }
         }
     }
     Ok(done)
+}
+
+/// Copy a leaf or schedule a compound type's children and finish job.
+fn read_source_type<'a>(
+    meter: &RunMeter,
+    ty: &'a Type,
+    pending: &mut Vec<Job<'a>>,
+    done: &mut SourceTypes,
+) -> Result<(), RunBound> {
+    use crate::types::Type as T;
+    meter.nodes(1)?;
+    match ty {
+        T::Unit => done.0.push(T::Unit),
+        T::Number(n) => {
+            meter.work(
+                u64::try_from(n.bit_length().div_ceil(64))
+                    .map_err(|_| RunBound::Work)?,
+            )?;
+            done.0.push(T::Number(n.clone()));
+        }
+        T::Var(var) => done.0.push(T::Var(*var)),
+        T::Rigid(name) => {
+            done.0.push(T::Rigid(copy_text(meter, name)?));
+        }
+        T::Named { arguments, .. }
+        | T::Sum(arguments)
+        | T::Tuple(arguments)
+        | T::Either(arguments)
+        | T::Both(arguments) => {
+            meter.edges(
+                arguments.len().checked_add(1).ok_or(RunBound::Edges)?,
+            )?;
+            pending.push(Job::Finish(ty, arguments.len()));
+            pending.extend(arguments.iter().rev().map(Job::Read));
+        }
+        T::Not(inner) => {
+            meter.edges(2)?;
+            pending.push(Job::Finish(ty, 1));
+            pending.push(Job::Read(inner));
+        }
+        T::Limited {
+            name: a,
+            meaning: b,
+        }
+        | T::Array {
+            element: a,
+            length: b,
+        }
+        | T::Function {
+            parameter: a,
+            result: b,
+        } => {
+            meter.edges(3)?;
+            pending.push(Job::Finish(ty, 2));
+            pending.push(Job::Read(b));
+            pending.push(Job::Read(a));
+        }
+    }
+    Ok(())
+}
+
+/// Assemble a compound type from its completed children.
+fn finish_source_type(
+    meter: &RunMeter,
+    ty: &Type,
+    count: usize,
+    done: &mut SourceTypes,
+) -> Result<(), RunBound> {
+    use crate::types::Type as T;
+    let mut parts = SourceTypes(done.0.split_off(done.0.len() - count));
+    let copied = match ty {
+        T::Named { name, .. } => {
+            let name = crate::types::TypeName {
+                origin: copy_origin(meter, &name.origin)?,
+                name: copy_text(meter, &name.name)?,
+            };
+            T::Named {
+                name,
+                arguments: core::mem::take(&mut parts.0),
+            }
+        }
+        T::Sum(_) => T::Sum(core::mem::take(&mut parts.0)),
+        T::Tuple(_) => T::Tuple(core::mem::take(&mut parts.0)),
+        T::Either(_) => T::Either(core::mem::take(&mut parts.0)),
+        T::Both(_) => T::Both(core::mem::take(&mut parts.0)),
+        T::Not(_) => T::Not(Box::new(parts.0.pop().expect("negated type"))),
+        T::Limited { .. } | T::Array { .. } | T::Function { .. } => {
+            let b = Box::new(parts.0.pop().expect("second type"));
+            let a = Box::new(parts.0.pop().expect("first type"));
+            match ty {
+                T::Limited { .. } => T::Limited {
+                    name: a,
+                    meaning: b,
+                },
+                T::Array { .. } => T::Array {
+                    element: a,
+                    length: b,
+                },
+                T::Function { .. } => T::Function {
+                    parameter: a,
+                    result: b,
+                },
+                _ => unreachable!("binary type job"),
+            }
+        }
+        T::Unit | T::Number(_) | T::Var(_) | T::Rigid(_) => {
+            unreachable!("leaf type has no finish job")
+        }
+    };
+    done.0.push(copied);
+    Ok(())
 }
 
 pub fn copy_origin(

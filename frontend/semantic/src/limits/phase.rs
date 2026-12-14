@@ -1,3 +1,4 @@
+//! Expression phases, timing demands and tests of timed places.
 use super::{
     Error, ExprId, ExprKind, Module, Origin, Pass, Span, Target, Type,
     TypeReason,
@@ -158,29 +159,26 @@ impl Pass<'_> {
         }
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn demands(&mut self) {
         for (index, expression) in self.module.expressions.iter().enumerate() {
             if let ExprKind::Call {
                 callee, arguments, ..
             } = &expression.kind
             {
-                if let Some(demand) =
+                let Some(demand) =
                     crate::resolve::timing(self.resolved.expr(*callee))
+                else {
+                    continue;
+                };
+                if self.module.entries.iter().any(|e| matches!(e, Entry::Item(item) if matches!(item.kind, ItemKind::Type { .. }) && item.span.start <= expression.span.start && expression.span.end <= item.span.end)) { continue; }
+                if let [crate::ast::Argument {
+                    kind: ArgumentKind::Positional(value),
+                    ..
+                }] = arguments.as_slice()
                 {
-                    if self.module.entries.iter().any(|e| matches!(e, Entry::Item(item) if matches!(item.kind, ItemKind::Type { .. }) && item.span.start <= expression.span.start && expression.span.end <= item.span.end)) { continue; }
-                    if let [crate::ast::Argument {
-                        kind: ArgumentKind::Positional(value),
-                        ..
-                    }] = arguments.as_slice()
-                    {
-                        self.demand(*value, demand, expression.span);
-                        if demand == Phase::Compile {
-                            self.typed.known[index].demanded = true;
-                        }
+                    self.demand(*value, demand, expression.span);
+                    if demand == Phase::Compile {
+                        self.typed.known[index].demanded = true;
                     }
                 }
             }
@@ -205,76 +203,15 @@ impl Pass<'_> {
         }
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn demand(&mut self, value: ExprId, demand: Phase, _span: Span) {
         let phase = self.typed.known[value.0].phase;
         if demand == Phase::Compile && phase == Phase::Compile {
             let source = self.module.expressions[value.0].span;
-            for (index, expression) in
-                self.module.expressions.iter().enumerate()
-            {
-                if source.start <= expression.span.start
-                    && expression.span.end <= source.end
-                    && !self.module.expressions.iter().any(|arm| {
-                        matches!(arm.kind, ExprKind::Arms(_))
-                            && source.start <= arm.span.start
-                            && arm.span.start <= expression.span.start
-                            && expression.span.end <= arm.span.end
-                            && expression.span != arm.span
-                    })
-                {
-                    self.typed.known[index].demanded = true;
-                }
-            }
+            self.mark_compiled_values(source);
         }
         if phase > demand {
             let source = self.module.expressions[value.0].span;
-            let latest = self.module.expressions.iter().enumerate().find_map(
-                |(i, e)| {
-                    if source.start <= e.span.start && e.span.end <= source.end
-                    {
-                        if let ExprKind::Name(name) = &e.kind {
-                            if self.typed.known[i].phase == phase
-                                || !self.typed.known[i].pure
-                            {
-                                return Some((
-                                    name.segments.join("."),
-                                    e.span,
-                                    self.typed.known[i].phase < phase,
-                                ));
-                            }
-                        }
-                    }
-                    if source.start <= e.span.start
-                        && e.span.end <= source.end
-                        && !self.typed.known[i].pure
-                    {
-                        let name = match &e.kind {
-                            ExprKind::Field { field, .. } => Some(field),
-                            _ => super::call_head(self.module, ExprId(i))
-                                .and_then(|callee| {
-                                    match &self.module.expressions[callee.0]
-                                        .kind
-                                    {
-                                        ExprKind::Name(name) => Some(name),
-                                        _ => None,
-                                    }
-                                }),
-                        };
-                        if let Some(name) = name {
-                            return Some((
-                                name.segments.join("."),
-                                name.span,
-                                true,
-                            ));
-                        }
-                    }
-                    None
-                },
-            );
+            let latest = self.latest_phase_name(source, phase);
             let (latest, at, impure) = latest.unwrap_or_else(|| {
                 (
                     alloc::string::String::from("expression"),
@@ -294,6 +231,75 @@ impl Pass<'_> {
                 reason: TypeReason::Limit { message },
             });
         }
+    }
+
+    /// Mark the demanded expression and its inputs outside nested arms.
+    fn mark_compiled_values(&mut self, source: Span) {
+        for (index, expression) in self.module.expressions.iter().enumerate() {
+            if source.start <= expression.span.start
+                && expression.span.end <= source.end
+                && !self.module.expressions.iter().any(|arm| {
+                    matches!(arm.kind, ExprKind::Arms(_))
+                        && source.start <= arm.span.start
+                        && arm.span.start <= expression.span.start
+                        && expression.span.end <= arm.span.end
+                        && expression.span != arm.span
+                })
+            {
+                self.typed.known[index].demanded = true;
+            }
+        }
+    }
+
+    /// Find the first input that explains the expression's late phase.
+    fn latest_phase_name(
+        &self,
+        source: Span,
+        phase: Phase,
+    ) -> Option<(alloc::string::String, Span, bool)> {
+        self.module
+            .expressions
+            .iter()
+            .enumerate()
+            .find_map(|(i, e)| {
+                if source.start <= e.span.start && e.span.end <= source.end {
+                    if let ExprKind::Name(name) = &e.kind {
+                        if self.typed.known[i].phase == phase
+                            || !self.typed.known[i].pure
+                        {
+                            return Some((
+                                name.segments.join("."),
+                                e.span,
+                                self.typed.known[i].phase < phase,
+                            ));
+                        }
+                    }
+                }
+                if source.start <= e.span.start
+                    && e.span.end <= source.end
+                    && !self.typed.known[i].pure
+                {
+                    let name = match &e.kind {
+                        ExprKind::Field { field, .. } => Some(field),
+                        _ => super::call_head(self.module, ExprId(i)).and_then(
+                            |callee| match &self.module.expressions[callee.0]
+                                .kind
+                            {
+                                ExprKind::Name(name) => Some(name),
+                                _ => None,
+                            },
+                        ),
+                    };
+                    if let Some(name) = name {
+                        return Some((
+                            name.segments.join("."),
+                            name.span,
+                            true,
+                        ));
+                    }
+                }
+                None
+            })
     }
 
     pub(super) fn type_timings(

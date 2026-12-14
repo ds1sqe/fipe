@@ -10,6 +10,16 @@ use crate::{
 };
 use alloc::{rc::Rc, string::String, vec, vec::Vec};
 
+/// Outside slots renamed into the default's module, with its names resolved.
+struct DeclaredInputs {
+    same_file: bool,
+    foreign: Option<Vec<bool>>,
+    earlier: Vec<(String, Span, Type)>,
+    resolved: Rc<crate::resolve::Resolved>,
+    resolve_errors: Vec<crate::resolve::Error>,
+    slot: Slot,
+}
+
 impl Infer<'_> {
     /// Step 4 for a callee declared elsewhere: its spot default, typed
     /// in its declaring module against the spot. Its errors are the
@@ -120,36 +130,14 @@ impl Infer<'_> {
         {
             return (Scheme::mono(slot.ty.clone()), Ok(()));
         }
-        // A file's default is typed as the file types it, naming the
-        // file's own declarations as the file does; what the outside
-        // supplies is renamed in, what it solves and owes renamed out.
-        let same_file = matches!(home, Origin::File(stem) if self.checked_file_scope.as_ref() == Some(stem));
-        let foreign =
-            (owner.is_none() && matches!(home, Origin::File(_)) && !same_file)
-                .then(|| self.state.subst.solved());
-        let supplied = |ty: &Type| {
-            if foreign.is_some() {
-                ty.unhome(home)
-            } else {
-                ty.clone()
-            }
-        };
-        let earlier: Vec<_> = earlier
-            .iter()
-            .filter_map(|slot| {
-                Some((slot.name.clone()?, slot.site, supplied(&slot.ty)))
-            })
-            .collect();
-        let names: Vec<_> = earlier
-            .iter()
-            .map(|(name, site, _)| (name.clone(), *site))
-            .collect();
-        let (resolved, resolve_errors) =
-            self.default_resolution(home, module, value, &names, owner);
-        let slot = &Slot {
-            ty: supplied(&slot.ty),
-            ..slot.clone()
-        };
+        let DeclaredInputs {
+            same_file,
+            foreign,
+            earlier,
+            resolved,
+            resolve_errors,
+            ref slot,
+        } = self.declared_inputs(home, slot, earlier, owner, module, value);
         let mut inner = self.inner(module, &resolved, home, key, earlier);
         if let Some(owner) = owner {
             inner.assume_test_owner(owner, slot.site);
@@ -205,6 +193,56 @@ impl Infer<'_> {
             scheme
         };
         (scheme, valid)
+    }
+
+    /// Rename the supplied slots and resolve the default against earlier names.
+    fn declared_inputs(
+        &self,
+        home: &Origin,
+        slot: &Slot,
+        earlier: &[Slot],
+        owner: Option<&Type>,
+        module: &crate::ast::Module,
+        value: ExprId,
+    ) -> DeclaredInputs {
+        // A file's default is typed as the file types it, naming the
+        // file's own declarations as the file does; what the outside
+        // supplies is renamed in, what it solves and owes renamed out.
+        let same_file = matches!(home, Origin::File(stem) if self.checked_file_scope.as_ref() == Some(stem));
+        let foreign =
+            (owner.is_none() && matches!(home, Origin::File(_)) && !same_file)
+                .then(|| self.state.subst.solved());
+        let supplied = |ty: &Type| {
+            if foreign.is_some() {
+                ty.unhome(home)
+            } else {
+                ty.clone()
+            }
+        };
+        let earlier: Vec<_> = earlier
+            .iter()
+            .filter_map(|slot| {
+                Some((slot.name.clone()?, slot.site, supplied(&slot.ty)))
+            })
+            .collect();
+        let names: Vec<_> = earlier
+            .iter()
+            .map(|(name, site, _)| (name.clone(), *site))
+            .collect();
+        let (resolved, resolve_errors) =
+            self.default_resolution(home, module, value, &names, owner);
+        let slot = Slot {
+            ty: supplied(&slot.ty),
+            ..slot.clone()
+        };
+        DeclaredInputs {
+            same_file,
+            foreign,
+            earlier,
+            resolved,
+            resolve_errors,
+            slot,
+        }
     }
 
     /// Record the binding and complete its references on success.

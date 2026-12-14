@@ -1,3 +1,5 @@
+//! Conversion candidates, conflicting declarations, meaning selection
+//! and the choice of overloaded members.
 use super::{Callee, Infer, Key, Reason, Slot};
 use crate::hir::ConversionMode;
 use crate::limits::meanings::meaning;
@@ -5,10 +7,6 @@ use crate::{resolve::Origin, token::Span, types::Type};
 use alloc::{string::String, vec, vec::Vec};
 
 impl Infer<'_> {
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn check_conversions(&mut self) {
         let mut seen: Vec<(String, Type)> = Vec::new();
         for index in 0..self.items.len() {
@@ -27,29 +25,7 @@ impl Infer<'_> {
             };
             let pair = (owner.clone(), meaning(&parameter).clone());
             let target = self.groups[self.items[index].group].self_type.clone();
-            let mut prior = false;
-            if let Some(target @ Type::Named { .. }) = target {
-                let Type::Named { name, .. } = &target else {
-                    unreachable!()
-                };
-                if matches!(name.origin, Origin::Line(_)) {
-                    for member in ["from", "try_from"] {
-                        for callee in self.conversion_members(
-                            &name.origin,
-                            &name.name,
-                            &target,
-                            member,
-                            self.items[index].site,
-                        ) {
-                            if let Type::Function { parameter, .. } =
-                                callee.whole()
-                            {
-                                prior |= meaning(&parameter) == &pair.1;
-                            }
-                        }
-                    }
-                }
-            }
+            let prior = self.prior_conversion(index, target, &pair.1);
             if prior || seen.contains(&pair) {
                 self.error(
                     self.items[index].site,
@@ -59,6 +35,38 @@ impl Infer<'_> {
                 seen.push(pair);
             }
         }
+    }
+
+    /// Check both conversion members of an earlier line for this source.
+    fn prior_conversion(
+        &mut self,
+        index: usize,
+        target: Option<Type>,
+        source: &Type,
+    ) -> bool {
+        let mut prior = false;
+        if let Some(target @ Type::Named { .. }) = target {
+            let Type::Named { name, .. } = &target else {
+                unreachable!()
+            };
+            if !matches!(name.origin, Origin::Line(_)) {
+                return false;
+            }
+            for member in ["from", "try_from"] {
+                for callee in self.conversion_members(
+                    &name.origin,
+                    &name.name,
+                    &target,
+                    member,
+                    self.items[index].site,
+                ) {
+                    if let Type::Function { parameter, .. } = callee.whole() {
+                        prior |= meaning(&parameter) == source;
+                    }
+                }
+            }
+        }
+        prior
     }
 
     pub(super) fn conversion_callee(
@@ -350,10 +358,6 @@ impl Infer<'_> {
         choices
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn overloaded_member(
         &mut self,
         head: &Type,
@@ -362,39 +366,7 @@ impl Infer<'_> {
         if self.member_choices(head, member).len() < 2 {
             return None;
         }
-        let mut self_slot = 1;
-        if let Type::Named { name: owner, .. } = head {
-            'blocks: for (module, _) in
-                self.impl_scopes(&owner.origin, &owner.name)
-            {
-                for members in super::lower::impls(module, &owner.name) {
-                    for entry in members {
-                        if let crate::ast::ImplMember::Named {
-                            name,
-                            value: Some(value),
-                            ..
-                        } = entry
-                        {
-                            if super::last(name) == member {
-                                if let crate::ast::ExprKind::Arms(arms) =
-                                    &module.expressions[value.0].kind
-                                {
-                                    self_slot =
-                                        super::arms::heads_in(module, arms)
-                                            .iter()
-                                            .position(|h| {
-                                                h.name.as_deref()
-                                                    == Some("self")
-                                            })
-                                            .unwrap_or(1);
-                                    break 'blocks;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        let self_slot = self.overloaded_self_slot(head, member);
         let argument = self.fresh();
         let mut callee = Callee::plain(self.fresh());
         callee.spots = Some(
@@ -418,6 +390,40 @@ impl Infer<'_> {
         callee.self_slot = Some(self_slot);
         callee.conversion = Some((head.clone(), String::from(member)));
         Some(callee)
+    }
+
+    /// Find the written self position in the member's first arms block.
+    fn overloaded_self_slot(&self, head: &Type, member: &str) -> usize {
+        let Type::Named { name: owner, .. } = head else {
+            return 1;
+        };
+        for (module, _) in self.impl_scopes(&owner.origin, &owner.name) {
+            for members in super::lower::impls(module, &owner.name) {
+                for entry in members {
+                    let crate::ast::ImplMember::Named {
+                        name,
+                        value: Some(value),
+                        ..
+                    } = entry
+                    else {
+                        continue;
+                    };
+                    if super::last(name) != member {
+                        continue;
+                    }
+                    let crate::ast::ExprKind::Arms(arms) =
+                        &module.expressions[value.0].kind
+                    else {
+                        continue;
+                    };
+                    return super::arms::heads_in(module, arms)
+                        .iter()
+                        .position(|h| h.name.as_deref() == Some("self"))
+                        .unwrap_or(1);
+                }
+            }
+        }
+        1
     }
 
     pub(super) fn select_member(

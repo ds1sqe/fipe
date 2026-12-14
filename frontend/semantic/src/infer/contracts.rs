@@ -1,5 +1,8 @@
 //! Source contracts remain detached from each actual inference instantiation.
+//! Record host uses and query original written and supplied contracts
+//! and their binders in detached inference state.
 use super::{
+    last,
     lower::{SelfKind, Vars},
     Callee, Infer, LexicalFacts, Slot,
 };
@@ -9,13 +12,12 @@ use crate::{
     resolve::Origin,
     token::Span,
     typed::contract::{
-        ContractUse, Member, Named, Place, SourceContract, SourceExpression,
-        UseSite,
+        ContractUse, Member, Place, SourceContract, SourceExpression, UseSite,
     },
     typed::files::FileCache,
     types::{Obligation, Scheme, Type, Var},
 };
-use alloc::{collections::BTreeSet, rc::Rc, vec::Vec};
+use alloc::{rc::Rc, vec::Vec};
 
 impl Callee {
     pub(super) fn host_use(&self) -> Option<ContractUse> {
@@ -100,10 +102,6 @@ impl<'a> Infer<'a> {
         query
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn source_binders(
         &mut self,
         source: &SourceContract,
@@ -113,52 +111,7 @@ impl<'a> Infer<'a> {
             return (Vec::new(), 0);
         };
         let site = source.member.declaration;
-        let mut annotation = None;
-        let mut implementation = None;
-        for entry in &module.entries {
-            match entry {
-                Entry::Item(ast::Item {
-                    kind: ItemKind::Declare { name, ty },
-                    ..
-                }) if name.span == site => annotation = Some(*ty),
-                Entry::Line(id) => {
-                    if let ast::ExprKind::Bind {
-                        pattern,
-                        annotation: ty,
-                        ..
-                    } = &module.expressions[id.0].kind
-                    {
-                        if module.patterns[pattern.0].span == site {
-                            annotation = *ty;
-                        }
-                    }
-                }
-                Entry::Item(ast::Item {
-                    kind:
-                        ItemKind::Impl {
-                            target,
-                            claim,
-                            members,
-                        },
-                    ..
-                }) => {
-                    for member in members {
-                        if let ast::ImplMember::Named {
-                            name,
-                            annotation: ty,
-                            ..
-                        } = member
-                        {
-                            if name.span == site {
-                                annotation = *ty;
-                                implementation = Some((*target, *claim));
-                            }
-                        }
-                    }
-                }
-                Entry::Item(_) => {}
-            }
-        }
+        let (annotation, implementation) = source_annotation(module, site);
         let Some(scope) = self.scope(origin) else {
             return (Vec::new(), 0);
         };
@@ -304,14 +257,6 @@ impl<'a> Infer<'a> {
         )
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one contract query whose steps share the detached query state"
-    )]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn query_original_written(
         &mut self,
         origin: &Origin,
@@ -326,35 +271,7 @@ impl<'a> Infer<'a> {
             return Rc::clone(known);
         }
         let module = self.contract_module(origin);
-        let declaration = module.entries.iter().find_map(|entry| match entry {
-            Entry::Line(id) => match &module.expressions[id.0].kind {
-                ast::ExprKind::Bind {
-                    pattern,
-                    annotation,
-                    ..
-                } if module.patterns[pattern.0].span == site => {
-                    Some((*annotation, None))
-                }
-                _ => None,
-            },
-            Entry::Item(ast::Item {
-                kind:
-                    ItemKind::Impl {
-                        target,
-                        claim,
-                        members,
-                    },
-                ..
-            }) => members.iter().find_map(|entry| match entry {
-                ast::ImplMember::Named {
-                    name, annotation, ..
-                } if name.span == site => {
-                    Some((*annotation, Some((*target, *claim))))
-                }
-                _ => None,
-            }),
-            Entry::Item(_) => None,
-        });
+        let declaration = written_declaration(&module, site);
         let cache = self.file_cache.documentation_fork();
         let (scheme, names, places, self_spot, owner, claim, errors) = {
             let mut query = self.contract_query(&cache);
@@ -362,104 +279,37 @@ impl<'a> Infer<'a> {
             query.state.subst = crate::types::Subst::default();
             let mut vars = Vars::new(SelfKind::None);
             let scope = query.scope(origin).expect("checked written owner");
-            let (annotation, implementation) =
-                declaration.unwrap_or((None, None));
-            let symbolic_owner = implementation.map(|(target, _)| {
-                let owner = query.lower(&scope, target, &mut vars);
-                vars.self_kind = SelfKind::Type(owner.clone());
-                owner
-            });
-            let owner = if annotation.is_some() {
-                symbolic_owner.clone().or(owner)
-            } else {
-                owner.or_else(|| symbolic_owner.clone())
-            };
-            let claim =
-                implementation.and_then(|(_, claim)| claim).map(|claim| {
-                    let claim = query.lower(&scope, claim, &mut vars);
-                    match (&symbolic_owner, &owner) {
-                        (
-                            Some(Type::Named {
-                                arguments: symbolic,
-                                ..
-                            }),
-                            Some(Type::Named { arguments, .. }),
-                        ) => {
-                            let bindings: Vec<_> = symbolic
-                                .iter()
-                                .zip(arguments)
-                                .filter_map(|(symbolic, argument)| {
-                                    match symbolic {
-                                        Type::Var(var) => {
-                                            Some((*var, argument.clone()))
-                                        }
-                                        _ => None,
-                                    }
-                                })
-                                .collect();
-                            crate::types::replace(&claim, &bindings)
-                        }
-                        _ => claim,
-                    }
-                });
+            let declaration = declaration.unwrap_or((None, None));
+            let (owner, claim) =
+                query.written_owner(&scope, &mut vars, declaration, owner);
             let heads = match &module.expressions[value.0].kind {
                 ast::ExprKind::Arms(arms) => {
                     Some(super::arms::heads_in(&module, arms))
                 }
                 _ => None,
             };
-            let (scheme, names, callee) = if let Some(annotation) = annotation {
-                let (slots, result, _) =
-                    query.signature(&scope, annotation, &mut vars);
-                let mut scheme = Scheme::mono(
-                    slots.iter().rev().fold(result, |result, slot| {
-                        Type::function(slot.ty.clone(), result)
-                    }),
-                );
-                scheme.obligations.clone_from(&vars.obligations);
-                let names =
-                    vars.names.iter().map(|(_, ty)| ty.clone()).collect();
-                let mut callee =
-                    query.with_heads(scheme.ty.clone(), heads.as_deref());
-                query.overlay_declared_signature(
-                    &mut callee,
-                    &module,
-                    annotation,
-                    origin,
-                    (name, site),
-                    site,
-                );
-                (scheme, names, callee)
-            } else {
-                let mut names = match &owner {
-                    Some(Type::Named { arguments, .. }) => arguments.clone(),
-                    _ => Vec::new(),
+            let (scheme, names, callee) =
+                if let Some(annotation) = declaration.0 {
+                    let (scheme, names) =
+                        query.annotated_scheme(&scope, annotation, &mut vars);
+                    let mut callee =
+                        query.with_heads(scheme.ty.clone(), heads.as_deref());
+                    query.overlay_declared_signature(
+                        &mut callee,
+                        &module,
+                        annotation,
+                        origin,
+                        (name, site),
+                        site,
+                    );
+                    (scheme, names, callee)
+                } else {
+                    let names = inferred_binders(owner.as_ref(), scheme);
+                    let callee =
+                        query.with_heads(scheme.ty.clone(), heads.as_deref());
+                    (scheme.clone(), names, callee)
                 };
-                for variable in &scheme.variables {
-                    let ty = Type::Var(*variable);
-                    if !names.contains(&ty) {
-                        names.push(ty);
-                    }
-                }
-                let callee =
-                    query.with_heads(scheme.ty.clone(), heads.as_deref());
-                (scheme.clone(), names, callee)
-            };
-            let places = callee
-                .spots
-                .as_deref()
-                .unwrap_or(&[])
-                .iter()
-                .map(|slot| Place {
-                    place: slot.place_kind.clone(),
-                    ty: slot.ty.clone(),
-                    default: slot.value.map(|value| SourceExpression {
-                        origin: origin.clone(),
-                        module: Rc::clone(&module),
-                        value,
-                    }),
-                })
-                .collect();
+            let places = written_places(&callee, origin, &module);
             (
                 scheme,
                 names,
@@ -491,11 +341,53 @@ impl<'a> Infer<'a> {
         contract
     }
 
+    /// Resolve a written member's owner before lowering its claim.
+    fn written_owner(
+        &mut self,
+        scope: &super::lower::Scope<'a>,
+        vars: &mut Vars,
+        (annotation, implementation): WrittenDeclaration,
+        owner: Option<Type>,
+    ) -> (Option<Type>, Option<Type>) {
+        let symbolic_owner = implementation.map(|(target, _)| {
+            let owner = self.lower(scope, target, vars);
+            vars.self_kind = SelfKind::Type(owner.clone());
+            owner
+        });
+        let owner = if annotation.is_some() {
+            symbolic_owner.clone().or(owner)
+        } else {
+            owner.or_else(|| symbolic_owner.clone())
+        };
+        let claim = implementation.and_then(|(_, claim)| claim).map(|claim| {
+            let claim = self.lower(scope, claim, vars);
+            specialize_written_claim(
+                claim,
+                symbolic_owner.as_ref(),
+                owner.as_ref(),
+            )
+        });
+        (owner, claim)
+    }
+
+    /// Build the written function type and its binders from the annotation.
+    fn annotated_scheme(
+        &mut self,
+        scope: &super::lower::Scope<'a>,
+        annotation: ast::TypeId,
+        vars: &mut Vars,
+    ) -> (Scheme, Vec<Type>) {
+        let (slots, result, _) = self.signature(scope, annotation, vars);
+        let mut scheme =
+            Scheme::mono(slots.iter().rev().fold(result, |result, slot| {
+                Type::function(slot.ty.clone(), result)
+            }));
+        scheme.obligations.clone_from(&vars.obligations);
+        let names = vars.names.iter().map(|(_, ty)| ty.clone()).collect();
+        (scheme, names)
+    }
+
     /// Supplied annotations must be read with their symbolic owner, not the caller's.
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn original_supplied(
         &mut self,
         origin: &Origin,
@@ -524,24 +416,7 @@ impl<'a> Infer<'a> {
             let mut vars = Vars::new(SelfKind::None);
             let named = if let Some((target, _)) = implementation {
                 if self.capture_intrinsics && *origin == Origin::Prelude {
-                    if let ast::TypeKind::Array { element, length } =
-                        &module.types[target.0].kind
-                    {
-                        for id in [element, length] {
-                            if let ast::TypeKind::Named { name, arguments } =
-                                &module.types[id.0].kind
-                            {
-                                if arguments.is_empty()
-                                    && name.segments.len() == 1
-                                {
-                                    vars.names.push((
-                                        super::last(name),
-                                        query.fresh(),
-                                    ));
-                                }
-                            }
-                        }
-                    }
+                    query.bind_array_parameters(module, target, &mut vars);
                 }
                 query.lower(&scope, target, &mut vars)
             } else {
@@ -606,6 +481,28 @@ impl<'a> Infer<'a> {
         Some(contract)
     }
 
+    /// Bind bare names for the element and length of an intrinsic array.
+    fn bind_array_parameters(
+        &mut self,
+        module: &ast::Module,
+        target: ast::TypeId,
+        vars: &mut Vars,
+    ) {
+        if let ast::TypeKind::Array { element, length } =
+            &module.types[target.0].kind
+        {
+            for id in [element, length] {
+                if let ast::TypeKind::Named { name, arguments } =
+                    &module.types[id.0].kind
+                {
+                    if arguments.is_empty() && name.segments.len() == 1 {
+                        vars.names.push((super::last(name), self.fresh()));
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn finish_source_contract(
         &mut self,
         mut member: Member,
@@ -658,160 +555,166 @@ impl<'a> Infer<'a> {
             named,
         })
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one detached query over the named seeds and their members"
-    )]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
-    pub(super) fn source_named(&mut self, seeds: Vec<Type>) -> Vec<Named> {
-        let cache = self.file_cache.documentation_fork();
-        let (mut named, modules, errors) = {
-            let mut query = self.contract_query(&cache);
-            // The original walker gives each named schema all declared binders;
-            // frozen source variables are identifiers, not substitution lengths.
-            let mut shapes = query.original_shapes_from(seeds);
-            let mut named = Vec::new();
-            let mut seen = BTreeSet::new();
-            while let Some(shape) = shapes.pop() {
-                let Type::Named { name, arguments } = &shape.ty else {
-                    continue;
-                };
-                if !seen.insert(name.clone()) {
-                    continue;
-                }
-                let module = query.contract_module(&name.origin);
-                let predicates = module
-                    .entries
-                    .iter()
-                    .find_map(|entry| match entry {
-                        Entry::Item(ast::Item {
-                            kind:
-                                ItemKind::Type {
-                                    name: found,
-                                    limits,
-                                    ..
-                                },
-                            ..
-                        }) if super::last(found) == name.name => Some(
-                            limits
-                                .iter()
-                                .filter_map(|limit| match limit {
-                                    ast::Limit::Test(value) => {
-                                        Some(SourceExpression {
-                                            origin: name.origin.clone(),
-                                            module: Rc::clone(&module),
-                                            value: *value,
-                                        })
-                                    }
-                                    ast::Limit::Member { .. } => None,
-                                })
-                                .collect(),
-                        ),
-                        _ => None,
-                    })
-                    .unwrap_or_default();
-                let mut members = query.member_limits(
-                    &shape.ty,
-                    &shape.ty,
-                    Span::default(),
-                    &mut Vec::new(),
-                );
-                let mut parameter_contracts = Vec::new();
-                if let Some((parameters, limits)) =
-                    module.entries.iter().find_map(|entry| match entry {
-                        Entry::Item(ast::Item {
-                            kind:
-                                ItemKind::Type {
-                                    name: found,
-                                    parameters,
-                                    limits,
-                                    ..
-                                },
-                            ..
-                        }) if super::last(found) == name.name => {
-                            Some((parameters, limits))
-                        }
-                        _ => None,
-                    })
+}
+
+/// A source annotation and its enclosing impl target and claim.
+type WrittenDeclaration = (
+    Option<ast::TypeId>,
+    Option<(ast::TypeId, Option<ast::TypeId>)>,
+);
+
+/// Scan all entries for the annotation and impl that supply the binders.
+fn source_annotation(module: &ast::Module, site: Span) -> WrittenDeclaration {
+    let mut annotation = None;
+    let mut implementation = None;
+    for entry in &module.entries {
+        match entry {
+            Entry::Item(ast::Item {
+                kind: ItemKind::Declare { name, ty },
+                ..
+            }) if name.span == site => annotation = Some(*ty),
+            Entry::Line(id) => {
+                if let ast::ExprKind::Bind {
+                    pattern,
+                    annotation: ty,
+                    ..
+                } = &module.expressions[id.0].kind
                 {
-                    let mut vars = Vars::new(SelfKind::Type(shape.ty.clone()));
-                    vars.names.extend(parameters.iter().zip(arguments).map(
-                        |(parameter, argument)| {
-                            (super::last(&parameter.name), argument.clone())
-                        },
-                    ));
-                    let scope = query
-                        .scope(&name.origin)
-                        .expect("named contract owner");
-                    for parameter in parameters {
-                        parameter_contracts.push((
-                            parameter.name.is_uppercase(),
-                            parameter.bound.map_or_else(Vec::new, |id| {
-                                let parts = match &module.types[id.0].kind {
-                                    ast::TypeKind::Both(parts) => parts.clone(),
-                                    _ => alloc::vec![id],
-                                };
-                                parts
-                                    .iter()
-                                    .map(|id| {
-                                        query.lower(&scope, *id, &mut vars)
-                                    })
-                                    .collect()
-                            }),
-                            parameter
-                                .default
-                                .map(|id| query.lower(&scope, id, &mut vars)),
-                        ));
-                    }
-                    for limit in limits {
-                        if let ast::Limit::Member {
-                            name: member, ty, ..
-                        } = limit
-                        {
-                            let ty = query.lower(&scope, *ty, &mut vars);
-                            let obligation = Obligation::Member {
-                                head: shape.ty.clone(),
-                                name: super::last(member),
-                                ty,
-                                dot: Span::default(),
-                            };
-                            if !members.contains(&obligation) {
-                                members.push(obligation);
-                            }
-                        }
+                    if module.patterns[pattern.0].span == site {
+                        annotation = *ty;
                     }
                 }
-                let mut dependencies = Vec::new();
-                for (_, bound, default) in &parameter_contracts {
-                    dependencies.extend(bound.iter().chain(default).cloned());
-                }
-                for member in &members {
-                    let _ = member.map(|ty| {
-                        dependencies.push(ty.clone());
-                        ty.clone()
-                    });
-                }
-                shapes.extend(query.original_shapes_from(dependencies));
-                named.push(Named {
-                    module,
-                    shape,
-                    parameters: parameter_contracts,
-                    members,
-                    predicates,
-                });
             }
-            (named, query.contract_modules, query.state.errors)
-        };
-        self.contract_modules.extend(modules);
-        self.state.errors.extend(errors);
-        for value in &mut named {
-            normalize_named(value);
+            Entry::Item(ast::Item {
+                kind:
+                    ItemKind::Impl {
+                        target,
+                        claim,
+                        members,
+                    },
+                ..
+            }) => {
+                for member in members {
+                    let ast::ImplMember::Named {
+                        name,
+                        annotation: ty,
+                        ..
+                    } = member
+                    else {
+                        continue;
+                    };
+                    if name.span == site {
+                        annotation = *ty;
+                        implementation = Some((*target, *claim));
+                    }
+                }
+            }
+            Entry::Item(_) => {}
         }
-        named
     }
+    (annotation, implementation)
+}
+
+/// Find the written annotation and enclosing impl at a declaration site.
+fn written_declaration(
+    module: &ast::Module,
+    site: Span,
+) -> Option<WrittenDeclaration> {
+    module.entries.iter().find_map(|entry| match entry {
+        Entry::Line(id) => match &module.expressions[id.0].kind {
+            ast::ExprKind::Bind {
+                pattern,
+                annotation,
+                ..
+            } if module.patterns[pattern.0].span == site => {
+                Some((*annotation, None))
+            }
+            _ => None,
+        },
+        Entry::Item(ast::Item {
+            kind:
+                ItemKind::Impl {
+                    target,
+                    claim,
+                    members,
+                },
+            ..
+        }) => members.iter().find_map(|entry| match entry {
+            ast::ImplMember::Named {
+                name, annotation, ..
+            } if name.span == site => {
+                Some((*annotation, Some((*target, *claim))))
+            }
+            _ => None,
+        }),
+        Entry::Item(_) => None,
+    })
+}
+
+/// Substitute actual owner arguments for symbolic variables in a claim.
+fn specialize_written_claim(
+    claim: Type,
+    symbolic_owner: Option<&Type>,
+    owner: Option<&Type>,
+) -> Type {
+    match (symbolic_owner, owner) {
+        (
+            Some(Type::Named {
+                arguments: symbolic,
+                ..
+            }),
+            Some(Type::Named { arguments, .. }),
+        ) => {
+            let bindings: Vec<_> = symbolic
+                .iter()
+                .zip(arguments)
+                .filter_map(|(symbolic, argument)| match symbolic {
+                    Type::Var(var) => Some((*var, argument.clone())),
+                    _ => None,
+                })
+                .collect();
+            crate::types::replace(&claim, &bindings)
+        }
+        _ => claim,
+    }
+}
+
+/// Keep owner arguments first and add only missing scheme variables.
+fn inferred_binders(owner: Option<&Type>, scheme: &Scheme) -> Vec<Type> {
+    let mut names = match owner {
+        Some(Type::Named { arguments, .. }) => arguments.clone(),
+        _ => Vec::new(),
+    };
+    for variable in &scheme.variables {
+        let ty = Type::Var(*variable);
+        if !names.contains(&ty) {
+            names.push(ty);
+        }
+    }
+    names
+}
+
+/// Keep each written spot and its default in the original module.
+fn written_places(
+    callee: &Callee,
+    origin: &Origin,
+    module: &Rc<ast::Module>,
+) -> Vec<Place> {
+    callee
+        .spots
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(|slot| Place {
+            place: slot.place_kind.clone(),
+            ty: slot.ty.clone(),
+            default: slot.value.map(|value| SourceExpression {
+                origin: origin.clone(),
+                module: Rc::clone(module),
+                value,
+            }),
+        })
+        .collect()
 }
 
 pub(super) fn supplied_self_spot(
@@ -866,46 +769,8 @@ fn normalized_obligation(
     }
     obligation
 }
-fn normalize_named(named: &mut Named) {
-    let Type::Named { name, arguments } = &named.shape.ty else {
-        return;
-    };
-    let origin = name.origin.clone();
-    let mut order = arguments.clone();
-    let mut variables = Vec::new();
-    for ty in &order {
-        ty.variables(&mut variables);
-    }
-    for member in &named.members {
-        let _ = member.map(|ty| {
-            ty.variables(&mut variables);
-            ty.clone()
-        });
-    }
-    for variable in variables {
-        let ty = Type::Var(variable);
-        if !order.contains(&ty) {
-            order.push(ty);
-        }
-    }
-    let normalize = normalizer(&order, &origin);
-    for (_, bound, default) in &mut named.parameters {
-        *bound = bound.iter().map(&normalize).collect();
-        *default = default.as_ref().map(&normalize);
-    }
-    named.shape.ty = normalize(&named.shape.ty);
-    named.shape.bases = named.shape.bases.iter().map(&normalize).collect();
-    for constructor in &mut named.shape.constructors {
-        for field in &mut constructor.fields {
-            field.ty = normalize(&field.ty);
-        }
-    }
-    named.members = named
-        .members
-        .iter()
-        .map(|obligation| normalized_obligation(obligation, &normalize))
-        .collect();
-}
+
+mod named;
 
 #[cfg(test)]
 #[path = "contracts_tests.rs"]

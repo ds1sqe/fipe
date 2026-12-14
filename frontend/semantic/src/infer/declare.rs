@@ -1,3 +1,5 @@
+//! Host command and module declarations, namespace parsing, and checks
+//! of declared items and supplied claims.
 use super::{
     lower::{self, SelfKind, Vars},
     Infer,
@@ -223,7 +225,7 @@ pub(super) fn check_declarations(
         Infer::new(module, &resolved, declarations, &[], None, &[], &cache);
     let scope = lower::Scope::Declared { module, origin };
     for entry in &module.entries {
-        if let Entry::Item(crate::ast::Item {
+        let Entry::Item(crate::ast::Item {
             kind:
                 ItemKind::Impl {
                     target,
@@ -233,37 +235,36 @@ pub(super) fn check_declarations(
             span,
             ..
         }) = entry
+        else {
+            continue;
+        };
+        let mut vars = lower::Vars::new(lower::SelfKind::None);
+        let mut head = infer.lower(&scope, *target, &mut vars);
+        // Explicit impl parameters are universal. An omitted target's
+        // arguments still come from its member signature (e.g. Vec Literal).
+        if matches!(&module.types[target.0].kind, crate::ast::TypeKind::Named { arguments, .. } if !arguments.is_empty())
         {
-            let mut vars = lower::Vars::new(lower::SelfKind::None);
-            let mut head = infer.lower(&scope, *target, &mut vars);
-            // Explicit impl parameters are universal. An omitted target's
-            // arguments still come from its member signature (e.g. Vec Literal).
-            if matches!(&module.types[target.0].kind, crate::ast::TypeKind::Named { arguments, .. } if !arguments.is_empty())
-            {
-                let mut variables = Vec::new();
-                head.variables(&mut variables);
-                let rigid: Vec<_> = variables
-                    .into_iter()
-                    .map(|v| (v, Type::Rigid(alloc::format!("claim{}", v.0))))
-                    .collect();
-                head = crate::types::replace(&head, &rigid);
-                for (_, ty) in &mut vars.names {
-                    *ty = crate::types::replace(ty, &rigid);
-                }
+            let mut variables = Vec::new();
+            head.variables(&mut variables);
+            let rigid: Vec<_> = variables
+                .into_iter()
+                .map(|v| (v, Type::Rigid(alloc::format!("claim{}", v.0))))
+                .collect();
+            head = crate::types::replace(&head, &rigid);
+            for (_, ty) in &mut vars.names {
+                *ty = crate::types::replace(ty, &rigid);
             }
-            if let Type::Named { name, arguments } = &mut head {
-                if let Some((parameters, _)) =
-                    infer.type_item(module, &name.name)
-                {
-                    while arguments.len() < parameters.len() {
-                        arguments.push(infer.fresh());
-                    }
-                }
-            }
-            vars.self_kind = lower::SelfKind::Type(head.clone());
-            let class = infer.lower(&scope, *claim, &mut vars);
-            infer.check_supplied_claim(&head, &class, *span);
         }
+        if let Type::Named { name, arguments } = &mut head {
+            if let Some((parameters, _)) = infer.type_item(module, &name.name) {
+                while arguments.len() < parameters.len() {
+                    arguments.push(infer.fresh());
+                }
+            }
+        }
+        vars.self_kind = lower::SelfKind::Type(head.clone());
+        let class = infer.lower(&scope, *claim, &mut vars);
+        infer.check_supplied_claim(&head, &class, *span);
     }
     infer.state.errors
 }
