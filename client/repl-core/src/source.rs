@@ -1,5 +1,6 @@
 //! Source-text continuation facts, independent of an evaluator or REPL instance.
 use alloc::{format, string::String, vec::Vec};
+use fipe_ast::ast::Module;
 use fipe_base::token::{Kind, Symbol, Token};
 use fipe_lex::lex::{lex, Lexed, Reason};
 use fipe_parse::parse;
@@ -34,10 +35,6 @@ pub enum ContinuationReason {
 /// is significant. Colon commands and a terminal REPL's blank-line policy are
 /// not part of this query.
 #[must_use]
-#[expect(
-    clippy::excessive_nesting,
-    reason = "nesting ratchet: restructure when this function is next changed"
-)]
 pub fn source_continuation(text: &str) -> SourceContinuation {
     use ContinuationReason::{
         Delimiter, Documentation, LineContinuation, Quote,
@@ -54,47 +51,7 @@ pub fn source_continuation(text: &str) -> SourceContinuation {
             Complete
         };
     }
-    let header_doc = lexed
-        .tokens
-        .iter()
-        .rev()
-        .find(|token| !matches!(token.kind, Kind::Newline | Kind::Eof))
-        .filter(|token| matches!(token.kind, Kind::Doc(_)))
-        .is_some_and(|token| {
-            let ended = text[token.span.end..].contains('\n');
-            let newline = if ended { "" } else { "\n" };
-            ["=> 0", "x => 0"].iter().any(|suffix| {
-                parse::parse_line(lex(&format!("{text}{newline}{suffix}")))
-                    .is_ok_and(|module| {
-                        if !ended {
-                            return true;
-                        }
-                        // Only the arm containing this doc can establish a
-                        // leading header, regardless of enclosing expressions.
-                        module.logical_documentation_blocks().iter().any(
-                            |block| {
-                                block
-                                    .parameter
-                                    .as_ref()
-                                    .and_then(|parameter| parameter.arm)
-                                    .is_some_and(|arm| {
-                                        lexed.tokens.iter().any(|leading| {
-                                            leading.span.start == arm.start
-                                                && matches!(
-                                                    leading.kind,
-                                                    Kind::Doc(_)
-                                                )
-                                        })
-                                    })
-                                    && block.text.lines.iter().any(|line| {
-                                        token.span.start <= line.source.start
-                                            && line.source.end <= token.span.end
-                                    })
-                            },
-                        )
-                    })
-            })
-        });
+    let header_doc = header_doc(text, &lexed.tokens);
     let doc = pending_doc(&lexed.tokens) || header_doc;
     let line = continuing_line(text, &lexed);
     // A real contradictory token is ready for diagnostics. EOF alone does not
@@ -123,6 +80,48 @@ pub fn source_continuation(text: &str) -> SourceContinuation {
     } else {
         Complete
     }
+}
+
+fn header_doc(text: &str, tokens: &[Token]) -> bool {
+    tokens
+        .iter()
+        .rev()
+        .find(|token| !matches!(token.kind, Kind::Newline | Kind::Eof))
+        .filter(|token| matches!(token.kind, Kind::Doc(_)))
+        .is_some_and(|token| {
+            let ended = text[token.span.end..].contains('\n');
+            let newline = if ended { "" } else { "\n" };
+            ["=> 0", "x => 0"].iter().any(|suffix| {
+                parse::parse_line(lex(&format!("{text}{newline}{suffix}")))
+                    .is_ok_and(|module| {
+                        if !ended {
+                            return true;
+                        }
+                        // Only the arm containing this doc can establish a
+                        // leading header, regardless of enclosing expressions.
+                        leading_header(&module, tokens, token)
+                    })
+            })
+        })
+}
+
+fn leading_header(module: &Module, tokens: &[Token], token: &Token) -> bool {
+    module.logical_documentation_blocks().iter().any(|block| {
+        block
+            .parameter
+            .as_ref()
+            .and_then(|parameter| parameter.arm)
+            .is_some_and(|arm| {
+                tokens.iter().any(|leading| {
+                    leading.span.start == arm.start
+                        && matches!(leading.kind, Kind::Doc(_))
+                })
+            })
+            && block.text.lines.iter().any(|line| {
+                token.span.start <= line.source.start
+                    && line.source.end <= token.span.end
+            })
+    })
 }
 
 fn delimiters(tokens: &[Token]) -> Option<bool> {

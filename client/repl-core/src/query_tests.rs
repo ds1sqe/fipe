@@ -1,6 +1,7 @@
 extern crate std;
 
 use super::*;
+use alloc::string::ToString;
 use std::collections::VecDeque;
 
 fn drain(repl: &mut Repl, outs: Vec<Out>) -> Vec<Out> {

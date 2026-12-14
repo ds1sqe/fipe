@@ -7,7 +7,7 @@
 //! constructors and imports, the modules, the host's commands and the
 //! prelude.
 
-use crate::{edit::Completion, Repl, COMMANDS};
+use crate::{commands::COMMANDS, edit::Completion, Repl};
 use alloc::{
     collections::BTreeSet,
     string::{String, ToString},
