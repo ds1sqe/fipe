@@ -2,7 +2,7 @@
 //! walking with an explicit work stack: the derived members, and the
 //! pure fallback when no meaning on the walk has a written member.
 use super::{Prelude, Reason, Record, Value};
-use crate::hir;
+use crate::{hir, meter::Charges};
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::cmp::Ordering;
 
@@ -157,24 +157,13 @@ pub fn show_with<'a>(
 ) -> Result<String, Reason> {
     show_impl(value, tables, true, charge)
 }
-#[expect(
-    clippy::too_many_lines,
-    reason = "one worklist display with an arm per value variant"
-)]
+
 fn show_impl<'a>(
     value: &'a Value,
     tables: &'a hir::Tables,
     checked: bool,
     charge: &mut impl FnMut(crate::meter::Charges) -> Result<(), Reason>,
 ) -> Result<String, Reason> {
-    use crate::meter::Charges;
-    let amount = |nodes, edges, work| Charges {
-        nodes,
-        edges,
-        work,
-        ..Charges::default()
-    };
-    let units = |n| u64::try_from(n).map_err(|_| Reason::Budget);
     let mut out = String::new();
     charge(amount(0, 1, 0))?;
     let mut work = alloc::vec![Piece::Value(value, false)];
@@ -199,48 +188,7 @@ fn show_impl<'a>(
             | Value::F32(_)
             | Value::F64(_)
             | Value::Text(_) => {
-                // Magnitude's decimal formatter copies limbs then repeatedly
-                // divides them. Reserve that quadratic upper bound first.
-                let (bytes, steps) = match value {
-                    Value::Big(big) => {
-                        let bits = big
-                            .magnitude
-                            .bit_length()
-                            .checked_add(1)
-                            .ok_or(Reason::Budget)?;
-                        let limbs = bits.div_ceil(64);
-                        (
-                            bits.checked_add(1).ok_or(Reason::Budget)?,
-                            limbs.checked_mul(bits).ok_or(Reason::Budget)?,
-                        )
-                    }
-                    Value::Text(text) => {
-                        let bytes = text
-                            .len()
-                            .checked_mul(4)
-                            .and_then(|n| n.checked_add(2))
-                            .ok_or(Reason::Budget)?;
-                        (bytes, bytes)
-                    }
-                    Value::Int(_) => (21, 21),
-                    Value::F32(_) | Value::F64(_) => (400, 400),
-                    _ => unreachable!("scalar formatting"),
-                };
-                // Include the temporary spelling and its copy into the output;
-                // float spelling may also append its decimal suffix.
-                let copies = bytes.checked_mul(3).ok_or(Reason::Budget)?;
-                charge(amount(
-                    0,
-                    copies,
-                    units(steps.checked_add(copies).ok_or(Reason::Budget)?)?,
-                ))?;
-                let shown = match value {
-                    Value::Int(_) | Value::Big(_) => super::arith::show(value),
-                    Value::F32(_) | Value::F64(_) => super::float::show(value),
-                    Value::Text(_) => super::text::show(value),
-                    _ => unreachable!("scalar formatting"),
-                };
-                out.push_str(&shown);
+                out.push_str(&scalar_spelling(value, charge)?);
                 None
             }
             Value::Packed(packed) => {
@@ -249,68 +197,18 @@ fn show_impl<'a>(
                 None
             }
             Value::Seq(parts) | Value::Tuple(parts) => {
-                let count = parts
-                    .len()
-                    .checked_mul(2)
-                    .and_then(|n| n.checked_add(2))
-                    .ok_or(Reason::Budget)?;
-                charge(amount(0, count, units(count)?))?;
-                let (open, close) = if matches!(value, Value::Seq(_)) {
-                    ("[", "]")
-                } else {
-                    ("(", ")")
-                };
-                work.push(Piece::Text(close));
-                for (index, part) in parts.iter().enumerate().rev() {
-                    work.push(Piece::Value(part, false));
-                    if index > 0 {
-                        work.push(Piece::Text(", "));
-                    }
-                }
-                work.push(Piece::Text(open));
+                sequence_pieces(
+                    parts,
+                    matches!(value, Value::Seq(_)),
+                    &mut work,
+                    charge,
+                )?;
                 None
             }
             Value::Record(record) => {
-                let meaning =
-                    tables.meanings.get(record.meaning).ok_or_else(|| {
-                        Reason::Host("invalid display meaning".into())
-                    })?;
-                // The original opaque LimitError has no constructor.
-                let label = if !checked || meaning.constructors.is_empty() {
-                    meaning
-                        .constructors
-                        .get(record.constructor)
-                        .map_or(&meaning.label, |constructor| {
-                            &constructor.label
-                        })
-                } else {
-                    &meaning
-                        .constructors
-                        .get(record.constructor)
-                        .ok_or_else(|| {
-                            Reason::Host("invalid display constructor".into())
-                        })?
-                        .label
-                };
-                let count = record
-                    .fields
-                    .len()
-                    .checked_mul(2)
-                    .and_then(|n| n.checked_add(3))
-                    .ok_or(Reason::Budget)?;
-                charge(amount(0, count, units(count)?))?;
-                let parenthesize = argument && !record.fields.is_empty();
-                if parenthesize {
-                    work.push(Piece::Text(")"));
-                }
-                for field in record.fields.iter().rev() {
-                    work.push(Piece::Value(field, true));
-                    work.push(Piece::Text(" "));
-                }
-                work.push(Piece::Text(label));
-                if parenthesize {
-                    work.push(Piece::Text("("));
-                }
+                record_pieces(
+                    record, argument, tables, checked, &mut work, charge,
+                )?;
                 None
             }
         };
@@ -320,6 +218,146 @@ fn show_impl<'a>(
         }
     }
     Ok(out)
+}
+
+const fn amount(nodes: usize, edges: usize, work: u64) -> Charges {
+    Charges {
+        nodes,
+        edges,
+        members: 0,
+        work,
+    }
+}
+
+fn units(n: usize) -> Result<u64, Reason> {
+    u64::try_from(n).map_err(|_| Reason::Budget)
+}
+
+fn scalar_spelling(
+    value: &Value,
+    charge: &mut dyn FnMut(Charges) -> Result<(), Reason>,
+) -> Result<String, Reason> {
+    // Magnitude's decimal formatter copies limbs then repeatedly
+    // divides them. Reserve that quadratic upper bound first.
+    let (bytes, steps) = match value {
+        Value::Big(big) => {
+            let bits = big
+                .magnitude
+                .bit_length()
+                .checked_add(1)
+                .ok_or(Reason::Budget)?;
+            let limbs = bits.div_ceil(64);
+            (
+                bits.checked_add(1).ok_or(Reason::Budget)?,
+                limbs.checked_mul(bits).ok_or(Reason::Budget)?,
+            )
+        }
+        Value::Text(text) => {
+            let bytes = text
+                .len()
+                .checked_mul(4)
+                .and_then(|n| n.checked_add(2))
+                .ok_or(Reason::Budget)?;
+            (bytes, bytes)
+        }
+        Value::Int(_) => (21, 21),
+        Value::F32(_) | Value::F64(_) => (400, 400),
+        _ => unreachable!("scalar formatting"),
+    };
+    // Include the temporary spelling and its copy into the output;
+    // float spelling may also append its decimal suffix.
+    let copies = bytes.checked_mul(3).ok_or(Reason::Budget)?;
+    charge(amount(
+        0,
+        copies,
+        units(steps.checked_add(copies).ok_or(Reason::Budget)?)?,
+    ))?;
+    Ok(match value {
+        Value::Int(_) | Value::Big(_) => super::arith::show(value),
+        Value::F32(_) | Value::F64(_) => super::float::show(value),
+        Value::Text(_) => super::text::show(value),
+        _ => unreachable!("scalar formatting"),
+    })
+}
+
+fn sequence_pieces<'a>(
+    parts: &'a [Value],
+    sequence: bool,
+    work: &mut Vec<Piece<'a>>,
+    charge: &mut dyn FnMut(Charges) -> Result<(), Reason>,
+) -> Result<(), Reason> {
+    let count = parts
+        .len()
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(2))
+        .ok_or(Reason::Budget)?;
+    charge(amount(0, count, units(count)?))?;
+    let (open, close) = if sequence { ("[", "]") } else { ("(", ")") };
+    work.push(Piece::Text(close));
+    for (index, part) in parts.iter().enumerate().rev() {
+        work.push(Piece::Value(part, false));
+        if index > 0 {
+            work.push(Piece::Text(", "));
+        }
+    }
+    work.push(Piece::Text(open));
+    Ok(())
+}
+
+fn record_pieces<'a>(
+    record: &'a Record,
+    argument: bool,
+    tables: &'a hir::Tables,
+    checked: bool,
+    work: &mut Vec<Piece<'a>>,
+    charge: &mut dyn FnMut(Charges) -> Result<(), Reason>,
+) -> Result<(), Reason> {
+    let label = record_label(record, tables, checked)?;
+    let count = record
+        .fields
+        .len()
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(3))
+        .ok_or(Reason::Budget)?;
+    charge(amount(0, count, units(count)?))?;
+    let parenthesize = argument && !record.fields.is_empty();
+    if parenthesize {
+        work.push(Piece::Text(")"));
+    }
+    for field in record.fields.iter().rev() {
+        work.push(Piece::Value(field, true));
+        work.push(Piece::Text(" "));
+    }
+    work.push(Piece::Text(label));
+    if parenthesize {
+        work.push(Piece::Text("("));
+    }
+    Ok(())
+}
+
+fn record_label<'a>(
+    record: &Record,
+    tables: &'a hir::Tables,
+    checked: bool,
+) -> Result<&'a str, Reason> {
+    let meaning = tables
+        .meanings
+        .get(record.meaning)
+        .ok_or_else(|| Reason::Host("invalid display meaning".into()))?;
+    // The original opaque LimitError has no constructor.
+    let label = if !checked || meaning.constructors.is_empty() {
+        meaning
+            .constructors
+            .get(record.constructor)
+            .map_or(&meaning.label, |constructor| &constructor.label)
+    } else {
+        &meaning
+            .constructors
+            .get(record.constructor)
+            .ok_or_else(|| Reason::Host("invalid display constructor".into()))?
+            .label
+    };
+    Ok(label)
 }
 
 /// The leaf constructed by structural defaulting, after VM row selection.

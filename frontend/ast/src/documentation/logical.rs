@@ -1,3 +1,4 @@
+//! Logical documentation blocks, their parameter identities and attachment issues.
 use super::{Kind, ParameterStyle, ParameterTarget, Text};
 use crate::{
     ast::{
@@ -56,17 +57,40 @@ impl Module {
     /// Enumerate owner-aware Markdown exactly once, in original source order.
     /// Raw `documentation_blocks` and AST fields remain source-preserving APIs.
     #[must_use]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub fn logical_documentation_blocks(&self) -> Vec<LogicalBlock<'_>> {
         let mut result = Vec::new();
         let arms_by_owner = self.documentation_arm_owners();
         let header_owners = self.header_owners();
         let labels_by_owner = self.documentation_labels();
+
+        self.definition_blocks(&arms_by_owner, &labels_by_owner, &mut result);
+        self.expression_headers(&header_owners, &labels_by_owner, &mut result);
+        for member in self.implementation_members() {
+            if let ImplMember::Constructor { arm, .. } = member {
+                header_blocks(self, arm, arm.span, None, &[], &mut result);
+            }
+        }
+        result.retain(|block| {
+            block.owner.is_none_or(|owner| {
+                self.malformed
+                    .iter()
+                    .all(|bad| owner.end <= bad.start || bad.end <= owner.start)
+            })
+        });
+        result.sort_by_key(|block| {
+            block.text.lines.first().map(|line| line.source.start)
+        });
+        result
+    }
+
+    fn definition_blocks<'a>(
+        &'a self,
+        arms_by_owner: &BTreeMap<(usize, usize), &[Arm]>,
+        labels_by_owner: &BTreeMap<(usize, usize), Vec<Option<String>>>,
+        result: &mut Vec<LogicalBlock<'a>>,
+    ) {
         for block in self.documentation_blocks() {
-            if block.owner.is_none() {
+            let Some(owner) = block.owner else {
                 result.push(LogicalBlock {
                     owner: None,
                     name: None,
@@ -74,10 +98,9 @@ impl Module {
                     text: Cow::Borrowed(block.text),
                 });
                 continue;
-            }
-            let arms = block.owner.and_then(|owner| {
-                arms_by_owner.get(&(owner.start, owner.end)).copied()
-            });
+            };
+            let key = (owner.start, owner.end);
+            let arms = arms_by_owner.get(&key).copied();
             for (parameter, text) in definition_parts(block.text) {
                 result.push(LogicalBlock {
                     owner: block.owner,
@@ -88,12 +111,7 @@ impl Module {
                             arms,
                             &ParameterTarget::Named(name),
                             labels_by_owner
-                                .get(
-                                    &block
-                                        .owner
-                                        .map(|owner| (owner.start, owner.end))
-                                        .unwrap_or_default(),
-                                )
+                                .get(&key)
                                 .map(Vec::as_slice)
                                 .unwrap_or_default(),
                             ParameterStyle::Entries,
@@ -103,6 +121,14 @@ impl Module {
                 });
             }
         }
+    }
+
+    fn expression_headers<'a>(
+        &'a self,
+        header_owners: &BTreeMap<usize, (Span, Option<Span>)>,
+        labels_by_owner: &BTreeMap<(usize, usize), Vec<Option<String>>>,
+        result: &mut Vec<LogicalBlock<'a>>,
+    ) {
         for (index, expression) in self.expressions.iter().enumerate() {
             if let ExprKind::Arms(arms) = &expression.kind {
                 if arms.iter().all(|arm| arm.documentation.is_empty()) {
@@ -122,48 +148,26 @@ impl Module {
                             .get(&(owner.start, owner.end))
                             .map(Vec::as_slice)
                             .unwrap_or_default(),
-                        &mut result,
+                        result,
                     );
                 }
             }
         }
-        for entry in &self.entries {
+    }
+
+    fn implementation_members(&self) -> impl Iterator<Item = &ImplMember> {
+        self.entries.iter().flat_map(|entry| {
             if let crate::ast::Entry::Item(item) = entry {
                 if let ItemKind::Impl { members, .. } = &item.kind {
-                    for member in members {
-                        if let ImplMember::Constructor { arm, .. } = member {
-                            header_blocks(
-                                self,
-                                arm,
-                                arm.span,
-                                None,
-                                &[],
-                                &mut result,
-                            );
-                        }
-                    }
+                    return members.as_slice();
                 }
             }
-        }
-        result.retain(|block| {
-            block.owner.is_none_or(|owner| {
-                self.malformed
-                    .iter()
-                    .all(|bad| owner.end <= bad.start || bad.end <= owner.start)
-            })
-        });
-        result.sort_by_key(|block| {
-            block.text.lines.first().map(|line| line.source.start)
-        });
-        result
+            &[]
+        })
     }
 
     /// Separate attachment diagnostics, including preserved unknown bodies.
     #[must_use]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub fn documentation_issues(&self) -> Vec<Issue> {
         let mut result = Vec::new();
         let arms_by_owner = self.documentation_arm_owners();
@@ -203,75 +207,64 @@ impl Module {
                     reason: IssueReason::DuplicateParameter,
                 });
             }
-            if parameter.style == ParameterStyle::Staircase {
-                if let Some(slot) = parameter.slot {
-                    if depths
-                        .insert((owner, parameter.arm), slot)
-                        .is_some_and(|previous| previous > slot)
-                    {
-                        result.push(Issue {
-                            span,
-                            reason: IssueReason::DecreasingDepth,
-                        });
-                    }
-                }
+
+            if decreasing_depth(&parameter, owner, &mut depths) {
+                result.push(Issue {
+                    span,
+                    reason: IssueReason::DecreasingDepth,
+                });
             }
-            // Declarations retain their existing signature/spot validation.
-            if let Some(arms) = arms {
-                if parameter.slot.is_none() {
-                    if let Some(name) = parameter.name {
-                        let ambiguous = arms
-                            .iter()
-                            .filter(|arm| {
-                                parameter
-                                    .arm
-                                    .is_none_or(|span| arm.span == span)
-                            })
-                            .any(|arm| {
-                                arm.patterns.iter().any(|pattern| {
-                                    parameter_name(self, *pattern)
-                                        == Some(&name)
-                                })
-                            });
-                        result.push(Issue {
-                            span,
-                            reason: if ambiguous {
-                                IssueReason::AmbiguousParameter(name)
-                            } else {
-                                IssueReason::UnknownParameter(name)
-                            },
-                        });
-                    }
-                } else if let Some(slot) = parameter.slot {
-                    if parameter.arm.is_some() && parameter.pattern.is_none() {
-                        result.push(Issue {
-                            span,
-                            reason: IssueReason::MissingParameter(slot),
-                        });
-                    }
-                }
-            } else if (parameter.style != ParameterStyle::Entries
-                || concrete_owners.contains(&(owner.start, owner.end)))
-                && parameter.pattern.is_none()
+            if let Some(reason) =
+                self.parameter_issue(parameter, owner, arms, &concrete_owners)
             {
-                let reason = parameter.name.map_or_else(
-                    || {
-                        IssueReason::MissingParameter(
-                            parameter.slot.unwrap_or(0),
-                        )
-                    },
-                    IssueReason::UnknownParameter,
-                );
                 result.push(Issue { span, reason });
             }
         }
         result
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
+    fn parameter_issue(
+        &self,
+        parameter: Parameter,
+        owner: Span,
+        arms: Option<&[Arm]>,
+        concrete_owners: &BTreeSet<(usize, usize)>,
+    ) -> Option<IssueReason> {
+        // Declarations retain their existing signature/spot validation.
+        if let Some(arms) = arms {
+            if let Some(slot) = parameter.slot {
+                return (parameter.arm.is_some()
+                    && parameter.pattern.is_none())
+                .then_some(IssueReason::MissingParameter(slot));
+            }
+            let name = parameter.name?;
+            let ambiguous = arms
+                .iter()
+                .filter(|arm| parameter.arm.is_none_or(|span| arm.span == span))
+                .any(|arm| {
+                    arm.patterns.iter().any(|pattern| {
+                        parameter_name(self, *pattern) == Some(&name)
+                    })
+                });
+            return Some(if ambiguous {
+                IssueReason::AmbiguousParameter(name)
+            } else {
+                IssueReason::UnknownParameter(name)
+            });
+        }
+        if (parameter.style != ParameterStyle::Entries
+            || concrete_owners.contains(&(owner.start, owner.end)))
+            && parameter.pattern.is_none()
+        {
+            let reason = parameter.name.map_or_else(
+                || IssueReason::MissingParameter(parameter.slot.unwrap_or(0)),
+                IssueReason::UnknownParameter,
+            );
+            return Some(reason);
+        }
+        None
+    }
+
     fn documentation_labels(
         &self,
     ) -> BTreeMap<(usize, usize), Vec<Option<String>>> {
@@ -288,32 +281,20 @@ impl Module {
                 );
             }
         }
-        for entry in &self.entries {
-            if let crate::ast::Entry::Item(item) = entry {
-                if let ItemKind::Impl { members, .. } = &item.kind {
-                    for member in members {
-                        if let ImplMember::Named {
-                            annotation: Some(annotation),
-                            span,
-                            ..
-                        } = member
-                        {
-                            owners.insert(
-                                (span.start, span.end),
-                                labels(self, *annotation),
-                            );
-                        }
-                    }
-                }
+        for member in self.implementation_members() {
+            if let ImplMember::Named {
+                annotation: Some(annotation),
+                span,
+                ..
+            } = member
+            {
+                owners
+                    .insert((span.start, span.end), labels(self, *annotation));
             }
         }
         owners
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn documentation_arm_owners(&self) -> BTreeMap<(usize, usize), &[Arm]> {
         let mut owners = BTreeMap::new();
         for (index, (owner, _)) in self.header_owners() {
@@ -321,27 +302,17 @@ impl Module {
                 owners.insert((owner.start, owner.end), arms.as_slice());
             }
         }
-        for entry in &self.entries {
-            if let crate::ast::Entry::Item(item) = entry {
-                if let ItemKind::Impl { members, .. } = &item.kind {
-                    for member in members {
-                        if let ImplMember::Constructor { arm, .. } = member {
-                            owners.insert(
-                                (arm.span.start, arm.span.end),
-                                core::slice::from_ref(arm),
-                            );
-                        }
-                    }
-                }
+        for member in self.implementation_members() {
+            if let ImplMember::Constructor { arm, .. } = member {
+                owners.insert(
+                    (arm.span.start, arm.span.end),
+                    core::slice::from_ref(arm),
+                );
             }
         }
         owners
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn header_owners(&self) -> BTreeMap<usize, (Span, Option<Span>)> {
         let mut owners = BTreeMap::new();
         for expression in &self.expressions {
@@ -355,25 +326,35 @@ impl Module {
                 );
             }
         }
-        for entry in &self.entries {
-            if let crate::ast::Entry::Item(item) = entry {
-                if let ItemKind::Impl { members, .. } = &item.kind {
-                    for member in members {
-                        if let ImplMember::Named {
-                            value: Some(value),
-                            name,
-                            span,
-                            ..
-                        } = member
-                        {
-                            owners.insert(value.0, (*span, Some(name.span)));
-                        }
-                    }
-                }
+        for member in self.implementation_members() {
+            if let ImplMember::Named {
+                value: Some(value),
+                name,
+                span,
+                ..
+            } = member
+            {
+                owners.insert(value.0, (*span, Some(name.span)));
             }
         }
         owners
     }
+}
+
+fn decreasing_depth(
+    parameter: &Parameter,
+    owner: Span,
+    depths: &mut BTreeMap<(Span, Option<Span>), usize>,
+) -> bool {
+    if parameter.style != ParameterStyle::Staircase {
+        return false;
+    }
+    let Some(slot) = parameter.slot else {
+        return false;
+    };
+    depths
+        .insert((owner, parameter.arm), slot)
+        .is_some_and(|previous| previous > slot)
 }
 
 fn documented_arms(

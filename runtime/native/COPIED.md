@@ -37,13 +37,13 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls/rows.rs` | `backend/vm/src/vm/pending/invoke.rs` | `f9d9b74b07d7ae83` | supplied targets and caller result |
 | `src/ops/calls/values.rs` | `backend/vm/src/vm/calls/values.rs` | `d4aef8cc6c4727a5` | receiver admission, eval/apply and ordered guard admission, partial/beyond transfers |
 | `src/ops/calls/values.rs` | `backend/vm/src/vm/pending.rs` | `ba84ec85979466ab` | lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
-| `src/ops/calls/callables.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
+| `src/ops/calls/callables.rs` | `program/value/src/value/typework.rs` | `f54a5d1318763a50` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls/callables.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | guarded closure copies and the choice of how to copy each closure meaning |
 | `src/ops/mod.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
-| `src/ops/mod.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | the test for charging the full resource price |
+| `src/ops/mod.rs` | `program/value/src/value/typework.rs` | `f54a5d1318763a50` | the test for charging the full resource price |
 | `src/ops/dispatch.rs` | `backend/vm/src/vm/dispatch.rs` | `02af1db3e405fd1a` | a row by a witness or a value's tag; a packed receiver unpacked |
-| `src/ops/dispatch.rs` | `program/mir/src/mir/dispatch.rs` | `e495bb258bc48c26` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
+| `src/ops/dispatch.rs` | `program/mir/src/mir/dispatch.rs` | `9ee3c792dc0bc5e2` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/dispatch.rs` | `program/hir/src/hir/owned.rs` | `8a2b316b4a4fa597` | iterative destruction and structural equality of owned types |
 | `src/ops/walk.rs` | `backend/vm/src/vm/walk.rs` | `e4e8bf25f98835a0` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
 | `src/ops/walk.rs` | `backend/vm/src/vm/defaults.rs` | `28d36870e81fcc6c` | the default of a type, a written `default` where met |
@@ -52,7 +52,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/higher.rs` | `backend/vm/src/vm/pending/sum.rs` | `8aac65e1743a936d` | *rewritten*: `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `backend/vm/src/vm/order.rs` | `88e9315de65d7024` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/predicates.rs` | `9f3455907aaecbe4` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
-| `src/ops/predicates.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
+| `src/ops/predicates.rs` | `program/value/src/value/typework.rs` | `f54a5d1318763a50` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
 | `src/ops/predicates.rs` | `program/hir/src/hir/owned.rs` | `8a2b316b4a4fa597` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | predicate witness snapshots and copies of guards and guard lists |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | witness capture and root snapshot before running a Test terminator |
@@ -68,7 +68,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/start.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | input fit before main and replacement of its last line with the applied result |
 | `src/ops/priced.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | the frozen reply and input expectation and its meaning templates |
 | `src/ops/priced.rs` | `program/value/src/value/current.rs` | `a841cbc1e45aa7c2` | packed metadata, current type, pack validation |
-| `src/ops/priced/typework.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged type materialization, equality and substitution used by resource pricing |
+| `src/ops/priced/typework.rs` | `program/value/src/value/typework.rs` | `f54a5d1318763a50` | charged type materialization, equality and substitution used by resource pricing |
 | `src/ops/priced/receiver.rs` | `backend/vm/src/vm/fits.rs` | `01db67575cbe0801` | a source or retained receiver fitted at the full price |
 | `src/ops/priced/unpacking.rs` | `backend/vm/src/vm/dispatch.rs` | `02af1db3e405fd1a` | operand preflight, charged unpacking and the resource pair |
 | `src/ops/priced.rs` | `program/value/src/value/resource.rs` | `dadcbe6b2c54dbcb` | data-only traversal of shared values and its visit and edge charges |
@@ -677,3 +677,26 @@ Between `8cfc01f408225369` and `ba84ec85979466ab`, only the module doc
 of `backend/vm/src/vm/pending.rs` changed: it no longer names the
 lookup of a written row, which is in `pending/invoke.rs`. No native
 copy changed.
+
+## Predicate copies and row unification review (2026-12-14)
+
+In `program/value/src/value/typework.rs`, `predicate::copy_predicate`
+corresponds to `ops/predicates.rs`'s `predicate_copy`. Both pay for the
+root once, then for each later job. Both use `read_predicate` to charge
+and schedule children, `copy_test_predicate` to pay for the meaning
+count, copy the raw types in order and pay one more unit, and
+`finish_predicate_copy` to rebuild parents. Native preparation without
+output pays for the same traversal and skips rebuilding. Native helpers
+call `pay(units, node)` directly as the former local `charge` closure did.
+Only the source reserves nodes and edges. Its `predicates_equal`,
+`predicates_equal_with_work` and `equal_test_meanings` serve compilation
+and have no native copy. The resource price switch, callable copies and
+priced type operations are unchanged.
+
+In `program/mir/src/mir/dispatch.rs` and `ops/dispatch.rs`, `unify` visits
+pairs, `unify_parameter` checks or adds a binding, and `unify_shape`
+compares leaves and queues children. As before, native unification is
+uncharged. It zips children forward and pushes element before length
+and parameter before result. Its stack therefore visits siblings in
+the reverse of MIR's order. Both give the same verdict and the same
+bindings by parameter.

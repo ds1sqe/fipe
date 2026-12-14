@@ -1,3 +1,5 @@
+//! Main and `With` resource ingress, data-member checks and the local meter.
+//!
 //! Standalone resource pricing uses checked source contracts. The header fact
 //! still governs a session, whose saved values can come from earlier lines.
 use crate::{
@@ -176,21 +178,32 @@ pub fn assess_unit(
     );
     let (mut result, carried) = assess(&tables, ty, location, meter)?;
     if result.ingress != Ingress::Unknown && !tables.declarations.is_empty() {
-        for node in &tables.nodes {
-            meter.work(1)?;
-            if let hir::Kind::With { value, .. } = node.kind {
-                let mode = layout(&tables.nodes[value].ty, &tables, meter)?;
-                if mode > result.ingress {
-                    result.ingress = mode;
-                    if !carried {
-                        result.namespace = node.namespace;
-                        result.span = node.span;
-                    }
-                }
+        assess_with_values(&tables, &mut result, carried, meter)?;
+    }
+    Ok(result)
+}
+
+fn assess_with_values(
+    tables: &hir::Tables,
+    result: &mut Assessment,
+    carried: bool,
+    meter: &RunMeter,
+) -> Result<(), RunBound> {
+    for node in &tables.nodes {
+        meter.work(1)?;
+        let hir::Kind::With { value, .. } = node.kind else {
+            continue;
+        };
+        let mode = layout(&tables.nodes[value].ty, tables, meter)?;
+        if mode > result.ingress {
+            result.ingress = mode;
+            if !carried {
+                result.namespace = node.namespace;
+                result.span = node.span;
             }
         }
     }
-    Ok(result)
+    Ok(())
 }
 
 /// The flag reports a resource meaning in the tables. Such a program keeps

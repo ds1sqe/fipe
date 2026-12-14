@@ -1,3 +1,4 @@
+//! Dispatch row selection, parameter binding and witness substitution.
 //! Dispatch rows: the row a receiver selects. The compiler selects by a
 //! concrete type; a backend selects by the witness with the same
 //! function, so the two never disagree.
@@ -116,10 +117,6 @@ pub fn select_with_meter(
 }
 
 /// Original row matching order, with bounded copies of each owned binding.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one worklist unification with an arm per type pair"
-)]
 fn unify(
     pattern: &Type,
     actual: &Type,
@@ -130,114 +127,125 @@ fn unify(
     let mut pending = alloc::vec![(pattern, actual)];
     while let Some((pattern, actual)) = pending.pop() {
         pay(meter, 0, 0, 1)?;
-        let parts = match (pattern, actual) {
-            (Type::Parameter(parameter), actual) => {
-                pay(
-                    meter,
-                    0,
-                    0,
-                    u64::try_from(bindings.len())
-                        .map_err(|_| RunBound::Work)?,
-                )?;
-                if let Some((_, bound)) =
-                    bindings.iter().find(|(bound, _)| bound == parameter)
-                {
-                    let equal = match meter {
-                        Some(meter) => {
-                            typework::types_equal(bound, actual, meter)?
-                        }
-                        None => bound == actual,
-                    };
-                    if !equal {
-                        return Ok(false);
-                    }
-                } else {
-                    pay(meter, 1, 1, 1)?;
-                    let copied = match meter {
-                        Some(meter) => typework::copy_type(actual, meter)?
-                            .0
-                            .pop()
-                            .expect("one row binding"),
-                        None => actual.clone(),
-                    };
-                    bindings.push((*parameter, copied));
-                }
-                continue;
-            }
-            (
-                Type::Meaning {
-                    index: a,
-                    arguments: x,
-                },
-                Type::Meaning {
-                    index: b,
-                    arguments: y,
-                },
-            ) if a == b => (x.as_slice(), y.as_slice()),
-            (Type::Tuple(x), Type::Tuple(y))
-            | (Type::Packed(x), Type::Packed(y))
-            | (Type::All(x), Type::All(y))
-            | (Type::Sum(x), Type::Sum(y)) => (x.as_slice(), y.as_slice()),
-            (
-                Type::Array {
-                    element: a,
-                    length: n,
-                },
-                Type::Array {
-                    element: b,
-                    length: m,
-                },
-            )
-            | (
-                Type::Function {
-                    parameter: a,
-                    result: n,
-                },
-                Type::Function {
-                    parameter: b,
-                    result: m,
-                },
-            ) => {
-                pay(meter, 0, 2, 2)?;
-                pending.push((n.as_ref(), m.as_ref()));
-                pending.push((a.as_ref(), b.as_ref()));
-                continue;
-            }
-            (Type::Not(a), Type::Not(b)) => {
-                pay(meter, 0, 1, 1)?;
-                pending.push((a.as_ref(), b.as_ref()));
-                continue;
-            }
-            (Type::Unit, Type::Unit) => continue,
-            (Type::Number(a), Type::Number(b)) => {
-                pay(
-                    meter,
-                    0,
-                    0,
-                    u64::try_from(
-                        a.bit_length().max(b.bit_length()).div_ceil(64),
-                    )
-                    .map_err(|_| RunBound::Work)?,
-                )?;
-                if a != b {
-                    return Ok(false);
-                }
-                continue;
-            }
-            (Type::Session(a), Type::Session(b)) if a == b => continue,
-            _ => return Ok(false),
+        let matched = if let Type::Parameter(parameter) = pattern {
+            unify_parameter(*parameter, actual, bindings, meter)?
+        } else {
+            unify_shape(pattern, actual, &mut pending, meter)?
         };
-        if parts.0.len() != parts.1.len() {
+        if !matched {
             return Ok(false);
         }
-        pay(
-            meter,
-            0,
-            parts.0.len(),
-            u64::try_from(parts.0.len()).map_err(|_| RunBound::Work)?,
-        )?;
-        pending.extend(parts.0.iter().zip(parts.1).rev());
     }
+    Ok(true)
+}
+
+fn unify_parameter(
+    parameter: usize,
+    actual: &Type,
+    bindings: &mut Vec<(usize, Type)>,
+    meter: Option<&Rc<RunMeter>>,
+) -> Result<bool, RunBound> {
+    pay(
+        meter,
+        0,
+        0,
+        u64::try_from(bindings.len()).map_err(|_| RunBound::Work)?,
+    )?;
+    if let Some((_, bound)) =
+        bindings.iter().find(|(bound, _)| *bound == parameter)
+    {
+        return meter.map_or_else(
+            || Ok(bound == actual),
+            |meter| typework::types_equal(bound, actual, meter),
+        );
+    }
+    pay(meter, 1, 1, 1)?;
+    let copied = match meter {
+        Some(meter) => typework::copy_type(actual, meter)?
+            .0
+            .pop()
+            .expect("one row binding"),
+        None => actual.clone(),
+    };
+    bindings.push((parameter, copied));
+    Ok(true)
+}
+
+fn unify_shape<'a>(
+    pattern: &'a Type,
+    actual: &'a Type,
+    pending: &mut Vec<(&'a Type, &'a Type)>,
+    meter: Option<&Rc<RunMeter>>,
+) -> Result<bool, RunBound> {
+    let parts = match (pattern, actual) {
+        (
+            Type::Meaning {
+                index: a,
+                arguments: x,
+            },
+            Type::Meaning {
+                index: b,
+                arguments: y,
+            },
+        ) if a == b => (x.as_slice(), y.as_slice()),
+        (Type::Tuple(x), Type::Tuple(y))
+        | (Type::Packed(x), Type::Packed(y))
+        | (Type::All(x), Type::All(y))
+        | (Type::Sum(x), Type::Sum(y)) => (x.as_slice(), y.as_slice()),
+        (
+            Type::Array {
+                element: a,
+                length: n,
+            },
+            Type::Array {
+                element: b,
+                length: m,
+            },
+        )
+        | (
+            Type::Function {
+                parameter: a,
+                result: n,
+            },
+            Type::Function {
+                parameter: b,
+                result: m,
+            },
+        ) => {
+            pay(meter, 0, 2, 2)?;
+            pending.push((n.as_ref(), m.as_ref()));
+            pending.push((a.as_ref(), b.as_ref()));
+            return Ok(true);
+        }
+        (Type::Not(a), Type::Not(b)) => {
+            pay(meter, 0, 1, 1)?;
+            pending.push((a.as_ref(), b.as_ref()));
+            return Ok(true);
+        }
+        (Type::Unit, Type::Unit) => return Ok(true),
+        (Type::Number(a), Type::Number(b)) => {
+            pay(
+                meter,
+                0,
+                0,
+                u64::try_from(a.bit_length().max(b.bit_length()).div_ceil(64))
+                    .map_err(|_| RunBound::Work)?,
+            )?;
+            return Ok(a == b);
+        }
+        (Type::Session(a), Type::Session(b)) if a == b => return Ok(true),
+        _ => return Ok(false),
+    };
+    if parts.0.len() != parts.1.len() {
+        return Ok(false);
+    }
+    pay(
+        meter,
+        0,
+        parts.0.len(),
+        u64::try_from(parts.0.len()).map_err(|_| RunBound::Work)?,
+    )?;
+    pending.extend(parts.0.iter().zip(parts.1).rev());
     Ok(true)
 }
 

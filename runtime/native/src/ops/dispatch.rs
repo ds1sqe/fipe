@@ -3,6 +3,8 @@
 //! fixed session meanings substituted: the witness substitution) and
 //! `backend/vm/src/vm/dispatch.rs` (a row by a witness or by a value's tag, a
 //! packed receiver unpacked).
+//! The owned type cleanup and structural equality follow
+//! `program/hir/src/hir/owned.rs`.
 use super::Ctx;
 use fipe_hir::hir::{self, Type};
 use fipe_value::value::{self, Prelude, Value};
@@ -62,73 +64,87 @@ fn unify(
 ) -> bool {
     let mut work = vec![(pattern, actual)];
     while let Some((pattern, actual)) = work.pop() {
-        if let Type::Parameter(parameter) = pattern {
-            if let Some((_, bound)) =
-                bindings.iter().find(|(p, _)| p == parameter)
-            {
-                if !equal(bound, actual) {
-                    return false;
-                }
-            } else {
-                bindings.push((*parameter, copy(actual)));
-            }
-            continue;
-        }
-        let parts = match (pattern, actual) {
-            (Type::Unit, Type::Unit) => continue,
-            (Type::Session(a), Type::Session(b)) if a == b => continue,
-            (Type::Number(a), Type::Number(b)) if a == b => continue,
-            (
-                Type::Meaning {
-                    index: a,
-                    arguments: x,
-                },
-                Type::Meaning {
-                    index: b,
-                    arguments: y,
-                },
-            ) if a == b => Some((x, y)),
-            (Type::Tuple(x), Type::Tuple(y))
-            | (Type::Packed(x), Type::Packed(y))
-            | (Type::All(x), Type::All(y))
-            | (Type::Sum(x), Type::Sum(y)) => Some((x, y)),
-            (
-                Type::Array {
-                    element: a,
-                    length: x,
-                },
-                Type::Array {
-                    element: b,
-                    length: y,
-                },
-            )
-            | (
-                Type::Function {
-                    parameter: a,
-                    result: x,
-                },
-                Type::Function {
-                    parameter: b,
-                    result: y,
-                },
-            ) => {
-                work.push((a, b));
-                work.push((x, y));
-                continue;
-            }
-            (Type::Not(a), Type::Not(b)) => {
-                work.push((a, b));
-                continue;
-            }
-            _ => return false,
+        let matched = if let Type::Parameter(parameter) = pattern {
+            unify_parameter(*parameter, actual, bindings)
+        } else {
+            unify_shape(pattern, actual, &mut work)
         };
-        if let Some((a, b)) = parts {
-            if a.len() != b.len() {
-                return false;
-            }
-            work.extend(a.iter().zip(b));
+        if !matched {
+            return false;
         }
     }
+    true
+}
+
+fn unify_parameter(
+    parameter: usize,
+    actual: &Type,
+    bindings: &mut Vec<(usize, Type)>,
+) -> bool {
+    if let Some((_, bound)) = bindings.iter().find(|(p, _)| *p == parameter) {
+        return equal(bound, actual);
+    }
+    bindings.push((parameter, copy(actual)));
+    true
+}
+
+fn unify_shape<'a>(
+    pattern: &'a Type,
+    actual: &'a Type,
+    work: &mut Vec<(&'a Type, &'a Type)>,
+) -> bool {
+    let (a, b) = match (pattern, actual) {
+        (Type::Unit, Type::Unit) => return true,
+        (Type::Session(a), Type::Session(b)) if a == b => return true,
+        (Type::Number(a), Type::Number(b)) if a == b => return true,
+        (
+            Type::Meaning {
+                index: a,
+                arguments: x,
+            },
+            Type::Meaning {
+                index: b,
+                arguments: y,
+            },
+        ) if a == b => (x, y),
+        (Type::Tuple(x), Type::Tuple(y))
+        | (Type::Packed(x), Type::Packed(y))
+        | (Type::All(x), Type::All(y))
+        | (Type::Sum(x), Type::Sum(y)) => (x, y),
+        (
+            Type::Array {
+                element: a,
+                length: x,
+            },
+            Type::Array {
+                element: b,
+                length: y,
+            },
+        )
+        | (
+            Type::Function {
+                parameter: a,
+                result: x,
+            },
+            Type::Function {
+                parameter: b,
+                result: y,
+            },
+        ) => {
+            work.push((a, b));
+            work.push((x, y));
+            return true;
+        }
+        (Type::Not(a), Type::Not(b)) => {
+            work.push((a, b));
+            return true;
+        }
+        _ => return false,
+    };
+    if a.len() != b.len() {
+        return false;
+    }
+    work.extend(a.iter().zip(b));
     true
 }
 

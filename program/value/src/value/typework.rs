@@ -1,3 +1,4 @@
+//! Work limits, type materialization and comparison, and raw predicate copies and equality.
 use crate::{
     hir::{self, owned::Forest, Type},
     meter::{RunBound, RunMeter},
@@ -597,7 +598,8 @@ pub fn substitute_bindings(
 
 pub mod predicate {
     use super::{hir, materialize_bound, Box, Forest, Reason, Work};
-    use alloc::vec;
+    use crate::hir::owned::Predicates;
+    use alloc::{vec, vec::Vec};
 
     #[derive(Clone, Copy)]
     enum PredicateShape {
@@ -612,16 +614,11 @@ pub mod predicate {
     }
 
     /// Exact predicate syntax copy. This never substitutes a creator parameter or Session.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one worklist copy with an arm per predicate variant"
-    )]
     pub fn copy_predicate(
         predicate: &hir::Predicate,
         tables: &hir::Tables,
         work: &Work,
     ) -> Result<crate::hir::owned::Predicates, Reason> {
-        use crate::hir::owned::Predicates;
         work.pay(1)?;
         work.edges(1)?;
         let mut jobs = vec![PredicateCopy::Read(predicate)];
@@ -634,110 +631,108 @@ pub mod predicate {
             first = false;
             match job {
                 PredicateCopy::Read(predicate) => {
-                    work.nodes(1)?;
-                    match predicate {
-                        hir::Predicate::All(parts)
-                        | hir::Predicate::Any(parts) => {
-                            work.pay(
-                                u64::try_from(parts.len()).unwrap_or(u64::MAX),
-                            )?;
-                            let shape = if matches!(
-                                predicate,
-                                hir::Predicate::All(_)
-                            ) {
-                                PredicateShape::All
-                            } else {
-                                PredicateShape::Any
-                            };
-                            work.edges(
-                                parts
-                                    .len()
-                                    .checked_add(1)
-                                    .ok_or(Reason::Budget)?,
-                            )?;
-                            jobs.push(PredicateCopy::Finish(
-                                shape,
-                                parts.len(),
-                            ));
-                            jobs.extend(
-                                parts.iter().rev().map(PredicateCopy::Read),
-                            );
-                        }
-                        hir::Predicate::Function { parameter, result } => {
-                            work.edges(3)?;
-                            work.pay(2)?;
-                            jobs.push(PredicateCopy::Finish(
-                                PredicateShape::Function,
-                                2,
-                            ));
-                            jobs.push(PredicateCopy::Read(result));
-                            jobs.push(PredicateCopy::Read(parameter));
-                        }
-                        hir::Predicate::Not(inner) => {
-                            work.pay(1)?;
-                            work.edges(2)?;
-                            jobs.push(PredicateCopy::Finish(
-                                PredicateShape::Not,
-                                1,
-                            ));
-                            jobs.push(PredicateCopy::Read(inner));
-                        }
-                        hir::Predicate::Nonzero { when_integer } => {
-                            work.pay(1)?;
-                            done.0.push(hir::Predicate::Nonzero {
-                                when_integer: *when_integer,
-                            });
-                        }
-                        hir::Predicate::Test { index, meanings } => {
-                            work.pay(
-                                u64::try_from(meanings.len())
-                                    .unwrap_or(u64::MAX),
-                            )?;
-                            let mut copied = Forest::default();
-                            for ty in meanings {
-                                let mut one = materialize_bound(
-                                    ty,
-                                    &[],
-                                    tables,
-                                    work,
-                                    false,
-                                    &mut Ok,
-                                )?;
-                                copied.0.push(
-                                    one.0.pop().expect("raw predicate type"),
-                                );
-                            }
-                            work.pay(1)?;
-                            done.0.push(hir::Predicate::Test {
-                                index: *index,
-                                meanings: core::mem::take(&mut copied.0),
-                            });
-                        }
-                    }
+                    read_predicate(
+                        predicate, tables, work, &mut jobs, &mut done,
+                    )?;
                 }
                 PredicateCopy::Finish(shape, count) => {
-                    let mut parts = done.0.split_off(done.0.len() - count);
-                    let copied = match shape {
-                        PredicateShape::All => hir::Predicate::All(parts),
-                        PredicateShape::Any => hir::Predicate::Any(parts),
-                        PredicateShape::Function => {
-                            let result = parts.pop().expect("predicate result");
-                            let parameter =
-                                parts.pop().expect("predicate parameter");
-                            hir::Predicate::Function {
-                                parameter: Box::new(parameter),
-                                result: Box::new(result),
-                            }
-                        }
-                        PredicateShape::Not => hir::Predicate::Not(Box::new(
-                            parts.pop().expect("predicate part"),
-                        )),
-                    };
-                    done.0.push(copied);
+                    finish_predicate_copy(shape, count, &mut done);
                 }
             }
         }
         Ok(done)
+    }
+
+    fn read_predicate<'a>(
+        predicate: &'a hir::Predicate,
+        tables: &hir::Tables,
+        work: &Work,
+        jobs: &mut Vec<PredicateCopy<'a>>,
+        done: &mut Predicates,
+    ) -> Result<(), Reason> {
+        work.nodes(1)?;
+        match predicate {
+            hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
+                work.pay(u64::try_from(parts.len()).unwrap_or(u64::MAX))?;
+                let shape = if matches!(predicate, hir::Predicate::All(_)) {
+                    PredicateShape::All
+                } else {
+                    PredicateShape::Any
+                };
+                work.edges(parts.len().checked_add(1).ok_or(Reason::Budget)?)?;
+                jobs.push(PredicateCopy::Finish(shape, parts.len()));
+                jobs.extend(parts.iter().rev().map(PredicateCopy::Read));
+            }
+            hir::Predicate::Function { parameter, result } => {
+                work.edges(3)?;
+                work.pay(2)?;
+                jobs.push(PredicateCopy::Finish(PredicateShape::Function, 2));
+                jobs.push(PredicateCopy::Read(result));
+                jobs.push(PredicateCopy::Read(parameter));
+            }
+            hir::Predicate::Not(inner) => {
+                work.pay(1)?;
+                work.edges(2)?;
+                jobs.push(PredicateCopy::Finish(PredicateShape::Not, 1));
+                jobs.push(PredicateCopy::Read(inner));
+            }
+            hir::Predicate::Nonzero { when_integer } => {
+                work.pay(1)?;
+                done.0.push(hir::Predicate::Nonzero {
+                    when_integer: *when_integer,
+                });
+            }
+            hir::Predicate::Test { index, meanings } => {
+                copy_test_predicate(*index, meanings, tables, work, done)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn copy_test_predicate(
+        index: usize,
+        meanings: &[hir::Type],
+        tables: &hir::Tables,
+        work: &Work,
+        done: &mut Predicates,
+    ) -> Result<(), Reason> {
+        work.pay(u64::try_from(meanings.len()).unwrap_or(u64::MAX))?;
+        let mut copied = Forest::default();
+        for ty in meanings {
+            let mut one =
+                materialize_bound(ty, &[], tables, work, false, &mut Ok)?;
+            copied.0.push(one.0.pop().expect("raw predicate type"));
+        }
+        work.pay(1)?;
+        done.0.push(hir::Predicate::Test {
+            index,
+            meanings: core::mem::take(&mut copied.0),
+        });
+        Ok(())
+    }
+
+    fn finish_predicate_copy(
+        shape: PredicateShape,
+        count: usize,
+        done: &mut Predicates,
+    ) {
+        let mut parts = done.0.split_off(done.0.len() - count);
+        let copied = match shape {
+            PredicateShape::All => hir::Predicate::All(parts),
+            PredicateShape::Any => hir::Predicate::Any(parts),
+            PredicateShape::Function => {
+                let result = parts.pop().expect("predicate result");
+                let parameter = parts.pop().expect("predicate parameter");
+                hir::Predicate::Function {
+                    parameter: Box::new(parameter),
+                    result: Box::new(result),
+                }
+            }
+            PredicateShape::Not => hir::Predicate::Not(Box::new(
+                parts.pop().expect("predicate part"),
+            )),
+        };
+        done.0.push(copied);
     }
 }
 
@@ -789,71 +784,88 @@ pub fn predicates_equal(
     b: &hir::Predicate,
     meter: &Rc<RunMeter>,
 ) -> Result<bool, RunBound> {
-    use hir::Predicate as P;
     let work = Work::bounded(Rc::clone(meter));
-    let result = (|| {
-        work.edges(1)?;
-        let mut pending = alloc::vec![(a, b)];
-        while let Some((a, b)) = pending.pop() {
-            work.nodes(1)?;
-            work.proof(1)?;
-            match (a, b) {
-                (
-                    P::Nonzero { when_integer: a },
-                    P::Nonzero { when_integer: b },
-                ) if a == b => {}
-                (P::All(a), P::All(b)) | (P::Any(a), P::Any(b)) => {
-                    if a.len() != b.len() {
-                        return Ok(false);
-                    }
-                    work.edges(a.len())?;
-                    work.proof(u64::try_from(a.len()).unwrap_or(u64::MAX))?;
-                    pending.extend(a.iter().zip(b).rev());
+    predicates_equal_with_work(a, b, &work)
+        .map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
+}
+
+fn predicates_equal_with_work(
+    a: &hir::Predicate,
+    b: &hir::Predicate,
+    work: &Work,
+) -> Result<bool, Reason> {
+    use hir::Predicate as P;
+    work.edges(1)?;
+    let mut pending = alloc::vec![(a, b)];
+    while let Some((a, b)) = pending.pop() {
+        work.nodes(1)?;
+        work.proof(1)?;
+        match (a, b) {
+            (
+                P::Nonzero { when_integer: a },
+                P::Nonzero { when_integer: b },
+            ) if a == b => {}
+            (P::All(a), P::All(b)) | (P::Any(a), P::Any(b)) => {
+                if a.len() != b.len() {
+                    return Ok(false);
                 }
-                (
-                    P::Function {
-                        parameter: a,
-                        result: x,
-                    },
-                    P::Function {
-                        parameter: b,
-                        result: y,
-                    },
-                ) => {
-                    work.edges(2)?;
-                    pending.push((x, y));
-                    pending.push((a, b));
-                }
-                (P::Not(a), P::Not(b)) => {
-                    work.edges(1)?;
-                    pending.push((a, b));
-                }
-                (
-                    P::Test {
-                        index: a,
-                        meanings: x,
-                    },
-                    P::Test {
-                        index: b,
-                        meanings: y,
-                    },
-                ) => {
-                    if a != b || x.len() != y.len() {
-                        return Ok(false);
-                    }
-                    work.proof(u64::try_from(x.len()).unwrap_or(u64::MAX))?;
-                    for (a, b) in x.iter().zip(y) {
-                        if !equal_current(a, b, &work)? {
-                            return Ok(false);
-                        }
-                    }
-                }
-                _ => return Ok(false),
+                work.edges(a.len())?;
+                work.proof(u64::try_from(a.len()).unwrap_or(u64::MAX))?;
+                pending.extend(a.iter().zip(b).rev());
             }
+            (
+                P::Function {
+                    parameter: a,
+                    result: x,
+                },
+                P::Function {
+                    parameter: b,
+                    result: y,
+                },
+            ) => {
+                work.edges(2)?;
+                pending.push((x, y));
+                pending.push((a, b));
+            }
+            (P::Not(a), P::Not(b)) => {
+                work.edges(1)?;
+                pending.push((a, b));
+            }
+            (
+                P::Test {
+                    index: a,
+                    meanings: x,
+                },
+                P::Test {
+                    index: b,
+                    meanings: y,
+                },
+            ) => {
+                if a != b || !equal_test_meanings(x, y, work)? {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
         }
-        Ok::<_, crate::value::Reason>(true)
-    })();
-    result.map_err(|_| meter.exhausted().unwrap_or(RunBound::Work))
+    }
+    Ok(true)
+}
+
+fn equal_test_meanings(
+    x: &[Type],
+    y: &[Type],
+    work: &Work,
+) -> Result<bool, Reason> {
+    if x.len() != y.len() {
+        return Ok(false);
+    }
+    work.proof(u64::try_from(x.len()).unwrap_or(u64::MAX))?;
+    for (a, b) in x.iter().zip(y) {
+        if !equal_current(a, b, work)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 pub fn copy_predicate(

@@ -3,6 +3,9 @@
 //! limit test is its body, called with the value; the division test
 //! costs one unit, paid where the VM's run owes it, before the call or
 //! the verdict that follows.
+//! Witness capture and guard copies accompany the run. The iterative
+//! predicate copy follows `program/value/src/value/typework.rs` and can
+//! pay for preparation without building an owned result.
 use super::{calls, dispatch, fail, pay, Ctx, Faulted, Frame, Site};
 use fipe_hir::hir::{self, Predicate, Type};
 use fipe_mir::mir::Terminator;
@@ -433,80 +436,21 @@ fn predicate_copy(
     node: usize,
     output: bool,
 ) -> Result<OwnedPredicates, Faulted> {
-    let charge = |units| pay(units, node);
-    charge(1)?;
+    pay(1, node)?;
     let mut jobs = vec![PredicateCopy::Read(predicate)];
     let mut first = true;
     let mut done = OwnedPredicates::default();
     while let Some(job) = jobs.pop() {
         if !first {
-            charge(1)?;
+            pay(1, node)?;
         }
         first = false;
         match job {
-            PredicateCopy::Read(predicate) => match predicate {
-                hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
-                    charge(u64::try_from(parts.len()).unwrap_or(u64::MAX))?;
-                    let shape = if matches!(predicate, hir::Predicate::All(_)) {
-                        PredicateShape::All
-                    } else {
-                        PredicateShape::Any
-                    };
-                    jobs.push(PredicateCopy::Finish(shape, parts.len()));
-                    jobs.extend(parts.iter().rev().map(PredicateCopy::Read));
-                }
-                hir::Predicate::Function { parameter, result } => {
-                    charge(2)?;
-                    jobs.push(PredicateCopy::Finish(
-                        PredicateShape::Function,
-                        2,
-                    ));
-                    jobs.push(PredicateCopy::Read(result));
-                    jobs.push(PredicateCopy::Read(parameter));
-                }
-                hir::Predicate::Not(inner) => {
-                    charge(1)?;
-                    jobs.push(PredicateCopy::Finish(PredicateShape::Not, 1));
-                    jobs.push(PredicateCopy::Read(inner));
-                }
-                hir::Predicate::Nonzero { when_integer } => {
-                    charge(1)?;
-                    if output {
-                        done.0.push(hir::Predicate::Nonzero {
-                            when_integer: *when_integer,
-                        });
-                    }
-                }
-                hir::Predicate::Test { index, meanings } => {
-                    charge(u64::try_from(meanings.len()).unwrap_or(u64::MAX))?;
-                    let mut copied = super::dispatch::Types::default();
-                    for ty in meanings {
-                        if output {
-                            let mut one = super::calls::copied_predicate_type(
-                                ctx,
-                                ty,
-                                &[],
-                                false,
-                                node,
-                            )?;
-                            copied
-                                .0
-                                .push(one.0.pop().expect("raw predicate type"));
-                        } else {
-                            super::calls::prepare_predicate_type(
-                                ctx, ty, node,
-                            )?;
-                        }
-                    }
-                    charge(1)?;
-                    if output {
-                        done.0.push(hir::Predicate::Test {
-                            index: *index,
-                            meanings: core::mem::take(&mut copied.0),
-                        });
-                    }
-                }
-            },
+            PredicateCopy::Read(predicate) => {
+                read_predicate(
+                    predicate, ctx, node, output, &mut jobs, &mut done,
+                )?;
+            }
             PredicateCopy::Finish(shape, count) => {
                 if !output {
                     continue;
@@ -516,6 +460,80 @@ fn predicate_copy(
         }
     }
     Ok(done)
+}
+
+fn read_predicate<'a>(
+    predicate: &'a hir::Predicate,
+    ctx: &Ctx,
+    node: usize,
+    output: bool,
+    jobs: &mut Vec<PredicateCopy<'a>>,
+    done: &mut OwnedPredicates,
+) -> Result<(), Faulted> {
+    match predicate {
+        hir::Predicate::All(parts) | hir::Predicate::Any(parts) => {
+            pay(u64::try_from(parts.len()).unwrap_or(u64::MAX), node)?;
+            let shape = if matches!(predicate, hir::Predicate::All(_)) {
+                PredicateShape::All
+            } else {
+                PredicateShape::Any
+            };
+            jobs.push(PredicateCopy::Finish(shape, parts.len()));
+            jobs.extend(parts.iter().rev().map(PredicateCopy::Read));
+        }
+        hir::Predicate::Function { parameter, result } => {
+            pay(2, node)?;
+            jobs.push(PredicateCopy::Finish(PredicateShape::Function, 2));
+            jobs.push(PredicateCopy::Read(result));
+            jobs.push(PredicateCopy::Read(parameter));
+        }
+        hir::Predicate::Not(inner) => {
+            pay(1, node)?;
+            jobs.push(PredicateCopy::Finish(PredicateShape::Not, 1));
+            jobs.push(PredicateCopy::Read(inner));
+        }
+        hir::Predicate::Nonzero { when_integer } => {
+            pay(1, node)?;
+            if output {
+                done.0.push(hir::Predicate::Nonzero {
+                    when_integer: *when_integer,
+                });
+            }
+        }
+        hir::Predicate::Test { index, meanings } => {
+            copy_test_predicate(*index, meanings, ctx, node, output, done)?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_test_predicate(
+    index: usize,
+    meanings: &[Type],
+    ctx: &Ctx,
+    node: usize,
+    output: bool,
+    done: &mut OwnedPredicates,
+) -> Result<(), Faulted> {
+    pay(u64::try_from(meanings.len()).unwrap_or(u64::MAX), node)?;
+    let mut copied = super::dispatch::Types::default();
+    for ty in meanings {
+        if output {
+            let mut one =
+                super::calls::copied_predicate_type(ctx, ty, &[], false, node)?;
+            copied.0.push(one.0.pop().expect("raw predicate type"));
+        } else {
+            super::calls::prepare_predicate_type(ctx, ty, node)?;
+        }
+    }
+    pay(1, node)?;
+    if output {
+        done.0.push(hir::Predicate::Test {
+            index,
+            meanings: core::mem::take(&mut copied.0),
+        });
+    }
+    Ok(())
 }
 
 fn finish_predicate_copy(

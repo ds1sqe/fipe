@@ -1,3 +1,4 @@
+//! Metered HIR copies and iterative cleanup of partially copied patterns and arms.
 pub mod tables;
 
 use crate::hir::{
@@ -180,10 +181,7 @@ impl Copier {
             hir::Form::Bytes(bytes) => hir::Form::Bytes(self.scalars(bytes)?),
         })
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one worklist copy with an arm per pattern variant"
-    )]
+
     pub fn pattern(
         &self,
         root: &hir::Pattern,
@@ -199,165 +197,207 @@ impl Copier {
             self.meter.work(1)?;
             match job {
                 Job::Read(pattern) => {
-                    self.meter.nodes(1)?;
-                    let children: Vec<_> = match &pattern.kind {
-                        hir::PatternKind::Constructor { parts, .. }
-                        | hir::PatternKind::List(parts)
-                        | hir::PatternKind::Tuple(parts) => {
-                            self.meter.edges(
-                                parts
-                                    .len()
-                                    .checked_add(1)
-                                    .ok_or(RunBound::Edges)?,
-                            )?;
-                            parts.iter().collect()
-                        }
-                        hir::PatternKind::Record { fields, .. } => {
-                            self.meter.edges(
-                                fields
-                                    .len()
-                                    .checked_add(1)
-                                    .ok_or(RunBound::Edges)?,
-                            )?;
-                            fields.iter().map(|(_, value)| value).collect()
-                        }
-                        hir::PatternKind::Side { payload, .. } => {
-                            self.meter
-                                .edges(usize::from(payload.is_some()) + 1)?;
-                            payload.iter().map(Box::as_ref).collect()
-                        }
-                        hir::PatternKind::Gate { payload, .. }
-                        | hir::PatternKind::Tag { payload, .. } => {
-                            self.meter.edges(2)?;
-                            alloc::vec![payload.as_ref()]
-                        }
-                        hir::PatternKind::Any
-                        | hir::PatternKind::Slot(_)
-                        | hir::PatternKind::Literal { .. } => Vec::new(),
-                    };
+                    let children = self.pattern_children(pattern)?;
                     pending.push(Job::Finish(pattern, children.len()));
                     pending.extend(children.into_iter().rev().map(Job::Read));
                 }
                 Job::Finish(pattern, count) => {
-                    let mut parts =
-                        Patterns(done.0.split_off(done.0.len() - count));
-                    let kind = match &pattern.kind {
-                        hir::PatternKind::Any => hir::PatternKind::Any,
-                        hir::PatternKind::Slot(slot) => {
-                            hir::PatternKind::Slot(*slot)
-                        }
-                        hir::PatternKind::Literal {
-                            value,
-                            equality,
-                            self_spot,
-                        } => hir::PatternKind::Literal {
-                            value: *value,
-                            equality: *equality,
-                            self_spot: *self_spot,
-                        },
-                        hir::PatternKind::Constructor {
-                            meaning,
-                            constructor,
-                            ..
-                        } => hir::PatternKind::Constructor {
-                            meaning: *meaning,
-                            constructor: *constructor,
-                            parts: core::mem::take(&mut parts.0),
-                        },
-                        hir::PatternKind::Record {
-                            meaning,
-                            constructor,
-                            fields,
-                        } => hir::PatternKind::Record {
-                            meaning: *meaning,
-                            constructor: *constructor,
-                            fields: fields
-                                .iter()
-                                .map(|(field, _)| *field)
-                                .zip(core::mem::take(&mut parts.0))
-                                .collect(),
-                        },
-                        hir::PatternKind::Side { good, .. } => {
-                            hir::PatternKind::Side {
-                                good: *good,
-                                payload: parts.0.pop().map(Box::new),
-                            }
-                        }
-                        hir::PatternKind::Gate { predicate, .. } => {
-                            hir::PatternKind::Gate {
-                                predicate: self.predicate(predicate)?,
-                                payload: Box::new(
-                                    parts.0.pop().expect("gate payload"),
-                                ),
-                            }
-                        }
-                        hir::PatternKind::Tag { meaning, .. } => {
-                            hir::PatternKind::Tag {
-                                meaning: *meaning,
-                                payload: Box::new(
-                                    parts.0.pop().expect("tag payload"),
-                                ),
-                            }
-                        }
-                        hir::PatternKind::List(_) => hir::PatternKind::List(
-                            core::mem::take(&mut parts.0),
-                        ),
-                        hir::PatternKind::Tuple(_) => hir::PatternKind::Tuple(
-                            core::mem::take(&mut parts.0),
-                        ),
-                    };
-                    done.0.push(hir::Pattern {
-                        span: pattern.span,
-                        kind,
-                    });
+                    self.finish_pattern(pattern, count, &mut done)?;
                 }
             }
         }
         Ok(done.0.pop().expect("one copied pattern"))
     }
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one exhaustive copy with an arm per IR node kind"
-    )]
+
+    fn pattern_children<'a>(
+        &self,
+        pattern: &'a hir::Pattern,
+    ) -> Result<Vec<&'a hir::Pattern>, RunBound> {
+        self.meter.nodes(1)?;
+        Ok(match &pattern.kind {
+            hir::PatternKind::Constructor { parts, .. }
+            | hir::PatternKind::List(parts)
+            | hir::PatternKind::Tuple(parts) => {
+                self.meter.edges(
+                    parts.len().checked_add(1).ok_or(RunBound::Edges)?,
+                )?;
+                parts.iter().collect()
+            }
+            hir::PatternKind::Record { fields, .. } => {
+                self.meter.edges(
+                    fields.len().checked_add(1).ok_or(RunBound::Edges)?,
+                )?;
+                fields.iter().map(|(_, value)| value).collect()
+            }
+            hir::PatternKind::Side { payload, .. } => {
+                self.meter.edges(usize::from(payload.is_some()) + 1)?;
+                payload.iter().map(Box::as_ref).collect()
+            }
+            hir::PatternKind::Gate { payload, .. }
+            | hir::PatternKind::Tag { payload, .. } => {
+                self.meter.edges(2)?;
+                alloc::vec![payload.as_ref()]
+            }
+            hir::PatternKind::Any
+            | hir::PatternKind::Slot(_)
+            | hir::PatternKind::Literal { .. } => Vec::new(),
+        })
+    }
+
+    fn finish_pattern(
+        &self,
+        pattern: &hir::Pattern,
+        count: usize,
+        done: &mut Patterns,
+    ) -> Result<(), RunBound> {
+        let mut parts = Patterns(done.0.split_off(done.0.len() - count));
+        let kind = match &pattern.kind {
+            hir::PatternKind::Any => hir::PatternKind::Any,
+            hir::PatternKind::Slot(slot) => hir::PatternKind::Slot(*slot),
+            hir::PatternKind::Literal {
+                value,
+                equality,
+                self_spot,
+            } => hir::PatternKind::Literal {
+                value: *value,
+                equality: *equality,
+                self_spot: *self_spot,
+            },
+            hir::PatternKind::Constructor {
+                meaning,
+                constructor,
+                ..
+            } => hir::PatternKind::Constructor {
+                meaning: *meaning,
+                constructor: *constructor,
+                parts: core::mem::take(&mut parts.0),
+            },
+            hir::PatternKind::Record {
+                meaning,
+                constructor,
+                fields,
+            } => hir::PatternKind::Record {
+                meaning: *meaning,
+                constructor: *constructor,
+                fields: fields
+                    .iter()
+                    .map(|(field, _)| *field)
+                    .zip(core::mem::take(&mut parts.0))
+                    .collect(),
+            },
+            hir::PatternKind::Side { good, .. } => hir::PatternKind::Side {
+                good: *good,
+                payload: parts.0.pop().map(Box::new),
+            },
+            hir::PatternKind::Gate { predicate, .. } => {
+                hir::PatternKind::Gate {
+                    predicate: self.predicate(predicate)?,
+                    payload: Box::new(parts.0.pop().expect("gate payload")),
+                }
+            }
+            hir::PatternKind::Tag { meaning, .. } => hir::PatternKind::Tag {
+                meaning: *meaning,
+                payload: Box::new(parts.0.pop().expect("tag payload")),
+            },
+            hir::PatternKind::List(_) => {
+                hir::PatternKind::List(core::mem::take(&mut parts.0))
+            }
+            hir::PatternKind::Tuple(_) => {
+                hir::PatternKind::Tuple(core::mem::take(&mut parts.0))
+            }
+        };
+        done.0.push(hir::Pattern {
+            span: pattern.span,
+            kind,
+        });
+        Ok(())
+    }
+
     fn kind(&self, kind: &hir::Kind) -> Result<hir::Kind, RunBound> {
         use hir::Kind as K;
         self.meter.nodes(1)?;
         Ok(match kind {
-            K::Timing { phase, value } => K::Timing {
-                phase: *phase,
-                value: *value,
-            },
-            K::Convert {
-                callee,
-                mode,
-                from,
-                to,
-                parameter,
-                target,
-            } => {
-                let mut types = typework::copy_type(from, &self.meter)?;
-                types.0.push(self.ty(to)?);
-                let mut predicates =
-                    typework::copy_predicate(parameter, &self.meter)?;
-                predicates.0.push(self.predicate(target)?);
-                let target = predicates.0.pop().expect("conversion target");
-                let parameter =
-                    predicates.0.pop().expect("conversion parameter");
-                let to = types.0.pop().expect("conversion target type");
-                let from = types.0.pop().expect("conversion source type");
-                K::Convert {
-                    callee: *callee,
-                    mode: *mode,
-                    from,
-                    to,
-                    parameter,
-                    target,
-                }
+            K::Local { .. }
+            | K::Capture { .. }
+            | K::Definition { .. }
+            | K::Declared(_)
+            | K::Derived { .. }
+            | K::Dispatch { .. } => self.reference_kind(kind)?,
+            K::Literal { .. }
+            | K::Construct { .. }
+            | K::Constructor { .. }
+            | K::Ordering { .. }
+            | K::Field { .. }
+            | K::Tuple(_)
+            | K::Array(_)
+            | K::Repeat { .. } => self.construction_kind(kind)?,
+            K::Timing { .. }
+            | K::If { .. }
+            | K::Block(_)
+            | K::Bind { .. }
+            | K::With { .. }
+            | K::Lift { .. }
+            | K::Pipe { .. }
+            | K::Marked { .. }
+            | K::Or { .. }
+            | K::And { .. }
+            | K::Enter { .. } => self.control_kind(kind)?,
+            K::Convert { .. } | K::Cast { .. } | K::Pack { .. } => {
+                self.conversion_kind(kind)?
             }
-            K::Literal { form, reader } => K::Literal {
-                form: self.form(form)?,
-                reader: *reader,
+            K::Call {
+                callee,
+                slots,
+                supplies,
+                defaults,
+                open,
+            } => K::Call {
+                callee: *callee,
+                slots: self.scalars(slots)?,
+                supplies: self.scalars(supplies)?,
+                defaults: self.scalars(defaults)?,
+                open: self.scalars(open)?,
             },
+            K::Function {
+                parameters,
+                hidden,
+                captures,
+                arms,
+            } => K::Function {
+                parameters: self.scalars(parameters)?,
+                hidden: self.scalars(hidden)?,
+                captures: self.scalars(captures)?,
+                arms: self.function_arms(arms)?,
+            },
+        })
+    }
+
+    fn function_arms(
+        &self,
+        arms: &[hir::Arm],
+    ) -> Result<Vec<hir::Arm>, RunBound> {
+        self.meter.edges(arms.len())?;
+        let mut copied = Arms::default();
+        for arm in arms {
+            self.meter.nodes(1)?;
+            self.meter.edges(arm.patterns.len())?;
+            let mut patterns = Patterns::default();
+            for pattern in &arm.patterns {
+                patterns.0.push(self.pattern(pattern)?);
+            }
+            copied.0.push(hir::Arm {
+                span: arm.span,
+                patterns: core::mem::take(&mut patterns.0),
+                guard: arm.guard,
+                body: arm.body,
+            });
+        }
+        Ok(core::mem::take(&mut copied.0))
+    }
+
+    fn reference_kind(&self, kind: &hir::Kind) -> Result<hir::Kind, RunBound> {
+        use hir::Kind as K;
+        Ok(match kind {
             K::Local { slot, meanings } => K::Local {
                 slot: *slot,
                 meanings: self.types(meanings)?,
@@ -374,6 +414,24 @@ impl Copier {
             K::Derived { kind, ty } => K::Derived {
                 kind: *kind,
                 ty: self.ty(ty)?,
+            },
+            K::Dispatch { receiver, member } => K::Dispatch {
+                receiver: self.receiver(receiver)?,
+                member: *member,
+            },
+            _ => unreachable!(),
+        })
+    }
+
+    fn construction_kind(
+        &self,
+        kind: &hir::Kind,
+    ) -> Result<hir::Kind, RunBound> {
+        use hir::Kind as K;
+        Ok(match kind {
+            K::Literal { form, reader } => K::Literal {
+                form: self.form(form)?,
+                reader: *reader,
             },
             K::Construct {
                 meaning,
@@ -407,55 +465,17 @@ impl Copier {
                 value: *value,
                 length: self.ty(length)?,
             },
-            K::Dispatch { receiver, member } => K::Dispatch {
-                receiver: self.receiver(receiver)?,
-                member: *member,
+            _ => unreachable!(),
+        })
+    }
+
+    fn control_kind(&self, kind: &hir::Kind) -> Result<hir::Kind, RunBound> {
+        use hir::Kind as K;
+        Ok(match kind {
+            K::Timing { phase, value } => K::Timing {
+                phase: *phase,
+                value: *value,
             },
-            K::Call {
-                callee,
-                slots,
-                supplies,
-                defaults,
-                open,
-            } => K::Call {
-                callee: *callee,
-                slots: self.scalars(slots)?,
-                supplies: self.scalars(supplies)?,
-                defaults: self.scalars(defaults)?,
-                open: self.scalars(open)?,
-            },
-            K::Function {
-                parameters,
-                hidden,
-                captures,
-                arms,
-            } => {
-                let parameters = self.scalars(parameters)?;
-                let hidden = self.scalars(hidden)?;
-                let captures = self.scalars(captures)?;
-                self.meter.edges(arms.len())?;
-                let mut copied = Arms::default();
-                for arm in arms {
-                    self.meter.nodes(1)?;
-                    self.meter.edges(arm.patterns.len())?;
-                    let mut patterns = Patterns::default();
-                    for pattern in &arm.patterns {
-                        patterns.0.push(self.pattern(pattern)?);
-                    }
-                    copied.0.push(hir::Arm {
-                        span: arm.span,
-                        patterns: core::mem::take(&mut patterns.0),
-                        guard: arm.guard,
-                        body: arm.body,
-                    });
-                }
-                K::Function {
-                    parameters,
-                    hidden,
-                    captures,
-                    arms: core::mem::take(&mut copied.0),
-                }
-            }
             K::If {
                 condition,
                 then_body,
@@ -517,6 +537,44 @@ impl Copier {
                 left: *left,
                 right: *right,
             },
+            K::Enter { entry, value } => K::Enter {
+                entry: *entry,
+                value: *value,
+            },
+            _ => unreachable!(),
+        })
+    }
+
+    fn conversion_kind(&self, kind: &hir::Kind) -> Result<hir::Kind, RunBound> {
+        use hir::Kind as K;
+        Ok(match kind {
+            K::Convert {
+                callee,
+                mode,
+                from,
+                to,
+                parameter,
+                target,
+            } => {
+                let mut types = typework::copy_type(from, &self.meter)?;
+                types.0.push(self.ty(to)?);
+                let mut predicates =
+                    typework::copy_predicate(parameter, &self.meter)?;
+                predicates.0.push(self.predicate(target)?);
+                let target = predicates.0.pop().expect("conversion target");
+                let parameter =
+                    predicates.0.pop().expect("conversion parameter");
+                let to = types.0.pop().expect("conversion target type");
+                let from = types.0.pop().expect("conversion source type");
+                K::Convert {
+                    callee: *callee,
+                    mode: *mode,
+                    from,
+                    to,
+                    parameter,
+                    target,
+                }
+            }
             K::Cast {
                 operation,
                 row,
@@ -540,10 +598,7 @@ impl Copier {
                 tag: self.ty(tag)?,
                 value: *value,
             },
-            K::Enter { entry, value } => K::Enter {
-                entry: *entry,
-                value: *value,
-            },
+            _ => unreachable!(),
         })
     }
 }
