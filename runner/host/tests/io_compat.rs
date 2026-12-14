@@ -332,7 +332,7 @@ fn run(
         )
         .unwrap();
         let mut machine = CheckedMachine::new(
-            Rc::new(Host::profile(checked_declarations()).unwrap()),
+            Rc::new(Host::offers(checked_declarations()).unwrap()),
             Some(10_000_000),
         );
         for entry in entries {

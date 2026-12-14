@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn answering_a_host_fault_ends_the_fact_lifetime_before_the_terminal_stop() {
-    use super::test_host::{declarations, profile, Host, IO};
+    use super::test_host::{declarations, offers, Host, IO};
     let modules = &[("io", IO)];
     let code = Executable::check_script(
         "use io\nio.read ()",
@@ -16,8 +16,7 @@ fn answering_a_host_fault_ends_the_fact_lifetime_before_the_terminal_stop() {
     .unwrap()
     .into_executable()
     .unwrap();
-    let mut owner =
-        CheckedMachine::new(profile(modules, &["read"], None), None);
+    let mut owner = CheckedMachine::new(offers(modules, &["read"], None), None);
     let limits = super::super::RunLimits::default();
     assert!(matches!(
         owner.run(&code, limits).unwrap(),
@@ -33,7 +32,7 @@ fn answering_a_host_fault_ends_the_fact_lifetime_before_the_terminal_stop() {
     assert!(owner.installed.as_ref().unwrap().facts.is_none());
     // Only a terminal result is queued; there is no remaining Host graph.
     owner
-        .replace_profile(profile(modules, &[], None), limits)
+        .replace_offers(offers(modules, &[], None), limits)
         .unwrap();
     assert!(matches!(
         owner.next_stop(limits).unwrap(),
@@ -58,10 +57,8 @@ fn terminal_stops_and_abandon_drop_the_runs_facts() {
     .unwrap();
     let limits = super::super::RunLimits::default();
     for fuel in [None, Some(0)] {
-        let mut owner = CheckedMachine::new(
-            super::test_host::profile(&[], &[], None),
-            fuel,
-        );
+        let mut owner =
+            CheckedMachine::new(super::test_host::offers(&[], &[], None), fuel);
         owner.begin(&code, limits).unwrap();
         assert!(owner.installed.as_ref().unwrap().facts.is_some());
         let result = loop {

@@ -209,7 +209,7 @@ fn an_overflowing_sleep_is_refused_before_any_wait() {
 
 type Machine = CheckedMachine<'static, Host, Reply>;
 
-/// A checked machine over the std profile, begun on `source`.
+/// A checked machine running `source` with the std host's offers.
 fn begin(source: &str) -> (Machine, Outcome<Result<Value, Fault>>) {
     let report = Executable::check_script(
         source,
@@ -227,9 +227,9 @@ fn begin(source: &str) -> (Machine, Outcome<Result<Value, Fault>>) {
         report.diagnostics()
     );
     let code = report.into_executable().unwrap();
-    let profile =
-        Rc::new(Host::profile(fipe_host::checked_declarations()).unwrap());
-    let mut machine = CheckedMachine::new(profile, None);
+    let offers =
+        Rc::new(Host::offers(fipe_host::checked_declarations()).unwrap());
+    let mut machine = CheckedMachine::new(offers, None);
     let outcome = machine.run(&code, RunLimits::default()).unwrap();
     (machine, outcome)
 }

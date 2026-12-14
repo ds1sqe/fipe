@@ -1,5 +1,5 @@
 //! The Rust owner behind `std.io`: caller budgets over the shared Books.
-//! Reader and Writer endpoints and the engine entries are not here yet.
+//! The engine does not yet offer Reader or Writer endpoints.
 mod budget;
 pub use budget::Budget;
 pub(crate) use budget::Caller;

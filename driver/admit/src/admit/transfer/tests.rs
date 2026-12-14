@@ -105,8 +105,8 @@ fn retained_entry_drivers_handle_immediate_failure() {
     else {
         panic!("checked callable")
     };
-    let profile = Rc::new(
-        Profile::<(), ()>::new(
+    let offers = Rc::new(
+        Offers::<(), ()>::new(
             crate::infer::catalog::CheckedDeclarations::check(
                 &declarations,
                 &[],
@@ -114,7 +114,7 @@ fn retained_entry_drivers_handle_immediate_failure() {
             )
             .unwrap(),
             Vec::new(),
-            super::super::ProfileLimits::default(),
+            super::super::OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -123,7 +123,7 @@ fn retained_entry_drivers_handle_immediate_failure() {
         "{:?}",
         report.diagnostics()
     );
-    let mut machine = CheckedMachine::new(profile, None);
+    let mut machine = CheckedMachine::new(offers, None);
     let _ = machine
         .run(report.executable().unwrap(), RunLimits::default())
         .unwrap();
@@ -168,8 +168,8 @@ fn retained_entry_drivers_handle_immediate_failure() {
     reason = "inclusive boundaries and recoverable retries cover eight independent quotas"
 )]
 fn import_data_quotas_are_inclusive_and_failure_keeps_packet() {
-    let profile = Rc::new(
-        Profile::<(), ()>::new(
+    let offers = Rc::new(
+        Offers::<(), ()>::new(
             crate::infer::catalog::CheckedDeclarations::check(
                 &crate::decl::Declarations::new(),
                 &[],
@@ -177,7 +177,7 @@ fn import_data_quotas_are_inclusive_and_failure_keeps_packet() {
             )
             .unwrap(),
             Vec::new(),
-            super::super::ProfileLimits::default(),
+            super::super::OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -222,7 +222,7 @@ fn import_data_quotas_are_inclusive_and_failure_keeps_packet() {
         let packet = make();
         let original = packet.charges();
         let Err(failure) =
-            CheckedMachine::import(packet, Rc::clone(&profile), None, less)
+            CheckedMachine::import(packet, Rc::clone(&offers), None, less)
         else {
             panic!("one less {index}")
         };
@@ -288,7 +288,7 @@ fn import_data_quotas_are_inclusive_and_failure_keeps_packet() {
             (index, error) => panic!("wrong refusal {index}: {error:?}"),
         }
         let (_machine, imported) =
-            CheckedMachine::import(packet, Rc::clone(&profile), None, exact)
+            CheckedMachine::import(packet, Rc::clone(&offers), None, exact)
                 .unwrap_or_else(|failure| {
                     panic!("exact {index}: {:?}", failure.into_parts().1)
                 });
@@ -305,11 +305,11 @@ fn malformed_data_edges_and_claimed_sizes_are_recomputed() {
             super::super::Limits::default(),
         )
         .unwrap();
-    let profile = Rc::new(
-        Profile::<(), ()>::new(
+    let offers = Rc::new(
+        Offers::<(), ()>::new(
             checked_declarations,
             Vec::new(),
-            super::super::ProfileLimits::default(),
+            super::super::OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -322,7 +322,7 @@ fn malformed_data_edges_and_claimed_sizes_are_recomputed() {
     packet.charges.bytes = 0;
     let Err(failure) = CheckedMachine::import(
         packet,
-        Rc::clone(&profile),
+        Rc::clone(&offers),
         None,
         TransferLimits::default(),
     ) else {
@@ -335,7 +335,7 @@ fn malformed_data_edges_and_claimed_sizes_are_recomputed() {
     source::tests::data_cycle(packet.contents.data_mut(), true);
     let Err(failure) = CheckedMachine::import(
         packet,
-        Rc::clone(&profile),
+        Rc::clone(&offers),
         None,
         TransferLimits::default(),
     ) else {
@@ -344,12 +344,9 @@ fn malformed_data_edges_and_claimed_sizes_are_recomputed() {
     let (mut packet, error) = failure.into_parts();
     assert!(matches!(error, TransferError::InvalidPacket { .. }));
     source::tests::data_cycle(packet.contents.data_mut(), false);
-    let Ok((_machine, _root)) = CheckedMachine::import(
-        packet,
-        profile,
-        None,
-        TransferLimits::default(),
-    ) else {
+    let Ok((_machine, _root)) =
+        CheckedMachine::import(packet, offers, None, TransferLimits::default())
+    else {
         panic!("original graph still imports")
     };
 }

@@ -51,8 +51,8 @@ pub struct Named {
     pub predicates: Vec<SourceExpression>,
 }
 
-/// Detached original generic source contract. Raw source-expression equality is
-/// deliberately not exposed as cross-profile semantic compatibility.
+/// The original generic source contract, detached from its owner. Comparing
+/// raw source expressions alone cannot establish compatibility across hosts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceContract {
     pub member: Member,

@@ -209,7 +209,7 @@ impl Scope {
         )?;
         drop(state);
         let mut machine =
-            Machine::new(context.profile.clone(), Some(self.limits.fuel));
+            Machine::new(context.offers.clone(), Some(self.limits.fuel));
         let limits = RunLimits::default();
         match input {
             Some(input) => {

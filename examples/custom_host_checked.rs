@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use fipe::{
     admit::{
-        CheckedDeclarations, CheckedMachine, Entry, Executable, Limits,
-        ProducerLimits, Profile, ProfileLimits, RunError, RunLimits, Transport,
+        CheckedDeclarations, CheckedMachine, Executable, Limits, Offer,
+        OfferLimits, Offers, ProducerLimits, RunError, RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -40,10 +40,10 @@ fn main() {
 
     // A declaration alone grants nothing: refuse before the host is called.
     let absent = Rc::new(
-        Profile::<usize, Reply>::new(
+        Offers::<usize, Reply>::new(
             checked_declarations.clone(),
             vec![],
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -62,7 +62,7 @@ fn main() {
         .and_then(|selector| checked_declarations.declaration(selector))
         .expect("declared host member");
     // This closure serves exactly `greet`; dispatch needs no name switch.
-    let entries = vec![Entry::new(
+    let offer_rows = vec![Offer::new(
         greet,
         Transport::Scalar,
         |calls: &mut usize, call| {
@@ -73,11 +73,11 @@ fn main() {
             Reply::Value(Ok(Value::text(&format!("Hello, {name}!"))))
         },
     )];
-    let profile = Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+    let offers = Rc::new(
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     );
-    let mut machine = CheckedMachine::new(profile, Some(10_000));
+    let mut machine = CheckedMachine::new(offers, Some(10_000));
     let mut outcome = match machine.run(&code, limits) {
         Ok(outcome) => outcome,
         Err(error) => {

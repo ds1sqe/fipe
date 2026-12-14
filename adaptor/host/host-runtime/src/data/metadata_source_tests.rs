@@ -3,12 +3,12 @@ use crate::work::{Context, Host, Progress};
 use fipe_admit::admit::{CheckedMachine, CheckedSession};
 use fipe_analysis::analysis;
 use fipe_base::meter::{
-    interface::Limits, ProducerLimits, ProfileLimits, RunLimits,
+    interface::Limits, OfferLimits, ProducerLimits, RunLimits,
 };
 use fipe_check::check;
 use fipe_embed::embed::{Outcome, Reply};
 use fipe_host_contract::{
-    profile::{Entry, Profile, Transport},
+    offers::{Offer, Offers, Transport},
     CheckedDeclarations,
 };
 use fipe_lex::lex::lex;
@@ -106,12 +106,12 @@ fn source_queries_use_actual_syntax_and_never_dispatch_external_effects() {
     declarations.module("app.data", API).unwrap();
     declarations.module("sentinel", sentinel).unwrap();
     let labels = ["getter", "default_value", "predicate", "formatter"];
-    // Give each sentinel a counting entry built from the declarations
-    // checked for this session.
+    // Offer each sentinel with a handler that counts calls, using
+    // the declarations checked for this session.
     let checked_declarations =
         CheckedDeclarations::check(&declarations, &[], Limits::default())
             .unwrap();
-    let entries = labels
+    let offer_rows = labels
         .iter()
         .enumerate()
         .map(|(index, label)| {
@@ -120,7 +120,7 @@ fn source_queries_use_actual_syntax_and_never_dispatch_external_effects() {
                 .iter()
                 .position(|source| source.member.name == *label)
                 .unwrap();
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Scalar,
                 move |counters: &mut [usize; 4], call| {
@@ -131,8 +131,8 @@ fn source_queries_use_actual_syntax_and_never_dispatch_external_effects() {
             )
         })
         .collect();
-    let profile = Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+    let offers = Rc::new(
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     );
     let mut counters = [0usize; 4];
@@ -152,7 +152,7 @@ fn source_queries_use_actual_syntax_and_never_dispatch_external_effects() {
             panic!("checked source")
         };
         let code = report.unwrap().into_executable().unwrap();
-        let mut machine = CheckedMachine::new(profile.clone(), Some(1000));
+        let mut machine = CheckedMachine::new(offers.clone(), Some(1000));
         assert!(matches!(
             machine.run(&code, limits).unwrap(),
             Outcome::Request(_)

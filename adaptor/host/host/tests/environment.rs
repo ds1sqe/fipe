@@ -58,7 +58,7 @@ mod e2a {
         Host::new(Policy::new(dir, &[]).unwrap()).with_environment(environment)
     }
 
-    /// Run `text` on the checked route against the std host's profile,
+    /// Run `text` on the checked path with the std host's offers,
     /// calling `between` with the host and the call's number before
     /// each dispatch.
     pub fn run_with(
@@ -87,8 +87,8 @@ mod e2a {
             InterfaceLimits::default(),
         )
         .unwrap();
-        let profile = Rc::new(Host::profile(checked_declarations).unwrap());
-        let mut machine = CheckedMachine::new(profile, FUEL);
+        let offers = Rc::new(Host::offers(checked_declarations).unwrap());
+        let mut machine = CheckedMachine::new(offers, FUEL);
         let limits = RunLimits::default();
         let mut outcome = machine
             .run(&report.into_executable().unwrap(), limits)
@@ -259,8 +259,8 @@ mod e2a {
         assert_eq!(value, Value::Int(i64::try_from(parts).unwrap()));
     }
 
-    /// The legacy and native routes have no `environment` member: the
-    /// rows are the checked profile's alone.
+    /// Only the checked path offers `environment` members. The legacy
+    /// and native routes have none.
     #[test]
     fn the_legacy_answer_has_no_environment_member() {
         let text = "use std.env\nenv.args ()";

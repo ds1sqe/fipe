@@ -1,8 +1,8 @@
 use fipe::{
     admit::{
         CheckedDeclarations, CheckedMachine, CheckedReport, CheckedSession,
-        Entry, Executable, Invocation, Limits as InterfaceLimits, PrepareError,
-        ProducerLimits, Profile, ProfileLimits, RunError, RunLimits, Transport,
+        Executable, Invocation, Limits as InterfaceLimits, Offer, OfferLimits,
+        Offers, PrepareError, ProducerLimits, RunError, RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -168,7 +168,7 @@ fn preparation_and_checking_leave_module_initializers_for_execution() {
     assert_eq!(host.calls, ["args"]);
     let mut host = Host::default();
     checked_run(
-        &mut CheckedMachine::new(profile(&["args"]), FUEL),
+        &mut CheckedMachine::new(offers(&["args"]), FUEL),
         &mut host,
         report,
         main,
@@ -266,14 +266,14 @@ impl Host {
     }
 }
 
-fn profile(installed: &[&str]) -> Rc<Profile<'static, Host, Reply>> {
+fn offers(installed: &[&str]) -> Rc<Offers<'static, Host, Reply>> {
     let checked_declarations = CheckedDeclarations::check(
         &declarations(),
         &[],
         InterfaceLimits::default(),
     )
     .unwrap();
-    let entries = installed
+    let offer_rows = installed
         .iter()
         .map(|name| {
             let selector = checked_declarations
@@ -281,7 +281,7 @@ fn profile(installed: &[&str]) -> Rc<Profile<'static, Host, Reply>> {
                 .iter()
                 .position(|m| m.member.name == *name)
                 .unwrap();
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 |host: &mut Host, call: Invocation<'_>| {
@@ -295,7 +295,7 @@ fn profile(installed: &[&str]) -> Rc<Profile<'static, Host, Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -366,7 +366,7 @@ fn four_paths(
         None,
     )
     .unwrap();
-    let profile = profile(installed);
+    let offers = offers(installed);
     let assert_result = |host: &Host, value| {
         assert_eq!(&value, expected);
         assert_eq!(host.calls, calls);
@@ -377,7 +377,7 @@ fn four_paths(
     assert_result(&host, value);
     let mut host = Host::default();
     let value = checked_run(
-        &mut CheckedMachine::new(Rc::clone(&profile), FUEL),
+        &mut CheckedMachine::new(Rc::clone(&offers), FUEL),
         &mut host,
         script(&text, input),
         &text,
@@ -393,7 +393,7 @@ fn four_paths(
     )
     .unwrap();
     let mut machine = Machine::new(FUEL);
-    let mut guarded = CheckedMachine::new(profile, FUEL);
+    let mut guarded = CheckedMachine::new(offers, FUEL);
     let mut legacy_host = Host::default();
     let mut checked_host = Host::default();
     for (i, entry) in entries.iter().enumerate() {
@@ -496,7 +496,7 @@ fn fresh_checked_session_runs_a_standalone_path_free_import() {
         "{:?}",
         report.diagnostics()
     );
-    let mut machine = CheckedMachine::new(profile(&[]), FUEL);
+    let mut machine = CheckedMachine::new(offers(&[]), FUEL);
     assert!(matches!(
         machine.run(report.executable().unwrap(), RunLimits::default()),
         Ok(Outcome::Done(Ok(Value::Unit)))
@@ -511,7 +511,7 @@ fn checked_script_runs_a_lone_path_free_import() {
         "{:?}",
         report.diagnostics()
     );
-    let mut machine = CheckedMachine::new(profile(&[]), FUEL);
+    let mut machine = CheckedMachine::new(offers(&[]), FUEL);
     assert!(matches!(
         machine.run(report.executable().unwrap(), RunLimits::default()),
         Ok(Outcome::Done(Ok(Value::Unit)))
@@ -569,7 +569,7 @@ fn absent_member_refuses_before_any_handler_runs() {
             .into_iter()
             .filter(|m| *m != member)
             .collect::<Vec<_>>();
-        let mut machine = CheckedMachine::new(profile(&others), FUEL);
+        let mut machine = CheckedMachine::new(offers(&others), FUEL);
         let limits = RunLimits::default();
         assert!(
             matches!(

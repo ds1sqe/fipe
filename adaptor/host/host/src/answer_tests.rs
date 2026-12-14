@@ -1,7 +1,7 @@
 use super::{find, matches, wrap, Origin, MEMBERS};
 
 /// Each external declaration of the std host has a row, and each row
-/// serves a declared member. The profile binds them all.
+/// serves a declared member. The host offers all of them.
 #[test]
 fn every_std_member_has_one_entry() {
     let checked_declarations = crate::checked_declarations();
@@ -29,7 +29,7 @@ fn every_std_member_has_one_entry() {
             member.key
         );
     }
-    crate::Host::profile(checked_declarations).expect("the std profile binds");
+    crate::Host::offers(checked_declarations).expect("the std profile binds");
 }
 
 #[test]

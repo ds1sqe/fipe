@@ -2,8 +2,8 @@
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 use fipe::{
     admit::{
-        CallId, CheckedAccepted, CheckedMachine, CheckedSession, Entry,
-        Executable, CheckedDeclarations, Limits, ProducerLimits, Profile, ProfileLimits,
+        CallId, CheckedAccepted, CheckedMachine, CheckedSession, Offer,
+        Executable, CheckedDeclarations, Limits, ProducerLimits, Offers, OfferLimits,
         RunError, RunLimits, Transport,
     },
     check,
@@ -26,7 +26,7 @@ pub enum Progress {
     Done(Result<Value, Fault>),
     Pending(ReadJob),
 }
-/// The private call description an `io` entry returns. The driver applies
+/// The private call description an `io` handler returns. The driver applies
 /// it: a trusted alias override or the Owner answers an acquisition, and a
 /// read starts the Owner's native job.
 enum Call {
@@ -40,12 +40,12 @@ fn declarations() -> Declarations {
     declarations.module("io", API).unwrap();
     declarations
 }
-/// Build every entry from the same checked declarations. `Profile::new`
-/// refuses an entry for a different member.
-fn profile() -> Rc<Profile<'static, (), Call>> {
+/// Build all offers from the same checked declarations. `Offers::new`
+/// refuses an offer for a different member.
+fn offers() -> Rc<Offers<'static, (), Call>> {
     let checked_declarations =
         CheckedDeclarations::check(&declarations(), &[], Limits::default()).unwrap();
-    let entries = ["acquire", "other", "read"]
+    let offer_rows = ["acquire", "other", "read"]
         .into_iter()
         .map(|label| {
             let selector = checked_declarations
@@ -53,7 +53,7 @@ fn profile() -> Rc<Profile<'static, (), Call>> {
                 .iter()
                 .position(|source| source.member.name == label)
                 .unwrap();
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |(), mut call| {
@@ -66,7 +66,7 @@ fn profile() -> Rc<Profile<'static, (), Call>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(checked_declarations, entries, ProfileLimits::default()).unwrap())
+    Rc::new(Offers::new(checked_declarations, offer_rows, OfferLimits::default()).unwrap())
 }
 /// One pending read per checked Machine. Rc language objects stay on this thread.
 pub struct Driver {
@@ -92,7 +92,7 @@ impl Default for Driver {
                 ProducerLimits::default(),
             )
             .unwrap(),
-            machine: Machine::new(profile(), Some(100_000)),
+            machine: Machine::new(offers(), Some(100_000)),
             code: None,
             accepted: None,
             lines: 0,

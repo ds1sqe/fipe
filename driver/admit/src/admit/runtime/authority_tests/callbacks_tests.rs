@@ -1,12 +1,12 @@
 use super::super::*;
 use super::support::{checked, meter};
 use crate::admit::producer::CheckedSession;
-use crate::admit::{Limits, ProducerLimits, ProfileLimits};
+use crate::admit::{Limits, OfferLimits, ProducerLimits};
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn native_only_callback_arguments_retain_their_actual_host_binding() {
-    use super::super::super::profile::{Entry, Transport};
+    use super::super::super::offers::{Offer, Transport};
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("host", "pub echo: a -> a").unwrap();
     let checked_declarations =
@@ -22,22 +22,22 @@ fn native_only_callback_arguments_retain_their_actual_host_binding() {
         .position(|source| source.member.name == "echo")
         .unwrap();
     let available = Rc::new(
-        Profile::new(
+        Offers::new(
             checked_declarations.clone(),
-            Vec::from([Entry::new(
+            Vec::from([Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Scalar,
                 |(): &mut (), _| (),
             )]),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
     let absent = Rc::new(
-        Profile::new(
+        Offers::new(
             checked_declarations,
-            Vec::<Entry<'_, (), ()>>::new(),
-            ProfileLimits::default(),
+            Vec::<Offer<'_, (), ()>>::new(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -106,7 +106,7 @@ fn native_only_callback_arguments_retain_their_actual_host_binding() {
         && context.entered_by == Some(super::super::super::graph::EnteredBy::Call(native))),
         "actual nonempty Map inputs enter their callback through the owning native call");
     let bindings =
-        CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &proof)
+        CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &proof)
             .unwrap();
     assert_eq!(bindings.hosts.len(), 1);
     assert!(bindings.deferred.is_empty());
@@ -116,7 +116,7 @@ fn native_only_callback_arguments_retain_their_actual_host_binding() {
         "a callback used only as a Native argument still contributes its Host requirement");
     assert!(matches!(
         CheckedMachine::prove_calls(
-            &missing.profile,
+            &missing.offers,
             &prepared,
             &trace,
             &meter()
@@ -134,7 +134,7 @@ fn native_only_callback_arguments_retain_their_actual_host_binding() {
     let proof_used = proof.charges();
     let (program, bodies, code) = ready.install(&mut owner.machine);
     owner.installed =
-        Some(Installed::bare(code, bodies, Rc::clone(&owner.profile)));
+        Some(Installed::bare(code, bodies, Rc::clone(&owner.offers)));
     assert!(
         matches!(crate::admit::machine::run_installed(&mut owner.machine),
         Outcome::Request(crate::embed::Request::Call {arguments, ..}) if arguments == [Value::Int(7)])
@@ -173,7 +173,7 @@ fn native_map_future_data_inputs_enter_the_callback_once() {
 }
 #[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn native_map_unavailable_input(future: bool) {
-    use super::super::super::profile::{Entry, Transport};
+    use super::super::super::offers::{Offer, Transport};
     let mut declarations = crate::decl::Declarations::new();
     declarations
         .module(
@@ -188,7 +188,7 @@ fn native_map_unavailable_input(future: bool) {
             Limits::default(),
         )
         .unwrap();
-    let entries = checked_declarations
+    let offer_rows = checked_declarations
         .members()
         .iter()
         .enumerate()
@@ -196,7 +196,7 @@ fn native_map_unavailable_input(future: bool) {
             source.member.origin == crate::resolve::Origin::Host("host".into())
         })
         .map(|(selector, _)| {
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 |(): &mut (), _| (),
@@ -205,10 +205,10 @@ fn native_map_unavailable_input(future: bool) {
         .collect();
     let owner = CheckedMachine::new(
         Rc::new(
-            Profile::new(
+            Offers::new(
                 checked_declarations,
-                entries,
-                ProfileLimits::default(),
+                offer_rows,
+                OfferLimits::default(),
             )
             .unwrap(),
         ),
@@ -306,7 +306,7 @@ fn native_map_unavailable_input(future: bool) {
         "a data-only Host collection is modelled before its arrival"
     );
     assert!(!CheckedMachine::prove_calls(
-        &owner.profile,
+        &owner.offers,
         &prepared,
         &trace,
         &meter()

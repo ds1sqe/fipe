@@ -1,7 +1,7 @@
 use fipe::{
     admit::{
         CheckedMachine, CheckedSession, CheckedDeclarations, Limits, ProducerLimits,
-        Profile, ProfileLimits, RunError, RunLimits,
+        Offers, OfferLimits, RunError, RunLimits,
     },
     check, decl::Declarations,
     embed::{Outcome, Reply, Request},
@@ -296,8 +296,8 @@ fn session_over(declarations: Declarations) -> CheckedSession {
     .unwrap()
 }
 
-/// Run one session line on the checked path. Entries come from `bound`;
-/// `host` is the `H` handed to dispatch, which bound entries must ignore.
+/// Run one checked session line with offers from `bound`. Their handlers
+/// must ignore `host`, the `H` passed to dispatch.
 fn checked(
     session: &mut CheckedSession,
     bound: &Provider<'_>,
@@ -308,14 +308,14 @@ fn checked(
     let mut declarations = Declarations::new();
     bound.register(&mut declarations).unwrap();
     let header = checked_declarations(&declarations);
-    let entries = bound.bind(&header, members).unwrap();
-    let profile = Profile::new(header, entries, ProfileLimits::default());
+    let offer_rows = bound.bind(&header, members).unwrap();
+    let offers = Offers::new(header, offer_rows, OfferLimits::default());
     let Outcome::Done(report) = session.line(source) else {
         panic!("no file modules are used");
     };
     let code = report.unwrap().into_executable().expect("the line checks");
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(Rc::new(profile.unwrap()), None);
+    let mut machine = CheckedMachine::new(Rc::new(offers.unwrap()), None);
     machine.begin(&code, limits)?;
     loop {
         match machine.next_stop(limits)? {
@@ -467,11 +467,11 @@ fn checked_entries_bind_the_exact_c_and_rust_descriptors() {
     assert_eq!(calls(), (before.0 + 18, before.1 + 18));
 }
 
-/// Run one session line against `profile` until its first dispatch, and
+/// Run one session line against `offers` until its first dispatch, and
 /// return that handler's result.
 fn first_dispatch(
     session: &mut CheckedSession,
-    profile: &Rc<Profile<'_, (), Result<Value, Error>>>,
+    offers: &Rc<Offers<'_, (), Result<Value, Error>>>,
     source: &str,
 ) -> Result<Result<Value, Error>, RunError> {
     let Outcome::Done(report) = session.line(source) else {
@@ -479,7 +479,7 @@ fn first_dispatch(
     };
     let code = report.unwrap().into_executable().expect("the line checks");
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(Rc::clone(profile), None);
+    let mut machine = CheckedMachine::new(Rc::clone(offers), None);
     machine.begin(&code, limits)?;
     loop {
         if let Stop::Request(_) = machine.next_stop(limits)? {
@@ -488,9 +488,9 @@ fn first_dispatch(
     }
 }
 
-/// An entry keeps the declaration it was built for. If the checked
-/// declarations have another member or contract at its selector,
-/// `Profile::new` refuses the entry before any run can reach C.
+/// An offer keeps its original declaration. If the checked declarations
+/// have another member or contract at its selector, `Offers::new` refuses
+/// the offer before any run can reach C.
 #[test]
 fn bound_entries_refuse_a_profile_from_another_interface() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
@@ -508,10 +508,10 @@ fn bound_entries_refuse_a_profile_from_another_interface() {
         checked_declarations(&declarations)
     };
     let refused = |target: CheckedDeclarations, member: &str| {
-        let entries = c.bind::<()>(&bound, &[member]).unwrap();
-        let selector = entries[0].selector();
+        let offer_rows = c.bind::<()>(&bound, &[member]).unwrap();
+        let selector = offer_rows[0].selector();
         assert!(target.declaration(selector).is_some(), "{member}");
-        match Profile::new(target, entries, ProfileLimits::default()) {
+        match Offers::new(target, offer_rows, OfferLimits::default()) {
             Err(error) => {
                 assert_eq!(error, RunError::InvalidProfile { selector });
             }
@@ -533,8 +533,8 @@ fn bound_entries_refuse_a_profile_from_another_interface() {
     assert_eq!(swapped.members()[selector].member.name, "text");
     refused(swapped, "integer");
 
-    // Two members with the same tags swap places: only the label tells
-    // `wrong` from the `fail` the entry was bound for.
+    // The two declarations swap places but have identical tags.
+    // Only the label distinguishes `wrong` from the offered `fail`.
     let same_tags = header(
         "proof.ops",
         &api.replace(
@@ -562,7 +562,7 @@ fn bound_entries_refuse_a_profile_from_another_interface() {
 }
 
 /// A range or `where` refinement alone is invisible at call time.
-/// Both `bind` and `Profile::new` check the refined declarations before
+/// Both `bind` and `Offers::new` check the refined declarations before
 /// any run can reach C.
 #[test]
 fn refinement_mismatch_is_refused_before_any_run() {
@@ -590,27 +590,27 @@ fn refinement_mismatch_is_refused_before_any_run() {
             bind_error(&c, &header, "integer"),
             "selected member differs from the provider declarations"
         );
-        // The provider's own declaration lacks the refinement, so the
-        // profile built from the refined declarations refuses this entry.
-        let entries = c.bind::<()>(&bound, &["integer"]).unwrap();
-        let selector = entries[0].selector();
+        // The provider's offer lacks the refinement, so `Offers::new`
+        // refuses it against the refined declarations.
+        let offer_rows = c.bind::<()>(&bound, &["integer"]).unwrap();
+        let selector = offer_rows[0].selector();
         let refused =
-            Profile::new(header.clone(), entries, ProfileLimits::default());
+            Offers::new(header.clone(), offer_rows, OfferLimits::default());
         assert!(
             matches!(refused, Err(RunError::InvalidProfile { selector: s }) if s == selector),
             "{refined}"
         );
 
-        // Build the profile from the same checked declarations. The refused
-        // member has no entry, so admission stops the run before any callback.
-        let entries = c.bind(&header, &["text"]).unwrap();
-        let profile = Rc::new(
-            Profile::new(header, entries, ProfileLimits::default()).unwrap(),
+        // Build offers from the same checked declarations, omitting the
+        // refused member. Admission stops the run before any callback.
+        let offer_rows = c.bind(&header, &["text"]).unwrap();
+        let offers = Rc::new(
+            Offers::new(header, offer_rows, OfferLimits::default()).unwrap(),
         );
         let mut session = session_over(narrowed);
         let refused = first_dispatch(
             &mut session,
-            &profile,
+            &offers,
             "use proof.ops\nops.integer 7",
         );
         assert!(

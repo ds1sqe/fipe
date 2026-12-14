@@ -5,8 +5,8 @@ extern crate alloc;
 use alloc::{rc::Rc, vec, vec::Vec};
 use fipe::{
     admit::{
-        CheckedMachine, Entry, Executable, CheckedDeclarations, Invocation, Limits,
-        ProducerLimits, Profile, ProfileLimits, RunError, RunLimits, Transport,
+        CheckedMachine, Offer, Executable, CheckedDeclarations, Invocation, Limits,
+        ProducerLimits, Offers, OfferLimits, RunError, RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -249,7 +249,7 @@ pub fn script(source: &str) -> Executable {
 /// Returns the Core admission or dispatch error, including a missing handler.
 ///
 /// # Panics
-/// Panics on an invalid fixture profile, unexpected request or VM fault.
+/// Panics on invalid fixture offers, an unexpected request or a VM fault.
 pub fn run(
     host: &mut Environment<'_>,
     installed: &[&str],
@@ -257,7 +257,7 @@ pub fn run(
 ) -> Result<Value, RunError> {
     let checked_declarations =
         CheckedDeclarations::check(&declarations(), &[], Limits::default()).unwrap();
-    let entries = installed
+    let offer_rows = installed
         .iter()
         .map(|name| {
             let selector = checked_declarations
@@ -265,16 +265,16 @@ pub fn run(
                 .iter()
                 .position(|m| m.member.name == *name)
                 .unwrap();
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 |host: &mut Environment<'_>, call| host.reply(&call),
             )
         })
         .collect();
-    let profile =
-        Profile::new(checked_declarations, entries, ProfileLimits::default()).unwrap();
-    let mut machine = CheckedMachine::new(Rc::new(profile), Some(10_000_000));
+    let offers =
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default()).unwrap();
+    let mut machine = CheckedMachine::new(Rc::new(offers), Some(10_000_000));
     let limits = RunLimits::default();
     let mut outcome = machine.run(code, limits)?;
     loop {

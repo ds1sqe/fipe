@@ -4,8 +4,8 @@
 //! Every stop is one the checked machine took
 //! (`CheckedMachine::next_stop`) after Core admitted the run; the
 //! adapter only decides which of them the client sees. Its host calls
-//! are dispatched to the entries of a [`Host`]'s profile: a trace
-//! replayed, or the std host live.
+//! go to the handlers offered by a [`Host`], either a replayed trace
+//! or the live std host.
 use crate::{
     inspect::{self, Item, References},
     lines::{self, Files, Pipe},
@@ -156,7 +156,7 @@ impl std::fmt::Debug for Debuggee {
 
 impl Debuggee {
     /// A program admitted and begun under a budget, its host calls
-    /// answered by `host`'s profile, its last line applied to `input`
+    /// answered by `host`'s handlers and its last line applied to `input`
     /// when it takes text or bytes. Nothing runs before
     /// [`Debuggee::start`].
     ///
@@ -450,9 +450,9 @@ impl Debuggee {
         }
     }
 
-    /// Dispatch a host call to its profile entry, deliver the reply
-    /// and send its trace line; a call the host parks sends its line
-    /// when [`Debuggee::advance`] delivers the reply.
+    /// Dispatch a host call to its handler, deliver the reply and send
+    /// the trace line. For a parked call, send the line when
+    /// [`Debuggee::advance`] delivers the reply.
     fn call(&mut self, request: &Request, out: &mut Outgoing) {
         let line = call_line(request, self.view().tables());
         match self.run.call() {

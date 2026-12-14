@@ -50,17 +50,19 @@ fn checked_runs_on_one_host_share_one_profile() {
         .join("../../Documentation/examples");
     let script = load_checked(&dir.join("hello.fipe")).unwrap();
     let mut host = Host::new(Policy::new(&dir, &[]).unwrap());
-    let cell = &host.profiles[SourceProfile::Legacy as usize];
+    let cell = &host.offers_by_source[SourceProfile::Legacy as usize];
     assert!(cell.get().is_none());
     let (first, exit) = host.run(&script, &mut io::empty(), None);
     assert_eq!(exit, 0);
-    let cell = &host.profiles[SourceProfile::Legacy as usize];
+    let cell = &host.offers_by_source[SourceProfile::Legacy as usize];
     let built = Rc::clone(cell.get().unwrap());
     let (second, again) = host.run(&script, &mut io::empty(), None);
     assert_eq!(again, 0);
-    let cell = &host.profiles[SourceProfile::Legacy as usize];
+    let cell = &host.offers_by_source[SourceProfile::Legacy as usize];
     assert!(Rc::ptr_eq(&built, cell.get().unwrap()));
-    assert!(host.profiles[1..].iter().all(|cell| cell.get().is_none()));
+    assert!(host.offers_by_source[1..]
+        .iter()
+        .all(|cell| cell.get().is_none()));
     let (first, second) = (first.unwrap(), second.unwrap());
     assert_eq!(first.success, second.success);
     assert_eq!(first.success, b"12\n");
@@ -68,7 +70,7 @@ fn checked_runs_on_one_host_share_one_profile() {
 
 #[test]
 fn an_interface_that_does_not_bind_is_checked_again_cold() {
-    // Model a forged cache entry that `Profile::new` would refuse.
+    // Model a forged cache entry that `Offers::new` would refuse.
     // The binder accepts only the freshly checked declarations.
     let mut declarations = Declarations::new();
     declarations
@@ -81,7 +83,7 @@ fn an_interface_that_does_not_bind_is_checked_again_cold() {
     let members = cold.members().len();
     let bind = |checked_declarations: CheckedDeclarations| {
         if checked_declarations.members().len() == members {
-            Host::profile(checked_declarations)
+            Host::offers(checked_declarations)
         } else {
             Err(RunError::InvalidProfile { selector: 0 })
         }

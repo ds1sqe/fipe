@@ -2,13 +2,13 @@
 //! real machine, its reply of the declared shape.
 use crate::{environment, Host};
 use fipe_base::{
-    meter::{ProfileLimits, RunError},
+    meter::{OfferLimits, RunError},
     token::Span,
 };
 use fipe_embed::embed::{Reply, Request};
 use fipe_hir::hir::{self, Tables};
 use fipe_host_contract::{
-    profile::{Entry, Invocation, Profile, Transport},
+    offers::{Invocation, Offer, Offers, Transport},
     CheckedDeclarations,
 };
 use fipe_host_runtime::work::Site;
@@ -24,7 +24,7 @@ use std::{
 
 /// One std member's implementation: the `namespace.label` it answers,
 /// its transport on the checked path and its body. The legacy
-/// [`Host::answer`] and the checked [`Host::profile`] both dispatch
+/// [`Host::answer`] and the checked [`Host::offers`] both dispatch
 /// through this table, so each member has one body.
 struct Member {
     key: &'static str,
@@ -185,7 +185,7 @@ type EnvBody =
     fn(&environment::Environment, &Invocation<'_>) -> Result<Value, String>;
 
 /// The `environment` members, by `namespace.label`. Only
-/// [`Host::profile`] binds them, each as `Value`: [`Host::answer`] and
+/// [`Host::offers`] binds them, each as `Value`: [`Host::answer`] and
 /// [`Host::data_members`] read [`MEMBERS`] alone, so the legacy and
 /// native routes still have no `environment` member.
 const ENV_MEMBERS: &[(&str, EnvBody)] = &[
@@ -260,25 +260,25 @@ impl Host {
         })
     }
 
-    /// Build the std host's handler table from `checked_declarations`.
-    /// Each external declaration whose `namespace.label` this host
-    /// implements gets an entry with its transport. It dispatches to the
-    /// same body as [`Host::answer`].
+    /// Build the std host's offers from `checked_declarations`. For each
+    /// external declaration whose `namespace.label` this host implements,
+    /// the offer specifies its transport and dispatches to the same body
+    /// as [`Host::answer`].
     ///
-    /// [`Profile::new`] takes ownership of the checked declarations.
-    /// Handlers capture only their table row, so the profile is `'static`
-    /// and takes a `Host` at each dispatch. Pass [`crate::checked_declarations`]
-    /// for the std host. Additional members get no entry. A run that
-    /// reaches one is refused with `MissingMember`. Only this table binds
-    /// the `environment` members, which answer from [`Host::with_environment`].
+    /// [`Offers::new`] takes ownership of the checked declarations.
+    /// Handlers capture only their table row, so the offers are `'static`
+    /// and take a `Host` at each dispatch. Pass [`crate::checked_declarations`]
+    /// for the std host. A run that reaches an additional member without an
+    /// offer is refused with `MissingMember`. Only this method offers the
+    /// `environment` members, which answer from [`Host::with_environment`].
     ///
     /// # Errors
-    /// Returns the errors of [`Profile::new`]. The std declarations pass
+    /// Returns the errors of [`Offers::new`]. The std declarations pass
     /// these checks.
-    pub fn profile(
+    pub fn offers(
         checked_declarations: CheckedDeclarations,
-    ) -> Result<Profile<'static, Self, Reply>, RunError> {
-        let entries = checked_declarations
+    ) -> Result<Offers<'static, Self, Reply>, RunError> {
+        let offer_rows = checked_declarations
             .members()
             .iter()
             .enumerate()
@@ -293,7 +293,7 @@ impl Host {
                 }
                 let key = format!("{namespace}.{}", source.member.name);
                 if let Some(member) = find(&key) {
-                    return Some(Entry::new(
+                    return Some(Offer::new(
                         checked_declarations.declaration(selector)?,
                         member.transport,
                         move |host: &mut Self, invocation: Invocation<'_>| {
@@ -303,7 +303,7 @@ impl Host {
                 }
                 let &(_, body) =
                     ENV_MEMBERS.iter().find(|(row, _)| *row == key)?;
-                Some(Entry::new(
+                Some(Offer::new(
                     checked_declarations.declaration(selector)?,
                     Transport::Value,
                     move |host: &mut Self, invocation: Invocation<'_>| {
@@ -314,7 +314,7 @@ impl Host {
                 ))
             })
             .collect();
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
     }
 
     /// Answer a checked call by its member's body. While the output

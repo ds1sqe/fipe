@@ -1,8 +1,8 @@
 //! The host pairs linked scalar providers with their declarations offline.
 use fipe::{
     admit::{
-        CheckedMachine, Executable, CheckedDeclarations, Limits, ProducerLimits, Profile,
-        ProfileLimits, RunLimits,
+        CheckedMachine, Executable, CheckedDeclarations, Limits, ProducerLimits, Offers,
+        OfferLimits, RunLimits,
     },
     check,
     decl::Declarations,
@@ -66,9 +66,9 @@ fn paired<'a>(
     Ok(provider)
 }
 
-/// Run `source` on the checked path. Only the members in `bound` get an
-/// entry, and each entry borrows this exact provider; a run that reaches any
-/// other member is refused before any callback.
+/// Run `source` with offers for just the members in `bound`. Each handler
+/// borrows this provider. Admission refuses a run that can reach any
+/// other member before a callback can run.
 fn execute(provider: &Provider<'_>, source: &str, bound: &[&str]) -> Result<Value, String> {
     let mut declarations = Declarations::new();
     provider
@@ -76,10 +76,10 @@ fn execute(provider: &Provider<'_>, source: &str, bound: &[&str]) -> Result<Valu
         .map_err(|error| error.to_string())?;
     let checked_declarations = CheckedDeclarations::check(&declarations, &[], Limits::default())
         .map_err(|error| format!("interface: {error:?}"))?;
-    let entries = provider
+    let offer_rows = provider
         .bind(&checked_declarations, bound)
         .map_err(|error| error.to_string())?;
-    let profile = Profile::new(checked_declarations, entries, ProfileLimits::default())
+    let offers = Offers::new(checked_declarations, offer_rows, OfferLimits::default())
         .map_err(|error| format!("profile: {error:?}"))?;
     let report = Executable::check_script(
         source,
@@ -95,14 +95,14 @@ fn execute(provider: &Provider<'_>, source: &str, bound: &[&str]) -> Result<Valu
         .into_executable()
         .ok_or_else(|| "check: the script has diagnostics".to_owned())?;
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(Rc::new(profile), Some(10_000));
+    let mut machine = CheckedMachine::new(Rc::new(offers), Some(10_000));
     machine
         .begin(&code, limits)
         .map_err(|error| format!("refused: {error:?}"))?;
     loop {
         match machine.next_stop(limits).map_err(|error| format!("{error:?}"))? {
             Stop::Request(_) => {
-                // Bound entries ignore the dispatched host value.
+                // The handlers borrow the provider and ignore the host passed at dispatch.
                 let (call, result) = machine
                     .dispatch(&mut (), limits)
                     .map_err(|error| format!("{error:?}"))?

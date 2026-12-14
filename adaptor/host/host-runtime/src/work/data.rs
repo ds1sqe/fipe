@@ -6,7 +6,7 @@ use crate::data::{
     FieldId, FieldSchema, MetadataKind, MetadataLimits, MetadataSubject,
     SchemaObservation,
 };
-use fipe_host_contract::profile::CallId;
+use fipe_host_contract::offers::CallId;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct MetadataAssociation {
     pub(super) execution: ResourceDomain,

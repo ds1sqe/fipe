@@ -202,16 +202,16 @@ fn checked_run_of_sort_fold_and_native_call_results_matches_the_machine() {
                 Limits::default(),
             )
             .unwrap();
-        let profile = Rc::new(
-            crate::admit::profile::Profile::<(), crate::embed::Reply>::new(
+        let offers = Rc::new(
+            crate::admit::offers::Offers::<(), crate::embed::Reply>::new(
                 checked_declarations,
                 Vec::new(),
-                crate::admit::ProfileLimits::default(),
+                crate::admit::OfferLimits::default(),
             )
             .unwrap(),
         );
         let mut owner =
-            super::super::super::runtime::CheckedMachine::new(profile, fuel);
+            super::super::super::runtime::CheckedMachine::new(offers, fuel);
         (expected, owner.run(code, RunLimits::default()))
     };
     // Fuel parity is checked inside the runtime module; its machine is

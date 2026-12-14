@@ -1,8 +1,8 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use fipe::{
     admit::{
-        CheckedMachine, CheckedSession, Entry, CheckedDeclarations, Limits,
-        ProducerLimits, Profile, ProfileLimits, RunLimits, Transport,
+        CheckedMachine, CheckedSession, Offer, CheckedDeclarations, Limits,
+        ProducerLimits, Offers, OfferLimits, RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -135,13 +135,13 @@ fn other_witness() -> ResourceType {
         .iter()
         .position(|source| source.member.name == "other")
         .unwrap();
-    let entry = Entry::new(
+    let offer = Offer::new(
         checked_declarations.declaration(selector).unwrap(),
         Transport::Value,
         |(), mut call| call.pending_resource_type().unwrap(),
     );
-    let profile =
-        Profile::new(checked_declarations, vec![entry], ProfileLimits::default()).unwrap();
+    let offers =
+        Offers::new(checked_declarations, vec![offer], OfferLimits::default()).unwrap();
     let mut session = CheckedSession::new(
         declarations(),
         check::Options::default(),
@@ -154,7 +154,7 @@ fn other_witness() -> ResourceType {
     };
     let code = report.unwrap().into_executable().unwrap();
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(Rc::new(profile), Some(100_000));
+    let mut machine = CheckedMachine::new(Rc::new(offers), Some(100_000));
     assert!(matches!(
         machine.run(&code, limits).unwrap(),
         Outcome::Request(_)

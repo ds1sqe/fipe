@@ -71,7 +71,7 @@ pub enum Refusal {
     Setup,
     Association,
     Input,
-    /// The run can reach a member the profile has no entry for.
+    /// The run can reach a declaration the host does not offer.
     Member,
     Range,
     Stale,

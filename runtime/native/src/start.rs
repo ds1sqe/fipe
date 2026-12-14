@@ -5,10 +5,10 @@
 //! whose stack (`FIPE_STACK` bytes, 256 MiB by default) holds its
 //! recursion. The budget is `FIPE_BUDGET` units, unbounded when unset.
 //! Without a host pipe the std host answers in the process (`host`), as
-//! `fipe run` does: the whole run is admitted against its profile
-//! before any handler, input read or generated code, the standard input
-//! is host input when the last line takes it, and the output follows
-//! the std host's sink policy and exit codes.
+//! in `fipe run`. Admission checks the whole run against the host's offers
+//! before any handler, input read or generated code runs. Standard input
+//! supplies the last line when it takes input. Output and exit codes follow
+//! the std host's sink policy.
 use crate::{
     host::Host,
     ops::{self, State},

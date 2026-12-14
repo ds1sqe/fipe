@@ -10,8 +10,8 @@
 mod common;
 
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
-    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunBound,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
+    Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunBound,
     RunError, RunLimits, Transport,
 };
 use fipe::{
@@ -60,12 +60,12 @@ fn prepared() -> Prepared {
     .unwrap()
 }
 
-fn profile() -> Rc<Profile<'static, Host, Reply>> {
+fn offers() -> Rc<Offers<'static, Host, Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
-    let entries = (0..checked_declarations.members().len())
+    let offer_rows = (0..checked_declarations.members().len())
         .map(|selector| {
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 |host: &mut Host, call: Invocation<'_>| {
@@ -76,7 +76,7 @@ fn profile() -> Rc<Profile<'static, Host, Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -187,7 +187,7 @@ fn assert_known_limit(
         "{:?}",
         report.diagnostics()
     );
-    let mut machine = CheckedMachine::new(profile(), Some(FUEL));
+    let mut machine = CheckedMachine::new(offers(), Some(FUEL));
     let mut host = Host::default();
     let ran =
         drive(&mut machine, &mut host, &report.into_executable().unwrap());
@@ -201,7 +201,7 @@ fn assert_known_limit(
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile(), Some(FUEL));
+    let mut machine = CheckedMachine::new(offers(), Some(FUEL));
     let mut host = Host::default();
     let mut entry = |text: &str| {
         let Outcome::Done(report) = session.line(text) else {

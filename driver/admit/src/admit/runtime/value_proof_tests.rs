@@ -47,10 +47,8 @@ fn internal_scalar_and_constructor_failures_without_input_are_value_proofs() {
         } else {
             program.constants[0] = Value::text("wrong");
         }
-        let mut owner = CheckedMachine::new(
-            super::test_host::profile(&[], &[], None),
-            None,
-        );
+        let mut owner =
+            CheckedMachine::new(super::test_host::offers(&[], &[], None), None);
         let error = owner
             .begin(&code, super::super::RunLimits::default())
             .unwrap_err();

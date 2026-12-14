@@ -65,7 +65,7 @@ pub enum Host {
         failed: bool,
     },
     /// The std host, its output streamed to stdout and stderr, and the
-    /// machine over its profile's handler table.
+    /// machine that uses the host's offers.
     Std(Box<fipe_host::Host>, Box<Machine>),
 }
 
@@ -76,8 +76,8 @@ impl Host {
     ///
     /// # Errors
     /// When a write root cannot be resolved, a Standard argument is not
-    /// UTF-8 or exceeds the environment's limits, or the profile does
-    /// not bind.
+    /// UTF-8 or exceeds the environment's limits, or the host cannot
+    /// build its offers.
     pub fn open(
         profile: SourceProfile,
         store: Option<&dyn Store>,
@@ -113,7 +113,7 @@ impl Host {
         };
         let host = host.streaming(io::stdout(), io::stderr());
         let table =
-            fipe_host::Host::profile(profile.checked_declarations(store))
+            fipe_host::Host::offers(profile.checked_declarations(store))
                 .map_err(|error| format!("the std profile: {error:?}"))?;
         let machine = CheckedMachine::new(Rc::new(table), None);
         Ok(Self::Std(Box::new(host), Box::new(machine)))
@@ -259,8 +259,8 @@ fn standard() -> Result<Environment, String> {
 
 #[cfg(test)]
 impl Host {
-    /// A host no call reaches, for the state of a test that makes none:
-    /// a pipe over `/dev/null`, so no profile is bound.
+    /// Tests without calls use a pipe over `/dev/null`. No host offers
+    /// are needed.
     pub fn unreached() -> Self {
         let null =
             || OpenOptions::new().read(true).write(true).open("/dev/null");

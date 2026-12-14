@@ -1,8 +1,8 @@
 //! Guarded execution error and locator boundary. No executable indexes are permits.
 use super::{
     input::{AcquireError, InputDescriptor},
+    offers::{CallId, Dispatched, Invocation, Offers},
     producer::{Catalog, CheckedWithdrawal, Executable},
-    profile::{CallId, Dispatched, Invocation, Profile},
 };
 use crate::meter::{transfer::TransferMeter, Locator, RunError, RunMeter};
 use crate::{
@@ -116,10 +116,10 @@ impl<'call> ExternalCall<'call> {
 }
 
 /// Original VM state and the authentic owners of its installed body map.
-/// Every run entry is admitted against one immutable [`Profile`] first.
+/// Admission checks each run against an immutable set of [`Offers`].
 pub struct CheckedMachine<'binding, H, R> {
     pub(super) machine: crate::vm::Machine,
-    profile: Rc<Profile<'binding, H, R>>,
+    offers: Rc<Offers<'binding, H, R>>,
     installed: Option<Installed<'binding, H, R>>,
     owed: Option<OwedCall<'binding, H, R>>,
     /// The owner identity every `CallId` of this machine carries.
@@ -138,10 +138,10 @@ struct Installed<'binding, H, R> {
     catalog: Rc<Catalog>,
     bodies: Vec<Rc<Catalog>>,
     run: u64,
-    /// The profile this run was admitted against, and its epoch.
-    profile: Rc<Profile<'binding, H, R>>,
+    /// The offers used to admit this run and their epoch.
+    offers: Rc<Offers<'binding, H, R>>,
     epoch: u64,
-    /// Admitted Host declaration -> profile selector.
+    /// Each admitted host declaration paired with its offer selector.
     hosts: Vec<(usize, usize)>,
     /// For a run an external engine executes: each direct call site of an
     /// admitted Host declaration.
@@ -150,8 +150,8 @@ struct Installed<'binding, H, R> {
     natives: Vec<usize>,
     /// Generic scalar transports the gate could only check at the actual call.
     deferred: Vec<Deferred>,
-    /// The admitted input and every accepted callable-carrying reply with
-    /// its owed result type: the live roots a profile replacement re-proves.
+    /// Replacing offers rechecks these live roots. They include the input
+    /// and each accepted reply carrying a callable, with its owed type.
     input: Option<Value>,
     replies: Vec<(Value, crate::hir::Type)>,
     facts: Option<Rc<super::graph::EntryFacts>>,
@@ -191,14 +191,14 @@ impl<'binding, H, R> Installed<'binding, H, R> {
     fn bare(
         code: Executable,
         bodies: Vec<Rc<Catalog>>,
-        profile: Rc<Profile<'binding, H, R>>,
+        offers: Rc<Offers<'binding, H, R>>,
     ) -> Self {
         Self {
             catalog: Rc::clone(&code.0.catalog),
             bodies,
             code,
             run: 0,
-            profile,
+            offers,
             epoch: 0,
             hosts: Vec::new(),
             external: None,
@@ -233,7 +233,7 @@ struct OwedCall<'binding, H, R> {
     call: CallId,
     request: Request,
     declaration: usize,
-    profile: Rc<Profile<'binding, H, R>>,
+    offers: Rc<Offers<'binding, H, R>>,
     selector: usize,
     deferred: Vec<Deferred>,
     dispatched: bool,
@@ -462,18 +462,18 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
 
     pub(super) fn transfer_import(
         run: &super::transfer::source::Run,
-        profile: Rc<Profile<'binding, H, R>>,
+        offers: Rc<Offers<'binding, H, R>>,
         fuel: Option<u64>,
         meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
         meter.observe(|meter| {
-            Self::transfer_import_using(run, profile, fuel, meter)
+            Self::transfer_import_using(run, offers, fuel, meter)
         })
     }
 
     fn transfer_import_using(
         run: &super::transfer::source::Run,
-        profile: Rc<Profile<'binding, H, R>>,
+        offers: Rc<Offers<'binding, H, R>>,
         fuel: Option<u64>,
         meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
@@ -495,7 +495,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             bodies.push(Rc::clone(owner));
         }
         meter.allocation::<usize>(2)?;
-        let mut machine = Self::new(profile, fuel);
+        let mut machine = Self::new(offers, fuel);
         transfer_install(&mut machine.machine, run, meter)?;
         meter.edges(4)?;
         let resources = run.code.program.tables.borrow().has_resources;
@@ -505,7 +505,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             catalog: Rc::clone(&run.catalog),
             bodies,
             run: 0,
-            profile: Rc::clone(&machine.profile),
+            offers: Rc::clone(&machine.offers),
             epoch: 0,
             hosts: Vec::new(),
             external: None,
@@ -532,7 +532,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             &run_meter,
         )?;
         let _bindings = machine.prove_retained(
-            &machine.profile,
+            &machine.offers,
             &prepared,
             roots,
             None,
@@ -600,7 +600,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     pub(super) fn restore_using(
         run: &super::transfer::source::Run,
         code: &Executable,
-        profile: Rc<Profile<'binding, H, R>>,
+        offers: Rc<Offers<'binding, H, R>>,
         fuel: Option<u64>,
         meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
@@ -635,7 +635,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         meter.grow(&mut pending, run.initialized.len())?;
         pending.extend(run.initialized.iter().map(|done| !done));
         meter.allocation::<usize>(2)?;
-        let mut machine = Self::new(profile, fuel);
+        let mut machine = Self::new(offers, fuel);
         transfer_install(&mut machine.machine, run, meter)?;
         meter.edges(4)?;
         machine.installed = Some(Installed {
@@ -643,7 +643,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             catalog: Rc::clone(&run.catalog),
             bodies,
             run: 0,
-            profile: Rc::clone(&machine.profile),
+            offers: Rc::clone(&machine.offers),
             epoch: 0,
             hosts: Vec::new(),
             external: None,
@@ -680,7 +680,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             }
         }
         let _bindings = machine.prove_retained(
-            &machine.profile,
+            &machine.offers,
             &prepared,
             roots,
             None,
@@ -693,15 +693,12 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         Ok(machine)
     }
 
-    /// An idle machine over `profile`; `fuel` is the ordinary VM budget.
+    /// An idle machine with `offers` and the ordinary VM budget `fuel`.
     #[must_use]
-    pub fn new(
-        profile: Rc<Profile<'binding, H, R>>,
-        fuel: Option<u64>,
-    ) -> Self {
+    pub fn new(offers: Rc<Offers<'binding, H, R>>, fuel: Option<u64>) -> Self {
         Self {
             machine: crate::vm::Machine::new(fuel),
-            profile,
+            offers,
             installed: None,
             owed: None,
             identity: Rc::new(()),
@@ -729,7 +726,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     const fn spent(&self, _: &RunMeter) {}
 
     /// Authenticate source and index reuse before the original scratch join.
-    /// Graph/profile/event proof must still accept before this plan is installed.
+    /// Installation still requires the graph, offers and event checks to pass.
     /// A new run selects the newest compatible catalog of `code`.
     fn prepare_code(
         &self,
@@ -932,7 +929,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             .callables,
         );
         let (hosts, natives, deferred) = self.prove_retained(
-            &self.profile,
+            &self.offers,
             &prepared,
             roots,
             shape
@@ -947,7 +944,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let catalog = Rc::clone(&installed.catalog);
         let coverage = installed.coverage.as_ref().map(Rc::clone);
         let epoch = installed.epoch
-            + u64::from(!Rc::ptr_eq(&installed.profile, &self.profile));
+            + u64::from(!Rc::ptr_eq(&installed.offers, &self.offers));
         meter.edges(6 + usize::from(input.is_some()))?;
         let ready = prepared.finish(&natives, &meter)?;
         self.spent(&meter);
@@ -964,7 +961,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             catalog,
             bodies,
             run: self.runs,
-            profile: Rc::clone(&self.profile),
+            offers: Rc::clone(&self.offers),
             epoch,
             hosts,
             external: None,
@@ -1060,7 +1057,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             &meter,
         )?);
         let (hosts, natives, deferred) = self.prove(
-            &self.profile,
+            &self.offers,
             &prepared,
             roots,
             input.as_ref(),
@@ -1081,7 +1078,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             && match code.2.map(|proof| proof.ingress) {
                 Some(Ingress::Ordinary) => true,
                 Some(Ingress::Data) => {
-                    self.profile.data_bindings(&hosts, &meter)?
+                    self.offers.data_bindings(&hosts, &meter)?
                 }
                 _ => false,
             };
@@ -1100,7 +1097,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let (_program, bodies, code) = ready.install(&mut self.machine);
         self.machine.ordinary_resources = ordinary;
         let epoch = match &self.installed {
-            Some(old) if Rc::ptr_eq(&old.profile, &self.profile) => old.epoch,
+            Some(old) if Rc::ptr_eq(&old.offers, &self.offers) => old.epoch,
             Some(old) => old.epoch + 1,
             None => 0,
         };
@@ -1113,7 +1110,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             bodies,
             code,
             run: self.runs,
-            profile: Rc::clone(&self.profile),
+            offers: Rc::clone(&self.offers),
             epoch,
             hosts,
             external,
@@ -1173,7 +1170,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// prepared entries and the roots, and bind every reached requirement.
     fn prove<'a>(
         &'a self,
-        profile: &Profile<'binding, H, R>,
+        offers: &Offers<'binding, H, R>,
         prepared: &'a super::machine::PreparedProgram,
         mut roots: super::graph::InputRoots<'a>,
         input: Option<&'a Value>,
@@ -1195,7 +1192,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 .callables,
             );
             return self.prove_retained(
-                profile,
+                offers,
                 prepared,
                 roots,
                 Some((root, input)),
@@ -1231,7 +1228,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 meter,
             )?;
             self.check_join_coverage(prepared, &trace, meter)?;
-            let bindings = Self::prove_calls(profile, prepared, &trace, meter)?;
+            let bindings = Self::prove_calls(offers, prepared, &trace, meter)?;
             // A definite refusal above wins; otherwise an unmodeled walk refuses
             // here, before any caller can install or run the plan.
             if let Some(at) = trace.first_incomplete(program, meter)? {
@@ -1259,7 +1256,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
 
     fn prove_retained<'a>(
         &'a self,
-        profile: &Profile<'binding, H, R>,
+        offers: &Offers<'binding, H, R>,
         prepared: &'a super::machine::PreparedProgram,
         mut roots: super::graph::InputRoots<'a>,
         entry: Option<(&'a Value, Option<&'a Value>)>,
@@ -1320,7 +1317,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         if let Some(coverage) = proof.coverage {
             transfer_check_coverage(program, &references, coverage, meter)?;
         }
-        let bindings = Self::prove_calls(profile, prepared, &trace, meter)?;
+        let bindings = Self::prove_calls(offers, prepared, &trace, meter)?;
         let incomplete = if entry.is_some() {
             trace.first_incomplete(program, meter)?
         } else {
@@ -1420,11 +1417,11 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 machine: Rc::clone(&self.identity),
                 run: installed.run,
                 request: self.requests,
-                profile: installed.epoch,
+                offers: installed.epoch,
             },
             request: request.clone(),
             declaration: *declaration,
-            profile: Rc::clone(&installed.profile),
+            offers: Rc::clone(&installed.offers),
             selector,
             deferred,
             dispatched: false,
@@ -1501,9 +1498,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let (parameters, result, meanings) =
             super::machine::pending_shape(&self.machine)
                 .ok_or(RunError::InvalidContract { at })?;
-        let profile = Rc::clone(&owed.profile);
-        let entry = profile
-            .entry(owed.selector, &meter)?
+        let offers = Rc::clone(&owed.offers);
+        let offer = offers
+            .offer(owed.selector, &meter)?
             .ok_or(RunError::InvalidContract { at })?;
         let program = self
             .machine
@@ -1541,7 +1538,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 )
             }
         };
-        let result = entry.invoke(
+        let result = offer.invoke(
             host,
             Invocation {
                 declaration: owed.declaration,
@@ -1632,11 +1629,11 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             | RunError::InvalidInputReference { .. } => RunError::InvalidReply,
             other => other,
         })?;
-        // New reply code runs after the owed call retires, so it binds to
-        // the run's current profile, not to the owed call's original one.
+        // New reply code runs after the owed call retires. It therefore
+        // uses the current offers even if the call used earlier ones.
         let (hosts, natives, deferred) = self
             .prove(
-                &installed.profile,
+                &installed.offers,
                 &prepared,
                 roots,
                 installed.input.as_ref(),
@@ -1741,7 +1738,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// `InvalidCall` for a stale, foreign, undispatched or already replied
     /// call; `InvalidReply` for a reply of the wrong kind, shape or domain;
     /// the admission refusals of a callable the reply carries. Every refusal
-    /// leaves the waiting call, the owed call, the profile and fuel intact.
+    /// leaves the waiting call, the owed call, the offers and fuel intact.
     pub fn answer(
         &mut self,
         call: &CallId,
@@ -1835,7 +1832,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// of that kind, which carries no code); then `read` is
     /// called exactly once with the spot's [`InputDescriptor`]; then the
     /// complete gate of [`Self::run_with_input`] proves the actual value
-    /// against the current source and profile and commits the run.
+    /// against the current source and offers and commits the run.
     ///
     /// A run whose last line takes no input is [`Self::run`], and `read`
     /// is never called. A source revision published or withdrawn while
@@ -2008,9 +2005,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 });
             }
         }
-        let entry = installed
-            .profile
-            .entry(selector, &meter)?
+        let offer = installed
+            .offers
+            .offer(selector, &meter)?
             .ok_or(RunError::InvalidContract { at })?;
         let machine = &self.machine;
         let mut project = |path: &[crate::value::resource::ResourceStep]| {
@@ -2021,7 +2018,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 &meter,
             )
         };
-        let reply = entry.invoke(
+        let reply = offer.invoke(
             host,
             Invocation {
                 declaration: call.declaration,
@@ -2084,7 +2081,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             &meter,
         )?);
         self.prove(
-            &self.profile,
+            &self.offers,
             &prepared,
             roots,
             placeholder.as_ref(),
@@ -2099,8 +2096,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// effect. The owed call, dispatched or not, is dropped: its `CallId`
     /// is stale from now on, and a late reply to it is `InvalidCall`. The
     /// machine is no longer paused, so a checked withdrawal is accepted.
-    /// Nothing else changes: globals, module inits, lines, charges, the
-    /// profile and the installed code stay.
+    /// Globals, module initializations, lines, charges, offers and
+    /// installed code all stay unchanged.
     ///
     /// Returns true when a run was abandoned. False, as for the ordinary
     /// Machine, leaves an already queued terminal stop intact; consume it
@@ -2161,37 +2158,37 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         })
     }
 
-    /// Replace the profile later runs, requests and reply code bind to.
+    /// Replace the offers used for later runs, requests and reply code.
     ///
-    /// Between runs, `profile` is simply taken; the next run is proved
-    /// against it. An ended run with its terminal result still queued counts
-    /// as between runs: replacement needs no re-proof, although
+    /// Between runs the machine installs `offers` immediately and checks
+    /// the next run against them. A run with a queued terminal result
+    /// has ended, so replacement requires no further check. In that state
     /// [`Self::withdraw`] still returns [`RunError::RunPaused`] until
-    /// [`Self::next_stop`] consumes that result.
-    /// A run is paused from [`Self::begin`] until it ends, even when no call
-    /// is owed and no stop is queued. A paused run is first re-proved, purely,
-    /// against `profile`: the graph its admission traced from the entries, its
-    /// input and every accepted callable-carrying reply, over the current
-    /// Machine. That graph contains everything the run can still reach.
-    /// On acceptance the run's bindings move to `profile` and its epoch
-    /// advances; an owed call, dispatched or not, keeps its `CallId` and its
-    /// original binding until it retires.
+    /// [`Self::next_stop`] consumes the result.
+    ///
+    /// A run is paused from [`Self::begin`] until it ends, even without an
+    /// owed call or queued stop. Before replacing offers, the machine
+    /// rechecks the graph traced from the run's entries, its input and
+    /// each accepted reply carrying a callable. This covers everything
+    /// still reachable. Success advances the epoch and installs the new
+    /// offers. An owed call keeps its original handler and `CallId` until
+    /// it retires, even if it has yet to be dispatched.
     ///
     /// # Errors
     /// The graph refusals of `begin` (`MissingMember`,
     /// `IncompatibleInterface`, `UnsupportedTransport`, `Incomplete`,
-    /// `LimitExceeded`, ...). A refusal leaves the Machine, the owed call, the profile, the
-    /// epoch and the run's bindings unchanged.
-    pub fn replace_profile(
+    /// `LimitExceeded`, ...). Refusal preserves the machine, the owed
+    /// call, the offers, the epoch and the run's bindings.
+    pub fn replace_offers(
         &mut self,
-        profile: Rc<Profile<'binding, H, R>>,
+        offers: Rc<Offers<'binding, H, R>>,
         limits: super::RunLimits,
     ) -> Result<(), RunError> {
         let paused = !super::machine::idle(&self.machine)
             && (super::machine::waiting(&self.machine)
                 || super::machine::stop_ready(&self.machine));
         let Some(installed) = self.installed.as_ref().filter(|_| paused) else {
-            self.profile = profile;
+            self.offers = offers;
             return Ok(());
         };
         let meter = Rc::new(RunMeter::new(limits));
@@ -2250,11 +2247,11 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             })?;
             roots.callables.extend(found.callables);
         }
-        // Natives are intrinsic, not profile members: the installed table
-        // stays. Only Host bindings and their transports move.
+        // The installed table of intrinsic natives stays in place.
+        // Only host offers and their transports change.
         let (hosts, _, deferred) = self
             .prove(
-                &profile,
+                &offers,
                 &prepared,
                 roots,
                 installed.input.as_ref(),
@@ -2275,9 +2272,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         self.machine.ordinary_resources = false;
         installed.hosts = hosts;
         installed.deferred = deferred;
-        installed.profile = Rc::clone(&profile);
+        installed.offers = Rc::clone(&offers);
         installed.epoch += 1;
-        self.profile = profile;
+        self.offers = offers;
         Ok(())
     }
 
@@ -2295,7 +2292,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// `RunPaused` while a run is in progress, even with no owed call or
     /// queued stop. Paused code may still reach the line. Even after the run
     /// ends, a queued terminal result must be consumed with [`Self::next_stop`]
-    /// before withdrawal; [`Self::replace_profile`] already accepts a
+    /// before withdrawal; [`Self::replace_offers`] already accepts a
     /// replacement without re-proof in that state. Every refusal leaves the
     /// machine unchanged.
     pub fn withdraw(
@@ -2457,7 +2454,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn prove_calls<'trace>(
-        profile: &Profile<'binding, H, R>,
+        offers: &Offers<'binding, H, R>,
         prepared: &super::machine::PreparedProgram,
         trace: &'trace super::graph::Trace<'_>,
         meter: &Rc<RunMeter>,
@@ -2622,7 +2619,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                     at,
                 )?
             };
-            let target = profile.checked_declarations();
+            let target = offers.checked_declarations();
             let selector = crate::infer::interface::corresponding(
                 target,
                 &catalog.checked_declarations,
@@ -2649,10 +2646,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                     _ => invalid(),
                 }
             })?;
-            let entry = profile
-                .entry(selector, meter)?
+            let offer = offers
+                .offer(selector, meter)?
                 .ok_or(RunError::MissingMember { required, at })?;
-            if entry.transport() == super::profile::Transport::Scalar {
+            if offer.transport() == super::offers::Transport::Scalar {
                 for (position, ty) in shape
                     .parameters()
                     .iter()

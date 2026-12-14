@@ -36,15 +36,15 @@ fn value(session: &CheckedSession, report: &CheckedReport, expected: i64) {
             Limits::default(),
         )
         .unwrap();
-    let profile: crate::admit::Profile<'static, (), Reply> =
-        crate::admit::Profile::new(
+    let offers: crate::admit::Offers<'static, (), Reply> =
+        crate::admit::Offers::new(
             checked_declarations,
             Vec::new(),
-            crate::admit::ProfileLimits::default(),
+            crate::admit::OfferLimits::default(),
         )
         .unwrap();
     let mut machine =
-        crate::admit::CheckedMachine::new(Rc::new(profile), Some(100_000));
+        crate::admit::CheckedMachine::new(Rc::new(offers), Some(100_000));
     assert_eq!(
         machine.run(
             report.executable().unwrap(),
@@ -75,15 +75,15 @@ fn compile_limit_refusal_rolls_back_the_public_session_journal() {
             Limits::default(),
         )
         .unwrap();
-    let profile: crate::admit::Profile<'static, (), Reply> =
-        crate::admit::Profile::new(
+    let offers: crate::admit::Offers<'static, (), Reply> =
+        crate::admit::Offers::new(
             checked_declarations,
             Vec::new(),
-            crate::admit::ProfileLimits::default(),
+            crate::admit::OfferLimits::default(),
         )
         .unwrap();
     let mut machine =
-        crate::admit::CheckedMachine::new(Rc::new(profile), Some(100_000));
+        crate::admit::CheckedMachine::new(Rc::new(offers), Some(100_000));
     let lines = [
         "a = [1, 2, 3, 4, 5, 6, 7, 8]",
         "b = [a, a, a, a, a, a, a, a]",
@@ -438,15 +438,15 @@ fn failed_file_attempt_keeps_stored_values_and_later_written_members() {
             Limits::default(),
         )
         .unwrap();
-    let profile: super::super::Profile<'static, (), Reply> =
-        super::super::Profile::new(
+    let offers: super::super::Offers<'static, (), Reply> =
+        super::super::Offers::new(
             checked_declarations,
             Vec::new(),
-            super::super::ProfileLimits::default(),
+            super::super::OfferLimits::default(),
         )
         .unwrap();
     let mut machine =
-        super::super::CheckedMachine::new(Rc::new(profile), Some(100_000));
+        super::super::CheckedMachine::new(Rc::new(offers), Some(100_000));
     for line in [
         "type Leaf: Default { n: Integer = 5 }",
         "saved = 9\ng = u => (Leaf.default).n",

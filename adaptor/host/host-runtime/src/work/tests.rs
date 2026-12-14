@@ -80,9 +80,9 @@ fn all_checked_counter_overflows_preserve_state_and_followup_owed_call_terminate
 fn pending_witness_comes_through_the_invocation() {
     let (mut c, mut h, _peer, work) = started();
     let checked = c.prepare("work.stream \"a\"").unwrap();
-    // Dispatch alone: the entry reads the owed type from its Invocation.
+    // At dispatch the handler reads the owed type from its Invocation.
     let limits = RunLimits::default();
-    let mut machine = Machine::new(c.profile.clone(), Some(100_000));
+    let mut machine = Machine::new(c.offers.clone(), Some(100_000));
     assert!(matches!(
         machine.run(&checked.code, limits).unwrap(),
         Outcome::Request(_)
@@ -99,7 +99,7 @@ fn pending_witness_comes_through_the_invocation() {
     assert_eq!(alias.resource_type(), &witness);
     // A call whose result is no resource sees no witness.
     let wait = c.prepare("work.wait").unwrap();
-    let mut machine = Machine::new(c.profile.clone(), Some(100_000));
+    let mut machine = Machine::new(c.offers.clone(), Some(100_000));
     assert!(matches!(
         machine.run_with_input(&wait.code, work, limits).unwrap(),
         Outcome::Request(_)
@@ -160,7 +160,7 @@ fn fresh_session_nominal_types_refuse_original_work_before_admission() {
     let before = h.status(&w).unwrap();
     let mut fresh = Context::default();
     let checked = fresh.prepare("work.wait").unwrap();
-    let mut machine = Machine::new(fresh.profile.clone(), Some(100_000));
+    let mut machine = Machine::new(fresh.offers.clone(), Some(100_000));
     // The original Work is not the fresh session's nominal Work: the input
     // gate refuses it before any handler runs.
     assert!(matches!(

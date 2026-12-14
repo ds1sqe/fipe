@@ -1,13 +1,13 @@
 //! The external-engine seam, driven by a Core test engine: a plain
 //! `vm::Machine` runs `external_program()` and routes each Host request
 //! into `dispatch_external`. Results, refusals and the handler's view of
-//! each call equal `run_with_input_from` on the same profile.
+//! each call match `run_with_input_from` with the same offers.
 use super::{test_host::declarations, CheckedMachine, ExternalCall, RunError};
 use crate::infer::catalog::CheckedDeclarations;
 use crate::{
     admit::{
-        profile::{Entry, Invocation, Profile, Transport},
-        AcquireError, Executable, Limits, ProducerLimits, ProfileLimits,
+        offers::{Invocation, Offer, Offers, Transport},
+        AcquireError, Executable, Limits, OfferLimits, ProducerLimits,
         RunLimits,
     },
     embed::{Outcome, Reply, Request},
@@ -76,14 +76,14 @@ fn sleep(clock: &mut Clock, call: Invocation<'_>) -> Reply {
     })
 }
 
-fn profile(registered: &[&str]) -> Rc<Profile<'static, Clock, Reply>> {
+fn offers(registered: &[&str]) -> Rc<Offers<'static, Clock, Reply>> {
     let checked_declarations = CheckedDeclarations::check(
         &declarations(crate::library::time::DECLARATIONS),
         &[],
         Limits::default(),
     )
     .unwrap();
-    let entries = registered
+    let offer_rows = registered
         .iter()
         .map(|name| {
             let selector = checked_declarations
@@ -96,7 +96,7 @@ fn profile(registered: &[&str]) -> Rc<Profile<'static, Clock, Reply>> {
                 "sleep" => sleep,
                 other => panic!("no handler implements {other}"),
             };
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |clock: &mut Clock, call| {
@@ -112,7 +112,7 @@ fn profile(registered: &[&str]) -> Rc<Profile<'static, Clock, Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -150,7 +150,7 @@ fn shown(result: &Result<Value, Fault>, tables: &Tables) -> String {
 fn checked(code: &Executable, mut clock: Clock, input: Option<&Value>) -> Seen {
     let limits = RunLimits::default();
     let mut owner: Owner =
-        CheckedMachine::new(profile(&["wall_now", "sleep"]), None);
+        CheckedMachine::new(offers(&["wall_now", "sleep"]), None);
     let reads = Cell::new(0);
     let mut outcome = owner
         .run_with_input_from(code, limits, |_| {
@@ -195,7 +195,7 @@ fn external(
 ) -> Seen {
     let limits = RunLimits::default();
     let mut owner: Owner =
-        CheckedMachine::new(profile(&["wall_now", "sleep"]), None);
+        CheckedMachine::new(offers(&["wall_now", "sleep"]), None);
     let reads = Cell::new(0);
     let applied = owner
         .begin_external(code, limits, |_| {
@@ -294,7 +294,7 @@ fn forged_calls_are_refused_before_any_handler() {
     };
     // No external run: a fresh machine, then one begun on the VM.
     let mut owner: Owner =
-        CheckedMachine::new(profile(&["wall_now", "sleep"]), None);
+        CheckedMachine::new(offers(&["wall_now", "sleep"]), None);
     assert_eq!(owner.external_program().map(|_| ()), None);
     assert_eq!(
         owner
@@ -378,7 +378,7 @@ fn forged_calls_are_refused_before_any_handler() {
 #[test]
 fn the_gate_refuses_before_read_and_install() {
     let limits = RunLimits::default();
-    let mut owner: Owner = CheckedMachine::new(profile(&["sleep"]), None);
+    let mut owner: Owner = CheckedMachine::new(offers(&["sleep"]), None);
     let reads = Cell::new(0);
     let refused = owner.begin_external(&code(INPUT), limits, |_| {
         reads.set(reads.get() + 1);
@@ -435,7 +435,7 @@ fn the_admitted_program_is_the_one_for_native_emits() {
             })
             .unwrap();
         let mut owner: Owner =
-            CheckedMachine::new(profile(&["wall_now"]), None);
+            CheckedMachine::new(offers(&["wall_now"]), None);
         owner
             .begin_external(&code, RunLimits::default(), |_| Err(()))
             .unwrap();
@@ -491,7 +491,7 @@ fn for_native_keeps_the_checked_route_when_an_engine_writes_the_tables() {
     .unwrap();
     let refusal = unknown.for_native(&[], |_| ()).unwrap_err();
     let mut owner =
-        CheckedMachine::new(test_host::profile(modules, &["echo"], None), None);
+        CheckedMachine::new(test_host::offers(modules, &["echo"], None), None);
     owner
         .begin_external(&unknown, RunLimits::default(), |_| Err(()))
         .unwrap();
@@ -523,7 +523,7 @@ fn relay() -> Relay {
     .into_executable()
     .unwrap();
     let mut owner =
-        CheckedMachine::new(test_host::profile(modules, &["echo"], None), None);
+        CheckedMachine::new(test_host::offers(modules, &["echo"], None), None);
     owner
         .begin_external(&code, RunLimits::default(), |_| Err(()))
         .unwrap();
@@ -657,7 +657,7 @@ fn witnesses_are_projected_from_the_external_result() {
         .into_executable()
         .unwrap();
         let mut owner = CheckedMachine::new(
-            test_host::profile(modules, &[member], None),
+            test_host::offers(modules, &[member], None),
             None,
         );
         owner.begin_external(&code, limits, |_| Err(())).unwrap();

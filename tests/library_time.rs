@@ -1,8 +1,8 @@
 use fipe::{
     admit::{
-        CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
-        Invocation, Limits as InterfaceLimits, ProducerLimits, Profile,
-        ProfileLimits, RunError, RunLimits, Transport,
+        CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
+        Invocation, Limits as InterfaceLimits, Offer, OfferLimits, Offers,
+        ProducerLimits, RunError, RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -56,17 +56,17 @@ fn executable(text: &str, declarations: &Declarations) -> Executable {
     .unwrap_or_else(|error| panic!("{text}: {error:?}"))
 }
 
-fn profile(
+fn offers(
     declarations: &Declarations,
     names: &[&str],
-) -> Rc<Profile<'static, usize, Reply>> {
+) -> Rc<Offers<'static, usize, Reply>> {
     let checked_declarations = CheckedDeclarations::check(
         declarations,
         &[],
         InterfaceLimits::default(),
     )
     .unwrap();
-    let entries = names
+    let offer_rows = names
         .iter()
         .map(|name| {
             let selector = checked_declarations
@@ -74,7 +74,7 @@ fn profile(
                 .iter()
                 .position(|member| member.member.name == *name)
                 .unwrap();
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 |calls: &mut usize, _: Invocation<'_>| {
@@ -85,7 +85,7 @@ fn profile(
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -147,7 +147,7 @@ fn assert_cases(cases: &[(String, String)]) {
         );
         let code = executable(&text, &declarations);
         let mut machine =
-            CheckedMachine::new(profile(&declarations, &[]), Some(10_000_000));
+            CheckedMachine::new(offers(&declarations, &[]), Some(10_000_000));
         let outcome = machine.run(&code, RunLimits::default()).unwrap();
         let mut calls = 0;
         if matches!(outcome, Outcome::Request(_)) {
@@ -410,10 +410,8 @@ fn assert_missing_member(expression: &str, installed: &[&str]) {
     let declarations = declarations();
     let text = format!("use std.time\n{expression}");
     let code = executable(&text, &declarations);
-    let mut machine = CheckedMachine::new(
-        profile(&declarations, installed),
-        Some(10_000_000),
-    );
+    let mut machine =
+        CheckedMachine::new(offers(&declarations, installed), Some(10_000_000));
     let mut calls = 0;
     assert!(
         matches!(
@@ -453,12 +451,12 @@ fn absent_timer_group_refuses_before_any_call() {
 #[test]
 fn now_dispatches_to_the_original_monotonic_entry() {
     let declarations = declarations();
-    let profile = profile(&declarations, &["monotonic_now"]);
+    let offers = offers(&declarations, &["monotonic_now"]);
     for member in ["now", "monotonic_now"] {
         let text = format!("use std.time\ntime.{member} ()");
         let code = executable(&text, &declarations);
         let mut machine =
-            CheckedMachine::new(Rc::clone(&profile), Some(10_000_000));
+            CheckedMachine::new(Rc::clone(&offers), Some(10_000_000));
         assert!(matches!(
             machine.run(&code, RunLimits::default()).unwrap(),
             Outcome::Request(Request::Call { .. })
@@ -632,7 +630,7 @@ fn integer_refinements_keep_their_underlying_meaning() {
         );
         let code = executable(&text, &declarations);
         let mut machine =
-            CheckedMachine::new(profile(&declarations, &[]), Some(10_000_000));
+            CheckedMachine::new(offers(&declarations, &[]), Some(10_000_000));
         let result = machine.run(&code, RunLimits::default()).unwrap();
         assert!(
             matches!(result, Outcome::Done(Ok(Value::Record(v))) if v.constructor == 0 && v.fields.is_empty()),
@@ -701,7 +699,7 @@ fn error_constructors_keep_their_identity_on_all_four_paths() {
         assert_eq!(value, expected, "{path}");
     };
     let declarations = declarations();
-    let profile = profile(&declarations, &[]);
+    let offers = offers(&declarations, &[]);
     let module = parse(lex(&text)).unwrap();
     let unit = check::check(
         &module,
@@ -717,7 +715,7 @@ fn error_constructors_keep_their_identity_on_all_four_paths() {
     let code = executable(&text, &declarations);
     assert_result(
         "checked script",
-        CheckedMachine::new(Rc::clone(&profile), Some(10_000_000))
+        CheckedMachine::new(Rc::clone(&offers), Some(10_000_000))
             .run(&code, RunLimits::default())
             .unwrap(),
     );
@@ -731,7 +729,7 @@ fn error_constructors_keep_their_identity_on_all_four_paths() {
     )
     .unwrap();
     let mut machine = Machine::new(Some(10_000_000));
-    let mut checked_machine = CheckedMachine::new(profile, Some(10_000_000));
+    let mut checked_machine = CheckedMachine::new(offers, Some(10_000_000));
     for (index, entry) in entries.iter().enumerate() {
         let report =
             supply_time_files(session.line(entry), |r| session.reply(r));
@@ -784,7 +782,7 @@ fn wider_user_refinements_do_not_bypass_host_bounds() {
         let outcome = Machine::new(Some(10_000_000)).run(&check::program(&unit));
         assert!(matches!(outcome, Outcome::Done(Err(fipe::vm::Fault { reason: fipe::value::Reason::Failed { .. }, .. }))), "{text}: {outcome:?}");
         let code = executable(text, &declarations);
-        let mut machine = CheckedMachine::new(profile(&declarations, &[]), Some(10_000_000));
+        let mut machine = CheckedMachine::new(offers(&declarations, &[]), Some(10_000_000));
         let outcome = machine.run(&code, RunLimits::default()).unwrap();
         assert!(matches!(outcome, Outcome::Done(Err(fipe::vm::Fault { reason: fipe::value::Reason::Failed { .. }, .. }))), "{text}: {outcome:?}");
     }

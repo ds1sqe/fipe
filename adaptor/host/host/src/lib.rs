@@ -1,5 +1,5 @@
 //! The std host provides filesystem, environment and time operations under
-//! its [`Policy`]. [`Host::profile`] binds them to checked declarations.
+//! its [`Policy`]. [`Host::offers`] binds them to checked declarations.
 //! Drivers use [`Host::answer`] and [`Sink`] to handle requests and output.
 //! The `fipe-host-runner` crate loads scripts and runs them on this host.
 #![forbid(unsafe_code)]
@@ -24,7 +24,7 @@ pub use sink::{located, Sink};
 use fipe_base::meter::interface::Limits;
 use fipe_embed::embed::Reply;
 use fipe_hir::hir;
-use fipe_host_contract::{declarations, profile::Profile, CheckedDeclarations};
+use fipe_host_contract::{declarations, offers::Offers, CheckedDeclarations};
 use fipe_semantic::decl::Declarations;
 use std::{
     cell::OnceCell,
@@ -127,7 +127,7 @@ fn parse_declarations(sources: &[(&str, &str)]) -> Declarations {
     declarations
 }
 
-/// The std host's checked declarations, ready for [`Host::profile`].
+/// The std host's checked declarations, ready for [`Host::offers`].
 ///
 /// # Panics
 /// Panics if the built-in declarations fail to check.
@@ -154,13 +154,13 @@ pub struct Host {
     /// API and open only for `fipe-host-runner`.
     #[doc(hidden)]
     pub output_error: Option<Box<(io::ErrorKind, String)>>,
-    /// The first checked run for each [`SourceProfile`] builds its
-    /// [`Host::profile`] from the checked declarations. The host can
-    /// reuse the result because the declarations are compiled in.
-    /// This hidden field is outside the supported API and open only
-    /// for `fipe-host-runner`.
+    /// The first checked run for each [`SourceProfile`] builds the
+    /// host's offers from the checked declarations with [`Host::offers`].
+    /// The declarations are compiled in, so later runs can reuse the
+    /// offers. This hidden field is outside the supported API and open
+    /// only for `fipe-host-runner`.
     #[doc(hidden)]
-    pub profiles: [OnceCell<Rc<Profile<'static, Self, Reply>>>; 3],
+    pub offers_by_source: [OnceCell<Rc<Offers<'static, Self, Reply>>>; 3],
     /// The time grants and the clock `time_effects` reads.
     #[doc(hidden)]
     pub time: time::Time,
@@ -183,7 +183,11 @@ impl Host {
             sink: Sink::new(),
             streams: None,
             output_error: None,
-            profiles: [OnceCell::new(), OnceCell::new(), OnceCell::new()],
+            offers_by_source: [
+                OnceCell::new(),
+                OnceCell::new(),
+                OnceCell::new(),
+            ],
             time: time::Time::new(),
             environment: Environment::new(),
             cache: None,
@@ -257,7 +261,7 @@ impl Host {
         self
     }
 
-    /// The same host, the `environment` rows of [`Host::profile`]
+    /// The same host, the `environment` rows of [`Host::offers`]
     /// answering from `environment`. A new host supplies nothing: each
     /// row answers `Err Unavailable`. [`Host::answer`] has no
     /// `environment` row.

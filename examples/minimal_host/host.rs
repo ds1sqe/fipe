@@ -13,8 +13,8 @@ use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 use fipe::{
     admit::{
         CheckedAccepted, CheckedDeclarations, CheckedMachine, CheckedSession,
-        Entry, Executable, Invocation, Limits, PrepareError, ProducerLimits,
-        Profile, ProfileLimits, RunError, RunLimits, Transport,
+        Executable, Invocation, Limits, Offer, OfferLimits, Offers,
+        PrepareError, ProducerLimits, RunError, RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -279,13 +279,13 @@ fn text(value: Option<&Value>) -> &str {
     }
 }
 
-/// The minimal Host's profile: `open`, `read`, `close` and `emit`. `write`
-/// has no entry, so a run that can reach it is refused at admission.
+/// The minimal host offers `open`, `read`, `close` and `emit`. Admission
+/// refuses a run that can reach `write` because the host omits it.
 ///
 /// # Panics
 /// When the fixed headers do not check, a defect of this file.
 #[must_use]
-pub fn profile() -> Rc<Profile<'static, Store, Reply>> {
+pub fn offers() -> Rc<Offers<'static, Store, Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&declarations(), &[], Limits::default())
             .expect("checked header");
@@ -297,8 +297,8 @@ pub fn profile() -> Rc<Profile<'static, Store, Reply>> {
             .and_then(|selector| checked_declarations.declaration(selector))
             .expect("declared provider member")
     };
-    let entries = alloc::vec![
-        Entry::new(
+    let offer_rows = alloc::vec![
+        Offer::new(
             selector("open"),
             Transport::Value,
             |store: &mut Store, mut call: Invocation<'_>| {
@@ -309,21 +309,21 @@ pub fn profile() -> Rc<Profile<'static, Store, Reply>> {
                 })
             },
         ),
-        Entry::new(
+        Offer::new(
             selector("read"),
             Transport::Value,
             |store: &mut Store, call: Invocation<'_>| {
                 Reply::Value(store.read(&call.arguments()[0]))
             },
         ),
-        Entry::new(
+        Offer::new(
             selector("close"),
             Transport::Value,
             |store: &mut Store, call: Invocation<'_>| {
                 Reply::Value(store.close(&call.arguments()[0]))
             },
         ),
-        Entry::new(
+        Offer::new(
             selector("emit"),
             Transport::Scalar,
             |store: &mut Store, call: Invocation<'_>| {
@@ -332,13 +332,13 @@ pub fn profile() -> Rc<Profile<'static, Store, Reply>> {
         ),
     ];
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .expect("valid profile"),
     )
 }
 
 /// The minimal Host: a checked session, a checked machine over the read-only
-/// profile, and the application-owned store.
+/// offers and the application-owned store.
 pub struct MinimalHost {
     pub session: CheckedSession,
     pub machine: CheckedMachine<'static, Store, Reply>,
@@ -359,7 +359,7 @@ impl MinimalHost {
         .expect("checked header");
         Self {
             session,
-            machine: CheckedMachine::new(profile(), Some(1_000_000)),
+            machine: CheckedMachine::new(offers(), Some(1_000_000)),
             store: Store::new(docs),
         }
     }

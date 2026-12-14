@@ -2,7 +2,7 @@
 //! tests in the C8 refusal order.
 use super::{
     test_host::{
-        answered, declarations, drive, drive_checked, profile, Host, IO, NET,
+        answered, declarations, drive, drive_checked, offers, Host, IO, NET,
     },
     CheckedMachine, RunError,
 };
@@ -59,9 +59,9 @@ fn custom_host_issues_genuine_resource_and_counts_effects() {
     let mut source = session(&[("io", IO)]);
     let code =
         checked(&mut source, "use io\n(io.write 7, io.read (), io.open ())");
-    let profile = profile(&[("io", IO)], &["read", "write", "open"], None);
+    let offers = offers(&[("io", IO)], &["read", "write", "open"], None);
     let mut host = Host::default();
-    let mut owner = CheckedMachine::new(profile, None);
+    let mut owner = CheckedMachine::new(offers, None);
     owner.begin(&code, RunLimits::default()).unwrap();
     loop {
         match owner.next_stop(RunLimits::default()).unwrap() {
@@ -102,8 +102,8 @@ fn custom_host_issues_genuine_resource_and_counts_effects() {
     );
 }
 
-/// Line 1 makes a capturing callback that calls `net.tcp`; it runs under a
-/// profile that registers tcp. Returns the genuine closure value.
+/// Line 1 builds a capturing callback that calls `net.tcp` on a host
+/// that offers tcp. Return the resulting closure value.
 fn callback(
     source: &mut CheckedSession,
 ) -> (CheckedMachine<'static, Host, Reply>, Value) {
@@ -112,7 +112,7 @@ fn callback(
         "use net\nmake: Integer -> (Integer -> Integer) = k => (x => net.tcp (x + k))\nmake 7",
     );
     let mut owner =
-        CheckedMachine::new(profile(BOTH, &["read", "tcp"], None), None);
+        CheckedMachine::new(offers(BOTH, &["read", "tcp"], None), None);
     owner.begin(&code, RunLimits::default()).unwrap();
     let (result, _) = drive_checked(&mut owner, &mut Host::default());
     let Ok(value @ Value::Function(_)) = result else {
@@ -128,7 +128,7 @@ fn input_arity_refusal_precedes_missing_member() {
     let mut source = session(BOTH);
     let none = checked(&mut source, "use net\nnet.tcp 1");
     let two = checked(&mut source, "use net\npair: Integer -> Integer -> Integer = x => (y => net.tcp (x + y))\npair");
-    let mut owner = CheckedMachine::new(profile(BOTH, &["read"], None), None);
+    let mut owner = CheckedMachine::new(offers(BOTH, &["read"], None), None);
     let before = snapshot(&owner);
     assert_eq!(
         owner.begin_with_input(&none, Value::Int(1), RunLimits::default()),
@@ -154,7 +154,7 @@ fn wrong_top_type_function_input_is_input_mismatch() {
     let (mut owner, function) = callback(&mut source);
     let code =
         checked(&mut source, "use io\nf: Integer -> Integer = x => x + 1\nf");
-    owner.profile = profile(BOTH, &["read"], None);
+    owner.offers = offers(BOTH, &["read"], None);
     let before = snapshot(&owner);
     assert!(
         matches!(
@@ -179,7 +179,7 @@ fn malformed_callback_input_is_invalid_input_reference() {
     forged.captures[0] = Value::Text(Rc::new(String::from("seven")));
     let forged = Value::Function(Rc::new(forged));
     for registered in [&["read", "tcp"][..], &["read"][..]] {
-        owner.profile = profile(BOTH, registered, None);
+        owner.offers = offers(BOTH, registered, None);
         let before = snapshot(&owner);
         assert!(
             matches!(
@@ -197,7 +197,7 @@ fn valid_callback_with_absent_member_is_missing_member() {
     let mut source = session(BOTH);
     let (mut owner, function) = callback(&mut source);
     let code = checked(&mut source, APPLY);
-    owner.profile = profile(BOTH, &["read"], None);
+    owner.offers = offers(BOTH, &["read"], None);
     let before = snapshot(&owner);
     let tcp = source_tcp(&code);
     let refused =
@@ -208,8 +208,8 @@ fn valid_callback_with_absent_member_is_missing_member() {
     );
     assert_eq!(snapshot(&owner), before);
     // The same input admits once tcp is registered, and runs as legacy does.
-    let full = profile(BOTH, &["read", "tcp"], None);
-    owner.profile = Rc::clone(&full);
+    let full = offers(BOTH, &["read", "tcp"], None);
+    owner.offers = Rc::clone(&full);
     owner
         .begin_with_input(&code, function, RunLimits::default())
         .unwrap();
@@ -227,8 +227,8 @@ fn refused_entry_preserves_entire_old_machine_and_fuel() {
     let arity = checked(&mut source, "use io\nio.read ()");
     let typed =
         checked(&mut source, "use io\nf: Integer -> Integer = x => x + 1\nf");
-    let profile = profile(BOTH, &["read"], None);
-    let mut owner = CheckedMachine::new(Rc::clone(&profile), Some(1_000_000));
+    let offers = offers(BOTH, &["read"], None);
+    let mut owner = CheckedMachine::new(Rc::clone(&offers), Some(1_000_000));
     owner.begin(&running, RunLimits::default()).unwrap();
     let mut host = Host::default();
     let next_request = |owner: &mut CheckedMachine<'static, Host, Reply>| loop {
@@ -302,7 +302,7 @@ fn refused_entry_preserves_entire_old_machine_and_fuel() {
         .unwrap();
     let mut control = Machine::new(Some(1_000_000));
     control.begin(&latest.0.program);
-    let expected = drive(&mut control, &profile, &mut Host::default());
+    let expected = drive(&mut control, &offers, &mut Host::default());
     assert_eq!(checked, expected);
     assert_eq!(checked.0, Ok(Value::Int(3)));
     assert_eq!(host.reads, 2);
@@ -315,10 +315,10 @@ fn missing_later_member_leaves_init_and_sentinels_zero() {
         &mut source,
         "use io\nuse net\nstored = io.write 1\n(stored, io.write 2, net.tcp 3)",
     );
-    // tcp is declared by the profile's header but not registered.
-    let profile = profile(BOTH, &["read", "write"], None);
+    // The header declares tcp but the host does not offer it.
+    let offers = offers(BOTH, &["read", "write"], None);
     let tcp = source_tcp(&code);
-    let mut owner = CheckedMachine::new(Rc::clone(&profile), None);
+    let mut owner = CheckedMachine::new(Rc::clone(&offers), None);
     let mut host = Host::default();
     let refused = owner.begin(&code, RunLimits::default());
     assert!(
@@ -340,7 +340,7 @@ fn missing_later_member_leaves_init_and_sentinels_zero() {
             _ => (),
         }
     };
-    let _ = super::test_host::dispatch(&profile, &mut host, &control, &request);
+    let _ = super::test_host::dispatch(&offers, &mut host, &control, &request);
     assert_eq!(host.file, [1], "the effect the checked gate prevented");
 }
 
@@ -352,7 +352,7 @@ fn read_twice(source: &mut CheckedSession) -> Executable {
 fn two_independent_read_profiles_admit() {
     fn tenfold(
         host: &mut Host,
-        _: crate::admit::profile::Invocation<'_>,
+        _: crate::admit::offers::Invocation<'_>,
     ) -> Reply {
         host.reads += 10;
         host.file.push(b'r');
@@ -361,14 +361,14 @@ fn two_independent_read_profiles_admit() {
     let mut source = session(&[("io", IO)]);
     let code = read_twice(&mut source);
     for (alternate, expected) in [(None, 3), (Some(tenfold as _), 30)] {
-        let profile = profile(&[("io", IO)], &["read"], alternate);
-        let mut owner = CheckedMachine::new(Rc::clone(&profile), None);
+        let offers = offers(&[("io", IO)], &["read"], alternate);
+        let mut owner = CheckedMachine::new(Rc::clone(&offers), None);
         owner.begin(&code, RunLimits::default()).unwrap();
         let mut host = Host::default();
         let checked = drive_checked(&mut owner, &mut host);
         let mut control = Machine::new(None);
         control.begin(&code.0.program);
-        let legacy = drive(&mut control, &profile, &mut Host::default());
+        let legacy = drive(&mut control, &offers, &mut Host::default());
         assert_eq!(
             checked, legacy,
             "same result and fuel as the ordinary Machine"
@@ -386,7 +386,7 @@ fn unrelated_extra_members_admit() {
         ("disk", "pub size: () -> Integer"),
     ]);
     let code = read_twice(&mut source);
-    let profile = profile(
+    let offers = offers(
         &[
             ("io", MORE),
             (
@@ -397,7 +397,7 @@ fn unrelated_extra_members_admit() {
         &["read"],
         None,
     );
-    let mut owner = CheckedMachine::new(Rc::clone(&profile), None);
+    let mut owner = CheckedMachine::new(Rc::clone(&offers), None);
     owner.begin(&code, RunLimits::default()).unwrap();
     let mut host = Host::default();
     let checked = drive_checked(&mut owner, &mut host);
@@ -410,7 +410,7 @@ fn begin_then_legacy_stepping_matches_the_ordinary_machine() {
     let mut source = session(BOTH);
     let code = checked(&mut source, "use io\nuse net\nf: Integer -> Integer = x => net.tcp (x + (io.read ()))\nf");
     let mut owner =
-        CheckedMachine::new(profile(BOTH, &["read"], None), Some(1_000_000));
+        CheckedMachine::new(offers(BOTH, &["read"], None), Some(1_000_000));
     assert!(
         matches!(
             owner.begin_with_input(&code, Value::Int(5), RunLimits::default()),
@@ -418,8 +418,8 @@ fn begin_then_legacy_stepping_matches_the_ordinary_machine() {
         ),
         "the main line's function, applied to input, is traced"
     );
-    let profile = profile(BOTH, &["read", "tcp"], None);
-    owner.profile = Rc::clone(&profile);
+    let offers = offers(BOTH, &["read", "tcp"], None);
+    owner.offers = Rc::clone(&offers);
     owner
         .begin_with_input(&code, Value::Int(5), RunLimits::default())
         .unwrap();
@@ -429,7 +429,7 @@ fn begin_then_legacy_stepping_matches_the_ordinary_machine() {
     control
         .begin_with_input(&code.0.program, Value::Int(5))
         .unwrap();
-    let legacy = drive(&mut control, &profile, &mut Host::default());
+    let legacy = drive(&mut control, &offers, &mut Host::default());
     assert_eq!(checked, legacy);
     assert_eq!(checked.0, Ok(Value::Int(1006)));
     assert_eq!((host.reads, host.tcp), (1, 1));
@@ -601,7 +601,7 @@ fn retained_and_imported_closures_reenter_with_full_resource_pricing() {
         allocations: 256 * 1024 * 1024,
         ..TransferLimits::default()
     };
-    let binding = profile(modules, &[], None);
+    let binding = offers(modules, &[], None);
     let mut owner = CheckedMachine::new(Rc::clone(&binding), None);
     let result = owner.run(&compile(), limits).unwrap();
     assert!(matches!(result, Outcome::Done(Ok(Value::Function(_)))));

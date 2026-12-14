@@ -15,8 +15,9 @@ impl Drop for KeptProgram {
     }
 }
 
-/// Scratch code and its authentic owners. This is private preparation, not an
-/// execution permit: the runtime owner still proves lineage and graph/profile gates.
+/// Scratch code and its authentic owners. Before execution the runtime
+/// owner must still verify lineage, check the graph and validate the
+/// host's offers.
 pub struct PreparedProgram {
     kept: Option<KeptProgram>,
     joined: PreparedJoin,

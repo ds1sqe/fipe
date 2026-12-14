@@ -95,7 +95,7 @@ fn context(time: bool) -> Context {
 fn registry_and_profiles_have_exactly_the_selected_members() {
     for time in [false, true] {
         let context = context(time);
-        let members = context.profile.checked_declarations().members();
+        let members = context.offers.checked_declarations().members();
         let mut actual: Vec<_> = members
             .iter()
             .filter_map(|member| {
@@ -188,7 +188,7 @@ fn every_registered_operation_has_an_entry_and_withholding_removes_it() {
         }
         let (_, _, source) = expected(op);
         let checked = full.prepare(source).unwrap();
-        let mut machine = Machine::new(full.profile.clone(), Some(100_000));
+        let mut machine = Machine::new(full.offers.clone(), Some(100_000));
         assert!(
             matches!(
                 machine.run(&checked.code, RunLimits::default()),
@@ -210,7 +210,7 @@ fn every_registered_operation_has_an_entry_and_withholding_removes_it() {
             work: cfg!(feature = "native-io").then_some(Withheld(&labels)),
             data: cfg!(feature = "data").then_some(Withheld(&labels)),
         };
-        let withheld = profile(&full.declarations, &selection);
+        let withheld = offers(&full.declarations, &selection);
         let mut machine = Machine::new(withheld, Some(100_000));
         assert!(
             matches!(
@@ -238,7 +238,7 @@ fn every_entry_dispatches_its_own_operation() {
             continue;
         }
         let checked = context.prepare(expected(op).2).unwrap();
-        let mut machine = Machine::new(context.profile.clone(), Some(100_000));
+        let mut machine = Machine::new(context.offers.clone(), Some(100_000));
         let limits = RunLimits::default();
         let mut outcome = machine.run(&checked.code, limits).unwrap();
         let mut seen = vec![];

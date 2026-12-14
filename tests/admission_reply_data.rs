@@ -8,8 +8,8 @@
 //! callable or a resource stays refused before the first effect.
 
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, CheckedReport, CheckedSession, Entry,
-    Executable, Invocation, Limits, ProducerLimits, Profile, ProfileLimits,
+    CheckedDeclarations, CheckedMachine, CheckedReport, CheckedSession,
+    Executable, Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits,
     RunError, RunLimits, Transport,
 };
 use fipe::{
@@ -95,10 +95,10 @@ fn entry_in(ty: &hir::Type) -> Option<usize> {
     }
 }
 
-fn profile() -> Rc<Profile<'static, Host, Reply>> {
+fn offers() -> Rc<Offers<'static, Host, Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
-    let entries = BOUND
+    let offer_rows = BOUND
         .iter()
         .map(|&name| {
             let selector = checked_declarations
@@ -106,7 +106,7 @@ fn profile() -> Rc<Profile<'static, Host, Reply>> {
                 .iter()
                 .position(|source| source.member.name == name)
                 .unwrap();
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |host: &mut Host, call: Invocation<'_>| {
@@ -120,7 +120,7 @@ fn profile() -> Rc<Profile<'static, Host, Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -189,9 +189,9 @@ fn assert_admitted(text: &str) {
     let text = format!("use fs\n{text}");
     let code = compile(&text);
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(profile(), Some(10_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(10_000_000));
     machine.begin(&code, limits).expect(&text);
-    let mut machine = CheckedMachine::new(profile(), Some(10_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(10_000_000));
     let mut host = Host::default();
     let mut outcome = machine.run(&code, limits).expect(&text);
     while let Outcome::Request(_) = outcome {
@@ -220,7 +220,7 @@ fn assert_refused(text: &str, kind: Refusal) {
     let text = format!("use fs\n{text}");
     let code = compile(&text);
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(profile(), Some(10_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(10_000_000));
     let begun = machine.begin(&code, limits);
     let matched = match kind {
         Refusal::Incomplete => {

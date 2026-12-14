@@ -66,7 +66,7 @@ impl Budget {
     ///
     /// A foreign Host, an older session or another caller is refused before
     /// either Book is touched; so is a caller that no longer starts work.
-    // The engine's io entries are its first caller outside the tests.
+    // The engine will use this for its io handlers outside the tests.
     #[cfg_attr(not(all(test, feature = "runner")), expect(dead_code))]
     pub(crate) fn reserve(
         &self,

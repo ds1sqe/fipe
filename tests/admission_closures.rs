@@ -7,8 +7,8 @@
 //! and a stored callable returned by an arm stays refused.
 
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, Entry, Executable, Invocation, Limits,
-    ProducerLimits, Profile, ProfileLimits, RunError, RunLimits, Transport,
+    CheckedDeclarations, CheckedMachine, Executable, Invocation, Limits, Offer,
+    OfferLimits, Offers, ProducerLimits, RunError, RunLimits, Transport,
 };
 use fipe::{
     check,
@@ -47,10 +47,10 @@ fn answer(name: &str, arguments: &[Value]) -> Reply {
     })
 }
 
-fn profile() -> Rc<Profile<'static, Vec<&'static str>, Reply>> {
+fn offers() -> Rc<Offers<'static, Vec<&'static str>, Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
-    let entries = BOUND
+    let offer_rows = BOUND
         .iter()
         .map(|&name| {
             let selector = checked_declarations
@@ -58,7 +58,7 @@ fn profile() -> Rc<Profile<'static, Vec<&'static str>, Reply>> {
                 .iter()
                 .position(|source| source.member.name == name)
                 .unwrap();
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |calls: &mut Vec<&'static str>, call: Invocation<'_>| {
@@ -69,7 +69,7 @@ fn profile() -> Rc<Profile<'static, Vec<&'static str>, Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -128,7 +128,7 @@ fn assert_admitted(text: &str, calls: &[&str]) {
     let text = format!("use fs\n{text}");
     let code = script(&text);
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(profile(), Some(10_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(10_000_000));
     let mut host = Vec::new();
     let mut outcome = machine.run(&code, limits).expect(&text);
     while let Outcome::Request(_) = outcome {
@@ -151,7 +151,7 @@ fn assert_refused(text: &str, missing: bool) {
     let text = format!("use fs\n{text}");
     let code = script(&text);
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(profile(), Some(10_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(10_000_000));
     let ran = machine.run(&code, limits).map(|_| ());
     let matched = if missing {
         matches!(ran, Err(RunError::MissingMember { .. }))

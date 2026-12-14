@@ -18,11 +18,11 @@ use alloc::string::String;
 /// constructors, impl members and binding lines and the
 /// `documentation` of arms, each left empty; in their typed results,
 /// `Typed::documentation`, `warnings` and `tests`, left empty.
-/// Everything else matches a cold check. A [`Profile`] built from a hit
-/// admits, charges and runs exactly as one built from freshly checked
-/// declarations.
+/// Everything else matches a cold check. Building [`Offers`] from a cache
+/// hit gives the same admission decisions, charges and execution as
+/// building them from freshly checked declarations.
 ///
-/// [`Profile`]: super::Profile
+/// [`Offers`]: super::Offers
 ///
 /// # Examples
 ///

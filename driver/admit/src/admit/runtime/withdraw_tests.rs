@@ -4,7 +4,7 @@
 use super::{
     test_host::{
         checked_run::{dispatch, finish},
-        declarations, line, profile, session, Host, CB, IO, NET,
+        declarations, line, offers, session, Host, CB, IO, NET,
     },
     CallId, CheckedMachine, RunError,
 };
@@ -38,7 +38,7 @@ fn withdraw(
     source.withdraw(accepted).unwrap().unwrap()
 }
 fn machine(registered: &[&str]) -> Owner {
-    CheckedMachine::new(profile(ALL, registered, None), Some(1_000_000))
+    CheckedMachine::new(offers(ALL, registered, None), Some(1_000_000))
 }
 fn run(owner: &mut Owner, host: &mut Host, code: &Executable) -> Run {
     let outcome = owner.run(code, RunLimits::default()).unwrap();
@@ -369,7 +369,7 @@ fn ordinary(
     control: &mut Machine,
     host: &mut Host,
     program: &crate::mir::Program,
-    served: &crate::admit::profile::Profile<'_, Host, Reply>,
+    served: &crate::admit::offers::Offers<'_, Host, Reply>,
 ) -> Vec<(Run, u64)> {
     let mut outcome = control.run(program);
     let mut stops = vec![(outcome.clone(), control.charged())];
@@ -416,7 +416,7 @@ fn session_line_withdraw_rerun_matches_the_ordinary_session() {
     let mut ordinary_session = crate::session::Session::new(declarations(ALL));
     let mut legacy = Machine::new(fuel);
     let mut legacy_host = Host::default();
-    let served_profile = profile(ALL, &["read"], None);
+    let served_offers = offers(ALL, &["read"], None);
     for (index, text) in lines.iter().enumerate() {
         let (code, accepted) = line(&mut source, text);
         let Outcome::Done(report) = ordinary_session.line(text) else {
@@ -431,7 +431,7 @@ fn session_line_withdraw_rerun_matches_the_ordinary_session() {
                 &mut control,
                 &mut served,
                 &code.0.program,
-                &served_profile
+                &served_offers
             ),
             "{text}"
         );
@@ -439,7 +439,7 @@ fn session_line_withdraw_rerun_matches_the_ordinary_session() {
         // cache as in the legacy Session's sparse one, so fuel agrees too.
         assert_eq!(
             stops,
-            ordinary(&mut legacy, &mut legacy_host, &program, &served_profile),
+            ordinary(&mut legacy, &mut legacy_host, &program, &served_offers),
             "{text}"
         );
         if index == 1 {
@@ -474,7 +474,7 @@ fn many_resource_types_price_the_checked_run_like_the_ordinary_one() {
     ));
     let modules = [("many", header.as_str())];
     let text = "use many\nkeep = many.keep\nmany.open ()";
-    let served = profile(&modules, &["open"], None);
+    let served = offers(&modules, &["open"], None);
     let mut source = CheckedSession::new(
         declarations(&modules),
         crate::check::Options::default(),

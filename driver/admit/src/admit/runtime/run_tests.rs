@@ -3,7 +3,7 @@
 use super::{
     test_host::{
         checked_run::{dispatch, finish, state},
-        checked_with_source as checked, declarations, profile, session, Host,
+        checked_with_source as checked, declarations, offers, session, Host,
         IO, NET,
     },
     CheckedMachine, RunError,
@@ -11,9 +11,9 @@ use super::{
 use crate::infer::catalog::CheckedDeclarations;
 use crate::{
     admit::{
+        offers::{Offer, Offers, Transport},
         producer::CheckedSession,
-        profile::{Entry, Profile, Transport},
-        Limits, ProfileLimits, RunLimits,
+        Limits, OfferLimits, RunLimits,
     },
     embed::{Outcome, Reply, Request},
     value::Value,
@@ -30,7 +30,7 @@ type Owner = CheckedMachine<'static, Host, Reply>;
 type Run = Outcome<Result<Value, Fault>>;
 
 fn owner(registered: &[&str], fuel: Option<u64>) -> Owner {
-    CheckedMachine::new(profile(ALL, registered, None), fuel)
+    CheckedMachine::new(offers(ALL, registered, None), fuel)
 }
 
 /// Step a begun checked run to its first Outcome.
@@ -69,7 +69,7 @@ fn run_matches_stepped_result_and_fuel() {
                 break;
             };
             let reply = super::test_host::dispatch(
-                &ran.profile,
+                &ran.offers,
                 &mut served,
                 &control,
                 request,
@@ -152,23 +152,23 @@ fn run_with_input_arity_and_shape_refusals_preserve_machine() {
     assert_eq!(owner.machine.charged(), control.charged(), "per-run fuel");
 }
 
-/// A profile over `text` as module `host`: `write` stores a byte, every
-/// other member records its call and fails, so a reached callback shows.
-fn counting(text: &str) -> Rc<Profile<'static, Host, Reply>> {
+/// Offer the members of `text` in module `host`. The `write` handler stores
+/// a byte. All other handlers record the call and fail to expose any callback.
+fn counting(text: &str) -> Rc<Offers<'static, Host, Reply>> {
     let checked_declarations = CheckedDeclarations::check(
         &declarations(&[("host", text)]),
         &[],
         Limits::default(),
     )
     .unwrap();
-    let entries = checked_declarations
+    let offer_rows = checked_declarations
         .members()
         .iter()
         .enumerate()
         .filter(|(_, source)| source.member.provider)
         .map(|(selector, source)| {
             let write = source.member.name == "write";
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |host: &mut Host, call| {
@@ -189,7 +189,7 @@ fn counting(text: &str) -> Rc<Profile<'static, Host, Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -197,7 +197,7 @@ fn counting(text: &str) -> Rc<Profile<'static, Host, Reply>> {
 #[test]
 fn contract_change_matrix_refuses_before_callbacks() {
     const WRITE: &str = "pub write: Integer -> ()\n";
-    // (kind, source contract, changed profile contract)
+    // (kind, source contract, changed contract in the offer)
     let matrix = [
         ("result", "pub f: Integer -> Integer", "pub f: Integer -> String"),
         ("obligation", "pub f: a -> a", "pub f: Show a => a -> a"),
@@ -246,8 +246,8 @@ fn contract_change_matrix_refuses_before_callbacks() {
         assert!(matches!(outcome, Outcome::Done(Err(_))), "{kind}");
         assert_eq!((host.writes, host.seen.len()), (1, 2), "{kind}");
         // The changed contract refuses before init, write or f.
-        let profile = counting(&format!("{WRITE}{changed}"));
-        let mut owner = CheckedMachine::new(profile, None);
+        let offers = counting(&format!("{WRITE}{changed}"));
+        let mut owner = CheckedMachine::new(offers, None);
         let before = format!("{:?}", owner.machine);
         let mut host = Host::default();
         for _ in 0..2 {
@@ -357,7 +357,7 @@ fn run_dispatch_reply_matches_the_ordinary_machine() {
             break;
         };
         let reply = super::test_host::dispatch(
-            &owner.profile,
+            &owner.offers,
             &mut served,
             &control,
             request,

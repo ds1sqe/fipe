@@ -3,7 +3,7 @@
 use super::{
     test_host::{
         checked_run::{dispatch, finish, state},
-        line, profile, session, Host, IO, NET,
+        line, offers, session, Host, IO, NET,
     },
     CallId, CheckedMachine, RunError,
 };
@@ -27,7 +27,7 @@ const TCP: &str = "use net\nf: String -> Integer = s => net.tcp 1\nf";
 type Owner = CheckedMachine<'static, Host, Reply>;
 
 fn owner(registered: &[&str]) -> Owner {
-    CheckedMachine::new(profile(ALL, registered, None), Some(1_000_000))
+    CheckedMachine::new(offers(ALL, registered, None), Some(1_000_000))
 }
 /// A paused run of `use io\nio.read ()` whose call is dispatched.
 fn paused(source: &mut CheckedSession, host: &mut Host) -> (Owner, CallId) {

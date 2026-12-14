@@ -315,8 +315,8 @@ fn script_fuel(
         .unwrap()
         .into_executable()
         .unwrap();
-        let profile = Host::profile(fipe_host::checked_declarations()).unwrap();
-        let mut machine = CheckedMachine::new(std::rc::Rc::new(profile), None);
+        let offers = Host::offers(fipe_host::checked_declarations()).unwrap();
+        let mut machine = CheckedMachine::new(std::rc::Rc::new(offers), None);
         let limits = RunLimits::default();
         let mut outcome = machine
             .run_with_input_from(&code, limits, |spot| -> Result<Value, ()> {

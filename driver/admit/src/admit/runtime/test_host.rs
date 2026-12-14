@@ -6,9 +6,9 @@ use crate::infer::catalog::CheckedDeclarations;
 use crate::meter::RunMeter;
 use crate::{
     admit::{
-        profile::{Dispatched, Entry, Invocation, Profile, Transport},
-        CheckedAccepted, CheckedSession, Executable, Limits, ProducerLimits,
-        ProfileLimits, RunLimits,
+        offers::{Dispatched, Invocation, Offer, Offers, Transport},
+        CheckedAccepted, CheckedSession, Executable, Limits, OfferLimits,
+        ProducerLimits, RunLimits,
     },
     embed::{Outcome, Reply, Request},
     token::Span,
@@ -19,7 +19,7 @@ use alloc::{format, rc::Rc, string::String, vec::Vec};
 
 use super::{CallId, CheckedMachine};
 
-/// Source header shared by the producer and every test profile.
+/// Source header shared by the producer and every set of test offers.
 pub(super) const IO: &str = "pub type resource File\npub read: () -> Integer\npub write: Integer -> ()\npub open: () -> File";
 pub(super) const NET: &str = "pub tcp: Integer -> Integer";
 pub(super) const GEN: &str = "pub echo: a -> a";
@@ -206,20 +206,20 @@ fn give(host: &mut Host, _: Invocation<'_>) -> Reply {
 
 type Handler = fn(&mut Host, Invocation<'_>) -> Reply;
 
-/// A profile over its own independently checked header, registering only
-/// `registered` with the real handlers above (`alternate` replaces `read`).
-pub(super) fn profile(
+/// Check the header independently and offer only the members in
+/// `registered` with the handlers above. `alternate` replaces `read`.
+pub(super) fn offers(
     modules: &[(&str, &str)],
     registered: &[&str],
     alternate: Option<Handler>,
-) -> Rc<Profile<'static, Host, Reply>> {
+) -> Rc<Offers<'static, Host, Reply>> {
     let checked_declarations = CheckedDeclarations::check(
         &declarations(modules),
         &[],
         Limits::default(),
     )
     .unwrap();
-    let entries = registered
+    let offer_rows = registered
         .iter()
         .map(|name| {
             let selector = checked_declarations
@@ -237,8 +237,8 @@ pub(super) fn profile(
                 "give" => (Transport::Value, give),
                 other => panic!("no handler implements {other}"),
             };
-            // A capturing closure entry: it records what dispatch handed it.
-            Entry::new(
+            // The handler captures a record of what dispatch passed to it.
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 transport,
                 move |host: &mut Host, call| {
@@ -254,16 +254,16 @@ pub(super) fn profile(
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
 
-/// Invoke the profile entry for an unchecked control Machine's owed call, by
-/// member name. Checked runs never use this. The pending projection borrows
-/// the frozen expectation; it never charges VM fuel.
+/// Select an offer by member name and invoke its handler for an unchecked
+/// control machine's owed call. Checked runs never use this. The pending
+/// projection borrows the frozen expectation and charges no VM fuel.
 pub(super) fn dispatch(
-    profile: &Profile<'_, Host, Reply>,
+    offers: &Offers<'_, Host, Reply>,
     host: &mut Host,
     machine: &Machine,
     request: &Request,
@@ -281,14 +281,14 @@ pub(super) fn dispatch(
         .label
         .clone();
     let meter = RunMeter::new(RunLimits::default());
-    let selector = profile
+    let selector = offers
         .checked_declarations()
         .members()
         .iter()
         .position(|source| source.member.name == label)
         .expect("declared member");
-    let entry = profile
-        .entry(selector, &meter)
+    let offer = offers
+        .offer(selector, &meter)
         .unwrap()
         .expect("registered member");
     // Only checked installs record the call's instantiated shape.
@@ -308,7 +308,7 @@ pub(super) fn dispatch(
             )
         }
     };
-    entry.invoke(
+    offer.invoke(
         host,
         Invocation {
             declaration: *declaration,
@@ -326,16 +326,16 @@ pub(super) fn dispatch(
     )
 }
 
-/// Step a begun run to its end, serving every request through `profile`.
+/// Step a begun run to its end, serving every request through `offers`.
 pub(super) fn drive(
     machine: &mut Machine,
-    profile: &Profile<'_, Host, Reply>,
+    offers: &Offers<'_, Host, Reply>,
     host: &mut Host,
 ) -> (Result<Value, Fault>, u64) {
     loop {
         match machine.next_stop() {
             Stop::Request(request) => {
-                let reply = dispatch(profile, host, machine, &request);
+                let reply = dispatch(offers, host, machine, &request);
                 machine.answer(reply);
             }
             Stop::Done(result) => return (result, machine.charged()),

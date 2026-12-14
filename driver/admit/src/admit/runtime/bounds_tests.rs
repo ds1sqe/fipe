@@ -2,7 +2,7 @@
 //! counter on its own fresh meter, inclusively and before any effect.
 use super::{
     test_host::{
-        checked_with_source as checked, declarations, profile, session, Host,
+        checked_with_source as checked, declarations, offers, session, Host,
         CB, GEN, IO, NET,
     },
     CallId, CheckedMachine, RunError,
@@ -10,9 +10,9 @@ use super::{
 use crate::infer::catalog::CheckedDeclarations;
 use crate::{
     admit::{
+        offers::{Offer, Offers, Transport},
         producer::Executable,
-        profile::{Entry, Profile, Transport},
-        Charges, Limits, ProfileLimits, RunBound, RunLimits,
+        Charges, Limits, OfferLimits, RunBound, RunLimits,
     },
     embed::{Outcome, Reply},
     value::Value,
@@ -64,7 +64,7 @@ fn finish(owner: &mut Owner, host: &mut Host, mut outcome: Run) -> Run {
 }
 
 /// Everything a refusal must leave intact: the whole legacy Machine
-/// (waiting, stops, caches), its fuel, the owed call, the profile, and the
+/// (waiting, stops, caches), its fuel, the owed call, the offers and the
 /// installed run's epoch, catalog and bindings.
 fn state(owner: &Owner) -> String {
     let owed = owner
@@ -76,7 +76,7 @@ fn state(owner: &Owner) -> String {
             installed.run,
             installed.epoch,
             Rc::as_ptr(&installed.catalog) as usize,
-            Rc::as_ptr(&installed.profile).cast::<()>() as usize,
+            Rc::as_ptr(&installed.offers).cast::<()>() as usize,
             format!("{:?} {:?}", installed.hosts, installed.natives),
             installed.deferred.len(),
             installed.replies.len(),
@@ -86,7 +86,7 @@ fn state(owner: &Owner) -> String {
         "{:?}\nfuel {}\nowed {owed:?}\nprofile {:?}\ninstalled {installed:?}",
         owner.machine,
         owner.machine.charged(),
-        Rc::as_ptr(&owner.profile).cast::<()>() as usize,
+        Rc::as_ptr(&owner.offers).cast::<()>() as usize,
     )
 }
 
@@ -97,9 +97,9 @@ struct Fixture {
     apply: Executable,
     give: Executable,
     echoes: Executable,
-    profile: Rc<Profile<'static, Host, Reply>>,
-    /// An equal but distinct profile, for `replace_profile`.
-    other: Rc<Profile<'static, Host, Reply>>,
+    offers: Rc<Offers<'static, Host, Reply>>,
+    /// An equal but distinct set of offers for `replace_offers`.
+    other: Rc<Offers<'static, Host, Reply>>,
 }
 impl Fixture {
     fn new() -> Self {
@@ -110,13 +110,13 @@ impl Fixture {
             apply: checked(&mut source, APPLY),
             give: checked(&mut source, GIVE),
             echoes: checked(&mut source, ECHOES),
-            profile: profile(ALL, MEMBERS, None),
-            other: profile(ALL, MEMBERS, None),
+            offers: offers(ALL, MEMBERS, None),
+            other: offers(ALL, MEMBERS, None),
         }
     }
     /// A machine that ran `make`, holding its genuine tcp callback.
     fn machine(&self) -> Case {
-        let mut owner = CheckedMachine::new(Rc::clone(&self.profile), None);
+        let mut owner = CheckedMachine::new(Rc::clone(&self.offers), None);
         let mut host = Host::default();
         let made = owner.run(&self.make, GENEROUS).unwrap();
         let Outcome::Done(Ok(callback)) = finish(&mut owner, &mut host, made)
@@ -273,7 +273,7 @@ fn rows() -> Vec<Row> {
             setup: |fx| fx.owing(&fx.apply, true, true),
             attempt: |fx, case, limits| {
                 case.owner
-                    .replace_profile(Rc::clone(&fx.other), limits)
+                    .replace_offers(Rc::clone(&fx.other), limits)
                     .map(|()| String::new())
             },
         },
@@ -384,7 +384,7 @@ fn shared_dag(depth: usize, leaf: Value) -> (String, Value) {
 }
 /// The `ALL` header plus `dag.tree`, whose handler answers `tree` (with
 /// the Value transport) and whose `tcp` adds 1000.
-fn dag_profile(dag: &str, tree: Value) -> Rc<Profile<'static, Host, Reply>> {
+fn dag_offers(dag: &str, tree: Value) -> Rc<Offers<'static, Host, Reply>> {
     let mut modules = ALL.to_vec();
     modules.push(("dag", dag));
     let checked_declarations = CheckedDeclarations::check(
@@ -404,11 +404,11 @@ fn dag_profile(dag: &str, tree: Value) -> Rc<Profile<'static, Host, Reply>> {
             .and_then(|selector| checked_declarations.declaration(selector))
             .unwrap()
     };
-    let entries = vec![
-        Entry::new(
+    let offer_rows = vec![
+        Offer::new(
             selector("tcp"),
             Transport::Scalar,
-            |host: &mut Host, call: crate::admit::profile::Invocation<'_>| {
+            |host: &mut Host, call: crate::admit::offers::Invocation<'_>| {
                 host.tcp += 1;
                 match call.arguments() {
                     [Value::Int(port)] => {
@@ -420,7 +420,7 @@ fn dag_profile(dag: &str, tree: Value) -> Rc<Profile<'static, Host, Reply>> {
                 }
             },
         ),
-        Entry::new(
+        Offer::new(
             selector("read"),
             Transport::Scalar,
             |host: &mut Host, _| {
@@ -428,14 +428,14 @@ fn dag_profile(dag: &str, tree: Value) -> Rc<Profile<'static, Host, Reply>> {
                 Reply::Value(Ok(Value::Int(host.reads)))
             },
         ),
-        Entry::new(
+        Offer::new(
             selector("tree"),
             Transport::Value,
             move |_: &mut Host, _| Reply::Value(Ok(tree.clone())),
         ),
     ];
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -472,7 +472,7 @@ fn recursive_and_shared_dag_programs_limit_without_panic_at_run() {
     let apply = checked(&mut source, APPLY);
     let give = checked(&mut source, GIVE);
     let mut owner =
-        CheckedMachine::new(profile(ALL, MEMBERS, None), Some(1_000_000));
+        CheckedMachine::new(offers(ALL, MEMBERS, None), Some(1_000_000));
     let mut host = Host::default();
     let ran = owner.run(&count, GENEROUS).unwrap();
     assert_eq!(
@@ -563,13 +563,13 @@ fn recursive_and_shared_dag_programs_limit_without_panic_at_run() {
         ),
     );
     let mut owner =
-        CheckedMachine::new(dag_profile(&dag, Value::Unit), Some(1_000_000));
+        CheckedMachine::new(dag_offers(&dag, Value::Unit), Some(1_000_000));
     let ran = owner.run(&spin, GENEROUS).unwrap();
     let Outcome::Done(Ok(spin)) = finish(&mut owner, &mut host, ran) else {
         panic!("a genuine recursive callback")
     };
     let (_, tree) = shared_dag(DEPTH, spin);
-    owner.profile = dag_profile(&dag, tree.clone());
+    owner.offers = dag_offers(&dag, tree.clone());
     // Paid per allocation, the DAG fits the default quotas (2^40 leaves
     // would not); starved, it refuses with Limit and leaves the machine.
     let before = state(&owner);
@@ -617,9 +617,9 @@ fn refused_run_retried_with_exact_limits_matches_the_ordinary_machine() {
     let mut source = session(ALL);
     let code = checked(&mut source, READS);
     let fuel = Some(1_000_000);
-    let profile = profile(ALL, MEMBERS, None);
+    let offers = offers(ALL, MEMBERS, None);
     // The run's exact requirement, measured on a separate machine.
-    let mut probe = CheckedMachine::new(Rc::clone(&profile), fuel);
+    let mut probe = CheckedMachine::new(Rc::clone(&offers), fuel);
     let first = probe.run(&code, GENEROUS).unwrap();
     assert!(matches!(first, Outcome::Request(_)), "{first:?}");
     let used = probe.peak.get();
@@ -629,7 +629,7 @@ fn refused_run_retried_with_exact_limits_matches_the_ordinary_machine() {
         members: used.members,
         work: used.work,
     };
-    let mut owner = CheckedMachine::new(Rc::clone(&profile), fuel);
+    let mut owner = CheckedMachine::new(Rc::clone(&offers), fuel);
     let before = state(&owner);
     for bound in [
         RunBound::Nodes,
@@ -657,12 +657,8 @@ fn refused_run_retried_with_exact_limits_matches_the_ordinary_machine() {
         let Outcome::Request(request) = &legacy else {
             break;
         };
-        let reply = super::test_host::dispatch(
-            &profile,
-            &mut served,
-            &control,
-            request,
-        );
+        let reply =
+            super::test_host::dispatch(&offers, &mut served, &control, request);
         legacy = control.reply(&code.0.program, reply);
         let (call, reply) = dispatch(&mut owner, &mut mine);
         outcome = owner.reply(&call, reply, GENEROUS).unwrap();

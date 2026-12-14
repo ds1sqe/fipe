@@ -11,8 +11,8 @@ use alloc::{
 use core::cell::Cell;
 use fipe::{
     admit::{
-        CheckedMachine, CheckedReport, CheckedSession, Entry as Handler,
-        CheckedDeclarations, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
+        CheckedMachine, CheckedReport, CheckedSession, Offer,
+        CheckedDeclarations, Limits, ProducerLimits, Offers, OfferLimits, RunError,
         RunLimits, Transport,
     },
     check,
@@ -243,14 +243,14 @@ fn declarations() -> Declarations {
     declarations
 }
 
-/// Build every entry in the Kernel's handler table from the same checked
-/// declarations. `Profile::new` refuses an entry for a different member.
-fn profile(
+/// Build the Kernel's offers from the same checked declarations.
+/// `Offers::new` refuses an offer for a different member.
+fn offers(
     members: &[(&'static str, &'static str)],
-) -> Rc<Profile<'static, Kernel, Result<Value, String>>> {
+) -> Rc<Offers<'static, Kernel, Result<Value, String>>> {
     let checked_declarations = CheckedDeclarations::check(&declarations(), &[], Limits::default())
         .expect("checked header");
-    let entries = members
+    let offer_rows = members
         .iter()
         .map(|&(namespace, label)| {
             let selector = checked_declarations
@@ -263,7 +263,7 @@ fn profile(
                 })
                 .and_then(|selector| checked_declarations.declaration(selector))
                 .expect("declared provider member");
-            Handler::new(
+            Offer::new(
                 selector,
                 Transport::Value,
                 move |kernel: &mut Kernel, mut call| {
@@ -278,7 +278,7 @@ fn profile(
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .expect("valid profile"),
     )
 }
@@ -313,7 +313,7 @@ impl Host {
     pub fn implementing(members: &[(&'static str, &'static str)]) -> Self {
         Self {
             session: session(),
-            machine: Machine::new(profile(members), Some(100_000)),
+            machine: Machine::new(offers(members), Some(100_000)),
             members: members.to_vec(),
             files: BTreeMap::new(),
             kernel: Kernel::new(),
@@ -349,7 +349,7 @@ impl Host {
             }
         }
     }
-    /// Step the admitted run, dispatching each owed call to its own entry.
+    /// Step the admitted run and dispatch each owed call to its handler.
     fn pump(&mut self) -> Result<Value, Fault> {
         let limits = RunLimits::default();
         loop {
@@ -426,7 +426,7 @@ impl Host {
     }
     pub fn discard_language(&mut self) {
         self.output.clear();
-        self.machine = Machine::new(profile(&self.members), Some(100_000));
+        self.machine = Machine::new(offers(&self.members), Some(100_000));
         self.session = session();
     }
     pub fn dispose(&mut self) {

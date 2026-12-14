@@ -32,7 +32,7 @@ impl CheckedDeclarations {
     pub fn members(&self) -> &[Rc<SourceContract>] {
         &self.members
     }
-    /// Select the external declaration for an `admit::Entry`. Returns
+    /// Select the external declaration for an `admit::Offer`. Returns
     /// `None` for an out-of-range selector, a written Fipe body or a
     /// member outside a host or `commands` module.
     #[must_use]
@@ -83,7 +83,7 @@ impl CheckedDeclarations {
 ///
 /// Only [`CheckedDeclarations::declaration`] constructs this value.
 /// It keeps the original selector and the full declared contract,
-/// including ranges and `where` refinements, so an `admit::Entry`
+/// including ranges and `where` refinements, so an `admit::Offer`
 /// records exactly which declaration it serves.
 #[derive(Clone, Debug)]
 pub struct CheckedDeclaration {

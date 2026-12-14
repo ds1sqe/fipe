@@ -9,8 +9,8 @@
 //! as the ordinary Machine.
 
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
-    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
+    Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError,
     RunLimits, Transport,
 };
 use fipe::{
@@ -40,19 +40,19 @@ fn header(module: &str) -> Declarations {
     declarations
 }
 
-fn profile(module: &str) -> Rc<Profile<'static, Host, Reply>> {
-    profile_of(module, &["good"])
+fn offers(module: &str) -> Rc<Offers<'static, Host, Reply>> {
+    offers_of(module, &["good"])
 }
 
-/// A profile binding each named member to a handler replying its argument.
-fn profile_of(
+/// Offer each named member with a handler that returns its argument.
+fn offers_of(
     module: &str,
     names: &[&'static str],
-) -> Rc<Profile<'static, Host, Reply>> {
+) -> Rc<Offers<'static, Host, Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&header(module), &[], Limits::default())
             .unwrap();
-    let entries = names
+    let offer_rows = names
         .iter()
         .map(|&name| {
             let selector = checked_declarations
@@ -60,7 +60,7 @@ fn profile_of(
                 .iter()
                 .position(|source| source.member.name == name)
                 .unwrap();
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |host: &mut Host, call: Invocation<'_>| {
@@ -71,7 +71,7 @@ fn profile_of(
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -129,7 +129,7 @@ fn assert_refused_with(module: &str, names: &[&'static str], text: &str) {
     let code = compile(module, &text);
     let limits = RunLimits::default();
     let mut machine =
-        CheckedMachine::new(profile_of(module, names), Some(10_000_000));
+        CheckedMachine::new(offers_of(module, names), Some(10_000_000));
     let begun = machine.begin(&code, limits);
     assert!(
         matches!(begun, Err(RunError::Incomplete { at }) if at.body.is_some()),
@@ -156,7 +156,7 @@ fn assert_reaches_echo(module: &str, text: &str) {
     let text = format!("use methods\n{text}");
     let code = compile(module, &text);
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(profile(module), Some(10_000_000));
+    let mut machine = CheckedMachine::new(offers(module), Some(10_000_000));
     let begun = machine.begin(&code, limits);
     assert!(
         matches!(begun, Err(RunError::MissingMember { .. })),
@@ -184,7 +184,7 @@ fn assert_admitted_with(
     let code = compile(module, &text);
     let limits = RunLimits::default();
     let mut machine =
-        CheckedMachine::new(profile_of(module, names), Some(10_000_000));
+        CheckedMachine::new(offers_of(module, names), Some(10_000_000));
     let mut host = Host::default();
     let mut outcome = machine.run(&code, limits).expect(&text);
     while let Outcome::Request(_) = outcome {
@@ -323,7 +323,7 @@ fn implicit_sort_key_projection_runs_as_the_ordinary_machine() {
         "{K_ORD}g = methods.good 1\nxs: Vec<K> = [K 5, K 1]\nxs | sort | len"
     );
     let explicit = format!("{RECORD} --by (x => x)");
-    let profile = profile_of(ECHO, &["echo", "good"]);
+    let offers = offers_of(ECHO, &["echo", "good"]);
     for script in [false, true] {
         let generic =
             "type B<T: Eq & Ord & Show>: Eq & Ord & Show { v: T }\n[B 2, B 1] | sort";
@@ -349,8 +349,7 @@ fn implicit_sort_key_projection_runs_as_the_ordinary_machine() {
                 } else {
                     format!("{prefix}\n{text}")
                 };
-                let mut machine =
-                    CheckedMachine::new(Rc::clone(&profile), None);
+                let mut machine = CheckedMachine::new(Rc::clone(&offers), None);
                 let mut host = Host::default();
                 let mut source = (!script).then(session);
                 let code = if let Some(source) = &mut source {
@@ -494,7 +493,7 @@ fn input_application_is_traced() {
         "use methods\napply: (Integer -> Integer) -> Integer = f => methods.good (f 1)\napply",
     );
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(profile(ECHO), Some(10_000_000));
+    let mut machine = CheckedMachine::new(offers(ECHO), Some(10_000_000));
     let Outcome::Done(Ok(callback)) = machine.run(&increment, limits).unwrap()
     else {
         panic!("a genuine callback")
@@ -620,7 +619,7 @@ fn concrete_value_default_receiver_is_admitted() {
 #[test]
 fn an_incomplete_refusal_keeps_the_owed_call() {
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(profile(ECHO), Some(10_000_000));
+    let mut machine = CheckedMachine::new(offers(ECHO), Some(10_000_000));
     let owed = compile(ECHO, "use methods\nmethods.good 5");
     let Outcome::Request(request) = machine.run(&owed, limits).unwrap() else {
         panic!("the run asks for good")
@@ -718,7 +717,7 @@ fn generic_definitions_from_earlier_lines_install_their_intrinsics() {
         ],
     ] {
         let mut session = session();
-        let mut machine = CheckedMachine::new(profile(ECHO), Some(10_000_000));
+        let mut machine = CheckedMachine::new(offers(ECHO), Some(10_000_000));
         let limits = RunLimits::default();
         let mut host = Host::default();
         let checked = lines
@@ -748,7 +747,7 @@ fn checked_lines(
     lines: &[&str],
 ) -> Vec<Result<Outcome<Result<Value, Fault>>, RunError>> {
     let mut session = session();
-    let mut machine = CheckedMachine::new(profile(ECHO), Some(10_000_000));
+    let mut machine = CheckedMachine::new(offers(ECHO), Some(10_000_000));
     let limits = RunLimits::default();
     lines
         .iter()
@@ -852,7 +851,7 @@ fn mismatched_prelude_declarations_stay_uninstalled_and_refuse_when_used() {
         );
         let code = report.into_executable().unwrap();
         let limits = RunLimits::default();
-        let mut machine = CheckedMachine::new(profile(ECHO), Some(10_000_000));
+        let mut machine = CheckedMachine::new(offers(ECHO), Some(10_000_000));
         let mut host = Host::default();
         let ran = machine.run(&code, limits);
         let ran = ran.map(|mut outcome| {
@@ -908,7 +907,7 @@ fn tag_checked_lines(eq: bool, lines: &[&str]) -> Vec<TagLine> {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile(ECHO), Some(10_000_000));
+    let mut machine = CheckedMachine::new(offers(ECHO), Some(10_000_000));
     let limits = RunLimits::default();
     lines
         .iter()
@@ -1082,7 +1081,7 @@ fn ordinary_retained_input_walk_proves_its_written_row() {
         &mut session,
         "ignore: (Integer -> String) -> Integer = _ => 0\nignore",
     );
-    let mut machine = CheckedMachine::new(profile(ECHO), None);
+    let mut machine = CheckedMachine::new(offers(ECHO), None);
     let Outcome::Done(Ok(callback)) =
         machine.run(&first, RunLimits::default()).unwrap()
     else {
@@ -1121,7 +1120,7 @@ fn ordinary_unused_higher_order_input_is_still_a_live_root() {
         "bad: (Integer -> Integer) -> Integer = f => f 1\nbad",
     );
     let second = line(&mut session, "use methods\nignore: ((Integer -> Integer) -> Integer) -> Integer = _ => methods.good 2\nignore");
-    let mut machine = CheckedMachine::new(profile(ECHO), None);
+    let mut machine = CheckedMachine::new(offers(ECHO), None);
     let Outcome::Done(Ok(callback)) =
         machine.run(&first, RunLimits::default()).unwrap()
     else {

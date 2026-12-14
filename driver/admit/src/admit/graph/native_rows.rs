@@ -452,7 +452,7 @@ impl<'a> Trace<'a> {
     /// `None` for a row that admits its input by a contract, whose guards
     /// the graph does not attach here. Ordinary runs require an entered
     /// caller; retained prepares also collect unentered rows as evidence for
-    /// the frozen environment and its destination profile proof.
+    /// the frozen environment and the check against the destination's offers.
     pub(super) fn enter_row(
         &mut self,
         program: &crate::mir::Program,

@@ -6,8 +6,8 @@
 mod common;
 
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
-    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunLimits,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
+    Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunLimits,
     Transport,
 };
 use fipe::{
@@ -70,15 +70,15 @@ fn answer(
     ))
 }
 
-fn profile_for(declarations: &Declarations) -> Rc<Profile<'static, (), Reply>> {
+fn offers_for(declarations: &Declarations) -> Rc<Offers<'static, (), Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(declarations, &[], Limits::default())
             .unwrap();
     // A member with a written body has no provider.
-    let entries = (0..checked_declarations.members().len())
+    let offer_rows = (0..checked_declarations.members().len())
         .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|declaration| {
-            Entry::new(
+            Offer::new(
                 declaration,
                 Transport::Value,
                 |(): &mut (), call: Invocation<'_>| {
@@ -88,7 +88,7 @@ fn profile_for(declarations: &Declarations) -> Rc<Profile<'static, (), Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -204,7 +204,7 @@ fn ends_counted_with_header(
     .unwrap();
     let checked_script = if report.diagnostics().is_empty() {
         checked(
-            &mut CheckedMachine::new(profile_for(&header()), Some(FUEL)),
+            &mut CheckedMachine::new(offers_for(&header()), Some(FUEL)),
             &report.into_executable().unwrap(),
         )
     } else {
@@ -242,7 +242,7 @@ fn ends_counted_with_header(
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile_for(&header()), Some(FUEL));
+    let mut machine = CheckedMachine::new(offers_for(&header()), Some(FUEL));
     let mut last = None;
     for (index, entry) in entries.iter().enumerate() {
         if let Some((_, text)) = interruption.filter(|(at, _)| *at == index) {
@@ -1226,9 +1226,8 @@ fn a_defaulted_head_calls_the_host_once() {
     }
 }
 
-/// The checked script and session of `entries` against a host whose
-/// `sentinel` the profile leaves unbound, each with the host calls it
-/// made.
+/// Run `entries` as a checked script and as a session. The host declares
+/// `sentinel` but does not offer it. Record the calls made on each path.
 fn unbound_ends(entries: &[&str]) -> [(End, usize); 2] {
     let header = || {
         common::host::header(
@@ -1242,7 +1241,7 @@ fn unbound_ends(entries: &[&str]) -> [(End, usize); 2] {
             checked_declarations.members()[*at].member.name != "sentinel"
         })
         .map(|at| {
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(at).unwrap(),
                 Transport::Value,
                 |(): &mut (), call: Invocation<'_>| {
@@ -1252,8 +1251,8 @@ fn unbound_ends(entries: &[&str]) -> [(End, usize); 2] {
             )
         })
         .collect();
-    let profile = Rc::new(
-        Profile::new(checked_declarations, bound, ProfileLimits::default())
+    let offers = Rc::new(
+        Offers::new(checked_declarations, bound, OfferLimits::default())
             .unwrap(),
     );
     CALLS.take();
@@ -1273,7 +1272,7 @@ fn unbound_ends(entries: &[&str]) -> [(End, usize); 2] {
         report.diagnostics()
     );
     let script = checked(
-        &mut CheckedMachine::new(Rc::clone(&profile), Some(FUEL)),
+        &mut CheckedMachine::new(Rc::clone(&offers), Some(FUEL)),
         &report.into_executable().unwrap(),
     );
     let script = (script, CALLS.take());
@@ -1284,7 +1283,7 @@ fn unbound_ends(entries: &[&str]) -> [(End, usize); 2] {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile, Some(FUEL));
+    let mut machine = CheckedMachine::new(offers, Some(FUEL));
     let mut last = None;
     for entry in entries {
         let Outcome::Done(report) = session.line(entry) else {
@@ -1974,7 +1973,7 @@ fn a_derived_default_proves_its_host_call_before_any_effect() {
                     .unwrap();
             let handlers = if bound {
                 let calls = Rc::clone(&calls);
-                vec![Entry::new(
+                vec![Offer::new(
                     checked_declarations.declaration(0).unwrap(),
                     Transport::Value,
                     move |(): &mut (), call: Invocation<'_>| {
@@ -1985,15 +1984,15 @@ fn a_derived_default_proves_its_host_call_before_any_effect() {
             } else {
                 Vec::new()
             };
-            let profile = Rc::new(
-                Profile::new(
+            let offers = Rc::new(
+                Offers::new(
                     checked_declarations,
                     handlers,
-                    ProfileLimits::default(),
+                    OfferLimits::default(),
                 )
                 .unwrap(),
             );
-            let mut machine = CheckedMachine::new(profile, Some(FUEL));
+            let mut machine = CheckedMachine::new(offers, Some(FUEL));
             let mut producer = CheckedSession::new(
                 header(),
                 check::Options::default(),
@@ -3145,16 +3144,16 @@ fn ahead_header() -> Declarations {
     )
 }
 
-fn ahead_profile() -> Rc<Profile<'static, (), Reply>> {
+fn ahead_offers() -> Rc<Offers<'static, (), Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&ahead_header(), &[], Limits::default())
             .unwrap();
-    let entries = (0..checked_declarations.members().len())
+    let offer_rows = (0..checked_declarations.members().len())
         .filter(|index| {
             checked_declarations.members()[*index].member.name != "sentinel"
         })
         .map(|index| {
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(index).unwrap(),
                 Transport::Value,
                 |(): &mut (), call: Invocation<'_>| {
@@ -3165,7 +3164,7 @@ fn ahead_profile() -> Rc<Profile<'static, (), Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -3219,7 +3218,7 @@ fn written_ahead(
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(ahead_profile(), Some(FUEL));
+    let mut machine = CheckedMachine::new(ahead_offers(), Some(FUEL));
     let mut pending = Vec::new();
     let mut last = None;
     for (index, text) in entries.iter().enumerate() {
@@ -3731,7 +3730,7 @@ fn repeated_written_member_ends(body: &str, fuel: u64) -> Vec<(End, usize)> {
     .unwrap()
     .into_executable()
     .unwrap();
-    let mut machine = CheckedMachine::new(profile_for(&header()), Some(fuel));
+    let mut machine = CheckedMachine::new(offers_for(&header()), Some(fuel));
     for _ in 0..2 {
         ends.push((checked(&mut machine, &code), CALLS.take()));
     }
@@ -3770,7 +3769,7 @@ fn repeated_written_member_ends(body: &str, fuel: u64) -> Vec<(End, usize)> {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile_for(&header()), Some(fuel));
+    let mut machine = CheckedMachine::new(offers_for(&header()), Some(fuel));
     for entry in entries {
         let Outcome::Done(report) = session.line(entry) else {
             panic!("no imports")
@@ -4803,7 +4802,7 @@ mod gate_g {
         .unwrap();
         assert!(report.diagnostics().is_empty(), "{entries:?}");
         let mut machine =
-            CheckedMachine::new(profile_for(&header()), Some(FUEL));
+            CheckedMachine::new(offers_for(&header()), Some(FUEL));
         let end = checked_run(
             &mut machine,
             &report.into_executable().unwrap(),
@@ -4838,7 +4837,7 @@ mod gate_g {
         )
         .unwrap();
         let mut machine =
-            CheckedMachine::new(profile_for(&header()), Some(FUEL));
+            CheckedMachine::new(offers_for(&header()), Some(FUEL));
         let (mut end, mut fuel) = (None, 0);
         for (index, entry) in entries.iter().enumerate() {
             let Outcome::Done(report) = session.line(entry) else {
@@ -5052,7 +5051,7 @@ mod sum_spot_defaults {
         );
         CALLS.take();
         let end = checked(
-            &mut CheckedMachine::new(profile_for(&header()), Some(FUEL)),
+            &mut CheckedMachine::new(offers_for(&header()), Some(FUEL)),
             &report.into_executable().unwrap(),
         );
         assert_eq!((end, CALLS.take()), (End::Value(int(7)), 1));

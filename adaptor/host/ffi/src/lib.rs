@@ -4,18 +4,18 @@
 //! through `Machine::reply`, which validates it against the Fipe declaration.
 //! Only trusted native code may implement the unsafe ABI contract.
 //!
-//! On the checked path, [`Provider::bind`] builds the admission profile's
-//! entries from one exact provider, and dispatch reaches the C callback only
-//! through [`Provider::call_invocation`]. This is qualified for linked static
-//! code only: the descriptor and its code live in the process image for the
-//! borrow. Dynamic loading and unloading are not qualified.
+//! On the checked path, [`Provider::bind`] builds offers from one provider.
+//! Dispatch reaches the C callback only through [`Provider::call_invocation`].
+//! Only static linking is qualified. The descriptor and its code must stay
+//! in the process image for the duration of the borrow. Dynamic loading and
+//! unloading are outside that guarantee.
 pub mod abi;
 mod values;
 
 use fipe_base::meter::interface;
 use fipe_embed::embed::Request;
 use fipe_hir::hir::{Tables, Type};
-use fipe_host_contract::profile::{Entry, Invocation, Transport};
+use fipe_host_contract::offers::{self, Invocation, Transport};
 use fipe_host_contract::CheckedDeclarations;
 use fipe_semantic::{
     decl::{self, Declarations},
@@ -31,11 +31,10 @@ pub enum Error {
     Contract(&'static str),
     Declarations(Vec<decl::Error>),
     Host(String),
-    /// A [`Provider::bind`] entry received a call whose declaration is not
-    /// the member it was bound for: another module, another label, or other
-    /// scalar tags.
-    /// It is refused before the native callback runs. `Profile::new` already
-    /// refuses such an entry, so this is defence in depth.
+    /// A handler built by [`Provider::bind`] received a call with a
+    /// different module, label or scalar tags. The handler refuses it
+    /// before invoking the native callback. This guards against a
+    /// mismatch that `Offers::new` already checks at construction.
     Mismatch {
         member: String,
     },
@@ -57,9 +56,9 @@ impl fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
-/// A profile entry bound to one provider; its handler returns the
-/// provider's own result, for the caller to turn into a `Reply`.
-pub type Binding<'p, H> = Entry<'p, H, Result<Value, Error>>;
+/// An offer whose handler borrows a provider and returns its result.
+/// The caller turns that result into a `Reply`.
+pub type Offer<'p, H> = offers::Offer<'p, H, Result<Value, Error>>;
 
 /// A borrowed, synchronous provider. It is intentionally neither Send nor Sync.
 /// Resource ownership and concurrent execution await their upstream contracts.
@@ -164,10 +163,10 @@ impl<'a> Provider<'a> {
         self.invoke(*declaration, arguments, tables)
     }
 
-    /// Invoke a call that a `CheckedMachine` dispatched to an entry from
-    /// [`bind`](Self::bind). It reads only the immutable descriptor, so it
-    /// takes `&self`, which lets a profile entry borrow this exact provider.
-    /// It performs the same checks and conversions as [`call`](Self::call).
+    /// Serve a call that a `CheckedMachine` dispatched to an offer from
+    /// [`bind`](Self::bind). The handler can borrow this provider because
+    /// the call reads only the immutable descriptor. It uses the same
+    /// checks and conversions as [`call`](Self::call).
     ///
     /// # Errors
     /// A different module, unsupported values, malformed reply, or host Fault.
@@ -182,21 +181,20 @@ impl<'a> Provider<'a> {
         )
     }
 
-    /// Build an admission [`Entry`] for each named external declaration of
-    /// this provider's module in `checked_declarations`. Each handler
-    /// borrows this provider and ignores the `H` passed to
-    /// `CheckedMachine::dispatch`. A different provider of the same Rust
-    /// type cannot serve the call.
+    /// Build an [`Offer`] for each named external declaration of this
+    /// provider's module in `checked_declarations`. Each handler borrows
+    /// this provider and ignores the `H` passed to `CheckedMachine::dispatch`.
+    /// A different provider of the same Rust type cannot serve the call.
     ///
-    /// `Profile::new` checks the full declaration at the entry's selector
+    /// `Offers::new` checks the full declaration at each offer's selector
     /// before any callback runs. It refuses a change of member, module,
     /// arity or scalar type tag, even a change in range alone (such as
     /// `U8` in place of `Integer`).
-    /// Each entry also keeps the label, module and scalar tags of its member
-    /// and refuses any other call with [`Error::Mismatch`] before the
-    /// callback runs; `Profile::new` makes that guard unreachable, and it
-    /// stays as defence in depth. Admission refuses a run that reaches a
-    /// member left out with `MissingMember` before any callback.
+    /// Each handler also checks the label, module and scalar tags before
+    /// calling native code. A mismatch gives [`Error::Mismatch`], a
+    /// defence in depth after `Offers::new`. If a run can reach a member
+    /// without an offer, admission returns `MissingMember` before any
+    /// callback runs.
     ///
     /// Static linking only: the descriptor's code must stay loaded for `'p`.
     /// Dynamic unloading is not qualified.
@@ -210,7 +208,7 @@ impl<'a> Provider<'a> {
         &'p self,
         checked_declarations: &CheckedDeclarations,
         members: &[&str],
-    ) -> Result<Vec<Binding<'p, H>>, Error> {
+    ) -> Result<Vec<Offer<'p, H>>, Error> {
         let mut own = Declarations::new();
         self.register(&mut own)?;
         let own =
@@ -263,7 +261,7 @@ impl<'a> Provider<'a> {
                 let tags =
                     scalar_scheme(&checked_declarations.members()[selector].scheme)?;
                 let member = (*name).to_owned();
-                Ok(Entry::new(declaration, Transport::Scalar, move |_: &mut H, call| {
+                Ok(offers::Offer::new(declaration, Transport::Scalar, move |_: &mut H, call| {
                     // Any declaration `signature` refuses (another module,
                     // a type outside the scalar ABI) is not the bound member.
                     let bound = self

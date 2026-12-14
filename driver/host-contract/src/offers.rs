@@ -1,5 +1,5 @@
 //! Immutable binding of source selectors to the actual dispatch closures.
-use super::{ProfileLimits, RunError};
+use super::{OfferLimits, RunError};
 use crate::infer::catalog::{CheckedDeclaration, CheckedDeclarations};
 use crate::meter::RunMeter;
 use crate::{
@@ -131,14 +131,14 @@ impl Invocation<'_> {
 
 /// A handler and the [`CheckedDeclaration`] it serves.
 ///
-/// [`Profile::new`] uses the full declared contract to check that the
+/// [`Offers::new`] uses the full declared contract to check that the
 /// same member occupies this selector in the checked declarations.
-pub struct Entry<'binding, H, R> {
+pub struct Offer<'binding, H, R> {
     member: CheckedDeclaration,
     transport: Transport,
     handler: Box<Handler<'binding, H, R>>,
 }
-impl<'binding, H, R> Entry<'binding, H, R> {
+impl<'binding, H, R> Offer<'binding, H, R> {
     pub fn new(
         member: CheckedDeclaration,
         transport: Transport,
@@ -165,33 +165,33 @@ impl<'binding, H, R> Entry<'binding, H, R> {
     }
 }
 
-/// Membership proof and dispatch use the same immutable entry table.
-/// A binding may borrow a specific native Provider and its code owner.
-pub struct Profile<'binding, H, R> {
+/// Admission and dispatch use the same immutable set of offers.
+/// A handler may borrow a specific native provider and its code owner.
+pub struct Offers<'binding, H, R> {
     pub(crate) checked_declarations: CheckedDeclarations,
-    entries: Vec<Entry<'binding, H, R>>,
+    offer_rows: Vec<Offer<'binding, H, R>>,
 }
-impl<'binding, H, R> Profile<'binding, H, R> {
-    /// Build a profile from entries whose selectors and contracts match
-    /// `checked_declarations`.
+impl<'binding, H, R> Offers<'binding, H, R> {
+    /// Build the host's offers. Each selector and full declared contract in
+    /// `offer_rows` must match `checked_declarations`.
     ///
     /// # Errors
     ///
     /// `InvalidProfile` if a selector fails to identify the same external
     /// declaration of a host or `commands` module, including its ranges and
-    /// `where` refinements. Two entries with the same selector give
+    /// `where` refinements. Two offers with the same selector give
     /// `DuplicateEntry`. Exceeding `limits` gives a limit error.
     pub fn new(
         checked_declarations: CheckedDeclarations,
-        entries: Vec<Entry<'binding, H, R>>,
-        limits: ProfileLimits,
+        offer_rows: Vec<Offer<'binding, H, R>>,
+        limits: OfferLimits,
     ) -> Result<Self, RunError> {
         let meter = Rc::new(RunMeter::new(limits));
-        meter.nodes(entries.len())?;
-        meter.edges(entries.len())?;
-        for (position, entry) in entries.iter().enumerate() {
+        meter.nodes(offer_rows.len())?;
+        meter.edges(offer_rows.len())?;
+        for (position, offer) in offer_rows.iter().enumerate() {
             meter.members(1)?;
-            let selector = entry.selector();
+            let selector = offer.selector();
             let invalid = || RunError::InvalidProfile { selector };
             let member = checked_declarations
                 .members()
@@ -206,10 +206,10 @@ impl<'binding, H, R> Profile<'binding, H, R> {
                 return Err(invalid());
             }
             // The same complete source comparison dispatch uses to map a
-            // required member to its profile selector.
+            // required member to its offer selector.
             match crate::infer::interface::corresponding(
                 &checked_declarations,
-                &entry.member.contract,
+                &offer.member.contract,
                 0,
                 super::Limits {
                     modules: usize::MAX,
@@ -226,7 +226,7 @@ impl<'binding, H, R> Profile<'binding, H, R> {
                         .map_or_else(invalid, Into::into))
                 }
             }
-            for prior in &entries[..position] {
+            for prior in &offer_rows[..position] {
                 meter.work(1)?;
                 if prior.selector() == selector {
                     return Err(RunError::DuplicateEntry { selector });
@@ -235,19 +235,19 @@ impl<'binding, H, R> Profile<'binding, H, R> {
         }
         Ok(Self {
             checked_declarations,
-            entries,
+            offer_rows,
         })
     }
     #[doc(hidden)]
-    pub fn entry(
+    pub fn offer(
         &self,
         selector: usize,
         meter: &RunMeter,
-    ) -> Result<Option<&Entry<'binding, H, R>>, RunError> {
-        for entry in &self.entries {
+    ) -> Result<Option<&Offer<'binding, H, R>>, RunError> {
+        for offer in &self.offer_rows {
             meter.work(1)?;
-            if entry.selector() == selector {
-                return Ok(Some(entry));
+            if offer.selector() == selector {
+                return Ok(Some(offer));
             }
         }
         Ok(None)
@@ -260,8 +260,8 @@ impl<'binding, H, R> Profile<'binding, H, R> {
     ) -> Result<bool, RunError> {
         for (_, selector) in hosts {
             if self
-                .entry(*selector, meter)?
-                .is_none_or(|entry| entry.transport() == Transport::Value)
+                .offer(*selector, meter)?
+                .is_none_or(|offer| offer.transport() == Transport::Value)
             {
                 return Ok(false);
             }
@@ -296,7 +296,7 @@ impl<R> Dispatched<R> {
     }
 }
 
-/// An owner-bound run/request/profile epoch.
+/// Identifies the owner, run, request and epoch of the installed offers.
 ///
 /// Its fields are hidden from the documentation and are outside the supported
 /// API. They are public only so that `fipe-admit` can issue ids across the
@@ -311,14 +311,14 @@ pub struct CallId {
     #[doc(hidden)]
     pub request: u64,
     #[doc(hidden)]
-    pub profile: u64,
+    pub offers: u64,
 }
 impl PartialEq for CallId {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.machine, &other.machine)
             && self.run == other.run
             && self.request == other.request
-            && self.profile == other.profile
+            && self.offers == other.offers
     }
 }
 impl Eq for CallId {}

@@ -1,7 +1,7 @@
 //! Whole-run re-proofs preserve the constructor facts that admitted the run.
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
-    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
+    Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError,
     RunLimits, Transport,
 };
 use fipe::{
@@ -19,10 +19,10 @@ fn header() -> Declarations {
     declarations
 }
 
-fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
+fn offers() -> Rc<Offers<'static, Vec<String>, Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
-    let entries = ["good", "keepr", "boxed"]
+    let offer_rows = ["good", "keepr", "boxed"]
         .into_iter()
         .map(|name| {
             let selector = checked_declarations
@@ -30,7 +30,7 @@ fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
                 .iter()
                 .position(|m| m.member.name == name)
                 .unwrap();
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 if name == "boxed" {
                     Transport::Scalar
@@ -49,7 +49,7 @@ fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -84,7 +84,7 @@ const TAILS: [&str; 3] =
 fn reprove(tail: &str, callable: bool, chunk: bool) {
     let limits = RunLimits::default();
     let mut producer = session();
-    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(1_000_000));
     let mut old_session = Session::new(header());
     let mut old = Machine::new(Some(1_000_000));
     let mut calls = Vec::new();
@@ -106,7 +106,7 @@ fn reprove(tail: &str, callable: bool, chunk: bool) {
         let mut actual = machine.run(&code, limits).unwrap();
         while let Outcome::Request(_) = actual {
             if !callable {
-                machine.replace_profile(profile(), limits).unwrap();
+                machine.replace_offers(offers(), limits).unwrap();
             }
             let (call, reply) =
                 machine.dispatch(&mut calls, limits).unwrap().into_parts();
@@ -163,7 +163,7 @@ fn reachable_twins_refuse_before_the_first_effect() {
     let limits = RunLimits::default();
     for (index, tail) in TAILS.into_iter().enumerate() {
         let mut producer = session();
-        let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+        let mut machine = CheckedMachine::new(offers(), Some(1_000_000));
         for text in ["use fs", "r: Result<Integer, String> = Ok 1"] {
             let code = line(&mut producer, text);
             assert!(matches!(
@@ -211,7 +211,7 @@ fn later_runs_and_profile_reloads_collect_fresh_entry_facts() {
         let checked_declarations =
             CheckedDeclarations::check(&header(), &[], Limits::default())
                 .unwrap();
-        let entries = ["good", "keepr", "echo"]
+        let offer_rows = ["good", "keepr", "echo"]
             .into_iter()
             .map(|name| {
                 let selector = checked_declarations
@@ -219,7 +219,7 @@ fn later_runs_and_profile_reloads_collect_fresh_entry_facts() {
                     .iter()
                     .position(|m| m.member.name == name)
                     .unwrap();
-                Entry::new(
+                Offer::new(
                     checked_declarations.declaration(selector).unwrap(),
                     Transport::Value,
                     move |calls: &mut Vec<String>, call: Invocation<'_>| {
@@ -229,10 +229,10 @@ fn later_runs_and_profile_reloads_collect_fresh_entry_facts() {
             })
             .collect();
         Rc::new(
-            Profile::new(
+            Offers::new(
                 checked_declarations,
-                entries,
-                ProfileLimits::default(),
+                offer_rows,
+                OfferLimits::default(),
             )
             .unwrap(),
         )
@@ -292,7 +292,7 @@ fn later_runs_and_profile_reloads_collect_fresh_entry_facts() {
                 );
             }
         }
-        machine.replace_profile(reload(), limits).unwrap();
+        machine.replace_offers(reload(), limits).unwrap();
     }
     assert_eq!(calls, ["good", "keepr", "good", "keepr", "echo"]);
 }

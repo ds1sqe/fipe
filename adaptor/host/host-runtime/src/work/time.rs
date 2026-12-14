@@ -6,7 +6,7 @@ use super::{
 };
 use crate::time::{Error, Failure};
 use fipe_hir::hir::Type;
-use fipe_host_contract::profile::Invocation;
+use fipe_host_contract::offers::Invocation;
 use fipe_value::value::{Record, Value};
 use std::rc::Rc;
 

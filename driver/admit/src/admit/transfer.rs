@@ -1,5 +1,5 @@
 //! Private owned snapshots; source pointers are never packet contents.
-use super::{CheckedMachine, Locator, Profile, RunError, RunLimits};
+use super::{CheckedMachine, Locator, Offers, RunError, RunLimits};
 use crate::hir::owned::Meaning;
 use crate::meter::transfer::{
     invalid, TransferBound, TransferCharges, TransferError, TransferLimits,
@@ -242,13 +242,13 @@ fn thaw_data(
 }
 
 impl<'p, H, R> CheckedMachine<'p, H, R> {
-    /// Begin an authenticated retained result through the current profile's
-    /// checked gate. Data takes no input; a callable takes zero or one remaining
-    /// spot. This never executes the source main.
+    /// Check an authenticated retained result against the current offers
+    /// and begin the run. Data takes no input. A callable takes zero or one
+    /// remaining spot. This never executes the source main.
     ///
     /// # Errors
-    /// Owner, generation, arity, input, coverage and profile refusals precede
-    /// effects and leave the old run intact.
+    /// Checks of the owner, generation, arity, input, coverage and offers
+    /// precede all effects. Refusal leaves the old run intact.
     pub fn begin_root(
         &mut self,
         root: &TransferRoot,
@@ -355,7 +355,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
     }
 
     /// Reconstruct a fresh owner-local data root without executing source,
-    /// initializers or host handlers. No source profile or permit is imported.
+    /// initializers or host handlers. No offers or permits cross with the data.
     /// The original packet is returned intact on every refusal.
     ///
     /// # Errors
@@ -366,7 +366,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
     )]
     pub fn import(
         mut packet: TransferPacket,
-        profile: Rc<Profile<'p, H, R>>,
+        offers: Rc<Offers<'p, H, R>>,
         fuel: Option<u64>,
         limits: TransferLimits,
     ) -> Result<(Self, TransferRoot), ImportFailure> {
@@ -386,7 +386,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
                     return Err(invalid());
                 }
                 let machine = meter.inspect(|meter| {
-                    Self::transfer_import(run.get(), profile, fuel, meter)
+                    Self::transfer_import(run.get(), offers, fuel, meter)
                 })?;
                 meter.edges(3)?;
                 let root = TransferRoot {
@@ -412,7 +412,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
             let mut meter = new(limits)?;
             let value = source::Owner::new(thaw_data(&mut packet, &mut meter)?);
             meter.allocation::<usize>(2)?;
-            let machine = Self::new(profile, fuel);
+            let machine = Self::new(offers, fuel);
             meter.edges(2)?;
             let root = TransferRoot {
                 owner: Rc::clone(&machine.identity),
@@ -463,18 +463,18 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
     }
 
     /// Rebuild a captured environment as a fresh idle machine over
-    /// `profile`. `code` is an executable of the captured producer, which
+    /// `offers`. `code` is an executable of the captured producer, which
     /// later lines of the same session then join.
     ///
     /// # Errors
-    /// `StaleContext` for another producer's `code`, or for a global whose
-    /// definition or code that producer has since withdrawn or
-    /// regenerated; proof refusals of `profile`; transfer quota refusals.
-    /// Each precedes any effect, and the capture stays intact.
+    /// `StaleContext` for code from another producer or a global whose
+    /// definition or code has been withdrawn or regenerated. Checks of
+    /// `offers` and transfer quotas can also fail. Every refusal precedes
+    /// any effect and leaves the capture intact.
     pub(crate) fn restore(
         capture: &mut Capture,
         code: &super::Executable,
-        profile: Rc<Profile<'p, H, R>>,
+        offers: Rc<Offers<'p, H, R>>,
         fuel: Option<u64>,
         limits: TransferLimits,
     ) -> Result<Self, TransferError> {
@@ -488,7 +488,7 @@ impl<'p, H, R> CheckedMachine<'p, H, R> {
         let run = source::Owner::new(capture.snapshot.thaw(&mut meter)?);
         meter.inspect(|meter| {
             meter.observe(|meter| {
-                Self::restore_using(run.get(), code, profile, fuel, meter)
+                Self::restore_using(run.get(), code, offers, fuel, meter)
             })
         })
     }

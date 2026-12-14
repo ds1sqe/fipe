@@ -2,17 +2,17 @@
 //! Request and original binding, and its handler runs at most once.
 use super::{
     test_host::{
-        answered, checked, declarations, drive, drive_checked, profile,
-        request, session, Host, GEN, IO, NET, RES,
+        answered, checked, declarations, drive, drive_checked, offers, request,
+        session, Host, GEN, IO, NET, RES,
     },
     CallId, CheckedMachine, RunError,
 };
 use crate::infer::catalog::CheckedDeclarations;
 use crate::{
     admit::{
+        offers::{Invocation, Offer, Offers, Transport},
         producer::CheckedSession,
-        profile::{Entry, Invocation, Profile, Transport},
-        Limits, ProfileLimits, RunLimits,
+        Limits, OfferLimits, RunLimits,
     },
     embed::{Reply, Request},
     value::{Reason, Value},
@@ -20,8 +20,8 @@ use crate::{
 };
 use alloc::{format, rc::Rc, string::String, vec, vec::Vec};
 
-fn selector<H, R>(profile: &Profile<'_, H, R>, name: &str) -> usize {
-    profile
+fn selector<H, R>(offers: &Offers<'_, H, R>, name: &str) -> usize {
+    offers
         .checked_declarations()
         .members()
         .iter()
@@ -31,7 +31,7 @@ fn selector<H, R>(profile: &Profile<'_, H, R>, name: &str) -> usize {
 fn writer(source: &mut CheckedSession) -> CheckedMachine<'static, Host, Reply> {
     let code = checked(source, "use io\n(io.write 7, io.write 8)");
     let mut owner = CheckedMachine::new(
-        profile(&[("io", IO)], &["read", "write"], None),
+        offers(&[("io", IO)], &["read", "write"], None),
         None,
     );
     owner.begin(&code, RunLimits::default()).unwrap();
@@ -45,7 +45,7 @@ fn current(owner: &CheckedMachine<'_, Host, Reply>) -> CallId {
 fn next_stop_reports_owed_host_call_with_bound_entry() {
     let mut source = session(&[("io", IO)]);
     let mut owner = writer(&mut source);
-    let mut unbegun = CheckedMachine::new(Rc::clone(&owner.profile), None);
+    let mut unbegun = CheckedMachine::new(Rc::clone(&owner.offers), None);
     assert_eq!(
         unbegun.next_stop(RunLimits::default()),
         Err(RunError::InvalidCall)
@@ -63,9 +63,9 @@ fn next_stop_reports_owed_host_call_with_bound_entry() {
     let owed = owner.owed.as_ref().unwrap();
     assert_eq!(owed.request, emitted, "the emitted owned Request is kept");
     assert_eq!(owed.declaration, *declaration);
-    assert_eq!(owed.selector, selector(&owner.profile, "write"));
+    assert_eq!(owed.selector, selector(&owner.offers, "write"));
     assert!(
-        Rc::ptr_eq(&owed.profile, &owner.profile),
+        Rc::ptr_eq(&owed.offers, &owner.offers),
         "bound to its original profile"
     );
     assert!(!owed.dispatched);
@@ -76,11 +76,11 @@ fn next_stop_reports_owed_host_call_with_bound_entry() {
         Ok(Stop::Request(emitted))
     );
     assert_eq!(format!("{:?}", owner.machine), before);
-    // A later profile change does not retarget the owed call.
-    owner.profile = profile(&[("io", IO)], &["write"], None);
+    // Replacing offers leaves the owed call with its original handler.
+    owner.offers = offers(&[("io", IO)], &["write"], None);
     let mut host = Host::default();
     owner.dispatch(&mut host, RunLimits::default()).unwrap();
-    let write = selector(&owner.owed.as_ref().unwrap().profile, "write");
+    let write = selector(&owner.owed.as_ref().unwrap().offers, "write");
     assert_eq!(host.seen[0].0, write);
     assert_eq!(host.file, [7]);
 }
@@ -112,7 +112,7 @@ fn dispatch_invokes_handler_once_with_current_call_id() {
     assert_eq!(host.file, [7, 8]);
 }
 fn selector_of_write(owner: &CheckedMachine<'_, Host, Reply>) -> usize {
-    selector(&owner.profile, "write")
+    selector(&owner.offers, "write")
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn foreign_or_stale_call_id_is_invalid_call() {
     let theirs = current(&other);
     assert!(owner.current(&mine).is_ok());
     assert_eq!(owner.current(&theirs).err(), Some(RunError::InvalidCall));
-    // Equal run/request/profile numbers on another owner are not this call.
+    // Another owner can reuse all three numbers without owning this call.
     let forged = CallId {
         machine: Rc::new(()),
         ..mine
@@ -205,7 +205,7 @@ fn native_unavailable_is_distinct_from_runtime_fault() {
         .iter()
         .position(|source| source.member.name == "read")
         .unwrap();
-    let entries = vec![Entry::new(
+    let offer_rows = vec![Offer::new(
         checked_declarations.declaration(read).unwrap(),
         Transport::Scalar,
         |down: &mut bool, _: Invocation<'_>| {
@@ -216,11 +216,11 @@ fn native_unavailable_is_distinct_from_runtime_fault() {
             }
         },
     )];
-    let profile = Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+    let offers = Rc::new(
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     );
-    let mut owner = CheckedMachine::new(profile, None);
+    let mut owner = CheckedMachine::new(offers, None);
     owner.begin(&code, RunLimits::default()).unwrap();
     let emitted = request(&mut owner);
     let mut down = true;
@@ -231,7 +231,7 @@ fn native_unavailable_is_distinct_from_runtime_fault() {
         Ok(Stop::Request(emitted)),
         "an unavailable native leaves the call owed, not faulted"
     );
-    let mut owner = CheckedMachine::new(Rc::clone(&owner.profile), None);
+    let mut owner = CheckedMachine::new(Rc::clone(&owner.offers), None);
     owner.begin(&code, RunLimits::default()).unwrap();
     request(&mut owner);
     down = false;
@@ -289,8 +289,8 @@ fn generic_member_integer_and_string_dispatch_in_both_orders() {
         ),
     ] {
         let code = checked(&mut source, text);
-        let profile = profile(&[("gen", GEN)], &["echo"], None);
-        let mut owner = CheckedMachine::new(Rc::clone(&profile), None);
+        let offers = offers(&[("gen", GEN)], &["echo"], None);
+        let mut owner = CheckedMachine::new(Rc::clone(&offers), None);
         owner.begin(&code, RunLimits::default()).unwrap();
         let mut host = Host::default();
         let checked = drive_checked(&mut owner, &mut host);
@@ -300,10 +300,7 @@ fn generic_member_integer_and_string_dispatch_in_both_orders() {
         assert_eq!(checked.0, Ok(Value::Tuple(Rc::new(vec![first, second]))));
         let mut control = Machine::new(None);
         control.begin(&code.0.program);
-        assert_eq!(
-            checked,
-            drive(&mut control, &profile, &mut Host::default())
-        );
+        assert_eq!(checked, drive(&mut control, &offers, &mut Host::default()));
     }
 }
 
@@ -311,8 +308,8 @@ fn generic_member_integer_and_string_dispatch_in_both_orders() {
 fn resource_composite_dispatch_keeps_issuer() {
     let mut source = session(&[("res", RES)]);
     let code = checked(&mut source, "use res\nres.pair ()");
-    let profile = profile(&[("res", RES)], &["pair"], None);
-    let mut owner = CheckedMachine::new(profile, None);
+    let offers = offers(&[("res", RES)], &["pair"], None);
+    let mut owner = CheckedMachine::new(offers, None);
     owner.begin(&code, RunLimits::default()).unwrap();
     let mut host = Host::default();
     request(&mut owner);
@@ -351,8 +348,8 @@ fn begin_next_stop_dispatch_matches_the_ordinary_machine() {
         &mut source,
         "use io\nuse net\nf: Integer -> Integer = x => net.tcp (x + (io.read ()))\nf",
     );
-    let profile = profile(both, &["read", "tcp"], None);
-    let mut owner = CheckedMachine::new(Rc::clone(&profile), Some(1_000_000));
+    let offers = offers(both, &["read", "tcp"], None);
+    let mut owner = CheckedMachine::new(Rc::clone(&offers), Some(1_000_000));
     owner
         .begin_with_input(&code, Value::Int(5), RunLimits::default())
         .unwrap();
@@ -362,7 +359,7 @@ fn begin_next_stop_dispatch_matches_the_ordinary_machine() {
     control
         .begin_with_input(&code.0.program, Value::Int(5))
         .unwrap();
-    let legacy = drive(&mut control, &profile, &mut Host::default());
+    let legacy = drive(&mut control, &offers, &mut Host::default());
     assert_eq!(checked, legacy, "same result and fuel");
     assert_eq!(checked.0, Ok(Value::Int(1006)));
     assert_eq!((host.reads, host.tcp, host.seen.len()), (1, 1, 2));
@@ -386,8 +383,8 @@ fn deferred_generic_transport_is_checked_against_actual_arguments() {
                 "use gen\nrelay: a -> a = v => gen.echo v\n(relay, gen.echo {text})"
             ),
         );
-        let profile = profile(&[("gen", GEN)], &["echo"], None);
-        let mut owner = CheckedMachine::new(Rc::clone(&profile), None);
+        let offers = offers(&[("gen", GEN)], &["echo"], None);
+        let mut owner = CheckedMachine::new(Rc::clone(&offers), None);
         owner.begin(&code, RunLimits::default()).unwrap();
         request(&mut owner);
         let owed = owner.owed.as_mut().unwrap();

@@ -583,7 +583,7 @@ fn push_declarations(files: &mut Files, sources: &[(&str, &str)]) {
     }
 }
 
-/// `declarations` as the header a profile binds.
+/// Check `declarations` before building the host's offers.
 fn checked_declarations(
     declarations: &Declarations,
 ) -> Result<CheckedDeclarations, String> {
@@ -717,7 +717,7 @@ fn admission_words(error: &RunError) -> String {
         RunError::InputArity { spots } => {
             vm::InputError { spots: *spots }.to_string()
         }
-        // A defect of a profile or of admission itself: named by its variant.
+        // Identify a defect in the offers or admission by its error variant.
         error => {
             let debug = format!("{error:?}");
             let name = debug.split([' ', '{']).next().unwrap_or_default();

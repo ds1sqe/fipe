@@ -1,7 +1,7 @@
 use fipe::{
     admit::{
-        CheckedDeclarations, CheckedMachine, Entry, Executable, Invocation,
-        Limits as InterfaceLimits, ProducerLimits, Profile, ProfileLimits,
+        CheckedDeclarations, CheckedMachine, Executable, Invocation,
+        Limits as InterfaceLimits, Offer, OfferLimits, Offers, ProducerLimits,
         RunLimits, Transport,
     },
     check,
@@ -168,7 +168,7 @@ fn ok_resource_paths_resolve_to_the_original_types() {
             .iter()
             .position(|m| m.member.name == member)
             .unwrap();
-        let entry = Entry::new(
+        let offer = Offer::new(
             checked_declarations.declaration(selector).unwrap(),
             Transport::Value,
             move |seen: &mut Vec<bool>, mut call: Invocation<'_>| {
@@ -192,16 +192,16 @@ fn ok_resource_paths_resolve_to_the_original_types() {
                 Reply::Value(Err("test handler reached".into()))
             },
         );
-        let profile = Rc::new(
-            Profile::new(
+        let offers = Rc::new(
+            Offers::new(
                 checked_declarations,
-                vec![entry],
-                ProfileLimits::default(),
+                vec![offer],
+                OfferLimits::default(),
             )
             .unwrap(),
         );
         let code = executable(&format!("use std.io\nio.{member} ()")).unwrap();
-        let mut machine = CheckedMachine::new(profile, Some(10_000_000));
+        let mut machine = CheckedMachine::new(offers, Some(10_000_000));
         assert!(matches!(
             machine.run(&code, RunLimits::default()).unwrap(),
             Outcome::Request(Request::Call { .. })

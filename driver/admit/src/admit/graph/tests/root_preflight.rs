@@ -440,11 +440,11 @@ fn ordinary_retained_root_cannot_hide_an_unbound_written_body() {
             Limits::default(),
         )
         .unwrap();
-    let profile = Rc::new(
-        crate::admit::Profile::<(), crate::embed::Reply>::new(
+    let offers = Rc::new(
+        crate::admit::Offers::<(), crate::embed::Reply>::new(
             checked_declarations,
             Vec::new(),
-            crate::admit::ProfileLimits::default(),
+            crate::admit::OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -455,7 +455,7 @@ fn ordinary_retained_root_cannot_hide_an_unbound_written_body() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = crate::admit::CheckedMachine::new(profile, None);
+    let mut machine = crate::admit::CheckedMachine::new(offers, None);
     for text in [
         "use host",
         "type P: Show { n: Integer }",

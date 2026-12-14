@@ -2,8 +2,8 @@
 
 use fipe::admit::{
     CallId, CheckedDeclarations, CheckedMachine, CheckedSession, Dispatched,
-    Entry, Executable, Invocation, Limits, ProducerLimits, Profile,
-    ProfileLimits, RunError, RunLimits, Transport,
+    Executable, Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits,
+    RunError, RunLimits, Transport,
 };
 use fipe::{
     check,
@@ -26,10 +26,10 @@ fn header() -> Declarations {
     declarations
 }
 
-fn profile(names: &[&str]) -> Rc<Profile<'static, Counter, Reply>> {
+fn offers(names: &[&str]) -> Rc<Offers<'static, Counter, Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
-    let entries = names
+    let offer_rows = names
         .iter()
         .map(|name| {
             let selector = checked_declarations
@@ -37,7 +37,7 @@ fn profile(names: &[&str]) -> Rc<Profile<'static, Counter, Reply>> {
                 .iter()
                 .position(|source| source.member.name == *name)
                 .unwrap();
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Scalar,
                 |host: &mut Counter, call: Invocation<'_>| {
@@ -49,7 +49,7 @@ fn profile(names: &[&str]) -> Rc<Profile<'static, Counter, Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -74,7 +74,7 @@ fn guarded_run_through_public_paths() {
     let writes = compile(&mut session, "use io\nio.write 3");
     let limits = RunLimits::default();
     let mut host = Counter { reads: 0 };
-    let mut machine = CheckedMachine::new(profile(&["read"]), None);
+    let mut machine = CheckedMachine::new(offers(&["read"]), None);
 
     machine.begin(&reads, limits).unwrap();
     let Stop::Request(request) = (loop {
@@ -151,7 +151,7 @@ fn home_script_with_stdin_through_run_with_input_from() {
     let code = report.into_executable().unwrap();
     let limits = RunLimits::default();
     let mut host = Counter { reads: 0 };
-    let mut machine = CheckedMachine::new(profile(&["read"]), None);
+    let mut machine = CheckedMachine::new(offers(&["read"]), None);
     let mut stdin = std::io::Cursor::new(b"standard input".to_vec());
     let mut reads = 0;
     let outcome = machine
@@ -223,7 +223,7 @@ fn external_engine_through_public_paths() {
     let debug = |program: &fipe::mir::Program| format!("{:?}", program.bodies);
     let emitted = code.for_native(&[], debug).unwrap();
     let mut host = Counter { reads: 0 };
-    let mut owner = CheckedMachine::new(profile(&["read"]), None);
+    let mut owner = CheckedMachine::new(offers(&["read"]), None);
     let input = owner
         .begin_external(&code, limits, |_| Ok::<_, ()>(Value::text("in")))
         .unwrap()

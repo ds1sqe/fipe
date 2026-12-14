@@ -1,8 +1,8 @@
 use super::super::*;
 use crate::admit::transfer;
 use crate::admit::{
-    CheckedMachine, CheckedSession, Limits, ProducerLimits, Profile,
-    ProfileLimits, RunLimits, TransferLimits,
+    CheckedMachine, CheckedSession, Limits, OfferLimits, Offers,
+    ProducerLimits, RunLimits, TransferLimits,
 };
 use crate::embed::Outcome;
 use crate::infer::catalog::CheckedDeclarations;
@@ -75,12 +75,12 @@ fn malformed_numeric_source_nodes_refuse_before_reconstruction() {
 )]
 fn malformed_creation_generations_refuse_without_consuming_the_packet() {
     let declarations = crate::decl::Declarations::new();
-    let profile = Rc::new(
-        Profile::<(), ()>::new(
+    let offers = Rc::new(
+        Offers::<(), ()>::new(
             CheckedDeclarations::check(&declarations, &[], Limits::default())
                 .unwrap(),
             Vec::new(),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -96,7 +96,7 @@ fn malformed_creation_generations_refuse_without_consuming_the_packet() {
     else {
         panic!("checked source")
     };
-    let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+    let mut machine = CheckedMachine::new(Rc::clone(&offers), None);
     let _ = machine
         .run(report.executable().unwrap(), RunLimits::default())
         .unwrap();
@@ -173,7 +173,7 @@ fn malformed_creation_generations_refuse_without_consuming_the_packet() {
         }
         let result = CheckedMachine::import(
             packet,
-            Rc::clone(&profile),
+            Rc::clone(&offers),
             None,
             TransferLimits::default(),
         );
@@ -200,7 +200,7 @@ fn malformed_creation_generations_refuse_without_consuming_the_packet() {
             // A failed borrow-only decode leaves the malformed structure intact.
             let Err(retry) = CheckedMachine::import(
                 packet,
-                Rc::clone(&profile),
+                Rc::clone(&offers),
                 None,
                 TransferLimits::default(),
             ) else {
@@ -223,7 +223,7 @@ fn malformed_creation_generations_refuse_without_consuming_the_packet() {
 #[test]
 fn forged_reply_and_input_entries_refuse_without_consuming_the_packet() {
     use crate::{
-        admit::{Entry, Invocation, Transport},
+        admit::{Invocation, Offer, Transport},
         embed::Reply,
     };
     let mut declarations = crate::decl::Declarations::new();
@@ -233,18 +233,18 @@ fn forged_reply_and_input_entries_refuse_without_consuming_the_packet() {
     let checked_declarations =
         CheckedDeclarations::check(&declarations, &[], Limits::default())
             .unwrap();
-    let entry = Entry::new(
+    let offer = Offer::new(
         checked_declarations.declaration(0).unwrap(),
         Transport::Value,
         |(): &mut (), call: Invocation<'_>| {
             Reply::Value(Ok(call.arguments()[0].clone()))
         },
     );
-    let profile = Rc::new(
-        Profile::new(
+    let offers = Rc::new(
+        Offers::new(
             checked_declarations,
-            alloc::vec![entry],
-            ProfileLimits::default(),
+            alloc::vec![offer],
+            OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -262,7 +262,7 @@ fn forged_reply_and_input_entries_refuse_without_consuming_the_packet() {
     ) else {
         panic!("checked source")
     };
-    let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+    let mut machine = CheckedMachine::new(Rc::clone(&offers), None);
     let _ = machine
         .run(report.executable().unwrap(), RunLimits::default())
         .unwrap();
@@ -298,7 +298,7 @@ fn forged_reply_and_input_entries_refuse_without_consuming_the_packet() {
         }
         let Err(failure) = CheckedMachine::import(
             packet,
-            Rc::clone(&profile),
+            Rc::clone(&offers),
             None,
             TransferLimits::default(),
         ) else {
@@ -316,12 +316,12 @@ fn forged_reply_and_input_entries_refuse_without_consuming_the_packet() {
 #[test]
 fn forged_body_indices_refuse_without_consuming_the_packet() {
     let declarations = crate::decl::Declarations::new();
-    let profile = Rc::new(
-        Profile::<(), ()>::new(
+    let offers = Rc::new(
+        Offers::<(), ()>::new(
             CheckedDeclarations::check(&declarations, &[], Limits::default())
                 .unwrap(),
             Vec::new(),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -339,7 +339,7 @@ fn forged_body_indices_refuse_without_consuming_the_packet() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+    let mut machine = CheckedMachine::new(Rc::clone(&offers), None);
     let _ = machine.run(&code, RunLimits::default()).unwrap();
     let root = machine.retain_result().unwrap();
     for kind in [
@@ -391,7 +391,7 @@ fn forged_body_indices_refuse_without_consuming_the_packet() {
         assert!(forged.is_some(), "no {kind} index to forge");
         let Err(failure) = CheckedMachine::import(
             packet,
-            Rc::clone(&profile),
+            Rc::clone(&offers),
             None,
             TransferLimits::default(),
         ) else {
@@ -406,13 +406,9 @@ fn forged_body_indices_refuse_without_consuming_the_packet() {
     }
     // The unforged packet still imports and runs.
     let packet = machine.export(&root, TransferLimits::default()).unwrap();
-    let (mut destination, root) = CheckedMachine::import(
-        packet,
-        profile,
-        None,
-        TransferLimits::default(),
-    )
-    .unwrap_or_else(|failure| panic!("{:?}", failure.into_parts().1));
+    let (mut destination, root) =
+        CheckedMachine::import(packet, offers, None, TransferLimits::default())
+            .unwrap_or_else(|failure| panic!("{:?}", failure.into_parts().1));
     assert!(matches!(
         destination
             .run_root(&root, Some(Value::Int(1)), RunLimits::default())
@@ -468,12 +464,12 @@ fn the_program_index_scan_is_charged_per_index() {
 fn malformed_source_ordinals_shapes_coverage_and_stamps_return_unchanged() {
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("io", "pub type resource File").unwrap();
-    let profile = Rc::new(
-        Profile::<(), ()>::new(
+    let offers = Rc::new(
+        Offers::<(), ()>::new(
             CheckedDeclarations::check(&declarations, &[], Limits::default())
                 .unwrap(),
             Vec::new(),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -484,7 +480,7 @@ fn malformed_source_ordinals_shapes_coverage_and_stamps_return_unchanged() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+    let mut machine = CheckedMachine::new(Rc::clone(&offers), None);
     for text in ["use io\nkeep: io.File -> io.File = x => x\nf: Integer -> Integer = n => n\nf", "f"] {
         let Outcome::Done(Ok(report)) = session.line(text) else { panic!("genuine source") };
         let _ = machine.run(report.executable().unwrap(), RunLimits::default()).unwrap();
@@ -536,7 +532,7 @@ fn malformed_source_ordinals_shapes_coverage_and_stamps_return_unchanged() {
             _ => unreachable!(),
         }
         let Err(failure) =
-            CheckedMachine::import(packet, Rc::clone(&profile), None, limits)
+            CheckedMachine::import(packet, Rc::clone(&offers), None, limits)
         else {
             panic!("malformed case {case}")
         };
@@ -601,9 +597,9 @@ fn malformed_source_ordinals_shapes_coverage_and_stamps_return_unchanged() {
             _ => unreachable!(),
         }
     }
-    let (_machine, root) =
-        CheckedMachine::import(packet, profile, None, limits).unwrap_or_else(
-            |failure| panic!("repaired packet: {:?}", failure.into_parts().1),
-        );
+    let (_machine, root) = CheckedMachine::import(packet, offers, None, limits)
+        .unwrap_or_else(|failure| {
+            panic!("repaired packet: {:?}", failure.into_parts().1)
+        });
     assert!(matches!(root.value, Value::Function(_)));
 }

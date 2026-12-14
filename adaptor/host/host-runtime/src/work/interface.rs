@@ -4,10 +4,10 @@ use super::routing::native_io;
 use super::time::TimeReply;
 use super::{DataOp, Rc, Refusal, Span, TimeGroups, Value};
 use fipe_admit::admit::CheckedMachine;
-use fipe_base::meter::{interface::Limits as InterfaceLimits, ProfileLimits};
+use fipe_base::meter::{interface::Limits as InterfaceLimits, OfferLimits};
 use fipe_host_contract::declarations;
 use fipe_host_contract::{
-    profile::{Entry as Handler, Profile, Transport},
+    offers::{Offer, Offers, Transport},
     CheckedDeclarations,
 };
 use fipe_semantic::decl::Declarations;
@@ -18,16 +18,16 @@ use fipe_value::value::resource::{ResourceStep, ResourceType};
 ///
 /// Declarations are registered in the order `time_types`, `time_effects`,
 /// `io_types`, `io_effects`, `app.work`, `app.data`, skipping unselected
-/// facets. A selected facet installs its complete declarations; only selected,
-/// implemented members get entries. A reachable member without an entry
-/// refuses before any host call. Io and work require `native-io`, data
-/// requires `data`; selecting an uncompiled facet is a construction error in
-/// every build.
+/// facets. A selected facet installs all its declarations. The host offers
+/// only the selected members it implements. Admission refuses a run that
+/// can reach any other member before the first host call. Io and work
+/// require `native-io`, data requires `data`. Selecting an uncompiled facet
+/// is a construction error in every build.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Selection<'a> {
-    /// `Some(TimeGroups::default())` installs time declarations without entries.
+    /// `Some(TimeGroups::default())` declares time members without offering them.
     pub time: Option<TimeGroups>,
-    /// `Some(IoGroups::default())` installs io declarations without entries.
+    /// `Some(IoGroups::default())` declares io members without offering them.
     pub io: Option<IoGroups>,
     /// Legacy work members to omit; `Some(Withheld(&[]))` enters all of them.
     pub work: Option<Withheld<'a>>,
@@ -36,8 +36,8 @@ pub struct Selection<'a> {
 }
 /// Io effect groups, independent of declaration installation.
 ///
-/// No io member has an entry yet: whatever the groups, a reachable io member
-/// refuses before any host call or accounting.
+/// The host offers no io member yet. A reachable io call causes refusal
+/// before any host call or accounting, regardless of the selected groups.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IoGroups {
     /// `read`, `write`, `flush`, `write_all`, `read_exact` and `budget`.
@@ -97,7 +97,7 @@ pub(super) enum Class {
     Delivery,
 }
 impl Op {
-    // The same closed table creates entries and classifies pending requests.
+    // One closed table supplies offers and classifies pending requests.
     // `io_effects` has no rows yet, so a reachable io member refuses before
     // calls or accounting.
     const MEMBERS: &'static [(&'static str, &'static str, Self)] = &[
@@ -168,7 +168,7 @@ impl Op {
         }
     }
 }
-/// The private call description every `app.work`/`app.data` entry returns.
+/// The private call description each `app.work` or `app.data` handler returns.
 /// The execution's router applies it to the Host and answers with a result
 /// or a wait.
 pub(super) struct Call {
@@ -181,7 +181,7 @@ pub(super) struct Call {
     pub(super) span: Span,
 }
 pub(super) type Machine = CheckedMachine<'static, (), Call>;
-pub(super) type WorkProfile = Profile<'static, (), Call>;
+pub(super) type WorkOffers = Offers<'static, (), Call>;
 
 pub(super) fn declarations(selection: &Selection<'_>) -> Declarations {
     let mut declarations = Declarations::new();
@@ -205,19 +205,19 @@ pub(super) fn declarations(selection: &Selection<'_>) -> Declarations {
     }
     declarations
 }
-/// Entries and pass classification come from the same closed operation table.
-/// Core refuses reachable unentered members before dispatch.
-pub(super) fn profile(
+/// The same operation table builds the offers and classifies each pass.
+/// Core refuses reachable members without an offer before dispatch.
+pub(super) fn offers(
     declarations: &Declarations,
     selection: &Selection<'_>,
-) -> Rc<WorkProfile> {
+) -> Rc<WorkOffers> {
     let checked_declarations = CheckedDeclarations::check(
         declarations,
         &[],
         InterfaceLimits::default(),
     )
     .unwrap();
-    let entries = checked_declarations
+    let offer_rows = checked_declarations
         .members()
         .iter()
         .enumerate()
@@ -242,7 +242,7 @@ pub(super) fn profile(
             if !selected {
                 return None;
             }
-            Some(Handler::new(
+            Some(Offer::new(
                 checked_declarations.declaration(selector)?,
                 Transport::Value,
                 move |(), #[allow(unused_mut, unused_variables)] mut call| {
@@ -284,7 +284,7 @@ pub(super) fn profile(
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }

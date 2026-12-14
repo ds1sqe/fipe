@@ -6,7 +6,7 @@ mod graph;
 mod input;
 pub(crate) mod machine;
 pub(crate) mod producer;
-use fipe_host_contract::profile;
+use fipe_host_contract::offers;
 mod runtime;
 pub(crate) mod transfer;
 pub use crate::capture::{Requirements, Use};
@@ -17,17 +17,17 @@ pub use crate::meter::transfer::{
     TransferBound, TransferCharges, TransferError, TransferLimits,
 };
 pub use crate::meter::{
-    Charges, Locator, PrepareError, ProducerLimits, ProfileLimits, RunBound,
+    Charges, Locator, OfferLimits, PrepareError, ProducerLimits, RunBound,
     RunError, RunLimits,
 };
 pub use cache::Store;
 pub use checked_declarations::check_cached;
 pub use input::{AcquireError, InputDescriptor};
+pub use offers::{CallId, Dispatched, Invocation, Offer, Offers, Transport};
 pub use producer::{
     CheckedAccepted, CheckedReport, CheckedSession, CheckedWithdrawal,
     Executable,
 };
-pub use profile::{CallId, Dispatched, Entry, Invocation, Profile, Transport};
 pub use runtime::{CheckedMachine, ExternalCall, RunView};
 pub use transfer::{ImportFailure, TransferPacket, TransferRoot};
 

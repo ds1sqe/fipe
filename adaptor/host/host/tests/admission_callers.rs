@@ -3,8 +3,8 @@
 //! a handler reads from its `Invocation`.
 
 use fipe_admit::admit::{
-    self, CheckedMachine, CheckedSession, Entry, Executable, Invocation,
-    Limits, PrepareError, ProducerLimits, Profile, ProfileLimits, RunLimits,
+    self, CheckedMachine, CheckedSession, Executable, Invocation, Limits,
+    Offer, OfferLimits, Offers, PrepareError, ProducerLimits, RunLimits,
     Transport,
 };
 use fipe_check::check;
@@ -155,7 +155,7 @@ struct Sites {
     reads: i64,
 }
 
-fn sites() -> Rc<Profile<'static, Sites, Reply>> {
+fn sites() -> Rc<Offers<'static, Sites, Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&io(), &[], Limits::default()).unwrap();
     let selector = checked_declarations
@@ -163,7 +163,7 @@ fn sites() -> Rc<Profile<'static, Sites, Reply>> {
         .iter()
         .position(|source| source.member.name == "read")
         .unwrap();
-    let entry = Entry::new(
+    let offer = Offer::new(
         checked_declarations.declaration(selector).unwrap(),
         Transport::Scalar,
         |host: &mut Sites, call: Invocation<'_>| {
@@ -180,12 +180,8 @@ fn sites() -> Rc<Profile<'static, Sites, Reply>> {
         },
     );
     Rc::new(
-        Profile::new(
-            checked_declarations,
-            vec![entry],
-            ProfileLimits::default(),
-        )
-        .unwrap(),
+        Offers::new(checked_declarations, vec![offer], OfferLimits::default())
+            .unwrap(),
     )
 }
 

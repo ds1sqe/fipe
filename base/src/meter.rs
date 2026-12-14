@@ -97,8 +97,8 @@ impl Default for RunLimits {
 }
 /// Preparation uses its own meter, independent of a machine's event and fuel.
 pub type ProducerLimits = RunLimits;
-/// Profile construction uses its own meter.
-pub type ProfileLimits = RunLimits;
+/// Building the host's offers uses a separate meter.
+pub type OfferLimits = RunLimits;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunBound {

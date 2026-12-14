@@ -10,8 +10,8 @@
 //! text (pointer identity). Timings are the ignored test at the end,
 //! for a release build.
 use fipe_admit::admit::{
-    CheckedMachine, Executable, Limits as InterfaceLimits, ProducerLimits,
-    Profile, RunBound, RunError, RunLimits,
+    CheckedMachine, Executable, Limits as InterfaceLimits, Offers,
+    ProducerLimits, RunBound, RunError, RunLimits,
 };
 use fipe_check::check;
 use fipe_embed::embed::{Outcome, Reply};
@@ -90,13 +90,13 @@ fn repeated(body: &str, times: usize) -> Executable {
 
 /// The std host's Standard handler table, built once per thread, so a
 /// run's time is the run's alone.
-fn profile() -> Rc<Profile<'static, Host, Reply>> {
+fn offers() -> Rc<Offers<'static, Host, Reply>> {
     thread_local! {
-        static PROFILE: Rc<Profile<'static, Host, Reply>> = Rc::new(
-            Host::profile(SourceProfile::Standard.checked_declarations(None)).unwrap(),
+        static OFFERS: Rc<Offers<'static, Host, Reply>> = Rc::new(
+            Host::offers(SourceProfile::Standard.checked_declarations(None)).unwrap(),
         );
     }
-    PROFILE.with(Rc::clone)
+    OFFERS.with(Rc::clone)
 }
 
 /// What one run measured.
@@ -116,7 +116,7 @@ fn run_with(
     executable: &Executable,
     mut between: impl FnMut(&mut Host, usize),
 ) -> Ran {
-    let mut machine = CheckedMachine::new(profile(), None);
+    let mut machine = CheckedMachine::new(offers(), None);
     let limits = RunLimits::default();
     let mut outcome = machine.run(executable, limits).unwrap();
     let mut calls = 0;
@@ -509,7 +509,7 @@ fn legacy_cli_sys_and_with_cwd_are_unchanged() {
 /// after it, have `work` admission units; refused only at that bound.
 fn vars_reply_fits(rows: &Provider, script: &Executable, work: u64) -> bool {
     let mut host = custom(vec![], rows);
-    let mut machine = CheckedMachine::new(profile(), None);
+    let mut machine = CheckedMachine::new(offers(), None);
     let limits = RunLimits::default();
     let Outcome::Request(_) = machine.run(script, limits).unwrap() else {
         panic!("no call");
@@ -551,7 +551,7 @@ fn vars_reply_admission_work_is_linear_in_its_length() {
 #[ignore = "timings, for a release build"]
 fn timings() {
     let time = |host: &mut Host, script: &Executable| {
-        let _ = profile();
+        let _ = offers();
         let start = Instant::now();
         let ran = run(host, script);
         (start.elapsed().as_secs_f64() * 1e6, ran.calls)
@@ -581,7 +581,7 @@ fn timings() {
     let script = repeated(VARS, 1);
     for entries in [256, 1024, 4096] {
         let mut host = custom(vec![], &provider(entries));
-        let mut machine = CheckedMachine::new(profile(), None);
+        let mut machine = CheckedMachine::new(offers(), None);
         let limits = RunLimits::default();
         let Outcome::Request(_) = machine.run(&script, limits).unwrap() else {
             panic!("no call");

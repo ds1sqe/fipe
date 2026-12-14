@@ -1,6 +1,6 @@
 use super::*;
 use crate::admit::{
-    CheckedSession, Limits, ProducerLimits, ProfileLimits, RunLimits,
+    CheckedSession, Limits, OfferLimits, ProducerLimits, RunLimits,
     TransferLimits,
 };
 use crate::infer::catalog::CheckedDeclarations;
@@ -49,7 +49,7 @@ fn prove(
     );
     machine
         .prove_retained(
-            &machine.profile,
+            &machine.offers,
             &prepared,
             roots,
             Some((root, Some(input))),
@@ -64,7 +64,7 @@ fn prove(
 
 #[test]
 fn imported_coverage_survives_a_join_and_is_rechecked_on_reprofile() {
-    let profile = super::test_host::profile(&[], &[], None);
+    let offers = super::test_host::offers(&[], &[], None);
     let mut source = CheckedSession::new(
         crate::decl::Declarations::new(),
         crate::check::Options::default(),
@@ -76,7 +76,7 @@ fn imported_coverage_survives_a_join_and_is_rechecked_on_reprofile() {
     else {
         panic!("anonymous root")
     };
-    let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+    let mut machine = CheckedMachine::new(Rc::clone(&offers), None);
     let crate::embed::Outcome::Done(Ok(Value::Function(function))) = machine
         .run(report.executable().unwrap(), RunLimits::default())
         .unwrap()
@@ -88,7 +88,7 @@ fn imported_coverage_survives_a_join_and_is_rechecked_on_reprofile() {
     let packet = machine.export(&root, TransferLimits::default()).unwrap();
     let (mut destination, root) = CheckedMachine::import(
         packet,
-        Rc::clone(&profile),
+        Rc::clone(&offers),
         None,
         TransferLimits::default(),
     )
@@ -142,10 +142,10 @@ fn imported_coverage_survives_a_join_and_is_rechecked_on_reprofile() {
     let installed = destination.installed.as_mut().unwrap();
     let coverage = Rc::get_mut(installed.coverage.as_mut().unwrap()).unwrap();
     coverage.bodies[body] = false;
-    // Private corruption pins the defense-in-depth check: a profile change
-    // cannot add code, but must not proceed with inconsistent coverage.
+    // Corrupt coverage to check the safeguard. Replacing offers cannot
+    // add code, but inconsistent coverage must still prevent replacement.
     assert!(matches!(
-        destination.replace_profile(Rc::clone(&profile), RunLimits::default()),
+        destination.replace_offers(Rc::clone(&offers), RunLimits::default()),
         Err(RunError::InvalidReference { .. })
     ));
     assert_eq!(destination.charged(), fuel);
@@ -166,12 +166,12 @@ fn imported_coverage_survives_a_join_and_is_rechecked_on_reprofile() {
 #[test]
 fn actual_root_input_proof_supports_generics_and_checks_later_coverage() {
     let declarations = crate::decl::Declarations::new();
-    let profile = Rc::new(
-        Profile::<(), ()>::new(
+    let offers = Rc::new(
+        Offers::<(), ()>::new(
             CheckedDeclarations::check(&declarations, &[], Limits::default())
                 .unwrap(),
             Vec::new(),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -182,7 +182,7 @@ fn actual_root_input_proof_supports_generics_and_checks_later_coverage() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile, None);
+    let mut machine = CheckedMachine::new(offers, None);
     let crate::embed::Outcome::Done(Ok(first)) =
         session.line("identity = n => n\nidentity")
     else {
@@ -238,7 +238,7 @@ fn actual_root_input_proof_supports_generics_and_checks_later_coverage() {
 
 #[test]
 fn imported_root_refuses_later_input_code_and_its_omitted_global() {
-    use super::test_host::{declarations, profile, Host, NET};
+    use super::test_host::{declarations, offers, Host, NET};
     let mut source = CheckedSession::new(
         declarations(&[("net", NET)]),
         crate::check::Options::default(),
@@ -246,7 +246,7 @@ fn imported_root_refuses_later_input_code_and_its_omitted_global() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let binding = profile(&[("net", NET)], &["tcp"], None);
+    let binding = offers(&[("net", NET)], &["tcp"], None);
     let mut machine = CheckedMachine::new(Rc::clone(&binding), None);
     let crate::embed::Outcome::Done(Ok(first)) = source.line("use net\nsecret = 7\ng: Integer -> Integer = n => net.tcp (secret + n)\ng") else { panic!("callback source") };
     let crate::embed::Outcome::Done(Ok(callback)) = machine
@@ -328,7 +328,7 @@ fn imported_root_refuses_later_input_code_and_its_omitted_global() {
     reason = "one reply transaction preserves the request, fuel and counters across refusal and recovery"
 )]
 fn imported_root_refuses_uncovered_reply_before_publishing_it() {
-    use crate::admit::{Entry, Invocation, Transport};
+    use crate::admit::{Invocation, Offer, Transport};
     use crate::embed::{Outcome, Reply};
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("io", "pub echo: Integer -> Integer\npub give: () -> ((Integer -> Integer) * Integer)").unwrap();
@@ -338,13 +338,13 @@ fn imported_root_refuses_uncovered_reply_before_publishing_it() {
         let checked_declarations =
             CheckedDeclarations::check(&declarations, &[], Limits::default())
                 .unwrap();
-        let mut entries = Vec::new();
+        let mut offer_rows = Vec::new();
         for (selector, member) in
             checked_declarations.members().iter().enumerate()
         {
             if member.member.name == "echo" {
                 let count = Rc::clone(&echoes);
-                entries.push(Entry::new(
+                offer_rows.push(Offer::new(
                     checked_declarations.declaration(selector).unwrap(),
                     Transport::Value,
                     move |&mut (), call: Invocation<'_>| {
@@ -355,7 +355,7 @@ fn imported_root_refuses_uncovered_reply_before_publishing_it() {
             } else if member.member.name == "give" {
                 let count = Rc::clone(&gives);
                 let callback = callback.clone();
-                entries.push(Entry::new(
+                offer_rows.push(Offer::new(
                     checked_declarations.declaration(selector).unwrap(),
                     Transport::Value,
                     move |&mut (), _: Invocation<'_>| {
@@ -376,10 +376,10 @@ fn imported_root_refuses_uncovered_reply_before_publishing_it() {
             }
         }
         Rc::new(
-            Profile::new(
+            Offers::new(
                 checked_declarations,
-                entries,
-                ProfileLimits::default(),
+                offer_rows,
+                OfferLimits::default(),
             )
             .unwrap(),
         )

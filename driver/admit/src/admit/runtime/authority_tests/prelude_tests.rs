@@ -1,7 +1,7 @@
 use super::super::*;
 use super::support::{checked, meter, source};
 use crate::admit::producer::CheckedSession;
-use crate::admit::{Limits, ProducerLimits, ProfileLimits, RunLimits};
+use crate::admit::{Limits, OfferLimits, ProducerLimits, RunLimits};
 
 #[test]
 fn minimal_reordered_prelude_uses_captured_selected_native_identity() {
@@ -20,15 +20,15 @@ fn minimal_reordered_prelude_uses_captured_selected_native_identity() {
     .unwrap();
     let report = checked(&mut producer, "log ()");
     let code = report.executable().unwrap();
-    let profile = Rc::new(
-        Profile::new(
+    let offers = Rc::new(
+        Offers::new(
             (*code.0.catalog.checked_declarations).clone(),
-            Vec::<super::super::super::profile::Entry<'_, (), ()>>::new(),
-            ProfileLimits::default(),
+            Vec::<super::super::super::offers::Offer<'_, (), ()>>::new(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
-    let owner = CheckedMachine::new(profile, None);
+    let owner = CheckedMachine::new(offers, None);
     let setup = meter();
     let prepared = owner.prepare_code(code, &setup).unwrap();
     let program = prepared.program();
@@ -76,7 +76,7 @@ fn minimal_reordered_prelude_uses_captured_selected_native_identity() {
         .calls_prepared(&prepared, &references, &owner.machine, &setup)
         .unwrap();
     let bindings =
-        CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &setup)
+        CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &setup)
             .unwrap();
     assert!(bindings.hosts.is_empty());
     assert_eq!(bindings.natives, [declaration]);
@@ -101,15 +101,15 @@ fn every_valid_prelude_native_is_installed_within_the_run_meter() {
     let mut producer = source();
     let report = checked(&mut producer, "1");
     let code = report.executable().unwrap();
-    let profile = Rc::new(
-        Profile::new(
+    let offers = Rc::new(
+        Offers::new(
             (*code.0.catalog.checked_declarations).clone(),
-            Vec::<super::super::super::profile::Entry<'_, (), ()>>::new(),
-            ProfileLimits::default(),
+            Vec::<super::super::super::offers::Offer<'_, (), ()>>::new(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
-    let owner = CheckedMachine::new(profile, None);
+    let owner = CheckedMachine::new(offers, None);
     let prepared = owner.prepare_code(code, &meter()).unwrap();
     let program = prepared.program();
     let references = crate::admit::machine::program_generation_references(

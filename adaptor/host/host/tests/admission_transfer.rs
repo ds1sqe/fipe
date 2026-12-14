@@ -1,9 +1,9 @@
-//! Transfer through authenticated public owners, with local profiles per thread.
+//! Transfer through authenticated public owners with per-thread offers.
 use fipe_admit::admit::{
-    CheckedMachine, CheckedSession, Entry, Executable, ImportFailure,
-    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunBound,
-    RunError, RunLimits, TransferBound, TransferError, TransferLimits,
-    TransferPacket, Transport,
+    CheckedMachine, CheckedSession, Executable, ImportFailure, Invocation,
+    Limits, Offer, OfferLimits, Offers, ProducerLimits, RunBound, RunError,
+    RunLimits, TransferBound, TransferError, TransferLimits, TransferPacket,
+    Transport,
 };
 use fipe_check::check;
 use fipe_embed::embed::{Outcome, Reply};
@@ -13,7 +13,7 @@ use fipe_value::value::{self, Value};
 use fipe_vm::vm;
 use std::{cell::Cell, rc::Rc};
 
-fn profile() -> Rc<Profile<'static, (), ()>> {
+fn offers() -> Rc<Offers<'static, (), ()>> {
     let checked_declarations = CheckedDeclarations::check(
         &Declarations::new(),
         &[],
@@ -21,12 +21,8 @@ fn profile() -> Rc<Profile<'static, (), ()>> {
     )
     .unwrap();
     Rc::new(
-        Profile::new(
-            checked_declarations,
-            Vec::new(),
-            ProfileLimits::default(),
-        )
-        .unwrap(),
+        Offers::new(checked_declarations, Vec::new(), OfferLimits::default())
+            .unwrap(),
     )
 }
 
@@ -59,7 +55,7 @@ fn unwrap_import<T>(result: Result<T, ImportFailure>) -> T {
     })
 }
 
-fn tracing_profile() -> Rc<Profile<'static, Vec<i64>, Reply>> {
+fn tracing_offers() -> Rc<Offers<'static, Vec<i64>, Reply>> {
     let checked_declarations = CheckedDeclarations::check(
         &header("pub echo: Integer -> Integer"),
         &[],
@@ -71,7 +67,7 @@ fn tracing_profile() -> Rc<Profile<'static, Vec<i64>, Reply>> {
         .iter()
         .position(|member| member.member.name == "echo")
         .unwrap();
-    let entry = Entry::new(
+    let offer = Offer::new(
         checked_declarations.declaration(selector).unwrap(),
         Transport::Value,
         |host: &mut Vec<i64>, call: Invocation<'_>| {
@@ -83,12 +79,8 @@ fn tracing_profile() -> Rc<Profile<'static, Vec<i64>, Reply>> {
         },
     );
     Rc::new(
-        Profile::new(
-            checked_declarations,
-            vec![entry],
-            ProfileLimits::default(),
-        )
-        .unwrap(),
+        Offers::new(checked_declarations, vec![offer], OfferLimits::default())
+            .unwrap(),
     )
 }
 
@@ -117,7 +109,7 @@ fn retained_callable_runs_on_another_thread_without_replaying_main() {
     let (packet, expected_fuel) = std::thread::spawn(|| {
         let mut source = CheckedSession::new(header("pub echo: Integer -> Integer"), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
         let code = code(&mut source, "use io\nio.echo 999\nf: Integer -> Integer = n => io.echo (n + 1)\nf");
-        let mut machine = CheckedMachine::new(tracing_profile(), None);
+        let mut machine = CheckedMachine::new(tracing_offers(), None);
         let mut calls = Vec::new();
         let outcome = machine.run(&code, RunLimits::default()).unwrap();
         assert!(matches!(finish_trace(&mut machine, &mut calls, outcome), Value::Function(_)));
@@ -134,7 +126,7 @@ fn retained_callable_runs_on_another_thread_without_replaying_main() {
     std::thread::spawn(move || {
         let (mut machine, root) = unwrap_import(CheckedMachine::import(
             packet,
-            tracing_profile(),
+            tracing_offers(),
             None,
             TransferLimits {
                 allocations: 256 * 1024 * 1024,
@@ -169,14 +161,14 @@ fn captured_text_closure_returns_worker_result_on_destination_thread() {
     let packet = std::thread::spawn(|| {
         let mut source = session();
         let code = code(&mut source, "make: String -> (String -> String) = greeting => (suffix => greeting | concat suffix)\nmake \"hello\"");
-        let mut machine = CheckedMachine::new(profile(), None);
+        let mut machine = CheckedMachine::new(offers(), None);
         let result = machine.run(&code, RunLimits::default()).unwrap();
         assert!(matches!(result, Outcome::Done(Ok(Value::Function(_)))));
         let root = machine.retain_result().unwrap();
         machine.export(&root, TransferLimits::default()).unwrap()
     }).join().unwrap();
     std::thread::spawn(move || {
-        let (mut machine, root) = unwrap_import(CheckedMachine::import(packet, profile(), None, TransferLimits::default()));
+        let (mut machine, root) = unwrap_import(CheckedMachine::import(packet, offers(), None, TransferLimits::default()));
         assert!(matches!(machine.run_root(&root, Some(Value::text(" worker")), RunLimits::default()).unwrap(), Outcome::Done(Ok(Value::Text(text))) if &*text == "hello worker"));
     }).join().unwrap();
 }
@@ -194,12 +186,12 @@ fn root_refusals_precede_effects_and_reprofile_checks_the_active_entry() {
         &mut source,
         "use io\nf: Integer -> Integer = n => io.echo n\nf",
     );
-    let mut machine = CheckedMachine::new(tracing_profile(), None);
+    let mut machine = CheckedMachine::new(tracing_offers(), None);
     let _ = machine.run(&code, RunLimits::default()).unwrap();
     let root = machine.retain_result().unwrap();
     let missing = || {
         Rc::new(
-            Profile::<Vec<i64>, Reply>::new(
+            Offers::<Vec<i64>, Reply>::new(
                 CheckedDeclarations::check(
                     &header("pub echo: Integer -> Integer"),
                     &[],
@@ -207,13 +199,13 @@ fn root_refusals_precede_effects_and_reprofile_checks_the_active_entry() {
                 )
                 .unwrap(),
                 Vec::new(),
-                ProfileLimits::default(),
+                OfferLimits::default(),
             )
             .unwrap(),
         )
     };
     machine
-        .replace_profile(missing(), RunLimits::default())
+        .replace_offers(missing(), RunLimits::default())
         .unwrap();
     let fuel = machine.charged();
     assert!(matches!(
@@ -236,14 +228,14 @@ fn root_refusals_precede_effects_and_reprofile_checks_the_active_entry() {
     let mut calls = Vec::new();
     assert!(calls.is_empty());
     machine
-        .replace_profile(tracing_profile(), RunLimits::default())
+        .replace_offers(tracing_offers(), RunLimits::default())
         .unwrap();
     machine
         .begin_root(&root, Some(Value::Int(7)), RunLimits::default())
         .unwrap();
     let fuel = machine.charged();
     assert!(matches!(
-        machine.replace_profile(missing(), RunLimits::default()),
+        machine.replace_offers(missing(), RunLimits::default()),
         Err(RunError::MissingMember { .. })
     ));
     assert_eq!(machine.charged(), fuel);
@@ -277,7 +269,7 @@ fn root_refusals_precede_effects_and_reprofile_checks_the_active_entry() {
 fn root_generic_input_and_runtime_faults_use_the_existing_driver() {
     let mut source = session();
     let code = code(&mut source, "identity = n => n\nidentity");
-    let mut machine = CheckedMachine::new(profile(), None);
+    let mut machine = CheckedMachine::new(offers(), None);
     let _ = machine.run(&code, RunLimits::default()).unwrap();
     let root = machine.retain_result().unwrap();
     assert!(matches!(
@@ -314,7 +306,7 @@ fn recursive_nominal_results_and_global_value_cycles_execute_after_import() {
         "type Link { pub run: Integer -> Integer }\nimpl Link { pub chain: Self = Link (n => if n == 0 { 1 } else { (Self.chain).run (n - 1) }) }\n(Link.chain).run",
     ] {
         let mut source = session();
-        let mut machine = CheckedMachine::new(profile(), None);
+        let mut machine = CheckedMachine::new(offers(), None);
         if text.contains("Link") {
             let prefix = text.rsplit_once('\n').unwrap().0;
             let Outcome::Done(Ok(initial)) = source.line(&format!("{prefix}\nLink.chain")) else { panic!("global initialization") };
@@ -328,7 +320,7 @@ fn recursive_nominal_results_and_global_value_cycles_execute_after_import() {
         let root = machine.retain_result().unwrap();
         let limits = TransferLimits { allocations: 256 * 1024 * 1024, ..TransferLimits::default() };
         let packet = machine.export(&root, limits).unwrap();
-        let (mut destination, root) = unwrap_import(CheckedMachine::import(packet, profile(), None, limits));
+        let (mut destination, root) = unwrap_import(CheckedMachine::import(packet, offers(), None, limits));
         let outcome = destination.run_root(&root, Some(Value::Int(2)), RunLimits::default());
         let Outcome::Done(Ok(value)) = outcome.unwrap() else { panic!("recursive result") };
         if text.contains("Tree") {
@@ -352,7 +344,7 @@ fn data_packet_moves_between_two_real_owner_threads() {
             &mut source,
             "s = \"hello λ\\0\"\n(s, [s, s], 18446744073709551616)",
         );
-        let mut machine = CheckedMachine::new(profile(), None);
+        let mut machine = CheckedMachine::new(offers(), None);
         assert!(matches!(
             machine.run(&code, RunLimits::default()).unwrap(),
             Outcome::Done(Ok(Value::Tuple(_)))
@@ -366,7 +358,7 @@ fn data_packet_moves_between_two_real_owner_threads() {
     std::thread::spawn(move || {
         let (mut machine, root) = unwrap_import(CheckedMachine::import(
             packet,
-            profile(),
+            offers(),
             None,
             TransferLimits::default(),
         ));
@@ -387,14 +379,14 @@ fn data_packet_moves_between_two_real_owner_threads() {
 fn failed_import_returns_the_original_packet_for_retry() {
     let mut source = session();
     let code = code(&mut source, "[\"kept\", \"λ\"]");
-    let mut machine = CheckedMachine::new(profile(), None);
+    let mut machine = CheckedMachine::new(offers(), None);
     let _ = machine.run(&code, RunLimits::default()).unwrap();
     let root = machine.retain_result().unwrap();
     let packet = machine.export(&root, TransferLimits::default()).unwrap();
     let charges = packet.charges();
     let failure = CheckedMachine::import(
         packet,
-        profile(),
+        offers(),
         None,
         TransferLimits {
             bytes: 0,
@@ -409,7 +401,7 @@ fn failed_import_returns_the_original_packet_for_retry() {
     assert_eq!(packet.charges(), charges);
     let (destination, root) = unwrap_import(CheckedMachine::import(
         packet,
-        profile(),
+        offers(),
         None,
         TransferLimits::default(),
     ));
@@ -448,7 +440,7 @@ fn export_quotas_accept_exact_and_refuse_one_less_without_effects() {
         .unwrap();
         let code = code(&mut source, text);
         let mut machine = CheckedMachine::new(
-            counting_profile(signature, true, Rc::clone(&calls)),
+            counting_offers(signature, true, Rc::clone(&calls)),
             None,
         );
         let _ = machine.run(&code, RunLimits::default()).unwrap();
@@ -541,14 +533,14 @@ fn export_quotas_accept_exact_and_refuse_one_less_without_effects() {
 fn source_owner_and_quiescence_are_required() {
     let mut source = session();
     let code = code(&mut source, "\"owned\"");
-    let mut machine = CheckedMachine::new(profile(), None);
+    let mut machine = CheckedMachine::new(offers(), None);
     assert!(matches!(
         machine.retain_result(),
         Err(RunError::InvalidCall)
     ));
     let _ = machine.run(&code, RunLimits::default()).unwrap();
     let root = machine.retain_result().unwrap();
-    let mut foreign = CheckedMachine::new(profile(), None);
+    let mut foreign = CheckedMachine::new(offers(), None);
     assert!(matches!(
         foreign.export(&root, TransferLimits::default()),
         Err(TransferError::Run(RunError::InvalidCall))
@@ -578,7 +570,7 @@ fn nested_resources_refuse_but_unrelated_affine_globals_are_omitted() {
         .position(|member| member.member.name == "open")
         .unwrap();
     let seen = Rc::clone(&calls);
-    let entry = Entry::new(
+    let offer = Offer::new(
         checked_declarations.declaration(selector).unwrap(),
         Transport::Value,
         move |&mut (), mut call: Invocation<'_>| {
@@ -587,13 +579,9 @@ fn nested_resources_refuse_but_unrelated_affine_globals_are_omitted() {
             Reply::Value(Ok(domain.issue(&ty, Rc::from(&b"owned-file"[..]))))
         },
     );
-    let source_profile = Rc::new(
-        Profile::new(
-            checked_declarations,
-            vec![entry],
-            ProfileLimits::default(),
-        )
-        .unwrap(),
+    let source_offers = Rc::new(
+        Offers::new(checked_declarations, vec![offer], OfferLimits::default())
+            .unwrap(),
     );
     let mut source = CheckedSession::new(
         header(SIGNATURE),
@@ -602,7 +590,7 @@ fn nested_resources_refuse_but_unrelated_affine_globals_are_omitted() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(source_profile, None);
+    let mut machine = CheckedMachine::new(source_offers, None);
     let first = code(&mut source, "use io\nowned = io.open ()\nowned");
     assert!(matches!(
         machine.run(&first, RunLimits::default()).unwrap(),
@@ -644,7 +632,7 @@ fn nested_resources_refuse_but_unrelated_affine_globals_are_omitted() {
     let root = machine.retain_result().unwrap();
     let packet = machine.export(&root, limits).unwrap();
     let (destination, _root) =
-        unwrap_import(CheckedMachine::import(packet, profile(), None, limits));
+        unwrap_import(CheckedMachine::import(packet, offers(), None, limits));
     assert!(
         destination
             .globals()
@@ -661,7 +649,7 @@ fn callable_packet_reconstructs_checked_source_on_another_thread() {
         &mut source,
         "identity: Integer -> Integer = n => n\nidentity",
     );
-    let mut machine = CheckedMachine::new(profile(), None);
+    let mut machine = CheckedMachine::new(offers(), None);
     assert!(matches!(
         machine.run(&code, RunLimits::default()).unwrap(),
         Outcome::Done(Ok(Value::Function(_)))
@@ -676,7 +664,7 @@ fn callable_packet_reconstructs_checked_source_on_another_thread() {
     std::thread::spawn(move || {
         let (machine, root) = unwrap_import(CheckedMachine::import(
             packet,
-            profile(),
+            offers(),
             None,
             limits,
         ));
@@ -719,16 +707,16 @@ fn measured_standard_word_count_roundtrips_at_default_limits() {
         "{:?}",
         report.diagnostics()
     );
-    let profile = Rc::new(
-        Profile::<(), ()>::new(
+    let offers = Rc::new(
+        Offers::<(), ()>::new(
             CheckedDeclarations::check(&declarations, &[], Limits::default())
                 .unwrap(),
             Vec::new(),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
-    let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+    let mut machine = CheckedMachine::new(Rc::clone(&offers), None);
     let value = machine
         .run(report.executable().unwrap(), RunLimits::default())
         .unwrap();
@@ -737,7 +725,7 @@ fn measured_standard_word_count_roundtrips_at_default_limits() {
     let packet = machine.export(&root, TransferLimits::default()).unwrap();
     let (mut destination, root) = unwrap_import(CheckedMachine::import(
         packet,
-        profile,
+        offers,
         None,
         TransferLimits::default(),
     ));
@@ -752,21 +740,21 @@ fn header(signature: &str) -> Declarations {
     declarations
 }
 
-fn counting_profile(
+fn counting_offers(
     signature: &str,
     bound: bool,
     calls: Rc<Cell<usize>>,
-) -> Rc<Profile<'static, (), Reply>> {
+) -> Rc<Offers<'static, (), Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&header(signature), &[], Limits::default())
             .unwrap();
-    let entries = if bound {
+    let offer_rows = if bound {
         let selector = checked_declarations
             .members()
             .iter()
             .position(|member| member.member.name == "echo")
             .unwrap();
-        vec![Entry::new(
+        vec![Offer::new(
             checked_declarations.declaration(selector).unwrap(),
             Transport::Value,
             move |&mut (), call: Invocation<'_>| {
@@ -778,7 +766,7 @@ fn counting_profile(
         Vec::new()
     };
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -800,7 +788,7 @@ fn destination_profile_refusal_returns_callable_packet_without_effects() {
     );
     let preparation = code.preparation_charges();
     let mut machine = CheckedMachine::new(
-        counting_profile(SIGNATURE, true, Rc::clone(&source_calls)),
+        counting_offers(SIGNATURE, true, Rc::clone(&source_calls)),
         None,
     );
     assert!(matches!(
@@ -817,7 +805,7 @@ fn destination_profile_refusal_returns_callable_packet_without_effects() {
     let destination_calls = Rc::new(Cell::new(0));
     let Err(failure) = CheckedMachine::import(
         packet,
-        counting_profile(SIGNATURE, false, Rc::clone(&destination_calls)),
+        counting_offers(SIGNATURE, false, Rc::clone(&destination_calls)),
         None,
         limits,
     ) else {
@@ -831,7 +819,7 @@ fn destination_profile_refusal_returns_callable_packet_without_effects() {
     assert_eq!(packet.charges(), charges);
     let Err(failure) = CheckedMachine::import(
         packet,
-        counting_profile(
+        counting_offers(
             "pub echo: String -> String",
             true,
             Rc::clone(&destination_calls),
@@ -852,7 +840,7 @@ fn destination_profile_refusal_returns_callable_packet_without_effects() {
     assert_eq!(packet.charges(), charges);
     let (_destination, _root) = unwrap_import(CheckedMachine::import(
         packet,
-        counting_profile(SIGNATURE, true, Rc::clone(&destination_calls)),
+        counting_offers(SIGNATURE, true, Rc::clone(&destination_calls)),
         None,
         limits,
     ));
@@ -866,7 +854,7 @@ fn destination_profile_refusal_returns_callable_packet_without_effects() {
 fn recursive_code_global_and_nominal_type_survive_snapshot() {
     let mut source = session();
     let code = code(&mut source, "type Tree { Leaf(value: Integer), Branch(children: Vec<Tree>) }\ndown: Integer -> Integer = n => if n == 0 { 0 } else { down (n - 1) }\n(down, Branch [Leaf 7])");
-    let mut machine = CheckedMachine::new(profile(), None);
+    let mut machine = CheckedMachine::new(offers(), None);
     assert!(matches!(
         machine.run(&code, RunLimits::default()).unwrap(),
         Outcome::Done(Ok(Value::Tuple(_)))
@@ -879,7 +867,7 @@ fn recursive_code_global_and_nominal_type_survive_snapshot() {
     let packet = machine.export(&root, limits).unwrap();
     let charges = packet.charges();
     let (machine, root) =
-        unwrap_import(CheckedMachine::import(packet, profile(), None, limits));
+        unwrap_import(CheckedMachine::import(packet, offers(), None, limits));
     let rebuilt = machine.export(&root, limits).unwrap();
     assert_eq!(rebuilt.charges().bytes, charges.bytes);
     assert_eq!(rebuilt.charges().payload, charges.payload);
@@ -893,7 +881,7 @@ fn live_prefix_root_survives_a_retired_return_line_but_not_its_definition() {
     else {
         panic!("definition")
     };
-    let mut machine = CheckedMachine::new(profile(), None);
+    let mut machine = CheckedMachine::new(offers(), None);
     let _ = machine
         .run(definition.executable().unwrap(), RunLimits::default())
         .unwrap();
@@ -926,7 +914,7 @@ fn live_prefix_root_survives_a_retired_return_line_but_not_its_definition() {
     ));
     let packet = machine.export(&root, limits).unwrap();
     let (mut destination, imported_root) =
-        unwrap_import(CheckedMachine::import(packet, profile(), None, limits));
+        unwrap_import(CheckedMachine::import(packet, offers(), None, limits));
     assert!(matches!(
         destination
             .run_root(&imported_root, Some(Value::Int(7)), RunLimits::default())
@@ -943,7 +931,7 @@ fn live_prefix_root_survives_a_retired_return_line_but_not_its_definition() {
     else {
         panic!("retirable definition")
     };
-    let mut retired_machine = CheckedMachine::new(profile(), None);
+    let mut retired_machine = CheckedMachine::new(offers(), None);
     let _ = retired_machine
         .run(retired.executable().unwrap(), RunLimits::default())
         .unwrap();
@@ -991,7 +979,7 @@ fn retained_walk_rows_prove_destination_members_before_effects() {
     ] {
         let mut session = CheckedSession::new(header("pub echo: Integer -> Integer"), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
         let source = code(&mut session, &format!("use io\n{prefix}{body}"));
-        let mut machine = CheckedMachine::new(tracing_profile(), None);
+        let mut machine = CheckedMachine::new(tracing_offers(), None);
         let mut calls = Vec::new();
         let outcome = machine.run(&source, RunLimits::default()).unwrap();
         let _ = finish_trace(&mut machine, &mut calls, outcome);
@@ -1004,14 +992,14 @@ fn retained_walk_rows_prove_destination_members_before_effects() {
         let destination_calls = Rc::new(Cell::new(0));
         let mut packet = packet;
         for (signature, bound) in [("pub echo: Integer -> Integer", false), ("pub echo: String -> String", true)] {
-            let Err(failure) = CheckedMachine::import(packet, counting_profile(signature, bound, Rc::clone(&destination_calls)), None, TransferLimits::default()) else { panic!("row requirements: {body}") };
+            let Err(failure) = CheckedMachine::import(packet, counting_offers(signature, bound, Rc::clone(&destination_calls)), None, TransferLimits::default()) else { panic!("row requirements: {body}") };
             let (returned, error) = failure.into_parts();
             assert!(matches!(error, TransferError::Run(RunError::MissingMember { .. } | RunError::IncompatibleInterface { .. })), "{body}: {error:?}");
             assert_eq!(returned.charges(), charges);
             assert_eq!(destination_calls.get(), 0);
             packet = returned;
         }
-        let (mut destination, root) = unwrap_import(CheckedMachine::import(packet, tracing_profile(), None, TransferLimits::default()));
+        let (mut destination, root) = unwrap_import(CheckedMachine::import(packet, tracing_offers(), None, TransferLimits::default()));
         let outcome = destination.run_root(&root, Some(input), RunLimits::default()).unwrap();
         let mut destination_calls = Vec::new();
         assert_eq!(finish_trace(&mut destination, &mut destination_calls, outcome), expected, "{body}");
@@ -1047,7 +1035,7 @@ fn transferred_default_chains_keep_precedence_and_destination_proof() {
         // Both a single checked build and accumulated session rows travel.
         for joined in [false, true] {
             let mut source = CheckedSession::new(header("pub echo: Integer -> Integer"), check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
-            let mut machine = CheckedMachine::new(tracing_profile(), None);
+            let mut machine = CheckedMachine::new(tracing_offers(), None);
             let mut calls = Vec::new();
             let entries: Vec<_> = if joined { program.lines().collect() } else { vec![program.as_str()] };
             for entry in entries {
@@ -1064,7 +1052,7 @@ fn transferred_default_chains_keep_precedence_and_destination_proof() {
             let mut packet = machine.export(&root, TransferLimits::default()).unwrap();
             let charges = packet.charges();
             let destination_calls = Rc::new(Cell::new(0));
-            let unbound = counting_profile("pub echo: Integer -> Integer", false, Rc::clone(&destination_calls));
+            let unbound = counting_offers("pub echo: Integer -> Integer", false, Rc::clone(&destination_calls));
             if expected_calls.is_empty() {
                 let (mut destination, imported) = unwrap_import(CheckedMachine::import(packet, unbound, None, TransferLimits::default()));
                 assert!(matches!(destination.run_root(&imported, Some(Value::Int(13)), RunLimits::default()).unwrap(), Outcome::Done(Ok(Value::Int(value))) if value == expected), "{program}");
@@ -1079,7 +1067,7 @@ fn transferred_default_chains_keep_precedence_and_destination_proof() {
                 assert_eq!(destination_calls.get(), 0);
                 packet = returned;
             }
-            let (mut destination, root) = unwrap_import(CheckedMachine::import(packet, tracing_profile(), None, TransferLimits::default()));
+            let (mut destination, root) = unwrap_import(CheckedMachine::import(packet, tracing_offers(), None, TransferLimits::default()));
             let mut destination_calls = Vec::new();
             let outcome = destination.run_root(&root, Some(Value::Int(13)), RunLimits::default()).unwrap();
             assert_eq!(finish_trace(&mut destination, &mut destination_calls, outcome), Value::Int(expected), "{program}");
@@ -1102,7 +1090,7 @@ fn host_nonfinite_values_refuse_both_captured_and_data_exports() {
             &mut source,
             &format!("hold: {ty} -> (Integer -> {ty}) = x => (n => x)\nhold"),
         );
-        let mut machine = CheckedMachine::new(profile(), None);
+        let mut machine = CheckedMachine::new(offers(), None);
         let _ = machine.run(&code, RunLimits::default()).unwrap();
         let hold = machine.retain_result().unwrap();
         let outcome = machine
@@ -1137,7 +1125,7 @@ fn distinct_text_captures_fit_the_default_work_limit() {
         &mut source,
         "hold: Vec<String> -> (Integer -> Vec<String>) = xs => (n => xs)\nhold",
     );
-    let mut machine = CheckedMachine::new(profile(), None);
+    let mut machine = CheckedMachine::new(offers(), None);
     let _ = machine.run(&code, RunLimits::default()).unwrap();
     let hold = machine.retain_result().unwrap();
     let values = Value::seq(
@@ -1189,7 +1177,7 @@ fn data_allocation_allowances_stay_within_measured_envelopes() {
             &mut source,
             &format!("identity: Vec<{kind}> -> Vec<{kind}> = v => v\nidentity"),
         );
-        let mut machine = CheckedMachine::new(profile(), None);
+        let mut machine = CheckedMachine::new(offers(), None);
         let _ = machine.run(&code, RunLimits::default()).unwrap();
         let function = machine.retain_result().unwrap();
         let outcome = machine
@@ -1238,7 +1226,7 @@ fn captured_allocation_allowances_stay_within_measured_envelopes() {
             &mut source,
             &format!("hold: Vec<{kind}> -> (Integer -> Vec<{kind}>) = xs => (n => xs)\nhold"),
         );
-        let mut machine = CheckedMachine::new(profile(), None);
+        let mut machine = CheckedMachine::new(offers(), None);
         let _ = machine.run(&code, RunLimits::default()).unwrap();
         let hold = machine.retain_result().unwrap();
         let limits = RunLimits {
@@ -1274,7 +1262,7 @@ fn captured_allocation_allowances_stay_within_measured_envelopes() {
 )]
 fn allocation_allowances_pin_export_and_import_layouts() {
     // An external Rust 1.98.1 counting allocator measured the two calls
-    // five times on a 64-bit build, excluding profile construction.
+    // five times on a 64-bit build, excluding the cost of building offers.
     for (
         kind,
         values,
@@ -1347,7 +1335,7 @@ fn allocation_allowances_pin_export_and_import_layouts() {
         };
         let mut source = session();
         let executable = code(&mut source, &text);
-        let mut machine = CheckedMachine::new(profile(), None);
+        let mut machine = CheckedMachine::new(offers(), None);
         let _ = machine.run(&executable, RunLimits::default()).unwrap();
         let function = machine.retain_result().unwrap();
         let run = RunLimits {
@@ -1388,7 +1376,7 @@ fn allocation_allowances_pin_export_and_import_layouts() {
         for allocations in [import_actual - 1, import - 1] {
             let Err(failure) = CheckedMachine::import(
                 packet,
-                profile(),
+                offers(),
                 None,
                 TransferLimits {
                     allocations,
@@ -1414,7 +1402,7 @@ fn allocation_allowances_pin_export_and_import_layouts() {
         let (mut destination, imported) =
             unwrap_import(CheckedMachine::import(
                 packet,
-                profile(),
+                offers(),
                 None,
                 TransferLimits {
                     allocations: import,
@@ -1448,7 +1436,7 @@ fn stored_alias_transfers_later_delivered_member_bodies() {
             ProducerLimits::default(),
         )
         .unwrap();
-        let mut machine = CheckedMachine::new(tracing_profile(), None);
+        let mut machine = CheckedMachine::new(tracing_offers(), None);
         let mut calls = Vec::new();
         let implementation =
             "impl P: Show { show = self => show (io.echo self.n) }";
@@ -1488,7 +1476,7 @@ fn stored_alias_transfers_later_delivered_member_bodies() {
         let destination_calls = Rc::new(Cell::new(0));
         let Err(failure) = CheckedMachine::import(
             packet,
-            counting_profile(
+            counting_offers(
                 "pub echo: Integer -> Integer",
                 false,
                 Rc::clone(&destination_calls),
@@ -1508,7 +1496,7 @@ fn stored_alias_transfers_later_delivered_member_bodies() {
         let (mut destination, imported) =
             unwrap_import(CheckedMachine::import(
                 packet,
-                tracing_profile(),
+                tracing_offers(),
                 None,
                 TransferLimits::default(),
             ));
@@ -1535,7 +1523,7 @@ fn retained_collection_walk_keeps_its_proof_after_transfer() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(tracing_profile(), None);
+    let mut machine = CheckedMachine::new(tracing_offers(), None);
     let mut calls = Vec::new();
     for entry in [
         "use io", "type P: Show { n: Integer }",
@@ -1561,7 +1549,7 @@ fn retained_collection_walk_keeps_its_proof_after_transfer() {
     let destination_calls = Rc::new(Cell::new(0));
     let Err(failure) = CheckedMachine::import(
         packet,
-        counting_profile(
+        counting_offers(
             "pub echo: Integer -> Integer",
             false,
             Rc::clone(&destination_calls),
@@ -1579,7 +1567,7 @@ fn retained_collection_walk_keeps_its_proof_after_transfer() {
     assert_eq!(destination_calls.get(), 0);
     let (mut destination, imported) = unwrap_import(CheckedMachine::import(
         packet,
-        tracing_profile(),
+        tracing_offers(),
         None,
         TransferLimits::default(),
     ));
@@ -1606,7 +1594,7 @@ fn source_carrying_payload_has_exact_boundaries() {
     ] {
         let mut source = session();
         let code = code(&mut source, text);
-        let mut machine = CheckedMachine::new(profile(), None);
+        let mut machine = CheckedMachine::new(offers(), None);
         let _ = machine.run(&code, RunLimits::default()).unwrap();
         let root = machine.retain_result().unwrap();
         let packet = machine.export(&root, TransferLimits::default()).unwrap();
@@ -1627,26 +1615,26 @@ fn source_carrying_payload_has_exact_boundaries() {
                 ..
             })
         ));
-        let packet =
-            match CheckedMachine::import(packet, profile(), None, short) {
-                Ok(_) => panic!(
-                    "import must refuse one byte below the exact payload"
-                ),
-                Err(error) => {
-                    let (packet, error) = error.into_parts();
-                    assert!(matches!(
-                        error,
-                        TransferError::LimitExceeded {
-                            bound: TransferBound::Payload,
-                            ..
-                        }
-                    ));
-                    packet
-                }
-            };
+        let packet = match CheckedMachine::import(packet, offers(), None, short)
+        {
+            Ok(_) => {
+                panic!("import must refuse one byte below the exact payload")
+            }
+            Err(error) => {
+                let (packet, error) = error.into_parts();
+                assert!(matches!(
+                    error,
+                    TransferError::LimitExceeded {
+                        bound: TransferBound::Payload,
+                        ..
+                    }
+                ));
+                packet
+            }
+        };
         let _ = unwrap_import(CheckedMachine::import(
             packet,
-            profile(),
+            offers(),
             None,
             exact,
         ));

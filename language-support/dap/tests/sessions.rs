@@ -352,7 +352,7 @@ fn a_live_run_binds_only_what_the_std_host_implements() {
         .unwrap();
     let program = dir.join("ping.fipe");
     std::fs::write(&program, "use extra\nextra.ping ()\n").unwrap();
-    // Live, the std host's profile has no entry for `extra.ping`.
+    // The live std host does not offer `extra.ping`.
     let (response, sent) = refused_launch(
         json!({ "program": program, "host": dir.join("host"), "cwd": dir }),
     );
@@ -365,7 +365,7 @@ fn a_live_run_binds_only_what_the_std_host_implements() {
         )
     );
     assert!(sent.is_empty(), "{sent:?}");
-    // Replayed, every declared member has an entry: the trace answers.
+    // Replay offers every declared member and answers from the trace.
     std::fs::write(dir.join("trace.txt"), "call extra.ping (()) -> ()\n")
         .unwrap();
     let sent = launch(json!({

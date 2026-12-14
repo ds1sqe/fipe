@@ -6,8 +6,8 @@ use super::{test_host, CheckedMachine};
 use crate::infer::catalog::CheckedDeclarations;
 use crate::{
     admit::{
-        CheckedAccepted, CheckedSession, Entry, Executable, Invocation, Limits,
-        ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
+        CheckedAccepted, CheckedSession, Executable, Invocation, Limits, Offer,
+        OfferLimits, Offers, ProducerLimits, RunError, RunLimits,
         TransferError, TransferLimits, Transport,
     },
     embed::{Outcome, Reply},
@@ -49,17 +49,17 @@ struct Counter {
 
 type Machine = CheckedMachine<'static, Counter, Reply>;
 
-fn profile() -> Rc<Profile<'static, Counter, Reply>> {
+fn offers() -> Rc<Offers<'static, Counter, Reply>> {
     let checked_declarations = CheckedDeclarations::check(
         &test_host::declarations(DATA),
         &[],
         Limits::default(),
     )
     .unwrap();
-    let entries = (0..checked_declarations.members().len())
+    let offer_rows = (0..checked_declarations.members().len())
         .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|declaration| {
-            Entry::new(
+            Offer::new(
                 declaration,
                 Transport::Value,
                 |counter: &mut Counter, _: Invocation<'_>| {
@@ -83,7 +83,7 @@ fn profile() -> Rc<Profile<'static, Counter, Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -144,7 +144,7 @@ struct Prepared {
 fn prepared() -> Prepared {
     let mut session = test_host::session(DATA);
     let (code, _) = check(&mut session, PREPARATION);
-    let mut machine = Machine::new(profile(), Some(FUEL));
+    let mut machine = Machine::new(offers(), Some(FUEL));
     let mut counter = Counter::default();
     assert_eq!(
         run(&mut machine, &code, &mut counter).unwrap(),
@@ -199,7 +199,7 @@ fn restored_machine_runs_later_lines_without_host_calls() {
     let mut machine = Machine::restore(
         &mut capture,
         &code,
-        profile(),
+        offers(),
         Some(FUEL),
         TransferLimits::default(),
     )
@@ -255,7 +255,7 @@ fn restored_machine_runs_later_lines_without_host_calls() {
     let mut again = Machine::restore(
         &mut capture,
         &code,
-        profile(),
+        offers(),
         Some(FUEL),
         TransferLimits::default(),
     )
@@ -280,7 +280,7 @@ fn a_restored_machine_can_be_captured_again() {
     let restored = Machine::restore(
         &mut capture,
         &code,
-        profile(),
+        offers(),
         Some(FUEL),
         TransferLimits::default(),
     )
@@ -290,7 +290,7 @@ fn a_restored_machine_can_be_captured_again() {
     let mut machine = Machine::restore(
         &mut second,
         &code,
-        profile(),
+        offers(),
         Some(FUEL),
         TransferLimits::default(),
     )
@@ -307,7 +307,7 @@ fn a_restored_machine_can_be_captured_again() {
 fn a_paused_machine_refuses_capture() {
     let mut session = test_host::session(DATA);
     let (code, _) = check(&mut session, PREPARATION);
-    let mut machine = Machine::new(profile(), Some(FUEL));
+    let mut machine = Machine::new(offers(), Some(FUEL));
     let limits = RunLimits::default();
     assert!(matches!(
         machine.run(&code, limits).unwrap(),
@@ -344,7 +344,7 @@ fn a_paused_machine_refuses_capture() {
     assert!(machine.capture(TransferLimits::default()).is_ok());
     // A machine that never ran has nothing to capture.
     assert!(matches!(
-        Machine::new(profile(), None).capture(TransferLimits::default()),
+        Machine::new(offers(), None).capture(TransferLimits::default()),
         Err(TransferError::Run(RunError::InvalidCall))
     ));
 }
@@ -360,7 +360,7 @@ fn a_resource_global_refuses_capture() {
     )
     .unwrap();
     let mut machine = CheckedMachine::new(
-        test_host::profile(&[("io", IO)], &["open"], None),
+        test_host::offers(&[("io", IO)], &["open"], None),
         None,
     );
     let (code, _) = check(&mut session, "use io\nhandle = io.open ()");
@@ -426,7 +426,7 @@ fn withdrawn_or_regenerated_definitions_refuse_capture_and_restore() {
         Machine::restore(
             capture,
             &code,
-            profile(),
+            offers(),
             Some(FUEL),
             TransferLimits::default(),
         )
@@ -460,7 +460,7 @@ fn another_producers_code_refuses_restore() {
     let refused = Machine::restore(
         &mut capture,
         &foreign,
-        profile(),
+        offers(),
         Some(FUEL),
         TransferLimits::default(),
     );
@@ -469,7 +469,7 @@ fn another_producers_code_refuses_restore() {
     let mut machine = Machine::restore(
         &mut capture,
         &code,
-        profile(),
+        offers(),
         Some(FUEL),
         TransferLimits::default(),
     )

@@ -2,8 +2,8 @@ extern crate std;
 use super::super::*;
 use crate::admit::transfer;
 use crate::admit::{
-    CheckedMachine, CheckedSession, Limits, ProducerLimits, Profile,
-    ProfileLimits, RunLimits, TransferLimits,
+    CheckedMachine, CheckedSession, Limits, OfferLimits, Offers,
+    ProducerLimits, RunLimits, TransferLimits,
 };
 use crate::embed::Outcome;
 use crate::infer::catalog::CheckedDeclarations;
@@ -73,11 +73,11 @@ fn derived_defaults_and_bound_roots_roundtrip() {
     reason = "genuine compiled init/main effects distinguish the pending-state fixture and two destination invocations"
 )]
 fn pending_initializer_runs_once_before_root_and_never_source_main() {
-    use crate::admit::{Entry, Invocation, Transport};
+    use crate::admit::{Invocation, Offer, Transport};
     use crate::embed::Reply;
     fn binding(
         declarations: &crate::decl::Declarations,
-    ) -> Rc<Profile<'static, Vec<i64>, Reply>> {
+    ) -> Rc<Offers<'static, Vec<i64>, Reply>> {
         let checked_declarations =
             CheckedDeclarations::check(declarations, &[], Limits::default())
                 .unwrap();
@@ -86,7 +86,7 @@ fn pending_initializer_runs_once_before_root_and_never_source_main() {
             .iter()
             .position(|member| member.member.name == "echo")
             .unwrap();
-        let entry = Entry::new(
+        let offer = Offer::new(
             checked_declarations.declaration(selector).unwrap(),
             Transport::Value,
             |calls: &mut Vec<i64>, call: Invocation<'_>| {
@@ -98,10 +98,10 @@ fn pending_initializer_runs_once_before_root_and_never_source_main() {
             },
         );
         Rc::new(
-            Profile::new(
+            Offers::new(
                 checked_declarations,
-                alloc::vec![entry],
-                ProfileLimits::default(),
+                alloc::vec![offer],
+                OfferLimits::default(),
             )
             .unwrap(),
         )
@@ -272,11 +272,11 @@ fn complete_checked_source_and_captured_alias_roundtrip() {
     let checked_declarations =
         CheckedDeclarations::check(&declarations, &[], Limits::default())
             .unwrap();
-    let profile = Rc::new(
-        Profile::<(), ()>::new(
+    let offers = Rc::new(
+        Offers::<(), ()>::new(
             checked_declarations,
             Vec::new(),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -295,7 +295,7 @@ fn complete_checked_source_and_captured_alias_roundtrip() {
         report.diagnostics()
     );
     let code = report.executable().unwrap();
-    let mut machine = CheckedMachine::new(profile, None);
+    let mut machine = CheckedMachine::new(offers, None);
     assert!(matches!(
         machine.run(code, RunLimits::default()).unwrap(),
         Outcome::Done(Ok(Value::Function(_)))
@@ -353,12 +353,12 @@ fn complete_checked_source_and_captured_alias_roundtrip() {
 fn owned_graph_preserves_pack_associations_and_witness_array_classes() {
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("io", "pub type resource File").unwrap();
-    let profile = Rc::new(
-        Profile::<(), ()>::new(
+    let offers = Rc::new(
+        Offers::<(), ()>::new(
             CheckedDeclarations::check(&declarations, &[], Limits::default())
                 .unwrap(),
             Vec::new(),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -370,7 +370,7 @@ fn owned_graph_preserves_pack_associations_and_witness_array_classes() {
     )
     .unwrap();
     let Outcome::Done(Ok(first)) = session.line("use io\nkeep: io.File -> io.File = x => x\nf: Integer -> Integer = n => n\nf") else { panic!("genuine source") };
-    let mut machine = CheckedMachine::new(profile, None);
+    let mut machine = CheckedMachine::new(offers, None);
     let _ = machine
         .run(first.executable().unwrap(), RunLimits::default())
         .unwrap();
@@ -523,11 +523,11 @@ fn retargeted_writer_exports_bodies_without_delivery_input() {
     let checked_declarations =
         CheckedDeclarations::check(&declarations, &[], Limits::default())
             .unwrap();
-    let profile = Rc::new(
-        Profile::<(), ()>::new(
+    let offers = Rc::new(
+        Offers::<(), ()>::new(
             checked_declarations,
             Vec::new(),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -538,7 +538,7 @@ fn retargeted_writer_exports_bodies_without_delivery_input() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+    let mut machine = CheckedMachine::new(Rc::clone(&offers), None);
     for text in [
         "type P: Show { n: Integer }",
         "g: () -> String = u => (P 1).show",
@@ -589,7 +589,7 @@ fn retargeted_writer_exports_bodies_without_delivery_input() {
     assert_eq!(restored.get().program.bodies.len(), bodies);
     let packet = machine.export(&root, limits).unwrap();
     let (mut destination, root) =
-        CheckedMachine::import(packet, profile, None, limits).unwrap_or_else(
+        CheckedMachine::import(packet, offers, None, limits).unwrap_or_else(
             |error| panic!("import refused: {:?}", error.into_parts().1),
         );
     assert!(
@@ -610,11 +610,11 @@ fn imported_code_never_lowers_unrelated_definitions() {
     let checked_declarations =
         CheckedDeclarations::check(&declarations, &[], Limits::default())
             .unwrap();
-    let profile = Rc::new(
-        Profile::<(), ()>::new(
+    let offers = Rc::new(
+        Offers::<(), ()>::new(
             checked_declarations,
             Vec::new(),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -625,7 +625,7 @@ fn imported_code_never_lowers_unrelated_definitions() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+    let mut machine = CheckedMachine::new(Rc::clone(&offers), None);
     let Outcome::Done(Ok(unused)) =
         session.line("unused: () -> Integer = u => 999")
     else {
@@ -657,7 +657,7 @@ fn imported_code_never_lowers_unrelated_definitions() {
     let limits = TransferLimits::default();
     let packet = machine.export(&root, limits).unwrap();
     let (mut destination, root) = CheckedMachine::import(
-        packet, profile, None, limits,
+        packet, offers, None, limits,
     )
     .unwrap_or_else(|error| panic!("import: {:?}", error.into_parts().1));
     let installed = destination.terminal_code().unwrap();

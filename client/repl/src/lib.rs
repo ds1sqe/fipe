@@ -37,7 +37,7 @@ pub use fipe_repl_core::Parking;
 use fipe_repl_core::{
     edit::{Editor, Event, Keys, View},
     highlight::Class,
-    Out, ProfileOf, Repl, BUDGET, COMPILE_BUDGET,
+    OffersOf, Out, Repl, BUDGET, COMPILE_BUDGET,
 };
 use fipe_semantic::decl::Declarations;
 
@@ -66,12 +66,11 @@ impl Default for Options {
 
 /// A host answering the session's calls.
 ///
-/// Its declaration sources by namespace, `commands` first; `name`, where
-/// a Fault in one is located, as `:host` names a directory; or instead a
-/// prepared library, whose own declarations the session starts over
-/// ([`Repl::with_prepared_host`]); the host itself and its profile,
-/// whose entries answer each call ([`Repl::with_host`]); and what runs
-/// before and after each call.
+/// Supply declarations by namespace, with `commands` first. Faults in
+/// these declarations use `name` as their location, just as `:host` uses
+/// a directory. A prepared library supplies its own declarations through
+/// [`Repl::with_prepared_host`]. Provide the host and its offer builder
+/// for [`Repl::with_host`], along with the actions around each call.
 ///
 /// This adapter acknowledges boundaries immediately; its only owner
 /// cleanup is [`Parking::drain`] before each reset. Resource-owning hosts
@@ -84,8 +83,8 @@ pub struct Host<'a, H> {
     /// loaded.
     pub prepared: Option<(Declarations, Prepared)>,
     pub host: H,
-    /// An entry's `Reply::Value(Err(_))` is a recoverable script fault.
-    pub profile: ProfileOf<H>,
+    /// A handler's `Reply::Value(Err(_))` is a recoverable script fault.
+    pub offers: OffersOf<H>,
     /// Before and after each call, such as writing the host's output.
     /// `Err` is a fatal driver failure: dispose, restore cooked mode and
     /// exit code 2; one before the call keeps it from being answered.
@@ -129,11 +128,11 @@ pub fn run<H>(options: &Options, host: Option<Host<'_, H>>) {
             let repl = match host.prepared {
                 Some((declarations, library)) => Repl::with_prepared_host(
                     host.host,
-                    host.profile,
+                    host.offers,
                     declarations,
                     library,
                 ),
-                None => Repl::with_host(host.host, host.profile),
+                None => Repl::with_host(host.host, host.offers),
             };
             let mut repl = match host.parking {
                 Some(parking) => repl.with_parking(parking),

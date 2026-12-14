@@ -44,8 +44,8 @@ fn accepted_dynamic_definition_preserves_consumed_generic_witnesses() {
     let setup = Rc::new(RunMeter::new(RunLimits::default()));
     let prepared =
         prepare_program(&machine, &code, &[], None, true, &setup).unwrap();
-    // Cache installation primitive only; selected source/profile proof is
-    // independently exercised by the runtime binding controls.
+    // Test only cache installation here. The runtime tests separately
+    // check the selected source against the host's offers.
     let selected = prepared
         .program()
         .tables

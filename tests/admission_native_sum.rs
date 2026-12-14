@@ -5,8 +5,8 @@ mod common;
 
 use common::replies::{checked, legacy};
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
-    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
+    Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError,
     RunLimits, Transport,
 };
 use fipe::{
@@ -30,7 +30,7 @@ fn header() -> Declarations {
     declarations
 }
 
-fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
+fn offers() -> Rc<Offers<'static, Vec<String>, Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
     let selector = checked_declarations
@@ -38,7 +38,7 @@ fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
         .iter()
         .position(|m| m.member.name == "good")
         .unwrap();
-    let entry = Entry::new(
+    let offer = Offer::new(
         checked_declarations.declaration(selector).unwrap(),
         Transport::Value,
         |calls: &mut Vec<String>, call: Invocation<'_>| {
@@ -47,12 +47,8 @@ fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
         },
     );
     Rc::new(
-        Profile::new(
-            checked_declarations,
-            vec![entry],
-            ProfileLimits::default(),
-        )
-        .unwrap(),
+        Offers::new(checked_declarations, vec![offer], OfferLimits::default())
+            .unwrap(),
     )
 }
 
@@ -91,7 +87,7 @@ fn assert_equal(lines: &[&str], expected_calls: usize) {
     let mut actual_calls = Vec::new();
     let mut expected = Vec::new();
     let outcome = checked(
-        &mut CheckedMachine::new(profile(), Some(1_000_000)),
+        &mut CheckedMachine::new(offers(), Some(1_000_000)),
         &code,
         &mut actual_calls,
     )
@@ -112,7 +108,7 @@ fn assert_equal(lines: &[&str], expected_calls: usize) {
     )
     .unwrap();
     let mut ordinary = Session::new(header());
-    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(1_000_000));
     let mut old = Machine::new(Some(1_000_000));
     actual_calls.clear();
     expected.clear();
@@ -149,7 +145,7 @@ fn assert_equal(lines: &[&str], expected_calls: usize) {
 fn assert_refusal(lines: &[&str], missing: bool) {
     let source = lines.join("\n");
     let code = script(&source);
-    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(1_000_000));
     let mut calls = Vec::new();
     let matches = |error: &RunError| match error {
         RunError::MissingMember { .. } => missing,
@@ -168,7 +164,7 @@ fn assert_refusal(lines: &[&str], missing: bool) {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(1_000_000));
     let mut refused = false;
     for line in lines {
         let Outcome::Done(report) = producer.line(line) else {
@@ -314,7 +310,7 @@ fn missing_rows_and_quota_refusals_preserve_an_owed_call() {
         "use fs\nmk = a => { x => fs.echo (a + x) }\nf: Integer -> Integer = mk 2\n(f 1) + (f 2)".to_string(),
         format!("use fs\n{TYPE}\n{ADD}\nimpl V: Zero {{ zero = V (fs.echo 1) }}\nv: V = [] | sum\nv.n"),
     ] {
-        let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+        let mut machine = CheckedMachine::new(offers(), Some(1_000_000));
         let Outcome::Request(request) = machine.run(&script("use fs\nfs.good 7"), limits).unwrap() else { panic!("owed good") };
         let code = script(&text);
         for limits in [RunLimits { work: 0, ..limits }, limits] {
@@ -372,7 +368,7 @@ fn sum_over_a_written_items_collection_is_refused_before_any_effect() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(1_000_000));
     let mut calls = Vec::new();
     let (last, before) = lines.split_last().unwrap();
     for line in before {

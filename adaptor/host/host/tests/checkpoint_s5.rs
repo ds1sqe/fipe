@@ -5,9 +5,9 @@
 //! next one starts from the preparation alone and nothing is read or
 //! prepared again.
 use fipe_admit::admit::{
-    CheckedAccepted, CheckedMachine, CheckedReport, CheckedSession, Entry,
-    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
-    RunLimits, Transport,
+    CheckedAccepted, CheckedMachine, CheckedReport, CheckedSession, Invocation,
+    Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError, RunLimits,
+    Transport,
 };
 use fipe_check::check;
 use fipe_embed::embed::{Outcome, Reply};
@@ -164,14 +164,14 @@ fn declarations() -> Declarations {
     declarations
 }
 
-fn profile() -> Rc<Profile<'static, Provider, Reply>> {
+fn offers() -> Rc<Offers<'static, Provider, Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&declarations(), &[], Limits::default())
             .unwrap();
-    let entries = (0..checked_declarations.members().len())
+    let offer_rows = (0..checked_declarations.members().len())
         .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|declaration| {
-            Entry::new(
+            Offer::new(
                 declaration,
                 Transport::Value,
                 |provider: &mut Provider, _: Invocation<'_>| {
@@ -182,7 +182,7 @@ fn profile() -> Rc<Profile<'static, Provider, Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -214,7 +214,7 @@ impl Scenario {
         .unwrap();
         let mut scenario = Self {
             session,
-            machine: CheckedMachine::new(profile(), Some(FUEL)),
+            machine: CheckedMachine::new(offers(), Some(FUEL)),
             provider: Provider::new(),
         };
         let (end, _) = scenario.line(PREPARATION);

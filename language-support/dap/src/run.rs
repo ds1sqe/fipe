@@ -1,15 +1,15 @@
-//! The checked machine a launched program runs on, with the host its
-//! profile binds: a replayed trace, or the std host live.
+//! A launched program runs on a checked machine with offers from either
+//! a replayed trace or the live std host.
 //!
 //! Every run is admitted by Core's gate before its first stop
 //! ([`CheckedMachine::begin_with_input_from`]), and every host call is
-//! dispatched to the profile entry admission bound it to. The adapter
+//! dispatched to the handler selected at admission. The adapter
 //! reads the run only through the machine's observation API (frames,
 //! globals, lines, charges and [`RunView`]).
 use crate::replay::Replay;
 use fipe_admit::admit::{
-    AcquireError, CallId, CheckedDeclarations, CheckedMachine, Entry,
-    Executable, InputDescriptor, Invocation, Profile, ProfileLimits, RunError,
+    AcquireError, CallId, CheckedDeclarations, CheckedMachine, Executable,
+    InputDescriptor, Invocation, Offer, OfferLimits, Offers, RunError,
     RunLimits, RunView, Transport,
 };
 use fipe_embed::embed::Reply;
@@ -58,9 +58,9 @@ pub trait Run {
     /// # Errors
     /// A host call admission did not bind, a Core defect.
     fn next_stop(&mut self) -> Result<Stop, RunError>;
-    /// Dispatch the owed host call to its entry and deliver the reply:
-    /// the reply delivered, or [`Called::Parked`] when the host parked
-    /// the call, which stays owed until [`Run::poll`] delivers it.
+    /// Dispatch the owed call to its handler. Return the delivered reply
+    /// or [`Called::Parked`] if the host parked the call. A parked call
+    /// stays owed until [`Run::poll`] delivers its reply.
     ///
     /// # Errors
     /// A dispatch or reply the machine refuses, a host defect.
@@ -231,7 +231,7 @@ impl<H: Answers> Run for Hosted<H> {
     }
 }
 
-/// Admit and begin `code` against `host`'s profile.
+/// Admit and begin `code` with the offers from `host`.
 ///
 /// A `String` or `Vec<U8>` spot takes `input`, read only after the pure
 /// gate passed; without `input` the run begins without host input.
@@ -247,12 +247,12 @@ pub fn begin(
 ) -> Result<Box<dyn Run>, AcquireError<String>> {
     match host {
         Host::Replay(replay, checked_declarations) => {
-            let profile = replay_profile(checked_declarations)?;
-            hosted(code, profile, replay, input, budget)
+            let offers = replay_offers(checked_declarations)?;
+            hosted(code, offers, replay, input, budget)
         }
         Host::Live(live, checked_declarations) => {
-            let profile = fipe_host::Host::profile(checked_declarations)?;
-            hosted(code, profile, *live, input, budget)
+            let offers = fipe_host::Host::offers(checked_declarations)?;
+            hosted(code, offers, *live, input, budget)
         }
     }
 }
@@ -267,12 +267,12 @@ pub enum Host {
 
 fn hosted<H: Answers>(
     code: &Executable,
-    profile: Profile<'static, H, Reply>,
+    offers: Offers<'static, H, Reply>,
     host: H,
     input: Option<String>,
     budget: Option<u64>,
 ) -> Result<Box<dyn Run>, AcquireError<String>> {
-    let mut machine = CheckedMachine::new(Rc::new(profile), budget);
+    let mut machine = CheckedMachine::new(Rc::new(offers), budget);
     let limits = RunLimits::default();
     match input {
         None => machine.begin(code, limits)?,
@@ -293,16 +293,16 @@ fn hosted<H: Answers>(
     }))
 }
 
-/// Build a replay entry for each external declaration in
-/// `checked_declarations`. Each entry answers with the next recorded
-/// reply. Replay fails if the trace names another call or has ended.
-fn replay_profile(
+/// Offer each external declaration in `checked_declarations` with a
+/// handler that returns the next recorded reply. Replay fails if the
+/// trace names another call or has ended.
+fn replay_offers(
     checked_declarations: CheckedDeclarations,
-) -> Result<Profile<'static, Replay, Reply>, RunError> {
-    let entries = (0..checked_declarations.members().len())
+) -> Result<Offers<'static, Replay, Reply>, RunError> {
+    let offer_rows = (0..checked_declarations.members().len())
         .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|member| {
-            Entry::new(
+            Offer::new(
                 member,
                 Transport::Value,
                 |replay: &mut Replay, call: Invocation<'_>| {
@@ -317,5 +317,5 @@ fn replay_profile(
             )
         })
         .collect();
-    Profile::new(checked_declarations, entries, ProfileLimits::default())
+    Offers::new(checked_declarations, offer_rows, OfferLimits::default())
 }

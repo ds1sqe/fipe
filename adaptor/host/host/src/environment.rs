@@ -1,6 +1,6 @@
 //! The std host's `environment` rows: the script's arguments, variables
 //! and working context as the embedder supplies and grants them. The rows are bound
-//! only by [`crate::Host::profile`]; [`crate::Host::answer`] has none.
+//! only by [`crate::Host::offers`]; [`crate::Host::answer`] has none.
 use crate::answer::constructor;
 use fipe_hir::hir::Tables;
 use fipe_value::value::{Prelude, Value};

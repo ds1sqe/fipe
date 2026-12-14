@@ -540,7 +540,7 @@ fn repl(args: &[OsString]) -> Ran {
                 .prepared()
                 .map(|library| (profile.declarations(), library)),
             host,
-            profile: Host::profile,
+            offers: Host::offers,
             around: repl_flush,
             parking: Some(fipe_repl::Parking {
                 dispatch: Host::dispatch,

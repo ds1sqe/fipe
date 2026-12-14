@@ -1,17 +1,17 @@
 use super::super::*;
 use super::support::{checked, meter};
 use crate::admit::producer::CheckedSession;
-use crate::admit::{Limits, ProducerLimits, ProfileLimits, RunLimits};
+use crate::admit::{Limits, OfferLimits, ProducerLimits, RunLimits};
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
-    use super::super::super::profile::{Entry, Transport};
-    fn profile(
+    use super::super::super::offers::{Offer, Transport};
+    fn offers(
         declaration: &str,
         installed: bool,
         transport: Transport,
-    ) -> Rc<Profile<'static, usize, usize>> {
+    ) -> Rc<Offers<'static, usize, usize>> {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", declaration).unwrap();
         let checked_declarations =
@@ -25,9 +25,9 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
             .members()
             .iter()
             .position(|source| source.member.name == "echo");
-        let mut entries = Vec::new();
+        let mut offer_rows = Vec::new();
         if installed {
-            entries.push(Entry::new(
+            offer_rows.push(Offer::new(
                 checked_declarations.declaration(selector.unwrap()).unwrap(),
                 transport,
                 |count: &mut usize, _| {
@@ -37,26 +37,26 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
             ));
         }
         Rc::new(
-            Profile::new(
+            Offers::new(
                 checked_declarations,
-                entries,
-                ProfileLimits::default(),
+                offer_rows,
+                OfferLimits::default(),
             )
             .unwrap(),
         )
     }
-    let available = profile(
+    let available = offers(
         "pub echo: a -> a\npub unused: () -> Integer",
         true,
         Transport::Scalar,
     );
-    let empty = profile(
+    let empty = offers(
         "pub echo: a -> a\npub unused: () -> Integer",
         false,
         Transport::Value,
     );
     let incompatible =
-        profile("pub echo: Integer -> Integer", true, Transport::Value);
+        offers("pub echo: Integer -> Integer", true, Transport::Value);
     let mut declarations = crate::decl::Declarations::new();
     declarations
         .module("host", "pub unused: () -> Integer\npub echo: a -> a")
@@ -95,7 +95,7 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
         .unwrap();
     let proof = meter();
     let bindings =
-        CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &proof)
+        CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &proof)
             .unwrap();
     assert_eq!(bindings.hosts.len(), 1);
     // Every valid Prelude native is installed; no Host declaration is.
@@ -171,7 +171,7 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
             && limits.members == used.members
             && limits.work == used.work;
         let result = CheckedMachine::prove_calls(
-            &owner.profile,
+            &owner.offers,
             &prepared,
             &trace,
             &Rc::new(RunMeter::new(limits)),
@@ -183,38 +183,28 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
         }
     }
     drop(trace);
-    owner.profile = empty;
+    owner.offers = empty;
     let trace = roots
         .calls_prepared(&prepared, &references, &owner.machine, &meter())
         .unwrap();
     assert!(matches!(
-        CheckedMachine::prove_calls(
-            &owner.profile,
-            &prepared,
-            &trace,
-            &meter()
-        ),
+        CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &meter()),
         Err(RunError::MissingMember { .. })
     ));
     drop(trace);
-    owner.profile = incompatible;
+    owner.offers = incompatible;
     let trace = roots
         .calls_prepared(&prepared, &references, &owner.machine, &meter())
         .unwrap();
     assert!(matches!(
-        CheckedMachine::prove_calls(
-            &owner.profile,
-            &prepared,
-            &trace,
-            &meter()
-        ),
+        CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &meter()),
         Err(RunError::IncompatibleInterface { .. })
     ));
     drop(trace);
     assert!(owner.machine.program().is_none());
     assert_eq!(owner.machine.charged(), 0);
     let array = checked(&mut producer, "host.echo [7, 8]");
-    owner.profile = available;
+    owner.offers = available;
     let prepared = owner
         .prepare_code(array.executable().unwrap(), &meter())
         .unwrap();
@@ -231,7 +221,7 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
     let trace = roots
         .calls_prepared(&prepared, &references, &owner.machine, &meter())
         .unwrap();
-    assert!(matches!(CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &meter()), Err(RunError::UnsupportedTransport {..})),
+    assert!(matches!(CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &meter()), Err(RunError::UnsupportedTransport {..})),
         "generic source compatibility does not erase the actual array transport");
     assert!(owner.machine.program().is_none());
     assert_eq!(owner.machine.charged(), 0);
@@ -243,7 +233,7 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
     reason = "nesting ratchet: restructure when this function is next changed"
 )]
 fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
-    use super::super::super::profile::{Entry, Transport};
+    use super::super::super::offers::{Offer, Transport};
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("host", "pub echo: a -> a").unwrap();
     let checked_declarations =
@@ -258,19 +248,19 @@ fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
         .iter()
         .position(|source| source.member.name == "echo")
         .unwrap();
-    let profile = Rc::new(
-        Profile::new(
+    let offers = Rc::new(
+        Offers::new(
             checked_declarations.clone(),
-            Vec::<Entry<'_, (), ()>>::from([Entry::new(
+            Vec::<Offer<'_, (), ()>>::from([Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Scalar,
                 |(), _| (),
             )]),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
-    let mut owner = CheckedMachine::new(profile, None);
+    let mut owner = CheckedMachine::new(offers, None);
     let mut producer = CheckedSession::new(
         declarations,
         crate::check::Options::default(),
@@ -312,7 +302,7 @@ fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
             .calls_prepared(&prepared, &references, &owner.machine, &setup)
             .unwrap();
         let result = CheckedMachine::prove_calls(
-            &owner.profile,
+            &owner.offers,
             &prepared,
             &trace,
             &setup,
@@ -369,13 +359,9 @@ fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
         assert!(owner.machine.program().is_none());
         assert_eq!(owner.machine.charged(), 0);
     }
-    owner.profile = Rc::new(
-        Profile::new(
-            checked_declarations,
-            Vec::new(),
-            ProfileLimits::default(),
-        )
-        .unwrap(),
+    owner.offers = Rc::new(
+        Offers::new(checked_declarations, Vec::new(), OfferLimits::default())
+            .unwrap(),
     );
     let prepared = owner
         .prepare_code(retained.as_ref().unwrap(), &meter())
@@ -396,7 +382,7 @@ fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
     assert!(
         matches!(
             CheckedMachine::prove_calls(
-                &owner.profile,
+                &owner.offers,
                 &prepared,
                 &trace,
                 &meter()

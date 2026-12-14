@@ -12,7 +12,7 @@ use fipe_embed::embed::{
 };
 use fipe_hir::hir;
 use fipe_host::{Host, Sink};
-use fipe_host_contract::{profile::CallId, CheckedDeclarations};
+use fipe_host_contract::{offers::CallId, CheckedDeclarations};
 use fipe_mir::mir::Program;
 use fipe_value::value::{Prelude, Reason, Value};
 use std::{io::Read, rc::Rc};
@@ -46,7 +46,7 @@ pub struct Refused {
 /// use fipe_host::{checked_declarations, Host, Policy};
 /// use fipe_host_runner::HostRun;
 /// let mut host = Host::new(Policy::none());
-/// let table = Host::profile(checked_declarations()).unwrap();
+/// let table = Host::offers(checked_declarations()).unwrap();
 /// let mut machine = CheckedMachine::new(std::rc::Rc::new(table), None);
 /// assert!(host.dispatch(&mut machine, RunLimits::default()).is_err());
 /// ```
@@ -57,7 +57,7 @@ pub trait HostRun: crate::sealed::Host + Sized {
     /// 1. A known failed stream refuses the run; nothing is proved,
     ///    reset or read.
     /// 2. [`CheckedMachine::run_with_input_from`] proves the whole run
-    ///    against [`fipe_host::Host::profile`], then reads `input` once, only for
+    ///    against [`fipe_host::Host::offers`], then reads `input` once, only for
     ///    a `String` or `Vec<U8>` spot, then proves the value and
     ///    commits.
     /// 3. Only then is the sink reset; each call is answered by its
@@ -148,7 +148,7 @@ pub trait HostRun: crate::sealed::Host + Sized {
         budget: Option<u64>,
     ) -> (Observation, u8);
 
-    /// Dispatch the machine's owed call to its entry, as
+    /// Dispatch the machine's owed call to its handler, as
     /// [`CheckedMachine::dispatch`] does, except that a granted positive
     /// `time_effects.sleep` parks on the engine timer instead of
     /// blocking: the reply is then `None` and the call stays owed until
@@ -166,8 +166,8 @@ pub trait HostRun: crate::sealed::Host + Sized {
     /// use std::rc::Rc;
     ///
     /// let mut host = Host::new(Policy::none());
-    /// let profile = Rc::new(Host::profile(checked_declarations()).unwrap());
-    /// let mut machine = CheckedMachine::new(profile, None);
+    /// let offers = Rc::new(Host::offers(checked_declarations()).unwrap());
+    /// let mut machine = CheckedMachine::new(offers, None);
     /// // The machine has no outstanding call.
     /// assert!(host.dispatch(&mut machine, RunLimits::default()).is_err());
     /// ```
@@ -218,21 +218,22 @@ impl HostRun for Host {
             return self.refuse_checked(script, Refusal::Output(reason));
         }
         let source = script.profile;
-        let profile =
-            Rc::clone(self.profiles[source as usize].get_or_init(|| {
+        let offers = Rc::clone(
+            self.offers_by_source[source as usize].get_or_init(|| {
                 let cache = self
                     .cache
                     .as_ref()
                     .map(|root| Cache { root: root.clone() });
                 let store = cache.as_ref().map(|cache| cache as _);
                 Rc::new(bound(
-                    Self::profile,
+                    Self::offers,
                     source.checked_declarations(store),
                     || source.checked_declarations(None),
                 ))
-            }));
+            }),
+        );
         let limits = RunLimits::default();
-        let mut machine = CheckedMachine::new(profile, budget);
+        let mut machine = CheckedMachine::new(offers, budget);
         let started = machine.run_with_input_from(
             &script.executable,
             limits,
@@ -453,9 +454,9 @@ impl RunInternals for Host {
         (observation, 2)
     }
 
-    /// Dispatch each owed call to its entry until the run ends: its
-    /// result and trace. The output is written and flushed around each
-    /// call as [`HostRun::run_trusted`] does.
+    /// Dispatch owed calls to their handlers until the run ends. Return
+    /// its result and trace. Write and flush output around each call as
+    /// [`HostRun::run_trusted`] does.
     fn drive_checked(
         &mut self,
         machine: &mut CheckedMachine<'static, Self, Reply>,
@@ -556,7 +557,7 @@ pub fn not_admitted(script: &CheckedScript, error: &RunError) -> String {
     )
 }
 
-/// Build a profile with `bind`. If it refuses `checked_declarations`,
+/// Build offers with `bind`. If it refuses `checked_declarations`,
 /// as it might for a forged cache entry, retry with the declarations
 /// that `cold` checks without the cache.
 pub fn bound<P>(
@@ -611,7 +612,7 @@ pub fn admission_words(error: &RunError) -> String {
         RunError::InputArity { spots } => {
             run::InputError { spots: *spots }.to_string()
         }
-        // A defect of the std profile or admission itself, named by its variant.
+        // Identify a defect in the std offers or admission by its error variant.
         error => {
             let debug = format!("{error:?}");
             let name = debug.split([' ', '{']).next().unwrap_or_default();

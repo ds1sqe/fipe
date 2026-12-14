@@ -1,7 +1,7 @@
 use super::super::*;
 use super::support::{checked, meter};
 use crate::admit::producer::CheckedSession;
-use crate::admit::{Limits, ProducerLimits, ProfileLimits};
+use crate::admit::{Limits, OfferLimits, ProducerLimits};
 use crate::hir::Derived;
 
 #[test]
@@ -74,15 +74,15 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
     let root = root.expect("actual stepped root Derived Default of Holder, distinct from its literal initializer child");
     assert!(done);
     assert_eq!(stepped.charged(), control.charged());
-    let profile = Rc::new(
-        Profile::new(
+    let offers = Rc::new(
+        Offers::new(
             (*code.0.catalog.checked_declarations).clone(),
-            Vec::<super::super::super::profile::Entry<'_, (), ()>>::new(),
-            ProfileLimits::default(),
+            Vec::<super::super::super::offers::Offer<'_, (), ()>>::new(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
-    let owner = CheckedMachine::new(profile, None);
+    let owner = CheckedMachine::new(offers, None);
     let proof = meter();
     let prepared = owner.prepare_code(code, &proof).unwrap();
     let program = prepared.program();
@@ -205,7 +205,7 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
         "Vec and Deque require distinct installed native entries"
     );
     let bindings =
-        CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &proof)
+        CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &proof)
             .unwrap();
     assert!(selected
         .iter()
@@ -364,23 +364,23 @@ fn actual_composite_default_specializes_each_generic_written_value_initializer()
         .iter()
         .position(|source| source.member.name == "make")
         .unwrap();
-    let profile = Rc::new(
-        Profile::new(
+    let offers = Rc::new(
+        Offers::new(
             (*code.0.catalog.checked_declarations).clone(),
-            alloc::vec![super::super::super::profile::Entry::new(
+            alloc::vec![super::super::super::offers::Offer::new(
                 code.0
                     .catalog
                     .checked_declarations
                     .declaration(selector)
                     .unwrap(),
-                super::super::super::profile::Transport::Value,
+                super::super::super::offers::Transport::Value,
                 |(): &mut (), _| ()
             )],
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
-    let owner = CheckedMachine::new(profile, None);
+    let owner = CheckedMachine::new(offers, None);
     let proof = meter();
     let prepared = owner.prepare_code(code, &proof).unwrap();
     let program = prepared.program();
@@ -440,7 +440,7 @@ fn actual_composite_default_specializes_each_generic_written_value_initializer()
     assert!(known > 0 && returned_ready && preflight_ready,
         "data-only Host-returned child sources need no pending value before the reply");
     let bindings =
-        CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &proof)
+        CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &proof)
             .unwrap();
     assert!(bindings.hosts.iter().any(|(_, actual)| *actual == selector));
     assert!(bindings.deferred.is_empty());
@@ -482,7 +482,7 @@ fn actual_composite_default_specializes_each_generic_written_value_initializer()
     reason = "nesting ratchet: restructure when this function is next changed"
 )]
 fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
-    use super::super::super::profile::{Entry, Transport};
+    use super::super::super::offers::{Offer, Transport};
     use crate::{
         embed::{Reply, Request},
         value::Record,
@@ -619,10 +619,10 @@ fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
                     )
             })
             .unwrap();
-        let profile = Rc::new(
-            Profile::new(
+        let offers = Rc::new(
+            Offers::new(
                 (*code.0.catalog.checked_declarations).clone(),
-                alloc::vec![Entry::new(
+                alloc::vec![Offer::new(
                     code.0
                         .catalog
                         .checked_declarations
@@ -631,11 +631,11 @@ fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
                     Transport::Value,
                     |(): &mut (), _| ()
                 )],
-                ProfileLimits::default(),
+                OfferLimits::default(),
             )
             .unwrap(),
         );
-        let owner = CheckedMachine::new(profile, None);
+        let owner = CheckedMachine::new(offers, None);
         let proof = meter();
         let prepared = owner.prepare_code(code, &proof).unwrap();
         let program = prepared.program();
@@ -682,7 +682,7 @@ fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
         }
         assert_eq!(children, 1, "array extent does not multiply or erase evaluated child occurrences");
         let bindings = CheckedMachine::prove_calls(
-            &owner.profile,
+            &owner.offers,
             &prepared,
             &trace,
             &proof,

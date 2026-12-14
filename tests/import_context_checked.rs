@@ -2,8 +2,8 @@
 use fipe::{
     admit::{
         CheckedDeclarations, CheckedMachine, CheckedReport, CheckedSession,
-        Executable, Limits, PrepareError, ProducerLimits, Profile,
-        ProfileLimits, RunBound, RunLimits,
+        Executable, Limits, OfferLimits, Offers, PrepareError, ProducerLimits,
+        RunBound, RunLimits,
     },
     check::Options,
     decl::Declarations,
@@ -51,10 +51,10 @@ fn machine() -> CheckedMachine<'static, (), Reply> {
         Limits::default(),
     )
     .unwrap();
-    let profile =
-        Profile::new(checked_declarations, vec![], ProfileLimits::default())
+    let offers =
+        Offers::new(checked_declarations, vec![], OfferLimits::default())
             .unwrap();
-    CheckedMachine::new(Rc::new(profile), Some(10_000_000))
+    CheckedMachine::new(Rc::new(offers), Some(10_000_000))
 }
 
 fn report(
@@ -191,7 +191,7 @@ fn adjacent_file_with_row_local_name_cannot_redirect_the_owner() {
 
 #[test]
 fn projected_file_field_default_matches_the_direct_import() {
-    use fipe::admit::{Entry, Invocation, Transport};
+    use fipe::admit::{Invocation, Offer, Transport};
 
     let mut declarations = Declarations::new();
     declarations
@@ -220,18 +220,15 @@ fn projected_file_field_default_matches_the_direct_import() {
         .iter()
         .position(|m| m.member.name == "take")
         .unwrap();
-    let entry = Entry::new(
+    let offer = Offer::new(
         checked_declarations.declaration(take).unwrap(),
         Transport::Value,
         |(): &mut (), _: Invocation<'_>| Reply::Value(Ok(Value::Unit)),
     );
-    let profile = Profile::new(
-        checked_declarations,
-        vec![entry],
-        ProfileLimits::default(),
-    )
-    .unwrap();
-    let mut machine = CheckedMachine::new(Rc::new(profile), Some(10_000_000));
+    let offers =
+        Offers::new(checked_declarations, vec![offer], OfferLimits::default())
+            .unwrap();
+    let mut machine = CheckedMachine::new(Rc::new(offers), Some(10_000_000));
     let report =
         script(&input, "use h\nuse owner\nh.take (owner.Box {})", vec![])
             .unwrap();

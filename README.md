@@ -85,8 +85,8 @@ use std::rc::Rc;
 
 use fipe::{
     admit::{
-        CheckedDeclarations, CheckedMachine, Executable, Limits,
-        ProducerLimits, Profile, ProfileLimits, RunLimits,
+        CheckedDeclarations, CheckedMachine, Executable, Limits, OfferLimits,
+        Offers, ProducerLimits, RunLimits,
     },
     check,
     decl::Declarations,
@@ -112,15 +112,15 @@ fn main() {
     let checked_declarations =
         CheckedDeclarations::check(&declarations, &[], Limits::default())
             .unwrap();
-    let profile = Rc::new(
-        Profile::<(), Reply>::new(
+    let offers = Rc::new(
+        Offers::<(), Reply>::new(
             checked_declarations,
             vec![],
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
-    let mut machine = CheckedMachine::new(profile, Some(10_000));
+    let mut machine = CheckedMachine::new(offers, Some(10_000));
     // Admission refuses unbound reachable calls before any handler can run.
     let outcome = match machine.run(&code, RunLimits::default()) {
         Ok(outcome) => outcome,

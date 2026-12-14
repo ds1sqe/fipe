@@ -1,5 +1,5 @@
 use fipe_admit::admit::{
-    CheckedDeclarations, Entry, Invocation, Profile, ProfileLimits, RunError,
+    CheckedDeclarations, Invocation, Offer, OfferLimits, Offers, RunError,
     Transport,
 };
 use fipe_base::token;
@@ -68,20 +68,20 @@ struct Answers {
 }
 type Hosted = Repl<Answers>;
 
-/// Each external declaration gets an entry that returns the configured answer.
+/// Each handler returns the configured answer for its external declaration.
 fn answers(
     checked_declarations: CheckedDeclarations,
-) -> Result<Profile<'static, Answers, Reply>, RunError> {
-    let entries = (0..checked_declarations.members().len())
+) -> Result<Offers<'static, Answers, Reply>, RunError> {
+    let offer_rows = (0..checked_declarations.members().len())
         .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|member| {
-            Entry::new(member, Transport::Value, |host: &mut Answers, call| {
+            Offer::new(member, Transport::Value, |host: &mut Answers, call| {
                 host.calls += 1;
                 (host.next.take().expect("an answer is set"))(&call)
             })
         })
         .collect();
-    Profile::new(checked_declarations, entries, ProfileLimits::default())
+    Offers::new(checked_declarations, offer_rows, OfferLimits::default())
 }
 fn hosted() -> Hosted {
     Repl::with_host(Answers::default(), answers)
@@ -3342,21 +3342,21 @@ impl ResourceOwnerPump {
             other => panic!("unexpected {other}"),
         }
     }
-    /// The owner's entry for each external declaration.
-    fn profile(
+    /// The owner's offers cover each external declaration.
+    fn offers(
         checked_declarations: CheckedDeclarations,
-    ) -> Result<Profile<'static, Self, Reply>, RunError> {
-        let entries = (0..checked_declarations.members().len())
+    ) -> Result<Offers<'static, Self, Reply>, RunError> {
+        let offer_rows = (0..checked_declarations.members().len())
             .filter_map(|selector| checked_declarations.declaration(selector))
             .map(|member| {
-                Entry::new(
+                Offer::new(
                     member,
                     Transport::Value,
                     |owner: &mut Self, call| owner.answer(&call),
                 )
             })
             .collect();
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
     }
 }
 type Owned = Repl<ResourceOwnerPump>;
@@ -3455,7 +3455,7 @@ impl ResourceOwnerPump {
 #[test]
 fn resource_owner_boundaries_commit_abandon_and_dispose_real_tables() {
     let mut repl =
-        Repl::with_host(ResourceOwnerPump::new(), ResourceOwnerPump::profile);
+        Repl::with_host(ResourceOwnerPump::new(), ResourceOwnerPump::offers);
     let setup = repl.host_sources("resource-owner", &[("commands", "pub type resource Table\npub acquire: () -> Table\npub read_table: Table -> String\npub pause_table: Table -> ()")]).unwrap();
     assert!(ResourceOwnerPump::pump(&mut repl, setup).is_none());
     repl.host_mut().events.clear();
@@ -3705,26 +3705,26 @@ std::thread_local! {
 /// [`answers`] without `pong`, counting how often it is built.
 fn without_pong(
     checked_declarations: CheckedDeclarations,
-) -> Result<Profile<'static, Answers, Reply>, RunError> {
+) -> Result<Offers<'static, Answers, Reply>, RunError> {
     BUILT.set(BUILT.get() + 1);
-    let entries = (0..checked_declarations.members().len())
+    let offer_rows = (0..checked_declarations.members().len())
         .filter(|selector| {
             checked_declarations.members()[*selector].member.name != "pong"
         })
         .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|member| {
-            Entry::new(member, Transport::Value, |host: &mut Answers, call| {
+            Offer::new(member, Transport::Value, |host: &mut Answers, call| {
                 host.calls += 1;
                 (host.next.take().expect("an answer is set"))(&call)
             })
         })
         .collect();
-    Profile::new(checked_declarations, entries, ProfileLimits::default())
+    Offers::new(checked_declarations, offer_rows, OfferLimits::default())
 }
 
-/// A host reload builds a new session, machine and profile over the new
-/// declarations: the replay runs without the host, and afterwards a
-/// member only the new declarations have reaches the host.
+/// Reloading builds a new session, machine and offers for the new
+/// declarations. Replay runs without the host. A call to a newly
+/// declared member then reaches the host.
 #[test]
 fn a_host_reload_builds_a_new_session_machine_and_profile() {
     use fipe_repl_core::ResetReason;
@@ -3760,8 +3760,8 @@ fn a_host_reload_builds_a_new_session_machine_and_profile() {
     assert_eq!(repl.host_mut().calls, 1);
 }
 
-/// A run that reaches a member the host's profile leaves out is refused
-/// before it starts: no boundary, no call, and the line is withdrawn.
+/// A run that reaches a member the host does not offer is refused
+/// before it starts. The line is withdrawn without a boundary or call.
 #[test]
 fn a_run_the_profile_cannot_serve_is_refused_before_any_effect() {
     let mut repl = Repl::with_host(Answers::default(), without_pong);
@@ -3861,7 +3861,7 @@ fn renderer_inspects_values_without_calling_the_host() {
     fs::write(&calls, b"").unwrap();
     let mut repl = Repl::with_host(
         Host::new(Policy::new(&dir, &[]).unwrap()),
-        Host::profile,
+        Host::offers,
     );
     written(
         test_host_sources(&mut repl, "standard", fipe_host::sources()).unwrap(),
@@ -3919,7 +3919,7 @@ mod host_profile {
         };
         Repl::with_prepared_host(
             Host::new(Policy::none()).with_environment(environment),
-            Host::profile,
+            Host::offers,
             SourceProfile::Standard.declarations(),
             SourceProfile::Standard.prepared().unwrap(),
         )
@@ -3964,7 +3964,7 @@ mod host_profile {
         assert_eq!(run(&mut repl, P), "[\"a\", \"b\"]\nfipe> ");
         let mut repl = Repl::with_prepared_host(
             Host::new(Policy::none()),
-            Host::profile,
+            Host::offers,
             SourceProfile::None.declarations(),
             SourceProfile::None.prepared().unwrap(),
         );
@@ -4053,7 +4053,7 @@ mod parking {
     fn standard() -> Repl<Host> {
         Repl::with_prepared_host(
             granted(),
-            Host::profile,
+            Host::offers,
             SourceProfile::Standard.declarations(),
             SourceProfile::Standard.prepared().unwrap(),
         )
@@ -4140,7 +4140,7 @@ mod parking {
     #[test]
     fn a_host_replacement_drains_and_replays_no_reading() {
         let mut repl =
-            Repl::with_host(granted(), Host::profile).with_parking(PARKING);
+            Repl::with_host(granted(), Host::offers).with_parking(PARKING);
         let outs = repl.host_sources("standard", fipe_host::sources()).unwrap();
         pump(&mut repl, outs, true);
         let bound =

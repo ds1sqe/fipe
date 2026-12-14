@@ -1,6 +1,6 @@
 use super::*;
 use fipe_admit::admit::{
-    CheckedDeclarations, Entry, Profile, ProfileLimits, RunError, Transport,
+    CheckedDeclarations, Offer, OfferLimits, Offers, RunError, Transport,
 };
 use fipe_embed::embed::Reply;
 use fipe_value::value;
@@ -39,19 +39,19 @@ struct Fixture {
     fatal: bool,
     reply: Reply,
 }
-fn profile(
+fn offers(
     checked_declarations: CheckedDeclarations,
-) -> Result<Profile<'static, Fixture, Reply>, RunError> {
-    let entries = (0..checked_declarations.members().len())
+) -> Result<Offers<'static, Fixture, Reply>, RunError> {
+    let offer_rows = (0..checked_declarations.members().len())
         .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|member| {
-            Entry::new(member, Transport::Value, |host: &mut Fixture, _| {
+            Offer::new(member, Transport::Value, |host: &mut Fixture, _| {
                 host.calls += 1;
                 host.reply.clone()
             })
         })
         .collect();
-    Profile::new(checked_declarations, entries, ProfileLimits::default())
+    Offers::new(checked_declarations, offer_rows, OfferLimits::default())
 }
 const AROUND: Hooks<Fixture> = Hooks {
     around: Some(around),
@@ -70,7 +70,7 @@ fn hosted(fatal: bool, reply: Reply) -> (Repl<Fixture>, VecDeque<Out>) {
         fatal,
         reply,
     };
-    let mut repl = Repl::with_host(host, profile);
+    let mut repl = Repl::with_host(host, offers);
     let outs = repl
         .host_sources("fixture", &[("commands", "pub touch: Integer")])
         .unwrap();

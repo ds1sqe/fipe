@@ -718,14 +718,14 @@ fn run(
     let checked_declarations =
         CheckedDeclarations::check(declarations, &[], Limits::default())
             .unwrap();
-    let profile: crate::admit::Profile<'static, (), crate::embed::Reply> =
-        crate::admit::Profile::new(
+    let offers: crate::admit::Offers<'static, (), crate::embed::Reply> =
+        crate::admit::Offers::new(
             checked_declarations,
             Vec::new(),
-            crate::admit::ProfileLimits::default(),
+            crate::admit::OfferLimits::default(),
         )
         .unwrap();
-    crate::admit::CheckedMachine::new(Rc::new(profile), Some(fuel))
+    crate::admit::CheckedMachine::new(Rc::new(offers), Some(fuel))
         .run(executable, RunLimits::default())
 }
 

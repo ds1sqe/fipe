@@ -1,14 +1,15 @@
-//! A host provider offers an entry, groups its entries in a profile, and receives
-//! an invocation. A dispatched reply carries the call's identity, and the entry
-//! specifies the reply's transport. Admission, the checker and the virtual
-//! machine live in other crates.
+//! An offer pairs a checked declaration with a handler and specifies the
+//! transport for its reply. A host groups its offers for admission and
+//! dispatch. Each handler receives an invocation, and the dispatched reply
+//! carries the call's identity. Admission, checking and the virtual machine
+//! live in other crates.
 //!
-//! This example builds a profile for a greeting provider.
+//! This example builds a greeting offer and adds it to the host's offers.
 //!
 //! ```
-//! use fipe_base::meter::{interface::Limits, ProfileLimits};
+//! use fipe_base::meter::{interface::Limits, OfferLimits};
 //! use fipe_host_contract::{
-//!     profile::{Entry, Profile, Transport},
+//!     offers::{Offer, Offers, Transport},
 //!     CheckedDeclaration, CheckedDeclarations,
 //! };
 //! use fipe_semantic::decl::Declarations;
@@ -23,11 +24,11 @@
 //!     .position(|source| source.member.name == "greet").unwrap();
 //! let greet: CheckedDeclaration =
 //!     checked_declarations.declaration(selector).unwrap();
-//! let entry = Entry::new(greet, Transport::Value, |_: &mut (), call| {
+//! let offer = Offer::new(greet, Transport::Value, |_: &mut (), call| {
 //!     call.arguments()[0].clone()
 //! });
-//! assert!(Profile::new(
-//!     checked_declarations, vec![entry], ProfileLimits::default()
+//! assert!(Offers::new(
+//!     checked_declarations, vec![offer], OfferLimits::default()
 //! ).is_ok());
 //! ```
 //!
@@ -40,16 +41,16 @@
 extern crate alloc;
 
 use fipe_base::meter::interface::Limits;
-use fipe_base::meter::{ProfileLimits, RunError};
+use fipe_base::meter::{OfferLimits, RunError};
 use fipe_base::{meter, token};
 use fipe_hir::hir;
 use fipe_semantic::{infer, resolve};
 use fipe_value::value;
 
 pub mod declarations;
-pub mod profile;
+pub mod offers;
 
-/// The external declaration an entry serves, selected from [`CheckedDeclarations`].
+/// The declaration an offer serves, selected from [`CheckedDeclarations`].
 pub use fipe_semantic::infer::catalog::CheckedDeclaration;
-/// The checked declarations a profile is built against.
+/// The checked declarations used to validate the host's offers.
 pub use fipe_semantic::infer::catalog::CheckedDeclarations;

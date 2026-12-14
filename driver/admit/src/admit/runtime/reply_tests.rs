@@ -2,7 +2,7 @@
 //! consumes nothing; an accepted reply retires the owed call.
 use super::{
     test_host::{
-        checked, drive_checked, profile, request, session, Host, CB, IO, NET,
+        checked, drive_checked, offers, request, session, Host, CB, IO, NET,
     },
     CallId, CheckedMachine, RunError,
 };
@@ -21,7 +21,7 @@ const ALL: &[(&str, &str)] = &[("io", IO), ("net", NET), ("cb", CB)];
 
 type Owner = CheckedMachine<'static, Host, Reply>;
 fn owner(registered: &[&str]) -> Owner {
-    CheckedMachine::new(profile(ALL, registered, None), None)
+    CheckedMachine::new(offers(ALL, registered, None), None)
 }
 /// Step to the next owed call and dispatch it.
 fn dispatched(owner: &mut Owner, host: &mut Host) -> (CallId, Reply) {
@@ -32,7 +32,7 @@ fn dispatched(owner: &mut Owner, host: &mut Host) -> (CallId, Reply) {
         .into_parts()
 }
 /// Everything a refused reply must leave intact: the whole legacy Machine
-/// (waiting, stops, caches, fuel), the owed call, its binding and profile.
+/// (waiting, stops, caches, fuel), the owed call, its handler and offers.
 fn state(owner: &Owner) -> (String, Request, usize, bool, usize, usize) {
     let owed = owner.owed.as_ref().expect("an owed call");
     let installed = owner.installed.as_ref().unwrap();
@@ -41,7 +41,7 @@ fn state(owner: &Owner) -> (String, Request, usize, bool, usize, usize) {
         owed.request.clone(),
         owed.selector,
         owed.dispatched,
-        Rc::as_ptr(&owner.profile).cast::<()>() as usize,
+        Rc::as_ptr(&owner.offers).cast::<()>() as usize,
         installed.hosts.len(),
     )
 }
@@ -253,7 +253,7 @@ fn reply_continues_to_done_with_ordinary_fuel_parity() {
     let mut source = session(ALL);
     let code = checked(&mut source, READS);
     let mut owner =
-        CheckedMachine::new(profile(ALL, &["read"], None), Some(1_000_000));
+        CheckedMachine::new(offers(ALL, &["read"], None), Some(1_000_000));
     owner.begin(&code, RunLimits::default()).unwrap();
     let mut host = Host::default();
     let mut control = Machine::new(Some(1_000_000));
@@ -342,7 +342,7 @@ fn failed_new_input_preserves_owed_call() {
     let increment =
         checked(&mut source, "use io\nf: Integer -> Integer = x => x + 1\nf");
     let running = checked(&mut source, "use io\n(io.read ()) + 1");
-    owner.profile = profile(ALL, &["read"], None);
+    owner.offers = offers(ALL, &["read"], None);
     owner.begin(&running, RunLimits::default()).unwrap();
     let mut host = Host::default();
     let (call, reply) = dispatched(&mut owner, &mut host);
@@ -377,7 +377,7 @@ fn reply_with_new_callback_missing_member_preserves_waiting() {
         "use io\ninc: Integer -> Integer = x => x + 1\ninc",
     );
     let code = checked(&mut source, GIVE);
-    owner.profile = profile(ALL, &["give"], None);
+    owner.offers = offers(ALL, &["give"], None);
     owner.begin(&code, RunLimits::default()).unwrap();
     let mut host = Host {
         callback: Some(function),
@@ -408,11 +408,11 @@ fn reply_callback_calling_host_member_is_gated_at_reply_time() {
     let make = checked(&mut source, MAKE);
     let code = checked(&mut source, GIVE);
     let fuel = Some(1_000_000);
-    let mut owner = CheckedMachine::new(profile(ALL, &["tcp"], None), fuel);
+    let mut owner = CheckedMachine::new(offers(ALL, &["tcp"], None), fuel);
     owner.begin(&make, RunLimits::default()).unwrap();
     let (function, _) = drive_checked(&mut owner, &mut Host::default());
     let function = function.unwrap();
-    owner.profile = profile(ALL, &["give", "tcp"], None);
+    owner.offers = offers(ALL, &["give", "tcp"], None);
     owner.begin(&code, RunLimits::default()).unwrap();
     let hosts = owner.installed.as_ref().unwrap().hosts.len();
     let mut host = Host {
@@ -446,8 +446,8 @@ fn begin_next_stop_dispatch_reply_matches_the_ordinary_machine() {
         &mut source,
         "use io\nuse net\nf: Integer -> Integer = x => net.tcp (x + (io.read ()))\nf",
     );
-    let profile = profile(ALL, &["read", "tcp"], None);
-    let mut owner = CheckedMachine::new(Rc::clone(&profile), Some(1_000_000));
+    let offers = offers(ALL, &["read", "tcp"], None);
+    let mut owner = CheckedMachine::new(Rc::clone(&offers), Some(1_000_000));
     owner
         .begin_with_input(&code, Value::Int(5), RunLimits::default())
         .unwrap();

@@ -3,9 +3,9 @@ mod common;
 
 use fipe::{
     admit::{
-        CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
-        Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
-        RunLimits, Transport,
+        CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
+        Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits,
+        RunError, RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -24,10 +24,10 @@ fn header() -> Declarations {
     )
 }
 
-fn profile(good: bool) -> Rc<Profile<'static, Calls, Reply>> {
+fn offers(good: bool) -> Rc<Offers<'static, Calls, Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
-    let entries = checked_declarations
+    let offer_rows = checked_declarations
         .members()
         .iter()
         .enumerate()
@@ -37,7 +37,7 @@ fn profile(good: bool) -> Rc<Profile<'static, Calls, Reply>> {
         })
         .map(|(index, member)| {
             let name = member.member.name.clone();
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(index).unwrap(),
                 Transport::Value,
                 move |calls: &mut Calls, call: Invocation<'_>| {
@@ -48,7 +48,7 @@ fn profile(good: bool) -> Rc<Profile<'static, Calls, Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -77,7 +77,7 @@ fn checked(
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile(good), None);
+    let mut machine = CheckedMachine::new(offers(good), None);
     let mut calls = Vec::new();
     let joined = entries.join("\n");
     let entries = if script {
@@ -284,7 +284,7 @@ fn runtime_supplied_input_roots_prove_their_written_calls() {
                 ProducerLimits::default(),
             )
             .unwrap();
-            let mut machine = CheckedMachine::new(profile(good), None);
+            let mut machine = CheckedMachine::new(offers(good), None);
             let first = code(&mut source, "use host\ntype P: Show { n: Integer }\nimpl P: Show { show = self => show (if False { host.sentinel 0 } else { host.good self.n }) }\nf: Integer -> String = n => show (P n)\nf");
             let Ok(Outcome::Done(Ok(callback))) =
                 machine.run(&first, RunLimits::default())
@@ -359,7 +359,7 @@ fn callable_root_cannot_masquerade_as_plain_data() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile(true), None);
+    let mut machine = CheckedMachine::new(offers(true), None);
     let first = code(&mut source, "f: Integer -> Integer = n => n\nf");
     let Ok(Outcome::Done(Ok(callback))) =
         machine.run(&first, RunLimits::default())
@@ -387,7 +387,7 @@ fn root_captured_before_withdrawal_cannot_enter_retired_code() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile(true), None);
+    let mut machine = CheckedMachine::new(offers(true), None);
     let Outcome::Done(Ok(report)) =
         source.line("use host\nf: Integer -> Integer = n => host.good n\nf")
     else {
@@ -567,7 +567,7 @@ fn callable_reply_proves_its_written_walk_before_resuming() {
             ProducerLimits::default(),
         )
         .unwrap();
-        let mut machine = CheckedMachine::new(profile(true), None);
+        let mut machine = CheckedMachine::new(offers(true), None);
         let first = code(&mut source, entries[0]);
         let Ok(Outcome::Done(Ok(callback))) =
             machine.run(&first, RunLimits::default())
@@ -580,7 +580,7 @@ fn callable_reply_proves_its_written_walk_before_resuming() {
             Ok(Outcome::Done(Ok(_)))
         ));
         machine
-            .replace_profile(profile(good), RunLimits::default())
+            .replace_offers(offers(good), RunLimits::default())
             .unwrap();
         let receive = code(&mut source, entries[2]);
         assert!(matches!(

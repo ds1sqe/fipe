@@ -1,6 +1,6 @@
 use super::super::*;
 use super::support::{checked, meter, source};
-use crate::admit::ProfileLimits;
+use crate::admit::OfferLimits;
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
@@ -11,15 +11,15 @@ fn authentic_runtime_owner_checks_join_keys_before_body_reuse() {
         "f: Integer -> Integer = value => value\n(f, ())",
     );
     let code = first.executable().unwrap();
-    let profile = Rc::new(
-        Profile::new(
+    let offers = Rc::new(
+        Offers::new(
             (*code.0.catalog.checked_declarations).clone(),
-            Vec::<super::super::super::profile::Entry<'_, (), ()>>::new(),
-            ProfileLimits::default(),
+            Vec::<super::super::super::offers::Offer<'_, (), ()>>::new(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
-    let mut machine = CheckedMachine::new(profile, None);
+    let mut machine = CheckedMachine::new(offers, None);
     let prepared = machine.prepare_code(code, &meter()).unwrap();
     let f = prepared
         .program()
@@ -33,7 +33,7 @@ fn authentic_runtime_owner_checks_join_keys_before_body_reuse() {
     let ready = prepared.finish(&[], &meter()).unwrap();
     let (program, bodies, code) = ready.install(&mut machine.machine);
     machine.installed =
-        Some(Installed::bare(code, bodies, Rc::clone(&machine.profile)));
+        Some(Installed::bare(code, bodies, Rc::clone(&machine.offers)));
     assert!(matches!(
         crate::admit::machine::run_installed(&mut machine.machine),
         Outcome::Done(Ok(Value::Tuple(_)))
@@ -61,7 +61,7 @@ fn authentic_runtime_owner_checks_join_keys_before_body_reuse() {
     let ready = prepared.finish(&[], &meter()).unwrap();
     let (_new_program, bodies, code) = ready.install(&mut machine.machine);
     machine.installed =
-        Some(Installed::bare(code, bodies, Rc::clone(&machine.profile)));
+        Some(Installed::bare(code, bodies, Rc::clone(&machine.offers)));
     assert!(matches!(
         crate::admit::machine::run_installed(&mut machine.machine),
         Outcome::Done(Ok(Value::Tuple(_)))

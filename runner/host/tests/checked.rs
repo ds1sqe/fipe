@@ -311,8 +311,8 @@ fn the_trusted_path_runs_what_the_gate_refuses() {
     assert_eq!(exit, 2);
 }
 
-/// Each entry runs its own member's body: `put` replaces an existing
-/// file and `append` extends one, through the checked path.
+/// Each offer dispatches to the correct handler. On the checked path
+/// `put` replaces an existing file and `append` extends one.
 #[test]
 fn each_entry_dispatches_its_own_member() {
     let temp = Temp::new();
@@ -398,7 +398,7 @@ fn a_member_the_std_host_lacks_is_refused_before_any_effect() {
     let checked_declarations =
         CheckedDeclarations::check(&declarations(), &[], Limits::default())
             .unwrap();
-    let profile = Rc::new(Host::profile(checked_declarations).unwrap());
+    let offers = Rc::new(Host::offers(checked_declarations).unwrap());
     let report = Executable::check_script(
         "use extra\nput ./touched \"x\"\nextra.ping ()\n",
         "script",
@@ -416,7 +416,7 @@ fn a_member_the_std_host_lacks_is_refused_before_any_effect() {
     );
     let code = report.into_executable().unwrap();
     let mut host = temp.host();
-    let mut machine = CheckedMachine::new(profile, None);
+    let mut machine = CheckedMachine::new(offers, None);
     let refused = machine.run(&code, RunLimits::default());
     assert!(
         matches!(refused, Err(RunError::MissingMember { .. })),

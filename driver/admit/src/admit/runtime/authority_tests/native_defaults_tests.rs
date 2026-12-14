@@ -1,12 +1,12 @@
 use super::super::*;
 use super::support::{checked, meter};
 use crate::admit::producer::CheckedSession;
-use crate::admit::{Limits, ProducerLimits, ProfileLimits};
+use crate::admit::{Limits, OfferLimits, ProducerLimits};
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]
 fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
-    use super::super::super::profile::{Entry, Transport};
+    use super::super::super::offers::{Offer, Transport};
     let mut declarations = crate::decl::Declarations::new();
     declarations
         .module("host", "pub echo: Integer -> Integer")
@@ -23,27 +23,27 @@ fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
         .iter()
         .position(|source| source.member.name == "echo")
         .unwrap();
-    let profile = Rc::new(
-        Profile::new(
+    let offers = Rc::new(
+        Offers::new(
             checked_declarations.clone(),
-            Vec::from([Entry::new(
+            Vec::from([Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Scalar,
                 |(): &mut (), _| (),
             )]),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
     let absent = Rc::new(
-        Profile::new(
+        Offers::new(
             checked_declarations,
-            Vec::<Entry<'_, (), ()>>::new(),
-            ProfileLimits::default(),
+            Vec::<Offer<'_, (), ()>>::new(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
-    let owner = CheckedMachine::new(profile, None);
+    let owner = CheckedMachine::new(offers, None);
     let missing = CheckedMachine::new(absent, None);
     let mut producer = CheckedSession::new(
         declarations,
@@ -133,7 +133,7 @@ fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
         .filter(|context| context.body == mapper)
         .all(|context| context.entered_by.is_none()));
     let bindings =
-        CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &proof)
+        CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &proof)
             .unwrap();
     assert!(
         bindings.natives.contains(&default.1)
@@ -141,7 +141,7 @@ fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
     );
     assert_eq!(bindings.hosts.len(), 1);
     assert!(bindings.deferred.is_empty());
-    assert!(matches!(CheckedMachine::prove_calls(&missing.profile, &prepared, &trace, &meter()), Err(RunError::MissingMember {..})),
+    assert!(matches!(CheckedMachine::prove_calls(&missing.offers, &prepared, &trace, &meter()), Err(RunError::MissingMember {..})),
         "empty execution does not erase the retained mapper's actual binding requirement");
     assert!(
         default.0.complete && map.0.complete,
@@ -170,15 +170,15 @@ fn expanded_record_default_binds_its_actual_literal_native_child() {
         matches!(control.run(&code.0.program), Outcome::Done(Ok(Value::Record(value)))
             if matches!(value.fields.as_slice(), [Value::Seq(values)] if values.is_empty()))
     );
-    let profile = Rc::new(
-        Profile::new(
+    let offers = Rc::new(
+        Offers::new(
             (*code.0.catalog.checked_declarations).clone(),
-            Vec::<super::super::super::profile::Entry<'_, (), ()>>::new(),
-            ProfileLimits::default(),
+            Vec::<super::super::super::offers::Offer<'_, (), ()>>::new(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
-    let mut owner = CheckedMachine::new(profile, None);
+    let mut owner = CheckedMachine::new(offers, None);
     let proof = meter();
     let prepared = owner.prepare_code(code, &proof).unwrap();
     let program = prepared.program();
@@ -227,7 +227,7 @@ fn expanded_record_default_binds_its_actual_literal_native_child() {
         natives,
         deferred,
         hosts,
-    } = CheckedMachine::prove_calls(&owner.profile, &prepared, &trace, &proof)
+    } = CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &proof)
         .unwrap();
     assert!(hosts.is_empty() && deferred.is_empty());
     assert!(
@@ -241,7 +241,7 @@ fn expanded_record_default_binds_its_actual_literal_native_child() {
     let ready = prepared.finish(&natives, &meter()).unwrap();
     let (_program, bodies, code) = ready.install(&mut owner.machine);
     owner.installed =
-        Some(Installed::bare(code, bodies, Rc::clone(&owner.profile)));
+        Some(Installed::bare(code, bodies, Rc::clone(&owner.offers)));
     assert!(
         matches!(crate::admit::machine::run_installed(&mut owner.machine),
         Outcome::Done(Ok(Value::Record(value)))
@@ -264,15 +264,15 @@ fn native_empty_default_rejects_a_custom_incompatible_result_schema() {
     .unwrap();
     let report = checked(&mut producer, "default");
     let code = report.executable().unwrap();
-    let profile = Rc::new(
-        Profile::new(
+    let offers = Rc::new(
+        Offers::new(
             (*code.0.catalog.checked_declarations).clone(),
-            Vec::<super::super::super::profile::Entry<'_, (), ()>>::new(),
-            ProfileLimits::default(),
+            Vec::<super::super::super::offers::Offer<'_, (), ()>>::new(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
-    let owner = CheckedMachine::new(profile, None);
+    let owner = CheckedMachine::new(offers, None);
     let proof = meter();
     let prepared = owner.prepare_code(code, &proof).unwrap();
     let program = prepared.program();

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn reply_collection_refusal_stays_invalid_reply_and_keeps_waiting() {
-    use super::test_host::{declarations, profile, Host, CB};
+    use super::test_host::{declarations, offers, Host, CB};
     use crate::admit::{CheckedSession, Limits, ProducerLimits, RunLimits};
     let modules = &[("cb", CB)];
     let mut source = CheckedSession::new(
@@ -18,8 +18,7 @@ fn reply_collection_refusal_stays_invalid_reply_and_keeps_waiting() {
         };
         report.unwrap().into_executable().unwrap()
     };
-    let mut owner =
-        CheckedMachine::new(profile(modules, &["give"], None), None);
+    let mut owner = CheckedMachine::new(offers(modules, &["give"], None), None);
     let limits = RunLimits::default();
     let make = publish(&mut source, "f: Integer -> Integer = n => n + 1\nf");
     let Outcome::Done(Ok(callback)) = owner.run(&make, limits).unwrap() else {

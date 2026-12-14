@@ -72,8 +72,8 @@ use alloc::{
 use core::fmt::Write as _;
 use fipe_admit::admit::{
     CallId, CheckedDeclarations, CheckedMachine, CheckedReport, CheckedSession,
-    Entry as Handler, Limits, PrepareError, ProducerLimits, Profile,
-    ProfileLimits, RunError, RunLimits, Transport,
+    Limits, Offer, OfferLimits, Offers, PrepareError, ProducerLimits, RunError,
+    RunLimits, Transport,
 };
 use fipe_ast::ast::{self, Entry, ExprKind};
 use fipe_base::token::{Kind, Source, Span, Symbol};
@@ -280,10 +280,10 @@ pub enum Out {
     Exit,
 }
 
-/// What builds a hosted session's profile over each declaration set:
-/// [`Repl::with_host`].
-pub type ProfileOf<H> =
-    fn(CheckedDeclarations) -> Result<Profile<'static, H, Reply>, RunError>;
+/// Build the host's offers for each set of checked declarations.
+/// See [`Repl::with_host`].
+pub type OffersOf<H> =
+    fn(CheckedDeclarations) -> Result<Offers<'static, H, Reply>, RunError>;
 
 /// [`Parking::dispatch`]: the owed call, and its reply unless parked.
 type Dispatch<H> = fn(
@@ -293,10 +293,10 @@ type Dispatch<H> = fn(
 ) -> Result<(CallId, Option<Reply>), RunError>;
 
 /// How a host parks a call instead of blocking the line's run, as
-/// functions of the host, as [`ProfileOf`] is: [`Repl::with_parking`].
+/// functions of the host, as [`OffersOf`] is: [`Repl::with_parking`].
 pub struct Parking<H> {
-    /// Dispatch the owed call to its entry; `None` when the host parked
-    /// it, and the call stays owed.
+    /// Dispatch the owed call to its handler. Return `None` if the host
+    /// parked the call, leaving it owed.
     pub dispatch: Dispatch<H>,
     /// The parked call's reply, over the run's tables, once it is ready.
     pub poll: fn(&mut H, &Tables) -> Option<Reply>,
@@ -340,16 +340,16 @@ pub struct Repl<H = ()> {
     wait: Option<Wait<H>>,
     /// The host each call dispatches to.
     host: H,
-    /// What builds the host's profile, when the driver answers host
-    /// calls; otherwise each call Faults.
-    hosted: Option<ProfileOf<H>>,
+    /// Build offers when the driver answers host calls.
+    /// If the driver supplies no host, each call faults.
+    hosted: Option<OffersOf<H>>,
     /// How the host parks a call, when it may.
     parking: Option<Parking<H>>,
-    /// The host's profile over the current declarations, once replay
-    /// has ended; the machine runs replayed lines under [`refusing`].
-    profile: Option<Rc<Profile<'static, H, Reply>>>,
+    /// The host's offers for the current declarations after replay.
+    /// The machine runs replayed lines under [`refusing`].
+    offers: Option<Rc<Offers<'static, H, Reply>>>,
     /// [`refusing`] over the current declarations.
-    refusing: Rc<Profile<'static, H, Reply>>,
+    refusing: Rc<Offers<'static, H, Reply>>,
     /// Replied file texts by stem, for replays and file diagnostics.
     files: Vec<(String, String)>,
     /// Query replies live only until their diagnostics and views are rendered.
@@ -491,18 +491,17 @@ impl Repl {
 }
 
 impl<H> Repl<H> {
-    /// A session over the prelude alone whose host calls go to `host`:
-    /// each comes out as [`Out::Call`] and [`Repl::answer`] dispatches it
-    /// to its entry in `profile`'s table for the declarations of the
-    /// time. `profile` runs again over each `:host` reload's declarations;
-    /// a member it leaves out refuses a run that reaches it before any
-    /// effect. Replayed lines never reach the host.
+    /// Start a session over the prelude alone. Each call to `host` yields
+    /// [`Out::Call`]. [`Repl::answer`] dispatches it to the handler selected
+    /// from the current offers. Each `:host` reload calls `offers` again
+    /// with the new declarations. A run that can reach an omitted member
+    /// is refused before any effect. Replayed lines never reach the host.
     ///
     /// # Panics
-    /// If `profile` fails to build the host's profile.
+    /// Panics if `offers` fails for these declarations.
     #[must_use]
-    pub fn with_host(host: H, profile: ProfileOf<H>) -> Self {
-        Self::over(host, Some(profile), None)
+    pub fn with_host(host: H, offers: OffersOf<H>) -> Self {
+        Self::over(host, Some(offers), None)
     }
 
     /// As [`Repl::with_host`], over `declarations`, which `prepared`
@@ -512,20 +511,20 @@ impl<H> Repl<H> {
     /// refused when `declarations` are not `prepared`'s.
     ///
     /// # Panics
-    /// If `profile` fails to build the host's profile.
+    /// Panics if `offers` fails for these declarations.
     #[must_use]
     pub fn with_prepared_host(
         host: H,
-        profile: ProfileOf<H>,
+        offers: OffersOf<H>,
         declarations: Declarations,
         prepared: Prepared,
     ) -> Self {
-        Self::over(host, Some(profile), Some((declarations, prepared)))
+        Self::over(host, Some(offers), Some((declarations, prepared)))
     }
 
     fn over(
         host: H,
-        hosted: Option<ProfileOf<H>>,
+        hosted: Option<OffersOf<H>>,
         library: Option<(Declarations, Prepared)>,
     ) -> Self {
         let (declarations, prepared) = match library {
@@ -535,7 +534,7 @@ impl<H> Repl<H> {
         let Parts {
             session,
             mut machine,
-            profile,
+            offers,
             refusing,
         } = checked(
             &declarations,
@@ -546,9 +545,9 @@ impl<H> Repl<H> {
             Some(BUDGET),
         )
         .unwrap_or_else(|reason| panic!("cannot create the REPL: {reason}"));
-        if let Some(profile) = &profile {
+        if let Some(offers) = &offers {
             machine
-                .replace_profile(Rc::clone(profile), RunLimits::default())
+                .replace_offers(Rc::clone(offers), RunLimits::default())
                 .expect("an idle machine takes any profile");
         }
         Self {
@@ -564,7 +563,7 @@ impl<H> Repl<H> {
             host,
             hosted,
             parking: None,
-            profile,
+            offers,
             refusing,
             files: Vec::new(),
             query_files: Vec::new(),
@@ -853,11 +852,10 @@ impl<H> Repl<H> {
         Ok(self.finish(out))
     }
 
-    /// The answer to the last [`Out::Call`]: the call is dispatched to
-    /// its entry in the host's profile, with the host, and its reply
-    /// delivered, after which the run goes on. A call the host parks
-    /// comes out as [`Out::Parked`] with the same identity; answering
-    /// that polls the host, and parks it again while it is not ready.
+    /// Dispatch the last [`Out::Call`] to its handler, deliver the reply
+    /// and resume the run. A call the host parks yields [`Out::Parked`]
+    /// with the same identity. Answering it polls the host and parks
+    /// the call again while the reply is pending.
     ///
     /// # Errors
     /// [`DriveError::WrongRequest`] unless this host call is pending. The
@@ -890,9 +888,9 @@ impl<H> Repl<H> {
         Ok(self.finish(out))
     }
 
-    /// The owed call's reply from the host: its entry's, through
-    /// [`Parking::dispatch`] when the host may park, or the host's poll
-    /// of the call it `parked`; `None` while the call is parked.
+    /// Get the owed reply from the handler, through [`Parking::dispatch`]
+    /// if the host can park, or poll a parked call. Return `None` while
+    /// the call remains parked.
     fn hosted_reply(
         &mut self,
         parked: Option<CallId>,
@@ -917,7 +915,7 @@ impl<H> Repl<H> {
         }
     }
 
-    /// Dispatch the owed call to its entry with the host, then reply.
+    /// Dispatch the owed call to its handler and deliver the reply.
     fn dispatch(&mut self) -> Result<Outcome<Result<Value, Fault>>, RunError> {
         let limits = RunLimits::default();
         let (call, reply) =
@@ -979,10 +977,10 @@ impl<H> Repl<H> {
                     }
                 } else {
                     self.replay = None;
-                    if let Some(profile) = &self.profile {
+                    if let Some(offers) = &self.offers {
                         self.machine
-                            .replace_profile(
-                                Rc::clone(profile),
+                            .replace_offers(
+                                Rc::clone(offers),
                                 RunLimits::default(),
                             )
                             .expect("an idle machine takes any profile");
@@ -1480,11 +1478,10 @@ impl<H> Repl<H> {
         }
     }
 
-    /// Carry a line's run to its end: each host call goes to the driver
-    /// when it hosts the session, the run then waiting on its answer;
-    /// otherwise the call's entry refuses it, naming its declaration, and
-    /// the run Faults there. A run the machine cannot carry on after an
-    /// effect is abandoned, saying why.
+    /// Drive the line to completion. In a hosted session the run waits
+    /// for the driver to answer each host call. Otherwise the handler
+    /// names the declaration and the call faults. If the machine cannot
+    /// continue after an effect, abandon the run and report why.
     fn settle(
         &mut self,
         execution: Execution,
@@ -1919,7 +1916,7 @@ impl<H> Repl<H> {
         self.prepared = None;
         self.session = replacement.parts.session;
         self.machine = replacement.parts.machine;
-        self.profile = replacement.parts.profile;
+        self.offers = replacement.parts.offers;
         self.refusing = replacement.parts.refusing;
         self.last = None;
         self.parsed = None;
@@ -1997,7 +1994,7 @@ impl<H> Repl<H> {
     /// values; it stays, unused, with the host.
     fn release(&mut self) {
         self.machine = CheckedMachine::new(Rc::clone(&self.refusing), None);
-        self.profile = None;
+        self.offers = None;
         self.files.clear();
         self.host_texts.clear();
         self.paths.clear();
@@ -2015,9 +2012,9 @@ struct Parts<H> {
     session: CheckedSession,
     /// The machine its lines run on, under `refusing` until replaced.
     machine: CheckedMachine<'static, H, Reply>,
-    /// The host's profile, when it is hosted.
-    profile: Option<Rc<Profile<'static, H, Reply>>>,
-    refusing: Rc<Profile<'static, H, Reply>>,
+    /// The host's offers for a hosted session.
+    offers: Option<Rc<Offers<'static, H, Reply>>>,
+    refusing: Rc<Offers<'static, H, Reply>>,
 }
 
 /// The [`Parts`] of a session over `declarations`, which are
@@ -2027,7 +2024,7 @@ fn checked<H>(
     prepared: Option<&Prepared>,
     strict: bool,
     compile_budget: u64,
-    hosted: Option<ProfileOf<H>>,
+    hosted: Option<OffersOf<H>>,
     budget: Option<u64>,
 ) -> Result<Parts<H>, String> {
     let options = check::Options {
@@ -2059,8 +2056,8 @@ fn checked<H>(
         CheckedDeclarations::check(declarations, &[], limits).map_err(
             |error| format!("the declarations are refused: {error:?}"),
         )?;
-    let profile = hosted
-        .map(|profile| profile(checked_declarations.clone()).map(Rc::new))
+    let offers = hosted
+        .map(|offers| offers(checked_declarations.clone()).map(Rc::new))
         .transpose()
         .map_err(|error| format!("the host's profile is refused: {error:?}"))?;
     let refusing =
@@ -2071,21 +2068,21 @@ fn checked<H>(
     Ok(Parts {
         session,
         machine,
-        profile,
+        offers,
         refusing,
     })
 }
 
 /// For a session without a host and for lines replayed after a reload,
-/// give each external declaration in `checked_declarations` an entry
+/// offer each external declaration in `checked_declarations` with a handler
 /// that faults at the call with `no host for <namespace>.<name>`.
 fn refusing<H>(
     checked_declarations: CheckedDeclarations,
-) -> Result<Profile<'static, H, Reply>, RunError> {
-    let entries = (0..checked_declarations.members().len())
+) -> Result<Offers<'static, H, Reply>, RunError> {
+    let offer_rows = (0..checked_declarations.members().len())
         .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|member| {
-            Handler::new(member, Transport::Value, |_: &mut H, call| {
+            Offer::new(member, Transport::Value, |_: &mut H, call| {
                 let tables = call.tables();
                 let declaration = &tables.declarations[call.declaration()];
                 Reply::Value(Err(format!(
@@ -2095,7 +2092,7 @@ fn refusing<H>(
             })
         })
         .collect();
-    Profile::new(checked_declarations, entries, ProfileLimits::default())
+    Offers::new(checked_declarations, offer_rows, OfferLimits::default())
 }
 
 /// A line, query or reply the session refused at its producer limits

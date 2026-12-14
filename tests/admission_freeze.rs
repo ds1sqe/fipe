@@ -1,9 +1,9 @@
-//! `Profile::new` refuses an entry table it cannot prove, and keeps nothing;
-//! a receiver-protocol adapter is admitted and ends as the ordinary Machine.
+//! `Offers::new` keeps nothing on refusal. A receiver-protocol adapter
+//! passes admission and finishes as it does on the ordinary machine.
 
 use fipe::admit::{
-    CheckedDeclaration, CheckedDeclarations, Entry, Invocation, Limits,
-    Locator, Profile, ProfileLimits, RunBound, RunError, Transport,
+    CheckedDeclaration, CheckedDeclarations, Invocation, Limits, Locator,
+    Offer, OfferLimits, Offers, RunBound, RunError, Transport,
 };
 use fipe::{decl::Declarations, embed::Reply};
 use std::{cell::Cell, rc::Rc};
@@ -39,28 +39,28 @@ fn declaration(
         .unwrap()
 }
 
-/// Build a profile from `checked_declarations` with an entry for each
-/// of `members`. The handlers share one counter. Return the result, call
-/// count and owner count after the call (1 means no entry was kept).
+/// Build offers from `checked_declarations`, one for each of `members`.
+/// The handlers share a counter. Return the result, the call count and
+/// the number of owners left (one means no offer was retained).
 fn build_over(
     checked_declarations: CheckedDeclarations,
     members: &[CheckedDeclaration],
 ) -> (Result<(), RunError>, usize, usize) {
-    build_limited(checked_declarations, members, ProfileLimits::default())
+    build_limited(checked_declarations, members, OfferLimits::default())
 }
 
-/// [`build_over`] with explicit profile limits.
+/// [`build_over`] with explicit limits on building offers.
 fn build_limited(
     checked_declarations: CheckedDeclarations,
     members: &[CheckedDeclaration],
-    limits: ProfileLimits,
+    limits: OfferLimits,
 ) -> (Result<(), RunError>, usize, usize) {
     let calls = Rc::new(Cell::new(0));
-    let entries = members
+    let offer_rows = members
         .iter()
         .map(|member| {
             let calls = Rc::clone(&calls);
-            Entry::new(
+            Offer::new(
                 member.clone(),
                 Transport::Value,
                 move |&mut (), _: Invocation<'_>| {
@@ -71,7 +71,7 @@ fn build_limited(
         })
         .collect();
     let result =
-        Profile::<(), Reply>::new(checked_declarations, entries, limits)
+        Offers::<(), Reply>::new(checked_declarations, offer_rows, limits)
             .map(drop);
     (result, calls.get(), Rc::strong_count(&calls))
 }
@@ -114,8 +114,8 @@ fn profile_new_refuses_a_duplicate_entry() {
         build(&[good.clone(), good.clone()]),
         (Err(RunError::DuplicateEntry { selector: at }), 0, 1)
     );
-    // Entries are checked in order: the foreign second entry is reported
-    // before the third would duplicate the first.
+    // Offers are checked in order. The foreign second offer fails before
+    // the third can duplicate the first.
     let foreign = declaration(&checked("other", HOST), "good");
     assert_eq!(
         build(&[good.clone(), foreign, good]),
@@ -123,8 +123,8 @@ fn profile_new_refuses_a_duplicate_entry() {
     );
 }
 
-/// An entry built for `good` in `source` placed in a profile over each
-/// header is refused at `Profile::new`, before any handler runs.
+/// For each header, `Offers::new` must refuse the offer built for
+/// `good` in `source` before any handler runs.
 fn refused_over(module: &str, source: &str, headers: &[(&str, &str)]) {
     let member = declaration(&checked(module, source), "good");
     for &(module, header) in headers {
@@ -205,7 +205,7 @@ fn profile_new_accepts_an_entry_from_an_equal_interface() {
 #[test]
 fn profile_new_charges_the_contract_comparison_to_its_limits() {
     // The comparison of a refined contract costs far more than the
-    // one node, edge and member the entry itself is charged.
+    // one node, edge and member charged for the offer itself.
     let source =
         "pub type Small: Integer where self < 10\npub good: Small -> U8";
     let member = declaration(&checked("methods", source), "good");
@@ -223,12 +223,12 @@ fn profile_new_charges_the_contract_comparison_to_its_limits() {
             1,
         )
     };
-    let defaults = ProfileLimits::default();
+    let defaults = OfferLimits::default();
     let accepted = (Ok(()), 0, 1);
     // The least sufficient budget for one bound, every smaller budget
     // checked to be that limit's error, never `InvalidProfile`. A coarse
     // stride keeps the sweep cheap; the boundary is then found exactly.
-    let least = |bound, limits: &dyn Fn(u64) -> ProfileLimits| {
+    let least = |bound, limits: &dyn Fn(u64) -> OfferLimits| {
         let refused = refused(bound);
         let mut budget = 0;
         while at(limits(budget + 64)) != accepted {
@@ -242,16 +242,15 @@ fn profile_new_charges_the_contract_comparison_to_its_limits() {
         assert_eq!(at(limits(budget + 1)), accepted, "{bound:?}");
         budget
     };
-    let work =
-        least(RunBound::Work, &|work| ProfileLimits { work, ..defaults });
-    let nodes = least(RunBound::Nodes, &|nodes| ProfileLimits {
+    let work = least(RunBound::Work, &|work| OfferLimits { work, ..defaults });
+    let nodes = least(RunBound::Nodes, &|nodes| OfferLimits {
         nodes: usize::try_from(nodes).unwrap(),
         ..defaults
     });
     assert!(nodes > 1, "nodes {nodes}: the comparison was not charged");
     assert!(work > nodes, "work {work} counts every node");
     assert_eq!(
-        at(ProfileLimits {
+        at(OfferLimits {
             members: 1,
             ..defaults
         }),
@@ -304,7 +303,7 @@ fn receiver_protocol_adapter_is_admitted_and_equals_the_ordinary_machine() {
     // Both machines reply with the call's first argument.
     let calls = Rc::new(Cell::new(0));
     let counted = Rc::clone(&calls);
-    let entry = Entry::new(
+    let offer = Offer::new(
         checked_declarations.declaration(op).unwrap(),
         Transport::Value,
         move |&mut (), call: Invocation<'_>| {
@@ -312,14 +311,11 @@ fn receiver_protocol_adapter_is_admitted_and_equals_the_ordinary_machine() {
             Reply::Value(Ok(call.arguments()[0].clone()))
         },
     );
-    let profile = Profile::new(
-        checked_declarations,
-        vec![entry],
-        ProfileLimits::default(),
-    )
-    .unwrap();
+    let offers =
+        Offers::new(checked_declarations, vec![offer], OfferLimits::default())
+            .unwrap();
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(Rc::new(profile), Some(10_000_000));
+    let mut machine = CheckedMachine::new(Rc::new(offers), Some(10_000_000));
     let mut outcome = machine.run(&code, limits).unwrap();
     while let Outcome::Request(_) = outcome {
         let (call, reply) =
@@ -397,7 +393,7 @@ fn declaration_only_lines_run_to_unit() {
             );
             report.into_executable().unwrap()
         };
-        let profile = Profile::<(), Reply>::new(
+        let offers = Offers::<(), Reply>::new(
             CheckedDeclarations::check(
                 &Declarations::new(),
                 &[],
@@ -405,11 +401,10 @@ fn declaration_only_lines_run_to_unit() {
             )
             .unwrap(),
             Vec::new(),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap();
-        let mut machine =
-            CheckedMachine::new(Rc::new(profile), Some(1_000_000));
+        let mut machine = CheckedMachine::new(Rc::new(offers), Some(1_000_000));
         let limits = RunLimits::default();
         let checked = lines
             .iter()
@@ -439,13 +434,13 @@ fn use_only_line_runs_to_unit() {
         panic!("no file modules are used")
     };
     let code = report.unwrap().into_executable().unwrap();
-    let profile = Profile::<(), Reply>::new(
+    let offers = Offers::<(), Reply>::new(
         checked_declarations(),
         Vec::new(),
-        ProfileLimits::default(),
+        OfferLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(Rc::new(profile), Some(1_000_000));
+    let mut machine = CheckedMachine::new(Rc::new(offers), Some(1_000_000));
     assert_eq!(
         machine.run(&code, RunLimits::default()),
         Ok(Outcome::Done(Ok(Value::Unit)))
@@ -496,11 +491,11 @@ fn forged_adapter(meanings: Vec<fipe::hir::Type>) -> ForgedRun {
     let checked_declarations =
         CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
     let calls = Rc::new(RefCell::new(Vec::new()));
-    let entries = ["good", "op"]
+    let offer_rows = ["good", "op"]
         .into_iter()
         .map(|name| {
             let calls = Rc::clone(&calls);
-            Entry::new(
+            Offer::new(
                 checked_declarations
                     .declaration(selector(&checked_declarations, name))
                     .unwrap(),
@@ -512,8 +507,8 @@ fn forged_adapter(meanings: Vec<fipe::hir::Type>) -> ForgedRun {
             )
         })
         .collect();
-    let profile =
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+    let offers =
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap();
     // Body 2 is the `m.op` adapter.
     let input = Value::Function(Rc::new(Closure {
@@ -524,7 +519,7 @@ fn forged_adapter(meanings: Vec<fipe::hir::Type>) -> ForgedRun {
         guards: Vec::new(),
     }));
     let limits = RunLimits::default();
-    let mut machine = CheckedMachine::new(Rc::new(profile), Some(10_000_000));
+    let mut machine = CheckedMachine::new(Rc::new(offers), Some(10_000_000));
     let mut outcome = machine.run_with_input(&code, input, limits)?;
     while let Outcome::Request(_) = outcome {
         let (call, reply) =

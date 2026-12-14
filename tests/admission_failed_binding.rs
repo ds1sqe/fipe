@@ -4,8 +4,8 @@ mod common;
 
 use common::replies::{checked, legacy};
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
-    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
+    Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError,
     RunLimits, Transport,
 };
 use fipe::{
@@ -29,10 +29,10 @@ fn header() -> Declarations {
     declarations
 }
 
-fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
+fn offers() -> Rc<Offers<'static, Vec<String>, Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
-    let entries = ["good", "failed", "ok"]
+    let offer_rows = ["good", "failed", "ok"]
         .into_iter()
         .map(|name| {
             let selector = checked_declarations
@@ -40,7 +40,7 @@ fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
                 .iter()
                 .position(|m| m.member.name == name)
                 .unwrap();
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |calls: &mut Vec<String>, call: Invocation<'_>| {
@@ -69,7 +69,7 @@ fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -116,7 +116,7 @@ fn assert_equal_counts(
     let program = fipe::check::program(&unit);
     let mut actual_calls = Vec::new();
     let mut expected = Vec::new();
-    let mut script_machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut script_machine = CheckedMachine::new(offers(), Some(1_000_000));
     let mut script_old = Machine::new(Some(1_000_000));
     let outcome =
         checked(&mut script_machine, &code, &mut actual_calls).unwrap();
@@ -148,7 +148,7 @@ fn assert_equal_counts(
     )
     .unwrap();
     let mut ordinary = Session::new(header());
-    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(1_000_000));
     let mut old = Machine::new(Some(1_000_000));
     actual_calls.clear();
     expected.clear();
@@ -196,7 +196,7 @@ fn assert_equal_counts(
 fn assert_refusal(lines: &[&str], missing: bool) {
     let source = lines.join("\n");
     let code = script(&source);
-    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(1_000_000));
     let mut calls = Vec::new();
     let matches = |error: &RunError| match error {
         RunError::MissingMember { .. } => missing,
@@ -213,7 +213,7 @@ fn assert_refusal(lines: &[&str], missing: bool) {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(1_000_000));
     let mut refused = false;
     for line in lines {
         let Outcome::Done(report) = producer.line(line) else {
@@ -336,7 +336,7 @@ fn a_host_replys_constructor_is_unknown_before_dispatch() {
 
 #[test]
 fn actual_input_failures_keep_their_input_error() {
-    let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+    let mut machine = CheckedMachine::new(offers(), Some(1_000_000));
     let callable = script("x => x + 1");
     assert!(matches!(
         machine.run_with_input(
@@ -431,7 +431,7 @@ fn native_outcome_passthroughs_keep_data_arguments_complete() {
     let expected = Machine::new(Some(1_000_000))
         .run_with_input(&program, input.clone())
         .unwrap();
-    let actual = CheckedMachine::new(profile(), Some(1_000_000))
+    let actual = CheckedMachine::new(offers(), Some(1_000_000))
         .run_with_input(&code, input, RunLimits::default())
         .unwrap();
     assert_eq!(actual, expected);
@@ -446,7 +446,7 @@ fn a_callers_global_write_keeps_a_later_callback_source_uncertain() {
         .iter()
         .position(|m| m.member.name == "good")
         .unwrap();
-    let entry = Entry::new(
+    let offer = Offer::new(
         checked_declarations.declaration(selector).unwrap(),
         Transport::Value,
         |calls: &mut Vec<String>, _: Invocation<'_>| {
@@ -455,15 +455,11 @@ fn a_callers_global_write_keeps_a_later_callback_source_uncertain() {
             Reply::Value(Ok(answer))
         },
     );
-    let profile = Rc::new(
-        Profile::new(
-            checked_declarations,
-            vec![entry],
-            ProfileLimits::default(),
-        )
-        .unwrap(),
+    let offers = Rc::new(
+        Offers::new(checked_declarations, vec![offer], OfferLimits::default())
+            .unwrap(),
     );
-    let mut machine = CheckedMachine::new(profile, Some(1_000_000));
+    let mut machine = CheckedMachine::new(offers, Some(1_000_000));
     let mut producer = CheckedSession::new(
         header(),
         check::Options::default(),
@@ -582,7 +578,7 @@ fn input_callable_outcomes_keep_legacy_results_through_copies() {
         )
         .unwrap();
         let mut ordinary = Session::new(header());
-        let mut machine = CheckedMachine::new(profile(), Some(1_000_000));
+        let mut machine = CheckedMachine::new(offers(), Some(1_000_000));
         let mut old = Machine::new(Some(1_000_000));
         let mut actual_calls = Vec::new();
         let mut expected_calls = Vec::new();

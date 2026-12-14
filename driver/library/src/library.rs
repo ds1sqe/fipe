@@ -110,8 +110,9 @@ pub enum Error {
 /// validated globally to prevent ambiguous selection. Returned modules retain
 /// canonical file identities and can be passed to [`check::check_at`].
 ///
-/// This checks source against the supplied declarations; it does not initialize
-/// modules, invoke providers, grant authority or admit a different Host profile.
+/// Check source against the supplied declarations without initializing
+/// modules, invoking providers, granting authority or admitting a run
+/// against different offers.
 /// Correspondence is checked from the same parsed bytes. This API accepts
 /// no separate `.fipei` file. Its transport is a separate contract.
 ///

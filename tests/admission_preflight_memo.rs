@@ -3,9 +3,9 @@ mod common;
 
 use fipe::{
     admit::{
-        CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
-        Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunBound,
-        RunError, RunLimits, Transport,
+        CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
+        Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits,
+        RunBound, RunError, RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -22,12 +22,12 @@ fn header() -> Declarations {
     )
 }
 
-fn profile() -> Rc<Profile<'static, (), Reply>> {
+fn offers() -> Rc<Offers<'static, (), Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
-    let entries = (0..checked_declarations.members().len())
+    let offer_rows = (0..checked_declarations.members().len())
         .map(|index| {
-            Entry::new(
+            Offer::new(
                 checked_declarations.declaration(index).unwrap(),
                 Transport::Value,
                 |(): &mut (), _: Invocation<'_>| {
@@ -37,7 +37,7 @@ fn profile() -> Rc<Profile<'static, (), Reply>> {
         })
         .collect();
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -77,7 +77,7 @@ fn checked_session(
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(profile(), None);
+    let mut machine = CheckedMachine::new(offers(), None);
     let mut last = Value::Unit;
     for (index, entry) in entries.iter().enumerate() {
         let Outcome::Done(report) = source.line(entry) else {
@@ -165,7 +165,7 @@ fn stored_folds_keep_result_and_vm_fuel_on_all_four_paths() {
         .unwrap()
         .into_executable()
         .unwrap();
-        let mut checked = CheckedMachine::new(profile(), None);
+        let mut checked = CheckedMachine::new(offers(), None);
         let Outcome::Done(Ok(checked_script)) =
             checked.run(&code, RunLimits::default()).unwrap()
         else {
@@ -213,18 +213,18 @@ fn stored_callable_fold_still_refuses_a_later_missing_member() {
         .iter()
         .position(|member| member.member.name == "good")
         .unwrap();
-    let entries = vec![Entry::new(
+    let offer_rows = vec![Offer::new(
         checked_declarations.declaration(good).unwrap(),
         Transport::Value,
         |(): &mut (), _: Invocation<'_>| -> Reply {
             panic!("proof must refuse before Host entry")
         },
     )];
-    let profile = Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+    let offers = Rc::new(
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     );
-    let mut machine = CheckedMachine::new(profile, None);
+    let mut machine = CheckedMachine::new(offers, None);
     let mut source = CheckedSession::new(
         header(),
         check::Options::default(),

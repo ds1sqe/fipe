@@ -24,7 +24,7 @@ use alloc::{rc::Rc, string::String, vec::Vec};
 /// Measured with Rust 1.98.1, 64-bit debug builds, including checked
 /// Prelude evidence. Independent fresh export/import meters were checked
 /// against external cumulative allocator requests including reallocations;
-/// import excludes profile construction.
+/// import excludes the cost of building offers.
 /// Import is the minimum successful allowance from exact/one-less binary
 /// boundary search. Packet bytes count structured content, not wire length.
 ///

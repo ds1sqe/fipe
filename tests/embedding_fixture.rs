@@ -15,8 +15,8 @@ mod host;
 use alloc::rc::Rc;
 use fipe::{
     admit::{
-        CheckedDeclarations, CheckedMachine, Entry, Invocation, Limits,
-        Profile, ProfileLimits, RunError, RunLimits, Transport,
+        CheckedDeclarations, CheckedMachine, Invocation, Limits, Offer,
+        OfferLimits, Offers, RunError, RunLimits, Transport,
     },
     check,
     embed::{Outcome, Reply, Request},
@@ -273,9 +273,9 @@ fn each_operation_rechecks_the_handle_lifetime_on_both_hosts() {
     assert_eq!(app.store.live(), 0);
 }
 
-/// A profile whose `read` handler answers with a reply its call cannot
-/// take, so a run fails at the `reply` step after `open` succeeded.
-fn broken_read_profile() -> Rc<Profile<'static, Store, Reply>> {
+/// Offer `read` with a handler that gives an incompatible reply, so
+/// the run fails at `reply` after `open` succeeds.
+fn broken_read_offers() -> Rc<Offers<'static, Store, Reply>> {
     let checked_declarations = CheckedDeclarations::check(
         &host::declarations(),
         &[],
@@ -290,8 +290,8 @@ fn broken_read_profile() -> Rc<Profile<'static, Store, Reply>> {
             .and_then(|selector| checked_declarations.declaration(selector))
             .unwrap()
     };
-    let entries = vec![
-        Entry::new(
+    let offer_rows = vec![
+        Offer::new(
             selector("open"),
             Transport::Value,
             |store: &mut Store, mut call: Invocation<'_>| {
@@ -303,19 +303,19 @@ fn broken_read_profile() -> Rc<Profile<'static, Store, Reply>> {
                 Reply::Value(store.open(witness, &name))
             },
         ),
-        Entry::new(
+        Offer::new(
             selector("read"),
             Transport::Value,
             |_: &mut Store, _: Invocation<'_>| Reply::File(None),
         ),
-        Entry::new(
+        Offer::new(
             selector("close"),
             Transport::Value,
             |store: &mut Store, call: Invocation<'_>| {
                 Reply::Value(store.close(&call.arguments()[0]))
             },
         ),
-        Entry::new(
+        Offer::new(
             selector("emit"),
             Transport::Scalar,
             |store: &mut Store, call: Invocation<'_>| {
@@ -328,7 +328,7 @@ fn broken_read_profile() -> Rc<Profile<'static, Store, Reply>> {
         ),
     ];
     Rc::new(
-        Profile::new(checked_declarations, entries, ProfileLimits::default())
+        Offers::new(checked_declarations, offer_rows, OfferLimits::default())
             .unwrap(),
     )
 }
@@ -336,7 +336,7 @@ fn broken_read_profile() -> Rc<Profile<'static, Store, Reply>> {
 #[test]
 fn a_run_refused_at_a_later_step_still_closes_its_handles() {
     let mut app = minimal();
-    app.machine = CheckedMachine::new(broken_read_profile(), Some(1_000_000));
+    app.machine = CheckedMachine::new(broken_read_offers(), Some(1_000_000));
     let code = checked(&mut app, SHOUT);
     let refused = app.run(&code, Some(Value::text("motd")));
     assert_eq!(refused, Err(RunError::InvalidReply));

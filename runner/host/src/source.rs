@@ -75,7 +75,7 @@ pub trait PrepareProfile: crate::sealed::SourceProfile {
     #[must_use]
     fn library_modules(self) -> Vec<(String, ast::Module)>;
 
-    /// The checked declarations for [`fipe_host::Host::profile`]. Reuse
+    /// The checked declarations for [`fipe_host::Host::offers`]. Reuse
     /// the result in `store` when it has an entry for this build.
     ///
     /// # Panics
@@ -86,7 +86,7 @@ pub trait PrepareProfile: crate::sealed::SourceProfile {
     /// use fipe_host_runner::PrepareProfile;
     ///
     /// let checked_declarations = SourceProfile::Legacy.checked_declarations(None);
-    /// assert!(Host::profile(checked_declarations).is_ok());
+    /// assert!(Host::offers(checked_declarations).is_ok());
     /// ```
     #[must_use]
     fn checked_declarations(

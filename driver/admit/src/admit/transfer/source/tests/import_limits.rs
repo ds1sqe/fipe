@@ -2,8 +2,8 @@ extern crate std;
 use super::super::*;
 use crate::admit::transfer;
 use crate::admit::{
-    CheckedMachine, CheckedSession, Limits, ProducerLimits, Profile,
-    ProfileLimits, RunLimits, TransferLimits,
+    CheckedMachine, CheckedSession, Limits, OfferLimits, Offers,
+    ProducerLimits, RunLimits, TransferLimits,
 };
 use crate::embed::Outcome;
 use crate::infer::catalog::CheckedDeclarations;
@@ -28,11 +28,11 @@ fn failed_copies_and_staged_proof_leave_source_values_fuel_and_stamps() {
     let checked_declarations =
         CheckedDeclarations::check(&declarations, &[], Limits::default())
             .unwrap();
-    let profile = Rc::new(
-        Profile::<(), ()>::new(
+    let offers = Rc::new(
+        Offers::<(), ()>::new(
             checked_declarations,
             Vec::new(),
-            ProfileLimits::default(),
+            OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -45,8 +45,8 @@ fn failed_copies_and_staged_proof_leave_source_values_fuel_and_stamps() {
     .unwrap();
     let Outcome::Done(Ok(first)) = session.line("use io\nkeep: io.File -> io.File = x => x\nf: Integer -> Integer = n => n + 1\nf") else { panic!("resource description and retained callable") };
     assert!(first.diagnostics().is_empty(), "{:?}", first.diagnostics());
-    let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
-    let mut twin = CheckedMachine::new(Rc::clone(&profile), None);
+    let mut machine = CheckedMachine::new(Rc::clone(&offers), None);
+    let mut twin = CheckedMachine::new(Rc::clone(&offers), None);
     let _ = machine
         .run(first.executable().unwrap(), RunLimits::default())
         .unwrap();
@@ -101,7 +101,7 @@ fn failed_copies_and_staged_proof_leave_source_values_fuel_and_stamps() {
     let mut short = limits;
     short.run.members = 0;
     let Err(failure) =
-        CheckedMachine::import(packet, Rc::clone(&profile), None, short)
+        CheckedMachine::import(packet, Rc::clone(&offers), None, short)
     else {
         panic!("staged destination proof must pay members")
     };
@@ -120,7 +120,7 @@ fn failed_copies_and_staged_proof_leave_source_values_fuel_and_stamps() {
     );
     assert_eq!(packet.charges(), charges);
     let Ok((_destination, _root)) =
-        CheckedMachine::import(packet, profile, None, limits)
+        CheckedMachine::import(packet, offers, None, limits)
     else {
         panic!("retry the untouched packet")
     };
@@ -166,8 +166,8 @@ fn whole_source_packet_and_staged_owner_drop_on_a_small_stack() {
             .stack_size(512 * 1024)
             .spawn(|| {
                 let declarations = crate::decl::Declarations::new();
-                let profile = Rc::new(
-                    Profile::<(), ()>::new(
+                let offers = Rc::new(
+                    Offers::<(), ()>::new(
                         CheckedDeclarations::check(
                             &declarations,
                             &[],
@@ -175,7 +175,7 @@ fn whole_source_packet_and_staged_owner_drop_on_a_small_stack() {
                         )
                         .unwrap(),
                         Vec::new(),
-                        ProfileLimits::default(),
+                        OfferLimits::default(),
                     )
                     .unwrap(),
                 );
@@ -191,7 +191,7 @@ fn whole_source_packet_and_staged_owner_drop_on_a_small_stack() {
                 else {
                     panic!("checked source")
                 };
-                let mut machine = CheckedMachine::new(profile, None);
+                let mut machine = CheckedMachine::new(offers, None);
                 let _ = machine
                     .run(report.executable().unwrap(), RunLimits::default())
                     .unwrap();
@@ -239,8 +239,8 @@ fn whole_source_packet_and_staged_owner_drop_on_a_small_stack() {
                     drop(packet);
                     return;
                 }
-                let profile = Rc::new(
-                    Profile::<(), ()>::new(
+                let offers = Rc::new(
+                    Offers::<(), ()>::new(
                         CheckedDeclarations::check(
                             &crate::decl::Declarations::new(),
                             &[],
@@ -248,7 +248,7 @@ fn whole_source_packet_and_staged_owner_drop_on_a_small_stack() {
                         )
                         .unwrap(),
                         Vec::new(),
-                        ProfileLimits::default(),
+                        OfferLimits::default(),
                     )
                     .unwrap(),
                 );
@@ -258,7 +258,7 @@ fn whole_source_packet_and_staged_owner_drop_on_a_small_stack() {
                     ..TransferLimits::default()
                 };
                 let result =
-                    CheckedMachine::import(packet, profile, None, limits);
+                    CheckedMachine::import(packet, offers, None, limits);
                 if path == 1 {
                     let Err(failure) = result else {
                         panic!("deep staged refusal")
@@ -311,7 +311,7 @@ fn callable_import_quotas_accept_exact_and_refuse_one_less() {
         .unwrap();
     let calls = Rc::new(core::cell::Cell::new(0));
     let observed = Rc::clone(&calls);
-    let entry = crate::admit::Entry::new(
+    let offer = crate::admit::Offer::new(
         checked_declarations.declaration(selector).unwrap(),
         crate::admit::Transport::Value,
         move |&mut (), call: crate::admit::Invocation<'_>| {
@@ -319,11 +319,11 @@ fn callable_import_quotas_accept_exact_and_refuse_one_less() {
             crate::embed::Reply::Value(Ok(call.arguments()[0].clone()))
         },
     );
-    let profile = Rc::new(
-        Profile::new(
+    let offers = Rc::new(
+        Offers::new(
             checked_declarations,
-            alloc::vec![entry],
-            ProfileLimits::default(),
+            alloc::vec![offer],
+            OfferLimits::default(),
         )
         .unwrap(),
     );
@@ -339,7 +339,7 @@ fn callable_import_quotas_accept_exact_and_refuse_one_less() {
     else {
         panic!("checked source")
     };
-    let mut machine = CheckedMachine::new(Rc::clone(&profile), None);
+    let mut machine = CheckedMachine::new(Rc::clone(&offers), None);
     let _ = machine
         .run(report.executable().unwrap(), RunLimits::default())
         .unwrap();
@@ -356,7 +356,7 @@ fn callable_import_quotas_accept_exact_and_refuse_one_less() {
         .inspect(|meter| {
             CheckedMachine::transfer_import(
                 run.get(),
-                Rc::clone(&profile),
+                Rc::clone(&offers),
                 None,
                 meter,
             )
@@ -407,7 +407,7 @@ fn callable_import_quotas_accept_exact_and_refuse_one_less() {
             let packet = machine.export(&root, generous).unwrap();
             let original = packet.charges();
             let Err(failure) =
-                CheckedMachine::import(packet, Rc::clone(&profile), None, less)
+                CheckedMachine::import(packet, Rc::clone(&offers), None, less)
             else {
                 panic!("one less {index}")
             };
@@ -482,15 +482,11 @@ fn callable_import_quotas_accept_exact_and_refuse_one_less() {
                     panic!("wrong refusal {index}: {error:?}")
                 }
             }
-            let (_machine, imported) = CheckedMachine::import(
-                packet,
-                Rc::clone(&profile),
-                None,
-                exact,
-            )
-            .unwrap_or_else(|failure| {
-                panic!("exact {index}: {:?}", failure.into_parts().1)
-            });
+            let (_machine, imported) =
+                CheckedMachine::import(packet, Rc::clone(&offers), None, exact)
+                    .unwrap_or_else(|failure| {
+                        panic!("exact {index}: {:?}", failure.into_parts().1)
+                    });
             assert!(matches!(imported.value, Value::Function(_)));
             assert_eq!(
                 calls.get(),

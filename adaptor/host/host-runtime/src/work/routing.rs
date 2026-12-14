@@ -12,7 +12,7 @@ use data::{MetadataPending, MetadataTicket};
 use fipe_admit::admit::Executable;
 use fipe_base::meter::{RunError, RunLimits};
 use fipe_embed::embed::{Outcome, Reply, Request};
-use fipe_host_contract::profile::CallId;
+use fipe_host_contract::offers::CallId;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Association {
     pub(super) execution: ResourceDomain,
@@ -113,7 +113,7 @@ impl Running {
             span: call.span,
         }
     }
-    /// Dispatch the owed request to its entry, then route its description.
+    /// Dispatch the owed request and route the description the handler returns.
     pub(super) fn dispatch(&mut self, host: &Host, request: Request) -> Route {
         let (id, call) = self
             .machine

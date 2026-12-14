@@ -1,5 +1,5 @@
 //! `Context`, `Checked` and `Execution`: preparing and running checked work.
-use super::interface::{declarations, profile, Machine, WorkProfile};
+use super::interface::{declarations, offers, Machine, WorkOffers};
 use super::routing::Running;
 use super::{
     Host, Progress, Rc, RefCell, Refusal, ResourceDomain, Selection, Status,
@@ -39,13 +39,13 @@ pub(super) const fn refusal(error: &RunError) -> Refusal {
 /// One original checked session over selected canonical facets and sources.
 ///
 /// Prepared programs may import supplied sources and contain one closed
-/// expression, with local block bindings. Every execution uses one profile.
+/// expression, with local block bindings. Each execution uses one set of offers.
 pub struct Context {
     pub(super) session: CheckedSession,
     pub(super) declarations: decl::Declarations,
     sources: &'static [library::Source<'static>],
     imports: String,
-    pub(super) profile: Rc<WorkProfile>,
+    pub(super) offers: Rc<WorkOffers>,
     source: Rc<str>,
     pub(super) shared: Rc<RefCell<ContextState>>,
     pub(super) serial: u64,
@@ -71,10 +71,10 @@ impl Context {
     /// Source requests are answered only from `sources`, and Core caches each
     /// loaded source in the session.
     /// No declaration text or host handler comes from the consumer.
-    /// Unselected facets are absent; installed members without entries are
-    /// refused at execution admission before any host call. Unsupported facets
-    /// or time groups return [`Refusal::Selection`]; bad or unknown sources
-    /// return [`Refusal::Source`].
+    /// Unselected facets are absent. If execution can reach a declared
+    /// member without an offer, admission refuses the run before any host
+    /// call. Unsupported facets or time groups give [`Refusal::Selection`].
+    /// Bad or unknown sources give [`Refusal::Source`].
     pub fn new(
         selection: &Selection<'_>,
         sources: &'static [library::Source<'static>],
@@ -89,14 +89,14 @@ impl Context {
             return Err(Refusal::Source);
         }
         let declarations = declarations(selection);
-        let profile = profile(&declarations, selection);
-        Self::with_profile(declarations, sources, imports, profile)
+        let offers = offers(&declarations, selection);
+        Self::with_offers(declarations, sources, imports, offers)
     }
-    fn with_profile(
+    fn with_offers(
         declarations: decl::Declarations,
         sources: &'static [library::Source<'static>],
         imports: &str,
-        profile: Rc<WorkProfile>,
+        offers: Rc<WorkOffers>,
     ) -> Result<Self, Refusal> {
         let mut session = CheckedSession::new(
             declarations.clone(),
@@ -112,7 +112,7 @@ impl Context {
             declarations,
             sources,
             imports: imports.into(),
-            profile,
+            offers,
             shared: Rc::new(RefCell::new(ContextState {
                 identity: ResourceDomain::new(),
                 executions: vec![],
@@ -224,7 +224,7 @@ impl Context {
                 return Err(Refusal::Context);
             }
         }
-        let mut machine = Machine::new(self.profile.clone(), Some(100_000));
+        let mut machine = Machine::new(self.offers.clone(), Some(100_000));
         let limits = RunLimits::default();
         let outcome = match input {
             Some(input) => machine.run_with_input(&checked.code, input, limits),
@@ -277,11 +277,11 @@ impl Context {
             .borrow()
             .preflight_reset()
             .map_err(|_| Refusal::Exhausted)?;
-        let fresh = Self::with_profile(
+        let fresh = Self::with_offers(
             self.declarations.clone(),
             self.sources,
             &self.imports,
-            Rc::clone(&self.profile),
+            Rc::clone(&self.offers),
         )?;
         for execution in &self.shared.borrow().executions {
             if let Some(execution) = execution.upgrade() {
@@ -307,7 +307,7 @@ impl Context {
         };
         *self = Self {
             serial,
-            profile: Rc::clone(&self.profile),
+            offers: Rc::clone(&self.offers),
             ..fresh
         };
         Ok(abandoned)
