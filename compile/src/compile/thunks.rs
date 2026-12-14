@@ -1,8 +1,5 @@
 //! Thunks: a call's open spots, a bare member on a value, and a
 //! declaration, constructor, member or derived operation as a value.
-pub(super) use super::receiver_adapters::{
-    input_parameters, merge_parameters, type_parameters,
-};
 use super::{
     builder::Builder,
     calls::{Arguments, Site, Target},

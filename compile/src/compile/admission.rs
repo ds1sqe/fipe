@@ -120,7 +120,9 @@ pub(super) fn capture_shape(
         .chain(&callable.0)
         .chain(builder.locals.iter().map(|local| &local.ty))
     {
-        for parameter in super::thunks::type_parameters(ty, Some(meter))? {
+        for parameter in
+            super::receiver_adapters::type_parameters(ty, Some(meter))?
+        {
             meter.work(
                 u64::try_from(builder.hidden.len()).unwrap_or(u64::MAX),
             )?;

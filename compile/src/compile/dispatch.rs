@@ -94,13 +94,18 @@ impl Builder<'_, '_> {
         row: &hir::DispatchRow,
     ) -> super::Lowered<Vec<usize>> {
         let meter = self.lowering.admission_meter.as_ref();
-        let mut hidden = super::thunks::type_parameters(&row.ty, meter)?;
+        let mut hidden =
+            super::receiver_adapters::type_parameters(&row.ty, meter)?;
         if let Some(entry) = row.input_contract {
-            let inputs = super::thunks::input_parameters(
+            let inputs = super::receiver_adapters::input_parameters(
                 &self.tables().entries[entry].predicate,
                 meter,
             )?;
-            super::thunks::merge_parameters(&mut hidden, &inputs, meter)?;
+            super::receiver_adapters::merge_parameters(
+                &mut hidden,
+                &inputs,
+                meter,
+            )?;
         }
         Ok(hidden)
     }
@@ -413,7 +418,7 @@ fn selected_input_witnesses_bound(
 ) -> super::Lowered<bool> {
     let row = &tables.dispatch[member].rows[selected.row];
     if let Some(entry) = row.input_contract {
-        for id in super::thunks::input_parameters(
+        for id in super::receiver_adapters::input_parameters(
             &tables.entries[entry].predicate,
             meter,
         )? {
