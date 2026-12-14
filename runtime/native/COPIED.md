@@ -69,8 +69,8 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/priced.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | the frozen reply and input expectation and its meaning templates |
 | `src/ops/priced.rs` | `program/value/src/value/current.rs` | `a841cbc1e45aa7c2` | packed metadata, current type, pack validation |
 | `src/ops/priced/typework.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged type materialization, equality and substitution used by resource pricing |
-| `src/ops/priced.rs` | `backend/vm/src/vm/fits.rs` | `01db67575cbe0801` | a source or retained receiver fitted at the full price |
-| `src/ops/priced.rs` | `backend/vm/src/vm/dispatch.rs` | `02af1db3e405fd1a` | charged unpacking and the resource pair |
+| `src/ops/priced/receiver.rs` | `backend/vm/src/vm/fits.rs` | `01db67575cbe0801` | a source or retained receiver fitted at the full price |
+| `src/ops/priced/unpacking.rs` | `backend/vm/src/vm/dispatch.rs` | `02af1db3e405fd1a` | operand preflight, charged unpacking and the resource pair |
 | `src/ops/priced.rs` | `program/value/src/value/resource.rs` | `dadcbe6b2c54dbcb` | data-only traversal of shared values and its visit and edge charges |
 | `src/ops/priced.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | the remaining budget available for resource work |
 | `src/ops/priced.rs` | `backend/vm/src/vm/assign.rs` | `562c42a4269bea2b` | validation of a packed field receiver before reading its payload |
@@ -654,3 +654,14 @@ corresponds to native `admit_arguments` for current guard selection and
 the updates made by `Arguments::step`, then `enter_closure` for hidden
 meanings and body entry. The native caller owns all three type vectors
 through the deferred work.
+
+## Receiver fitting and unpacking review (2026-12-14)
+
+The native copies from `backend/vm/src/vm/fits.rs` now live in
+`ops/priced/receiver.rs`: `retained_receiver`, `fit`, `fit_nominal`
+and `opaque`. The copies from `backend/vm/src/vm/dispatch.rs` now live
+in `ops/priced/unpacking.rs`: `preflight`, `unpack`, `open_for`,
+`comparison_operands`, `retained_operands`, `comparison_sources`,
+`packed_sources_match`, `paired_operand` and `resource_pair`. The move
+preserves all thirteen bodies, apart from the path by which `opaque`
+calls `ops/fits.rs`'s `host_built`.

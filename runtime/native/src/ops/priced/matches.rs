@@ -1,7 +1,10 @@
 //! Selection copied from `backend/vm/src/vm/resource/matches.rs` and `backend/vm/src/vm/dispatch.rs`.
 use super::{
-    children, copy, current, equal_current, fit, host, limbs, packed_link,
-    packed_type, preflight, retained_receiver, substitute, units,
+    children, copy, current, equal_current, host, limbs, packed_link,
+    packed_type,
+    receiver::{fit, retained_receiver},
+    substitute, units,
+    unpacking::preflight,
 };
 use crate::ops::{
     dispatch::{self, Selected, Types},
