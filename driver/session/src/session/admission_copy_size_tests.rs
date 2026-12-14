@@ -1,4 +1,5 @@
 use super::*;
+use crate::{lex::lex, parse::parse};
 use alloc::{format, string::ToString};
 
 const HELPER: &str = "pub double = n => n * 2";

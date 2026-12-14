@@ -1,4 +1,5 @@
 use super::*;
+use crate::token::Span;
 use crate::{
     library::{self, Binding, Limits, Prepared, Source},
     value::Value,

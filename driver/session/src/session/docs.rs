@@ -89,10 +89,6 @@ impl Session {
         }
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     fn target_owner<'a>(
         &'a self,
         current: &'a Module,
@@ -121,45 +117,7 @@ impl Session {
             }
             Target::Constructor { origin, ty, name } => {
                 let module = self.doc_module(current, origin)?;
-                for entry in &module.entries {
-                    if let Entry::Item(item) = entry {
-                        if let ItemKind::Type {
-                            name: owner,
-                            members: Some(members),
-                            ..
-                        } = &item.kind
-                        {
-                            if owner.segments.last()? != ty {
-                                continue;
-                            }
-                            if name == ty {
-                                return Some(DocOwner {
-                                    module,
-                                    span: Some(item.span),
-                                    raw: item.doc.as_deref(),
-                                });
-                            }
-                            for member in members {
-                                if let Member::Constructor {
-                                    name: owner,
-                                    doc,
-                                    span,
-                                    ..
-                                } = member
-                                {
-                                    if owner.segments.last()? == name {
-                                        return Some(DocOwner {
-                                            module,
-                                            span: Some(*span),
-                                            raw: doc.as_deref(),
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                None
+                constructor_owner(module, ty, name)
             }
             Target::TypeMember { ty, member } => {
                 let Target::Type { origin, name } = ty.as_ref() else {
@@ -233,6 +191,53 @@ fn named_owner<'a>(module: &'a Module, name: &str) -> Option<DocOwner<'a>> {
                 raw: doc.as_deref(),
             })
     })
+}
+
+fn constructor_owner<'a>(
+    module: &'a Module,
+    ty: &str,
+    name: &str,
+) -> Option<DocOwner<'a>> {
+    for entry in &module.entries {
+        let Entry::Item(item) = entry else { continue };
+        let ItemKind::Type {
+            name: owner,
+            members: Some(members),
+            ..
+        } = &item.kind
+        else {
+            continue;
+        };
+        if owner.segments.last()? != ty {
+            continue;
+        }
+        if name == ty {
+            return Some(DocOwner {
+                module,
+                span: Some(item.span),
+                raw: item.doc.as_deref(),
+            });
+        }
+        for member in members {
+            let Member::Constructor {
+                name: owner,
+                doc,
+                span,
+                ..
+            } = member
+            else {
+                continue;
+            };
+            if owner.segments.last()? == name {
+                return Some(DocOwner {
+                    module,
+                    span: Some(*span),
+                    raw: doc.as_deref(),
+                });
+            }
+        }
+    }
+    None
 }
 
 fn member_owner<'a>(
