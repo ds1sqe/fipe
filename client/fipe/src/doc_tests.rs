@@ -1,3 +1,4 @@
+use super::render::fence;
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

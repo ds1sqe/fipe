@@ -3,7 +3,6 @@
 1642 adaptor/host/host/tests/admission_transfer.rs
 5627 backend/codegen-x64-elf/tests/equivalence.rs
 1027 backend/vm/src/vm/pending.rs
-1361 client/fipe/src/doc.rs
 1944 client/fipe/tests/cli.rs
 2412 client/repl-core/src/lib.rs
 4197 client/repl-core/tests/repl.rs

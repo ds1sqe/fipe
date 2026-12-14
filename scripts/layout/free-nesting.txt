@@ -6,8 +6,6 @@ backend/vm/src/vm/fits.rs spell_with
 backend/vm/src/vm/order_tests.rs sort_cross_field_aliases_and_weak_final_owners_drop_iteratively
 backend/vm/src/vm/tests.rs dropping_machine_preserves_deep_external_alias_until_its_owner_releases
 backend/vm/src/vm/walk.rs cmp_step
-client/fipe/src/doc.rs declared_exports
-client/fipe/src/doc.rs signature
 driver/admit/src/admit/cache/tests.rs hit_equals_cold_and_misfit_falls_back
 driver/admit/src/admit/graph/tests/call_contexts.rs borrowed_local_sources_follow_reachable_branch_and_constructor_definitions
 driver/admit/src/admit/graph/tests/filter_sources.rs selection_chain
