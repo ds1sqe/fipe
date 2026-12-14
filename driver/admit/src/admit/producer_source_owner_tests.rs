@@ -1,6 +1,9 @@
 extern crate std;
+use super::checked_session::CheckedSession;
 use super::*;
 use crate::admit::{Limits, ProducerLimits};
+use crate::check;
+use crate::embed::Outcome;
 use crate::value::copy::Copier;
 
 #[test]

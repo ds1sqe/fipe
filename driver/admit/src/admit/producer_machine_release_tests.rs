@@ -1,4 +1,7 @@
+use super::checked_session::CheckedSession;
 use super::*;
+use crate::check;
+use crate::embed::{Outcome, Reply, Request};
 use crate::{
     admit::{Limits, ProducerLimits},
     value::{resource::Values, Value},

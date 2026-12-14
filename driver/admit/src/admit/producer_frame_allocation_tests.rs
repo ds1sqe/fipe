@@ -1,4 +1,8 @@
+use super::checked_session::{execute_metered, CheckedSession};
+use super::preparation::CompileContext;
 use super::*;
+use crate::check;
+use crate::embed::Outcome;
 use crate::{
     admit::{Limits, ProducerLimits, RunLimits},
     value::Value,

@@ -1,5 +1,11 @@
+use super::checked_session::{CheckedReport, CheckedSession};
+use super::code::Executable;
+use super::preparation::CompileContext;
 use super::*;
 use crate::admit::{Limits, PrepareError, ProducerLimits};
+use crate::check;
+use crate::embed::{Outcome, Reply, Request};
+use crate::hir;
 use crate::infer::catalog::CheckedDeclarations;
 use alloc::format;
 

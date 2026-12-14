@@ -1,5 +1,8 @@
+use super::checked_session::{CheckedReport, CheckedSession};
 use super::*;
 use crate::admit::{Limits, PrepareError, ProducerLimits};
+use crate::check;
+use crate::embed::{Outcome, Reply};
 use alloc::format;
 
 const HELPER: &str = "pub double = n => n * 2\n";

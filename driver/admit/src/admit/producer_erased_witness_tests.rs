@@ -1,4 +1,12 @@
+use super::catalog::Space;
+use super::checked_session::{CheckedReport, CheckedSession};
+use super::code::Code;
+use super::preparation::CompileContext;
 use super::*;
+use crate::check;
+use crate::check::Preparation;
+use crate::embed::{Outcome, Reply, Request};
+use crate::hir;
 use crate::{
     admit::{Limits, ProducerLimits, RunLimits},
     value::{resource::Values, Value},

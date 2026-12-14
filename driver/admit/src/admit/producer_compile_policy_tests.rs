@@ -1,5 +1,7 @@
-use super::*;
+use super::checked_session::{CheckedReport, CheckedSession};
 use crate::admit::{Limits, ProducerLimits};
+use crate::check;
+use crate::embed::Outcome;
 
 fn session(prelude: &str) -> CheckedSession {
     let mut declarations = crate::decl::Declarations::new();

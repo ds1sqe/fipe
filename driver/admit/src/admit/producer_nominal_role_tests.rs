@@ -1,4 +1,8 @@
+use super::checked_session::{CheckedReport, CheckedSession};
+use super::preparation::CompileContext;
 use super::{query_charge_tests::session, *};
+use crate::check;
+use crate::check::Preparation;
 use crate::{
     admit::{Limits, ProducerLimits},
     embed::Outcome,

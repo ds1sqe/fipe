@@ -1,5 +1,8 @@
-use super::*;
+use super::checked_session::CheckedSession;
 use crate::admit::{Limits, ProducerLimits};
+use crate::check;
+use crate::embed::Outcome;
+use crate::hir;
 #[test]
 fn independent_source_binders_remain_distinct_when_instantiated_equally() {
     let mut declarations = crate::decl::Declarations::new();

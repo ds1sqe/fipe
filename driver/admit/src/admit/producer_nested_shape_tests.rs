@@ -1,4 +1,10 @@
+use super::checked_session::CheckedSession;
+use super::preparation::CompileContext;
 use super::*;
+use crate::check;
+use crate::check::Preparation;
+use crate::embed::{Outcome, Reply, Request};
+use crate::hir;
 use crate::{
     admit::{Limits, ProducerLimits},
     value::{Prelude, Value},

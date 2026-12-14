@@ -1,5 +1,12 @@
+use super::catalog::Space;
+use super::checked_session::{CheckedReport, CheckedSession};
+use super::preparation::CompileContext;
 use super::*;
 use crate::admit::{Limits, PrepareError, ProducerLimits};
+use crate::check;
+use crate::check::Preparation;
+use crate::embed::{Outcome, Reply, Request};
+use crate::session::Session;
 
 fn new() -> CheckedSession {
     CheckedSession::new(
