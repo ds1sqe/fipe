@@ -11,9 +11,6 @@
 1047 driver/library/library/std/codec/csv.fipe
 1232 driver/library/library/std/codec/json.fipe
 2297 driver/library/library/std/codec/yaml.fipe
-1120 frontend/lowering/src/lowering.rs
-1821 frontend/lowering/src/lowering/emit.rs
-1207 frontend/lowering/src/lowering/expressions.rs
 1451 language-support/dap/tests/sessions.rs
 1207 language-support/lsp/tests/interfaces.rs
 1190 language-support/tree-sitter/tests/oracle.rs

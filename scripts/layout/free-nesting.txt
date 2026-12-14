@@ -15,7 +15,6 @@ driver/admit/src/admit/machine/proof_replay_tests.rs prefix_rounds_do_not_starve
 driver/admit/src/admit/runtime/authority_tests/call_contracts_tests.rs retained_generic_transport_is_deferred_only_at_its_actual_call_owner
 driver/admit/src/admit/runtime/transfer_entry_proof_tests.rs imported_root_refuses_uncovered_reply_before_publishing_it
 frontend/capture/src/capture/resources.rs assess_unit
-frontend/lowering/src/lowering/calls.rs declaration_arity
 frontend/semantic/src/infer/declare.rs check_declarations
 language-support/tree-sitter/tests/lexical.rs the_chapter_blocks_lex_as_the_crate_does
 program/value/src/value/typework.rs predicates_equal

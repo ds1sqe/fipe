@@ -1,3 +1,5 @@
+//! Defaults of calls and records, derived and own-test defaults, sharing of
+//! constant default nodes, and the earlier spots a default expression sees.
 use super::{hir, home_origin, owner, Index, Origin, Rc, Source, Type, Vec};
 use crate::hir::Derived;
 use crate::{
@@ -273,6 +275,65 @@ impl Index {
         };
         let entry = self.store.push_entry(entry);
         self.source_node(source, span, ty, hir::Kind::Enter { entry, value })
+    }
+
+    fn constant_default(&mut self, node: usize) -> usize {
+        let tables = self.store.tables();
+        let value = &tables.nodes[node];
+        if matches!(value.ty, hir::Type::Function { .. }) {
+            return node;
+        }
+        let same = |index: &usize| {
+            let previous = &tables.nodes[*index];
+            if previous.ty != value.ty {
+                return false;
+            }
+            match (&previous.kind, &value.kind) {
+                (
+                    hir::Kind::Literal {
+                        form: a,
+                        reader: ar,
+                    },
+                    hir::Kind::Literal {
+                        form: b,
+                        reader: br,
+                    },
+                ) => {
+                    a == b
+                        && match (ar, br) {
+                            (None, None) => true,
+                            (Some(a), Some(b)) => {
+                                tables.nodes[*a].kind == tables.nodes[*b].kind
+                                    && tables.nodes[*a].ty
+                                        == tables.nodes[*b].ty
+                            }
+                            _ => false,
+                        }
+                }
+                (
+                    hir::Kind::Definition { .. },
+                    hir::Kind::Definition { .. },
+                )
+                | (hir::Kind::Declared(_), hir::Kind::Declared(_)) => {
+                    previous.kind == value.kind
+                }
+                _ => false,
+            }
+        };
+        if let Some(existing) =
+            self.constant_defaults.iter().find(|index| same(index))
+        {
+            return *existing;
+        }
+        if matches!(
+            value.kind,
+            hir::Kind::Literal { .. }
+                | hir::Kind::Definition { .. }
+                | hir::Kind::Declared(_)
+        ) {
+            self.constant_defaults.push(node);
+        }
+        node
     }
 
     fn default_expression(
