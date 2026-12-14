@@ -1,7 +1,11 @@
 //! Lexical import roots shared by dependency discovery and initialization.
-use super::{accepted::Accepted, Origin, Resolved, Target};
+use super::{
+    accepted::{self, Accepted},
+    sources, ImportMode, Origin, Resolved, Resolver, Target,
+};
 use crate::{
-    ast::{Entry, ExprKind, ImportName, ItemKind, Module, PatternKind},
+    ast::{Entry, ExprKind, ImportName, ItemKind, Module, Name, PatternKind},
+    decl::Declarations,
     token::Span,
 };
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
@@ -183,4 +187,119 @@ pub(super) fn select(
             },
         ),
     }
+}
+
+#[doc(hidden)]
+#[must_use]
+pub fn imported_modules_sources<'a>(
+    module: &'a Module,
+    declarations: &'a Declarations,
+    sources: sources::SourceContext<'a>,
+    home: Option<&'a str>,
+    frame: Option<&'a accepted::Accepted>,
+) -> Vec<(String, Span)> {
+    if !sources.owns_row(home) {
+        return imported_modules_in(module, frame);
+    }
+    let mut resolver = Resolver::new(module, declarations, sources.files);
+    resolver.sources = sources;
+    resolver.own = home;
+    resolver.frame_in = frame;
+    resolver.mode = ImportMode::Scan;
+    resolver.scopes.push(Vec::new());
+    let mut found = Vec::new();
+    for entry in &module.entries {
+        match entry {
+            Entry::Item(item) => {
+                let ItemKind::Use { names } = &item.kind else {
+                    continue;
+                };
+                for name in names {
+                    resolver.scan_import(name, item.public, &mut found);
+                }
+            }
+            Entry::Line(id) => {
+                if let ExprKind::Bind { pattern, .. } =
+                    module.expressions[id.0].kind
+                {
+                    let mut roots = BTreeMap::new();
+                    shadow(module, pattern, &mut roots);
+                    for name in roots.into_keys() {
+                        resolver.scopes[0].push((
+                            name,
+                            Target::Local {
+                                site: module.expressions[id.0].span,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    imported_modules_bound(module, frame, &found)
+}
+
+impl Resolver<'_> {
+    fn scan_import(
+        &mut self,
+        name: &ImportName,
+        public: bool,
+        found: &mut Vec<Option<String>>,
+    ) {
+        let (root, _) = import_root(name);
+        let selected = self.select_import(&root);
+        let missing = matches!(
+            &selected.origin,
+            Some(Origin::File(key)) if self.file(key).is_none()
+        );
+        // A row may change only an import that selects it.
+        // Every other edge uses the original raw scanner below.
+        found.push(if selected.bound {
+            match &selected.origin {
+                Some(Origin::File(target)) => Some(target.clone()),
+                _ => None,
+            }
+        } else {
+            None
+        });
+        self.import(name, public);
+        if missing {
+            // Discovery retains the root until its raw file reply;
+            // no exports or checked targets are inferred here.
+            self.scopes[0].push((
+                String::from(name.local()),
+                Target::Module(selected.origin.expect("missing file root")),
+            ));
+        }
+    }
+}
+
+pub fn imported_type_sources<'a>(
+    module: &'a Module,
+    declarations: &'a Declarations,
+    sources: sources::SourceContext<'a>,
+    home: &'a Origin,
+    name: &Name,
+) -> Option<Target> {
+    let mut resolver = Resolver::new(module, declarations, sources.files);
+    resolver.sources = sources;
+    resolver.namespace_roots =
+        matches!(home, Origin::Prelude | Origin::Commands | Origin::Host(_));
+    if let Origin::File(key) = home {
+        resolver.own = Some(key);
+    }
+    resolver.collect();
+    for entry in &module.entries {
+        if let Entry::Item(crate::ast::Item {
+            kind: ItemKind::Use { names },
+            public,
+            ..
+        }) = entry
+        {
+            for name in names {
+                resolver.import(name, *public);
+            }
+        }
+    }
+    resolver.type_name(name)
 }
