@@ -29,7 +29,6 @@
 1019 frontend/semantic/src/infer/hidden.rs
 1728 frontend/semantic/src/infer/lower.rs
 1030 frontend/semantic/src/infer/record.rs
-3766 frontend/semantic/src/infer/spots.rs
 1080 frontend/semantic/src/typed.rs
 2105 frontend/semantic/src/types.rs
 1325 language-support/dap/src/debuggee.rs
