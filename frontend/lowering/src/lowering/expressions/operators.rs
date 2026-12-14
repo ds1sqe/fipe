@@ -58,7 +58,7 @@ impl Index {
         }
     }
 
-    pub(in super::super) fn operator(
+    pub(super) fn operator(
         &mut self,
         source: &Source<'_>,
         scope: &Scope,
@@ -151,7 +151,7 @@ impl Index {
         }
     }
 
-    pub(in super::super) fn pipe(
+    pub(super) fn pipe(
         &mut self,
         source: &Source<'_>,
         scope: &Scope,

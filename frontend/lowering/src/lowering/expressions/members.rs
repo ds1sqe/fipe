@@ -254,7 +254,7 @@ impl Index {
         self.source_node(source, span, ty, kind)
     }
 
-    pub(in super::super) fn selector(
+    pub(super) fn selector(
         &mut self,
         source: &Source<'_>,
         scope: &Scope,

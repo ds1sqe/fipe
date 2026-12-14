@@ -6,7 +6,7 @@ use super::super::{
 };
 
 impl Index {
-    pub(in super::super) fn definition_inputs(
+    pub(super) fn definition_inputs(
         &self,
         source: &Source<'_>,
     ) -> Vec<DefinitionInput> {
@@ -140,7 +140,7 @@ impl Index {
         bodies
     }
 
-    pub(in super::super) fn definition(
+    fn definition(
         &mut self,
         source: &Source<'_>,
         scope: &Scope,

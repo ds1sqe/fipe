@@ -1,7 +1,7 @@
 //! Rows of the member dispatch tables: each row's target, declared arity,
 //! input contract and host use.
 use super::super::{hir, home_origin, Index, Source, Type, Vec};
-use super::declaration_arity;
+use super::selection::declaration_arity;
 use crate::typed::contract::host::IndexedRow;
 use alloc::string::ToString;
 
