@@ -1,5 +1,5 @@
-//! Documentation placement by owner: its edits applied and checked, plus the code lexemes and shared column needs other layouts use.
-use super::{layout, markdown, syntax, Options, SignatureStyle};
+//! Documentation placement by owner: its edits applied and checked, plus the code lexemes and parameter spellings other layouts use.
+use super::{layout, syntax, Options, SignatureStyle};
 use crate::{
     ast::{
         self, Arm, ExprKind, ImplMember, ItemKind, Module, PatternKind, TypeId,
@@ -310,7 +310,7 @@ fn shareable_owner(
         })
 }
 
-fn spelling<'a>(
+pub(super) fn spelling<'a>(
     module: &'a Module,
     block: &'a LogicalBlock<'_>,
     style: ParameterStyle,
@@ -429,28 +429,6 @@ pub(super) fn lexemes<'a>(
         .iter()
         .filter(|token| code(token))
         .map(|token| (&token.kind, &text[token.span.start..token.span.end]))
-        .collect()
-}
-
-pub(super) fn shared_requirements(
-    module: &Module,
-    arm: &Arm,
-) -> Vec<(usize, usize)> {
-    module
-        .logical_documentation_blocks()
-        .into_iter()
-        .filter_map(|block| {
-            let parameter = block.parameter.as_ref()?;
-            if parameter.arm != Some(arm.span) {
-                return None;
-            }
-            let slot = parameter.slot?;
-            let body = markdown::without_examples(&block.text);
-            let prefix =
-                spelling(module, &block, ParameterStyle::StaircaseNamed)
-                    .map_or(0, |name| name.chars().count() + 4);
-            Some((slot, markdown::requirement(&body) + prefix))
-        })
         .collect()
 }
 
