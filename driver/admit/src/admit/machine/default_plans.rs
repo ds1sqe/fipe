@@ -705,19 +705,19 @@ fn body_target(
     body_arity: usize,
     arity: usize,
     meanings: Forest,
-    shape: InvocationShape,
+    call_shape: InvocationShape,
 ) -> Option<DefaultTarget> {
     Some(if lazy {
         DefaultTarget::Global {
             definition,
             context: Some((body, meanings)),
-            invocation: shape,
+            invocation: call_shape,
         }
     } else if body_arity == 0 {
         DefaultTarget::Definition {
             body,
             meanings,
-            invocation: shape,
+            invocation: call_shape,
         }
     } else if arity != 0 && body_arity != arity {
         return None;
@@ -725,7 +725,7 @@ fn body_target(
         DefaultTarget::Function {
             body,
             meanings,
-            invocation: shape,
+            invocation: call_shape,
         }
     })
 }

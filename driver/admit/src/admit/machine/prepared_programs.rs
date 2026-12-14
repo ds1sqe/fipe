@@ -440,9 +440,10 @@ pub fn prepare_program(
 
 impl KeptProgram {
     /// The installed program a preparation keeps, with the catalog that owns
-    /// it, and its body count. Stale unless the machine's shapes and the kept
-    /// owners cover every kept body, the catalog owns the program's tables
-    /// and the machine holds no more globals than it defines.
+    /// it, and its body count. The machine's shapes and the kept owners must
+    /// each have exactly one entry per kept body. The catalog must own the
+    /// program's tables, and the machine must hold no more globals than the
+    /// catalog has definitions. A mismatch makes the context stale.
     fn checked(
         machine: &super::Machine,
         kept_owners: &[Rc<crate::admit::producer::Catalog>],

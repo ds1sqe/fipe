@@ -656,7 +656,7 @@ impl References<'_> {
                 ..crate::admit::Locator::default()
             };
             self.work.nodes(1)?;
-            let known_body = match self.seen(body_index, block_index)? {
+            let known_body = match self.visit_status(body_index, block_index)? {
                 Seen::Block => continue,
                 Seen::Body => true,
                 Seen::Neither => false,
@@ -689,7 +689,7 @@ impl References<'_> {
     }
     /// What the walk has already seen of a block: the block itself, only
     /// its body, or neither. Each prior entry scanned costs one proof unit.
-    fn seen(
+    fn visit_status(
         &self,
         body_index: usize,
         block_index: usize,
@@ -708,8 +708,9 @@ impl References<'_> {
             Seen::Neither
         })
     }
-    /// Locate a block's node for the errors that follow, or accept it as an
-    /// exempt unit body's placeholder.
+    /// Check the block's node and the node's namespace before recording
+    /// the node and span for later errors. For an empty unit body, accept
+    /// only a valid placeholder.
     fn locate(
         &mut self,
         body_index: usize,

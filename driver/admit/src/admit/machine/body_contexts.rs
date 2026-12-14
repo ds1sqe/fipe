@@ -210,8 +210,9 @@ fn emitted_target<'a>(
     Ok((*index, meanings.as_slice(), 0))
 }
 
-/// The caller's frame: the body, shape and meanings the emitted body's
-/// types are projected in.
+/// The caller's body, shape and meanings set the context for projecting
+/// the emitted body's types. The projection reads the program's `tables`
+/// and charges the type-work budget through `work`.
 struct CallerFrame<'a> {
     body: &'a crate::mir::Body,
     shape: &'a crate::mir::shape::BodyShape,

@@ -242,7 +242,7 @@ pub fn aggregate_schema<'a>(
         }
         work.nodes(1)?;
         work.edges(operands.len())?;
-        let (types, identity_layer) = match value {
+        let (types, adds_identity) = match value {
             crate::mir::Rvalue::Tuple(parts) => (
                 tuple_parts(&actual.0[0], parts.len(), &tables, &work)?,
                 false,
@@ -267,16 +267,16 @@ pub fn aggregate_schema<'a>(
                     &tables,
                     &work,
                 )?;
-                let identity_layer =
+                let adds_identity =
                     identity_layer(&actual.0[0], &source.0[0], &work)?;
-                (source, identity_layer)
+                (source, adds_identity)
             }
             _ => return Err(invalid_schema()),
         };
-        Ok::<_, crate::value::Reason>((types, identity_layer))
+        Ok::<_, crate::value::Reason>((types, adds_identity))
     })();
     result
-        .map(|(types, identity_layer)| (types, operands, ready, identity_layer))
+        .map(|(types, adds_identity)| (types, operands, ready, adds_identity))
         .map_err(|_| {
             meter
                 .exhausted()
