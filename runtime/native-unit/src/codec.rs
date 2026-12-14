@@ -10,14 +10,16 @@
 //!
 //! The build commands, native runtime and code generator tests use
 //! these formats.
+mod embedded;
 mod envelope;
 mod types;
 mod values;
 
-pub use envelope::{
-    carried_bytes, embedded, rebuild, Embedded, Envelope, Rebuilt, Recorded,
-    ENTRIES_MAGIC, ENVELOPE_MAGIC,
+pub use embedded::{
+    carried_bytes, embedded, rebuild, Embedded, Rebuilt, Recorded,
+    ENTRIES_MAGIC,
 };
+pub use envelope::{Envelope, ENVELOPE_MAGIC};
 use fipe_admit::admit::{self, Executable, Limits, Store};
 use fipe_ast::ast;
 use fipe_base::token::Span;
@@ -36,7 +38,7 @@ pub use values::function;
 use values::{value_into, ValueReader, ValueWriter};
 
 #[cfg(test)]
-use envelope::entries;
+use embedded::entries;
 #[cfg(test)]
 use fipe_base::token::Magnitude;
 #[cfg(test)]
