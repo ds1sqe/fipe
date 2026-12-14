@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use fipe::{
     admit::{
-        CheckedMachine, Entry, Executable, Interface, Limits, ProducerLimits,
-        Profile, ProfileLimits, RunError, RunLimits, Transport,
+        CheckedDeclarations, CheckedMachine, Entry, Executable, Limits,
+        ProducerLimits, Profile, ProfileLimits, RunError, RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -32,15 +32,16 @@ fn main() {
     .expect("valid script")
     .into_executable()
     .expect("no diagnostics");
-    let interface =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
     let limits = RunLimits::default();
     let mut calls = 0;
 
     // A declaration alone grants nothing: refuse before the host is called.
     let absent = Rc::new(
         Profile::<usize, Reply>::new(
-            interface.clone(),
+            checked_declarations.clone(),
             vec![],
             ProfileLimits::default(),
         )
@@ -54,11 +55,11 @@ fn main() {
     }
     assert_eq!(calls, 0);
 
-    let greet = interface
+    let greet = checked_declarations
         .members()
         .iter()
         .position(|source| source.member.name == "greet")
-        .and_then(|selector| interface.provider(selector))
+        .and_then(|selector| checked_declarations.declaration(selector))
         .expect("declared host member");
     // This closure serves exactly `greet`; dispatch needs no name switch.
     let entries = vec![Entry::new(
@@ -73,7 +74,8 @@ fn main() {
         },
     )];
     let profile = Rc::new(
-        Profile::new(interface, entries, ProfileLimits::default()).unwrap(),
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
     );
     let mut machine = CheckedMachine::new(profile, Some(10_000));
     let mut outcome = match machine.run(&code, limits) {

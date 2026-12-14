@@ -1,6 +1,6 @@
 use super::*;
 use fipe_admit::admit::{
-    Entry, Interface, Profile, ProfileLimits, RunError, Transport,
+    CheckedDeclarations, Entry, Profile, ProfileLimits, RunError, Transport,
 };
 use fipe_embed::embed::Reply;
 use fipe_value::value;
@@ -40,10 +40,10 @@ struct Fixture {
     reply: Reply,
 }
 fn profile(
-    interface: Interface,
+    checked_declarations: CheckedDeclarations,
 ) -> Result<Profile<'static, Fixture, Reply>, RunError> {
-    let entries = (0..interface.members().len())
-        .filter_map(|selector| interface.provider(selector))
+    let entries = (0..checked_declarations.members().len())
+        .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|member| {
             Entry::new(member, Transport::Value, |host: &mut Fixture, _| {
                 host.calls += 1;
@@ -51,7 +51,7 @@ fn profile(
             })
         })
         .collect();
-    Profile::new(interface, entries, ProfileLimits::default())
+    Profile::new(checked_declarations, entries, ProfileLimits::default())
 }
 const AROUND: Hooks<Fixture> = Hooks {
     around: Some(around),

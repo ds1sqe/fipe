@@ -29,15 +29,16 @@ fn ordinary(session: &mut CheckedSession) {
 }
 
 fn value(session: &CheckedSession, report: &CheckedReport, expected: i64) {
-    let interface = crate::infer::catalog::Interface::check(
-        session.source.admission_declarations(),
-        &[],
-        Limits::default(),
-    )
-    .unwrap();
+    let checked_declarations =
+        crate::infer::catalog::CheckedDeclarations::check(
+            session.source.admission_declarations(),
+            &[],
+            Limits::default(),
+        )
+        .unwrap();
     let profile: crate::admit::Profile<'static, (), Reply> =
         crate::admit::Profile::new(
-            interface,
+            checked_declarations,
             Vec::new(),
             crate::admit::ProfileLimits::default(),
         )
@@ -67,15 +68,16 @@ fn request(session: &mut CheckedSession, query: bool, text: &str, name: &str) {
 #[test]
 fn compile_limit_refusal_rolls_back_the_public_session_journal() {
     let mut session = new();
-    let interface = crate::infer::catalog::Interface::check(
-        &crate::decl::Declarations::new(),
-        &[],
-        Limits::default(),
-    )
-    .unwrap();
+    let checked_declarations =
+        crate::infer::catalog::CheckedDeclarations::check(
+            &crate::decl::Declarations::new(),
+            &[],
+            Limits::default(),
+        )
+        .unwrap();
     let profile: crate::admit::Profile<'static, (), Reply> =
         crate::admit::Profile::new(
-            interface,
+            checked_declarations,
             Vec::new(),
             crate::admit::ProfileLimits::default(),
         )
@@ -429,15 +431,16 @@ fn withdrawing_an_earlier_prepared_line_keeps_later_valid_cached_files() {
 #[test]
 fn failed_file_attempt_keeps_stored_values_and_later_written_members() {
     let mut session = new();
-    let interface = crate::infer::catalog::Interface::check(
-        &crate::decl::Declarations::new(),
-        &[],
-        Limits::default(),
-    )
-    .unwrap();
+    let checked_declarations =
+        crate::infer::catalog::CheckedDeclarations::check(
+            &crate::decl::Declarations::new(),
+            &[],
+            Limits::default(),
+        )
+        .unwrap();
     let profile: super::super::Profile<'static, (), Reply> =
         super::super::Profile::new(
-            interface,
+            checked_declarations,
             Vec::new(),
             super::super::ProfileLimits::default(),
         )
@@ -867,8 +870,8 @@ fn late_snapshot_limit_preserves_prefix_catalog_cache_and_old_ticket() {
         .work
         .saturating_mul(2)
         .min(ProducerLimits::default().work);
-    // The first line built and paid for the interface; the line under test
-    // recalls it (C9), so size it from a measured recalling line instead.
+    // The first line paid to check the declarations. The test line
+    // reuses them (C9), so measure another line that does the same.
     let report = done(measured.line("text = \"a\"")).unwrap();
     let baseline = report.executable().unwrap().preparation_charges();
     assert!(baseline.work < first.work);

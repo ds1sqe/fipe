@@ -1,9 +1,9 @@
 //! Prepared source identity and metering on the guarded producer routes.
 use fipe::{
     admit::{
-        CheckedMachine, CheckedReport, CheckedSession, Executable, Interface,
-        Limits, PrepareError, ProducerLimits, Profile, ProfileLimits, RunBound,
-        RunLimits,
+        CheckedDeclarations, CheckedMachine, CheckedReport, CheckedSession,
+        Executable, Limits, PrepareError, ProducerLimits, Profile,
+        ProfileLimits, RunBound, RunLimits,
     },
     check::Options,
     decl::Declarations,
@@ -45,10 +45,15 @@ fn session(input: Prepared) -> CheckedSession {
 }
 
 fn machine() -> CheckedMachine<'static, (), Reply> {
-    let interface =
-        Interface::check(&Declarations::new(), &[], Limits::default()).unwrap();
+    let checked_declarations = CheckedDeclarations::check(
+        &Declarations::new(),
+        &[],
+        Limits::default(),
+    )
+    .unwrap();
     let profile =
-        Profile::new(interface, vec![], ProfileLimits::default()).unwrap();
+        Profile::new(checked_declarations, vec![], ProfileLimits::default())
+            .unwrap();
     CheckedMachine::new(Rc::new(profile), Some(10_000_000))
 }
 
@@ -196,7 +201,7 @@ fn projected_file_field_default_matches_the_direct_import() {
         &declarations,
         "use leaf.value\npub type Box { pub n: Integer = value }",
     );
-    // The provider spells out the same import directly in its raw interface.
+    // The provider checks the declarations with the same import written directly.
     let files: Vec<_> = input
         .sources()
         .map(|(name, text)| {
@@ -207,20 +212,25 @@ fn projected_file_field_default_matches_the_direct_import() {
             )
         })
         .collect();
-    let interface =
-        Interface::check(&declarations, &files, Limits::default()).unwrap();
-    let take = interface
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations, &files, Limits::default())
+            .unwrap();
+    let take = checked_declarations
         .members()
         .iter()
         .position(|m| m.member.name == "take")
         .unwrap();
     let entry = Entry::new(
-        interface.provider(take).unwrap(),
+        checked_declarations.declaration(take).unwrap(),
         Transport::Value,
         |(): &mut (), _: Invocation<'_>| Reply::Value(Ok(Value::Unit)),
     );
-    let profile =
-        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap();
+    let profile = Profile::new(
+        checked_declarations,
+        vec![entry],
+        ProfileLimits::default(),
+    )
+    .unwrap();
     let mut machine = CheckedMachine::new(Rc::new(profile), Some(10_000_000));
     let report =
         script(&input, "use h\nuse owner\nh.take (owner.Box {})", vec![])

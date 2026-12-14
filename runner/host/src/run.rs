@@ -12,7 +12,7 @@ use fipe_embed::embed::{
 };
 use fipe_hir::hir;
 use fipe_host::{Host, Sink};
-use fipe_host_contract::{profile::CallId, Interface};
+use fipe_host_contract::{profile::CallId, CheckedDeclarations};
 use fipe_mir::mir::Program;
 use fipe_value::value::{Prelude, Reason, Value};
 use std::{io::Read, rc::Rc};
@@ -43,10 +43,10 @@ pub struct Refused {
 ///
 /// ```
 /// use fipe_admit::admit::{CheckedMachine, RunLimits};
-/// use fipe_host::{interface, Host, Policy};
+/// use fipe_host::{checked_declarations, Host, Policy};
 /// use fipe_host_runner::HostRun;
 /// let mut host = Host::new(Policy::none());
-/// let table = Host::profile(interface()).unwrap();
+/// let table = Host::profile(checked_declarations()).unwrap();
 /// let mut machine = CheckedMachine::new(std::rc::Rc::new(table), None);
 /// assert!(host.dispatch(&mut machine, RunLimits::default()).is_err());
 /// ```
@@ -77,13 +77,13 @@ pub trait HostRun: crate::sealed::Host + Sized {
     /// the final flush turns only a successful result into that Fault; a
     /// secondary output failure preserves a primary Fault.
     ///
-    /// The script's [`fipe_host::SourceProfile`] picks the interface and so the
-    /// handler table; a member this host does not implement for it is
-    /// refused `MissingMember`.
+    /// The script's [`fipe_host::SourceProfile`] selects the declarations
+    /// to check and thus the handler table. A missing implementation
+    /// gives `MissingMember`.
     ///
     /// # Panics
-    /// When the std profile does not bind its own cold interface, a
-    /// defect the tests catch.
+    /// Panics if the std host cannot bind its own freshly checked
+    /// declarations.
     ///
     /// ```
     /// use fipe_host::{Host, Policy};
@@ -161,12 +161,12 @@ pub trait HostRun: crate::sealed::Host + Sized {
     ///
     /// ```
     /// use fipe_admit::admit::{CheckedMachine, RunLimits};
-    /// use fipe_host::{interface, Host, Policy};
+    /// use fipe_host::{checked_declarations, Host, Policy};
     /// use fipe_host_runner::HostRun;
     /// use std::rc::Rc;
     ///
     /// let mut host = Host::new(Policy::none());
-    /// let profile = Rc::new(Host::profile(interface()).unwrap());
+    /// let profile = Rc::new(Host::profile(checked_declarations()).unwrap());
     /// let mut machine = CheckedMachine::new(profile, None);
     /// // The machine has no outstanding call.
     /// assert!(host.dispatch(&mut machine, RunLimits::default()).is_err());
@@ -177,9 +177,9 @@ pub trait HostRun: crate::sealed::Host + Sized {
         limits: RunLimits,
     ) -> Result<(CallId, Option<Reply>), RunError>;
 
-    /// The same host reusing each profile's interface from `cache`, and
-    /// refusing every script write, append and removal at or under the
-    /// cache's root, even inside a write root. Load the script with
+    /// Reuse checked declarations from `cache` for each profile. The host
+    /// refuses every script write, append and removal at or under the
+    /// cache root, even inside a write root. Load the script with
     /// [`load_checked_cached`](crate::load_checked_cached) over the same cache.
     ///
     /// ```
@@ -225,9 +225,11 @@ impl HostRun for Host {
                     .as_ref()
                     .map(|root| Cache { root: root.clone() });
                 let store = cache.as_ref().map(|cache| cache as _);
-                Rc::new(bound(Self::profile, source.interface(store), || {
-                    source.interface(None)
-                }))
+                Rc::new(bound(
+                    Self::profile,
+                    source.checked_declarations(store),
+                    || source.checked_declarations(None),
+                ))
             }));
         let limits = RunLimits::default();
         let mut machine = CheckedMachine::new(profile, budget);
@@ -554,15 +556,15 @@ pub fn not_admitted(script: &CheckedScript, error: &RunError) -> String {
     )
 }
 
-/// The profile `bind` makes over `interface`, which may come from the
-/// cache; when it does not bind, as a forged entry might not, the one
-/// over `cold`, the interface checked again without the cache.
+/// Build a profile with `bind`. If it refuses `checked_declarations`,
+/// as it might for a forged cache entry, retry with the declarations
+/// that `cold` checks without the cache.
 pub fn bound<P>(
-    bind: impl Fn(Interface) -> Result<P, RunError>,
-    interface: Interface,
-    cold: impl FnOnce() -> Interface,
+    bind: impl Fn(CheckedDeclarations) -> Result<P, RunError>,
+    checked_declarations: CheckedDeclarations,
+    cold: impl FnOnce() -> CheckedDeclarations,
 ) -> P {
-    bind(interface)
+    bind(checked_declarations)
         .or_else(|_| bind(cold()))
         .unwrap_or_else(|error| panic!("the std profile: {error:?}"))
 }

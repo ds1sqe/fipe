@@ -15,8 +15,8 @@ mod host;
 use alloc::rc::Rc;
 use fipe::{
     admit::{
-        CheckedMachine, Entry, Interface, Invocation, Limits, Profile,
-        ProfileLimits, RunError, RunLimits, Transport,
+        CheckedDeclarations, CheckedMachine, Entry, Invocation, Limits,
+        Profile, ProfileLimits, RunError, RunLimits, Transport,
     },
     check,
     embed::{Outcome, Reply, Request},
@@ -276,15 +276,18 @@ fn each_operation_rechecks_the_handle_lifetime_on_both_hosts() {
 /// A profile whose `read` handler answers with a reply its call cannot
 /// take, so a run fails at the `reply` step after `open` succeeded.
 fn broken_read_profile() -> Rc<Profile<'static, Store, Reply>> {
-    let interface =
-        Interface::check(&host::declarations(), &[], Limits::default())
-            .unwrap();
+    let checked_declarations = CheckedDeclarations::check(
+        &host::declarations(),
+        &[],
+        Limits::default(),
+    )
+    .unwrap();
     let selector = |name: &str| {
-        interface
+        checked_declarations
             .members()
             .iter()
             .position(|member| member.member.name == name)
-            .and_then(|selector| interface.provider(selector))
+            .and_then(|selector| checked_declarations.declaration(selector))
             .unwrap()
     };
     let entries = vec![
@@ -324,7 +327,10 @@ fn broken_read_profile() -> Rc<Profile<'static, Store, Reply>> {
             },
         ),
     ];
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 #[test]

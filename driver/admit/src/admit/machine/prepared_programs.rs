@@ -89,7 +89,7 @@ impl PreparedProgram {
             .as_deref()
             .unwrap_or(&self.code.0.catalog)
     }
-    pub(crate) fn intrinsics(&self) -> &crate::admit::Interface {
+    pub(crate) fn intrinsics(&self) -> &crate::admit::CheckedDeclarations {
         &self.code.0.owner.intrinsics
     }
     pub(crate) fn retained_prelude(

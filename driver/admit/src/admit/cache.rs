@@ -5,8 +5,8 @@
 //! An entry is the narrowed graph a transfer would freeze, plus a [`Side`]
 //! record of what a cached report returns that the graph omits. An entry
 //! encoded over a [`Base`] (the producer's, then the source context's)
-//! refers to the base's nodes by ordinal, so a script entry does not copy
-//! the Prelude and a decoded script shares its producer and interface.
+//! refers to the base's nodes by ordinal. A script entry avoids copying
+//! the Prelude and shares its producer and checked declarations on decode.
 //! The stored form adds a header: kind, build id, key, and the digests of
 //! the payload and of the base entries it was encoded over.
 pub use super::transfer::source::Base;
@@ -18,7 +18,7 @@ use super::{
     Charges, Limits,
 };
 use crate::hir::Assessment;
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::meter::transfer::{TransferError, TransferLimits, TransferMeter};
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use sha256::Sha256;
@@ -148,7 +148,7 @@ pub(super) enum Kind {
     Producer = 1,
     Context = 2,
     Script = 3,
-    Interface = 4,
+    CheckedDeclarations = 4,
 }
 impl Kind {
     const fn label(self) -> &'static str {
@@ -156,7 +156,7 @@ impl Kind {
             Self::Producer => "producer",
             Self::Context => "context",
             Self::Script => "script",
-            Self::Interface => "interface",
+            Self::CheckedDeclarations => "interface",
         }
     }
 }
@@ -341,7 +341,7 @@ pub(super) fn open<'a>(
 pub(super) struct Decoded {
     pub(super) producer: Rc<Producer>,
     pub(super) producer_totals: Charges,
-    pub(super) context: Rc<Interface>,
+    pub(super) context: Rc<CheckedDeclarations>,
     pub(super) code: Rc<Code>,
     pub(super) side: Side,
 }
@@ -369,7 +369,7 @@ pub(super) struct Keys {
     script: Digest,
 }
 impl Keys {
-    /// Producer: the declarations and interface limits. Context: also the
+    /// Producer: the declarations and their checking limits. Context: also the
     /// files by stem and text, in order. Script: also the source, its home
     /// and the check options. Producer limits are not inputs: a hit is
     /// charged its stored totals against them instead.
@@ -478,7 +478,7 @@ impl Keys {
         match kind {
             Kind::Producer => &self.producer,
             Kind::Context => &self.context,
-            Kind::Script | Kind::Interface => &self.script,
+            Kind::Script | Kind::CheckedDeclarations => &self.script,
         }
     }
     pub(super) fn name(&self, kind: Kind) -> String {
@@ -516,8 +516,9 @@ impl Keys {
         let bytes = get(Kind::Context)?;
         let (payload, context_sum) =
             self.open(&bytes, Kind::Context, &[producer_sum])?;
-        let (context, _, base) = decode::<Rc<Interface>>(payload, Some(&base))
-            .map_err(Miss::Decode)?;
+        let (context, _, base) =
+            decode::<Rc<CheckedDeclarations>>(payload, Some(&base))
+                .map_err(Miss::Decode)?;
         // Deferred to 03.8 U4 (the edit loop): an edited script finds the
         // producer and context here but no script entry, and checks cold.
         // Checking it against the decoded, narrowed producer and context
@@ -562,7 +563,7 @@ impl Keys {
         side: &Side,
     ) {
         let Some((context, base)) = encode(
-            &code.catalog.interface,
+            &code.catalog.checked_declarations,
             &Side::default(),
             Some(&producing.base),
         ) else {
@@ -577,20 +578,20 @@ impl Keys {
     }
 }
 
-/// The name of an [`Interface::check`] result: the declarations, the
-/// files by stem and syntax tree, in order, and the limits.
-pub(super) struct InterfaceKey {
+/// The key for [`CheckedDeclarations::check`] includes the declarations,
+/// the files in order (stem and syntax tree), and the limits.
+pub(super) struct CheckedDeclarationsKey {
     build: Digest,
     key: Digest,
 }
-impl InterfaceKey {
+impl CheckedDeclarationsKey {
     pub(super) fn new(
         declarations: &crate::decl::Declarations,
         files: &[(String, crate::ast::Module)],
         limits: Limits,
     ) -> Self {
         let build = build();
-        let mut key = Key::new(Kind::Interface, &build);
+        let mut key = Key::new(Kind::CheckedDeclarations, &build);
         key.0.update(&debug_digest(declarations));
         key.limits(limits);
         key.uint(files.len() as u64);
@@ -604,21 +605,41 @@ impl InterfaceKey {
         }
     }
     pub(super) fn name(&self) -> String {
-        name(&self.build, Kind::Interface, &self.key)
+        name(&self.build, Kind::CheckedDeclarations, &self.key)
     }
-    pub(super) fn load(&self, store: &dyn Store) -> Result<Interface, Miss> {
+    pub(super) fn load(
+        &self,
+        store: &dyn Store,
+    ) -> Result<CheckedDeclarations, Miss> {
         let bytes = store.get(&self.name()).ok_or(Miss::Absent)?;
-        let (payload, _) =
-            open(&bytes, Kind::Interface, &self.build, &self.key, &[])?;
-        let (interface, ..) =
-            decode::<Rc<Interface>>(payload, None).map_err(Miss::Decode)?;
-        Ok(Interface::clone(&interface))
+        let (payload, _) = open(
+            &bytes,
+            Kind::CheckedDeclarations,
+            &self.build,
+            &self.key,
+            &[],
+        )?;
+        let (checked_declarations, ..) =
+            decode::<Rc<CheckedDeclarations>>(payload, None)
+                .map_err(Miss::Decode)?;
+        Ok(CheckedDeclarations::clone(&checked_declarations))
     }
-    pub(super) fn put(&self, store: &dyn Store, interface: &Interface) {
-        let interface = Rc::new(interface.clone());
-        if let Some((payload, _)) = encode(&interface, &Side::default(), None) {
-            let (bytes, _) =
-                seal(Kind::Interface, &self.build, &self.key, &[], &payload);
+    pub(super) fn put(
+        &self,
+        store: &dyn Store,
+        checked_declarations: &CheckedDeclarations,
+    ) {
+        let checked_declarations = Rc::new(checked_declarations.clone());
+        if let Some((payload, _)) =
+            encode(&checked_declarations, &Side::default(), None)
+        {
+            let (bytes, _) = seal(
+                Kind::CheckedDeclarations,
+                &self.build,
+                &self.key,
+                &[],
+                &payload,
+            );
             store.put(&self.name(), &bytes);
         }
     }

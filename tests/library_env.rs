@@ -1,7 +1,7 @@
 use fipe::{
     admit::{
-        CheckedMachine, CheckedReport, CheckedSession, Entry, Executable,
-        Interface, Invocation, Limits as InterfaceLimits, PrepareError,
+        CheckedDeclarations, CheckedMachine, CheckedReport, CheckedSession,
+        Entry, Executable, Invocation, Limits as InterfaceLimits, PrepareError,
         ProducerLimits, Profile, ProfileLimits, RunError, RunLimits, Transport,
     },
     check,
@@ -267,19 +267,22 @@ impl Host {
 }
 
 fn profile(installed: &[&str]) -> Rc<Profile<'static, Host, Reply>> {
-    let interface =
-        Interface::check(&declarations(), &[], InterfaceLimits::default())
-            .unwrap();
+    let checked_declarations = CheckedDeclarations::check(
+        &declarations(),
+        &[],
+        InterfaceLimits::default(),
+    )
+    .unwrap();
     let entries = installed
         .iter()
         .map(|name| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|m| m.member.name == *name)
                 .unwrap();
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 |host: &mut Host, call: Invocation<'_>| {
                     host.reply(
@@ -291,7 +294,10 @@ fn profile(installed: &[&str]) -> Rc<Profile<'static, Host, Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 fn done<T>(outcome: Outcome<T>) -> T {

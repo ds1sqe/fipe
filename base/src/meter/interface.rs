@@ -39,7 +39,7 @@ pub enum Error {
     LimitExceeded { bound: Bound },
 }
 
-/// Tracks the logical costs of checking an interface, optionally against a shared run quota.
+/// Tracks the cost of checking declarations, optionally against a shared run quota.
 pub struct InterfaceMeter {
     limits: Limits,
     modules: usize,
@@ -49,7 +49,7 @@ pub struct InterfaceMeter {
     run: Option<Rc<super::RunMeter>>,
 }
 impl InterfaceMeter {
-    /// Returns the logical usage accumulated by this interface check.
+    /// Returns the charges accumulated while checking declarations.
     #[doc(hidden)]
     pub const fn usage(&self) -> Limits {
         Limits {
@@ -59,7 +59,7 @@ impl InterfaceMeter {
             work: self.work,
         }
     }
-    /// Starts an interface check with fresh counters.
+    /// Starts checking declarations with fresh counters.
     pub const fn new(limits: Limits) -> Self {
         Self {
             limits,
@@ -70,7 +70,7 @@ impl InterfaceMeter {
             run: None,
         }
     }
-    /// Starts an interface check that also charges the supplied run meter.
+    /// Starts checking declarations and also charges the supplied run meter.
     pub fn with_run(limits: Limits, run: Rc<super::RunMeter>) -> Self {
         Self {
             run: Some(run),
@@ -121,7 +121,7 @@ impl InterfaceMeter {
         })?;
         Self::count(&mut self.members, n, self.limits.members, Bound::Members)
     }
-    /// Charges interface node visits and their work.
+    /// Charges for visiting nodes while checking declarations.
     pub fn nodes(&mut self, n: usize) -> Result<(), Error> {
         self.charge_run(super::Charges {
             nodes: n,
@@ -131,7 +131,7 @@ impl InterfaceMeter {
         Self::count(&mut self.nodes, n, self.limits.nodes, Bound::Nodes)?;
         self.work(n as u64)
     }
-    /// Charges logical work to the interface and any shared run meter.
+    /// Charges this check and any shared run meter for the work.
     pub fn work(&mut self, n: u64) -> Result<(), Error> {
         self.charge_run(super::Charges {
             work: n,

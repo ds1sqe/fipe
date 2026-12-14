@@ -11,8 +11,8 @@ use crate::{
     run::Host,
 };
 use fipe_admit::admit::{
-    AcquireError, CheckedReport, Executable, Interface, Limits, PrepareError,
-    ProducerLimits, RunBound, RunError,
+    AcquireError, CheckedDeclarations, CheckedReport, Executable, Limits,
+    PrepareError, ProducerLimits, RunBound, RunError,
 };
 use fipe_ast::ast;
 use fipe_base::token::{Source, Span};
@@ -457,17 +457,20 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
         .ok_or("launch: a report without diagnostics has no executable")?;
     let (host, input) = if let Some(trace) = arguments["trace"].as_str() {
         let replay = Replay::parse(&read(Path::new(trace))?)?;
-        (Host::Replay(replay, interface(&declarations)?), None)
+        (
+            Host::Replay(replay, checked_declarations(&declarations)?),
+            None,
+        )
     } else {
         let (host, input) = live(arguments, profile)?;
-        // Legacy binds the std host's own interface, whatever `host`
-        // declared; a profile binds the declarations it checked with.
-        let interface = if profile == SourceProfile::Legacy {
-            fipe_host::interface()
+        // Legacy always binds the std host's own checked declarations.
+        // Other profiles bind the declarations used to check the program.
+        let checked_declarations = if profile == SourceProfile::Legacy {
+            fipe_host::checked_declarations()
         } else {
-            interface(&declarations)?
+            checked_declarations(&declarations)?
         };
-        (Host::Live(Box::new(host), interface), input)
+        (Host::Live(Box::new(host), checked_declarations), input)
     };
     Debuggee::new(&code, files, host, input, budget).map_err(
         |error| match error {
@@ -581,8 +584,10 @@ fn push_declarations(files: &mut Files, sources: &[(&str, &str)]) {
 }
 
 /// `declarations` as the header a profile binds.
-fn interface(declarations: &Declarations) -> Result<Interface, String> {
-    Interface::check(declarations, &[], Limits::default())
+fn checked_declarations(
+    declarations: &Declarations,
+) -> Result<CheckedDeclarations, String> {
+    CheckedDeclarations::check(declarations, &[], Limits::default())
         .map_err(|error| format!("launch: the host declarations: {error:?}"))
 }
 

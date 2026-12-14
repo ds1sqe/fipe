@@ -90,7 +90,7 @@ fn a_unit_reuses_its_entries_and_a_flipped_entry_checks_cold() {
     let counting = Counting::new(&entries);
     let (_, program) = unit.checked(Some(&counting)).unwrap();
     assert_eq!(program, unit.fingerprint);
-    drop(SourceProfile::Legacy.interface(Some(&counting)));
+    drop(SourceProfile::Legacy.checked_declarations(Some(&counting)));
     assert_eq!(counting.counts(), (4, 0, 0));
     let cold = rebuild(inner).unwrap();
     assert!(cold.entries.is_none());
@@ -128,7 +128,7 @@ fn a_standard_envelope_reuses_its_entries_without_preparing() {
     let counting = Counting::new(&entries);
     let (_, program) = envelope.checked(Some(&counting)).unwrap();
     assert_eq!(envelope.seal(program), envelope.fingerprint);
-    drop(SourceProfile::Standard.interface(Some(&counting)));
+    drop(SourceProfile::Standard.checked_declarations(Some(&counting)));
     assert_eq!(counting.counts(), (4, 0, 0));
     assert_eq!(
         shown(&rebuild(&bytes).unwrap()),

@@ -3,10 +3,10 @@ use crate::typed::contract::SourceContract;
 use crate::{ast, decl::Declarations};
 use alloc::{rc::Rc, string::String, vec::Vec};
 
-/// An owned checked source catalog. Catalog indices are local selectors, never
-/// portable identities, provider membership, transport support or permission.
+/// Checked source declarations and their local selectors. A selector
+/// alone establishes no portable identity, handler, transport or permission.
 #[derive(Clone, Debug)]
-pub struct Interface {
+pub struct CheckedDeclarations {
     #[doc(hidden)]
     pub members: Rc<crate::typed::contract::Contracts>,
     #[doc(hidden)]
@@ -14,7 +14,7 @@ pub struct Interface {
     #[doc(hidden)]
     pub checked: Rc<Vec<crate::typed::DeclaredExpression>>,
 }
-impl Interface {
+impl CheckedDeclarations {
     /// Check original source signatures without invoking any Fipe or Host code.
     /// Supplied files provide ordinary in-memory name/type context.
     ///
@@ -32,11 +32,11 @@ impl Interface {
     pub fn members(&self) -> &[Rc<SourceContract>] {
         &self.members
     }
-    /// The member at `selector` as a [`ProviderMember`] an
-    /// `admit::Entry` can be built for, or `None` when it is out of
-    /// range, written Fipe code, or not from a Host or `commands` module.
+    /// Select the external declaration for an `admit::Entry`. Returns
+    /// `None` for an out-of-range selector, a written Fipe body or a
+    /// member outside a host or `commands` module.
     #[must_use]
-    pub fn provider(&self, selector: usize) -> Option<ProviderMember> {
+    pub fn declaration(&self, selector: usize) -> Option<CheckedDeclaration> {
         let source = self.members.get(selector)?;
         let projection = self.projections.get(selector)?;
         let bindable = source.member.provider
@@ -45,7 +45,7 @@ impl Interface {
                 crate::resolve::Origin::Host(_)
                     | crate::resolve::Origin::Commands
             );
-        bindable.then(|| ProviderMember {
+        bindable.then(|| CheckedDeclaration {
             selector,
             contract: Self {
                 members: Rc::new(crate::typed::contract::Contracts(
@@ -79,22 +79,22 @@ impl Interface {
     }
 }
 
-/// One provider member of the [`Interface`] it came from.
+/// One external declaration selected from [`CheckedDeclarations`].
 ///
-/// It holds its selector there and its full declared contract, ranges and
-/// `where` refinements included. Only [`Interface::provider`] makes one, so
-/// an `admit::Entry` built for it records exactly the member it
-/// serves.
+/// Only [`CheckedDeclarations::declaration`] constructs this value.
+/// It keeps the original selector and the full declared contract,
+/// including ranges and `where` refinements, so an `admit::Entry`
+/// records exactly which declaration it serves.
 #[derive(Clone, Debug)]
-pub struct ProviderMember {
+pub struct CheckedDeclaration {
     selector: usize,
     /// A one-member catalog of this member's projection, compared with
     /// `infer::interface::corresponding`, the checker's own comparison.
     #[doc(hidden)]
-    pub contract: Interface,
+    pub contract: CheckedDeclarations,
 }
-impl ProviderMember {
-    /// The member's index in the `members()` of the interface it came from.
+impl CheckedDeclaration {
+    /// The selector indexes `members()` in the original checked declarations.
     #[must_use]
     pub const fn selector(&self) -> usize {
         self.selector

@@ -8,9 +8,9 @@
 //! globals, lines, charges and [`RunView`]).
 use crate::replay::Replay;
 use fipe_admit::admit::{
-    AcquireError, CallId, CheckedMachine, Entry, Executable, InputDescriptor,
-    Interface, Invocation, Profile, ProfileLimits, RunError, RunLimits,
-    RunView, Transport,
+    AcquireError, CallId, CheckedDeclarations, CheckedMachine, Entry,
+    Executable, InputDescriptor, Invocation, Profile, ProfileLimits, RunError,
+    RunLimits, RunView, Transport,
 };
 use fipe_embed::embed::Reply;
 use fipe_hir::hir;
@@ -246,12 +246,12 @@ pub fn begin(
     budget: Option<u64>,
 ) -> Result<Box<dyn Run>, AcquireError<String>> {
     match host {
-        Host::Replay(replay, interface) => {
-            let profile = replay_profile(interface)?;
+        Host::Replay(replay, checked_declarations) => {
+            let profile = replay_profile(checked_declarations)?;
             hosted(code, profile, replay, input, budget)
         }
-        Host::Live(live, interface) => {
-            let profile = fipe_host::Host::profile(interface)?;
+        Host::Live(live, checked_declarations) => {
+            let profile = fipe_host::Host::profile(checked_declarations)?;
             hosted(code, profile, *live, input, budget)
         }
     }
@@ -259,12 +259,10 @@ pub fn begin(
 
 /// Who answers a launched program's host calls.
 pub enum Host {
-    /// A trace, under the interface of the declarations the program was
-    /// checked against.
-    Replay(Replay, Interface),
-    /// The std host on this machine, bound over the interface of its
-    /// source profile.
-    Live(Box<fipe_host::Host>, Interface),
+    /// A trace and the declarations checked for the program.
+    Replay(Replay, CheckedDeclarations),
+    /// The local std host and the checked declarations for its source profile.
+    Live(Box<fipe_host::Host>, CheckedDeclarations),
 }
 
 fn hosted<H: Answers>(
@@ -295,15 +293,14 @@ fn hosted<H: Answers>(
     }))
 }
 
-/// The replay profile: an entry for every provider member of
-/// `interface`, each answering its call with the trace's next recorded
-/// reply, or with the replay's failure when the trace records another
-/// call or none.
+/// Build a replay entry for each external declaration in
+/// `checked_declarations`. Each entry answers with the next recorded
+/// reply. Replay fails if the trace names another call or has ended.
 fn replay_profile(
-    interface: Interface,
+    checked_declarations: CheckedDeclarations,
 ) -> Result<Profile<'static, Replay, Reply>, RunError> {
-    let entries = (0..interface.members().len())
-        .filter_map(|selector| interface.provider(selector))
+    let entries = (0..checked_declarations.members().len())
+        .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|member| {
             Entry::new(
                 member,
@@ -320,5 +317,5 @@ fn replay_profile(
             )
         })
         .collect();
-    Profile::new(interface, entries, ProfileLimits::default())
+    Profile::new(checked_declarations, entries, ProfileLimits::default())
 }

@@ -1,5 +1,6 @@
 use fipe_admit::admit::{
-    Entry, Interface, Invocation, Profile, ProfileLimits, RunError, Transport,
+    CheckedDeclarations, Entry, Invocation, Profile, ProfileLimits, RunError,
+    Transport,
 };
 use fipe_base::token;
 use fipe_embed::embed::Reply;
@@ -67,12 +68,12 @@ struct Answers {
 }
 type Hosted = Repl<Answers>;
 
-/// An entry for every provider member, each giving the answer set.
+/// Each external declaration gets an entry that returns the configured answer.
 fn answers(
-    interface: Interface,
+    checked_declarations: CheckedDeclarations,
 ) -> Result<Profile<'static, Answers, Reply>, RunError> {
-    let entries = (0..interface.members().len())
-        .filter_map(|selector| interface.provider(selector))
+    let entries = (0..checked_declarations.members().len())
+        .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|member| {
             Entry::new(member, Transport::Value, |host: &mut Answers, call| {
                 host.calls += 1;
@@ -80,7 +81,7 @@ fn answers(
             })
         })
         .collect();
-    Profile::new(interface, entries, ProfileLimits::default())
+    Profile::new(checked_declarations, entries, ProfileLimits::default())
 }
 fn hosted() -> Hosted {
     Repl::with_host(Answers::default(), answers)
@@ -937,8 +938,7 @@ fn inline_doc_does_not_hold_next_line() {
 #[test]
 fn raw_quote_scans_new_lines_only() {
     let mut repl = Repl::new();
-    // A session's first line builds its interface once; that is not
-    // what this measures.
+    // The first line checks the declarations once, outside this measurement.
     test_feed(&mut repl, b"warm = 1\n\n");
     let start = std::time::Instant::now();
     test_feed(&mut repl, b"x = '\n");
@@ -3342,12 +3342,12 @@ impl ResourceOwnerPump {
             other => panic!("unexpected {other}"),
         }
     }
-    /// The owner's entry for every provider member.
+    /// The owner's entry for each external declaration.
     fn profile(
-        interface: Interface,
+        checked_declarations: CheckedDeclarations,
     ) -> Result<Profile<'static, Self, Reply>, RunError> {
-        let entries = (0..interface.members().len())
-            .filter_map(|selector| interface.provider(selector))
+        let entries = (0..checked_declarations.members().len())
+            .filter_map(|selector| checked_declarations.declaration(selector))
             .map(|member| {
                 Entry::new(
                     member,
@@ -3356,7 +3356,7 @@ impl ResourceOwnerPump {
                 )
             })
             .collect();
-        Profile::new(interface, entries, ProfileLimits::default())
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
     }
 }
 type Owned = Repl<ResourceOwnerPump>;
@@ -3704,12 +3704,14 @@ std::thread_local! {
 }
 /// [`answers`] without `pong`, counting how often it is built.
 fn without_pong(
-    interface: Interface,
+    checked_declarations: CheckedDeclarations,
 ) -> Result<Profile<'static, Answers, Reply>, RunError> {
     BUILT.set(BUILT.get() + 1);
-    let entries = (0..interface.members().len())
-        .filter(|selector| interface.members()[*selector].member.name != "pong")
-        .filter_map(|selector| interface.provider(selector))
+    let entries = (0..checked_declarations.members().len())
+        .filter(|selector| {
+            checked_declarations.members()[*selector].member.name != "pong"
+        })
+        .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|member| {
             Entry::new(member, Transport::Value, |host: &mut Answers, call| {
                 host.calls += 1;
@@ -3717,7 +3719,7 @@ fn without_pong(
             })
         })
         .collect();
-    Profile::new(interface, entries, ProfileLimits::default())
+    Profile::new(checked_declarations, entries, ProfileLimits::default())
 }
 
 /// A host reload builds a new session, machine and profile over the new

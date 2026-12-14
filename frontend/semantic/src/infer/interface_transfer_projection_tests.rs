@@ -1,6 +1,6 @@
 use super::*;
 use crate::codec::{Codec, Reader, Writer};
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::meter::{
     transfer::{TransferError, TransferLimits, TransferMeter},
     RunBound, RunError,
@@ -16,7 +16,8 @@ fn stored_atoms_decode_on_first_use_as_they_were_built() {
         )
         .unwrap();
     let built =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
     let mut writer = Writer::new();
     built.projections.put(&mut writer);
     let bytes = writer.finish().unwrap();
@@ -47,20 +48,21 @@ fn actual_projection_copy_has_exact_bound_and_same_correspondence() {
     declarations
         .module("io", "pub good: Integer -> Integer")
         .unwrap();
-    let interface =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
-    assert_eq!(interface.projections.len(), 1);
-    let source = &interface.projections[0];
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
+    assert_eq!(checked_declarations.projections.len(), 1);
+    let source = &checked_declarations.projections[0];
     let mut measured = TransferMeter::new(TransferLimits::default()).unwrap();
     let copied = source.transfer_copy(&mut measured).unwrap();
     let required = measured.finish().run.nodes;
-    let restored = Interface {
-        members: Rc::clone(&interface.members),
+    let restored = CheckedDeclarations {
+        members: Rc::clone(&checked_declarations.members),
         projections: Rc::new(vec![copied]),
-        checked: Rc::clone(&interface.checked),
+        checked: Rc::clone(&checked_declarations.checked),
     };
     restored
-        .compatible(&interface, &[0], Limits::default())
+        .compatible(&checked_declarations, &[0], Limits::default())
         .unwrap();
     for nodes in [required, required - 1] {
         let mut limits = TransferLimits::default();

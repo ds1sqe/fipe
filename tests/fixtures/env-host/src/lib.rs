@@ -5,7 +5,7 @@ extern crate alloc;
 use alloc::{rc::Rc, vec, vec::Vec};
 use fipe::{
     admit::{
-        CheckedMachine, Entry, Executable, Interface, Invocation, Limits,
+        CheckedMachine, Entry, Executable, CheckedDeclarations, Invocation, Limits,
         ProducerLimits, Profile, ProfileLimits, RunError, RunLimits, Transport,
     },
     check,
@@ -255,25 +255,25 @@ pub fn run(
     installed: &[&str],
     code: &Executable,
 ) -> Result<Value, RunError> {
-    let interface =
-        Interface::check(&declarations(), &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations(), &[], Limits::default()).unwrap();
     let entries = installed
         .iter()
         .map(|name| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|m| m.member.name == *name)
                 .unwrap();
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 |host: &mut Environment<'_>, call| host.reply(&call),
             )
         })
         .collect();
     let profile =
-        Profile::new(interface, entries, ProfileLimits::default()).unwrap();
+        Profile::new(checked_declarations, entries, ProfileLimits::default()).unwrap();
     let mut machine = CheckedMachine::new(Rc::new(profile), Some(10_000_000));
     let limits = RunLimits::default();
     let mut outcome = machine.run(code, limits)?;

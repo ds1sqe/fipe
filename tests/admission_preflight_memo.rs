@@ -3,7 +3,7 @@ mod common;
 
 use fipe::{
     admit::{
-        CheckedMachine, CheckedSession, Entry, Executable, Interface,
+        CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
         Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunBound,
         RunError, RunLimits, Transport,
     },
@@ -23,12 +23,12 @@ fn header() -> Declarations {
 }
 
 fn profile() -> Rc<Profile<'static, (), Reply>> {
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
-    let entries = (0..interface.members().len())
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
+    let entries = (0..checked_declarations.members().len())
         .map(|index| {
             Entry::new(
-                interface.provider(index).unwrap(),
+                checked_declarations.declaration(index).unwrap(),
                 Transport::Value,
                 |(): &mut (), _: Invocation<'_>| {
                     panic!("the fold has no Host calls")
@@ -36,7 +36,10 @@ fn profile() -> Rc<Profile<'static, (), Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 fn entries(show: bool, n: usize) -> Vec<String> {
@@ -203,22 +206,23 @@ fn stored_folds_keep_result_and_vm_fuel_on_all_four_paths() {
 
 #[test]
 fn stored_callable_fold_still_refuses_a_later_missing_member() {
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
-    let good = interface
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
+    let good = checked_declarations
         .members()
         .iter()
         .position(|member| member.member.name == "good")
         .unwrap();
     let entries = vec![Entry::new(
-        interface.provider(good).unwrap(),
+        checked_declarations.declaration(good).unwrap(),
         Transport::Value,
         |(): &mut (), _: Invocation<'_>| -> Reply {
             panic!("proof must refuse before Host entry")
         },
     )];
     let profile = Rc::new(
-        Profile::new(interface, entries, ProfileLimits::default()).unwrap(),
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
     );
     let mut machine = CheckedMachine::new(profile, None);
     let mut source = CheckedSession::new(

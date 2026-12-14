@@ -349,9 +349,9 @@ fn a_query_is_metered_and_refused_at_the_producer_limits() {
     assert_eq!(session.source(), "");
 }
 
-/// Change a setting between lines: the next line equals that of a fresh
-/// session built with the new setting over the same earlier lines, its
-/// charges included, so the interface cache reads neither setting.
+/// Change a setting between lines and compare with a fresh session that
+/// used the new setting throughout. Equal results and charges show that
+/// the checked declarations cache depends on neither setting.
 fn twin_after_setting(
     first: check::Options,
     second: check::Options,

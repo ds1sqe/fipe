@@ -563,11 +563,11 @@ fn shared_program_tags() {
     .unwrap();
     let code = &executable.0;
     let catalog = &code.catalog;
-    let interface = &catalog.interface;
-    assert_eq!(node_tag!(interface.members), 0x09);
-    assert_eq!(node_tag!(interface.projections), 0x0a);
-    assert_eq!(node_tag!(interface.checked), 0x0b);
-    assert_eq!(node_tag!(catalog.interface), 0x08);
+    let checked_declarations = &catalog.checked_declarations;
+    assert_eq!(node_tag!(checked_declarations.members), 0x09);
+    assert_eq!(node_tag!(checked_declarations.projections), 0x0a);
+    assert_eq!(node_tag!(checked_declarations.checked), 0x0b);
+    assert_eq!(node_tag!(catalog.checked_declarations), 0x08);
     assert_eq!(node_tag!(catalog.tables), 0x0c);
     assert_eq!(node_tag!(code.catalog), 0x0d);
     assert_eq!(node_tag!(code.owner), 0x0e);

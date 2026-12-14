@@ -76,7 +76,7 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
     assert_eq!(stepped.charged(), control.charged());
     let profile = Rc::new(
         Profile::new(
-            (*code.0.catalog.interface).clone(),
+            (*code.0.catalog.checked_declarations).clone(),
             Vec::<super::super::super::profile::Entry<'_, (), ()>>::new(),
             ProfileLimits::default(),
         )
@@ -359,16 +359,20 @@ fn actual_composite_default_specializes_each_generic_written_value_initializer()
     let selector = code
         .0
         .catalog
-        .interface
+        .checked_declarations
         .members()
         .iter()
         .position(|source| source.member.name == "make")
         .unwrap();
     let profile = Rc::new(
         Profile::new(
-            (*code.0.catalog.interface).clone(),
+            (*code.0.catalog.checked_declarations).clone(),
             alloc::vec![super::super::super::profile::Entry::new(
-                code.0.catalog.interface.provider(selector).unwrap(),
+                code.0
+                    .catalog
+                    .checked_declarations
+                    .declaration(selector)
+                    .unwrap(),
                 super::super::super::profile::Transport::Value,
                 |(): &mut (), _| ()
             )],
@@ -604,7 +608,7 @@ fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
         let selector = code
             .0
             .catalog
-            .interface
+            .checked_declarations
             .members()
             .iter()
             .position(|source| {
@@ -617,9 +621,13 @@ fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
             .unwrap();
         let profile = Rc::new(
             Profile::new(
-                (*code.0.catalog.interface).clone(),
+                (*code.0.catalog.checked_declarations).clone(),
                 alloc::vec![Entry::new(
-                    code.0.catalog.interface.provider(selector).unwrap(),
+                    code.0
+                        .catalog
+                        .checked_declarations
+                        .declaration(selector)
+                        .unwrap(),
                     Transport::Value,
                     |(): &mut (), _| ()
                 )],

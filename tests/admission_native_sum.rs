@@ -5,9 +5,9 @@ mod common;
 
 use common::replies::{checked, legacy};
 use fipe::admit::{
-    CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
-    Limits, ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
-    Transport,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
+    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
+    RunLimits, Transport,
 };
 use fipe::{
     check,
@@ -31,15 +31,15 @@ fn header() -> Declarations {
 }
 
 fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
-    let selector = interface
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
+    let selector = checked_declarations
         .members()
         .iter()
         .position(|m| m.member.name == "good")
         .unwrap();
     let entry = Entry::new(
-        interface.provider(selector).unwrap(),
+        checked_declarations.declaration(selector).unwrap(),
         Transport::Value,
         |calls: &mut Vec<String>, call: Invocation<'_>| {
             calls.push("good".into());
@@ -47,7 +47,12 @@ fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
         },
     );
     Rc::new(
-        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap(),
+        Profile::new(
+            checked_declarations,
+            vec![entry],
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     )
 }
 

@@ -12,7 +12,7 @@ use core::cell::Cell;
 use fipe::{
     admit::{
         CheckedMachine, CheckedReport, CheckedSession, Entry as Handler,
-        Interface, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
+        CheckedDeclarations, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
         RunLimits, Transport,
     },
     check,
@@ -243,18 +243,17 @@ fn declarations() -> Declarations {
     declarations
 }
 
-/// The Kernel's handler table. The interface and every entry come from the
-/// same declarations here; `Profile::new` refuses an entry built for another
-/// interface's member.
+/// Build every entry in the Kernel's handler table from the same checked
+/// declarations. `Profile::new` refuses an entry for a different member.
 fn profile(
     members: &[(&'static str, &'static str)],
 ) -> Rc<Profile<'static, Kernel, Result<Value, String>>> {
-    let interface = Interface::check(&declarations(), &[], Limits::default())
+    let checked_declarations = CheckedDeclarations::check(&declarations(), &[], Limits::default())
         .expect("checked header");
     let entries = members
         .iter()
         .map(|&(namespace, label)| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|source| {
@@ -262,7 +261,7 @@ fn profile(
                         && source.member.origin
                             == fipe::resolve::Origin::Host(namespace.into())
                 })
-                .and_then(|selector| interface.provider(selector))
+                .and_then(|selector| checked_declarations.declaration(selector))
                 .expect("declared provider member");
             Handler::new(
                 selector,
@@ -279,7 +278,7 @@ fn profile(
         })
         .collect();
     Rc::new(
-        Profile::new(interface, entries, ProfileLimits::default())
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
             .expect("valid profile"),
     )
 }

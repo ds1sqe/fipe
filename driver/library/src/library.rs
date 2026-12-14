@@ -48,8 +48,8 @@ pub struct Source<'a> {
 /// Prepare the `std` root with [`prepare`]. The independent [`path::SOURCES`]
 /// and [`json::SOURCES`] profiles remain available; do not concatenate them,
 /// because each supplies its own `std` facade. Preparation performs no I/O or
-/// initialization, and correspondence derives from the same parsed sources,
-/// without a separately supplied `.fipei` interface.
+/// initialization. It checks correspondence using the same parsed sources,
+/// without a separate `.fipei` file.
 pub const SOURCES: &[Source<'static>] = &[
     Source {
         name: "std",
@@ -112,8 +112,8 @@ pub enum Error {
 ///
 /// This checks source against the supplied declarations; it does not initialize
 /// modules, invoke providers, grant authority or admit a different Host profile.
-/// No separately supplied interface is accepted, so interface correspondence
-/// derives from the same parsed bytes. `.fipei` transport is a separate contract.
+/// Correspondence is checked from the same parsed bytes. This API accepts
+/// no separate `.fipei` file. Its transport is a separate contract.
 ///
 /// # Errors
 /// Returns a typed refusal for invalid/duplicate identities, missing or cyclic

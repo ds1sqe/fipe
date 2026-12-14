@@ -1,6 +1,6 @@
 //! Immutable binding of source selectors to the actual dispatch closures.
 use super::{ProfileLimits, RunError};
-use crate::infer::catalog::{Interface, ProviderMember};
+use crate::infer::catalog::{CheckedDeclaration, CheckedDeclarations};
 use crate::meter::RunMeter;
 use crate::{
     hir,
@@ -129,19 +129,18 @@ impl Invocation<'_> {
     }
 }
 
-/// One handler, built for exactly one [`ProviderMember`].
+/// A handler and the [`CheckedDeclaration`] it serves.
 ///
-/// It records that member's full declared contract, so [`Profile::new`]
-/// places it only where the profile's interface has the same member with
-/// the same contract.
+/// [`Profile::new`] uses the full declared contract to check that the
+/// same member occupies this selector in the checked declarations.
 pub struct Entry<'binding, H, R> {
-    member: ProviderMember,
+    member: CheckedDeclaration,
     transport: Transport,
     handler: Box<Handler<'binding, H, R>>,
 }
 impl<'binding, H, R> Entry<'binding, H, R> {
     pub fn new(
-        member: ProviderMember,
+        member: CheckedDeclaration,
         transport: Transport,
         handler: impl for<'call> Fn(&mut H, Invocation<'call>) -> R + 'binding,
     ) -> Self {
@@ -151,7 +150,7 @@ impl<'binding, H, R> Entry<'binding, H, R> {
             handler: Box::new(handler),
         }
     }
-    /// The member's selector in the interface it was built for.
+    /// The member's selector in the original checked declarations.
     #[must_use]
     pub const fn selector(&self) -> usize {
         self.member.selector()
@@ -169,22 +168,21 @@ impl<'binding, H, R> Entry<'binding, H, R> {
 /// Membership proof and dispatch use the same immutable entry table.
 /// A binding may borrow a specific native Provider and its code owner.
 pub struct Profile<'binding, H, R> {
-    pub(crate) interface: Interface,
+    pub(crate) checked_declarations: CheckedDeclarations,
     entries: Vec<Entry<'binding, H, R>>,
 }
 impl<'binding, H, R> Profile<'binding, H, R> {
-    /// A profile binding each entry to the provider member of `interface`
-    /// it was built for.
+    /// Build a profile from entries whose selectors and contracts match
+    /// `checked_declarations`.
     ///
     /// # Errors
     ///
-    /// `InvalidProfile` when the member at an entry's selector in
-    /// `interface` is not a host provider, or is not the member the entry
-    /// was built for with the same declared contract, ranges and `where`
-    /// refinements included; `DuplicateEntry` when two entries share a
-    /// selector; or a limit error when the entries exceed `limits`.
+    /// `InvalidProfile` if a selector fails to identify the same external
+    /// declaration of a host or `commands` module, including its ranges and
+    /// `where` refinements. Two entries with the same selector give
+    /// `DuplicateEntry`. Exceeding `limits` gives a limit error.
     pub fn new(
-        interface: Interface,
+        checked_declarations: CheckedDeclarations,
         entries: Vec<Entry<'binding, H, R>>,
         limits: ProfileLimits,
     ) -> Result<Self, RunError> {
@@ -195,7 +193,7 @@ impl<'binding, H, R> Profile<'binding, H, R> {
             meter.members(1)?;
             let selector = entry.selector();
             let invalid = || RunError::InvalidProfile { selector };
-            let member = interface
+            let member = checked_declarations
                 .members()
                 .get(selector)
                 .filter(|source| source.member.provider)
@@ -210,7 +208,7 @@ impl<'binding, H, R> Profile<'binding, H, R> {
             // The same complete source comparison dispatch uses to map a
             // required member to its profile selector.
             match crate::infer::interface::corresponding(
-                &interface,
+                &checked_declarations,
                 &entry.member.contract,
                 0,
                 super::Limits {
@@ -235,7 +233,10 @@ impl<'binding, H, R> Profile<'binding, H, R> {
                 }
             }
         }
-        Ok(Self { interface, entries })
+        Ok(Self {
+            checked_declarations,
+            entries,
+        })
     }
     #[doc(hidden)]
     pub fn entry(
@@ -268,8 +269,8 @@ impl<'binding, H, R> Profile<'binding, H, R> {
         Ok(true)
     }
     #[must_use]
-    pub const fn interface(&self) -> &Interface {
-        &self.interface
+    pub const fn checked_declarations(&self) -> &CheckedDeclarations {
+        &self.checked_declarations
     }
 }
 

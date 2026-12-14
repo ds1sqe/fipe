@@ -4,7 +4,7 @@ use fipe_admit::admit::{
 };
 use fipe_check::check;
 use fipe_embed::embed::{Outcome, Reply};
-use fipe_host::{declarations, interface, Host, Policy};
+use fipe_host::{checked_declarations, declarations, Host, Policy};
 use fipe_host_runner::{load, load_checked, HostRun};
 use fipe_session::session::Session;
 use fipe_vm::vm::Machine;
@@ -332,7 +332,7 @@ fn run(
         )
         .unwrap();
         let mut machine = CheckedMachine::new(
-            Rc::new(Host::profile(interface()).unwrap()),
+            Rc::new(Host::profile(checked_declarations()).unwrap()),
             Some(10_000_000),
         );
         for entry in entries {

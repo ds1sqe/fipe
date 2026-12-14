@@ -1,7 +1,7 @@
-//! The producer's state: its catalogs, contracts, interface, code and
+//! The producer's catalogs, contracts, checked declarations, code and
 //! resource cache.
 use super::{stamps, Export, FreshStamps, Import, Owner, Product, Result};
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::meter::transfer::invalid;
 use alloc::{rc::Rc, vec::Vec};
 
@@ -36,7 +36,7 @@ impl Product for crate::typed::contract::Contracts {
     }
 }
 
-product_struct!(FrozenInterface, Interface, {
+product_struct!(FrozenCheckedDeclarations, CheckedDeclarations, {
     members: Rc<crate::typed::contract::Contracts>,
     projections: Rc<Vec<crate::infer::interface::Projection>>,
     checked: Rc<Vec<crate::typed::DeclaredExpression>>,
@@ -45,7 +45,7 @@ product_struct!(FrozenInterface, Interface, {
 pub struct FrozenCatalog {
     pub(super) tables:
         <Rc<core::cell::RefCell<crate::hir::Tables>> as Product>::Owned,
-    interface: <Rc<Interface> as Product>::Owned,
+    checked_declarations: <Rc<CheckedDeclarations> as Product>::Owned,
     prelude_selectors: <Vec<Option<usize>> as Product>::Owned,
     pub(super) generations:
         <crate::admit::producer::Generations as Product>::Owned,
@@ -53,7 +53,7 @@ pub struct FrozenCatalog {
 }
 crate::codec::codec_struct!(FrozenCatalog {
     tables,
-    interface,
+    checked_declarations,
     prelude_selectors,
     generations,
     revision
@@ -63,7 +63,7 @@ impl Product for crate::admit::producer::Catalog {
     fn freeze(&self, out: &mut Export<'_>) -> Result<Self::Owned> {
         Ok(FrozenCatalog {
             tables: self.tables.freeze(out)?,
-            interface: self.interface.freeze(out)?,
+            checked_declarations: self.checked_declarations.freeze(out)?,
             prelude_selectors: self.prelude_selectors.freeze(out)?,
             generations: self.generations.freeze(out)?,
             revision: self.revision.freeze(out)?,
@@ -75,8 +75,10 @@ impl Product for crate::admit::producer::Catalog {
                 &mut value.tables,
                 input,
             )?;
-        let interface =
-            <Rc<Interface> as Product>::thaw(&mut value.interface, input)?;
+        let checked_declarations = <Rc<CheckedDeclarations> as Product>::thaw(
+            &mut value.checked_declarations,
+            input,
+        )?;
         let prelude_selectors = <Vec<Option<usize>> as Product>::thaw(
             &mut value.prelude_selectors,
             input,
@@ -88,7 +90,7 @@ impl Product for crate::admit::producer::Catalog {
         let revision = u64::thaw(&mut value.revision, input)?;
         Self::transfer_reconstruct(
             tables,
-            interface,
+            checked_declarations,
             prelude_selectors,
             generations,
             revision,
@@ -101,12 +103,13 @@ impl Product for crate::admit::producer::Catalog {
     ) -> Result<()> {
         visit(None)?;
         visit(Some(value.tables.0))?;
-        visit(Some(value.interface.0))
+        visit(Some(value.checked_declarations.0))
     }
     fn remap(value: &mut Self::Owned, indexes: &[usize]) -> Result<()> {
         value.tables.0 = *indexes.get(value.tables.0).ok_or_else(invalid)?;
-        value.interface.0 =
-            *indexes.get(value.interface.0).ok_or_else(invalid)?;
+        value.checked_declarations.0 = *indexes
+            .get(value.checked_declarations.0)
+            .ok_or_else(invalid)?;
         Ok(())
     }
     fn release(self) {
@@ -118,7 +121,7 @@ pub struct FrozenProducer {
     latest: <Option<Rc<crate::admit::producer::Catalog>> as Product>::Owned,
     pub(super) next_revision: u64,
     pub(super) next_generation: u64,
-    intrinsics: <Rc<Interface> as Product>::Owned,
+    intrinsics: <Rc<CheckedDeclarations> as Product>::Owned,
     canonical: <crate::decl::Declarations as Product>::Owned,
 }
 crate::codec::codec_struct!(FrozenProducer {
@@ -146,8 +149,10 @@ impl Product for crate::admit::producer::Producer {
                 &mut value.latest,
                 input,
             )?;
-        let intrinsics =
-            <Rc<Interface> as Product>::thaw(&mut value.intrinsics, input)?;
+        let intrinsics = <Rc<CheckedDeclarations> as Product>::thaw(
+            &mut value.intrinsics,
+            input,
+        )?;
         let mut canonical = Owner::new(crate::decl::Declarations::thaw(
             &mut value.canonical,
             input,

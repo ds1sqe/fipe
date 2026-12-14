@@ -1,8 +1,8 @@
 //! Whole-run re-proofs preserve the constructor facts that admitted the run.
 use fipe::admit::{
-    CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
-    Limits, ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
-    Transport,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
+    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
+    RunLimits, Transport,
 };
 use fipe::{
     check,
@@ -20,18 +20,18 @@ fn header() -> Declarations {
 }
 
 fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
     let entries = ["good", "keepr", "boxed"]
         .into_iter()
         .map(|name| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|m| m.member.name == name)
                 .unwrap();
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 if name == "boxed" {
                     Transport::Scalar
                 } else {
@@ -48,7 +48,10 @@ fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 fn line(session: &mut CheckedSession, text: &str) -> Executable {
@@ -205,18 +208,19 @@ fn counting_reply(
 fn later_runs_and_profile_reloads_collect_fresh_entry_facts() {
     let limits = RunLimits::default();
     let reload = || {
-        let interface =
-            Interface::check(&header(), &[], Limits::default()).unwrap();
+        let checked_declarations =
+            CheckedDeclarations::check(&header(), &[], Limits::default())
+                .unwrap();
         let entries = ["good", "keepr", "echo"]
             .into_iter()
             .map(|name| {
-                let selector = interface
+                let selector = checked_declarations
                     .members()
                     .iter()
                     .position(|m| m.member.name == name)
                     .unwrap();
                 Entry::new(
-                    interface.provider(selector).unwrap(),
+                    checked_declarations.declaration(selector).unwrap(),
                     Transport::Value,
                     move |calls: &mut Vec<String>, call: Invocation<'_>| {
                         counting_reply(name, &call.arguments()[0], calls)
@@ -225,7 +229,12 @@ fn later_runs_and_profile_reloads_collect_fresh_entry_facts() {
             })
             .collect();
         Rc::new(
-            Profile::new(interface, entries, ProfileLimits::default()).unwrap(),
+            Profile::new(
+                checked_declarations,
+                entries,
+                ProfileLimits::default(),
+            )
+            .unwrap(),
         )
     };
     let mut producer = session();

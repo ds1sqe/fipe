@@ -859,11 +859,10 @@ impl Store for Embedded<'_> {
 
 /// The bytes an executable carries with cache entries.
 ///
-/// They are `inner`, a unit's or an envelope's encoding, after
-/// [`ENTRIES_MAGIC`], then the entries `recorded` holds and the one of
-/// the interface `profile`'s std host binds, by name. Startup reuses
-/// them where its own check would compute the same entries, and checks
-/// cold where it would not.
+/// After [`ENTRIES_MAGIC`] comes `inner`, the encoding of a unit or
+/// envelope. The named cache entries follow, including those in
+/// `recorded` and the checked declarations for `profile`. Startup reuses
+/// each matching entry and checks cold on a miss.
 #[must_use]
 pub fn embedded(
     inner: &[u8],
@@ -871,7 +870,7 @@ pub fn embedded(
     recorded: Recorded,
 ) -> Vec<u8> {
     // Checked for the entry it puts.
-    drop(profile.interface(Some(&recorded)));
+    drop(profile.checked_declarations(Some(&recorded)));
     let entries = recorded.0.into_inner();
     let mut out = ENTRIES_MAGIC.to_vec();
     bytes(&mut out, inner);
@@ -925,10 +924,9 @@ fn entries(bytes: &[u8]) -> Result<(&[u8], Option<Embedded<'_>>), Error> {
 
 /// A program an executable carries, rebuilt.
 ///
-/// It is the checked code; the join that code emits, which the
-/// generated code was lowered from; the profile whose host runs it; the
-/// source of each namespace a Fault may name; and the cache entries
-/// the executable carries, which bound its host's interface.
+/// This holds the checked code, the join used to generate native code,
+/// the source profile, the sources a Fault may name and the executable's
+/// cache entries, including the host's checked declarations.
 pub struct Rebuilt<'a> {
     pub code: Executable,
     /// The join, sharing the code's tables: read it only while `code`

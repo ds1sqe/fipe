@@ -7,7 +7,7 @@
 //! and a stored callable returned by an arm stays refused.
 
 use fipe::admit::{
-    CheckedMachine, Entry, Executable, Interface, Invocation, Limits,
+    CheckedDeclarations, CheckedMachine, Entry, Executable, Invocation, Limits,
     ProducerLimits, Profile, ProfileLimits, RunError, RunLimits, Transport,
 };
 use fipe::{
@@ -48,18 +48,18 @@ fn answer(name: &str, arguments: &[Value]) -> Reply {
 }
 
 fn profile() -> Rc<Profile<'static, Vec<&'static str>, Reply>> {
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
     let entries = BOUND
         .iter()
         .map(|&name| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|source| source.member.name == name)
                 .unwrap();
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |calls: &mut Vec<&'static str>, call: Invocation<'_>| {
                     calls.push(name);
@@ -68,7 +68,10 @@ fn profile() -> Rc<Profile<'static, Vec<&'static str>, Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 fn script(text: &str) -> Executable {

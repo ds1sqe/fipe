@@ -3,7 +3,7 @@ use crate::admit::{
     CheckedSession, Limits, ProducerLimits, ProfileLimits, RunLimits,
     TransferLimits,
 };
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 
 fn prove(
     machine: &CheckedMachine<'_, (), ()>,
@@ -168,7 +168,8 @@ fn actual_root_input_proof_supports_generics_and_checks_later_coverage() {
     let declarations = crate::decl::Declarations::new();
     let profile = Rc::new(
         Profile::<(), ()>::new(
-            Interface::check(&declarations, &[], Limits::default()).unwrap(),
+            CheckedDeclarations::check(&declarations, &[], Limits::default())
+                .unwrap(),
             Vec::new(),
             ProfileLimits::default(),
         )
@@ -334,14 +335,17 @@ fn imported_root_refuses_uncovered_reply_before_publishing_it() {
     let gives = Rc::new(core::cell::Cell::new(0));
     let echoes = Rc::new(core::cell::Cell::new(0));
     let binding = |callback: Option<Value>| {
-        let interface =
-            Interface::check(&declarations, &[], Limits::default()).unwrap();
+        let checked_declarations =
+            CheckedDeclarations::check(&declarations, &[], Limits::default())
+                .unwrap();
         let mut entries = Vec::new();
-        for (selector, member) in interface.members().iter().enumerate() {
+        for (selector, member) in
+            checked_declarations.members().iter().enumerate()
+        {
             if member.member.name == "echo" {
                 let count = Rc::clone(&echoes);
                 entries.push(Entry::new(
-                    interface.provider(selector).unwrap(),
+                    checked_declarations.declaration(selector).unwrap(),
                     Transport::Value,
                     move |&mut (), call: Invocation<'_>| {
                         count.set(count.get() + 1);
@@ -352,7 +356,7 @@ fn imported_root_refuses_uncovered_reply_before_publishing_it() {
                 let count = Rc::clone(&gives);
                 let callback = callback.clone();
                 entries.push(Entry::new(
-                    interface.provider(selector).unwrap(),
+                    checked_declarations.declaration(selector).unwrap(),
                     Transport::Value,
                     move |&mut (), _: Invocation<'_>| {
                         count.set(count.get() + 1);
@@ -372,7 +376,12 @@ fn imported_root_refuses_uncovered_reply_before_publishing_it() {
             }
         }
         Rc::new(
-            Profile::new(interface, entries, ProfileLimits::default()).unwrap(),
+            Profile::new(
+                checked_declarations,
+                entries,
+                ProfileLimits::default(),
+            )
+            .unwrap(),
         )
     };
     let mut source = CheckedSession::new(

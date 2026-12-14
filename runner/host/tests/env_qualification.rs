@@ -93,7 +93,7 @@ fn repeated(body: &str, times: usize) -> Executable {
 fn profile() -> Rc<Profile<'static, Host, Reply>> {
     thread_local! {
         static PROFILE: Rc<Profile<'static, Host, Reply>> = Rc::new(
-            Host::profile(SourceProfile::Standard.interface(None)).unwrap(),
+            Host::profile(SourceProfile::Standard.checked_declarations(None)).unwrap(),
         );
     }
     PROFILE.with(Rc::clone)

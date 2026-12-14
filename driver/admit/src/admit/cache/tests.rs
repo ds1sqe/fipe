@@ -6,7 +6,7 @@ use crate::admit::{
     Limits, ProducerLimits,
 };
 use crate::codec::{self, Codec, DecodeError, Reader, Writer};
-use crate::{decl::Declarations, infer::catalog::Interface};
+use crate::{decl::Declarations, infer::catalog::CheckedDeclarations};
 use alloc::{
     boxed::Box,
     rc::Rc,
@@ -58,8 +58,12 @@ fn entries(
     let warnings = report.warnings().to_vec();
     let executable = report.into_executable().unwrap();
     let code = Rc::clone(&executable.0);
-    let (context, base) =
-        encode(&code.catalog.interface, &Side::default(), Some(&base)).unwrap();
+    let (context, base) = encode(
+        &code.catalog.checked_declarations,
+        &Side::default(),
+        Some(&base),
+    )
+    .unwrap();
     let side = Side {
         totals: code.charges,
         warnings,
@@ -78,7 +82,7 @@ fn entries(
 
 struct Decoded {
     producer: Rc<Producer>,
-    context: Rc<Interface>,
+    context: Rc<CheckedDeclarations>,
     code: Rc<Code>,
     side: Side,
     base: Base,
@@ -88,7 +92,8 @@ fn decoded(entries: &Entries) -> Decoded {
     let (producer, _, base) =
         decode::<Rc<Producer>>(&entries.producer, None).unwrap();
     let (context, _, base) =
-        decode::<Rc<Interface>>(&entries.context, Some(&base)).unwrap();
+        decode::<Rc<CheckedDeclarations>>(&entries.context, Some(&base))
+            .unwrap();
     let (code, side, base) =
         decode::<Rc<Code>>(&entries.script, Some(&base)).unwrap();
     Decoded {
@@ -106,7 +111,7 @@ fn assert_round_trip(entries: &Entries) {
     let decoded = decoded(entries);
     assert!(Rc::ptr_eq(&decoded.code.owner, &decoded.producer));
     assert!(Rc::ptr_eq(
-        &decoded.code.catalog.interface,
+        &decoded.code.catalog.checked_declarations,
         &decoded.context
     ));
     assert!(Rc::ptr_eq(
@@ -186,7 +191,8 @@ fn corrupt_truncated_and_foreign_entries_refuse() {
     let entries = entries(&declarations, source, "main", files);
     let (_, _, base) = decode::<Rc<Producer>>(&entries.producer, None).unwrap();
     let (_, _, base) =
-        decode::<Rc<Interface>>(&entries.context, Some(&base)).unwrap();
+        decode::<Rc<CheckedDeclarations>>(&entries.context, Some(&base))
+            .unwrap();
     for end in 0..entries.script.len() {
         assert!(
             decode::<Rc<Code>>(&entries.script[..end], Some(&base)).is_err(),
@@ -362,12 +368,16 @@ fn measure_entries_against_the_gates() {
             digest = (digest ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
         }
     };
-    let interface = Rc::new(
-        Interface::check(&declarations, &[], Limits::default()).unwrap(),
+    let checked_declarations = Rc::new(
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap(),
     );
-    let (std_bytes, _) = encode(&interface, &Side::default(), None).unwrap();
+    let (std_bytes, _) =
+        encode(&checked_declarations, &Side::default(), None).unwrap();
     hash(&std_bytes);
-    let std_ms = time(9, || decode::<Rc<Interface>>(&std_bytes, None).unwrap());
+    let std_ms = time(9, || {
+        decode::<Rc<CheckedDeclarations>>(&std_bytes, None).unwrap()
+    });
     println!(
         "std interface: {} bytes, decode {std_ms:.2} ms",
         std_bytes.len()
@@ -430,17 +440,19 @@ fn measure_entries_against_the_gates() {
         let (_, _, base) =
             decode::<Rc<Producer>>(&entries.producer, None).unwrap();
         let context_ms = time(9, || {
-            decode::<Rc<Interface>>(&entries.context, Some(&base)).unwrap()
+            decode::<Rc<CheckedDeclarations>>(&entries.context, Some(&base))
+                .unwrap()
         });
         let context_bytes_ms = time(9, || {
-            Graph::<Ref<Interface>>::decode::<Side>(
+            Graph::<Ref<CheckedDeclarations>>::decode::<Side>(
                 &entries.context,
                 base.len(),
             )
             .unwrap()
         });
         let (_, _, base) =
-            decode::<Rc<Interface>>(&entries.context, Some(&base)).unwrap();
+            decode::<Rc<CheckedDeclarations>>(&entries.context, Some(&base))
+                .unwrap();
         let script_ms = time(9, || {
             decode::<Rc<Code>>(&entries.script, Some(&base)).unwrap()
         });
@@ -461,8 +473,11 @@ fn measure_entries_against_the_gates() {
     for (name, entries) in &rows {
         let (_, _, producer) =
             decode::<Rc<Producer>>(&entries.producer, None).unwrap();
-        let (_, _, base) =
-            decode::<Rc<Interface>>(&entries.context, Some(&producer)).unwrap();
+        let (_, _, base) = decode::<Rc<CheckedDeclarations>>(
+            &entries.context,
+            Some(&producer),
+        )
+        .unwrap();
         let step = if *name == "hello" { 1 } else { 97 };
         for end in (0..entries.script.len()).step_by(step) {
             prefixes += 1;
@@ -479,7 +494,7 @@ fn measure_entries_against_the_gates() {
             let step = hello.context.len() / 1000;
             for end in (0..hello.context.len()).step_by(step) {
                 prefixes += 1;
-                assert!(decode::<Rc<Interface>>(
+                assert!(decode::<Rc<CheckedDeclarations>>(
                     &hello.context[..end],
                     Some(&producer)
                 )
@@ -507,8 +522,11 @@ fn measure_entries_against_the_gates() {
                     let (_, _, producer_base) =
                         decode::<Rc<Producer>>(producer, None).unwrap();
                     let (_, _, context_base) =
-                        decode::<Rc<Interface>>(context, Some(&producer_base))
-                            .unwrap();
+                        decode::<Rc<CheckedDeclarations>>(
+                            context,
+                            Some(&producer_base),
+                        )
+                        .unwrap();
                     flips_shard(producer, 10_000, (shard, shards), |bytes| {
                         accepted[0] += usize::from(
                             decode::<Rc<Producer>>(bytes, None).is_ok(),
@@ -516,7 +534,7 @@ fn measure_entries_against_the_gates() {
                     });
                     flips_shard(context, 10_000, (shard, shards), |bytes| {
                         accepted[1] += usize::from(
-                            decode::<Rc<Interface>>(
+                            decode::<Rc<CheckedDeclarations>>(
                                 bytes,
                                 Some(&producer_base),
                             )
@@ -549,7 +567,7 @@ fn measure_entries_against_the_gates() {
 // The store path. Entries are written by `check_script_cached` and
 // `admit::check_cached` into an in-memory store that counts puts.
 
-use super::{InterfaceKey, Keys, Kind, Miss, Store};
+use super::{CheckedDeclarationsKey, Keys, Kind, Miss, Store};
 use crate::admit::{CheckedReport, PrepareError, RunLimits};
 use crate::codec::sha256;
 use alloc::{collections::BTreeMap, format};
@@ -697,11 +715,12 @@ fn run(
     crate::embed::Outcome<Result<crate::value::Value, crate::vm::Fault>>,
     crate::admit::RunError,
 > {
-    let interface =
-        Interface::check(declarations, &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(declarations, &[], Limits::default())
+            .unwrap();
     let profile: crate::admit::Profile<'static, (), crate::embed::Reply> =
         crate::admit::Profile::new(
-            interface,
+            checked_declarations,
             Vec::new(),
             crate::admit::ProfileLimits::default(),
         )
@@ -1136,7 +1155,8 @@ fn interface_entries_hit_and_refuse_corruption() {
             .unwrap(),
     )];
     let plain =
-        Interface::check(&declarations, &files, Limits::default()).unwrap();
+        CheckedDeclarations::check(&declarations, &files, Limits::default())
+            .unwrap();
     let store = Memory::default();
     let check = || {
         crate::admit::check_cached(
@@ -1147,10 +1167,10 @@ fn interface_entries_hit_and_refuse_corruption() {
         )
         .unwrap()
     };
-    // Compared in the narrowed form an entry keeps: the decoded interface
-    // drops documentation and comments that nothing checked reads.
-    let narrowed = |interface: Interface| {
-        encode(&Rc::new(interface), &Side::default(), None)
+    // Compare the stored form. Decoded declarations omit documentation and
+    // comments that the checker never reads.
+    let narrowed = |checked_declarations: CheckedDeclarations| {
+        encode(&Rc::new(checked_declarations), &Side::default(), None)
             .unwrap()
             .0
     };
@@ -1162,7 +1182,8 @@ fn interface_entries_hit_and_refuse_corruption() {
     assert_eq!(hit.members().len(), cold.members().len());
     assert!(narrowed(cold) == expected, "cold differs");
     assert!(narrowed(hit) == expected, "hit differs");
-    let key = InterfaceKey::new(&declarations, &files, Limits::default());
+    let key =
+        CheckedDeclarationsKey::new(&declarations, &files, Limits::default());
     let good = store.snapshot();
     store.edit(&key.name(), |bytes| {
         let last = bytes.len() - 1;
@@ -1180,7 +1201,12 @@ fn interface_entries_hit_and_refuse_corruption() {
         .unwrap(),
     )];
     assert_ne!(
-        InterfaceKey::new(&declarations, &documented, Limits::default()).name(),
+        CheckedDeclarationsKey::new(
+            &declarations,
+            &documented,
+            Limits::default()
+        )
+        .name(),
         key.name()
     );
 }

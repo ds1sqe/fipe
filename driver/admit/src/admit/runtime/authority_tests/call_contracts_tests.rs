@@ -14,20 +14,21 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
     ) -> Rc<Profile<'static, usize, usize>> {
         let mut declarations = crate::decl::Declarations::new();
         declarations.module("host", declaration).unwrap();
-        let interface = crate::infer::catalog::Interface::check(
-            &declarations,
-            &[],
-            Limits::default(),
-        )
-        .unwrap();
-        let selector = interface
+        let checked_declarations =
+            crate::infer::catalog::CheckedDeclarations::check(
+                &declarations,
+                &[],
+                Limits::default(),
+            )
+            .unwrap();
+        let selector = checked_declarations
             .members()
             .iter()
             .position(|source| source.member.name == "echo");
         let mut entries = Vec::new();
         if installed {
             entries.push(Entry::new(
-                interface.provider(selector.unwrap()).unwrap(),
+                checked_declarations.declaration(selector.unwrap()).unwrap(),
                 transport,
                 |count: &mut usize, _| {
                     *count += 1;
@@ -36,7 +37,12 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
             ));
         }
         Rc::new(
-            Profile::new(interface, entries, ProfileLimits::default()).unwrap(),
+            Profile::new(
+                checked_declarations,
+                entries,
+                ProfileLimits::default(),
+            )
+            .unwrap(),
         )
     }
     let available = profile(
@@ -103,12 +109,14 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
     }
     let (declaration, selector) = bindings.hosts[0];
     assert_eq!(
-        available.interface().members()[selector].member.name,
+        available.checked_declarations().members()[selector]
+            .member
+            .name,
         "echo"
     );
     let original = source_selector(
-        &report.executable().unwrap().0.catalog.interface,
-        &available.interface().members()[selector],
+        &report.executable().unwrap().0.catalog.checked_declarations,
+        &available.checked_declarations().members()[selector],
         &setup,
         Locator::default(),
     );
@@ -238,22 +246,23 @@ fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
     use super::super::super::profile::{Entry, Transport};
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("host", "pub echo: a -> a").unwrap();
-    let interface = crate::infer::catalog::Interface::check(
-        &declarations,
-        &[],
-        Limits::default(),
-    )
-    .unwrap();
-    let selector = interface
+    let checked_declarations =
+        crate::infer::catalog::CheckedDeclarations::check(
+            &declarations,
+            &[],
+            Limits::default(),
+        )
+        .unwrap();
+    let selector = checked_declarations
         .members()
         .iter()
         .position(|source| source.member.name == "echo")
         .unwrap();
     let profile = Rc::new(
         Profile::new(
-            interface.clone(),
+            checked_declarations.clone(),
             Vec::<Entry<'_, (), ()>>::from([Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Scalar,
                 |(), _| (),
             )]),
@@ -361,7 +370,12 @@ fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
         assert_eq!(owner.machine.charged(), 0);
     }
     owner.profile = Rc::new(
-        Profile::new(interface, Vec::new(), ProfileLimits::default()).unwrap(),
+        Profile::new(
+            checked_declarations,
+            Vec::new(),
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     );
     let prepared = owner
         .prepare_code(retained.as_ref().unwrap(), &meter())

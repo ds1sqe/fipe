@@ -1,5 +1,5 @@
-//! Checking declarations into an interface: each member's source contract, the
-//! checked expressions, and the projection each member gets.
+//! Check declarations and collect the checked expressions, source contracts
+//! and projections for their members.
 use super::{
     invalid,
     preflight::preflight_context,
@@ -11,7 +11,8 @@ use crate::{
     ast::{self, Entry, ExprKind, ItemKind, TypeId},
     decl::{Declarations, Declared, Kind, Namespace},
     infer::{
-        catalog::Interface, declare::check_declarations, last, lower, Infer,
+        catalog::CheckedDeclarations, declare::check_declarations, last, lower,
+        Infer,
     },
     meter::interface::{Error, InterfaceMeter, Limits},
     resolve::{self, sources::SourceContext, Origin, Resolved},
@@ -27,7 +28,7 @@ pub fn check(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
     limits: Limits,
-) -> Result<Interface, Error> {
+) -> Result<CheckedDeclarations, Error> {
     check_mode(declarations, SourceContext::raw(files), limits, false, None)
 }
 
@@ -38,7 +39,7 @@ pub fn check_context_bounded(
     context: SourceContext<'_>,
     limits: Limits,
     run: Rc<crate::meter::RunMeter>,
-) -> Result<Interface, Error> {
+) -> Result<CheckedDeclarations, Error> {
     check_mode(declarations, context, limits, true, Some(run))
 }
 
@@ -48,7 +49,7 @@ fn check_mode(
     limits: Limits,
     capture_intrinsics: bool,
     run: Option<Rc<crate::meter::RunMeter>>,
-) -> Result<Interface, Error> {
+) -> Result<CheckedDeclarations, Error> {
     let mut probes = Probes::default();
     check_with(
         declarations,
@@ -67,7 +68,7 @@ pub(super) fn check_with(
     capture_intrinsics: bool,
     run: Option<Rc<crate::meter::RunMeter>>,
     probes: &mut Probes,
-) -> Result<Interface, Error> {
+) -> Result<CheckedDeclarations, Error> {
     let files = context.files;
     let mut meter = run.map_or_else(
         || InterfaceMeter::new(limits),
@@ -252,9 +253,12 @@ impl<'a> Checking<'a> {
         }
     }
 
-    /// Projects each source contract with its own projector and builds the
-    /// interface.
-    fn project(mut self, probes: &mut Probes) -> Result<Interface, Error> {
+    /// Build the checked declarations with a separate projector for each
+    /// source contract.
+    fn project(
+        mut self,
+        probes: &mut Probes,
+    ) -> Result<CheckedDeclarations, Error> {
         let mut projections = Vec::new();
         for source in &self.sources {
             self.meter.work(self.checked.len() as u64)?;
@@ -286,7 +290,7 @@ impl<'a> Checking<'a> {
         {
             probes.usage = Some(self.meter.usage());
         }
-        Ok(Interface {
+        Ok(CheckedDeclarations {
             members: Rc::new(crate::typed::contract::Contracts(self.sources)),
             projections: Rc::new(projections),
             checked: Rc::new(self.checked),

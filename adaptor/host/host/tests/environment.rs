@@ -15,7 +15,7 @@ mod e2a {
         ArgsError, EnvGrants, EnvScope, Environment, Host, Policy, MAX_ARGS,
         MAX_ARGS_BYTES, MAX_ARG_BYTES, MAX_CWD_SCALARS,
     };
-    use fipe_host_contract::{declarations, Interface};
+    use fipe_host_contract::{declarations, CheckedDeclarations};
     use fipe_lex::lex::lex;
     use fipe_library::library::{self, env, Limits, Prepared};
     use fipe_parse::parse::parse;
@@ -81,10 +81,13 @@ mod e2a {
             "{:?}",
             report.diagnostics()
         );
-        let interface =
-            Interface::check(&declarations(), &[], InterfaceLimits::default())
-                .unwrap();
-        let profile = Rc::new(Host::profile(interface).unwrap());
+        let checked_declarations = CheckedDeclarations::check(
+            &declarations(),
+            &[],
+            InterfaceLimits::default(),
+        )
+        .unwrap();
+        let profile = Rc::new(Host::profile(checked_declarations).unwrap());
         let mut machine = CheckedMachine::new(profile, FUEL);
         let limits = RunLimits::default();
         let mut outcome = machine

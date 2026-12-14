@@ -8,7 +8,7 @@ use fipe_base::meter::{interface::Limits as InterfaceLimits, ProfileLimits};
 use fipe_host_contract::declarations;
 use fipe_host_contract::{
     profile::{Entry as Handler, Profile, Transport},
-    Interface,
+    CheckedDeclarations,
 };
 use fipe_semantic::decl::Declarations;
 use fipe_semantic::resolve;
@@ -211,10 +211,13 @@ pub(super) fn profile(
     declarations: &Declarations,
     selection: &Selection<'_>,
 ) -> Rc<WorkProfile> {
-    let interface =
-        Interface::check(declarations, &[], InterfaceLimits::default())
-            .unwrap();
-    let entries = interface
+    let checked_declarations = CheckedDeclarations::check(
+        declarations,
+        &[],
+        InterfaceLimits::default(),
+    )
+    .unwrap();
+    let entries = checked_declarations
         .members()
         .iter()
         .enumerate()
@@ -240,7 +243,7 @@ pub(super) fn profile(
                 return None;
             }
             Some(Handler::new(
-                interface.provider(selector)?,
+                checked_declarations.declaration(selector)?,
                 Transport::Value,
                 move |(), #[allow(unused_mut, unused_variables)] mut call| {
                     Call {
@@ -280,7 +283,10 @@ pub(super) fn profile(
             ))
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 #[cfg(test)]

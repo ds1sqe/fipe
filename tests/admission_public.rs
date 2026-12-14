@@ -1,9 +1,9 @@
 //! The guarded runtime through public paths only, as an embedder sees it.
 
 use fipe::admit::{
-    CallId, CheckedMachine, CheckedSession, Dispatched, Entry, Executable,
-    Interface, Invocation, Limits, ProducerLimits, Profile, ProfileLimits,
-    RunError, RunLimits, Transport,
+    CallId, CheckedDeclarations, CheckedMachine, CheckedSession, Dispatched,
+    Entry, Executable, Invocation, Limits, ProducerLimits, Profile,
+    ProfileLimits, RunError, RunLimits, Transport,
 };
 use fipe::{
     check,
@@ -27,18 +27,18 @@ fn header() -> Declarations {
 }
 
 fn profile(names: &[&str]) -> Rc<Profile<'static, Counter, Reply>> {
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
     let entries = names
         .iter()
         .map(|name| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|source| source.member.name == *name)
                 .unwrap();
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Scalar,
                 |host: &mut Counter, call: Invocation<'_>| {
                     assert!(call.arguments().len() <= 1);
@@ -48,7 +48,10 @@ fn profile(names: &[&str]) -> Rc<Profile<'static, Counter, Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 fn compile(session: &mut CheckedSession, text: &str) -> Executable {

@@ -1,6 +1,6 @@
 use fipe::{
     admit::{
-        CheckedMachine, CheckedSession, Entry, Executable, Interface,
+        CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
         Invocation, Limits as InterfaceLimits, ProducerLimits, Profile,
         ProfileLimits, RunError, RunLimits, Transport,
     },
@@ -60,19 +60,22 @@ fn profile(
     declarations: &Declarations,
     names: &[&str],
 ) -> Rc<Profile<'static, usize, Reply>> {
-    let interface =
-        Interface::check(declarations, &[], InterfaceLimits::default())
-            .unwrap();
+    let checked_declarations = CheckedDeclarations::check(
+        declarations,
+        &[],
+        InterfaceLimits::default(),
+    )
+    .unwrap();
     let entries = names
         .iter()
         .map(|name| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|member| member.member.name == *name)
                 .unwrap();
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 |calls: &mut usize, _: Invocation<'_>| {
                     *calls += 1;
@@ -81,7 +84,10 @@ fn profile(
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 fn integer(n: i128) -> String {
@@ -167,7 +173,8 @@ fn declaration_order_and_exact_source_closure() {
         reversed.module(name, text).unwrap();
     }
     files(&reversed);
-    Interface::check(&reversed, &[], InterfaceLimits::default()).unwrap();
+    CheckedDeclarations::check(&reversed, &[], InterfaceLimits::default())
+        .unwrap();
     let declarations = declarations();
     assert_eq!(
         declarations

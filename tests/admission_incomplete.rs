@@ -9,9 +9,9 @@
 //! as the ordinary Machine.
 
 use fipe::admit::{
-    CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
-    Limits, ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
-    Transport,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
+    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
+    RunLimits, Transport,
 };
 use fipe::{
     check,
@@ -49,18 +49,19 @@ fn profile_of(
     module: &str,
     names: &[&'static str],
 ) -> Rc<Profile<'static, Host, Reply>> {
-    let interface =
-        Interface::check(&header(module), &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&header(module), &[], Limits::default())
+            .unwrap();
     let entries = names
         .iter()
         .map(|&name| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|source| source.member.name == name)
                 .unwrap();
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |host: &mut Host, call: Invocation<'_>| {
                     host.calls.push(name);
@@ -69,7 +70,10 @@ fn profile_of(
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 fn compile(module: &str, text: &str) -> Executable {

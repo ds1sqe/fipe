@@ -1,6 +1,6 @@
 use super::*;
 use crate::admit::{Limits, PrepareError, ProducerLimits};
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use alloc::format;
 
 /// Ten steps: plain lines, a diagnostic, and a file reply that changes
@@ -31,13 +31,13 @@ fn session(limits: ProducerLimits) -> CheckedSession {
 fn forget(session: &CheckedSession) {
     *session.owner.remembered.borrow_mut() = None;
 }
-fn remembered(session: &CheckedSession) -> Option<Rc<Interface>> {
+fn remembered(session: &CheckedSession) -> Option<Rc<CheckedDeclarations>> {
     session
         .owner
         .remembered
         .borrow()
         .as_ref()
-        .map(|entry| Rc::clone(&entry.interface))
+        .map(|entry| Rc::clone(&entry.checked_declarations))
 }
 fn compared(session: &CheckedSession) -> (Vec<String>, Vec<(usize, bool)>) {
     session.owner.remembered.borrow().as_ref().map_or_else(
@@ -188,15 +188,21 @@ fn remembered_interface_and_comparisons_match_rebuilding_every_step() {
         );
         assert_eq!(warm.source.source(), cold.source.source());
         let interface = remembered(&warm).unwrap();
-        // A cold executable's catalog holds the interface its step just
-        // built; other steps compare against a fresh build here.
+        // A cold executable keeps the declarations its step just checked.
+        // For other steps, check them again here for comparison.
         if let (Some(hot), Some(rebuilt_executable)) =
             (hot.executable(), rebuilt_report.executable())
         {
-            assert!(Rc::ptr_eq(&hot.0.catalog.interface, &interface));
+            assert!(Rc::ptr_eq(
+                &hot.0.catalog.checked_declarations,
+                &interface
+            ));
             assert_eq!(
-                format!("{:?}", hot.0.catalog.interface),
-                format!("{:?}", rebuilt_executable.0.catalog.interface)
+                format!("{:?}", hot.0.catalog.checked_declarations),
+                format!(
+                    "{:?}",
+                    rebuilt_executable.0.catalog.checked_declarations
+                )
             );
             assert_eq!(
                 *hot.0.catalog.tables.borrow(),
@@ -230,7 +236,7 @@ fn remembered_interface_and_comparisons_match_rebuilding_every_step() {
 }
 /// Every remembered comparison is the verdict a fresh comparison gives.
 fn comparisons_match_fresh_ones(warm: &CheckedSession) {
-    let interface = remembered(warm).unwrap();
+    let checked_declarations = remembered(warm).unwrap();
     let (builtins, declarations) = compared(warm);
     assert!(!builtins.is_empty());
     assert!(!declarations.is_empty());
@@ -239,7 +245,7 @@ fn comparisons_match_fresh_ones(warm: &CheckedSession) {
         crate::infer::interface::compatible_builtin_type(
             warm.source.admission_declarations(),
             SourceContext::raw(warm.source.admission_files()),
-            &interface,
+            &checked_declarations,
             &warm.owner.canonical,
             intrinsics,
             label,
@@ -272,7 +278,7 @@ fn comparisons_match_fresh_ones(warm: &CheckedSession) {
             context
                 .compare_declaration(
                     warm.source.admission_declarations(),
-                    &interface,
+                    &checked_declarations,
                     &declaration,
                 )
                 .unwrap(),
@@ -410,9 +416,9 @@ fn a_recalling_line_is_refused_wherever_its_rebuilding_twin_is() {
         .preparation_charges();
     assert!(hit.nodes <= miss.nodes && hit.edges <= miss.edges);
     assert!(hit.members <= miss.members && hit.work < miss.work);
-    // Below the recalling line's own charge in any counter, both the
-    // recalling and the rebuilding line are refused, and neither changes
-    // the session or the remembered interface.
+    // Below the cost of reuse in any counter, both reuse and a fresh
+    // check must fail. Neither may change the session or its cached
+    // declarations.
     let full = ProducerLimits::default();
     for (bound, limits) in [
         (
@@ -606,9 +612,9 @@ fn repeated_comparisons_in_one_attempt_are_each_charged() {
     );
 }
 
-/// Verdicts kept against another interface are never used: a planted
-/// entry whose interface is not this attempt's, with every Prelude
-/// verdict false, leaves the line admitted.
+/// A cached verdict applies only to the declarations it was checked
+/// against. Plant false Prelude verdicts for other declarations and
+/// verify that the line is still admitted.
 #[test]
 fn verdicts_against_another_interface_are_ignored() {
     let mut session = session(ProducerLimits::default());
@@ -632,7 +638,7 @@ fn verdicts_against_another_interface_are_ignored() {
             crate::parse::parse(crate::lex::lex("pub z = 1")).unwrap(),
         )],
         limits: Limits::default(),
-        interface: Rc::clone(&other),
+        checked_declarations: Rc::clone(&other),
         compared: Compared {
             builtins: BTreeSet::new(),
             declarations: (0..count).map(|index| (index, false)).collect(),
@@ -645,7 +651,7 @@ fn verdicts_against_another_interface_are_ignored() {
     assert!(verdicts.iter().any(|(_, verdict)| *verdict));
 }
 
-/// Only comparisons against the attempt's own interface are staged.
+/// Only comparisons against this attempt's checked declarations are staged.
 #[test]
 fn only_comparisons_against_the_own_interface_are_staged() {
     let session = session(ProducerLimits::default());

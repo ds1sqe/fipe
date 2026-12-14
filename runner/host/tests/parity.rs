@@ -315,7 +315,7 @@ fn script_fuel(
         .unwrap()
         .into_executable()
         .unwrap();
-        let profile = Host::profile(fipe_host::interface()).unwrap();
+        let profile = Host::profile(fipe_host::checked_declarations()).unwrap();
         let mut machine = CheckedMachine::new(std::rc::Rc::new(profile), None);
         let limits = RunLimits::default();
         let mut outcome = machine

@@ -7,7 +7,7 @@ use super::{
     },
     CallId, CheckedMachine, RunError,
 };
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::{
     admit::{
         producer::Executable,
@@ -387,18 +387,21 @@ fn shared_dag(depth: usize, leaf: Value) -> (String, Value) {
 fn dag_profile(dag: &str, tree: Value) -> Rc<Profile<'static, Host, Reply>> {
     let mut modules = ALL.to_vec();
     modules.push(("dag", dag));
-    let interface =
-        Interface::check(&declarations(&modules), &[], Limits::default())
-            .unwrap();
+    let checked_declarations = CheckedDeclarations::check(
+        &declarations(&modules),
+        &[],
+        Limits::default(),
+    )
+    .unwrap();
     let selector = |name: &str| {
-        interface
+        checked_declarations
             .members()
             .iter()
             .position(|source| {
                 source.member.name == name
                     && source.member.origin != crate::resolve::Origin::Prelude
             })
-            .and_then(|selector| interface.provider(selector))
+            .and_then(|selector| checked_declarations.declaration(selector))
             .unwrap()
     };
     let entries = vec![
@@ -431,7 +434,10 @@ fn dag_profile(dag: &str, tree: Value) -> Rc<Profile<'static, Host, Reply>> {
             move |_: &mut Host, _| Reply::Value(Ok(tree.clone())),
         ),
     ];
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 /// Serve every request of `outcome`, replying with `limits`; Limit
 /// refusals are returned, any panic fails the test.

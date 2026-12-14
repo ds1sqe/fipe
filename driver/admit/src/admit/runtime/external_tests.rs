@@ -3,7 +3,7 @@
 //! into `dispatch_external`. Results, refusals and the handler's view of
 //! each call equal `run_with_input_from` on the same profile.
 use super::{test_host::declarations, CheckedMachine, ExternalCall, RunError};
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::{
     admit::{
         profile::{Entry, Invocation, Profile, Transport},
@@ -77,7 +77,7 @@ fn sleep(clock: &mut Clock, call: Invocation<'_>) -> Reply {
 }
 
 fn profile(registered: &[&str]) -> Rc<Profile<'static, Clock, Reply>> {
-    let interface = Interface::check(
+    let checked_declarations = CheckedDeclarations::check(
         &declarations(crate::library::time::DECLARATIONS),
         &[],
         Limits::default(),
@@ -86,7 +86,7 @@ fn profile(registered: &[&str]) -> Rc<Profile<'static, Clock, Reply>> {
     let entries = registered
         .iter()
         .map(|name| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|source| source.member.name == *name)
@@ -97,7 +97,7 @@ fn profile(registered: &[&str]) -> Rc<Profile<'static, Clock, Reply>> {
                 other => panic!("no handler implements {other}"),
             };
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |clock: &mut Clock, call| {
                     clock.seen.push((
@@ -111,7 +111,10 @@ fn profile(registered: &[&str]) -> Rc<Profile<'static, Clock, Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 fn code(source: &str) -> Executable {

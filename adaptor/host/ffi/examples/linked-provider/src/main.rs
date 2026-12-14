@@ -1,7 +1,7 @@
-//! Explicit linked scalar providers: offline interface pairing is Host policy.
+//! The host pairs linked scalar providers with their declarations offline.
 use fipe::{
     admit::{
-        CheckedMachine, Executable, Interface, Limits, ProducerLimits, Profile,
+        CheckedMachine, Executable, CheckedDeclarations, Limits, ProducerLimits, Profile,
         ProfileLimits, RunLimits,
     },
     check,
@@ -74,12 +74,12 @@ fn execute(provider: &Provider<'_>, source: &str, bound: &[&str]) -> Result<Valu
     provider
         .register(&mut declarations)
         .map_err(|error| error.to_string())?;
-    let interface = Interface::check(&declarations, &[], Limits::default())
+    let checked_declarations = CheckedDeclarations::check(&declarations, &[], Limits::default())
         .map_err(|error| format!("interface: {error:?}"))?;
     let entries = provider
-        .bind(&interface, bound)
+        .bind(&checked_declarations, bound)
         .map_err(|error| error.to_string())?;
-    let profile = Profile::new(interface, entries, ProfileLimits::default())
+    let profile = Profile::new(checked_declarations, entries, ProfileLimits::default())
         .map_err(|error| format!("profile: {error:?}"))?;
     let report = Executable::check_script(
         source,

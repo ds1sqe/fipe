@@ -16,7 +16,7 @@ use fipe_base::meter::interface;
 use fipe_embed::embed::Request;
 use fipe_hir::hir::{Tables, Type};
 use fipe_host_contract::profile::{Entry, Invocation, Transport};
-use fipe_host_contract::Interface;
+use fipe_host_contract::CheckedDeclarations;
 use fipe_semantic::{
     decl::{self, Declarations},
     resolve::Origin,
@@ -182,16 +182,16 @@ impl<'a> Provider<'a> {
         )
     }
 
-    /// Bind each named member of this provider's module to an admission
-    /// [`Entry`] of `interface`. Each entry's handler borrows this exact
-    /// provider, so a run admitted against it is served by this descriptor;
-    /// the `H` passed to `CheckedMachine::dispatch` is ignored, so another
-    /// provider of the same Rust type cannot serve it. Each entry records
-    /// its member's full declared contract, refinements included, so
-    /// `Profile::new` refuses it before any run unless the profile's
-    /// interface has the same member and contract at its selector: a
-    /// reordered interface, another module, arity, scalar type tag or only a
-    /// range (`U8` instead of `Integer`) is refused before any callback.
+    /// Build an admission [`Entry`] for each named external declaration of
+    /// this provider's module in `checked_declarations`. Each handler
+    /// borrows this provider and ignores the `H` passed to
+    /// `CheckedMachine::dispatch`. A different provider of the same Rust
+    /// type cannot serve the call.
+    ///
+    /// `Profile::new` checks the full declaration at the entry's selector
+    /// before any callback runs. It refuses a change of member, module,
+    /// arity or scalar type tag, even a change in range alone (such as
+    /// `U8` in place of `Integer`).
     /// Each entry also keeps the label, module and scalar tags of its member
     /// and refuses any other call with [`Error::Mismatch`] before the
     /// callback runs; `Profile::new` makes that guard unreachable, and it
@@ -202,21 +202,22 @@ impl<'a> Provider<'a> {
     /// Dynamic unloading is not qualified.
     ///
     /// # Errors
-    /// A name that is not a provider member of this module in `interface`,
-    /// a name given twice, a member whose contract differs from this
-    /// provider's declarations, or a parameter or result type outside the
-    /// scalar ABI. Nothing is bound and no callback runs on error.
+    /// Returns an error if a name is repeated or does not select an
+    /// external declaration of this module, if the declaration differs
+    /// from the provider's, or if a parameter or result falls outside the
+    /// scalar ABI. An error leaves nothing bound and calls no callback.
     pub fn bind<'p, H: 'p>(
         &'p self,
-        interface: &Interface,
+        checked_declarations: &CheckedDeclarations,
         members: &[&str],
     ) -> Result<Vec<Binding<'p, H>>, Error> {
         let mut own = Declarations::new();
         self.register(&mut own)?;
-        let own = Interface::check(&own, &[], interface::Limits::default())
-            .map_err(|_| {
-                Error::Contract("provider declarations do not check")
-            })?;
+        let own =
+            CheckedDeclarations::check(&own, &[], interface::Limits::default())
+                .map_err(|_| {
+                    Error::Contract("provider declarations do not check")
+                })?;
         if members
             .iter()
             .enumerate()
@@ -228,7 +229,7 @@ impl<'a> Provider<'a> {
         members
             .iter()
             .map(|name| {
-                let mut found = interface
+                let mut found = checked_declarations
                     .members()
                     .iter()
                     .enumerate()
@@ -240,17 +241,17 @@ impl<'a> Provider<'a> {
                             && member.name == *name
                     })
                     .map(|(selector, _)| selector);
-                let (Some(provider), None) = (
-                    found.next().and_then(|selector| interface.provider(selector)),
+                let (Some(declaration), None) = (
+                    found.next().and_then(|selector| checked_declarations.declaration(selector)),
                     found.next(),
                 ) else {
                     return Err(Error::Contract(
                         "selected member is not one provider member",
                     ));
                 };
-                let selector = provider.selector();
+                let selector = declaration.selector();
                 own.compatible(
-                    interface,
+                    checked_declarations,
                     &[selector],
                     interface::Limits::default(),
                 )
@@ -260,9 +261,9 @@ impl<'a> Provider<'a> {
                     )
                 })?;
                 let tags =
-                    scalar_scheme(&interface.members()[selector].scheme)?;
+                    scalar_scheme(&checked_declarations.members()[selector].scheme)?;
                 let member = (*name).to_owned();
-                Ok(Entry::new(provider, Transport::Scalar, move |_: &mut H, call| {
+                Ok(Entry::new(declaration, Transport::Scalar, move |_: &mut H, call| {
                     // Any declaration `signature` refuses (another module,
                     // a type outside the scalar ABI) is not the bound member.
                     let bound = self

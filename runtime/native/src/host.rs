@@ -70,10 +70,9 @@ pub enum Host {
 }
 
 impl Host {
-    /// The pipe on fds 3 and 4, opened through `/dev/fd`, or, when fd 3
-    /// is not open, the std host for `profile` and an idle machine over
-    /// its handler table, whose interface is reused from `store` when
-    /// it has it.
+    /// Open the pipe on fds 3 and 4 through `/dev/fd`. If fd 3 is closed,
+    /// use the std host for `profile` and an idle machine over its handler
+    /// table. Reuse checked declarations from `store` when available.
     ///
     /// # Errors
     /// When a write root cannot be resolved, a Standard argument is not
@@ -113,8 +112,9 @@ impl Host {
                 .with_environment(Environment::new()),
         };
         let host = host.streaming(io::stdout(), io::stderr());
-        let table = fipe_host::Host::profile(profile.interface(store))
-            .map_err(|error| format!("the std profile: {error:?}"))?;
+        let table =
+            fipe_host::Host::profile(profile.checked_declarations(store))
+                .map_err(|error| format!("the std profile: {error:?}"))?;
         let machine = CheckedMachine::new(Rc::new(table), None);
         Ok(Self::Std(Box::new(host), Box::new(machine)))
     }

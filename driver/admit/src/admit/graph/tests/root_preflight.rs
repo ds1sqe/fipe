@@ -433,15 +433,16 @@ fn ordinary_retained_root_cannot_hide_an_unbound_written_body() {
     declarations
         .module("host", "pub sentinel: Integer -> Integer")
         .unwrap();
-    let interface = crate::infer::catalog::Interface::check(
-        &declarations,
-        &[],
-        Limits::default(),
-    )
-    .unwrap();
+    let checked_declarations =
+        crate::infer::catalog::CheckedDeclarations::check(
+            &declarations,
+            &[],
+            Limits::default(),
+        )
+        .unwrap();
     let profile = Rc::new(
         crate::admit::Profile::<(), crate::embed::Reply>::new(
-            interface,
+            checked_declarations,
             Vec::new(),
             crate::admit::ProfileLimits::default(),
         )

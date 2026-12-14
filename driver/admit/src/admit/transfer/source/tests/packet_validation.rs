@@ -5,7 +5,7 @@ use crate::admit::{
     ProfileLimits, RunLimits, TransferLimits,
 };
 use crate::embed::Outcome;
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::value::Value;
 
 pub(in crate::admit::transfer) fn data_cycle(data: &mut Data, insert: bool) {
@@ -77,7 +77,8 @@ fn malformed_creation_generations_refuse_without_consuming_the_packet() {
     let declarations = crate::decl::Declarations::new();
     let profile = Rc::new(
         Profile::<(), ()>::new(
-            Interface::check(&declarations, &[], Limits::default()).unwrap(),
+            CheckedDeclarations::check(&declarations, &[], Limits::default())
+                .unwrap(),
             Vec::new(),
             ProfileLimits::default(),
         )
@@ -229,18 +230,23 @@ fn forged_reply_and_input_entries_refuse_without_consuming_the_packet() {
     declarations
         .module("io", "pub small: Integer -> U8")
         .unwrap();
-    let interface =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
     let entry = Entry::new(
-        interface.provider(0).unwrap(),
+        checked_declarations.declaration(0).unwrap(),
         Transport::Value,
         |(): &mut (), call: Invocation<'_>| {
             Reply::Value(Ok(call.arguments()[0].clone()))
         },
     );
     let profile = Rc::new(
-        Profile::new(interface, alloc::vec![entry], ProfileLimits::default())
-            .unwrap(),
+        Profile::new(
+            checked_declarations,
+            alloc::vec![entry],
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     );
     let mut session = CheckedSession::new(
         declarations,
@@ -312,7 +318,8 @@ fn forged_body_indices_refuse_without_consuming_the_packet() {
     let declarations = crate::decl::Declarations::new();
     let profile = Rc::new(
         Profile::<(), ()>::new(
-            Interface::check(&declarations, &[], Limits::default()).unwrap(),
+            CheckedDeclarations::check(&declarations, &[], Limits::default())
+                .unwrap(),
             Vec::new(),
             ProfileLimits::default(),
         )
@@ -463,7 +470,8 @@ fn malformed_source_ordinals_shapes_coverage_and_stamps_return_unchanged() {
     declarations.module("io", "pub type resource File").unwrap();
     let profile = Rc::new(
         Profile::<(), ()>::new(
-            Interface::check(&declarations, &[], Limits::default()).unwrap(),
+            CheckedDeclarations::check(&declarations, &[], Limits::default())
+                .unwrap(),
             Vec::new(),
             ProfileLimits::default(),
         )

@@ -9,22 +9,23 @@ fn native_only_callback_arguments_retain_their_actual_host_binding() {
     use super::super::super::profile::{Entry, Transport};
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("host", "pub echo: a -> a").unwrap();
-    let interface = crate::infer::catalog::Interface::check(
-        &declarations,
-        &[],
-        Limits::default(),
-    )
-    .unwrap();
-    let selector = interface
+    let checked_declarations =
+        crate::infer::catalog::CheckedDeclarations::check(
+            &declarations,
+            &[],
+            Limits::default(),
+        )
+        .unwrap();
+    let selector = checked_declarations
         .members()
         .iter()
         .position(|source| source.member.name == "echo")
         .unwrap();
     let available = Rc::new(
         Profile::new(
-            interface.clone(),
+            checked_declarations.clone(),
             Vec::from([Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Scalar,
                 |(): &mut (), _| (),
             )]),
@@ -34,7 +35,7 @@ fn native_only_callback_arguments_retain_their_actual_host_binding() {
     );
     let absent = Rc::new(
         Profile::new(
-            interface,
+            checked_declarations,
             Vec::<Entry<'_, (), ()>>::new(),
             ProfileLimits::default(),
         )
@@ -180,13 +181,14 @@ fn native_map_unavailable_input(future: bool) {
             "pub echo: Integer -> Integer\npub items: () -> Vec<Integer>",
         )
         .unwrap();
-    let interface = crate::infer::catalog::Interface::check(
-        &declarations,
-        &[],
-        Limits::default(),
-    )
-    .unwrap();
-    let entries = interface
+    let checked_declarations =
+        crate::infer::catalog::CheckedDeclarations::check(
+            &declarations,
+            &[],
+            Limits::default(),
+        )
+        .unwrap();
+    let entries = checked_declarations
         .members()
         .iter()
         .enumerate()
@@ -195,7 +197,7 @@ fn native_map_unavailable_input(future: bool) {
         })
         .map(|(selector, _)| {
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 |(): &mut (), _| (),
             )
@@ -203,7 +205,12 @@ fn native_map_unavailable_input(future: bool) {
         .collect();
     let owner = CheckedMachine::new(
         Rc::new(
-            Profile::new(interface, entries, ProfileLimits::default()).unwrap(),
+            Profile::new(
+                checked_declarations,
+                entries,
+                ProfileLimits::default(),
+            )
+            .unwrap(),
         ),
         None,
     );

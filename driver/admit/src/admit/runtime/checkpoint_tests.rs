@@ -3,7 +3,7 @@
 //! machine dropped, and a fresh machine over a fresh Host restores it and
 //! runs later session lines with no Host call.
 use super::{test_host, CheckedMachine};
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::{
     admit::{
         CheckedAccepted, CheckedSession, Entry, Executable, Invocation, Limits,
@@ -50,17 +50,17 @@ struct Counter {
 type Machine = CheckedMachine<'static, Counter, Reply>;
 
 fn profile() -> Rc<Profile<'static, Counter, Reply>> {
-    let interface = Interface::check(
+    let checked_declarations = CheckedDeclarations::check(
         &test_host::declarations(DATA),
         &[],
         Limits::default(),
     )
     .unwrap();
-    let entries = (0..interface.members().len())
-        .filter_map(|selector| interface.provider(selector))
-        .map(|provider| {
+    let entries = (0..checked_declarations.members().len())
+        .filter_map(|selector| checked_declarations.declaration(selector))
+        .map(|declaration| {
             Entry::new(
-                provider,
+                declaration,
                 Transport::Value,
                 |counter: &mut Counter, _: Invocation<'_>| {
                     counter.rows += 1;
@@ -82,7 +82,10 @@ fn profile() -> Rc<Profile<'static, Counter, Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 fn check(

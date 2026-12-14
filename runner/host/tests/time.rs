@@ -227,7 +227,8 @@ fn begin(source: &str) -> (Machine, Outcome<Result<Value, Fault>>) {
         report.diagnostics()
     );
     let code = report.into_executable().unwrap();
-    let profile = Rc::new(Host::profile(fipe_host::interface()).unwrap());
+    let profile =
+        Rc::new(Host::profile(fipe_host::checked_declarations()).unwrap());
     let mut machine = CheckedMachine::new(profile, None);
     let outcome = machine.run(&code, RunLimits::default()).unwrap();
     (machine, outcome)

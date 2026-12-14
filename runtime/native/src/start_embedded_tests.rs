@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 super::tests::counted_generated!();
 
-/// The std host binds its interface from the entries too, and an
-/// entry that misses starts cold, with the same result.
+/// The std host reuses cached declarations too. On a miss it checks
+/// them afresh with the same result.
 #[test]
 fn an_embedded_start_runs_as_a_cold_one() {
     let recorded = codec::Recorded::default();

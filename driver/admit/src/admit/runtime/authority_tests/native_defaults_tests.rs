@@ -11,22 +11,23 @@ fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
     declarations
         .module("host", "pub echo: Integer -> Integer")
         .unwrap();
-    let interface = crate::infer::catalog::Interface::check(
-        &declarations,
-        &[],
-        Limits::default(),
-    )
-    .unwrap();
-    let selector = interface
+    let checked_declarations =
+        crate::infer::catalog::CheckedDeclarations::check(
+            &declarations,
+            &[],
+            Limits::default(),
+        )
+        .unwrap();
+    let selector = checked_declarations
         .members()
         .iter()
         .position(|source| source.member.name == "echo")
         .unwrap();
     let profile = Rc::new(
         Profile::new(
-            interface.clone(),
+            checked_declarations.clone(),
             Vec::from([Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Scalar,
                 |(): &mut (), _| (),
             )]),
@@ -36,7 +37,7 @@ fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
     );
     let absent = Rc::new(
         Profile::new(
-            interface,
+            checked_declarations,
             Vec::<Entry<'_, (), ()>>::new(),
             ProfileLimits::default(),
         )
@@ -171,7 +172,7 @@ fn expanded_record_default_binds_its_actual_literal_native_child() {
     );
     let profile = Rc::new(
         Profile::new(
-            (*code.0.catalog.interface).clone(),
+            (*code.0.catalog.checked_declarations).clone(),
             Vec::<super::super::super::profile::Entry<'_, (), ()>>::new(),
             ProfileLimits::default(),
         )
@@ -265,7 +266,7 @@ fn native_empty_default_rejects_a_custom_incompatible_result_schema() {
     let code = report.executable().unwrap();
     let profile = Rc::new(
         Profile::new(
-            (*code.0.catalog.interface).clone(),
+            (*code.0.catalog.checked_declarations).clone(),
             Vec::<super::super::super::profile::Entry<'_, (), ()>>::new(),
             ProfileLimits::default(),
         )

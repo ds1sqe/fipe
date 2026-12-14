@@ -6,8 +6,9 @@
 mod common;
 
 use fipe::admit::{
-    CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
-    Limits, ProducerLimits, Profile, ProfileLimits, RunLimits, Transport,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
+    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunLimits,
+    Transport,
 };
 use fipe::{
     check,
@@ -70,14 +71,15 @@ fn answer(
 }
 
 fn profile_for(declarations: &Declarations) -> Rc<Profile<'static, (), Reply>> {
-    let interface =
-        Interface::check(declarations, &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(declarations, &[], Limits::default())
+            .unwrap();
     // A member with a written body has no provider.
-    let entries = (0..interface.members().len())
-        .filter_map(|selector| interface.provider(selector))
-        .map(|provider| {
+    let entries = (0..checked_declarations.members().len())
+        .filter_map(|selector| checked_declarations.declaration(selector))
+        .map(|declaration| {
             Entry::new(
-                provider,
+                declaration,
                 Transport::Value,
                 |(): &mut (), call: Invocation<'_>| {
                     answer(call.tables(), call.declaration(), call.arguments())
@@ -85,7 +87,10 @@ fn profile_for(declarations: &Declarations) -> Rc<Profile<'static, (), Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 /// How a program, or a session's last entry, ended.
@@ -1230,13 +1235,15 @@ fn unbound_ends(entries: &[&str]) -> [(End, usize); 2] {
             "pub good: Integer -> Integer\npub sentinel: Integer -> Integer",
         )
     };
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
-    let bound = (0..interface.members().len())
-        .filter(|at| interface.members()[*at].member.name != "sentinel")
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
+    let bound = (0..checked_declarations.members().len())
+        .filter(|at| {
+            checked_declarations.members()[*at].member.name != "sentinel"
+        })
         .map(|at| {
             Entry::new(
-                interface.provider(at).unwrap(),
+                checked_declarations.declaration(at).unwrap(),
                 Transport::Value,
                 |(): &mut (), call: Invocation<'_>| {
                     count_call(call.arguments());
@@ -1246,7 +1253,8 @@ fn unbound_ends(entries: &[&str]) -> [(End, usize); 2] {
         })
         .collect();
     let profile = Rc::new(
-        Profile::new(interface, bound, ProfileLimits::default()).unwrap(),
+        Profile::new(checked_declarations, bound, ProfileLimits::default())
+            .unwrap(),
     );
     CALLS.take();
     let report = Executable::check_script(
@@ -1961,12 +1969,13 @@ fn a_derived_default_proves_its_host_call_before_any_effect() {
     for session in [false, true] {
         for bound in [false, true] {
             let calls = Rc::new(Cell::new(0));
-            let interface =
-                Interface::check(&header(), &[], Limits::default()).unwrap();
+            let checked_declarations =
+                CheckedDeclarations::check(&header(), &[], Limits::default())
+                    .unwrap();
             let handlers = if bound {
                 let calls = Rc::clone(&calls);
                 vec![Entry::new(
-                    interface.provider(0).unwrap(),
+                    checked_declarations.declaration(0).unwrap(),
                     Transport::Value,
                     move |(): &mut (), call: Invocation<'_>| {
                         calls.set(calls.get() + 1);
@@ -1977,8 +1986,12 @@ fn a_derived_default_proves_its_host_call_before_any_effect() {
                 Vec::new()
             };
             let profile = Rc::new(
-                Profile::new(interface, handlers, ProfileLimits::default())
-                    .unwrap(),
+                Profile::new(
+                    checked_declarations,
+                    handlers,
+                    ProfileLimits::default(),
+                )
+                .unwrap(),
             );
             let mut machine = CheckedMachine::new(profile, Some(FUEL));
             let mut producer = CheckedSession::new(
@@ -3133,13 +3146,16 @@ fn ahead_header() -> Declarations {
 }
 
 fn ahead_profile() -> Rc<Profile<'static, (), Reply>> {
-    let interface =
-        Interface::check(&ahead_header(), &[], Limits::default()).unwrap();
-    let entries = (0..interface.members().len())
-        .filter(|index| interface.members()[*index].member.name != "sentinel")
+    let checked_declarations =
+        CheckedDeclarations::check(&ahead_header(), &[], Limits::default())
+            .unwrap();
+    let entries = (0..checked_declarations.members().len())
+        .filter(|index| {
+            checked_declarations.members()[*index].member.name != "sentinel"
+        })
         .map(|index| {
             Entry::new(
-                interface.provider(index).unwrap(),
+                checked_declarations.declaration(index).unwrap(),
                 Transport::Value,
                 |(): &mut (), call: Invocation<'_>| {
                     count_call(call.arguments());
@@ -3148,7 +3164,10 @@ fn ahead_profile() -> Rc<Profile<'static, (), Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 /// Delay a writer and up to three following lines, then run in source order.
@@ -5011,8 +5030,8 @@ mod sum_spot_defaults {
         assert_counted(&["k = 6", ty, "x: S<Bool> = A", read], 6, 0);
     }
 
-    // A file module's sum carries its typed defaults through its
-    // interface to the importing script.
+    // The importing script sees the typed defaults declared on the
+    // file module's sum.
     #[test]
     fn a_file_module_sum_default_runs_in_a_checked_script() {
         let module = "k = 7\npub type S { A(n: Integer = (host.good k)), B }";

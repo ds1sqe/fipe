@@ -2,7 +2,7 @@ use crate::run::{bound, not_admitted, Refusal, RunInternals};
 use crate::{load_checked, HostRun, PrepareProfile};
 use fipe_admit::admit::{self, Limits, RunError};
 use fipe_host::{Host, Policy, SourceProfile};
-use fipe_host_contract::Interface;
+use fipe_host_contract::CheckedDeclarations;
 use fipe_semantic::decl::Declarations;
 use std::path::Path;
 use std::{io, rc::Rc};
@@ -68,19 +68,20 @@ fn checked_runs_on_one_host_share_one_profile() {
 
 #[test]
 fn an_interface_that_does_not_bind_is_checked_again_cold() {
-    // A forged cached interface is refused by `Profile::new`; the
-    // binder here refuses every interface but the cold one.
+    // Model a forged cache entry that `Profile::new` would refuse.
+    // The binder accepts only the freshly checked declarations.
     let mut declarations = Declarations::new();
     declarations
         .module("host", "pub good: Integer -> Integer")
         .unwrap();
     let forged =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
-    let cold = SourceProfile::Standard.interface(None);
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
+    let cold = SourceProfile::Standard.checked_declarations(None);
     let members = cold.members().len();
-    let bind = |interface: Interface| {
-        if interface.members().len() == members {
-            Host::profile(interface)
+    let bind = |checked_declarations: CheckedDeclarations| {
+        if checked_declarations.members().len() == members {
+            Host::profile(checked_declarations)
         } else {
             Err(RunError::InvalidProfile { selector: 0 })
         }
@@ -88,11 +89,15 @@ fn an_interface_that_does_not_bind_is_checked_again_cold() {
     let rebuilt = std::cell::Cell::new(0);
     let cold = || {
         rebuilt.set(rebuilt.get() + 1);
-        SourceProfile::Standard.interface(None)
+        SourceProfile::Standard.checked_declarations(None)
     };
     bound(bind, forged, cold);
     assert_eq!(rebuilt.get(), 1);
-    // An interface that binds is kept.
-    bound(bind, SourceProfile::Standard.interface(None), cold);
+    // Keep cached declarations when the handler table accepts them.
+    bound(
+        bind,
+        SourceProfile::Standard.checked_declarations(None),
+        cold,
+    );
     assert_eq!(rebuilt.get(), 1);
 }

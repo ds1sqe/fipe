@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use fipe::{
     admit::{
-        CheckedMachine, Executable, Interface, Limits, ProducerLimits, Profile,
-        ProfileLimits, RunLimits,
+        CheckedDeclarations, CheckedMachine, Executable, Limits,
+        ProducerLimits, Profile, ProfileLimits, RunLimits,
     },
     check,
     decl::Declarations,
@@ -27,11 +27,16 @@ fn main() {
     .into_executable()
     .expect("no diagnostics");
     // These declarations have no host members, so the complete profile is empty.
-    let interface =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
     let profile = Rc::new(
-        Profile::<(), Reply>::new(interface, vec![], ProfileLimits::default())
-            .unwrap(),
+        Profile::<(), Reply>::new(
+            checked_declarations,
+            vec![],
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     );
     let mut machine = CheckedMachine::new(profile, Some(10_000));
     // Admission refuses unbound reachable calls before any handler can run.

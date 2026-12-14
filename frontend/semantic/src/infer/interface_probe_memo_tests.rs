@@ -1,11 +1,11 @@
 use super::*;
 use crate::hir::origin::Origin;
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::meter::RunLimits;
 use crate::meter::RunMeter;
 
-/// One interface check, with the probe memo on or bypassed: its outcome
-/// as Debug text, its run charges, and the stored probe count.
+/// Check the declarations with or without the probe memo. Record the
+/// Debug output, run charges and stored probe count.
 fn run(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
@@ -48,7 +48,7 @@ fn run_at(
     (alloc::format!("{outcome:?}"), meter.charges(), stored)
 }
 
-/// The memo changes neither the interface, nor a refusal, nor a charge.
+/// Memoization preserves checked declarations, refusals and charges.
 fn same(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
@@ -214,7 +214,7 @@ const PROBED: &str = "pub type Positive: Integer where self > 0\n\
 
 struct Fixture {
     declarations: Declarations,
-    interface: Interface,
+    checked_declarations: CheckedDeclarations,
 }
 
 impl Fixture {
@@ -222,7 +222,7 @@ impl Fixture {
         let mut declarations = Declarations::new();
         declarations.module("m", PROBED).unwrap();
         declarations.module("n", PROBED).unwrap();
-        let interface = check_with(
+        let checked_declarations = check_with(
             &declarations,
             SourceContext::raw(&[]),
             Limits::default(),
@@ -233,13 +233,13 @@ impl Fixture {
         .unwrap();
         Self {
             declarations,
-            interface,
+            checked_declarations,
         }
     }
     fn member(&self, module: &str, name: &str) -> SourceContract {
         let origin = Origin::Host(String::from(module));
         (**self
-            .interface
+            .checked_declarations
             .members
             .iter()
             .find(|c| c.member.origin == origin && c.member.name == name)
@@ -304,8 +304,8 @@ fn probe_all(
     let mut projector = Projector::new(
         &fixture.declarations,
         SourceContext::raw(&[]),
-        &fixture.interface.members,
-        &fixture.interface.checked,
+        &fixture.checked_declarations.members,
+        &fixture.checked_declarations.checked,
         &mut meter,
         &mut probes,
     );

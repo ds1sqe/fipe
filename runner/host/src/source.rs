@@ -1,7 +1,7 @@
 use fipe_admit::admit::{check_cached, Limits, Store};
 use fipe_ast::ast;
 use fipe_host::SourceProfile;
-use fipe_host_contract::Interface;
+use fipe_host_contract::CheckedDeclarations;
 use fipe_lex::lex;
 use fipe_library::library::{self, Prepared, Source};
 use fipe_parse::parse;
@@ -27,7 +27,8 @@ thread_local! {
         const { [OnceCell::new(), OnceCell::new()] };
 }
 
-/// Prepare the library and interface for a script. Implemented only for [`SourceProfile`].
+/// Prepare the library and check declarations for a script.
+/// Only [`SourceProfile`] implements this trait.
 ///
 /// ```
 /// use fipe_host::SourceProfile;
@@ -74,23 +75,24 @@ pub trait PrepareProfile: crate::sealed::SourceProfile {
     #[must_use]
     fn library_modules(self) -> Vec<(String, ast::Module)>;
 
-    /// The declarations as the guarded runtime's header, reused from
-    /// `store` when it holds this build's entry; [`fipe_host::Host::profile`] binds
-    /// it.
+    /// The checked declarations for [`fipe_host::Host::profile`]. Reuse
+    /// the result in `store` when it has an entry for this build.
     ///
     /// # Panics
-    /// When the declarations do not form an interface, a defect the
-    /// tests catch.
+    /// Panics if the built-in declarations fail to check.
     ///
     /// ```
     /// use fipe_host::{Host, SourceProfile};
     /// use fipe_host_runner::PrepareProfile;
     ///
-    /// let interface = SourceProfile::Legacy.interface(None);
-    /// assert!(Host::profile(interface).is_ok());
+    /// let checked_declarations = SourceProfile::Legacy.checked_declarations(None);
+    /// assert!(Host::profile(checked_declarations).is_ok());
     /// ```
     #[must_use]
-    fn interface(self, store: Option<&dyn Store>) -> Interface;
+    fn checked_declarations(
+        self,
+        store: Option<&dyn Store>,
+    ) -> CheckedDeclarations;
 }
 
 impl PrepareProfile for SourceProfile {
@@ -139,12 +141,15 @@ impl PrepareProfile for SourceProfile {
         })
     }
 
-    fn interface(self, store: Option<&dyn Store>) -> Interface {
+    fn checked_declarations(
+        self,
+        store: Option<&dyn Store>,
+    ) -> CheckedDeclarations {
         let declarations = self.declarations();
         let limits = Limits::default();
         store
             .map_or_else(
-                || Interface::check(&declarations, &[], limits),
+                || CheckedDeclarations::check(&declarations, &[], limits),
                 |store| check_cached(&declarations, &[], limits, store),
             )
             .unwrap_or_else(|error| panic!("the {self:?} interface: {error:?}"))

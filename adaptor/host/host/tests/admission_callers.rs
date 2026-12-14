@@ -9,7 +9,7 @@ use fipe_admit::admit::{
 };
 use fipe_check::check;
 use fipe_embed::embed::{Outcome, Reply};
-use fipe_host_contract::Interface;
+use fipe_host_contract::CheckedDeclarations;
 use fipe_lex::lex::lex;
 use fipe_parse::parse::parse;
 use fipe_semantic::decl::Declarations;
@@ -156,14 +156,15 @@ struct Sites {
 }
 
 fn sites() -> Rc<Profile<'static, Sites, Reply>> {
-    let interface = Interface::check(&io(), &[], Limits::default()).unwrap();
-    let selector = interface
+    let checked_declarations =
+        CheckedDeclarations::check(&io(), &[], Limits::default()).unwrap();
+    let selector = checked_declarations
         .members()
         .iter()
         .position(|source| source.member.name == "read")
         .unwrap();
     let entry = Entry::new(
-        interface.provider(selector).unwrap(),
+        checked_declarations.declaration(selector).unwrap(),
         Transport::Scalar,
         |host: &mut Sites, call: Invocation<'_>| {
             let tables = call.tables();
@@ -179,7 +180,12 @@ fn sites() -> Rc<Profile<'static, Sites, Reply>> {
         },
     );
     Rc::new(
-        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap(),
+        Profile::new(
+            checked_declarations,
+            vec![entry],
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     )
 }
 

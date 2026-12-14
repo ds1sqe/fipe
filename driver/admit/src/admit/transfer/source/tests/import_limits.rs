@@ -6,7 +6,7 @@ use crate::admit::{
     ProfileLimits, RunLimits, TransferLimits,
 };
 use crate::embed::Outcome;
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::value::Value;
 
 #[test]
@@ -25,11 +25,16 @@ fn failed_copies_and_staged_proof_leave_source_values_fuel_and_stamps() {
     }
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("io", "pub type resource File").unwrap();
-    let interface =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
     let profile = Rc::new(
-        Profile::<(), ()>::new(interface, Vec::new(), ProfileLimits::default())
-            .unwrap(),
+        Profile::<(), ()>::new(
+            checked_declarations,
+            Vec::new(),
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     );
     let mut session = CheckedSession::new(
         declarations,
@@ -163,8 +168,12 @@ fn whole_source_packet_and_staged_owner_drop_on_a_small_stack() {
                 let declarations = crate::decl::Declarations::new();
                 let profile = Rc::new(
                     Profile::<(), ()>::new(
-                        Interface::check(&declarations, &[], Limits::default())
-                            .unwrap(),
+                        CheckedDeclarations::check(
+                            &declarations,
+                            &[],
+                            Limits::default(),
+                        )
+                        .unwrap(),
                         Vec::new(),
                         ProfileLimits::default(),
                     )
@@ -232,7 +241,7 @@ fn whole_source_packet_and_staged_owner_drop_on_a_small_stack() {
                 }
                 let profile = Rc::new(
                     Profile::<(), ()>::new(
-                        Interface::check(
+                        CheckedDeclarations::check(
                             &crate::decl::Declarations::new(),
                             &[],
                             Limits::default(),
@@ -292,9 +301,10 @@ fn callable_import_quotas_accept_exact_and_refuse_one_less() {
     declarations
         .module("io", "pub echo: Integer -> Integer")
         .unwrap();
-    let interface =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
-    let selector = interface
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
+    let selector = checked_declarations
         .members()
         .iter()
         .position(|member| member.member.name == "echo")
@@ -302,7 +312,7 @@ fn callable_import_quotas_accept_exact_and_refuse_one_less() {
     let calls = Rc::new(core::cell::Cell::new(0));
     let observed = Rc::clone(&calls);
     let entry = crate::admit::Entry::new(
-        interface.provider(selector).unwrap(),
+        checked_declarations.declaration(selector).unwrap(),
         crate::admit::Transport::Value,
         move |&mut (), call: crate::admit::Invocation<'_>| {
             observed.set(observed.get() + 1);
@@ -310,8 +320,12 @@ fn callable_import_quotas_accept_exact_and_refuse_one_less() {
         },
     );
     let profile = Rc::new(
-        Profile::new(interface, alloc::vec![entry], ProfileLimits::default())
-            .unwrap(),
+        Profile::new(
+            checked_declarations,
+            alloc::vec![entry],
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     );
     let mut session = CheckedSession::new(
         declarations,

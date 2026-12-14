@@ -2,7 +2,7 @@
 //! Its registered functions have observable effects; nothing accepts every
 //! name. Checked runs reach it through `CheckedMachine::dispatch`; only
 //! unchecked control Machines use the legacy name-mapped `dispatch` below.
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::meter::RunMeter;
 use crate::{
     admit::{
@@ -213,13 +213,16 @@ pub(super) fn profile(
     registered: &[&str],
     alternate: Option<Handler>,
 ) -> Rc<Profile<'static, Host, Reply>> {
-    let interface =
-        Interface::check(&declarations(modules), &[], Limits::default())
-            .unwrap();
+    let checked_declarations = CheckedDeclarations::check(
+        &declarations(modules),
+        &[],
+        Limits::default(),
+    )
+    .unwrap();
     let entries = registered
         .iter()
         .map(|name| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|source| source.member.name == *name)
@@ -236,7 +239,7 @@ pub(super) fn profile(
             };
             // A capturing closure entry: it records what dispatch handed it.
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 transport,
                 move |host: &mut Host, call| {
                     let seen = (
@@ -250,7 +253,10 @@ pub(super) fn profile(
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 /// Invoke the profile entry for an unchecked control Machine's owed call, by
@@ -276,7 +282,7 @@ pub(super) fn dispatch(
         .clone();
     let meter = RunMeter::new(RunLimits::default());
     let selector = profile
-        .interface()
+        .checked_declarations()
         .members()
         .iter()
         .position(|source| source.member.name == label)

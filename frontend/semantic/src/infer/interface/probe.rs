@@ -22,7 +22,7 @@ use crate::{
 };
 use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 
-/// Completed [`Projector::probe`] queries of one interface check.
+/// Completed [`Projector::probe`] queries from one check of the declarations.
 ///
 /// A probe's checking remainder reads only its inputs, the declarations and
 /// the files, and those are fixed for the whole check. Equal inputs therefore

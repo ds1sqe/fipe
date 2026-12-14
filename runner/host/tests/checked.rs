@@ -6,8 +6,8 @@ mod common;
 
 use common::{Shared, Temp};
 use fipe_admit::admit::{
-    CheckedMachine, Executable, Interface, Limits, ProducerLimits, RunError,
-    RunLimits,
+    CheckedDeclarations, CheckedMachine, Executable, Limits, ProducerLimits,
+    RunError, RunLimits,
 };
 use fipe_check::check;
 use fipe_host::{Host, Policy};
@@ -384,9 +384,9 @@ fn an_unreadable_input_is_refused_without_effect() {
     );
 }
 
-/// The std profile over an interface with a member the std host does
-/// not implement: a run that reaches it is refused `MissingMember`
-/// before the real host makes its earlier effect.
+/// Include an external declaration the std host does not implement.
+/// A run that reaches it must fail with `MissingMember` before the
+/// host can perform an earlier effect.
 #[test]
 fn a_member_the_std_host_lacks_is_refused_before_any_effect() {
     let temp = Temp::new();
@@ -395,9 +395,10 @@ fn a_member_the_std_host_lacks_is_refused_before_any_effect() {
         declarations.module("extra", "pub ping: () -> ()").unwrap();
         declarations
     };
-    let interface =
-        Interface::check(&declarations(), &[], Limits::default()).unwrap();
-    let profile = Rc::new(Host::profile(interface).unwrap());
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations(), &[], Limits::default())
+            .unwrap();
+    let profile = Rc::new(Host::profile(checked_declarations).unwrap());
     let report = Executable::check_script(
         "use extra\nput ./touched \"x\"\nextra.ping ()\n",
         "script",

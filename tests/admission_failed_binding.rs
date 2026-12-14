@@ -4,9 +4,9 @@ mod common;
 
 use common::replies::{checked, legacy};
 use fipe::admit::{
-    CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
-    Limits, ProducerLimits, Profile, ProfileLimits, RunError, RunLimits,
-    Transport,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
+    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
+    RunLimits, Transport,
 };
 use fipe::{
     check,
@@ -30,18 +30,18 @@ fn header() -> Declarations {
 }
 
 fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
     let entries = ["good", "failed", "ok"]
         .into_iter()
         .map(|name| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|m| m.member.name == name)
                 .unwrap();
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |calls: &mut Vec<String>, call: Invocation<'_>| {
                     calls.push(name.into());
@@ -68,7 +68,10 @@ fn profile() -> Rc<Profile<'static, Vec<String>, Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 fn script(text: &str) -> Executable {
@@ -436,15 +439,15 @@ fn native_outcome_passthroughs_keep_data_arguments_complete() {
 
 #[test]
 fn a_callers_global_write_keeps_a_later_callback_source_uncertain() {
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
-    let selector = interface
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
+    let selector = checked_declarations
         .members()
         .iter()
         .position(|m| m.member.name == "good")
         .unwrap();
     let entry = Entry::new(
-        interface.provider(selector).unwrap(),
+        checked_declarations.declaration(selector).unwrap(),
         Transport::Value,
         |calls: &mut Vec<String>, _: Invocation<'_>| {
             let answer = Value::Int(i64::from(!calls.is_empty()));
@@ -453,7 +456,12 @@ fn a_callers_global_write_keeps_a_later_callback_source_uncertain() {
         },
     );
     let profile = Rc::new(
-        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap(),
+        Profile::new(
+            checked_declarations,
+            vec![entry],
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     );
     let mut machine = CheckedMachine::new(profile, Some(1_000_000));
     let mut producer = CheckedSession::new(

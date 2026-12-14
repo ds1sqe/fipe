@@ -131,8 +131,8 @@ pub struct Typed {
 // Last-owner cleanup shares one worklist across source contracts and checked defaults.
 // Raw type subtrees are destroyed immediately, never accumulated in that list.
 // `Typed` and `SourceContract` have no `Drop`, so callers may move their public
-// fields out; the links (`TypedLink`, `ContractLink`) and the crate's final
-// owners (`Requirements`, `Interface`, the lowering `Store` and `FileCache`)
+// fields out. The links (`TypedLink`, `ContractLink`) and final owners
+// (`Requirements`, `CheckedDeclarations`, the lowering `Store` and `FileCache`)
 // drain through here.
 enum OwnedMetadata {
     Typed(alloc::rc::Rc<Typed>),

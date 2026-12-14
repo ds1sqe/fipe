@@ -2,52 +2,57 @@
 //! a receiver-protocol adapter is admitted and ends as the ordinary Machine.
 
 use fipe::admit::{
-    Entry, Interface, Invocation, Limits, Locator, Profile, ProfileLimits,
-    ProviderMember, RunBound, RunError, Transport,
+    CheckedDeclaration, CheckedDeclarations, Entry, Invocation, Limits,
+    Locator, Profile, ProfileLimits, RunBound, RunError, Transport,
 };
 use fipe::{decl::Declarations, embed::Reply};
 use std::{cell::Cell, rc::Rc};
 
-/// `good` is a host provider; `twice` is written code, not a provider.
+/// `good` is an external declaration and `twice` has a Fipe body.
 const HOST: &str =
     "pub good: Integer -> Integer\npub twice: Integer -> Integer = x => x + x";
 
-fn interface() -> Interface {
+fn checked_declarations() -> CheckedDeclarations {
     checked("methods", HOST)
 }
 
-fn checked(module: &str, source: &str) -> Interface {
+fn checked(module: &str, source: &str) -> CheckedDeclarations {
     let mut declarations = Declarations::new();
     declarations.module(module, source).unwrap();
-    Interface::check(&declarations, &[], Limits::default()).unwrap()
+    CheckedDeclarations::check(&declarations, &[], Limits::default()).unwrap()
 }
 
-fn selector(interface: &Interface, name: &str) -> usize {
-    interface
+fn selector(checked_declarations: &CheckedDeclarations, name: &str) -> usize {
+    checked_declarations
         .members()
         .iter()
         .position(|source| source.member.name == name)
         .unwrap()
 }
 
-fn provider(interface: &Interface, name: &str) -> ProviderMember {
-    interface.provider(selector(interface, name)).unwrap()
+fn declaration(
+    checked_declarations: &CheckedDeclarations,
+    name: &str,
+) -> CheckedDeclaration {
+    checked_declarations
+        .declaration(selector(checked_declarations, name))
+        .unwrap()
 }
 
-/// `Profile::new` over `interface` with an entry for each of `members`,
-/// each handler counting into one shared cell. Returns the result, the
-/// calls and the cell's owners after the call (1 means no entry was kept).
+/// Build a profile from `checked_declarations` with an entry for each
+/// of `members`. The handlers share one counter. Return the result, call
+/// count and owner count after the call (1 means no entry was kept).
 fn build_over(
-    interface: Interface,
-    members: &[ProviderMember],
+    checked_declarations: CheckedDeclarations,
+    members: &[CheckedDeclaration],
 ) -> (Result<(), RunError>, usize, usize) {
-    build_limited(interface, members, ProfileLimits::default())
+    build_limited(checked_declarations, members, ProfileLimits::default())
 }
 
 /// [`build_over`] with explicit profile limits.
 fn build_limited(
-    interface: Interface,
-    members: &[ProviderMember],
+    checked_declarations: CheckedDeclarations,
+    members: &[CheckedDeclaration],
     limits: ProfileLimits,
 ) -> (Result<(), RunError>, usize, usize) {
     let calls = Rc::new(Cell::new(0));
@@ -66,39 +71,44 @@ fn build_limited(
         })
         .collect();
     let result =
-        Profile::<(), Reply>::new(interface, entries, limits).map(drop);
+        Profile::<(), Reply>::new(checked_declarations, entries, limits)
+            .map(drop);
     (result, calls.get(), Rc::strong_count(&calls))
 }
 
-fn build(members: &[ProviderMember]) -> (Result<(), RunError>, usize, usize) {
-    build_over(interface(), members)
+fn build(
+    members: &[CheckedDeclaration],
+) -> (Result<(), RunError>, usize, usize) {
+    build_over(checked_declarations(), members)
 }
 
 #[test]
 fn profile_new_accepts_distinct_providers() {
-    let interface = interface();
-    let good = provider(&interface, "good");
+    let checked_declarations = checked_declarations();
+    let good = declaration(&checked_declarations, "good");
     assert_eq!(build(&[good]), (Ok(()), 0, 1));
 }
 
 #[test]
 fn interface_provider_refuses_a_selector_outside_the_interface() {
-    let interface = interface();
-    assert!(interface.provider(interface.members().len()).is_none());
+    let checked_declarations = checked_declarations();
+    assert!(checked_declarations
+        .declaration(checked_declarations.members().len())
+        .is_none());
 }
 
 #[test]
 fn interface_provider_refuses_a_member_that_is_not_a_provider() {
-    let interface = interface();
-    let twice = selector(&interface, "twice");
-    assert!(!interface.members()[twice].member.provider);
-    assert!(interface.provider(twice).is_none());
+    let checked_declarations = checked_declarations();
+    let twice = selector(&checked_declarations, "twice");
+    assert!(!checked_declarations.members()[twice].member.provider);
+    assert!(checked_declarations.declaration(twice).is_none());
 }
 
 #[test]
 fn profile_new_refuses_a_duplicate_entry() {
-    let interface = interface();
-    let good = provider(&interface, "good");
+    let checked_declarations = checked_declarations();
+    let good = declaration(&checked_declarations, "good");
     let at = good.selector();
     assert_eq!(
         build(&[good.clone(), good.clone()]),
@@ -106,7 +116,7 @@ fn profile_new_refuses_a_duplicate_entry() {
     );
     // Entries are checked in order: the foreign second entry is reported
     // before the third would duplicate the first.
-    let foreign = provider(&checked("other", HOST), "good");
+    let foreign = declaration(&checked("other", HOST), "good");
     assert_eq!(
         build(&[good.clone(), foreign, good]),
         (Err(RunError::InvalidProfile { selector: at }), 0, 1)
@@ -116,12 +126,12 @@ fn profile_new_refuses_a_duplicate_entry() {
 /// An entry built for `good` in `source` placed in a profile over each
 /// header is refused at `Profile::new`, before any handler runs.
 fn refused_over(module: &str, source: &str, headers: &[(&str, &str)]) {
-    let member = provider(&checked(module, source), "good");
+    let member = declaration(&checked(module, source), "good");
     for &(module, header) in headers {
         let selector = member.selector();
         let target = checked(module, header);
         assert!(
-            target.provider(selector).is_some(),
+            target.declaration(selector).is_some(),
             "{header}: the selector names a provider, so only the member \
              contract can refuse it"
         );
@@ -179,12 +189,12 @@ fn profile_new_refuses_a_refinement_only_difference() {
 
 #[test]
 fn profile_new_accepts_an_entry_from_an_equal_interface() {
-    // A separately checked interface with the same member and contract.
+    // Check the same member and contract independently.
     for source in [
         HOST,
         "pub type Small: Integer where self < 10\npub good: Small -> U8",
     ] {
-        let member = provider(&checked("methods", source), "good");
+        let member = declaration(&checked("methods", source), "good");
         assert_eq!(
             build_over(checked("methods", source), &[member]),
             (Ok(()), 0, 1)
@@ -198,7 +208,7 @@ fn profile_new_charges_the_contract_comparison_to_its_limits() {
     // one node, edge and member the entry itself is charged.
     let source =
         "pub type Small: Integer where self < 10\npub good: Small -> U8";
-    let member = provider(&checked("methods", source), "good");
+    let member = declaration(&checked("methods", source), "good");
     let target = checked("methods", source);
     let at = |limits| {
         build_limited(target.clone(), std::slice::from_ref(&member), limits)
@@ -288,22 +298,26 @@ fn receiver_protocol_adapter_is_admitted_and_equals_the_ordinary_machine() {
         report.diagnostics()
     );
     let code = report.into_executable().unwrap();
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
-    let op = selector(&interface, "op");
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
+    let op = selector(&checked_declarations, "op");
     // Both machines reply with the call's first argument.
     let calls = Rc::new(Cell::new(0));
     let counted = Rc::clone(&calls);
     let entry = Entry::new(
-        interface.provider(op).unwrap(),
+        checked_declarations.declaration(op).unwrap(),
         Transport::Value,
         move |&mut (), call: Invocation<'_>| {
             counted.set(counted.get() + 1);
             Reply::Value(Ok(call.arguments()[0].clone()))
         },
     );
-    let profile =
-        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap();
+    let profile = Profile::new(
+        checked_declarations,
+        vec![entry],
+        ProfileLimits::default(),
+    )
+    .unwrap();
     let limits = RunLimits::default();
     let mut machine = CheckedMachine::new(Rc::new(profile), Some(10_000_000));
     let mut outcome = machine.run(&code, limits).unwrap();
@@ -384,8 +398,12 @@ fn declaration_only_lines_run_to_unit() {
             report.into_executable().unwrap()
         };
         let profile = Profile::<(), Reply>::new(
-            Interface::check(&Declarations::new(), &[], Limits::default())
-                .unwrap(),
+            CheckedDeclarations::check(
+                &Declarations::new(),
+                &[],
+                Limits::default(),
+            )
+            .unwrap(),
             Vec::new(),
             ProfileLimits::default(),
         )
@@ -422,7 +440,7 @@ fn use_only_line_runs_to_unit() {
     };
     let code = report.unwrap().into_executable().unwrap();
     let profile = Profile::<(), Reply>::new(
-        interface(),
+        checked_declarations(),
         Vec::new(),
         ProfileLimits::default(),
     )
@@ -475,15 +493,17 @@ fn forged_adapter(meanings: Vec<fipe::hir::Type>) -> ForgedRun {
         panic!("no file modules are used")
     };
     let code = report.unwrap().into_executable().unwrap();
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
     let calls = Rc::new(RefCell::new(Vec::new()));
     let entries = ["good", "op"]
         .into_iter()
         .map(|name| {
             let calls = Rc::clone(&calls);
             Entry::new(
-                interface.provider(selector(&interface, name)).unwrap(),
+                checked_declarations
+                    .declaration(selector(&checked_declarations, name))
+                    .unwrap(),
                 Transport::Value,
                 move |&mut (), call: Invocation<'_>| {
                     calls.borrow_mut().push(name);
@@ -493,7 +513,8 @@ fn forged_adapter(meanings: Vec<fipe::hir::Type>) -> ForgedRun {
         })
         .collect();
     let profile =
-        Profile::new(interface, entries, ProfileLimits::default()).unwrap();
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap();
     // Body 2 is the `m.op` adapter.
     let input = Value::Function(Rc::new(Closure {
         body: 2,

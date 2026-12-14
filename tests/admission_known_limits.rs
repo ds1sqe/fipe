@@ -10,9 +10,9 @@
 mod common;
 
 use fipe::admit::{
-    CheckedMachine, CheckedSession, Entry, Executable, Interface, Invocation,
-    Limits, ProducerLimits, Profile, ProfileLimits, RunBound, RunError,
-    RunLimits, Transport,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
+    Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunBound,
+    RunError, RunLimits, Transport,
 };
 use fipe::{
     check,
@@ -61,12 +61,12 @@ fn prepared() -> Prepared {
 }
 
 fn profile() -> Rc<Profile<'static, Host, Reply>> {
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
-    let entries = (0..interface.members().len())
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
+    let entries = (0..checked_declarations.members().len())
         .map(|selector| {
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 |host: &mut Host, call: Invocation<'_>| {
                     host.calls += 1;
@@ -75,7 +75,10 @@ fn profile() -> Rc<Profile<'static, Host, Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 /// The ordinary script's value, shown, and its host calls.

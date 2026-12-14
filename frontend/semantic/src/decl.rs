@@ -154,7 +154,7 @@ impl Namespace {
         })
     }
 
-    // Rebuild from ASTs so interface preparation never trusts public table IDs.
+    // Rebuild from ASTs so declaration checks never trust public table IDs.
     pub(crate) fn declared_context_with_work<E>(
         &self,
         others: &[(&str, &Module)],
@@ -242,7 +242,7 @@ impl Namespace {
         Ok(())
     }
 
-    // The fallible interface boundary checks tables before trusted checker use.
+    // Validate the declaration tables before the checker relies on them.
     pub(crate) fn metadata_matches_source(&self) -> bool {
         fn matches(expected: &mut [Declared], actual: &[Declared]) -> bool {
             let mut actual: Vec<_> = actual.iter().collect();
@@ -617,7 +617,7 @@ fn spot(module: &Module, id: TypeId) -> Spot {
     }
 }
 
-/// The registration grammar, shared with fallible source-interface preflight.
+/// Registration and declaration preflight use the same grammar.
 pub(crate) fn valid_module_name(name: &str) -> bool {
     let named = lex(name);
     named.errors.is_empty()

@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use fipe::{
     admit::{
-        CheckedMachine, CheckedSession, Entry, Interface, Limits,
+        CheckedMachine, CheckedSession, Entry, CheckedDeclarations, Limits,
         ProducerLimits, Profile, ProfileLimits, RunLimits, Transport,
     },
     check,
@@ -128,20 +128,20 @@ fn other_witness() -> ResourceType {
             .unwrap();
         declarations
     };
-    let interface =
-        Interface::check(&declarations(), &[], Limits::default()).unwrap();
-    let selector = interface
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations(), &[], Limits::default()).unwrap();
+    let selector = checked_declarations
         .members()
         .iter()
         .position(|source| source.member.name == "other")
         .unwrap();
     let entry = Entry::new(
-        interface.provider(selector).unwrap(),
+        checked_declarations.declaration(selector).unwrap(),
         Transport::Value,
         |(), mut call| call.pending_resource_type().unwrap(),
     );
     let profile =
-        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap();
+        Profile::new(checked_declarations, vec![entry], ProfileLimits::default()).unwrap();
     let mut session = CheckedSession::new(
         declarations(),
         check::Options::default(),

@@ -12,9 +12,9 @@
 use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 use fipe::{
     admit::{
-        CheckedAccepted, CheckedMachine, CheckedSession, Entry, Executable,
-        Interface, Invocation, Limits, PrepareError, ProducerLimits, Profile,
-        ProfileLimits, RunError, RunLimits, Transport,
+        CheckedAccepted, CheckedDeclarations, CheckedMachine, CheckedSession,
+        Entry, Executable, Invocation, Limits, PrepareError, ProducerLimits,
+        Profile, ProfileLimits, RunError, RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -26,8 +26,8 @@ use fipe::{
     vm::Fault,
 };
 
-/// The storage interface, as its header. `write` is declared so a Host with
-/// a writable store can serve it; the minimal Host does not grant it.
+/// Storage declarations include `write` for hosts with a writable store.
+/// The minimal host does not grant it.
 pub const STORE: &str = "## A stored document, open for reading.
 pub type resource Doc
 ## Open a document by name.
@@ -39,7 +39,7 @@ pub close: Doc -> ()
 ## Replace a document's text.
 pub write: (name: String) -> (text: String) -> ()";
 
-/// The output stream interface: the application owns the stream.
+/// Declarations for the output stream owned by the application.
 pub const OUT: &str = "## Emit one line to the application's output.
 pub emit: String -> ()";
 
@@ -68,7 +68,7 @@ pub stamp = name => store.write name \"seen\"",
     ),
 ];
 
-/// The interface the application registers from memory.
+/// The declarations the application registers from memory.
 #[must_use]
 pub fn declarations() -> Declarations {
     let mut declarations = Declarations::new();
@@ -286,14 +286,15 @@ fn text(value: Option<&Value>) -> &str {
 /// When the fixed headers do not check, a defect of this file.
 #[must_use]
 pub fn profile() -> Rc<Profile<'static, Store, Reply>> {
-    let interface = Interface::check(&declarations(), &[], Limits::default())
-        .expect("checked header");
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations(), &[], Limits::default())
+            .expect("checked header");
     let selector = |name: &str| {
-        interface
+        checked_declarations
             .members()
             .iter()
             .position(|member| member.member.name == name)
-            .and_then(|selector| interface.provider(selector))
+            .and_then(|selector| checked_declarations.declaration(selector))
             .expect("declared provider member")
     };
     let entries = alloc::vec![
@@ -331,7 +332,7 @@ pub fn profile() -> Rc<Profile<'static, Store, Reply>> {
         ),
     ];
     Rc::new(
-        Profile::new(interface, entries, ProfileLimits::default())
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
             .expect("valid profile"),
     )
 }
@@ -363,7 +364,7 @@ impl MinimalHost {
         }
     }
 
-    /// Check one line against the registered interface, answering
+    /// Check one line against the registered declarations and answer
     /// file-module requests from the in-memory bundle.
     ///
     /// # Errors

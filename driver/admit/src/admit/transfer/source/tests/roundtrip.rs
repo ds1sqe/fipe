@@ -6,7 +6,7 @@ use crate::admit::{
     ProfileLimits, RunLimits, TransferLimits,
 };
 use crate::embed::Outcome;
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::value::Value;
 
 #[test]
@@ -78,15 +78,16 @@ fn pending_initializer_runs_once_before_root_and_never_source_main() {
     fn binding(
         declarations: &crate::decl::Declarations,
     ) -> Rc<Profile<'static, Vec<i64>, Reply>> {
-        let interface =
-            Interface::check(declarations, &[], Limits::default()).unwrap();
-        let selector = interface
+        let checked_declarations =
+            CheckedDeclarations::check(declarations, &[], Limits::default())
+                .unwrap();
+        let selector = checked_declarations
             .members()
             .iter()
             .position(|member| member.member.name == "echo")
             .unwrap();
         let entry = Entry::new(
-            interface.provider(selector).unwrap(),
+            checked_declarations.declaration(selector).unwrap(),
             Transport::Value,
             |calls: &mut Vec<i64>, call: Invocation<'_>| {
                 let [Value::Int(value)] = call.arguments() else {
@@ -98,7 +99,7 @@ fn pending_initializer_runs_once_before_root_and_never_source_main() {
         );
         Rc::new(
             Profile::new(
-                interface,
+                checked_declarations,
                 alloc::vec![entry],
                 ProfileLimits::default(),
             )
@@ -268,11 +269,16 @@ fn complete_checked_source_and_captured_alias_roundtrip() {
     fn send<T: Send>() {}
     send::<Snapshot>();
     let declarations = crate::decl::Declarations::new();
-    let interface =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
     let profile = Rc::new(
-        Profile::<(), ()>::new(interface, Vec::new(), ProfileLimits::default())
-            .unwrap(),
+        Profile::<(), ()>::new(
+            checked_declarations,
+            Vec::new(),
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     );
     let mut session = CheckedSession::new(
         declarations,
@@ -349,7 +355,8 @@ fn owned_graph_preserves_pack_associations_and_witness_array_classes() {
     declarations.module("io", "pub type resource File").unwrap();
     let profile = Rc::new(
         Profile::<(), ()>::new(
-            Interface::check(&declarations, &[], Limits::default()).unwrap(),
+            CheckedDeclarations::check(&declarations, &[], Limits::default())
+                .unwrap(),
             Vec::new(),
             ProfileLimits::default(),
         )
@@ -513,11 +520,16 @@ fn owned_graph_preserves_pack_associations_and_witness_array_classes() {
 #[test]
 fn retargeted_writer_exports_bodies_without_delivery_input() {
     let declarations = crate::decl::Declarations::new();
-    let interface =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
     let profile = Rc::new(
-        Profile::<(), ()>::new(interface, Vec::new(), ProfileLimits::default())
-            .unwrap(),
+        Profile::<(), ()>::new(
+            checked_declarations,
+            Vec::new(),
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     );
     let mut session = CheckedSession::new(
         declarations,
@@ -595,11 +607,16 @@ fn imported_code_never_lowers_unrelated_definitions() {
         )
     }
     let declarations = crate::decl::Declarations::new();
-    let interface =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
     let profile = Rc::new(
-        Profile::<(), ()>::new(interface, Vec::new(), ProfileLimits::default())
-            .unwrap(),
+        Profile::<(), ()>::new(
+            checked_declarations,
+            Vec::new(),
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     );
     let mut session = CheckedSession::new(
         declarations,

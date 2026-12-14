@@ -3,7 +3,7 @@
 use fipe::{
     admit::{
         CallId, CheckedAccepted, CheckedMachine, CheckedSession, Entry,
-        Executable, Interface, Limits, ProducerLimits, Profile, ProfileLimits,
+        Executable, CheckedDeclarations, Limits, ProducerLimits, Profile, ProfileLimits,
         RunError, RunLimits, Transport,
     },
     check,
@@ -40,21 +40,21 @@ fn declarations() -> Declarations {
     declarations.module("io", API).unwrap();
     declarations
 }
-/// The interface and every entry come from the same declarations here;
-/// `Profile::new` refuses an entry built for another interface's member.
+/// Build every entry from the same checked declarations. `Profile::new`
+/// refuses an entry for a different member.
 fn profile() -> Rc<Profile<'static, (), Call>> {
-    let interface =
-        Interface::check(&declarations(), &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations(), &[], Limits::default()).unwrap();
     let entries = ["acquire", "other", "read"]
         .into_iter()
         .map(|label| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|source| source.member.name == label)
                 .unwrap();
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |(), mut call| {
                     if label == "read" {
@@ -66,7 +66,7 @@ fn profile() -> Rc<Profile<'static, (), Call>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(Profile::new(checked_declarations, entries, ProfileLimits::default()).unwrap())
 }
 /// One pending read per checked Machine. Rc language objects stay on this thread.
 pub struct Driver {

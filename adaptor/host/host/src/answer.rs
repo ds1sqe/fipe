@@ -9,7 +9,7 @@ use fipe_embed::embed::{Reply, Request};
 use fipe_hir::hir::{self, Tables};
 use fipe_host_contract::{
     profile::{Entry, Invocation, Profile, Transport},
-    Interface,
+    CheckedDeclarations,
 };
 use fipe_host_runtime::work::Site;
 use fipe_semantic::resolve::Origin;
@@ -260,26 +260,25 @@ impl Host {
         })
     }
 
-    /// The std host's checked handler table over `interface`: one
-    /// entry for each provider member of a std namespace whose
-    /// `namespace.label` this host implements, with that member's
-    /// transport, dispatching to the same body as [`Host::answer`].
+    /// Build the std host's handler table from `checked_declarations`.
+    /// Each external declaration whose `namespace.label` this host
+    /// implements gets an entry with its transport. It dispatches to the
+    /// same body as [`Host::answer`].
     ///
-    /// It takes the interface by value because [`Profile::new`] owns
-    /// it, and binds no host: the handlers capture only their table
-    /// row, so the profile is `'static` and receives the `Host` at each
-    /// dispatch. Pass [`crate::interface`] for the std declarations; an
-    /// interface with further members gets no entry for them, so a run
-    /// that reaches one is refused `MissingMember`. The `environment`
-    /// members are bound here alone, answering from
-    /// [`Host::with_environment`].
+    /// [`Profile::new`] takes ownership of the checked declarations.
+    /// Handlers capture only their table row, so the profile is `'static`
+    /// and takes a `Host` at each dispatch. Pass [`crate::checked_declarations`]
+    /// for the std host. Additional members get no entry. A run that
+    /// reaches one is refused with `MissingMember`. Only this table binds
+    /// the `environment` members, which answer from [`Host::with_environment`].
     ///
     /// # Errors
-    /// The [`Profile::new`] refusals, which a std interface never meets.
+    /// Returns the errors of [`Profile::new`]. The std declarations pass
+    /// these checks.
     pub fn profile(
-        interface: Interface,
+        checked_declarations: CheckedDeclarations,
     ) -> Result<Profile<'static, Self, Reply>, RunError> {
-        let entries = interface
+        let entries = checked_declarations
             .members()
             .iter()
             .enumerate()
@@ -295,7 +294,7 @@ impl Host {
                 let key = format!("{namespace}.{}", source.member.name);
                 if let Some(member) = find(&key) {
                     return Some(Entry::new(
-                        interface.provider(selector)?,
+                        checked_declarations.declaration(selector)?,
                         member.transport,
                         move |host: &mut Self, invocation: Invocation<'_>| {
                             host.invoke(member, &invocation)
@@ -305,7 +304,7 @@ impl Host {
                 let &(_, body) =
                     ENV_MEMBERS.iter().find(|(row, _)| *row == key)?;
                 Some(Entry::new(
-                    interface.provider(selector)?,
+                    checked_declarations.declaration(selector)?,
                     Transport::Value,
                     move |host: &mut Self, invocation: Invocation<'_>| {
                         host.failed_output().unwrap_or_else(|| {
@@ -315,7 +314,7 @@ impl Host {
                 ))
             })
             .collect();
-        Profile::new(interface, entries, ProfileLimits::default())
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
     }
 
     /// Answer a checked call by its member's body. While the output

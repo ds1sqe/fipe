@@ -95,7 +95,7 @@ fn context(time: bool) -> Context {
 fn registry_and_profiles_have_exactly_the_selected_members() {
     for time in [false, true] {
         let context = context(time);
-        let members = context.profile.interface().members();
+        let members = context.profile.checked_declarations().members();
         let mut actual: Vec<_> = members
             .iter()
             .filter_map(|member| {

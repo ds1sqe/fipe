@@ -71,9 +71,9 @@ use alloc::{
 };
 use core::fmt::Write as _;
 use fipe_admit::admit::{
-    CallId, CheckedMachine, CheckedReport, CheckedSession, Entry as Handler,
-    Interface, Limits, PrepareError, ProducerLimits, Profile, ProfileLimits,
-    RunError, RunLimits, Transport,
+    CallId, CheckedDeclarations, CheckedMachine, CheckedReport, CheckedSession,
+    Entry as Handler, Limits, PrepareError, ProducerLimits, Profile,
+    ProfileLimits, RunError, RunLimits, Transport,
 };
 use fipe_ast::ast::{self, Entry, ExprKind};
 use fipe_base::token::{Kind, Source, Span, Symbol};
@@ -283,7 +283,7 @@ pub enum Out {
 /// What builds a hosted session's profile over each declaration set:
 /// [`Repl::with_host`].
 pub type ProfileOf<H> =
-    fn(Interface) -> Result<Profile<'static, H, Reply>, RunError>;
+    fn(CheckedDeclarations) -> Result<Profile<'static, H, Reply>, RunError>;
 
 /// [`Parking::dispatch`]: the owed call, and its reply unless parked.
 type Dispatch<H> = fn(
@@ -2055,14 +2055,16 @@ fn checked<H>(
             },
         )
         .map_err(|error| format!("the declarations are refused: {error:?}"))?;
-    let interface = Interface::check(declarations, &[], limits)
-        .map_err(|error| format!("the declarations are refused: {error:?}"))?;
+    let checked_declarations =
+        CheckedDeclarations::check(declarations, &[], limits).map_err(
+            |error| format!("the declarations are refused: {error:?}"),
+        )?;
     let profile = hosted
-        .map(|profile| profile(interface.clone()).map(Rc::new))
+        .map(|profile| profile(checked_declarations.clone()).map(Rc::new))
         .transpose()
         .map_err(|error| format!("the host's profile is refused: {error:?}"))?;
     let refusing =
-        Rc::new(refusing(interface).map_err(|error| {
+        Rc::new(refusing(checked_declarations).map_err(|error| {
             format!("the declarations are refused: {error:?}")
         })?);
     let machine = CheckedMachine::new(Rc::clone(&refusing), budget);
@@ -2074,15 +2076,14 @@ fn checked<H>(
     })
 }
 
-/// A profile with an entry for every provider member of `interface`
-/// that refuses its call: `no host for <namespace>.<name>`, which Faults
-/// at the call, as a call to no host always has. It serves a session
-/// that hosts nothing and the lines replayed after a host reload.
+/// For a session without a host and for lines replayed after a reload,
+/// give each external declaration in `checked_declarations` an entry
+/// that faults at the call with `no host for <namespace>.<name>`.
 fn refusing<H>(
-    interface: Interface,
+    checked_declarations: CheckedDeclarations,
 ) -> Result<Profile<'static, H, Reply>, RunError> {
-    let entries = (0..interface.members().len())
-        .filter_map(|selector| interface.provider(selector))
+    let entries = (0..checked_declarations.members().len())
+        .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|member| {
             Handler::new(member, Transport::Value, |_: &mut H, call| {
                 let tables = call.tables();
@@ -2094,7 +2095,7 @@ fn refusing<H>(
             })
         })
         .collect();
-    Profile::new(interface, entries, ProfileLimits::default())
+    Profile::new(checked_declarations, entries, ProfileLimits::default())
 }
 
 /// A line, query or reply the session refused at its producer limits

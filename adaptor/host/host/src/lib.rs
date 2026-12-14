@@ -1,5 +1,5 @@
 //! The std host provides filesystem, environment and time operations under
-//! its [`Policy`]. [`Host::profile`] binds these operations to an interface.
+//! its [`Policy`]. [`Host::profile`] binds them to checked declarations.
 //! Drivers use [`Host::answer`] and [`Sink`] to handle requests and output.
 //! The `fipe-host-runner` crate loads scripts and runs them on this host.
 #![forbid(unsafe_code)]
@@ -24,7 +24,7 @@ pub use sink::{located, Sink};
 use fipe_base::meter::interface::Limits;
 use fipe_embed::embed::Reply;
 use fipe_hir::hir;
-use fipe_host_contract::{declarations, profile::Profile, Interface};
+use fipe_host_contract::{declarations, profile::Profile, CheckedDeclarations};
 use fipe_semantic::decl::Declarations;
 use std::{
     cell::OnceCell,
@@ -127,15 +127,13 @@ fn parse_declarations(sources: &[(&str, &str)]) -> Declarations {
     declarations
 }
 
-/// The std host's declarations as the guarded runtime's header, the
-/// interface [`Host::profile`] binds.
+/// The std host's checked declarations, ready for [`Host::profile`].
 ///
 /// # Panics
-/// When the declarations do not form an interface, a defect the tests
-/// catch.
+/// Panics if the built-in declarations fail to check.
 #[must_use]
-pub fn interface() -> Interface {
-    Interface::check(&declarations(), &[], Limits::default())
+pub fn checked_declarations() -> CheckedDeclarations {
+    CheckedDeclarations::check(&declarations(), &[], Limits::default())
         .unwrap_or_else(|error| panic!("the Legacy interface: {error:?}"))
 }
 
@@ -156,11 +154,11 @@ pub struct Host {
     /// API and open only for `fipe-host-runner`.
     #[doc(hidden)]
     pub output_error: Option<Box<(io::ErrorKind, String)>>,
-    /// [`Host::profile`] of each [`SourceProfile`]'s interface, built
-    /// by the first checked run of a script of that profile. The
-    /// supported API retains these immutable profiles because the
-    /// declarations are compiled in. This hidden field is outside the
-    /// supported API and open only for `fipe-host-runner`.
+    /// The first checked run for each [`SourceProfile`] builds its
+    /// [`Host::profile`] from the checked declarations. The host can
+    /// reuse the result because the declarations are compiled in.
+    /// This hidden field is outside the supported API and open only
+    /// for `fipe-host-runner`.
     #[doc(hidden)]
     pub profiles: [OnceCell<Rc<Profile<'static, Self, Reply>>>; 3],
     /// The time grants and the clock `time_effects` reads.
@@ -168,7 +166,7 @@ pub struct Host {
     pub time: time::Time,
     /// What the `environment` rows answer; see [`Host::with_environment`].
     environment: Environment,
-    /// Where the profiles' interfaces are reused from; see
+    /// Where the host caches checked declarations. See
     /// `fipe_host_runner::HostRun::with_cache`.
     #[doc(hidden)]
     pub cache: Option<PathBuf>,

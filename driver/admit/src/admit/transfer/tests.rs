@@ -107,7 +107,7 @@ fn retained_entry_drivers_handle_immediate_failure() {
     };
     let profile = Rc::new(
         Profile::<(), ()>::new(
-            crate::infer::catalog::Interface::check(
+            crate::infer::catalog::CheckedDeclarations::check(
                 &declarations,
                 &[],
                 super::super::Limits::default(),
@@ -170,7 +170,7 @@ fn retained_entry_drivers_handle_immediate_failure() {
 fn import_data_quotas_are_inclusive_and_failure_keeps_packet() {
     let profile = Rc::new(
         Profile::<(), ()>::new(
-            crate::infer::catalog::Interface::check(
+            crate::infer::catalog::CheckedDeclarations::check(
                 &crate::decl::Declarations::new(),
                 &[],
                 super::super::Limits::default(),
@@ -298,15 +298,16 @@ fn import_data_quotas_are_inclusive_and_failure_keeps_packet() {
 
 #[test]
 fn malformed_data_edges_and_claimed_sizes_are_recomputed() {
-    let interface = crate::infer::catalog::Interface::check(
-        &crate::decl::Declarations::new(),
-        &[],
-        super::super::Limits::default(),
-    )
-    .unwrap();
+    let checked_declarations =
+        crate::infer::catalog::CheckedDeclarations::check(
+            &crate::decl::Declarations::new(),
+            &[],
+            super::super::Limits::default(),
+        )
+        .unwrap();
     let profile = Rc::new(
         Profile::<(), ()>::new(
-            interface,
+            checked_declarations,
             Vec::new(),
             super::super::ProfileLimits::default(),
         )

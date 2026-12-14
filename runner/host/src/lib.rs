@@ -1,6 +1,7 @@
 //! Load scripts and run them on the std [`Host`](fipe_host::Host).
 //! [`HostRun`] runs checked or trusted scripts. [`PrepareProfile`] supplies
-//! the library and interface for each [`SourceProfile`](fipe_host::SourceProfile).
+//! the library and checked declarations for each
+//! [`SourceProfile`](fipe_host::SourceProfile).
 #![forbid(unsafe_code)]
 
 pub mod cache;

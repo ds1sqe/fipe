@@ -46,7 +46,7 @@ fn snapshot(machine: &CheckedMachine<'_, Host, Reply>) -> String {
 fn source_tcp(code: &Executable) -> usize {
     code.0
         .catalog
-        .interface
+        .checked_declarations
         .members()
         .iter()
         .position(|source| source.member.name == "tcp")

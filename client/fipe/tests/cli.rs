@@ -1677,10 +1677,10 @@ fn kinds(store: &Path) -> Vec<String> {
     entries(store).into_iter().map(|(kind, _)| kind).collect()
 }
 
-/// A legacy `fipe run` stores its producer, context, script and
-/// interface entries and reuses them unchanged; a flipped byte, an
-/// empty `FIPE_CACHE_DIR`, an unusable root and a Standard run all run
-/// cold with the same output and exit, writing nothing they should not.
+/// A legacy `fipe run` caches the producer, context, script and checked
+/// declarations. It reuses intact entries. Corruption, an empty
+/// `FIPE_CACHE_DIR`, an unusable root and a Standard run all check cold
+/// with the same output, exit status and restrictions on cache writes.
 #[cfg(unix)]
 #[test]
 fn run_reuses_its_check_from_the_cache_and_falls_back_cold() {
@@ -1734,7 +1734,7 @@ fn run_reuses_its_check_from_the_cache_and_falls_back_cold() {
         kinds(&home.join(".cache/fipe")),
         ["context", "interface", "producer", "script"]
     );
-    // Standard checks cold; only its interface is stored.
+    // Standard checks cold and stores only the checked declarations.
     let standard = dir.join("standard");
     assert_eq!(run(Some(&standard), &["--host-profile", "standard"]), three);
     assert_eq!(kinds(&standard), ["interface"]);

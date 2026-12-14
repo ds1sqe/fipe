@@ -1,7 +1,7 @@
 //! Source-owned snapshots. Copies use the original representations and VM helpers.
 use crate::check::{self, Preparation};
 use crate::embed::{Outcome, Reply, Request};
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::meter::{transfer::TransferMeter, RunBound, RunMeter};
 use crate::resolve::sources::SourceContext;
 use crate::session::{self, Session};
@@ -194,7 +194,7 @@ impl Generations {
 /// Every checked program retains this owner alongside its private raw Rc.
 pub struct Catalog {
     pub(crate) tables: Rc<RefCell<hir::Tables>>,
-    pub(crate) interface: Rc<Interface>,
+    pub(crate) checked_declarations: Rc<CheckedDeclarations>,
     pub(crate) prelude_selectors: Vec<Option<usize>>,
     pub(crate) generations: Generations,
     pub(crate) revision: u64,
@@ -205,7 +205,7 @@ impl Catalog {
     /// The packet remains private; this is not a public Program admission API.
     pub(crate) fn transfer_reconstruct(
         tables: Rc<core::cell::RefCell<hir::Tables>>,
-        interface: Rc<Interface>,
+        checked_declarations: Rc<CheckedDeclarations>,
         prelude_selectors: Vec<Option<usize>>,
         generations: Generations,
         revision: u64,
@@ -225,7 +225,7 @@ impl Catalog {
         drop(table);
         Ok(Self {
             tables,
-            interface,
+            checked_declarations,
             prelude_selectors,
             generations,
             revision,
@@ -236,7 +236,7 @@ impl Catalog {
     pub(crate) fn prove_intrinsic(
         &self,
         declaration: usize,
-        target: &Interface,
+        target: &CheckedDeclarations,
         meter: &Rc<RunMeter>,
         at: super::Locator,
     ) -> Result<(), super::RunError> {
@@ -257,7 +257,7 @@ impl Catalog {
             .ok_or_else(invalid)?;
         crate::infer::interface::corresponding(
             target,
-            &self.interface,
+            &self.checked_declarations,
             required,
             super::Limits {
                 modules: usize::MAX,
@@ -301,19 +301,19 @@ struct Published {
     next_revision: u64,
     next_generation: u64,
 }
-/// The interface the producer last committed, with the exact inputs that
-/// determine it and the intrinsic comparison verdicts reached against it.
+/// The checked declarations the producer last committed, their exact
+/// inputs and the results of intrinsic comparisons against them.
 ///
-/// The key is compared in full: the declarations (Prelude included), every
-/// file by stem and syntax tree, and the interface limits. Any difference
-/// misses, so a hit returns exactly the interface a rebuild would. Only a
-/// successful build is stored, and only when its line or withdrawal
-/// commits; comparisons store definite results, never errors.
+/// A hit requires equal declarations (including the Prelude), file stems
+/// and syntax trees, and checking limits. This gives the same result as a
+/// fresh check. The producer stores successful checks only when the line
+/// or withdrawal commits. It stores definite comparison results and
+/// discards errors.
 struct Remembered {
     declarations: crate::decl::Declarations,
     files: Vec<(String, crate::ast::Module)>,
     limits: super::Limits,
-    interface: Rc<Interface>,
+    checked_declarations: Rc<CheckedDeclarations>,
     compared: Compared,
 }
 impl Remembered {
@@ -328,12 +328,12 @@ impl Remembered {
             && self.declarations == *declarations
     }
 }
-/// The declarations and files an interface was built from.
-type InterfaceKey =
+/// The source declarations and files used to build `CheckedDeclarations`.
+type CheckedDeclarationsKey =
     (crate::decl::Declarations, Vec<(String, crate::ast::Module)>);
-/// Intrinsic comparisons against one interface: the Prelude builtin labels
-/// that passed `compatible_builtin_type`, and the verdict of `corresponding`
-/// per Prelude declaration index.
+/// Comparisons against the same checked declarations. Keep the Prelude
+/// builtin labels that passed `compatible_builtin_type` and the verdict of
+/// `corresponding` for each Prelude declaration index.
 #[derive(Default)]
 struct Compared {
     builtins: BTreeSet<String>,
@@ -347,7 +347,7 @@ impl Compared {
 }
 pub struct Producer {
     published: RefCell<Published>,
-    pub(crate) intrinsics: Rc<Interface>,
+    pub(crate) intrinsics: Rc<CheckedDeclarations>,
     canonical: crate::decl::Declarations,
     remembered: RefCell<Option<Remembered>>,
     transfer_owner: RefCell<Option<Rc<super::transfer::source::SourceOwner>>>,
@@ -361,7 +361,7 @@ pub struct TransferProducerView<'a> {
     pub(crate) latest: Option<Rc<Catalog>>,
     pub(crate) next_revision: u64,
     pub(crate) next_generation: u64,
-    pub(crate) intrinsics: &'a Rc<Interface>,
+    pub(crate) intrinsics: &'a Rc<CheckedDeclarations>,
     pub(crate) canonical: &'a crate::decl::Declarations,
 }
 impl Producer {
@@ -428,7 +428,7 @@ impl Producer {
         latest: Option<Rc<Catalog>>,
         next_revision: u64,
         next_generation: u64,
-        intrinsics: Rc<Interface>,
+        intrinsics: Rc<CheckedDeclarations>,
         canonical: crate::decl::Declarations,
     ) -> Self {
         Self {
@@ -498,24 +498,25 @@ impl Producer {
         Ok((producer, meter.charges()))
     }
 
-    /// The committed interface for exactly these inputs, if any.
+    /// The checked declarations committed for these exact inputs, if any.
     fn recall(
         &self,
         declarations: &crate::decl::Declarations,
         files: &[(String, crate::ast::Module)],
         limits: super::Limits,
-    ) -> Option<Rc<Interface>> {
+    ) -> Option<Rc<CheckedDeclarations>> {
         self.remembered
             .borrow()
             .as_ref()
             .filter(|entry| entry.matches(declarations, files, limits))
-            .map(|entry| Rc::clone(&entry.interface))
+            .map(|entry| Rc::clone(&entry.checked_declarations))
     }
-    /// Commit what an accepted preparation learned: a freshly built
-    /// interface replaces the entry; comparisons against the entry's own
-    /// interface are added to it.
+    /// Commit a successful preparation. Freshly checked declarations
+    /// replace the cached entry. Comparisons against the cached
+    /// declarations extend that entry.
     fn commit(&self, context: &CompileContext) {
-        let Some(interface) = context.interface.get() else {
+        let Some(checked_declarations) = context.checked_declarations.get()
+        else {
             return;
         };
         let compared = context.compared.take();
@@ -525,13 +526,12 @@ impl Producer {
                 declarations,
                 files,
                 limits: context.limits,
-                interface: Rc::clone(interface),
+                checked_declarations: Rc::clone(checked_declarations),
                 compared,
             });
-        } else if let Some(entry) = slot
-            .as_mut()
-            .filter(|entry| Rc::ptr_eq(&entry.interface, interface))
-        {
+        } else if let Some(entry) = slot.as_mut().filter(|entry| {
+            Rc::ptr_eq(&entry.checked_declarations, checked_declarations)
+        }) {
             entry.compared.absorb(compared);
         }
     }
@@ -884,10 +884,10 @@ impl Executable {
     ///
     /// # Errors
     ///
-    /// `InvalidDeclarations` when the host declarations do not form a
-    /// valid interface; `LimitExceeded` when checking, lowering or
-    /// compiling exceeds `limits`; `InvalidSource` when the checked
-    /// source names an incompatible intrinsic.
+    /// `InvalidDeclarations` if the host declarations fail to check,
+    /// `LimitExceeded` if checking, lowering or compiling exceeds `limits`,
+    /// or `InvalidSource` if the checked source names an incompatible
+    /// intrinsic.
     ///
     /// # Examples
     ///
@@ -1358,7 +1358,7 @@ impl Executable {
             return Err(Miss::Misfit);
         }
         if !Rc::ptr_eq(&code.owner, &producer)
-            || !Rc::ptr_eq(&code.catalog.interface, &context)
+            || !Rc::ptr_eq(&code.catalog.checked_declarations, &context)
         {
             return Err(Miss::Shared);
         }
@@ -1433,12 +1433,12 @@ fn charge_prelude_declarations(
     Ok(())
 }
 fn prelude_selector_at(
-    interface: &Interface,
+    checked_declarations: &CheckedDeclarations,
     site: crate::token::Span,
     meter: &RunMeter,
 ) -> Result<Option<usize>, super::PrepareError> {
     let mut selected = None;
-    for (index, source) in interface.members().iter().enumerate() {
+    for (index, source) in checked_declarations.members().iter().enumerate() {
         meter
             .work(1)
             .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
@@ -1453,7 +1453,7 @@ fn prelude_selector_at(
 }
 fn capture_prelude_selectors(
     declarations: &crate::decl::Declarations,
-    interface: &Interface,
+    checked_declarations: &CheckedDeclarations,
     meter: &RunMeter,
 ) -> Result<Vec<Option<usize>>, super::PrepareError> {
     charge_prelude_declarations(declarations, meter)?;
@@ -1466,7 +1466,11 @@ fn capture_prelude_selectors(
         meter
             .edges(1)
             .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
-        selected.push(prelude_selector_at(interface, name.span, meter)?);
+        selected.push(prelude_selector_at(
+            checked_declarations,
+            name.span,
+            meter,
+        )?);
     }
     Ok(selected)
 }
@@ -1582,8 +1586,8 @@ impl CheckedSession {
     ///
     /// # Errors
     ///
-    /// `InvalidDeclarations` when the host declarations do not form a valid
-    /// interface, or `LimitExceeded` when checking them exceeds `limits`.
+    /// `InvalidDeclarations` if the host declarations fail to check, or
+    /// `LimitExceeded` if checking them exceeds `limits`.
     ///
     /// # Examples
     ///
@@ -1890,7 +1894,7 @@ impl CheckedSession {
 
     /// Reject open implicit entries in later lines and queries, as
     /// [`Session::strict`]. Accepted lines keep their earlier checks.
-    /// No cached interface or comparison depends on it.
+    /// Cached declarations and comparisons are independent of this setting.
     pub fn strict(&mut self, enabled: bool) {
         self.source.strict(enabled);
         if let Some((_, scratch)) = &mut self.query {
@@ -1899,8 +1903,8 @@ impl CheckedSession {
     }
 
     /// The charge units each compile-time evaluation of later lines and
-    /// queries may spend, as [`Session::compile_budget`]. No cached
-    /// interface or comparison depends on it.
+    /// queries may spend, as [`Session::compile_budget`]. This budget does
+    /// not affect cached declarations or comparisons.
     pub fn compile_budget(&mut self, units: u64) {
         self.source.compile_budget(units);
         if let Some((_, scratch)) = &mut self.query {
@@ -1990,8 +1994,8 @@ impl CheckedSession {
             self.interface_limits,
         );
         let built = recalled.is_none();
-        let interface = match recalled {
-            Some(interface) => interface,
+        let checked_declarations = match recalled {
+            Some(checked_declarations) => checked_declarations,
             None => Rc::new(
                 crate::infer::interface::check_context_bounded(
                     self.source.admission_declarations(),
@@ -2020,7 +2024,7 @@ impl CheckedSession {
         .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
         let prelude_selectors = capture_prelude_selectors(
             self.source.admission_declarations(),
-            &interface,
+            &checked_declarations,
             &meter,
         )?;
         let catalog = Rc::new(Catalog {
@@ -2028,7 +2032,7 @@ impl CheckedSession {
             tables: Rc::new(RefCell::new(core::mem::take(
                 &mut preview.tables.0,
             ))),
-            interface: Rc::clone(&interface),
+            checked_declarations: Rc::clone(&checked_declarations),
             generations,
             revision,
             source: preview.source,
@@ -2051,7 +2055,7 @@ impl CheckedSession {
                 declarations: self.source.admission_declarations().clone(),
                 files: preview.files,
                 limits: self.interface_limits,
-                interface,
+                checked_declarations,
                 compared: Compared::default(),
             });
         }
@@ -2077,7 +2081,7 @@ fn prepare(
     context: &CompileContext,
 ) -> Result<Prepared, super::PrepareError> {
     let meter = Rc::clone(&context.meter);
-    let interface = context.original(declarations, sources)?;
+    let checked_declarations = context.original(declarations, sources)?;
     let roots = unit
         .map(|unit| {
             Copier {
@@ -2126,12 +2130,15 @@ fn prepare(
         meter
             .work(u64::try_from(source.len()).unwrap_or(u64::MAX))
             .map_err(|bound| super::PrepareError::LimitExceeded { bound })?;
-        let prelude_selectors =
-            capture_prelude_selectors(declarations, &interface, &meter)?;
+        let prelude_selectors = capture_prelude_selectors(
+            declarations,
+            &checked_declarations,
+            &meter,
+        )?;
         let catalog = Rc::new(Catalog {
             prelude_selectors,
             tables: Rc::new(RefCell::new(core::mem::take(&mut copied.0))),
-            interface,
+            checked_declarations,
             generations,
             revision,
             source: String::from(source),
@@ -2175,11 +2182,11 @@ pub struct CompileContext {
     owner: Rc<Producer>,
     meter: Rc<RunMeter>,
     limits: super::Limits,
-    interface: OnceCell<Rc<Interface>>,
-    /// The key of `interface` when this attempt built it rather than
-    /// recalling it; committed to the producer only if the attempt is.
-    built: RefCell<Option<InterfaceKey>>,
-    /// Comparisons this attempt passed against `interface`, also staged.
+    checked_declarations: OnceCell<Rc<CheckedDeclarations>>,
+    /// The key for declarations checked afresh during this attempt.
+    /// The producer receives it only when the attempt commits.
+    built: RefCell<Option<CheckedDeclarationsKey>>,
+    /// Comparisons staged against these checked declarations.
     compared: RefCell<Compared>,
     prelude: OnceCell<Rc<crate::value::Prelude>>,
     natives: OnceCell<Rc<crate::vm::Natives>>,
@@ -2195,7 +2202,7 @@ impl CompileContext {
             owner,
             meter,
             limits,
-            interface: OnceCell::new(),
+            checked_declarations: OnceCell::new(),
             built: RefCell::new(None),
             compared: RefCell::new(Compared {
                 builtins: BTreeSet::new(),
@@ -2216,38 +2223,43 @@ impl CompileContext {
         &self,
         declarations: &crate::decl::Declarations,
         sources: SourceContext<'_>,
-    ) -> Result<Rc<Interface>, super::PrepareError> {
-        if let Some(interface) = self.interface.get() {
-            return Ok(Rc::clone(interface));
+    ) -> Result<Rc<CheckedDeclarations>, super::PrepareError> {
+        if let Some(checked_declarations) = self.checked_declarations.get() {
+            return Ok(Rc::clone(checked_declarations));
         }
-        // A recalled interface was built and paid for by the line that
-        // committed it; this attempt pays nothing for it (C9).
-        if let Some(interface) =
+        // The line that committed these declarations already paid for
+        // checking them. Reuse costs this attempt nothing (C9).
+        if let Some(checked_declarations) =
             self.owner.recall(declarations, sources.files, self.limits)
         {
-            let _ = self.interface.set(Rc::clone(&interface));
-            return Ok(interface);
+            let _ = self
+                .checked_declarations
+                .set(Rc::clone(&checked_declarations));
+            return Ok(checked_declarations);
         }
-        let interface = crate::infer::interface::check_context_bounded(
-            declarations,
-            sources,
-            self.limits,
-            Rc::clone(&self.meter),
-        )
-        .map_err(|error| prepare_error(error, &self.meter))?;
-        let interface = Rc::new(interface);
-        let _ = self.interface.set(Rc::clone(&interface));
+        let checked_declarations =
+            crate::infer::interface::check_context_bounded(
+                declarations,
+                sources,
+                self.limits,
+                Rc::clone(&self.meter),
+            )
+            .map_err(|error| prepare_error(error, &self.meter))?;
+        let checked_declarations = Rc::new(checked_declarations);
+        let _ = self
+            .checked_declarations
+            .set(Rc::clone(&checked_declarations));
         *self.built.borrow_mut() =
             Some((declarations.clone(), sources.files.to_vec()));
-        Ok(interface)
+        Ok(checked_declarations)
     }
-    /// Whether a comparison against `interface` is already known from the
-    /// producer's committed entry. This attempt's own staged comparisons
-    /// are never consulted: an attempt pays for every comparison it makes,
-    /// repeats included, exactly as if nothing were kept (C9).
+    /// Look up a comparison against these checked declarations in the
+    /// producer's committed entry. Ignore this attempt's staged results
+    /// so it pays for every comparison it makes, including repeats,
+    /// just as it would without the cache (C9).
     fn known<T>(
         &self,
-        interface: &Interface,
+        checked_declarations: &CheckedDeclarations,
         find: impl Fn(&Compared) -> Option<T>,
     ) -> Option<T> {
         #[cfg(test)]
@@ -2258,18 +2270,23 @@ impl CompileContext {
         remembered
             .as_ref()
             .filter(|entry| {
-                core::ptr::eq(Rc::as_ptr(&entry.interface), interface)
+                core::ptr::eq(
+                    Rc::as_ptr(&entry.checked_declarations),
+                    checked_declarations,
+                )
             })
             .and_then(|entry| find(&entry.compared))
     }
-    /// Stage a comparison for `commit`, only when it was reached against
-    /// this attempt's own interface.
-    fn stage(&self, interface: &Interface, record: impl FnOnce(&mut Compared)) {
-        if self
-            .interface
-            .get()
-            .is_some_and(|own| core::ptr::eq(Rc::as_ptr(own), interface))
-        {
+    /// Stage a comparison for `commit` only if it used this attempt's
+    /// own checked declarations.
+    fn stage(
+        &self,
+        checked_declarations: &CheckedDeclarations,
+        record: impl FnOnce(&mut Compared),
+    ) {
+        if self.checked_declarations.get().is_some_and(|own| {
+            core::ptr::eq(Rc::as_ptr(own), checked_declarations)
+        }) {
             record(&mut self.compared.borrow_mut());
         }
     }
@@ -2288,7 +2305,7 @@ impl CompileContext {
     fn source_selector(
         &self,
         declarations: &crate::decl::Declarations,
-        interface: &Interface,
+        checked_declarations: &CheckedDeclarations,
         declaration: &hir::Declaration,
     ) -> Result<usize, super::PrepareError> {
         charge_prelude_declarations(declarations, &self.meter)?;
@@ -2298,26 +2315,28 @@ impl CompileContext {
                 .ok_or_else(|| super::PrepareError::InvalidSource {
                     site: crate::token::Span::default(),
                 })?;
-        prelude_selector_at(interface, original.span, &self.meter)?.ok_or(
-            super::PrepareError::InvalidSource {
+        prelude_selector_at(checked_declarations, original.span, &self.meter)?
+            .ok_or(super::PrepareError::InvalidSource {
                 site: original.span,
-            },
-        )
+            })
     }
     fn compatible_declaration(
         &self,
         declarations: &crate::decl::Declarations,
-        interface: &Interface,
+        checked_declarations: &CheckedDeclarations,
         declaration: &hir::Declaration,
     ) -> Result<bool, super::PrepareError> {
-        if let Some(known) = self.known(interface, |compared| {
+        if let Some(known) = self.known(checked_declarations, |compared| {
             compared.declarations.get(&declaration.index).copied()
         }) {
             return Ok(known);
         }
-        let known =
-            self.compare_declaration(declarations, interface, declaration)?;
-        self.stage(interface, |compared| {
+        let known = self.compare_declaration(
+            declarations,
+            checked_declarations,
+            declaration,
+        )?;
+        self.stage(checked_declarations, |compared| {
             compared.declarations.insert(declaration.index, known);
         });
         Ok(known)
@@ -2325,14 +2344,17 @@ impl CompileContext {
     fn compare_declaration(
         &self,
         declarations: &crate::decl::Declarations,
-        interface: &Interface,
+        checked_declarations: &CheckedDeclarations,
         declaration: &hir::Declaration,
     ) -> Result<bool, super::PrepareError> {
-        let selected =
-            self.source_selector(declarations, interface, declaration)?;
+        let selected = self.source_selector(
+            declarations,
+            checked_declarations,
+            declaration,
+        )?;
         match crate::infer::interface::corresponding(
             &self.owner.intrinsics,
-            interface,
+            checked_declarations,
             selected,
             self.limits,
             Rc::clone(&self.meter),
@@ -2354,7 +2376,7 @@ impl Preparation for CompileContext {
         declarations: &crate::decl::Declarations,
         sources: SourceContext<'_>,
     ) -> Result<(), super::PrepareError> {
-        let interface = self.original(declarations, sources)?;
+        let checked_declarations = self.original(declarations, sources)?;
         let tables = unit.tables();
         let prelude = self.prelude(&tables)?;
         for index in super::machine::prelude_indices(&prelude)
@@ -2366,7 +2388,7 @@ impl Preparation for CompileContext {
             })?;
             let meaning = &tables.meanings[index];
             if self
-                .known(&interface, |compared| {
+                .known(&checked_declarations, |compared| {
                     compared.builtins.contains(&meaning.label).then_some(())
                 })
                 .is_some()
@@ -2376,7 +2398,7 @@ impl Preparation for CompileContext {
             crate::infer::interface::compatible_builtin_type(
                 declarations,
                 sources,
-                &interface,
+                &checked_declarations,
                 &self.owner.canonical,
                 &self.owner.intrinsics,
                 &meaning.label,
@@ -2386,7 +2408,7 @@ impl Preparation for CompileContext {
                 ),
             )
             .map_err(|error| prepare_error(error, &self.meter))?;
-            self.stage(&interface, |compared| {
+            self.stage(&checked_declarations, |compared| {
                 compared.builtins.insert(meaning.label.clone());
             });
         }
@@ -2405,7 +2427,7 @@ impl Preparation for CompileContext {
                     if Some(declaration.namespace) == tables.prelude_namespace
                         && !self.compatible_declaration(
                             declarations,
-                            &interface,
+                            &checked_declarations,
                             declaration,
                         )?
                     {
@@ -2428,7 +2450,7 @@ impl Preparation for CompileContext {
         let natives = if let Some(natives) = self.natives.get() {
             Rc::clone(natives)
         } else {
-            let interface = self.original(declarations, sources)?;
+            let checked_declarations = self.original(declarations, sources)?;
             let tables = program.tables.borrow();
             self.meter
                 .edges(tables.declarations.len())
@@ -2444,7 +2466,7 @@ impl Preparation for CompileContext {
                     && crate::vm::Natives::known(&declaration.label)
                     && self.compatible_declaration(
                         declarations,
-                        &interface,
+                        &checked_declarations,
                         declaration,
                     )?
                 {

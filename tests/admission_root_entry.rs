@@ -3,7 +3,7 @@ mod common;
 
 use fipe::{
     admit::{
-        CheckedMachine, CheckedSession, Entry, Executable, Interface,
+        CheckedDeclarations, CheckedMachine, CheckedSession, Entry, Executable,
         Invocation, Limits, ProducerLimits, Profile, ProfileLimits, RunError,
         RunLimits, Transport,
     },
@@ -25,9 +25,9 @@ fn header() -> Declarations {
 }
 
 fn profile(good: bool) -> Rc<Profile<'static, Calls, Reply>> {
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
-    let entries = interface
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
+    let entries = checked_declarations
         .members()
         .iter()
         .enumerate()
@@ -38,7 +38,7 @@ fn profile(good: bool) -> Rc<Profile<'static, Calls, Reply>> {
         .map(|(index, member)| {
             let name = member.member.name.clone();
             Entry::new(
-                interface.provider(index).unwrap(),
+                checked_declarations.declaration(index).unwrap(),
                 Transport::Value,
                 move |calls: &mut Calls, call: Invocation<'_>| {
                     calls.push((name.clone(), call.arguments().to_vec()));
@@ -47,7 +47,10 @@ fn profile(good: bool) -> Rc<Profile<'static, Calls, Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 fn code(source: &mut CheckedSession, text: &str) -> Executable {

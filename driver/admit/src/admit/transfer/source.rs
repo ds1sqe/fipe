@@ -225,7 +225,7 @@ registry!(
     Meaning: crate::hir::owned::Meaning,
     Shape: crate::mir::shape::BodyShape,
     Requirements: crate::capture::Requirements,
-    Interface: crate::infer::catalog::Interface,
+    CheckedDeclarations: crate::infer::catalog::CheckedDeclarations,
     Contracts: crate::typed::contract::Contracts,
     Projections: Vec<crate::infer::interface::Projection>,
     Checked: Vec<crate::typed::DeclaredExpression>,

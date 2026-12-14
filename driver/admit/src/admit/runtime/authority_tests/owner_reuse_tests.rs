@@ -13,7 +13,7 @@ fn authentic_runtime_owner_checks_join_keys_before_body_reuse() {
     let code = first.executable().unwrap();
     let profile = Rc::new(
         Profile::new(
-            (*code.0.catalog.interface).clone(),
+            (*code.0.catalog.checked_declarations).clone(),
             Vec::<super::super::super::profile::Entry<'_, (), ()>>::new(),
             ProfileLimits::default(),
         )

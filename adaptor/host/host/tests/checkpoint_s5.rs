@@ -11,7 +11,7 @@ use fipe_admit::admit::{
 };
 use fipe_check::check;
 use fipe_embed::embed::{Outcome, Reply};
-use fipe_host_contract::Interface;
+use fipe_host_contract::CheckedDeclarations;
 use fipe_host_runtime::{
     data::{DataGrants, DataLimits, GrantControl, SharedRecord},
     work::{Context, Host, Limits as WorkLimits, Progress},
@@ -165,13 +165,14 @@ fn declarations() -> Declarations {
 }
 
 fn profile() -> Rc<Profile<'static, Provider, Reply>> {
-    let interface =
-        Interface::check(&declarations(), &[], Limits::default()).unwrap();
-    let entries = (0..interface.members().len())
-        .filter_map(|selector| interface.provider(selector))
-        .map(|provider| {
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations(), &[], Limits::default())
+            .unwrap();
+    let entries = (0..checked_declarations.members().len())
+        .filter_map(|selector| checked_declarations.declaration(selector))
+        .map(|declaration| {
             Entry::new(
-                provider,
+                declaration,
                 Transport::Value,
                 |provider: &mut Provider, _: Invocation<'_>| {
                     provider.rows += 1;
@@ -180,7 +181,10 @@ fn profile() -> Rc<Profile<'static, Provider, Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 #[derive(Debug, PartialEq)]

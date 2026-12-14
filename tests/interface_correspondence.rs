@@ -2,7 +2,7 @@ mod common;
 
 use common::host::header as host;
 use fipe::{
-    admit::{Bound, Error, Interface, Limits},
+    admit::{Bound, CheckedDeclarations, Error, Limits},
     decl::Declarations,
     lex::lex,
     parse::parse,
@@ -13,7 +13,7 @@ fn minimum_work(declarations: &Declarations) -> u64 {
     let mut high = Limits::default().work;
     while low < high {
         let middle = low + (high - low) / 2;
-        match Interface::check(
+        match CheckedDeclarations::check(
             declarations,
             &[],
             Limits {
@@ -30,26 +30,26 @@ fn minimum_work(declarations: &Declarations) -> u64 {
     }
     low
 }
-fn interface(text: &str) -> Interface {
-    Interface::check(&host(text), &[], Limits::default())
+fn checked_declarations(text: &str) -> CheckedDeclarations {
+    CheckedDeclarations::check(&host(text), &[], Limits::default())
         .unwrap_or_else(|error| panic!("{text}: {error:?}"))
 }
-fn index(interface: &Interface, name: &str) -> usize {
-    interface
+fn index(checked_declarations: &CheckedDeclarations, name: &str) -> usize {
+    checked_declarations
         .members()
         .iter()
         .position(|s| s.member.name == name)
         .unwrap()
 }
 fn matches(a: &str, b: &str, name: &str) {
-    let a = interface(a);
-    let b = interface(b);
+    let a = checked_declarations(a);
+    let b = checked_declarations(b);
     b.compatible(&a, &[index(&a, name)], Limits::default())
         .unwrap();
 }
 fn refuses(a: &str, b: &str, name: &str) {
-    let a = interface(a);
-    let b = interface(b);
+    let a = checked_declarations(a);
+    let b = checked_declarations(b);
     assert!(matches!(
         b.compatible(&a, &[index(&a, name)], Limits::default()),
         Err(Error::IncompatibleInterface { .. } | Error::MissingMember { .. })
@@ -57,8 +57,9 @@ fn refuses(a: &str, b: &str, name: &str) {
 }
 #[test]
 fn generic_catalog_is_original_and_subset_ignores_extra() {
-    let a = interface("pub echo: a -> a");
-    let b = interface("## shifted\npub extra: Bool\npub echo: b -> b");
+    let a = checked_declarations("pub echo: a -> a");
+    let b =
+        checked_declarations("## shifted\npub extra: Bool\npub echo: b -> b");
     let echo = &a.members()[index(&a, "echo")];
     assert_eq!(echo.scheme.variables, [Var(0)]);
     assert_eq!(
@@ -133,9 +134,9 @@ fn helper_bodies_are_rooted_and_local_binders_are_canonical() {
 #[test]
 fn checked_catalog_owns_snapshots_and_refuses_indices_and_bounds() {
     let mut d = host("pub f: Integer -> Integer");
-    let a = Interface::check(&d, &[], Limits::default()).unwrap();
+    let a = CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
     d.modules.clear();
-    let b = interface("pub f: Integer -> Integer");
+    let b = checked_declarations("pub f: Integer -> Integer");
     b.compatible(&a, &[index(&a, "f")], Limits::default())
         .unwrap();
     assert_eq!(
@@ -175,11 +176,11 @@ fn checked_catalog_owns_snapshots_and_refuses_indices_and_bounds() {
         ),
     ] {
         assert!(
-            matches!(Interface::check(&host("pub f: Integer -> Integer"),&[],limits),Err(Error::LimitExceeded{bound:actual}) if actual==bound)
+            matches!(CheckedDeclarations::check(&host("pub f: Integer -> Integer"),&[],limits),Err(Error::LimitExceeded{bound:actual}) if actual==bound)
         );
     }
     let files = vec![("helper".into(), parse(lex("pub value = 3")).unwrap())];
-    assert!(Interface::check(
+    assert!(CheckedDeclarations::check(
         &host("pub f: Integer -> Integer"),
         &files,
         Limits::default()
@@ -191,7 +192,7 @@ fn supplied_owners_defaults_and_annotation_limits_are_original() {
     let a="pub type Probe where self.inspect: Integer\npub type resource Rd<T>\nimpl Rd<a>: Probe {inspect: (self: Self) -> Integer}";
     let b="pub type Probe where self.inspect: Integer\npub type resource Rd<U>\nimpl Rd<b>: Probe {inspect: (self: Self) -> Integer}";
     matches(a, b, "inspect");
-    let i = interface(a);
+    let i = checked_declarations(a);
     let c = &i.members()[index(&i, "inspect")];
     assert!(
         matches!(&c.member.owner,Some(Type::Named{arguments,..}) if arguments==&[Type::Var(Var(0))])
@@ -247,8 +248,8 @@ fn recursive_code_and_aliases_use_original_identity() {
         "use source.helper as second\npub f: (value: Integer = (second 3)) -> Integer",
     )
     .unwrap();
-    let a = Interface::check(&a, &[], Limits::default()).unwrap();
-    let b = Interface::check(&b, &[], Limits::default()).unwrap();
+    let a = CheckedDeclarations::check(&a, &[], Limits::default()).unwrap();
+    let b = CheckedDeclarations::check(&b, &[], Limits::default()).unwrap();
     b.compatible(&a, &[index(&a, "f")], Limits::default())
         .unwrap();
 }
@@ -272,10 +273,13 @@ fn provided_files_participate_in_default_helper_contracts() {
         "helper".into(),
         parse(lex("pub value: Integer -> Integer = n => n + 2")).unwrap(),
     )];
-    let a = Interface::check(&declarations, &a, Limits::default()).unwrap();
-    let b = Interface::check(&declarations, &b, Limits::default()).unwrap();
+    let a = CheckedDeclarations::check(&declarations, &a, Limits::default())
+        .unwrap();
+    let b = CheckedDeclarations::check(&declarations, &b, Limits::default())
+        .unwrap();
     let changed =
-        Interface::check(&declarations, &changed, Limits::default()).unwrap();
+        CheckedDeclarations::check(&declarations, &changed, Limits::default())
+            .unwrap();
     b.compatible(&a, &[index(&a, "f")], Limits::default())
         .unwrap();
     assert!(matches!(
@@ -310,8 +314,8 @@ fn field_defaults_constructors_bounds_and_returned_heads() {
 }
 #[test]
 fn malformed_catalogs_and_missing_members_are_typed_refusals() {
-    let a = interface("pub f: Integer -> Integer");
-    let b = interface("pub other: Integer -> Integer");
+    let a = checked_declarations("pub f: Integer -> Integer");
+    let b = checked_declarations("pub other: Integer -> Integer");
     assert_eq!(
         b.compatible(&a, &[index(&a, "f")], Limits::default()),
         Err(Error::MissingMember { required: 0 })
@@ -319,17 +323,17 @@ fn malformed_catalogs_and_missing_members_are_typed_refusals() {
     let mut d = host("pub f: Integer -> Integer");
     d.modules[0].module.entries.clear();
     assert!(matches!(
-        Interface::check(&d, &[], Limits::default()),
+        CheckedDeclarations::check(&d, &[], Limits::default()),
         Err(Error::InvalidContract { .. })
     ));
     let mut d = host("pub f: Integer -> Integer");
     d.modules.push(d.modules[0].clone());
     assert!(matches!(
-        Interface::check(&d, &[], Limits::default()),
+        CheckedDeclarations::check(&d, &[], Limits::default()),
         Err(Error::InvalidContract { .. })
     ));
     assert!(matches!(
-        Interface::check(
+        CheckedDeclarations::check(
             &host("pub f: Unknown -> Integer"),
             &[],
             Limits::default()
@@ -360,7 +364,7 @@ fn inclusive_logical_node_and_work_limits() {
                     ..Limits::default()
                 }
             };
-            match Interface::check(&d, &[], limits) {
+            match CheckedDeclarations::check(&d, &[], limits) {
                 Ok(_) => high = middle,
                 Err(Error::LimitExceeded { bound })
                     if bound
@@ -382,7 +386,7 @@ fn inclusive_logical_node_and_work_limits() {
                 ..Limits::default()
             }
         };
-        assert!(Interface::check(&d, &[], exact).is_ok());
+        assert!(CheckedDeclarations::check(&d, &[], exact).is_ok());
         assert!(low > 0);
         let short = if nodes {
             Limits {
@@ -396,11 +400,11 @@ fn inclusive_logical_node_and_work_limits() {
             }
         };
         assert!(matches!(
-            Interface::check(&d, &[], short),
+            CheckedDeclarations::check(&d, &[], short),
             Err(Error::LimitExceeded { .. })
         ));
     }
-    assert!(Interface::check(
+    assert!(CheckedDeclarations::check(
         &d,
         &[],
         Limits {
@@ -414,8 +418,8 @@ fn inclusive_logical_node_and_work_limits() {
 #[test]
 fn defaults_and_initializers_request_no_execution() {
     let source = "pub effect: () -> Integer\npub initializer: Integer = (effect ())\npub f: (value: Integer = (effect ())) -> Integer\npub fault: (value: Integer = (1 / 0)) -> Integer";
-    let a = interface(source);
-    let b = interface(source);
+    let a = checked_declarations(source);
+    let b = checked_declarations(source);
     b.compatible(&a, &[index(&a, "f"), index(&a, "fault")], Limits::default())
         .unwrap();
     assert!(
@@ -432,7 +436,7 @@ fn defaults_and_initializers_request_no_execution() {
 fn non_callable_source_cycles_remain_invalid() {
     let declarations = host("pub bad: Integer = bad");
     assert!(matches!(
-        Interface::check(&declarations, &[], Limits::default()),
+        CheckedDeclarations::check(&declarations, &[], Limits::default()),
         Err(Error::InvalidContract { .. })
     ));
 }
@@ -450,14 +454,14 @@ fn public_source_visibility_and_owned_string_budgets() {
         work: minimum_work(&d),
         ..Limits::default()
     };
-    assert!(Interface::check(&d, &[], limits).is_ok());
+    assert!(CheckedDeclarations::check(&d, &[], limits).is_ok());
     d.modules[0].module.span.end = 0;
     d.modules[0].module.doc = Some(fipe::documentation::Text {
         text: "x".repeat(1_000_000),
         lines: vec![],
     });
     assert!(matches!(
-        Interface::check(&d, &[], limits),
+        CheckedDeclarations::check(&d, &[], limits),
         Err(Error::LimitExceeded { bound: Bound::Work })
     ));
 }
@@ -508,8 +512,9 @@ fn inclusive_module_member_limits_and_symbolic_omitted_owner() {
         members: 1,
         ..Limits::default()
     };
-    let required = Interface::check(&declarations, &[], exact).unwrap();
-    let target = Interface::check(&declarations, &[], exact).unwrap();
+    let required =
+        CheckedDeclarations::check(&declarations, &[], exact).unwrap();
+    let target = CheckedDeclarations::check(&declarations, &[], exact).unwrap();
     target.compatible(&required, &[0], exact).unwrap();
     for limits in [
         Limits {
@@ -522,7 +527,7 @@ fn inclusive_module_member_limits_and_symbolic_omitted_owner() {
         },
     ] {
         assert!(matches!(
-            Interface::check(&declarations, &[], limits),
+            CheckedDeclarations::check(&declarations, &[], limits),
             Err(Error::LimitExceeded { .. })
         ));
         assert!(matches!(
@@ -532,7 +537,7 @@ fn inclusive_module_member_limits_and_symbolic_omitted_owner() {
     }
     let bare =
         "pub type resource Rd<T>\nimpl Rd {inspect: (self: Rd<a>) -> Integer}";
-    let original = interface(bare);
+    let original = checked_declarations(bare);
     let owner = &original.members()[index(&original, "inspect")].member.owner;
     assert!(
         matches!(owner, Some(Type::Named { arguments, .. }) if arguments == &[Type::Var(Var(0))])
@@ -541,14 +546,14 @@ fn inclusive_module_member_limits_and_symbolic_omitted_owner() {
 }
 #[test]
 fn overloaded_members_require_original_claim_and_shape() {
-    let required = interface(
+    let required = checked_declarations(
         "pub type resource R\nimpl R: From<Integer> {from: Integer -> Self}",
     );
-    let target = interface("pub type resource R\nimpl R: From<String> {from: String -> Self}\nimpl R: From<Integer> {from: Integer -> Self}");
+    let target = checked_declarations("pub type resource R\nimpl R: From<String> {from: String -> Self}\nimpl R: From<Integer> {from: Integer -> Self}");
     target
         .compatible(&required, &[index(&required, "from")], Limits::default())
         .unwrap();
-    let wrong = interface(
+    let wrong = checked_declarations(
         "pub type resource R\nimpl R: From<String> {from: String -> Self}",
     );
     assert!(matches!(
@@ -574,9 +579,11 @@ fn selected_layout_dependencies_count_distinct_source_modules() {
         )
         .unwrap();
     let required =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
     let target =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
     let selected = [index(&required, "f"), index(&required, "g")];
     target
         .compatible(
@@ -644,7 +651,7 @@ fn defaulted_named_parameters_are_universal_and_query_order_independent() {
         "get",
     );
     refuses(source, &source.replace("T = Integer", "T = String"), "get");
-    let result = interface(source);
+    let result = checked_declarations(source);
     let schema = &result.members()[index(&result,"get")].named.iter().find(|n| matches!(&n.shape.ty, Type::Named{name,..} if name.name == "Box")).unwrap().shape;
     assert!(
         matches!(&schema.ty, Type::Named{arguments,..} if arguments == &[Type::Var(Var(0))])
@@ -673,7 +680,7 @@ fn public_namespace_metadata_must_match_its_source() {
     let original = host("pub x = 1\npub f: (n: Integer = x) -> Integer\npub g: String -> String\npub v: Integer\npub type R {pub x: Integer}");
     let rejected = |d: &Declarations| {
         assert!(matches!(
-            Interface::check(d, &[], Limits::default()),
+            CheckedDeclarations::check(d, &[], Limits::default()),
             Err(Error::InvalidContract { .. })
         ));
     };
@@ -789,7 +796,7 @@ fn public_namespace_metadata_must_match_its_source() {
     let mut d = original;
     d.modules[0].values.reverse();
     d.modules[0].types.reverse();
-    Interface::check(&d, &[], Limits::default()).unwrap();
+    CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
 }
 
 #[test]
@@ -800,7 +807,7 @@ fn public_nested_edges_are_charged_before_traversal() {
     };
     let original = host("pub type Small: Integer where self < 10");
     let low = minimum_work(&original);
-    assert!(Interface::check(
+    assert!(CheckedDeclarations::check(
         &original,
         &[],
         Limits {
@@ -810,7 +817,7 @@ fn public_nested_edges_are_charged_before_traversal() {
     )
     .is_ok());
     assert!(matches!(
-        Interface::check(
+        CheckedDeclarations::check(
             &original,
             &[],
             Limits {
@@ -829,7 +836,7 @@ fn public_nested_edges_are_charged_before_traversal() {
     };
     limits.resize(100_000, limits[0].clone());
     assert!(matches!(
-        Interface::check(
+        CheckedDeclarations::check(
             &d,
             &[],
             Limits {
@@ -841,7 +848,7 @@ fn public_nested_edges_are_charged_before_traversal() {
     ));
     let mut d = host("pub f: (n: Integer = 1) -> Integer");
     let metadata_work = minimum_work(&d);
-    assert!(Interface::check(
+    assert!(CheckedDeclarations::check(
         &d,
         &[],
         Limits {
@@ -855,7 +862,7 @@ fn public_nested_edges_are_charged_before_traversal() {
     };
     spots.resize(100_000, spots[0].clone());
     assert!(matches!(
-        Interface::check(
+        CheckedDeclarations::check(
             &d,
             &[],
             Limits {
@@ -884,7 +891,7 @@ fn public_nested_edges_are_charged_before_traversal() {
     };
     parameters.resize(100_000, seed[0].clone());
     assert!(matches!(
-        Interface::check(
+        CheckedDeclarations::check(
             &d,
             &[],
             Limits {
@@ -918,7 +925,7 @@ fn coherent_resource_forms_use_declaration_validation() {
             } else {
                 d.module(name, &ordinary).unwrap();
             }
-            Interface::check(&d, &[], Limits::default()).unwrap();
+            CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
             let errors = Namespace::parse(name, &invalid_source).unwrap_err();
             let expected_site = errors
                 .iter()
@@ -948,7 +955,7 @@ fn coherent_resource_forms_use_declaration_validation() {
             };
             *resource = true;
             assert!(matches!(
-                Interface::check(&d, &[], Limits::default()),
+                CheckedDeclarations::check(&d, &[], Limits::default()),
                 Err(Error::InvalidContract { module: 1, site: actual }) if actual == site
             ));
         }
@@ -961,7 +968,7 @@ fn coherent_resource_forms_use_declaration_validation() {
     let mut d = Declarations::new();
     d.commands("pub type resource R<T>\npub f: R<a> -> a")
         .unwrap();
-    Interface::check(&d, &[], Limits::default()).unwrap();
+    CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
 }
 
 #[test]
@@ -977,7 +984,7 @@ fn resources_require_host_registration_in_each_source_context() {
         .entries
         .push(donor.module.entries[0].clone());
     d.prelude.types.push(donor.types[0].clone());
-    Interface::check(&d, &[], Limits::default()).unwrap();
+    CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
     assert!(Namespace::parse("prelude", "pub type resource R")
         .unwrap_err()
         .iter()
@@ -997,17 +1004,21 @@ fn resources_require_host_registration_in_each_source_context() {
     };
     *resource = true;
     assert!(matches!(
-        Interface::check(&d, &[], Limits::default()),
+        CheckedDeclarations::check(&d, &[], Limits::default()),
         Err(Error::InvalidContract { module: 0, site: actual }) if actual == site
     ));
     let d = host("pub f: Integer -> Integer");
     let ordinary = parse(lex("pub type R")).unwrap();
-    Interface::check(&d, &[("helper".into(), ordinary)], Limits::default())
-        .unwrap();
+    CheckedDeclarations::check(
+        &d,
+        &[("helper".into(), ordinary)],
+        Limits::default(),
+    )
+    .unwrap();
     let resource = parse(lex("pub type resource R")).unwrap();
     let site = resource.span;
     assert!(matches!(
-        Interface::check(&d, &[("helper".into(), resource)], Limits::default()),
+        CheckedDeclarations::check(&d, &[("helper".into(), resource)], Limits::default()),
         Err(Error::InvalidContract { module: 2, site: actual }) if actual == site
     ));
 }
@@ -1023,7 +1034,7 @@ fn coherent_duplicate_fields_and_signature_labels_are_invalid() {
         ("type Flag: Bool\npub type R {pub first: Flag, pub other: Flag}\npub f: R -> Integer", "further"),
     ] {
         let mut d = host(source);
-        Interface::check(&d, &[], Limits::default()).unwrap();
+        CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
         let invalid = source.replace(
             if replacement == "x" { "pub y:" } else { "pub other:" },
             &format!("pub {replacement}:"),
@@ -1043,24 +1054,28 @@ fn coherent_duplicate_fields_and_signature_labels_are_invalid() {
         let site = field.name.span;
         field.name.segments[0] = replacement.into();
         assert!(matches!(
-            Interface::check(&d, &[], Limits::default()),
+            CheckedDeclarations::check(&d, &[], Limits::default()),
             Err(Error::InvalidContract { module: 1, site: actual }) if actual == site
         ));
     }
     let source = "pub f: (x: Integer) -> (y: Integer) -> Integer";
     let mut d = host(source);
-    Interface::check(&d, &[], Limits::default()).unwrap();
+    CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
     let invalid = source.replace("y:", "x:");
     assert!(Namespace::parse("host", &invalid)
         .unwrap_err()
         .iter()
         .any(|e| matches!(e.reason, Reason::Spots { .. })));
     let valid_file = parse(lex(source)).unwrap();
-    Interface::check(&d, &[("helper".into(), valid_file)], Limits::default())
-        .unwrap();
+    CheckedDeclarations::check(
+        &d,
+        &[("helper".into(), valid_file)],
+        Limits::default(),
+    )
+    .unwrap();
     let module = parse(lex(&invalid)).unwrap();
     assert!(matches!(
-        Interface::check(
+        CheckedDeclarations::check(
             &d,
             &[("helper".into(), module.clone())],
             Limits::default()
@@ -1098,7 +1113,7 @@ fn coherent_duplicate_fields_and_signature_labels_are_invalid() {
     };
     d.modules[0].module = module;
     assert!(matches!(
-        Interface::check(&d, &[], Limits::default()),
+        CheckedDeclarations::check(&d, &[], Limits::default()),
         Err(Error::InvalidContract { module: 1, .. })
     ));
 }
@@ -1107,7 +1122,7 @@ fn coherent_duplicate_fields_and_signature_labels_are_invalid() {
 fn bool_alias_spot_validation_has_an_inclusive_work_boundary() {
     let d = host("type First: Bool\ntype Flag: First\npub f: (first: Flag) -> (other: Flag) -> Integer");
     let low = minimum_work(&d);
-    assert!(Interface::check(
+    assert!(CheckedDeclarations::check(
         &d,
         &[],
         Limits {
@@ -1117,7 +1132,7 @@ fn bool_alias_spot_validation_has_an_inclusive_work_boundary() {
     )
     .is_ok());
     assert!(matches!(
-        Interface::check(
+        CheckedDeclarations::check(
             &d,
             &[],
             Limits {
@@ -1143,7 +1158,7 @@ fn coherent_claim_blocks_use_shared_declaration_rules() {
         (3, "type V\nimpl V: Zero {zero: Self}\nimpl V: Zero {zero: Self}\npub f: V -> V"),
     ] {
         let mut d = host(source);
-        Interface::check(&d, &[], Limits::default()).unwrap();
+        CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
         let mut parsed = d.clone();
         assert!(parsed.module("host", invalid).unwrap_err().iter().any(|e| matches!(e.reason, Reason::ClaimBlock { .. })));
         let Entry::Item(item) = &mut d.modules[0].module.entries[1] else { panic!() };
@@ -1160,14 +1175,14 @@ fn coherent_claim_blocks_use_shared_declaration_rules() {
                 d.modules[0].module.entries.push(block);
             }
         }
-        assert!(matches!(Interface::check(&d, &[], Limits::default()), Err(Error::InvalidContract { module: 1, .. })));
+        assert!(matches!(CheckedDeclarations::check(&d, &[], Limits::default()), Err(Error::InvalidContract { module: 1, .. })));
     }
     let mut d = Declarations::new();
     d.module("limits", "pub type Probe<T> where self.inspect: T")
         .unwrap();
     d.module("nested.host", "pub type R<T>\nimpl R<T>: limits.Probe<T> {inspect: (self: Self) -> T}\npub f: R<a> -> a").unwrap();
     d.commands("pub type C\nimpl C: limits.Probe<Integer> {inspect: (self: Self) -> Integer}").unwrap();
-    Interface::check(&d, &[], Limits::default()).unwrap();
+    CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
 }
 
 #[test]
@@ -1179,7 +1194,7 @@ fn coherent_namespace_names_use_registration_rules() {
         if name == "parent.child" {
             d.module("parent", "pub child: Integer").unwrap();
         }
-        Interface::check(&d, &[], Limits::default()).unwrap();
+        CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
         let mut actual = d.clone();
         assert!(actual.module(name, source).unwrap_err().iter().any(
             |e| matches!(
@@ -1189,7 +1204,7 @@ fn coherent_namespace_names_use_registration_rules() {
         ));
         d.modules[0].name = name.into();
         assert!(matches!(
-            Interface::check(&d, &[], Limits::default()),
+            CheckedDeclarations::check(&d, &[], Limits::default()),
             Err(Error::InvalidContract { module: 1, .. })
         ));
     }
@@ -1198,7 +1213,7 @@ fn coherent_namespace_names_use_registration_rules() {
     d.module("parent.sibling", "pub g: Integer -> String")
         .unwrap();
     d.module("parent", "pub extra: Integer").unwrap();
-    Interface::check(&d, &[], Limits::default()).unwrap();
+    CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
     let original = d.clone();
     assert!(d
         .module("parent", "pub child: Integer")
@@ -1212,7 +1227,7 @@ fn coherent_namespace_names_use_registration_rules() {
     parent.types = donor.modules[0].types.clone();
     parent.values = donor.modules[0].values.clone();
     assert!(matches!(
-        Interface::check(&d, &[], Limits::default()),
+        CheckedDeclarations::check(&d, &[], Limits::default()),
         Err(Error::InvalidContract { .. })
     ));
 }
@@ -1232,7 +1247,7 @@ fn coherent_supplied_member_types_use_the_real_declaration_checker() {
         } else {
             d.module(name, source).unwrap();
         }
-        Interface::check(&d, &[], Limits::default()).unwrap();
+        CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
         assert!(Namespace::parse(
             name,
             &source.replace("zero: Self", "zero: String")
@@ -1260,7 +1275,7 @@ fn coherent_supplied_member_types_use_the_real_declaration_checker() {
         };
         *annotation = Some(ty);
         assert!(
-            matches!(Interface::check(&d, &[], Limits::default()), Err(Error::InvalidContract { module: 1, site: actual }) if actual == site)
+            matches!(CheckedDeclarations::check(&d, &[], Limits::default()), Err(Error::InvalidContract { module: 1, site: actual }) if actual == site)
         );
     }
 }
@@ -1277,7 +1292,7 @@ fn public_names_require_components_before_shared_validation() {
         ("pub type R {Make(value: Integer)}", "constructor"),
     ] {
         let d = host(source);
-        Interface::check(&d, &[], Limits::default()).unwrap();
+        CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
         for empty_component in [false, true] {
             let mut changed = d.clone();
             let module = &mut changed.modules[0].module;
@@ -1337,8 +1352,7 @@ fn public_names_require_components_before_shared_validation() {
                 name.segments.push(String::new());
             }
             assert!(
-                matches!(Interface::check(&changed, &[], Limits::default()),
-                Err(Error::InvalidContract {module: 1, site: actual}) if actual == site),
+                matches!(CheckedDeclarations::check(&changed, &[], Limits::default()), Err(Error::InvalidContract { module: 1, site: actual }) if actual == site),
                 "{position} component={empty_component}"
             );
         }
@@ -1348,7 +1362,7 @@ fn public_names_require_components_before_shared_validation() {
         .unwrap();
     d.module("host", "use source.helper as renamed\npub f: Integer")
         .unwrap();
-    Interface::check(&d, &[], Limits::default()).unwrap();
+    CheckedDeclarations::check(&d, &[], Limits::default()).unwrap();
     for empty_component in [false, true] {
         let mut changed = d.clone();
         let Entry::Item(item) = &mut changed.modules[1].module.entries[0]
@@ -1364,8 +1378,9 @@ fn public_names_require_components_before_shared_validation() {
         if empty_component {
             name.segments.push(String::new());
         }
-        assert!(matches!(Interface::check(&changed, &[], Limits::default()),
-            Err(Error::InvalidContract {module: 2, site: actual}) if actual == site));
+        assert!(
+            matches!(CheckedDeclarations::check(&changed, &[], Limits::default()), Err(Error::InvalidContract { module: 2, site: actual }) if actual == site)
+        );
     }
 }
 
@@ -1375,8 +1390,12 @@ fn name_preflight_preserves_module_indices_and_work_precedence() {
     let mut d = host("pub host_value: Integer");
     d.commands("pub command_value: Integer").unwrap();
     let file = parse(lex("pub file_value: Integer")).unwrap();
-    Interface::check(&d, &[("helper".into(), file.clone())], Limits::default())
-        .unwrap();
+    CheckedDeclarations::check(
+        &d,
+        &[("helper".into(), file.clone())],
+        Limits::default(),
+    )
+    .unwrap();
     for index in 0..4 {
         let mut changed = d.clone();
         let mut files = vec![("helper".into(), file.clone())];
@@ -1400,11 +1419,11 @@ fn name_preflight_preserves_module_indices_and_work_precedence() {
         let site = name.span;
         name.segments.clear();
         assert!(
-            matches!(Interface::check(&changed, &files, Limits::default()),
+            matches!(CheckedDeclarations::check(&changed, &files, Limits::default()),
             Err(Error::InvalidContract {module, site: actual}) if module == index && actual == site)
         );
         assert!(matches!(
-            Interface::check(
+            CheckedDeclarations::check(
                 &changed,
                 &files,
                 Limits {

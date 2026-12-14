@@ -7,7 +7,7 @@ use super::{
     },
     CallId, CheckedMachine, RunError,
 };
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::{
     admit::{
         producer::CheckedSession,
@@ -22,7 +22,7 @@ use alloc::{format, rc::Rc, string::String, vec, vec::Vec};
 
 fn selector<H, R>(profile: &Profile<'_, H, R>, name: &str) -> usize {
     profile
-        .interface()
+        .checked_declarations()
         .members()
         .iter()
         .position(|source| source.member.name == name)
@@ -194,16 +194,19 @@ enum Native {
 fn native_unavailable_is_distinct_from_runtime_fault() {
     let mut source = session(&[("io", IO)]);
     let code = checked(&mut source, "use io\nio.read ()");
-    let interface =
-        Interface::check(&declarations(&[("io", IO)]), &[], Limits::default())
-            .unwrap();
-    let read = interface
+    let checked_declarations = CheckedDeclarations::check(
+        &declarations(&[("io", IO)]),
+        &[],
+        Limits::default(),
+    )
+    .unwrap();
+    let read = checked_declarations
         .members()
         .iter()
         .position(|source| source.member.name == "read")
         .unwrap();
     let entries = vec![Entry::new(
-        interface.provider(read).unwrap(),
+        checked_declarations.declaration(read).unwrap(),
         Transport::Scalar,
         |down: &mut bool, _: Invocation<'_>| {
             if *down {
@@ -214,7 +217,8 @@ fn native_unavailable_is_distinct_from_runtime_fault() {
         },
     )];
     let profile = Rc::new(
-        Profile::new(interface, entries, ProfileLimits::default()).unwrap(),
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
     );
     let mut owner = CheckedMachine::new(profile, None);
     owner.begin(&code, RunLimits::default()).unwrap();

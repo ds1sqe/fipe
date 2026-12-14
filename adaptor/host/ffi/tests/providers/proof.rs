@@ -1,6 +1,6 @@
 use fipe::{
     admit::{
-        CheckedMachine, CheckedSession, Interface, Limits, ProducerLimits,
+        CheckedMachine, CheckedSession, CheckedDeclarations, Limits, ProducerLimits,
         Profile, ProfileLimits, RunError, RunLimits,
     },
     check, decl::Declarations,
@@ -274,8 +274,8 @@ fn independently_compiled_c_and_rust_providers_match() {
     assert_eq!(verify(&c, c_calls), verify(&rust, rust_provider::calls));
 }
 
-fn interface(declarations: &Declarations) -> Interface {
-    Interface::check(declarations, &[], Limits::default()).unwrap()
+fn checked_declarations(declarations: &Declarations) -> CheckedDeclarations {
+    CheckedDeclarations::check(declarations, &[], Limits::default()).unwrap()
 }
 
 /// One session over `proof.ops` serves every line: both providers declare
@@ -307,7 +307,7 @@ fn checked(
 ) -> Result<Result<Value, Fault>, RunError> {
     let mut declarations = Declarations::new();
     bound.register(&mut declarations).unwrap();
-    let header = interface(&declarations);
+    let header = checked_declarations(&declarations);
     let entries = bound.bind(&header, members).unwrap();
     let profile = Profile::new(header, entries, ProfileLimits::default());
     let Outcome::Done(report) = session.line(source) else {
@@ -343,7 +343,7 @@ fn both<'a>(
 
 fn bind_error(
     provider: &Provider<'_>,
-    header: &Interface,
+    header: &CheckedDeclarations,
     name: &str,
 ) -> String {
     match provider.bind::<()>(header, &[name]) {
@@ -404,7 +404,7 @@ fn checked_entries_bind_the_exact_c_and_rust_descriptors() {
     // header whose contract differs from the descriptor.
     let mut declarations = Declarations::new();
     wide.register(&mut declarations).unwrap();
-    let wide_header = interface(&declarations);
+    let wide_header = checked_declarations(&declarations);
     for name in ["flag", "pair", "same"] {
         assert_eq!(
             bind_error(&wide, &wide_header, name),
@@ -424,7 +424,7 @@ fn checked_entries_bind_the_exact_c_and_rust_descriptors() {
         .module("proof.ops", "pub integer: String -> String")
         .unwrap();
     assert_eq!(
-        bind_error(&c, &interface(&changed), "integer"),
+        bind_error(&c, &checked_declarations(&changed), "integer"),
         "selected member differs from the provider declarations"
     );
     assert_eq!(calls(), before);
@@ -488,10 +488,9 @@ fn first_dispatch(
     }
 }
 
-/// Entries bound against one interface keep the member and contract they
-/// were bound for: `Profile::new` refuses them in a profile built from an
-/// interface with another member or contract at their selector, before any
-/// run, so the C callback never runs.
+/// An entry keeps the declaration it was built for. If the checked
+/// declarations have another member or contract at its selector,
+/// `Profile::new` refuses the entry before any run can reach C.
 #[test]
 fn bound_entries_refuse_a_profile_from_another_interface() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
@@ -501,17 +500,17 @@ fn bound_entries_refuse_a_profile_from_another_interface() {
     let c = unsafe { Provider::new(&c).unwrap() };
     let mut declarations = Declarations::new();
     c.register(&mut declarations).unwrap();
-    let bound = interface(&declarations);
+    let bound = checked_declarations(&declarations);
     let api = include_str!("api.fipe");
     let header = |module: &str, source: &str| {
         let mut declarations = Declarations::new();
         declarations.module(module, source).unwrap();
-        interface(&declarations)
+        checked_declarations(&declarations)
     };
-    let refused = |target: Interface, member: &str| {
+    let refused = |target: CheckedDeclarations, member: &str| {
         let entries = c.bind::<()>(&bound, &[member]).unwrap();
         let selector = entries[0].selector();
-        assert!(target.provider(selector).is_some(), "{member}");
+        assert!(target.declaration(selector).is_some(), "{member}");
         match Profile::new(target, entries, ProfileLimits::default()) {
             Err(error) => {
                 assert_eq!(error, RunError::InvalidProfile { selector });
@@ -562,10 +561,9 @@ fn bound_entries_refuse_a_profile_from_another_interface() {
     assert_eq!(c_calls(), before);
 }
 
-/// A difference only in a range or `where` refinement is invisible at call
-/// time, which is refinement-erased. `Profile::new` refuses it before any
-/// run, and `bind` refuses it against the refined interface; either way no
-/// run reaches C.
+/// A range or `where` refinement alone is invisible at call time.
+/// Both `bind` and `Profile::new` check the refined declarations before
+/// any run can reach C.
 #[test]
 fn refinement_mismatch_is_refused_before_any_run() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
@@ -575,7 +573,7 @@ fn refinement_mismatch_is_refused_before_any_run() {
     let c = unsafe { Provider::new(&c).unwrap() };
     let mut declarations = Declarations::new();
     c.register(&mut declarations).unwrap();
-    let bound = interface(&declarations);
+    let bound = checked_declarations(&declarations);
     let before = c_calls();
     let api = include_str!("api.fipe");
     for refined in [
@@ -587,13 +585,13 @@ fn refinement_mismatch_is_refused_before_any_run() {
     ] {
         let mut narrowed = Declarations::new();
         narrowed.module("proof.ops", &refined).unwrap();
-        let header = interface(&narrowed);
+        let header = checked_declarations(&narrowed);
         assert_eq!(
             bind_error(&c, &header, "integer"),
             "selected member differs from the provider declarations"
         );
-        // An entry bound against the provider's own interface is refused in
-        // a profile over the refined one.
+        // The provider's own declaration lacks the refinement, so the
+        // profile built from the refined declarations refuses this entry.
         let entries = c.bind::<()>(&bound, &["integer"]).unwrap();
         let selector = entries[0].selector();
         let refused =
@@ -603,8 +601,8 @@ fn refinement_mismatch_is_refused_before_any_run() {
             "{refined}"
         );
 
-        // The same interface builds the profile, so the refused member has
-        // no entry and admission refuses the run before any callback.
+        // Build the profile from the same checked declarations. The refused
+        // member has no entry, so admission stops the run before any callback.
         let entries = c.bind(&header, &["text"]).unwrap();
         let profile = Rc::new(
             Profile::new(header, entries, ProfileLimits::default()).unwrap(),

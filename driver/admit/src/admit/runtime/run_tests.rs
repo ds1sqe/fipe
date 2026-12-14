@@ -8,7 +8,7 @@ use super::{
     },
     CheckedMachine, RunError,
 };
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::{
     admit::{
         producer::CheckedSession,
@@ -155,13 +155,13 @@ fn run_with_input_arity_and_shape_refusals_preserve_machine() {
 /// A profile over `text` as module `host`: `write` stores a byte, every
 /// other member records its call and fails, so a reached callback shows.
 fn counting(text: &str) -> Rc<Profile<'static, Host, Reply>> {
-    let interface = Interface::check(
+    let checked_declarations = CheckedDeclarations::check(
         &declarations(&[("host", text)]),
         &[],
         Limits::default(),
     )
     .unwrap();
-    let entries = interface
+    let entries = checked_declarations
         .members()
         .iter()
         .enumerate()
@@ -169,7 +169,7 @@ fn counting(text: &str) -> Rc<Profile<'static, Host, Reply>> {
         .map(|(selector, source)| {
             let write = source.member.name == "write";
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |host: &mut Host, call| {
                     let seen = (
@@ -188,7 +188,10 @@ fn counting(text: &str) -> Rc<Profile<'static, Host, Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 #[test]
@@ -226,7 +229,7 @@ fn contract_change_matrix_refuses_before_callbacks() {
         let required = code
             .0
             .catalog
-            .interface
+            .checked_declarations
             .members()
             .iter()
             .position(|source| source.member.name == "f")

@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     decl::Declarations,
-    infer::catalog::Interface,
+    infer::catalog::CheckedDeclarations,
     meter::interface::{Error, InterfaceMeter, Limits},
     resolve::{sources::SourceContext, Origin},
     token::Span,
@@ -18,8 +18,8 @@ use crate::{
 use alloc::{collections::BTreeSet, rc::Rc, vec, vec::Vec};
 
 pub fn compatible(
-    target: &Interface,
-    required: &Interface,
+    target: &CheckedDeclarations,
+    required: &CheckedDeclarations,
     selected: &[usize],
     limits: Limits,
 ) -> Result<(), Error> {
@@ -43,7 +43,7 @@ pub fn compatible(
     Ok(())
 }
 fn matching_projection(
-    target: &Interface,
+    target: &CheckedDeclarations,
     required: &Projection,
     index: usize,
     meter: &mut InterfaceMeter,
@@ -83,8 +83,8 @@ fn matching_projection(
 
 /// Resolve the actual target selector with the same complete source comparison.
 pub fn corresponding(
-    target: &Interface,
-    required: &Interface,
+    target: &CheckedDeclarations,
+    required: &CheckedDeclarations,
     index: usize,
     limits: Limits,
     run: Rc<crate::meter::RunMeter>,
@@ -106,17 +106,17 @@ pub fn corresponding(
 fn project_builtin_type(
     declarations: &Declarations,
     context: SourceContext<'_>,
-    interface: &Interface,
+    checked_declarations: &CheckedDeclarations,
     label: &str,
     meter: &mut InterfaceMeter,
 ) -> Result<Vec<Atom>, Error> {
-    meter.work(interface.checked.len() as u64)?;
+    meter.work(checked_declarations.checked.len() as u64)?;
     let mut probes = Probes::default();
     let mut projector = Projector::new(
         declarations,
         context,
-        &interface.members,
-        &interface.checked,
+        &checked_declarations.members,
+        &checked_declarations.checked,
         meter,
         &mut probes,
     );
@@ -131,9 +131,9 @@ fn project_builtin_type(
 pub fn compatible_builtin_type(
     declarations: &Declarations,
     context: SourceContext<'_>,
-    required: &Interface,
+    required: &CheckedDeclarations,
     canonical_declarations: &Declarations,
-    canonical: &Interface,
+    canonical: &CheckedDeclarations,
     label: &str,
     meter: &mut InterfaceMeter,
 ) -> Result<(), Error> {

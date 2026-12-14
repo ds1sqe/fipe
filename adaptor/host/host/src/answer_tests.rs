@@ -1,12 +1,12 @@
 use super::{find, matches, wrap, Origin, MEMBERS};
 
-/// Every provider member the std declarations name has a row, and
-/// every row serves a declared member: the profile binds them all.
+/// Each external declaration of the std host has a row, and each row
+/// serves a declared member. The profile binds them all.
 #[test]
 fn every_std_member_has_one_entry() {
-    let interface = crate::interface();
+    let checked_declarations = crate::checked_declarations();
     let mut keys = Vec::new();
-    for source in interface.members() {
+    for source in checked_declarations.members() {
         let namespace = match &source.member.origin {
             Origin::Host(name) => name.clone(),
             Origin::Commands => String::from("commands"),
@@ -29,7 +29,7 @@ fn every_std_member_has_one_entry() {
             member.key
         );
     }
-    crate::Host::profile(interface).expect("the std profile binds");
+    crate::Host::profile(checked_declarations).expect("the std profile binds");
 }
 
 #[test]

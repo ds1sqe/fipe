@@ -1,16 +1,16 @@
 //! Bounded source correspondence. A successful comparison grants no execution authority.
-use crate::infer::catalog::Interface;
+use crate::infer::catalog::CheckedDeclarations;
 use crate::meter::interface::{Error, Limits};
 use crate::{ast, decl::Declarations};
 use alloc::string::String;
 
-/// As [`Interface::check`], reusing the interface `store` keeps for equal
-/// inputs on this build.
+/// Check declarations as [`CheckedDeclarations::check`] does, reusing the
+/// result in `store` for equal inputs on this build.
 ///
-/// The check charges only its own limits, which are part of the entry's
-/// key, so a hit cannot refuse what a cold check accepts. A missing,
-/// stale, foreign or corrupt entry checks cold; a successful cold check
-/// stores its interface.
+/// The key includes the check's own limits, so a hit cannot refuse what
+/// a cold check accepts. A missing, stale, foreign or corrupt entry
+/// triggers a cold check. On success the store keeps the checked
+/// declarations.
 ///
 /// A hit is the stored form, which omits what checking never reads:
 /// in the members' syntax trees, a module's `doc`, `comments`,
@@ -18,9 +18,9 @@ use alloc::string::String;
 /// constructors, impl members and binding lines and the
 /// `documentation` of arms, each left empty; in their typed results,
 /// `Typed::documentation`, `warnings` and `tests`, left empty.
-/// Everything else is equal to a cold check, so the [`Profile`] built
-/// from a hit admits, charges and runs exactly as one built from the
-/// cold interface.
+/// Everything else matches a cold check. A [`Profile`] built from a hit
+/// admits, charges and runs exactly as one built from freshly checked
+/// declarations.
 ///
 /// [`Profile`]: super::Profile
 ///
@@ -55,18 +55,20 @@ use alloc::string::String;
 ///
 /// # Errors
 ///
-/// As for [`Interface::check`].
+/// As for [`CheckedDeclarations::check`].
 pub fn check_cached(
     declarations: &Declarations,
     files: &[(String, ast::Module)],
     limits: Limits,
     store: &dyn super::Store,
-) -> Result<Interface, Error> {
-    let key = super::cache::InterfaceKey::new(declarations, files, limits);
-    if let Ok(interface) = key.load(store) {
-        return Ok(interface);
+) -> Result<CheckedDeclarations, Error> {
+    let key =
+        super::cache::CheckedDeclarationsKey::new(declarations, files, limits);
+    if let Ok(checked_declarations) = key.load(store) {
+        return Ok(checked_declarations);
     }
-    let interface = Interface::check(declarations, files, limits)?;
-    key.put(store, &interface);
-    Ok(interface)
+    let checked_declarations =
+        CheckedDeclarations::check(declarations, files, limits)?;
+    key.put(store, &checked_declarations);
+    Ok(checked_declarations)
 }

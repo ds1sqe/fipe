@@ -1,7 +1,7 @@
 //! A minimal application-owned Host on the checked admission path.
 //!
-//! It imports no Standard adapter. The application registers its interface
-//! and portable sources from memory, grants one read-only storage profile,
+//! It imports no Standard adapter. The application registers declarations
+//! and portable sources from memory, grants read-only storage access,
 //! supplies the input and output streams, and drives each request itself.
 extern crate alloc;
 

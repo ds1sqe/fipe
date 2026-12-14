@@ -9,7 +9,7 @@ use fipe_check::check;
 use fipe_embed::embed::{Outcome, Reply};
 use fipe_host_contract::{
     profile::{Entry, Profile, Transport},
-    Interface,
+    CheckedDeclarations,
 };
 use fipe_lex::lex::lex;
 use fipe_parse::parse::parse_partial;
@@ -106,21 +106,22 @@ fn source_queries_use_actual_syntax_and_never_dispatch_external_effects() {
     declarations.module("app.data", API).unwrap();
     declarations.module("sentinel", sentinel).unwrap();
     let labels = ["getter", "default_value", "predicate", "formatter"];
-    // One counting entry per sentinel, from the same declarations as the
-    // session's interface.
-    let interface =
-        Interface::check(&declarations, &[], Limits::default()).unwrap();
+    // Give each sentinel a counting entry built from the declarations
+    // checked for this session.
+    let checked_declarations =
+        CheckedDeclarations::check(&declarations, &[], Limits::default())
+            .unwrap();
     let entries = labels
         .iter()
         .enumerate()
         .map(|(index, label)| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|source| source.member.name == *label)
                 .unwrap();
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Scalar,
                 move |counters: &mut [usize; 4], call| {
                     assert_eq!(call.arguments(), [Value::Unit]);
@@ -131,7 +132,8 @@ fn source_queries_use_actual_syntax_and_never_dispatch_external_effects() {
         })
         .collect();
     let profile = Rc::new(
-        Profile::new(interface, entries, ProfileLimits::default()).unwrap(),
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
     );
     let mut counters = [0usize; 4];
     let mut session = CheckedSession::new(

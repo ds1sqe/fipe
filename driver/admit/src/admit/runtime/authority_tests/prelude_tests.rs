@@ -22,7 +22,7 @@ fn minimal_reordered_prelude_uses_captured_selected_native_identity() {
     let code = report.executable().unwrap();
     let profile = Rc::new(
         Profile::new(
-            (*code.0.catalog.interface).clone(),
+            (*code.0.catalog.checked_declarations).clone(),
             Vec::<super::super::super::profile::Entry<'_, (), ()>>::new(),
             ProfileLimits::default(),
         )
@@ -43,7 +43,9 @@ fn minimal_reordered_prelude_uses_captured_selected_native_identity() {
     assert_eq!(ordinal, 1);
     let selector = code.0.catalog.prelude_selectors[ordinal].unwrap();
     assert_eq!(
-        code.0.catalog.interface.members()[selector].member.name,
+        code.0.catalog.checked_declarations.members()[selector]
+            .member
+            .name,
         "log"
     );
     assert_ne!(
@@ -101,7 +103,7 @@ fn every_valid_prelude_native_is_installed_within_the_run_meter() {
     let code = report.executable().unwrap();
     let profile = Rc::new(
         Profile::new(
-            (*code.0.catalog.interface).clone(),
+            (*code.0.catalog.checked_declarations).clone(),
             Vec::<super::super::super::profile::Entry<'_, (), ()>>::new(),
             ProfileLimits::default(),
         )

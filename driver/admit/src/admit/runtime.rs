@@ -2569,8 +2569,11 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                     {
                         continue;
                     }
-                    for (index, candidate) in
-                        catalog.interface.members().iter().enumerate()
+                    for (index, candidate) in catalog
+                        .checked_declarations
+                        .members()
+                        .iter()
+                        .enumerate()
                     {
                         meter.work(1)?;
                         if candidate.member.declaration == target.site
@@ -2612,12 +2615,17 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 if !authentic {
                     return Err(invalid());
                 }
-                source_selector(&catalog.interface, source, meter, at)?
+                source_selector(
+                    &catalog.checked_declarations,
+                    source,
+                    meter,
+                    at,
+                )?
             };
-            let target = profile.interface();
+            let target = profile.checked_declarations();
             let selector = crate::infer::interface::corresponding(
                 target,
-                &catalog.interface,
+                &catalog.checked_declarations,
                 required,
                 super::Limits {
                     modules: usize::MAX,
@@ -2875,13 +2883,14 @@ fn same_origin(
 }
 
 fn source_selector(
-    interface: &crate::infer::catalog::Interface,
+    checked_declarations: &crate::infer::catalog::CheckedDeclarations,
     source: &super::SourceContract,
     meter: &RunMeter,
     at: Locator,
 ) -> Result<usize, RunError> {
     let mut selected = None;
-    for (index, candidate) in interface.members().iter().enumerate() {
+    for (index, candidate) in checked_declarations.members().iter().enumerate()
+    {
         meter.work(1)?;
         if candidate.member.declaration == source.member.declaration
             && same_origin(

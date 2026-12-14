@@ -1,6 +1,6 @@
 //! Inclusive logical accounting shared by independent preparation/event meters.
 mod error;
-/// Limits and charges for checking interfaces against declarations.
+/// Limits and charges for checking and comparing declarations.
 pub mod interface;
 /// Quotas and accounting for transfers of owned graphs.
 pub mod transfer;

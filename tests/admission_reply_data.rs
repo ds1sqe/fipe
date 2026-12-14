@@ -8,8 +8,8 @@
 //! callable or a resource stays refused before the first effect.
 
 use fipe::admit::{
-    CheckedMachine, CheckedReport, CheckedSession, Entry, Executable,
-    Interface, Invocation, Limits, ProducerLimits, Profile, ProfileLimits,
+    CheckedDeclarations, CheckedMachine, CheckedReport, CheckedSession, Entry,
+    Executable, Invocation, Limits, ProducerLimits, Profile, ProfileLimits,
     RunError, RunLimits, Transport,
 };
 use fipe::{
@@ -96,18 +96,18 @@ fn entry_in(ty: &hir::Type) -> Option<usize> {
 }
 
 fn profile() -> Rc<Profile<'static, Host, Reply>> {
-    let interface =
-        Interface::check(&header(), &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
     let entries = BOUND
         .iter()
         .map(|&name| {
-            let selector = interface
+            let selector = checked_declarations
                 .members()
                 .iter()
                 .position(|source| source.member.name == name)
                 .unwrap();
             Entry::new(
-                interface.provider(selector).unwrap(),
+                checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
                 move |host: &mut Host, call: Invocation<'_>| {
                     host.calls.push(name);
@@ -119,7 +119,10 @@ fn profile() -> Rc<Profile<'static, Host, Reply>> {
             )
         })
         .collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 /// `text` checked as one line of a fresh checked session.

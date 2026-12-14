@@ -7,17 +7,26 @@ use fipe_admit::admit::{
 };
 use fipe_check::check;
 use fipe_embed::embed::{Outcome, Reply};
-use fipe_host_contract::Interface;
+use fipe_host_contract::CheckedDeclarations;
 use fipe_semantic::decl::Declarations;
 use fipe_value::value::{self, Value};
 use fipe_vm::vm;
 use std::{cell::Cell, rc::Rc};
 
 fn profile() -> Rc<Profile<'static, (), ()>> {
-    let interface =
-        Interface::check(&Declarations::new(), &[], Limits::default()).unwrap();
+    let checked_declarations = CheckedDeclarations::check(
+        &Declarations::new(),
+        &[],
+        Limits::default(),
+    )
+    .unwrap();
     Rc::new(
-        Profile::new(interface, Vec::new(), ProfileLimits::default()).unwrap(),
+        Profile::new(
+            checked_declarations,
+            Vec::new(),
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     )
 }
 
@@ -51,19 +60,19 @@ fn unwrap_import<T>(result: Result<T, ImportFailure>) -> T {
 }
 
 fn tracing_profile() -> Rc<Profile<'static, Vec<i64>, Reply>> {
-    let interface = Interface::check(
+    let checked_declarations = CheckedDeclarations::check(
         &header("pub echo: Integer -> Integer"),
         &[],
         Limits::default(),
     )
     .unwrap();
-    let selector = interface
+    let selector = checked_declarations
         .members()
         .iter()
         .position(|member| member.member.name == "echo")
         .unwrap();
     let entry = Entry::new(
-        interface.provider(selector).unwrap(),
+        checked_declarations.declaration(selector).unwrap(),
         Transport::Value,
         |host: &mut Vec<i64>, call: Invocation<'_>| {
             let [Value::Int(value)] = call.arguments() else {
@@ -74,7 +83,12 @@ fn tracing_profile() -> Rc<Profile<'static, Vec<i64>, Reply>> {
         },
     );
     Rc::new(
-        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap(),
+        Profile::new(
+            checked_declarations,
+            vec![entry],
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     )
 }
 
@@ -186,7 +200,7 @@ fn root_refusals_precede_effects_and_reprofile_checks_the_active_entry() {
     let missing = || {
         Rc::new(
             Profile::<Vec<i64>, Reply>::new(
-                Interface::check(
+                CheckedDeclarations::check(
                     &header("pub echo: Integer -> Integer"),
                     &[],
                     Limits::default(),
@@ -555,16 +569,17 @@ fn nested_resources_refuse_but_unrelated_affine_globals_are_omitted() {
     const SIGNATURE: &str = "pub type resource File\npub open: () -> File";
     let calls = Rc::new(Cell::new(0));
     let domain = value::resource::ResourceDomain::new();
-    let interface =
-        Interface::check(&header(SIGNATURE), &[], Limits::default()).unwrap();
-    let selector = interface
+    let checked_declarations =
+        CheckedDeclarations::check(&header(SIGNATURE), &[], Limits::default())
+            .unwrap();
+    let selector = checked_declarations
         .members()
         .iter()
         .position(|member| member.member.name == "open")
         .unwrap();
     let seen = Rc::clone(&calls);
     let entry = Entry::new(
-        interface.provider(selector).unwrap(),
+        checked_declarations.declaration(selector).unwrap(),
         Transport::Value,
         move |&mut (), mut call: Invocation<'_>| {
             seen.set(seen.get() + 1);
@@ -573,7 +588,12 @@ fn nested_resources_refuse_but_unrelated_affine_globals_are_omitted() {
         },
     );
     let source_profile = Rc::new(
-        Profile::new(interface, vec![entry], ProfileLimits::default()).unwrap(),
+        Profile::new(
+            checked_declarations,
+            vec![entry],
+            ProfileLimits::default(),
+        )
+        .unwrap(),
     );
     let mut source = CheckedSession::new(
         header(SIGNATURE),
@@ -701,7 +721,8 @@ fn measured_standard_word_count_roundtrips_at_default_limits() {
     );
     let profile = Rc::new(
         Profile::<(), ()>::new(
-            Interface::check(&declarations, &[], Limits::default()).unwrap(),
+            CheckedDeclarations::check(&declarations, &[], Limits::default())
+                .unwrap(),
             Vec::new(),
             ProfileLimits::default(),
         )
@@ -736,16 +757,17 @@ fn counting_profile(
     bound: bool,
     calls: Rc<Cell<usize>>,
 ) -> Rc<Profile<'static, (), Reply>> {
-    let interface =
-        Interface::check(&header(signature), &[], Limits::default()).unwrap();
+    let checked_declarations =
+        CheckedDeclarations::check(&header(signature), &[], Limits::default())
+            .unwrap();
     let entries = if bound {
-        let selector = interface
+        let selector = checked_declarations
             .members()
             .iter()
             .position(|member| member.member.name == "echo")
             .unwrap();
         vec![Entry::new(
-            interface.provider(selector).unwrap(),
+            checked_declarations.declaration(selector).unwrap(),
             Transport::Value,
             move |&mut (), call: Invocation<'_>| {
                 calls.set(calls.get() + 1);
@@ -755,7 +777,10 @@ fn counting_profile(
     } else {
         Vec::new()
     };
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(
+        Profile::new(checked_declarations, entries, ProfileLimits::default())
+            .unwrap(),
+    )
 }
 
 #[test]

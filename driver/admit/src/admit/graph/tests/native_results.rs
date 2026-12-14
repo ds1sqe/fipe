@@ -195,15 +195,16 @@ fn checked_run_of_sort_fold_and_native_call_results_matches_the_machine() {
         let code = report.executable().unwrap();
         let fuel = Some(1_000_000);
         let expected = Machine::new(fuel).run(&code.0.program);
-        let interface = crate::infer::catalog::Interface::check(
-            &crate::decl::Declarations::new(),
-            &[],
-            Limits::default(),
-        )
-        .unwrap();
+        let checked_declarations =
+            crate::infer::catalog::CheckedDeclarations::check(
+                &crate::decl::Declarations::new(),
+                &[],
+                Limits::default(),
+            )
+            .unwrap();
         let profile = Rc::new(
             crate::admit::profile::Profile::<(), crate::embed::Reply>::new(
-                interface,
+                checked_declarations,
                 Vec::new(),
                 crate::admit::ProfileLimits::default(),
             )

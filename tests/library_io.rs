@@ -1,6 +1,6 @@
 use fipe::{
     admit::{
-        CheckedMachine, Entry, Executable, Interface, Invocation,
+        CheckedDeclarations, CheckedMachine, Entry, Executable, Invocation,
         Limits as InterfaceLimits, ProducerLimits, Profile, ProfileLimits,
         RunLimits, Transport,
     },
@@ -66,10 +66,13 @@ fn declarations_check_in_order_and_the_facade_is_formatted() {
             .collect::<Vec<_>>(),
         ["io_types", "io_effects"]
     );
-    let interface =
-        Interface::check(&declarations(), &[], InterfaceLimits::default())
-            .unwrap();
-    let mut members: Vec<_> = interface
+    let checked_declarations = CheckedDeclarations::check(
+        &declarations(),
+        &[],
+        InterfaceLimits::default(),
+    )
+    .unwrap();
+    let mut members: Vec<_> = checked_declarations
         .members()
         .iter()
         .filter(|m| m.member.provider)
@@ -154,16 +157,19 @@ fn ok_resource_paths_resolve_to_the_original_types() {
         ("stderr", "Writer"),
         ("budget", "Budget"),
     ] {
-        let interface =
-            Interface::check(&declarations, &[], InterfaceLimits::default())
-                .unwrap();
-        let selector = interface
+        let checked_declarations = CheckedDeclarations::check(
+            &declarations,
+            &[],
+            InterfaceLimits::default(),
+        )
+        .unwrap();
+        let selector = checked_declarations
             .members()
             .iter()
             .position(|m| m.member.name == member)
             .unwrap();
         let entry = Entry::new(
-            interface.provider(selector).unwrap(),
+            checked_declarations.declaration(selector).unwrap(),
             Transport::Value,
             move |seen: &mut Vec<bool>, mut call: Invocation<'_>| {
                 let pending = call
@@ -187,8 +193,12 @@ fn ok_resource_paths_resolve_to_the_original_types() {
             },
         );
         let profile = Rc::new(
-            Profile::new(interface, vec![entry], ProfileLimits::default())
-                .unwrap(),
+            Profile::new(
+                checked_declarations,
+                vec![entry],
+                ProfileLimits::default(),
+            )
+            .unwrap(),
         );
         let code = executable(&format!("use std.io\nio.{member} ()")).unwrap();
         let mut machine = CheckedMachine::new(profile, Some(10_000_000));

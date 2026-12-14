@@ -56,7 +56,7 @@ fn preserved(
 fn selector(code: &Executable, name: &str) -> usize {
     code.0
         .catalog
-        .interface
+        .checked_declarations
         .members()
         .iter()
         .position(|source| source.member.name == name)
