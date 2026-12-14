@@ -1,5 +1,8 @@
+use super::cards::cards;
+use super::exports::declared_exports;
 use super::render::fence;
 use super::*;
+use fipe_semantic::{decl::Declarations, infer, resolve};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Scratch(PathBuf);

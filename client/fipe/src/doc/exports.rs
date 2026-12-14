@@ -5,7 +5,6 @@ use fipe_semantic::{
     decl::{Declared, Kind, Namespace},
     resolve::{Export, Origin, Target},
 };
-use std::collections::BTreeSet;
 
 pub(super) fn declared_exports(
     namespace: &Namespace,
@@ -94,20 +93,6 @@ fn constructor_site(
             _ => None,
         })
     })
-}
-
-pub(super) fn target_homes(target: &Target, homes: &mut BTreeSet<Origin>) {
-    match target {
-        Target::Value { origin, .. }
-        | Target::Type { origin, .. }
-        | Target::Constructor { origin, .. }
-        | Target::Module(origin) => {
-            homes.insert(origin.clone());
-        }
-        Target::TypeMember { ty, .. } => target_homes(ty, homes),
-        Target::Members { head, .. } => target_homes(head, homes),
-        _ => {}
-    }
 }
 
 pub(super) fn canonical(target: &Target, home: &Origin) -> Target {
