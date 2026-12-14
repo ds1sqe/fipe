@@ -107,6 +107,18 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../../../backend/vm/src/vm/resource.rs"),
     ),
     (
+        "backend/vm/src/vm/resource/capture.rs",
+        include_str!("../../../backend/vm/src/vm/resource/capture.rs"),
+    ),
+    (
+        "backend/vm/src/vm/resource/fits.rs",
+        include_str!("../../../backend/vm/src/vm/resource/fits.rs"),
+    ),
+    (
+        "backend/vm/src/vm/resource/matches.rs",
+        include_str!("../../../backend/vm/src/vm/resource/matches.rs"),
+    ),
+    (
         "backend/vm/src/vm/step.rs",
         include_str!("../../../backend/vm/src/vm/step.rs"),
     ),

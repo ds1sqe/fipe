@@ -4,7 +4,6 @@
 5627 backend/codegen-x64-elf/tests/equivalence.rs
 1252 backend/vm/src/vm/calls.rs
 1027 backend/vm/src/vm/pending.rs
-1453 backend/vm/src/vm/resource.rs
 1361 client/fipe/src/doc.rs
 1944 client/fipe/tests/cli.rs
 2412 client/repl-core/src/lib.rs
@@ -41,7 +40,6 @@
 1190 language-support/tree-sitter/tests/oracle.rs
 2031 runtime/native-unit/src/codec.rs
 1306 runtime/native/src/ops/calls.rs
-1902 runtime/native/src/ops/priced.rs
 1138 tests/admission_incomplete.rs
 1143 tests/check/binding.rs
 1277 tests/check/casts.rs

@@ -29,7 +29,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls.rs` | `backend/vm/src/vm/pending.rs` | `8d74857bcaf9386a` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `backend/vm/src/vm/drive.rs` | `5810c0e6e9f474d7` | what an invocation runs |
 | `src/ops/calls.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
-| `src/ops/calls.rs` | `backend/vm/src/vm/resource.rs` | `ed958e5e13f30f3a` | guarded closure copies and the choice of how to copy each closure meaning |
+| `src/ops/calls.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | guarded closure copies and the choice of how to copy each closure meaning |
 | `src/ops/mod.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/mod.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | the test for charging the full resource price |
@@ -44,7 +44,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/predicates.rs` | `backend/vm/src/vm/predicates.rs` | `aa15afb07caf1a34` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
 | `src/ops/predicates.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
 | `src/ops/predicates.rs` | `program/hir/src/hir/owned.rs` | `8a2b316b4a4fa597` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
-| `src/ops/predicates.rs` | `backend/vm/src/vm/resource.rs` | `ed958e5e13f30f3a` | predicate witness snapshots and copies of guards and guard lists |
+| `src/ops/predicates.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | predicate witness snapshots and copies of guards and guard lists |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | witness capture and root snapshot before running a Test terminator |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/assign.rs` | `562c42a4269bea2b` | witness capture and root snapshot for a checked conversion |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/entries.rs` | `cbdfc74b98ca9fde` | the root snapshot and preparation of an owned predicate run |
@@ -56,14 +56,18 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/fits.rs` | `program/value/src/value/current.rs` | `a841cbc1e45aa7c2` | allocation identities used to memoize receiver and reply fits |
 | `src/abi.rs` | `backend/vm/src/vm/frames.rs` | `7a9c3a3d66fa6e3f` | a frame's locals as it opens |
 | `src/start.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | input fit before main and replacement of its last line with the applied result |
-| `src/ops/priced.rs` | `backend/vm/src/vm/resource.rs` | `ed958e5e13f30f3a` | the full resource price: type copies, selection, the frozen reply and input expectation |
+| `src/ops/priced.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | the frozen reply and input expectation and its meaning templates |
 | `src/ops/priced.rs` | `program/value/src/value/current.rs` | `a841cbc1e45aa7c2` | packed metadata, current type, pack validation |
 | `src/ops/priced.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged type materialization, equality and substitution used by resource pricing |
 | `src/ops/priced.rs` | `backend/vm/src/vm/fits.rs` | `b6c090439f3bc6e4` | a source or retained receiver fitted at the full price |
-| `src/ops/priced.rs` | `backend/vm/src/vm/dispatch.rs` | `b9e35dd812af460d` | charged selection and unpacking, the resource pair |
+| `src/ops/priced.rs` | `backend/vm/src/vm/dispatch.rs` | `b9e35dd812af460d` | charged unpacking and the resource pair |
 | `src/ops/priced.rs` | `program/value/src/value/resource.rs` | `dadcbe6b2c54dbcb` | data-only traversal of shared values and its visit and edge charges |
 | `src/ops/priced.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | the remaining budget available for resource work |
 | `src/ops/priced.rs` | `backend/vm/src/vm/assign.rs` | `562c42a4269bea2b` | validation of a packed field receiver before reading its payload |
+| `src/ops/priced/matches.rs` | `backend/vm/src/vm/resource/matches.rs` | `323c324a7968a127` | concrete types, pattern matching and dispatch row selection |
+| `src/ops/priced/matches.rs` | `backend/vm/src/vm/dispatch.rs` | `b9e35dd812af460d` | charged selection by type, head meaning or packed layer |
+| `src/ops/priced/capture.rs` | `backend/vm/src/vm/resource/capture.rs` | `012ac8bfe8d42b50` | capture of the frozen expectation, resource summaries and required stamps |
+| `src/ops/priced/fits.rs` | `backend/vm/src/vm/resource/fits.rs` | `e34bab604b17b147` | fitting replies and inputs to the frozen expectation and naming a mismatch |
 
 The reviews below are records of their time and keep the paths of the
 single `fipe` crate they were written against: `src/vm.rs` and `src/vm/`
