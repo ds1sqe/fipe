@@ -1,7 +1,8 @@
 //! The natives that call back into the program, rewritten as plain
 //! recursion from the VM's native frames (`backend/vm/src/vm/pending.rs`:
-//! `map`, `fold`, `filter`, `sum`; `backend/vm/src/vm/order.rs`: `sort`,
-//! `count`): each calls machine code for a value where the VM's frame waits on
+//! `map`, `fold`, `filter`; `backend/vm/src/vm/pending/sum.rs`: `sum`;
+//! `backend/vm/src/vm/order.rs`: `sort`, `count`): each calls machine code
+//! for a value where the VM's frame waits on
 //! one, in the VM's order, so the calls, their charges and their Faults are the
 //! VM's. The drift fixtures run each against the VM.
 use super::{

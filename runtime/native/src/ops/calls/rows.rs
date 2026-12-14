@@ -1,4 +1,4 @@
-//! Dispatch and row targets copied from vm/calls/rows.rs and vm/pending.rs.
+//! Dispatch and row targets copied from vm/calls/rows.rs and vm/pending/invoke.rs.
 use super::{call_value, copied_callable, invoke, native, Invoke};
 use crate::{
     ops::{dispatch, fail, pay, priced, walk, Ctx, Faulted, Frame},

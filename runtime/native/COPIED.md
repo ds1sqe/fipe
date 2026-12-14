@@ -665,3 +665,8 @@ in `ops/priced/unpacking.rs`: `preflight`, `unpack`, `open_for`,
 `packed_sources_match`, `paired_operand` and `resource_pair`. The move
 preserves all thirteen bodies, apart from the path by which `opaque`
 calls `ops/fits.rs`'s `host_built`.
+
+## Native outcome arm review (2026-12-14)
+
+The `Native::Then` arm that the pending native calls review places in
+`immediate.rs` is now in `immediate/outcomes.rs`.
