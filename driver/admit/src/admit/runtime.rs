@@ -117,11 +117,11 @@ impl<'call> ExternalCall<'call> {
 
 /// Original VM state and the authentic owners of its installed body map.
 /// Admission checks each run against an immutable set of [`Offers`].
-pub struct CheckedMachine<'binding, H, R> {
+pub struct CheckedMachine<'handler, H, R> {
     pub(super) machine: crate::vm::Machine,
-    offers: Rc<Offers<'binding, H, R>>,
-    installed: Option<Installed<'binding, H, R>>,
-    owed: Option<OwedCall<'binding, H, R>>,
+    offers: Rc<Offers<'handler, H, R>>,
+    installed: Option<Installed<'handler, H, R>>,
+    owed: Option<OwedCall<'handler, H, R>>,
     /// The owner identity every `CallId` of this machine carries.
     pub(super) identity: Rc<()>,
     pub(super) terminal: Option<super::transfer::Terminal>,
@@ -133,13 +133,13 @@ pub struct CheckedMachine<'binding, H, R> {
     #[cfg(test)]
     peak: core::cell::Cell<super::Charges>,
 }
-struct Installed<'binding, H, R> {
+struct Installed<'handler, H, R> {
     code: Executable,
     catalog: Rc<Catalog>,
     bodies: Vec<Rc<Catalog>>,
     run: u64,
     /// The offers used to admit this run and their epoch.
-    offers: Rc<Offers<'binding, H, R>>,
+    offers: Rc<Offers<'handler, H, R>>,
     epoch: u64,
     /// Each admitted host declaration paired with its offer selector.
     hosts: Vec<(usize, usize)>,
@@ -186,12 +186,12 @@ impl<H, R> Installed<'_, H, R> {
     }
 }
 #[cfg(test)]
-impl<'binding, H, R> Installed<'binding, H, R> {
-    /// An install without Host bindings, for proof-level tests.
+impl<'handler, H, R> Installed<'handler, H, R> {
+    /// Install code without selecting host handlers for proof tests.
     fn bare(
         code: Executable,
         bodies: Vec<Rc<Catalog>>,
-        offers: Rc<Offers<'binding, H, R>>,
+        offers: Rc<Offers<'handler, H, R>>,
     ) -> Self {
         Self {
             catalog: Rc::clone(&code.0.catalog),
@@ -218,7 +218,7 @@ struct Deferred {
     place: TransportPlace,
     required: usize,
 }
-/// Proved Host bindings, reached natives and deferred transports.
+/// Admitted host selectors, reachable natives and deferred transport checks.
 type Proved = (Vec<(usize, usize)>, Vec<usize>, Vec<Deferred>);
 #[derive(Clone, Copy)]
 struct RetainedProof<'a> {
@@ -228,18 +228,18 @@ struct RetainedProof<'a> {
 
 #[cfg(test)]
 mod transfer_entry_proof_tests;
-/// The emitted owned Request and its original binding while it is owed.
-struct OwedCall<'binding, H, R> {
+/// Keep the emitted request and its original handler until the reply arrives.
+struct OwedCall<'handler, H, R> {
     call: CallId,
     request: Request,
     declaration: usize,
-    offers: Rc<Offers<'binding, H, R>>,
+    offers: Rc<Offers<'handler, H, R>>,
     selector: usize,
     deferred: Vec<Deferred>,
     dispatched: bool,
     ordinary_reply: bool,
 }
-impl<'binding, H, R> CheckedMachine<'binding, H, R> {
+impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     pub(super) fn terminal_code(&self) -> Option<Executable> {
         self.installed
             .as_ref()
@@ -462,7 +462,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
 
     pub(super) fn transfer_import(
         run: &super::transfer::source::Run,
-        offers: Rc<Offers<'binding, H, R>>,
+        offers: Rc<Offers<'handler, H, R>>,
         fuel: Option<u64>,
         meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
@@ -473,7 +473,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
 
     fn transfer_import_using(
         run: &super::transfer::source::Run,
-        offers: Rc<Offers<'binding, H, R>>,
+        offers: Rc<Offers<'handler, H, R>>,
         fuel: Option<u64>,
         meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
@@ -531,7 +531,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             &run.program.tables.borrow(),
             &run_meter,
         )?;
-        let _bindings = machine.prove_retained(
+        let _proved_calls = machine.prove_retained(
             &machine.offers,
             &prepared,
             roots,
@@ -600,7 +600,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     pub(super) fn restore_using(
         run: &super::transfer::source::Run,
         code: &Executable,
-        offers: Rc<Offers<'binding, H, R>>,
+        offers: Rc<Offers<'handler, H, R>>,
         fuel: Option<u64>,
         meter: &mut TransferMeter,
     ) -> Result<Self, super::TransferError> {
@@ -679,7 +679,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 );
             }
         }
-        let _bindings = machine.prove_retained(
+        let _proved_calls = machine.prove_retained(
             &machine.offers,
             &prepared,
             roots,
@@ -695,7 +695,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
 
     /// An idle machine with `offers` and the ordinary VM budget `fuel`.
     #[must_use]
-    pub fn new(offers: Rc<Offers<'binding, H, R>>, fuel: Option<u64>) -> Self {
+    pub fn new(offers: Rc<Offers<'handler, H, R>>, fuel: Option<u64>) -> Self {
         Self {
             machine: crate::vm::Machine::new(fuel),
             offers,
@@ -741,7 +741,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// source revision published meanwhile never edits active code.
     fn prepare_installed(
         &self,
-        installed: &Installed<'binding, H, R>,
+        installed: &Installed<'handler, H, R>,
         meter: &Rc<RunMeter>,
     ) -> Result<super::machine::PreparedProgram, RunError> {
         if installed.root.is_some() {
@@ -1078,7 +1078,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             && match code.2.map(|proof| proof.ingress) {
                 Some(Ingress::Ordinary) => true,
                 Some(Ingress::Data) => {
-                    self.offers.data_bindings(&hosts, &meter)?
+                    self.offers.data_handlers(&hosts, &meter)?
                 }
                 _ => false,
             };
@@ -1170,7 +1170,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// prepared entries and the roots, and bind every reached requirement.
     fn prove<'a>(
         &'a self,
-        offers: &Offers<'binding, H, R>,
+        offers: &Offers<'handler, H, R>,
         prepared: &'a super::machine::PreparedProgram,
         mut roots: super::graph::InputRoots<'a>,
         input: Option<&'a Value>,
@@ -1228,13 +1228,14 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 meter,
             )?;
             self.check_join_coverage(prepared, &trace, meter)?;
-            let bindings = Self::prove_calls(offers, prepared, &trace, meter)?;
+            let proved_calls =
+                Self::prove_calls(offers, prepared, &trace, meter)?;
             // A definite refusal above wins; otherwise an unmodeled walk refuses
             // here, before any caller can install or run the plan.
             if let Some(at) = trace.first_incomplete(program, meter)? {
                 return Err(RunError::Incomplete { at });
             }
-            let deferred = bindings
+            let deferred = proved_calls
                 .deferred
                 .iter()
                 .map(|obligation| Deferred {
@@ -1243,7 +1244,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                     required: obligation.required,
                 })
                 .collect();
-            Ok((bindings.hosts, bindings.natives, deferred))
+            Ok((proved_calls.hosts, proved_calls.natives, deferred))
         })()
         .map_err(|error| match error {
             RunError::InputMismatch { at }
@@ -1256,7 +1257,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
 
     fn prove_retained<'a>(
         &'a self,
-        offers: &Offers<'binding, H, R>,
+        offers: &Offers<'handler, H, R>,
         prepared: &'a super::machine::PreparedProgram,
         mut roots: super::graph::InputRoots<'a>,
         entry: Option<(&'a Value, Option<&'a Value>)>,
@@ -1317,7 +1318,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         if let Some(coverage) = proof.coverage {
             transfer_check_coverage(program, &references, coverage, meter)?;
         }
-        let bindings = Self::prove_calls(offers, prepared, &trace, meter)?;
+        let proved_calls = Self::prove_calls(offers, prepared, &trace, meter)?;
         let incomplete = if entry.is_some() {
             trace.first_incomplete(program, meter)?
         } else {
@@ -1326,7 +1327,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         if let Some(at) = incomplete {
             return Err(RunError::Incomplete { at });
         }
-        let deferred = bindings
+        let deferred = proved_calls
             .deferred
             .iter()
             .map(|obligation| Deferred {
@@ -1335,15 +1336,15 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
                 required: obligation.required,
             })
             .collect();
-        Ok((bindings.hosts, bindings.natives, deferred))
+        Ok((proved_calls.hosts, proved_calls.natives, deferred))
     }
 
     /// Step the begun run to its next stop from its current state. An owed
     /// Host call is reported again, from its retained Request, until replied.
     ///
     /// # Errors
-    /// `InvalidCall` without a run that can stop; `InvalidContract` when an
-    /// emitted Host call has no admitted binding.
+    /// `InvalidCall` if no run can stop, or `InvalidContract` if the machine
+    /// emits a host call for which admission selected no handler.
     pub fn next_stop(
         &mut self,
         limits: super::RunLimits,
@@ -1434,7 +1435,7 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     fn current(
         &self,
         call: &CallId,
-    ) -> Result<&OwedCall<'binding, H, R>, RunError> {
+    ) -> Result<&OwedCall<'handler, H, R>, RunError> {
         let waiting = super::machine::waiting(&self.machine);
         self.owed
             .as_ref()
@@ -1560,10 +1561,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         Ok(Dispatched { call, result })
     }
 
-    /// The pure reply gate (C8): a current, dispatched call; a value reply
-    /// that fits the owed result's frozen shape and domain; then the graph of
-    /// every callable the reply carries, against the current run's binding.
-    /// Borrows the Machine immutably, so a refusal consumes nothing.
+    /// Check a reply without consuming it (C8). The call must be current
+    /// and dispatched. A value must fit the frozen result shape and domain.
+    /// Check every callable the reply carries against the current offers.
+    /// The machine stays unchanged on refusal.
     #[expect(
         clippy::too_many_lines,
         reason = "the reply gate's ordered checks share one borrowed run state"
@@ -1710,8 +1711,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         Ok(Some(plan))
     }
 
-    /// Install an accepted reply: the owed call retires with the waiting,
-    /// and the new code's bindings join the current run's.
+    /// Accept the reply, retire the owed call and add the selectors and
+    /// transport checks for the new code to the current run.
     fn commit(&mut self, reply: Reply, plan: Option<ReplyPlan>) {
         if let (Some(plan), Some(installed)) = (plan, self.installed.as_mut()) {
             installed.hosts.extend(plan.hosts);
@@ -1767,9 +1768,9 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         let meter = Rc::new(RunMeter::new(limits));
         let plan = self.preflight(call, &reply, &meter)?;
         self.spent(&meter);
-        // The step after the reply pays its binding lookup on a fresh meter
-        // (C9). A reply's own gate need not cover that lookup, so it is
-        // reserved now: a refusal must come before the reply is consumed.
+        // The next step pays for handler lookup on a fresh meter (C9).
+        // Checking the reply need not cover that cost. Reserve it now so a
+        // refusal leaves the reply unconsumed.
         let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
         let added = plan
             .as_ref()
@@ -1803,10 +1804,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         code: &Executable,
         limits: super::RunLimits,
     ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
-        // `begin`'s proof already paid at least each step's lookup on every
-        // counter (every Host binding and deferred transport it pushed
-        // charged an edge and its work), so no step of a run that `begin`
-        // admitted exceeds the same limits after the run is installed.
+        // For each host selector and deferred transport check, `begin`
+        // charged an edge and its work. These charges cover each step's
+        // lookup on every counter, so a run admitted by `begin` stays
+        // within the same lookup limits after installation.
         self.begin(code, limits)?;
         self.advance(limits)
     }
@@ -2178,10 +2179,10 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     /// The graph refusals of `begin` (`MissingMember`,
     /// `IncompatibleInterface`, `UnsupportedTransport`, `Incomplete`,
     /// `LimitExceeded`, ...). Refusal preserves the machine, the owed
-    /// call, the offers, the epoch and the run's bindings.
+    /// call, the offers, the epoch and the run's handler selections.
     pub fn replace_offers(
         &mut self,
-        offers: Rc<Offers<'binding, H, R>>,
+        offers: Rc<Offers<'handler, H, R>>,
         limits: super::RunLimits,
     ) -> Result<(), RunError> {
         let paused = !super::machine::idle(&self.machine)
@@ -2267,8 +2268,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
             })?;
         self.spent(&meter);
         let installed = self.installed.as_mut().ok_or(RunError::InvalidCall)?;
-        // Subsequent calls belong to the new route. A pending reply keeps
-        // its frozen shape and the original binding that produced the request.
+        // Later calls use the new offers. An owed call keeps the original
+        // handler and the frozen shape its reply must satisfy.
         self.machine.ordinary_resources = false;
         installed.hosts = hosts;
         installed.deferred = deferred;
@@ -2337,8 +2338,8 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
     }
 }
 
-/// The bound binding lookup a step pays before it runs: a refusal after
-/// the step would lose the Request it emits.
+/// Charge for looking up handlers and deferred transport checks before
+/// the step runs. A later refusal would lose the request it emits.
 fn lookup(
     meter: &RunMeter,
     hosts: usize,
@@ -2411,7 +2412,7 @@ fn external_sites(
     Ok(sites)
 }
 
-/// What an accepted reply adds to the current run's bindings.
+/// The selectors, checks, natives and live root an accepted reply adds.
 struct ReplyPlan {
     hosts: Vec<(usize, usize)>,
     deferred: Vec<Deferred>,
@@ -2438,13 +2439,13 @@ struct DeferredTransport<'trace> {
     declaration: usize,
     required: usize,
 }
-struct Bindings<'trace> {
+struct ProvedCalls<'trace> {
     hosts: Vec<(usize, usize)>,
     natives: Vec<usize>,
     // These borrow the actual proof owner; they are not a run permission.
     deferred: Vec<DeferredTransport<'trace>>,
 }
-impl<'binding, H, R> CheckedMachine<'binding, H, R> {
+impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     #[expect(
         clippy::too_many_lines,
         reason = "one metered pass over traced calls with an arm per call kind"
@@ -2454,15 +2455,15 @@ impl<'binding, H, R> CheckedMachine<'binding, H, R> {
         reason = "nesting ratchet: restructure when this function is next changed"
     )]
     fn prove_calls<'trace>(
-        offers: &Offers<'binding, H, R>,
+        offers: &Offers<'handler, H, R>,
         prepared: &super::machine::PreparedProgram,
         trace: &'trace super::graph::Trace<'_>,
         meter: &Rc<RunMeter>,
-    ) -> Result<Bindings<'trace>, RunError> {
+    ) -> Result<ProvedCalls<'trace>, RunError> {
         let program = prepared.program();
         let tables = program.tables.borrow();
         meter.nodes(3)?;
-        let mut result = Bindings {
+        let mut result = ProvedCalls {
             hosts: Vec::new(),
             natives: Vec::new(),
             deferred: Vec::new(),

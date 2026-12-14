@@ -422,8 +422,8 @@ impl Producer {
         })
     }
 
-    /// Rebuild a new private owner from a sealed snapshot, without carrying
-    /// comparison-cache verdicts, source-machine identity or handler bindings.
+    /// Rebuild a private owner from a sealed snapshot. Cached comparisons,
+    /// the source machine's identity and host handlers stay behind.
     pub(crate) const fn transfer_reconstruct(
         latest: Option<Rc<Catalog>>,
         next_revision: u64,

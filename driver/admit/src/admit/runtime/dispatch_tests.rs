@@ -1,5 +1,5 @@
-//! Checked `next_stop`/`dispatch` (C7): the owed call keeps its emitted
-//! Request and original binding, and its handler runs at most once.
+//! Checked `next_stop` and `dispatch` (C7) retain the emitted request and
+//! its original handler while a call is owed. The handler runs at most once.
 use super::{
     test_host::{
         answered, checked, declarations, drive, drive_checked, offers, request,

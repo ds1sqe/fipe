@@ -1,4 +1,4 @@
-//! Check and admit a pure pipeline without binding any host capabilities.
+//! Check and admit a pure pipeline that needs no host handlers.
 use std::rc::Rc;
 
 use fipe::{

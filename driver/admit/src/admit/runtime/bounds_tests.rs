@@ -63,9 +63,9 @@ fn finish(owner: &mut Owner, host: &mut Host, mut outcome: Run) -> Run {
     outcome
 }
 
-/// Everything a refusal must leave intact: the whole legacy Machine
-/// (waiting, stops, caches), its fuel, the owed call, the offers and the
-/// installed run's epoch, catalog and bindings.
+/// A refusal must preserve the legacy machine (waiting, stops, caches),
+/// its fuel, the owed call, the offers and the installed run's epoch,
+/// catalog and handler selections.
 fn state(owner: &Owner) -> String {
     let owed = owner
         .owed

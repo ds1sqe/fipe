@@ -94,20 +94,20 @@ fn actual_call_contracts_select_the_bound_profile_and_concrete_transport() {
         .calls_prepared(&prepared, &references, &owner.machine, &setup)
         .unwrap();
     let proof = meter();
-    let bindings =
+    let proved_calls =
         CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &proof)
             .unwrap();
-    assert_eq!(bindings.hosts.len(), 1);
+    assert_eq!(proved_calls.hosts.len(), 1);
     // Every valid Prelude native is installed; no Host declaration is.
     {
         let tables = program.tables.borrow();
-        assert!(!bindings.natives.is_empty());
-        assert!(bindings.natives.iter().all(|&native| {
+        assert!(!proved_calls.natives.is_empty());
+        assert!(proved_calls.natives.iter().all(|&native| {
             Some(tables.declarations[native].namespace)
                 == tables.prelude_namespace
         }));
     }
-    let (declaration, selector) = bindings.hosts[0];
+    let (declaration, selector) = proved_calls.hosts[0];
     assert_eq!(
         available.checked_declarations().members()[selector]
             .member
@@ -313,29 +313,32 @@ fn retained_generic_transport_is_deferred_only_at_its_actual_call_owner() {
                 Err(RunError::UnsupportedTransport { .. })
             ));
         } else {
-            let bindings = result.unwrap();
-            assert_eq!(bindings.hosts.len(), 1);
-            assert_eq!(bindings.deferred.len(), expected);
+            let proved_calls = result.unwrap();
+            assert_eq!(proved_calls.hosts.len(), 1);
+            assert_eq!(proved_calls.deferred.len(), expected);
             if expected == 2 {
                 assert!(
-                    bindings.deferred.iter().all(|obligation| trace.contexts
-                        [obligation.call.context]
+                    proved_calls.deferred.iter().all(|obligation| trace
+                        .contexts[obligation.call.context]
                         .entered_by
                         .is_none()),
                     "retaining a generic callable does not enter its Host call"
                 );
                 assert_eq!(
-                    bindings.deferred[0].place,
+                    proved_calls.deferred[0].place,
                     TransportPlace::Parameter(0)
                 );
-                assert_eq!(bindings.deferred[1].place, TransportPlace::Result);
+                assert_eq!(
+                    proved_calls.deferred[1].place,
+                    TransportPlace::Result
+                );
                 assert!(core::ptr::eq(
-                    bindings.deferred[0].call,
-                    bindings.deferred[1].call
+                    proved_calls.deferred[0].call,
+                    proved_calls.deferred[1].call
                 ));
                 assert!(trace.calls.iter().any(|call| core::ptr::eq(
                     call,
-                    bindings.deferred[0].call
+                    proved_calls.deferred[0].call
                 )));
             } else {
                 let mut invoked = 0;

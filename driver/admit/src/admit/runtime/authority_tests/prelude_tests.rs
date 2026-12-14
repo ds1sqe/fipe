@@ -75,14 +75,14 @@ fn minimal_reordered_prelude_uses_captured_selected_native_identity() {
     let trace = roots
         .calls_prepared(&prepared, &references, &owner.machine, &setup)
         .unwrap();
-    let bindings =
+    let proved_calls =
         CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &setup)
             .unwrap();
-    assert!(bindings.hosts.is_empty());
-    assert_eq!(bindings.natives, [declaration]);
-    let Bindings {
+    assert!(proved_calls.hosts.is_empty());
+    assert_eq!(proved_calls.natives, [declaration]);
+    let ProvedCalls {
         natives, deferred, ..
-    } = bindings;
+    } = proved_calls;
     assert!(deferred.is_empty());
     drop(deferred);
     drop(trace);

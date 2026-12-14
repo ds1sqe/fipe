@@ -246,8 +246,8 @@ fn imported_root_refuses_later_input_code_and_its_omitted_global() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let binding = offers(&[("net", NET)], &["tcp"], None);
-    let mut machine = CheckedMachine::new(Rc::clone(&binding), None);
+    let target_offers = offers(&[("net", NET)], &["tcp"], None);
+    let mut machine = CheckedMachine::new(Rc::clone(&target_offers), None);
     let crate::embed::Outcome::Done(Ok(first)) = source.line("use net\nsecret = 7\ng: Integer -> Integer = n => net.tcp (secret + n)\ng") else { panic!("callback source") };
     let crate::embed::Outcome::Done(Ok(callback)) = machine
         .run(first.executable().unwrap(), RunLimits::default())
@@ -269,10 +269,11 @@ fn imported_root_refuses_later_input_code_and_its_omitted_global() {
         ..TransferLimits::default()
     };
     let packet = machine.export(&root, limits).unwrap();
-    let (mut destination, root) = CheckedMachine::import(
-        packet, binding, None, limits,
-    )
-    .unwrap_or_else(|failure| panic!("import: {:?}", failure.into_parts().1));
+    let (mut destination, root) =
+        CheckedMachine::import(packet, target_offers, None, limits)
+            .unwrap_or_else(|failure| {
+                panic!("import: {:?}", failure.into_parts().1)
+            });
     assert_eq!(
         destination.globals().count(),
         0,
@@ -334,7 +335,7 @@ fn imported_root_refuses_uncovered_reply_before_publishing_it() {
     declarations.module("io", "pub echo: Integer -> Integer\npub give: () -> ((Integer -> Integer) * Integer)").unwrap();
     let gives = Rc::new(core::cell::Cell::new(0));
     let echoes = Rc::new(core::cell::Cell::new(0));
-    let binding = |callback: Option<Value>| {
+    let target_offers = |callback: Option<Value>| {
         let checked_declarations =
             CheckedDeclarations::check(&declarations, &[], Limits::default())
                 .unwrap();
@@ -391,7 +392,7 @@ fn imported_root_refuses_uncovered_reply_before_publishing_it() {
         ProducerLimits::default(),
     )
     .unwrap();
-    let mut machine = CheckedMachine::new(binding(None), None);
+    let mut machine = CheckedMachine::new(target_offers(None), None);
     let Outcome::Done(Ok(first)) = source.line("use io\nsecret = 7\ng: Integer -> Integer = n => io.echo (secret + n)\ng") else { panic!("callback source") };
     let Outcome::Done(Ok(callback)) = machine
         .run(first.executable().unwrap(), RunLimits::default())
@@ -413,11 +414,13 @@ fn imported_root_refuses_uncovered_reply_before_publishing_it() {
         ..TransferLimits::default()
     };
     let packet = machine.export(&root, limits).unwrap();
-    let (mut destination, root) =
-        CheckedMachine::import(packet, binding(Some(callback)), None, limits)
-            .unwrap_or_else(|failure| {
-                panic!("import: {:?}", failure.into_parts().1)
-            });
+    let (mut destination, root) = CheckedMachine::import(
+        packet,
+        target_offers(Some(callback)),
+        None,
+        limits,
+    )
+    .unwrap_or_else(|failure| panic!("import: {:?}", failure.into_parts().1));
     let outcome = destination
         .run_root(&root, Some(Value::Unit), RunLimits::default())
         .unwrap();

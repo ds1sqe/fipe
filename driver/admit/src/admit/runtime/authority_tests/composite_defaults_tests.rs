@@ -204,16 +204,16 @@ fn concrete_value_default_walk_requires_its_root_owned_selected_native_child() {
         selected[0], selected[1],
         "Vec and Deque require distinct installed native entries"
     );
-    let bindings =
+    let proved_calls =
         CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &proof)
             .unwrap();
     assert!(selected
         .iter()
-        .all(|selected| bindings.natives.contains(selected)));
-    assert!(bindings.hosts.is_empty() && bindings.deferred.is_empty());
-    let Bindings {
+        .all(|selected| proved_calls.natives.contains(selected)));
+    assert!(proved_calls.hosts.is_empty() && proved_calls.deferred.is_empty());
+    let ProvedCalls {
         natives, deferred, ..
-    } = bindings;
+    } = proved_calls;
     drop(deferred);
     drop(trace);
     assert!(owner.machine.program().is_none());
@@ -439,14 +439,17 @@ fn actual_composite_default_specializes_each_generic_written_value_initializer()
         .unwrap();
     assert!(known > 0 && returned_ready && preflight_ready,
         "data-only Host-returned child sources need no pending value before the reply");
-    let bindings =
+    let proved_calls =
         CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &proof)
             .unwrap();
-    assert!(bindings.hosts.iter().any(|(_, actual)| *actual == selector));
-    assert!(bindings.deferred.is_empty());
-    let Bindings {
+    assert!(proved_calls
+        .hosts
+        .iter()
+        .any(|(_, actual)| *actual == selector));
+    assert!(proved_calls.deferred.is_empty());
+    let ProvedCalls {
         natives, deferred, ..
-    } = bindings;
+    } = proved_calls;
     drop(deferred);
     drop(trace);
     assert!(owner.machine.program().is_none());
@@ -681,18 +684,21 @@ fn actual_composite_default_array_keeps_one_declared_child_even_when_empty() {
             }
         }
         assert_eq!(children, 1, "array extent does not multiply or erase evaluated child occurrences");
-        let bindings = CheckedMachine::prove_calls(
+        let proved_calls = CheckedMachine::prove_calls(
             &owner.offers,
             &prepared,
             &trace,
             &proof,
         )
         .unwrap();
-        assert!(bindings.hosts.iter().any(|(_, actual)| *actual == selector));
-        assert!(bindings.deferred.is_empty());
-        let Bindings {
+        assert!(proved_calls
+            .hosts
+            .iter()
+            .any(|(_, actual)| *actual == selector));
+        assert!(proved_calls.deferred.is_empty());
+        let ProvedCalls {
             natives, deferred, ..
-        } = bindings;
+        } = proved_calls;
         drop(deferred);
         drop(trace);
         assert!(owner.machine.program().is_none());

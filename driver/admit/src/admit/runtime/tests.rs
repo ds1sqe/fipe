@@ -601,8 +601,8 @@ fn retained_and_imported_closures_reenter_with_full_resource_pricing() {
         allocations: 256 * 1024 * 1024,
         ..TransferLimits::default()
     };
-    let binding = offers(modules, &[], None);
-    let mut owner = CheckedMachine::new(Rc::clone(&binding), None);
+    let target_offers = offers(modules, &[], None);
+    let mut owner = CheckedMachine::new(Rc::clone(&target_offers), None);
     let result = owner.run(&compile(), limits).unwrap();
     assert!(matches!(result, Outcome::Done(Ok(Value::Function(_)))));
     assert!(owner.machine.ordinary_resources);
@@ -612,7 +612,7 @@ fn retained_and_imported_closures_reenter_with_full_resource_pricing() {
     assert_eq!(expected, Outcome::Done(Ok(Value::Int(8))));
     assert!(!owner.machine.ordinary_resources);
     let (mut restored, root) =
-        CheckedMachine::import(packet, binding, None, transfer)
+        CheckedMachine::import(packet, target_offers, None, transfer)
             .unwrap_or_else(|error| panic!("{:?}", error.into_parts().1));
     assert!(!restored.machine.ordinary_resources);
     let got = restored

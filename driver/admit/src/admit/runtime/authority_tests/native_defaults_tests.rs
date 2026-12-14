@@ -132,15 +132,15 @@ fn native_empty_default_output_has_actual_binding_and_no_mapper_entry() {
         .iter()
         .filter(|context| context.body == mapper)
         .all(|context| context.entered_by.is_none()));
-    let bindings =
+    let proved_calls =
         CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &proof)
             .unwrap();
     assert!(
-        bindings.natives.contains(&default.1)
-            && bindings.natives.contains(&map.1)
+        proved_calls.natives.contains(&default.1)
+            && proved_calls.natives.contains(&map.1)
     );
-    assert_eq!(bindings.hosts.len(), 1);
-    assert!(bindings.deferred.is_empty());
+    assert_eq!(proved_calls.hosts.len(), 1);
+    assert!(proved_calls.deferred.is_empty());
     assert!(matches!(CheckedMachine::prove_calls(&missing.offers, &prepared, &trace, &meter()), Err(RunError::MissingMember {..})),
         "empty execution does not erase the retained mapper's actual binding requirement");
     assert!(
@@ -223,7 +223,7 @@ fn expanded_record_default_binds_its_actual_literal_native_child() {
         &proof
     )
     .unwrap());
-    let Bindings {
+    let ProvedCalls {
         natives,
         deferred,
         hosts,

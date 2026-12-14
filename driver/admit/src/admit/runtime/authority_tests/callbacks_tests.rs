@@ -105,11 +105,11 @@ fn native_only_callback_arguments_retain_their_actual_host_binding() {
     assert!(trace.contexts.iter().any(|context| context.body == callback
         && context.entered_by == Some(super::super::super::graph::EnteredBy::Call(native))),
         "actual nonempty Map inputs enter their callback through the owning native call");
-    let bindings =
+    let proved_calls =
         CheckedMachine::prove_calls(&owner.offers, &prepared, &trace, &proof)
             .unwrap();
-    assert_eq!(bindings.hosts.len(), 1);
-    assert!(bindings.deferred.is_empty());
+    assert_eq!(proved_calls.hosts.len(), 1);
+    assert!(proved_calls.deferred.is_empty());
     assert!(trace.calls.iter().any(|call|
         matches!(program.bodies[call.site.0].blocks[call.site.1].terminator,
             crate::mir::Terminator::Call {callee: crate::mir::Callee::Host(_), ..})),
@@ -125,9 +125,9 @@ fn native_only_callback_arguments_retain_their_actual_host_binding() {
     ));
     assert!(owner.machine.program().is_none());
     assert_eq!(owner.machine.charged(), 0);
-    let Bindings {
+    let ProvedCalls {
         natives, deferred, ..
-    } = bindings;
+    } = proved_calls;
     drop(deferred);
     drop(trace);
     let ready = prepared.finish(&natives, &proof).unwrap();

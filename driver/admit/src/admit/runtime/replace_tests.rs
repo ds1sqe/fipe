@@ -31,7 +31,7 @@ fn hundred(host: &mut Host, _: Invocation<'_>) -> Reply {
 }
 /// A refused replacement must preserve the whole legacy machine
 /// (PCs, frames, waiting, stops, fuel), the owed call, the offers,
-/// the run's epoch and its bindings.
+/// the run's epoch and its handler selections.
 type State = (String, Option<(CallId, Request, bool)>, usize, u64, String);
 fn state(owner: &Owner) -> State {
     let installed = owner.installed.as_ref().unwrap();

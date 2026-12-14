@@ -87,8 +87,8 @@ pub fn transfer_state(
     })
 }
 
-/// Stage a private decoded environment in a fresh, unpublished VM. This grants
-/// no native table, host binding, continuation or permission to run main.
+/// Stage a decoded environment in a fresh, unpublished VM. This grants
+/// no native table, host handler, continuation or permission to run main.
 pub fn transfer_install(
     machine: &mut super::Machine,
     run: &crate::admit::transfer::source::Run,

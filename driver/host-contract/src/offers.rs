@@ -1,4 +1,4 @@
-//! Immutable binding of source selectors to the actual dispatch closures.
+//! Offers associate source selectors with the handlers used at dispatch.
 use super::{OfferLimits, RunError};
 use crate::infer::catalog::{CheckedDeclaration, CheckedDeclarations};
 use crate::meter::RunMeter;
@@ -23,8 +23,8 @@ pub enum Transport {
     Data,
 }
 
-type Handler<'binding, H, R> =
-    dyn for<'call> Fn(&mut H, Invocation<'call>) -> R + 'binding;
+type Handler<'handler, H, R> =
+    dyn for<'call> Fn(&mut H, Invocation<'call>) -> R + 'handler;
 type Projection<'call> =
     dyn FnMut(&[ResourceStep]) -> Result<ResourceType, ResourceError> + 'call;
 
@@ -133,16 +133,16 @@ impl Invocation<'_> {
 ///
 /// [`Offers::new`] uses the full declared contract to check that the
 /// same member occupies this selector in the checked declarations.
-pub struct Offer<'binding, H, R> {
+pub struct Offer<'handler, H, R> {
     member: CheckedDeclaration,
     transport: Transport,
-    handler: Box<Handler<'binding, H, R>>,
+    handler: Box<Handler<'handler, H, R>>,
 }
-impl<'binding, H, R> Offer<'binding, H, R> {
+impl<'handler, H, R> Offer<'handler, H, R> {
     pub fn new(
         member: CheckedDeclaration,
         transport: Transport,
-        handler: impl for<'call> Fn(&mut H, Invocation<'call>) -> R + 'binding,
+        handler: impl for<'call> Fn(&mut H, Invocation<'call>) -> R + 'handler,
     ) -> Self {
         Self {
             member,
@@ -167,11 +167,11 @@ impl<'binding, H, R> Offer<'binding, H, R> {
 
 /// Admission and dispatch use the same immutable set of offers.
 /// A handler may borrow a specific native provider and its code owner.
-pub struct Offers<'binding, H, R> {
+pub struct Offers<'handler, H, R> {
     pub(crate) checked_declarations: CheckedDeclarations,
-    offer_rows: Vec<Offer<'binding, H, R>>,
+    offer_rows: Vec<Offer<'handler, H, R>>,
 }
-impl<'binding, H, R> Offers<'binding, H, R> {
+impl<'handler, H, R> Offers<'handler, H, R> {
     /// Build the host's offers. Each selector and full declared contract in
     /// `offer_rows` must match `checked_declarations`.
     ///
@@ -183,7 +183,7 @@ impl<'binding, H, R> Offers<'binding, H, R> {
     /// `DuplicateEntry`. Exceeding `limits` gives a limit error.
     pub fn new(
         checked_declarations: CheckedDeclarations,
-        offer_rows: Vec<Offer<'binding, H, R>>,
+        offer_rows: Vec<Offer<'handler, H, R>>,
         limits: OfferLimits,
     ) -> Result<Self, RunError> {
         let meter = Rc::new(RunMeter::new(limits));
@@ -243,7 +243,7 @@ impl<'binding, H, R> Offers<'binding, H, R> {
         &self,
         selector: usize,
         meter: &RunMeter,
-    ) -> Result<Option<&Offer<'binding, H, R>>, RunError> {
+    ) -> Result<Option<&Offer<'handler, H, R>>, RunError> {
         for offer in &self.offer_rows {
             meter.work(1)?;
             if offer.selector() == selector {
@@ -253,7 +253,7 @@ impl<'binding, H, R> Offers<'binding, H, R> {
         Ok(None)
     }
     #[doc(hidden)]
-    pub fn data_bindings(
+    pub fn data_handlers(
         &self,
         hosts: &[(usize, usize)],
         meter: &RunMeter,
