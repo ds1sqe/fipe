@@ -36,7 +36,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls/rows.rs` | `backend/vm/src/vm/calls/rows.rs` | `ef93cec6755817b3` | dispatch, receiver adapters, selected rows and definition invocation |
 | `src/ops/calls/rows.rs` | `backend/vm/src/vm/pending/invoke.rs` | `f9d9b74b07d7ae83` | supplied targets and caller result |
 | `src/ops/calls/values.rs` | `backend/vm/src/vm/calls/values.rs` | `d4aef8cc6c4727a5` | receiver admission, eval/apply and ordered guard admission, partial/beyond transfers |
-| `src/ops/calls/values.rs` | `backend/vm/src/vm/pending.rs` | `8cfc01f408225369` | lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
+| `src/ops/calls/values.rs` | `backend/vm/src/vm/pending.rs` | `ba84ec85979466ab` | lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls/callables.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls/callables.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | guarded closure copies and the choice of how to copy each closure meaning |
 | `src/ops/mod.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | a Fault at a node; a frame's witnesses substituted in a type |
@@ -48,7 +48,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/walk.rs` | `backend/vm/src/vm/walk.rs` | `e4e8bf25f98835a0` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
 | `src/ops/walk.rs` | `backend/vm/src/vm/defaults.rs` | `28d36870e81fcc6c` | the default of a type, a written `default` where met |
 | `src/ops/walk.rs` | `backend/vm/src/vm/pending/invoke.rs` | `f9d9b74b07d7ae83` | a written row by a type or a value's tag, and its call |
-| `src/ops/higher.rs` | `backend/vm/src/vm/pending.rs` | `8cfc01f408225369` | *rewritten*: `map`, `fold`, `filter` |
+| `src/ops/higher.rs` | `backend/vm/src/vm/pending.rs` | `ba84ec85979466ab` | *rewritten*: `map`, `fold`, `filter` |
 | `src/ops/higher.rs` | `backend/vm/src/vm/pending/sum.rs` | `8aac65e1743a936d` | *rewritten*: `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `backend/vm/src/vm/order.rs` | `88e9315de65d7024` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/predicates.rs` | `9f3455907aaecbe4` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
@@ -670,3 +670,10 @@ calls `ops/fits.rs`'s `host_built`.
 
 The `Native::Then` arm that the pending native calls review places in
 `immediate.rs` is now in `immediate/outcomes.rs`.
+
+## Pending module doc review (2026-12-14)
+
+Between `8cfc01f408225369` and `ba84ec85979466ab`, only the module doc
+of `backend/vm/src/vm/pending.rs` changed: it no longer names the
+lookup of a written row, which is in `pending/invoke.rs`. No native
+copy changed.

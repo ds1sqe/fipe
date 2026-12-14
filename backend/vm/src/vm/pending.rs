@@ -1,5 +1,5 @@
 //! Natives in progress: the states of native frames, moved one call
-//! at a time, and the lookup of a written row by a value's tag.
+//! at a time.
 use super::{
     calls::{self, Invoke},
     dispatch,
