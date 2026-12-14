@@ -5,7 +5,7 @@ extern crate alloc;
 use alloc::{rc::Rc, vec, vec::Vec};
 use fipe::{
     admit::{
-        CheckedMachine, Offer, Executable, CheckedDeclarations, Invocation, Limits,
+        CheckedMachine, Offer, Executable, CheckedDeclarations, HostCall, Limits,
         ProducerLimits, Offers, OfferLimits, RunError, RunLimits, Transport,
     },
     check,
@@ -17,8 +17,8 @@ use fipe::{
 
 pub const MEMBERS: [&str; 4] = ["args", "get", "vars", "cwd"];
 
-/// The invocation borrows its arguments and base. Each lookup or enumeration
-/// reads the current application rows, which may arrive in any order.
+/// The host borrows the arguments and base directory for the run.
+/// Each lookup or enumeration reads the current rows in any order.
 #[derive(Default)]
 pub struct Environment<'a> {
     args: &'a [&'a str],
@@ -123,7 +123,7 @@ impl<'a> Environment<'a> {
         Ok(Value::text(base))
     }
 
-    fn reply(&mut self, call: &Invocation<'_>) -> Reply {
+    fn reply(&mut self, call: &HostCall<'_>) -> Reply {
         self.calls += 1;
         let tables = call.tables();
         let member = &tables.declarations[call.declaration()];

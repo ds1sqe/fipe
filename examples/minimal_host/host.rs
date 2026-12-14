@@ -13,8 +13,8 @@ use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 use fipe::{
     admit::{
         CheckedAccepted, CheckedDeclarations, CheckedMachine, CheckedSession,
-        Executable, Invocation, Limits, Offer, OfferLimits, Offers,
-        PrepareError, ProducerLimits, RunError, RunLimits, Transport,
+        Executable, HostCall, Limits, Offer, OfferLimits, Offers, PrepareError,
+        ProducerLimits, RunError, RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -301,7 +301,7 @@ pub fn offers() -> Rc<Offers<'static, Store, Reply>> {
         Offer::new(
             selector("open"),
             Transport::Value,
-            |store: &mut Store, mut call: Invocation<'_>| {
+            |store: &mut Store, mut call: HostCall<'_>| {
                 let name = String::from(text(call.arguments().first()));
                 Reply::Value(match call.pending_resource_type() {
                     Ok(witness) => store.open(witness, &name),
@@ -312,21 +312,21 @@ pub fn offers() -> Rc<Offers<'static, Store, Reply>> {
         Offer::new(
             selector("read"),
             Transport::Value,
-            |store: &mut Store, call: Invocation<'_>| {
+            |store: &mut Store, call: HostCall<'_>| {
                 Reply::Value(store.read(&call.arguments()[0]))
             },
         ),
         Offer::new(
             selector("close"),
             Transport::Value,
-            |store: &mut Store, call: Invocation<'_>| {
+            |store: &mut Store, call: HostCall<'_>| {
                 Reply::Value(store.close(&call.arguments()[0]))
             },
         ),
         Offer::new(
             selector("emit"),
             Transport::Scalar,
-            |store: &mut Store, call: Invocation<'_>| {
+            |store: &mut Store, call: HostCall<'_>| {
                 Reply::Value(Ok(store.emit(text(call.arguments().first()))))
             },
         ),

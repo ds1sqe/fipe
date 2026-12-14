@@ -10,7 +10,7 @@ use super::{
 use crate::infer::catalog::CheckedDeclarations;
 use crate::{
     admit::{
-        offers::{Invocation, Offer, Offers, Transport},
+        offers::{HostCall, Offer, Offers, Transport},
         producer::CheckedSession,
         Limits, OfferLimits, RunLimits,
     },
@@ -208,7 +208,7 @@ fn native_unavailable_is_distinct_from_runtime_fault() {
     let offer_rows = vec![Offer::new(
         checked_declarations.declaration(read).unwrap(),
         Transport::Scalar,
-        |down: &mut bool, _: Invocation<'_>| {
+        |down: &mut bool, _: HostCall<'_>| {
             if *down {
                 Native::Unavailable
             } else {

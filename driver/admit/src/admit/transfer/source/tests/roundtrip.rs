@@ -73,7 +73,7 @@ fn derived_defaults_and_bound_roots_roundtrip() {
     reason = "genuine compiled init/main effects distinguish the pending-state fixture and two destination invocations"
 )]
 fn pending_initializer_runs_once_before_root_and_never_source_main() {
-    use crate::admit::{Invocation, Offer, Transport};
+    use crate::admit::{HostCall, Offer, Transport};
     use crate::embed::Reply;
     fn binding(
         declarations: &crate::decl::Declarations,
@@ -89,7 +89,7 @@ fn pending_initializer_runs_once_before_root_and_never_source_main() {
         let offer = Offer::new(
             checked_declarations.declaration(selector).unwrap(),
             Transport::Value,
-            |calls: &mut Vec<i64>, call: Invocation<'_>| {
+            |calls: &mut Vec<i64>, call: HostCall<'_>| {
                 let [Value::Int(value)] = call.arguments() else {
                     panic!("integer call")
                 };

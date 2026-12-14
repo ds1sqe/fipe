@@ -1,5 +1,5 @@
 use fipe_admit::admit::{
-    CheckedDeclarations, Invocation, Offer, OfferLimits, Offers, RunError,
+    CheckedDeclarations, HostCall, Offer, OfferLimits, Offers, RunError,
     Transport,
 };
 use fipe_base::token;
@@ -60,7 +60,7 @@ fn test_file<H>(
 
 /// The host of the hosted tests: each call goes to the answer set for
 /// it, and is counted.
-type Answer = Box<dyn FnOnce(&Invocation<'_>) -> Reply>;
+type Answer = Box<dyn FnOnce(&HostCall<'_>) -> Reply>;
 #[derive(Default)]
 struct Answers {
     next: Option<Answer>,
@@ -90,7 +90,7 @@ fn hosted() -> Hosted {
 fn answer(
     repl: &mut Hosted,
     id: &RequestId,
-    answer: impl FnOnce(&Invocation<'_>) -> Reply + 'static,
+    answer: impl FnOnce(&HostCall<'_>) -> Reply + 'static,
 ) -> Result<Vec<Out>, DriveError> {
     repl.host_mut().next = Some(Box::new(answer));
     let outs = repl.answer(id);
@@ -100,7 +100,7 @@ fn answer(
 fn test_answer(
     repl: &mut Hosted,
     id: &RequestId,
-    reply: impl FnOnce(&Invocation<'_>) -> Reply + 'static,
+    reply: impl FnOnce(&HostCall<'_>) -> Reply + 'static,
 ) -> Result<Vec<Out>, DriveError> {
     let outs = answer(repl, id, reply)?;
     Ok(drain(repl, outs))
@@ -3309,7 +3309,7 @@ impl ResourceOwnerPump {
             }
         }
     }
-    fn answer(&mut self, call: &Invocation<'_>) -> Reply {
+    fn answer(&mut self, call: &HostCall<'_>) -> Reply {
         use fipe_value::value::resource::ResourceType;
         assert!(self.new.is_some(), "owner opens before effects");
         let (tables, arguments) = (call.tables(), call.arguments());

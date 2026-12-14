@@ -4,8 +4,8 @@ mod common;
 use fipe::{
     admit::{
         CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
-        Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits,
-        RunBound, RunError, RunLimits, Transport,
+        HostCall, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunBound,
+        RunError, RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -30,7 +30,7 @@ fn offers() -> Rc<Offers<'static, (), Reply>> {
             Offer::new(
                 checked_declarations.declaration(index).unwrap(),
                 Transport::Value,
-                |(): &mut (), _: Invocation<'_>| {
+                |(): &mut (), _: HostCall<'_>| {
                     panic!("the fold has no Host calls")
                 },
             )
@@ -216,7 +216,7 @@ fn stored_callable_fold_still_refuses_a_later_missing_member() {
     let offer_rows = vec![Offer::new(
         checked_declarations.declaration(good).unwrap(),
         Transport::Value,
-        |(): &mut (), _: Invocation<'_>| -> Reply {
+        |(): &mut (), _: HostCall<'_>| -> Reply {
             panic!("proof must refuse before Host entry")
         },
     )];

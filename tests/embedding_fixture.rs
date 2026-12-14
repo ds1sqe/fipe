@@ -15,7 +15,7 @@ mod host;
 use alloc::rc::Rc;
 use fipe::{
     admit::{
-        CheckedDeclarations, CheckedMachine, Invocation, Limits, Offer,
+        CheckedDeclarations, CheckedMachine, HostCall, Limits, Offer,
         OfferLimits, Offers, RunError, RunLimits, Transport,
     },
     check,
@@ -294,7 +294,7 @@ fn broken_read_offers() -> Rc<Offers<'static, Store, Reply>> {
         Offer::new(
             selector("open"),
             Transport::Value,
-            |store: &mut Store, mut call: Invocation<'_>| {
+            |store: &mut Store, mut call: HostCall<'_>| {
                 let name = match call.arguments().first() {
                     Some(Value::Text(name)) => name.to_string(),
                     other => panic!("a name, not {other:?}"),
@@ -306,19 +306,19 @@ fn broken_read_offers() -> Rc<Offers<'static, Store, Reply>> {
         Offer::new(
             selector("read"),
             Transport::Value,
-            |_: &mut Store, _: Invocation<'_>| Reply::File(None),
+            |_: &mut Store, _: HostCall<'_>| Reply::File(None),
         ),
         Offer::new(
             selector("close"),
             Transport::Value,
-            |store: &mut Store, call: Invocation<'_>| {
+            |store: &mut Store, call: HostCall<'_>| {
                 Reply::Value(store.close(&call.arguments()[0]))
             },
         ),
         Offer::new(
             selector("emit"),
             Transport::Scalar,
-            |store: &mut Store, call: Invocation<'_>| {
+            |store: &mut Store, call: HostCall<'_>| {
                 let line = match call.arguments().first() {
                     Some(Value::Text(line)) => line.to_string(),
                     other => panic!("a line, not {other:?}"),

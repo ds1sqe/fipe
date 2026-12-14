@@ -223,7 +223,7 @@ fn malformed_creation_generations_refuse_without_consuming_the_packet() {
 #[test]
 fn forged_reply_and_input_entries_refuse_without_consuming_the_packet() {
     use crate::{
-        admit::{Invocation, Offer, Transport},
+        admit::{HostCall, Offer, Transport},
         embed::Reply,
     };
     let mut declarations = crate::decl::Declarations::new();
@@ -236,7 +236,7 @@ fn forged_reply_and_input_entries_refuse_without_consuming_the_packet() {
     let offer = Offer::new(
         checked_declarations.declaration(0).unwrap(),
         Transport::Value,
-        |(): &mut (), call: Invocation<'_>| {
+        |(): &mut (), call: HostCall<'_>| {
             Reply::Value(Ok(call.arguments()[0].clone()))
         },
     );

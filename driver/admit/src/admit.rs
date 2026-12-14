@@ -23,7 +23,7 @@ pub use crate::meter::{
 pub use cache::Store;
 pub use checked_declarations::check_cached;
 pub use input::{AcquireError, InputDescriptor};
-pub use offers::{CallId, Dispatched, Invocation, Offer, Offers, Transport};
+pub use offers::{CallId, Dispatched, HostCall, Offer, Offers, Transport};
 pub use producer::{
     CheckedAccepted, CheckedReport, CheckedSession, CheckedWithdrawal,
     Executable,

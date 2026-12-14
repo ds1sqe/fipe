@@ -4,9 +4,9 @@ mod common;
 
 use common::replies::{checked, legacy};
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
-    Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError,
-    RunLimits, Transport,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Executable, HostCall,
+    Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError, RunLimits,
+    Transport,
 };
 use fipe::{
     check,
@@ -43,7 +43,7 @@ fn offers() -> Rc<Offers<'static, Vec<String>, Reply>> {
             Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
-                move |calls: &mut Vec<String>, call: Invocation<'_>| {
+                move |calls: &mut Vec<String>, call: HostCall<'_>| {
                     calls.push(name.into());
                     let value = if name == "good" {
                         call.arguments()[0].clone()
@@ -449,7 +449,7 @@ fn a_callers_global_write_keeps_a_later_callback_source_uncertain() {
     let offer = Offer::new(
         checked_declarations.declaration(selector).unwrap(),
         Transport::Value,
-        |calls: &mut Vec<String>, _: Invocation<'_>| {
+        |calls: &mut Vec<String>, _: HostCall<'_>| {
             let answer = Value::Int(i64::from(!calls.is_empty()));
             calls.push("good".into());
             Reply::Value(Ok(answer))

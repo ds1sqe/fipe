@@ -408,7 +408,7 @@ fn dag_offers(dag: &str, tree: Value) -> Rc<Offers<'static, Host, Reply>> {
         Offer::new(
             selector("tcp"),
             Transport::Scalar,
-            |host: &mut Host, call: crate::admit::offers::Invocation<'_>| {
+            |host: &mut Host, call: crate::admit::offers::HostCall<'_>| {
                 host.tcp += 1;
                 match call.arguments() {
                     [Value::Int(port)] => {

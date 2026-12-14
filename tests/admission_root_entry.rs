@@ -4,8 +4,8 @@ mod common;
 use fipe::{
     admit::{
         CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
-        Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits,
-        RunError, RunLimits, Transport,
+        HostCall, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError,
+        RunLimits, Transport,
     },
     check,
     decl::Declarations,
@@ -40,7 +40,7 @@ fn offers(good: bool) -> Rc<Offers<'static, Calls, Reply>> {
             Offer::new(
                 checked_declarations.declaration(index).unwrap(),
                 Transport::Value,
-                move |calls: &mut Calls, call: Invocation<'_>| {
+                move |calls: &mut Calls, call: HostCall<'_>| {
                     calls.push((name.clone(), call.arguments().to_vec()));
                     Reply::Value(Ok(call.arguments()[0].clone()))
                 },

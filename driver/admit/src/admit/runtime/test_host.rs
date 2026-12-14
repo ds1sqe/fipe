@@ -6,7 +6,7 @@ use crate::infer::catalog::CheckedDeclarations;
 use crate::meter::RunMeter;
 use crate::{
     admit::{
-        offers::{Dispatched, Invocation, Offer, Offers, Transport},
+        offers::{Dispatched, HostCall, Offer, Offers, Transport},
         CheckedAccepted, CheckedSession, Executable, Limits, OfferLimits,
         ProducerLimits, RunLimits,
     },
@@ -36,7 +36,7 @@ pub(super) struct Host {
     pub(super) file: Vec<u8>,
     pub(super) issued: Vec<Value>,
     pub(super) domain: ResourceDomain,
-    /// Every invocation's selector, site and actual arguments, in order.
+    /// The selector, site and arguments for each host call, in order.
     pub(super) seen: Vec<(usize, Span, Vec<Value>)>,
     /// A current Host grant: `write` refuses each effect while revoked.
     pub(super) write_revoked: bool,
@@ -123,7 +123,7 @@ pub(super) fn request<H, R>(owner: &mut CheckedMachine<'_, H, R>) -> Request {
     }
 }
 
-fn read(host: &mut Host, _: Invocation<'_>) -> Reply {
+fn read(host: &mut Host, _: HostCall<'_>) -> Reply {
     host.reads += 1;
     Reply::Value(Ok(Value::Int(host.reads)))
 }
@@ -131,7 +131,7 @@ fn read(host: &mut Host, _: Invocation<'_>) -> Reply {
     clippy::needless_pass_by_value,
     reason = "every test handler has the uniform `Handler` shape that `Entry::new` takes"
 )]
-fn write(host: &mut Host, call: Invocation<'_>) -> Reply {
+fn write(host: &mut Host, call: HostCall<'_>) -> Reply {
     let [Value::Int(byte)] = call.arguments() else {
         return Reply::Value(Err(String::from("write takes one Integer")));
     };
@@ -146,7 +146,7 @@ fn write(host: &mut Host, call: Invocation<'_>) -> Reply {
     clippy::needless_pass_by_value,
     reason = "every test handler has the uniform `Handler` shape that `Entry::new` takes"
 )]
-fn tcp(host: &mut Host, call: Invocation<'_>) -> Reply {
+fn tcp(host: &mut Host, call: HostCall<'_>) -> Reply {
     host.tcp += 1;
     let [Value::Int(port)] = call.arguments() else {
         return Reply::Value(Err(String::from("tcp takes one Integer")));
@@ -154,7 +154,7 @@ fn tcp(host: &mut Host, call: Invocation<'_>) -> Reply {
     Reply::Value(Ok(Value::Int(port + 1000)))
 }
 /// Issue a genuine resource from the call's original pending witness.
-fn open(host: &mut Host, mut call: Invocation<'_>) -> Reply {
+fn open(host: &mut Host, mut call: HostCall<'_>) -> Reply {
     let ty = match call.pending_resource_type() {
         Ok(ty) => ty,
         Err(error) => {
@@ -170,14 +170,14 @@ fn open(host: &mut Host, mut call: Invocation<'_>) -> Reply {
     clippy::needless_pass_by_value,
     reason = "every test handler has the uniform `Handler` shape that `Entry::new` takes"
 )]
-fn echo(_: &mut Host, call: Invocation<'_>) -> Reply {
+fn echo(_: &mut Host, call: HostCall<'_>) -> Reply {
     match call.arguments() {
         [value] => Reply::Value(Ok(value.clone())),
         _ => Reply::Value(Err(String::from("echo takes one value"))),
     }
 }
 /// Issue a resource inside a composite result, from its tuple position.
-fn pair(host: &mut Host, mut call: Invocation<'_>) -> Reply {
+fn pair(host: &mut Host, mut call: HostCall<'_>) -> Reply {
     use crate::value::resource::ResourceStep;
     let ty = match call.pending_resource_type_at(&[ResourceStep::Tuple(0)]) {
         Ok(ty) => ty,
@@ -194,7 +194,7 @@ fn pair(host: &mut Host, mut call: Invocation<'_>) -> Reply {
 }
 
 /// Hand back the callback the Host holds, paired with its argument 5.
-fn give(host: &mut Host, _: Invocation<'_>) -> Reply {
+fn give(host: &mut Host, _: HostCall<'_>) -> Reply {
     host.callback.clone().map_or_else(
         || Reply::Value(Err(String::from("no callback"))),
         |callback| {
@@ -204,7 +204,7 @@ fn give(host: &mut Host, _: Invocation<'_>) -> Reply {
     )
 }
 
-type Handler = fn(&mut Host, Invocation<'_>) -> Reply;
+type Handler = fn(&mut Host, HostCall<'_>) -> Reply;
 
 /// Check the header independently and offer only the members in
 /// `registered` with the handlers above. `alternate` replaces `read`.
@@ -310,7 +310,7 @@ pub(super) fn dispatch(
     };
     offer.invoke(
         host,
-        Invocation {
+        HostCall {
             declaration: *declaration,
             selector,
             site: crate::token::Span::default(),

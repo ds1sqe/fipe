@@ -9,8 +9,8 @@
 use crate::replay::Replay;
 use fipe_admit::admit::{
     AcquireError, CallId, CheckedDeclarations, CheckedMachine, Executable,
-    InputDescriptor, Invocation, Offer, OfferLimits, Offers, RunError,
-    RunLimits, RunView, Transport,
+    HostCall, InputDescriptor, Offer, OfferLimits, Offers, RunError, RunLimits,
+    RunView, Transport,
 };
 use fipe_embed::embed::Reply;
 use fipe_hir::hir;
@@ -305,7 +305,7 @@ fn replay_offers(
             Offer::new(
                 member,
                 Transport::Value,
-                |replay: &mut Replay, call: Invocation<'_>| {
+                |replay: &mut Replay, call: HostCall<'_>| {
                     let tables = call.tables();
                     let declared = &tables.declarations[call.declaration()];
                     let callee = format!(

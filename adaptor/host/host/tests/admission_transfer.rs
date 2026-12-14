@@ -1,6 +1,6 @@
 //! Transfer through authenticated public owners with per-thread offers.
 use fipe_admit::admit::{
-    CheckedMachine, CheckedSession, Executable, ImportFailure, Invocation,
+    CheckedMachine, CheckedSession, Executable, HostCall, ImportFailure,
     Limits, Offer, OfferLimits, Offers, ProducerLimits, RunBound, RunError,
     RunLimits, TransferBound, TransferError, TransferLimits, TransferPacket,
     Transport,
@@ -70,7 +70,7 @@ fn tracing_offers() -> Rc<Offers<'static, Vec<i64>, Reply>> {
     let offer = Offer::new(
         checked_declarations.declaration(selector).unwrap(),
         Transport::Value,
-        |host: &mut Vec<i64>, call: Invocation<'_>| {
+        |host: &mut Vec<i64>, call: HostCall<'_>| {
             let [Value::Int(value)] = call.arguments() else {
                 panic!("checked integer")
             };
@@ -573,7 +573,7 @@ fn nested_resources_refuse_but_unrelated_affine_globals_are_omitted() {
     let offer = Offer::new(
         checked_declarations.declaration(selector).unwrap(),
         Transport::Value,
-        move |&mut (), mut call: Invocation<'_>| {
+        move |&mut (), mut call: HostCall<'_>| {
             seen.set(seen.get() + 1);
             let ty = call.pending_resource_type().unwrap();
             Reply::Value(Ok(domain.issue(&ty, Rc::from(&b"owned-file"[..]))))
@@ -757,7 +757,7 @@ fn counting_offers(
         vec![Offer::new(
             checked_declarations.declaration(selector).unwrap(),
             Transport::Value,
-            move |&mut (), call: Invocation<'_>| {
+            move |&mut (), call: HostCall<'_>| {
                 calls.set(calls.get() + 1);
                 Reply::Value(Ok(call.arguments()[0].clone()))
             },

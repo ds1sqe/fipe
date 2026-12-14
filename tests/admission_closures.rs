@@ -7,7 +7,7 @@
 //! and a stored callable returned by an arm stays refused.
 
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, Executable, Invocation, Limits, Offer,
+    CheckedDeclarations, CheckedMachine, Executable, HostCall, Limits, Offer,
     OfferLimits, Offers, ProducerLimits, RunError, RunLimits, Transport,
 };
 use fipe::{
@@ -61,7 +61,7 @@ fn offers() -> Rc<Offers<'static, Vec<&'static str>, Reply>> {
             Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
-                move |calls: &mut Vec<&'static str>, call: Invocation<'_>| {
+                move |calls: &mut Vec<&'static str>, call: HostCall<'_>| {
                     calls.push(name);
                     answer(name, call.arguments())
                 },

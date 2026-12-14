@@ -1,11 +1,9 @@
-//! Caller-phase Core APIs through public paths: the one-shot script
-//! producer (`check_at` semantics), and the call-site tables and namespace
-//! a handler reads from its `Invocation`.
+//! Exercise the public one-shot script producer (`check_at` semantics)
+//! and the call-site tables and namespace a handler reads from `HostCall`.
 
 use fipe_admit::admit::{
-    self, CheckedMachine, CheckedSession, Executable, Invocation, Limits,
-    Offer, OfferLimits, Offers, PrepareError, ProducerLimits, RunLimits,
-    Transport,
+    self, CheckedMachine, CheckedSession, Executable, HostCall, Limits, Offer,
+    OfferLimits, Offers, PrepareError, ProducerLimits, RunLimits, Transport,
 };
 use fipe_check::check;
 use fipe_embed::embed::{Outcome, Reply};
@@ -166,7 +164,7 @@ fn sites() -> Rc<Offers<'static, Sites, Reply>> {
     let offer = Offer::new(
         checked_declarations.declaration(selector).unwrap(),
         Transport::Scalar,
-        |host: &mut Sites, call: Invocation<'_>| {
+        |host: &mut Sites, call: HostCall<'_>| {
             let tables = call.tables();
             host.namespaces
                 .push(tables.namespaces[call.namespace()].clone());

@@ -1,6 +1,6 @@
 use fipe::{
     admit::{
-        CheckedDeclarations, CheckedMachine, Executable, Invocation,
+        CheckedDeclarations, CheckedMachine, Executable, HostCall,
         Limits as InterfaceLimits, Offer, OfferLimits, Offers, ProducerLimits,
         RunLimits, Transport,
     },
@@ -171,7 +171,7 @@ fn ok_resource_paths_resolve_to_the_original_types() {
         let offer = Offer::new(
             checked_declarations.declaration(selector).unwrap(),
             Transport::Value,
-            move |seen: &mut Vec<bool>, mut call: Invocation<'_>| {
+            move |seen: &mut Vec<bool>, mut call: HostCall<'_>| {
                 let pending = call
                     .pending_resource_type_at(&[ResourceStep::Field {
                         constructor: 0,

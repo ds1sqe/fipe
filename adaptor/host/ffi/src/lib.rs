@@ -4,8 +4,8 @@
 //! through `Machine::reply`, which validates it against the Fipe declaration.
 //! Only trusted native code may implement the unsafe ABI contract.
 //!
-//! On the checked path, [`Provider::bind`] builds offers from one provider.
-//! Dispatch reaches the C callback only through [`Provider::call_invocation`].
+//! On the checked path, each handler built by [`Provider::bind`] borrows
+//! the provider and calls [`Provider::handle`] to reach its C callback.
 //! Only static linking is qualified. The descriptor and its code must stay
 //! in the process image for the duration of the borrow. Dynamic loading and
 //! unloading are outside that guarantee.
@@ -15,7 +15,7 @@ mod values;
 use fipe_base::meter::interface;
 use fipe_embed::embed::Request;
 use fipe_hir::hir::{Tables, Type};
-use fipe_host_contract::offers::{self, Invocation, Transport};
+use fipe_host_contract::offers::{self, HostCall, Transport};
 use fipe_host_contract::CheckedDeclarations;
 use fipe_semantic::{
     decl::{self, Declarations},
@@ -25,7 +25,7 @@ use fipe_semantic::{
 use fipe_value::value::{Prelude, Value};
 use std::{ffi::c_void, fmt, marker::PhantomData, rc::Rc};
 
-/// A provider registration, conversion, or invocation failure.
+/// An error registering a provider, converting a value or handling a call.
 #[derive(Debug)]
 pub enum Error {
     Contract(&'static str),
@@ -163,21 +163,23 @@ impl<'a> Provider<'a> {
         self.invoke(*declaration, arguments, tables)
     }
 
-    /// Serve a call that a `CheckedMachine` dispatched to an offer from
-    /// [`bind`](Self::bind). The handler can borrow this provider because
-    /// the call reads only the immutable descriptor. It uses the same
-    /// checks and conversions as [`call`](Self::call).
+    /// Handle a [`HostCall`] dispatched by a checked machine. The handlers
+    /// built by [`Provider::bind`] borrow this provider and pass the call
+    /// here after checking that it matches the offer.
+    ///
+    /// The call supplies the declaration, arguments and tables used for
+    /// the same scalar checks and conversions as [`Provider::call`]. The
+    /// caller must still submit the reply to the machine for validation.
     ///
     /// # Errors
-    /// A different module, unsupported values, malformed reply, or host Fault.
-    pub fn call_invocation(
-        &self,
-        invocation: &Invocation<'_>,
-    ) -> Result<Value, Error> {
+    /// Returns an error for an unknown declaration, a different module,
+    /// unsupported arguments or result type, a malformed reply or a
+    /// fault reported by the provider.
+    pub fn handle(&self, host_call: &HostCall<'_>) -> Result<Value, Error> {
         self.invoke(
-            invocation.declaration(),
-            invocation.arguments(),
-            invocation.tables(),
+            host_call.declaration(),
+            host_call.arguments(),
+            host_call.tables(),
         )
     }
 
@@ -274,7 +276,7 @@ impl<'a> Provider<'a> {
                             member: member.clone(),
                         });
                     }
-                    self.call_invocation(&call)
+                    self.handle(&call)
                 }))
             })
             .collect()

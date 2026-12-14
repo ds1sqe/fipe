@@ -1,7 +1,7 @@
 use fipe::{
     admit::{
         CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
-        Invocation, Limits as InterfaceLimits, Offer, OfferLimits, Offers,
+        HostCall, Limits as InterfaceLimits, Offer, OfferLimits, Offers,
         ProducerLimits, RunError, RunLimits, Transport,
     },
     check,
@@ -77,7 +77,7 @@ fn offers(
             Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
-                |calls: &mut usize, _: Invocation<'_>| {
+                |calls: &mut usize, _: HostCall<'_>| {
                     *calls += 1;
                     Reply::Value(Err("test handler reached".into()))
                 },

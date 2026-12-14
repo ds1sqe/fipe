@@ -6,7 +6,7 @@ use super::{test_host::declarations, CheckedMachine, ExternalCall, RunError};
 use crate::infer::catalog::CheckedDeclarations;
 use crate::{
     admit::{
-        offers::{Invocation, Offer, Offers, Transport},
+        offers::{HostCall, Offer, Offers, Transport},
         AcquireError, Executable, Limits, OfferLimits, ProducerLimits,
         RunLimits,
     },
@@ -25,7 +25,7 @@ use core::cell::Cell;
 struct Clock {
     wall: bool,
     timer: bool,
-    /// Every invocation's selector, site, namespace and arguments.
+    /// The selector, site, namespace and arguments of each host call.
     seen: Vec<(usize, Span, usize, Vec<Value>)>,
 }
 
@@ -53,7 +53,7 @@ fn denied(tables: &Tables) -> Value {
     clippy::needless_pass_by_value,
     reason = "the uniform handler shape `Entry::new` takes"
 )]
-fn wall_now(clock: &mut Clock, call: Invocation<'_>) -> Reply {
+fn wall_now(clock: &mut Clock, call: HostCall<'_>) -> Reply {
     let tables = call.tables();
     Reply::Value(Ok(if clock.wall {
         Prelude::new(tables).ok(Value::Int(1_700_000_000))
@@ -66,7 +66,7 @@ fn wall_now(clock: &mut Clock, call: Invocation<'_>) -> Reply {
     clippy::needless_pass_by_value,
     reason = "the uniform handler shape `Entry::new` takes"
 )]
-fn sleep(clock: &mut Clock, call: Invocation<'_>) -> Reply {
+fn sleep(clock: &mut Clock, call: HostCall<'_>) -> Reply {
     let tables = call.tables();
     Reply::Value(match call.arguments() {
         // The grant is checked before a zero sleep is answered.
@@ -91,7 +91,7 @@ fn offers(registered: &[&str]) -> Rc<Offers<'static, Clock, Reply>> {
                 .iter()
                 .position(|source| source.member.name == *name)
                 .unwrap();
-            let handler: fn(&mut Clock, Invocation<'_>) -> Reply = match *name {
+            let handler: fn(&mut Clock, HostCall<'_>) -> Reply = match *name {
                 "wall_now" => wall_now,
                 "sleep" => sleep,
                 other => panic!("no handler implements {other}"),
@@ -136,8 +136,8 @@ fn code(source: &str) -> Executable {
     report.into_executable().unwrap()
 }
 
-/// What a run shows: its result as the language prints it (or its Fault),
-/// the pricing, how often input was read, and every handler invocation.
+/// Record the printed result or fault, the charges, the number of input
+/// reads and every call delivered to a handler.
 type Seen = (String, bool, usize, Vec<(usize, Span, usize, Vec<Value>)>);
 
 fn shown(result: &Result<Value, Fault>, tables: &Tables) -> String {

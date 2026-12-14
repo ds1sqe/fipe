@@ -9,9 +9,9 @@
 //! as the ordinary Machine.
 
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
-    Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError,
-    RunLimits, Transport,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Executable, HostCall,
+    Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError, RunLimits,
+    Transport,
 };
 use fipe::{
     check,
@@ -28,7 +28,7 @@ const K_EQ: &str = "type K: Eq { n: Integer }\nimpl K: Eq { eq = self other => (
 const K_ORD: &str = "type K: Ord { n: Integer }\nimpl K: Ord { cmp = self other => if (methods.echo self.n) < other.n { Less } else { Greater } }\n";
 const K_LT: &str = "type K: Ord { n: Integer }\nimpl K: Ord { cmp = self other => if self.n < other.n { Less } else { Greater } }\n";
 
-/// Handler invocations, by member name.
+/// Calls received by handlers, grouped by member name.
 #[derive(Default)]
 struct Host {
     calls: Vec<&'static str>,
@@ -63,7 +63,7 @@ fn offers_of(
             Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
-                move |host: &mut Host, call: Invocation<'_>| {
+                move |host: &mut Host, call: HostCall<'_>| {
                     host.calls.push(name);
                     Reply::Value(Ok(call.arguments()[0].clone()))
                 },

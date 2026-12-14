@@ -6,7 +6,7 @@ use super::{test_host, CheckedMachine};
 use crate::infer::catalog::CheckedDeclarations;
 use crate::{
     admit::{
-        CheckedAccepted, CheckedSession, Executable, Invocation, Limits, Offer,
+        CheckedAccepted, CheckedSession, Executable, HostCall, Limits, Offer,
         OfferLimits, Offers, ProducerLimits, RunError, RunLimits,
         TransferError, TransferLimits, Transport,
     },
@@ -62,7 +62,7 @@ fn offers() -> Rc<Offers<'static, Counter, Reply>> {
             Offer::new(
                 declaration,
                 Transport::Value,
-                |counter: &mut Counter, _: Invocation<'_>| {
+                |counter: &mut Counter, _: HostCall<'_>| {
                     counter.rows += 1;
                     counter.reads += 8;
                     let row = |name: &str, x, tag| {

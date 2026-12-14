@@ -6,7 +6,7 @@ use super::{
 };
 use crate::time::{Error, Failure};
 use fipe_hir::hir::Type;
-use fipe_host_contract::offers::Invocation;
+use fipe_host_contract::offers::HostCall;
 use fipe_value::value::{Record, Value};
 use std::rc::Rc;
 
@@ -19,7 +19,7 @@ pub(super) struct TimeReply {
     errors: Vec<(Error, usize)>,
 }
 impl TimeReply {
-    pub(super) fn new(call: &Invocation<'_>, unit: bool) -> Option<Self> {
+    pub(super) fn new(call: &HostCall<'_>, unit: bool) -> Option<Self> {
         let Type::Meaning { index, arguments } = call.result() else {
             return None;
         };

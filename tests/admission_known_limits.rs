@@ -10,9 +10,9 @@
 mod common;
 
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
-    Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunBound,
-    RunError, RunLimits, Transport,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Executable, HostCall,
+    Limits, Offer, OfferLimits, Offers, ProducerLimits, RunBound, RunError,
+    RunLimits, Transport,
 };
 use fipe::{
     check,
@@ -68,7 +68,7 @@ fn offers() -> Rc<Offers<'static, Host, Reply>> {
             Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
-                |host: &mut Host, call: Invocation<'_>| {
+                |host: &mut Host, call: HostCall<'_>| {
                     host.calls += 1;
                     Reply::Value(Ok(call.arguments()[0].clone()))
                 },

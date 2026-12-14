@@ -175,7 +175,7 @@ pub(super) struct Call {
     pub(super) op: Op,
     pub(super) time_reply: Option<TimeReply>,
     pub(super) arguments: Vec<Value>,
-    /// The pending result's resource type, read through the `Invocation`.
+    /// The resource type the handler reads from `HostCall` for the pending result.
     pub(super) witness: Option<ResourceType>,
     pub(super) namespace_index: usize,
     pub(super) span: Span,

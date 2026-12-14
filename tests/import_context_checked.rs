@@ -191,7 +191,7 @@ fn adjacent_file_with_row_local_name_cannot_redirect_the_owner() {
 
 #[test]
 fn projected_file_field_default_matches_the_direct_import() {
-    use fipe::admit::{Invocation, Offer, Transport};
+    use fipe::admit::{HostCall, Offer, Transport};
 
     let mut declarations = Declarations::new();
     declarations
@@ -223,7 +223,7 @@ fn projected_file_field_default_matches_the_direct_import() {
     let offer = Offer::new(
         checked_declarations.declaration(take).unwrap(),
         Transport::Value,
-        |(): &mut (), _: Invocation<'_>| Reply::Value(Ok(Value::Unit)),
+        |(): &mut (), _: HostCall<'_>| Reply::Value(Ok(Value::Unit)),
     );
     let offers =
         Offers::new(checked_declarations, vec![offer], OfferLimits::default())

@@ -80,7 +80,7 @@ fn all_checked_counter_overflows_preserve_state_and_followup_owed_call_terminate
 fn pending_witness_comes_through_the_invocation() {
     let (mut c, mut h, _peer, work) = started();
     let checked = c.prepare("work.stream \"a\"").unwrap();
-    // At dispatch the handler reads the owed type from its Invocation.
+    // At dispatch the handler reads the result type from the pending call.
     let limits = RunLimits::default();
     let mut machine = Machine::new(c.offers.clone(), Some(100_000));
     assert!(matches!(

@@ -31,7 +31,7 @@ unsafe extern "C" fn call(
     let mut value = abi::Value::text("invalid request");
     let mut status = 1;
     if !name.data.is_null() && len == 1 && !arguments.is_null() {
-        // The adapter lends initialized storage for this synchronous invocation.
+        // The adapter lends initialized storage for the duration of this call.
         let name = unsafe { std::slice::from_raw_parts(name.data, name.len) };
         let argument = unsafe { &*arguments };
         match (name, argument.tag) {

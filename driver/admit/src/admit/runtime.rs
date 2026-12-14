@@ -1,7 +1,7 @@
 //! Guarded execution error and locator boundary. No executable indexes are permits.
 use super::{
     input::{AcquireError, InputDescriptor},
-    offers::{CallId, Dispatched, Invocation, Offers},
+    offers::{CallId, Dispatched, HostCall, Offers},
     producer::{Catalog, CheckedWithdrawal, Executable},
 };
 use crate::meter::{transfer::TransferMeter, Locator, RunError, RunMeter};
@@ -1541,7 +1541,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         };
         let result = offer.invoke(
             host,
-            Invocation {
+            HostCall {
                 declaration: owed.declaration,
                 selector: owed.selector,
                 site,
@@ -2021,7 +2021,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
         };
         let reply = offer.invoke(
             host,
-            Invocation {
+            HostCall {
                 declaration: call.declaration,
                 selector,
                 site,

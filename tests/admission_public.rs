@@ -2,7 +2,7 @@
 
 use fipe::admit::{
     CallId, CheckedDeclarations, CheckedMachine, CheckedSession, Dispatched,
-    Executable, Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits,
+    Executable, HostCall, Limits, Offer, OfferLimits, Offers, ProducerLimits,
     RunError, RunLimits, Transport,
 };
 use fipe::{
@@ -40,7 +40,7 @@ fn offers(names: &[&str]) -> Rc<Offers<'static, Counter, Reply>> {
             Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Scalar,
-                |host: &mut Counter, call: Invocation<'_>| {
+                |host: &mut Counter, call: HostCall<'_>| {
                     assert!(call.arguments().len() <= 1);
                     host.reads += 1;
                     Reply::Value(Ok(Value::Int(host.reads)))

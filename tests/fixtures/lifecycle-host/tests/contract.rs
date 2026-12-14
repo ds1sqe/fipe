@@ -118,8 +118,8 @@ fn acquired(driver: &mut Driver, owner: &mut Owner) -> Value {
     };
     alias
 }
-/// The witness an `Other` acquisition owes, read through the pending call's
-/// `Invocation` in a separate checked session.
+/// Read the resource type required for an `Other` acquisition from a
+/// `HostCall` dispatched in a separate checked session.
 fn other_witness() -> ResourceType {
     let declarations = || {
         let mut declarations = Declarations::new();

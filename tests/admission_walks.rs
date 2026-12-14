@@ -9,9 +9,9 @@
 //! unbound member stay refused before the first effect.
 
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
-    Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError,
-    RunLimits, Transport,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Executable, HostCall,
+    Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError, RunLimits,
+    Transport,
 };
 use fipe::{
     check,
@@ -34,7 +34,7 @@ pub open: Integer -> Table";
 /// the gate can refuse a run reaching them; their handlers never run.
 const BOUND: [&str; 4] = ["args", "good", "fns", "open"];
 
-/// Handler invocations, by member name.
+/// Calls received by handlers, grouped by member name.
 #[derive(Default)]
 struct Host {
     calls: Vec<&'static str>,
@@ -68,7 +68,7 @@ fn offers() -> Rc<Offers<'static, Host, Reply>> {
             Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
-                move |host: &mut Host, call: Invocation<'_>| {
+                move |host: &mut Host, call: HostCall<'_>| {
                     host.calls.push(name);
                     Reply::Value(Ok(answer(name, call.arguments())))
                 },

@@ -329,7 +329,7 @@ fn imported_root_refuses_later_input_code_and_its_omitted_global() {
     reason = "one reply transaction preserves the request, fuel and counters across refusal and recovery"
 )]
 fn imported_root_refuses_uncovered_reply_before_publishing_it() {
-    use crate::admit::{Invocation, Offer, Transport};
+    use crate::admit::{HostCall, Offer, Transport};
     use crate::embed::{Outcome, Reply};
     let mut declarations = crate::decl::Declarations::new();
     declarations.module("io", "pub echo: Integer -> Integer\npub give: () -> ((Integer -> Integer) * Integer)").unwrap();
@@ -348,7 +348,7 @@ fn imported_root_refuses_uncovered_reply_before_publishing_it() {
                 offer_rows.push(Offer::new(
                     checked_declarations.declaration(selector).unwrap(),
                     Transport::Value,
-                    move |&mut (), call: Invocation<'_>| {
+                    move |&mut (), call: HostCall<'_>| {
                         count.set(count.get() + 1);
                         Reply::Value(Ok(call.arguments()[0].clone()))
                     },
@@ -359,7 +359,7 @@ fn imported_root_refuses_uncovered_reply_before_publishing_it() {
                 offer_rows.push(Offer::new(
                     checked_declarations.declaration(selector).unwrap(),
                     Transport::Value,
-                    move |&mut (), _: Invocation<'_>| {
+                    move |&mut (), _: HostCall<'_>| {
                         count.set(count.get() + 1);
                         Reply::Value(
                             callback

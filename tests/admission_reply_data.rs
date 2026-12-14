@@ -9,7 +9,7 @@
 
 use fipe::admit::{
     CheckedDeclarations, CheckedMachine, CheckedReport, CheckedSession,
-    Executable, Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits,
+    Executable, HostCall, Limits, Offer, OfferLimits, Offers, ProducerLimits,
     RunError, RunLimits, Transport,
 };
 use fipe::{
@@ -44,7 +44,7 @@ const BOUND: [&str; 9] = [
     "args", "ls", "cat", "env", "good", "pick", "fns", "srcs", "open",
 ];
 
-/// Handler invocations, by member name.
+/// Calls received by handlers, grouped by member name.
 #[derive(Default)]
 struct Host {
     calls: Vec<&'static str>,
@@ -109,7 +109,7 @@ fn offers() -> Rc<Offers<'static, Host, Reply>> {
             Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
-                move |host: &mut Host, call: Invocation<'_>| {
+                move |host: &mut Host, call: HostCall<'_>| {
                     host.calls.push(name);
                     let entry = (name == "ls")
                         .then(|| entry_in(call.result()))

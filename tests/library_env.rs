@@ -1,7 +1,7 @@
 use fipe::{
     admit::{
         CheckedDeclarations, CheckedMachine, CheckedReport, CheckedSession,
-        Executable, Invocation, Limits as InterfaceLimits, Offer, OfferLimits,
+        Executable, HostCall, Limits as InterfaceLimits, Offer, OfferLimits,
         Offers, PrepareError, ProducerLimits, RunError, RunLimits, Transport,
     },
     check,
@@ -284,7 +284,7 @@ fn offers(installed: &[&str]) -> Rc<Offers<'static, Host, Reply>> {
             Offer::new(
                 checked_declarations.declaration(selector).unwrap(),
                 Transport::Value,
-                |host: &mut Host, call: Invocation<'_>| {
+                |host: &mut Host, call: HostCall<'_>| {
                     host.reply(
                         call.tables(),
                         call.declaration(),

@@ -352,7 +352,7 @@ fn read_twice(source: &mut CheckedSession) -> Executable {
 fn two_independent_read_profiles_admit() {
     fn tenfold(
         host: &mut Host,
-        _: crate::admit::offers::Invocation<'_>,
+        _: crate::admit::offers::HostCall<'_>,
     ) -> Reply {
         host.reads += 10;
         host.file.push(b'r');

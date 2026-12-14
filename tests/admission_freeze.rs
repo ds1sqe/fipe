@@ -2,8 +2,8 @@
 //! passes admission and finishes as it does on the ordinary machine.
 
 use fipe::admit::{
-    CheckedDeclaration, CheckedDeclarations, Invocation, Limits, Locator,
-    Offer, OfferLimits, Offers, RunBound, RunError, Transport,
+    CheckedDeclaration, CheckedDeclarations, HostCall, Limits, Locator, Offer,
+    OfferLimits, Offers, RunBound, RunError, Transport,
 };
 use fipe::{decl::Declarations, embed::Reply};
 use std::{cell::Cell, rc::Rc};
@@ -63,7 +63,7 @@ fn build_limited(
             Offer::new(
                 member.clone(),
                 Transport::Value,
-                move |&mut (), _: Invocation<'_>| {
+                move |&mut (), _: HostCall<'_>| {
                     calls.set(calls.get() + 1);
                     Reply::Value(Ok(fipe::value::Value::Unit))
                 },
@@ -306,7 +306,7 @@ fn receiver_protocol_adapter_is_admitted_and_equals_the_ordinary_machine() {
     let offer = Offer::new(
         checked_declarations.declaration(op).unwrap(),
         Transport::Value,
-        move |&mut (), call: Invocation<'_>| {
+        move |&mut (), call: HostCall<'_>| {
             counted.set(counted.get() + 1);
             Reply::Value(Ok(call.arguments()[0].clone()))
         },
@@ -500,7 +500,7 @@ fn forged_adapter(meanings: Vec<fipe::hir::Type>) -> ForgedRun {
                     .declaration(selector(&checked_declarations, name))
                     .unwrap(),
                 Transport::Value,
-                move |&mut (), call: Invocation<'_>| {
+                move |&mut (), call: HostCall<'_>| {
                     calls.borrow_mut().push(name);
                     Reply::Value(Ok(call.arguments()[0].clone()))
                 },

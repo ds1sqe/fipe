@@ -9,7 +9,7 @@ use super::{
     CallId, CheckedMachine, RunError,
 };
 use crate::{
-    admit::{offers::Invocation, producer::Executable, RunLimits},
+    admit::{offers::HostCall, producer::Executable, RunLimits},
     embed::{Outcome, Reply, Request},
     value::Value,
     vm::Machine,
@@ -25,7 +25,7 @@ const GIVE: &str = "use cb\nrun: ((Integer -> Integer) * Integer) -> Integer = (
 type Owner = CheckedMachine<'static, Host, Reply>;
 
 /// The swapped `read` handler: observably different answers.
-fn hundred(host: &mut Host, _: Invocation<'_>) -> Reply {
+fn hundred(host: &mut Host, _: HostCall<'_>) -> Reply {
     host.reads += 1;
     Reply::Value(Ok(Value::Int(100)))
 }

@@ -24,18 +24,18 @@ pub enum Transport {
 }
 
 type Handler<'handler, H, R> =
-    dyn for<'call> Fn(&mut H, Invocation<'call>) -> R + 'handler;
+    dyn for<'call> Fn(&mut H, HostCall<'call>) -> R + 'handler;
 type Projection<'call> =
     dyn FnMut(&[ResourceStep]) -> Result<ResourceType, ResourceError> + 'call;
 
-/// The actual call's current argument/result/witness projection.
+/// A handler's view of a host call, including its arguments, result type
+/// and the resource types it can project from the pending result.
 ///
-/// Its fields are hidden from the documentation and are outside the supported
-/// API. They are public only so that `fipe-admit` can build an invocation
-/// across the package boundary. Their visibility is to be narrowed in 0.2.6.
-/// In supported code, a handler receives an invocation only from the checked
-/// machine's dispatch.
-pub struct Invocation<'call> {
+/// A handler receives this value when the checked machine dispatches
+/// the call. The fields are public so that `fipe-admit` can construct it
+/// across the crate boundary. They are hidden from the documentation and
+/// outside the supported API. Their visibility will narrow in 0.2.6.
+pub struct HostCall<'call> {
     #[doc(hidden)]
     pub declaration: usize,
     #[doc(hidden)]
@@ -59,7 +59,7 @@ pub struct Invocation<'call> {
     #[doc(hidden)]
     pub project: &'call mut Projection<'call>,
 }
-impl Invocation<'_> {
+impl HostCall<'_> {
     #[must_use]
     pub const fn declaration(&self) -> usize {
         self.declaration
@@ -142,7 +142,7 @@ impl<'handler, H, R> Offer<'handler, H, R> {
     pub fn new(
         member: CheckedDeclaration,
         transport: Transport,
-        handler: impl for<'call> Fn(&mut H, Invocation<'call>) -> R + 'handler,
+        handler: impl for<'call> Fn(&mut H, HostCall<'call>) -> R + 'handler,
     ) -> Self {
         Self {
             member,
@@ -160,8 +160,8 @@ impl<'handler, H, R> Offer<'handler, H, R> {
         self.transport
     }
     #[doc(hidden)]
-    pub fn invoke(&self, host: &mut H, invocation: Invocation<'_>) -> R {
-        (self.handler)(host, invocation)
+    pub fn invoke(&self, host: &mut H, host_call: HostCall<'_>) -> R {
+        (self.handler)(host, host_call)
     }
 }
 

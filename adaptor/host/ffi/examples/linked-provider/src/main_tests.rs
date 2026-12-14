@@ -4,7 +4,7 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 fn calls(language: Language) -> usize {
     match language {
-        // One serial test owns every C invocation in this executable.
+        // One serial test makes all calls to C in this executable.
         Language::C => unsafe { linked_c_calls() },
         Language::Rust => rust_provider::calls(),
     }

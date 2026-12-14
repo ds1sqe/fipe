@@ -5,7 +5,7 @@
 //! next one starts from the preparation alone and nothing is read or
 //! prepared again.
 use fipe_admit::admit::{
-    CheckedAccepted, CheckedMachine, CheckedReport, CheckedSession, Invocation,
+    CheckedAccepted, CheckedMachine, CheckedReport, CheckedSession, HostCall,
     Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError, RunLimits,
     Transport,
 };
@@ -174,7 +174,7 @@ fn offers() -> Rc<Offers<'static, Provider, Reply>> {
             Offer::new(
                 declaration,
                 Transport::Value,
-                |provider: &mut Provider, _: Invocation<'_>| {
+                |provider: &mut Provider, _: HostCall<'_>| {
                     provider.rows += 1;
                     Reply::Value(provider.table())
                 },

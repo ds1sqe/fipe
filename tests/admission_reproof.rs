@@ -1,8 +1,8 @@
 //! Whole-run re-proofs preserve the constructor facts that admitted the run.
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
-    Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError,
-    RunLimits, Transport,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Executable, HostCall,
+    Limits, Offer, OfferLimits, Offers, ProducerLimits, RunError, RunLimits,
+    Transport,
 };
 use fipe::{
     check,
@@ -37,7 +37,7 @@ fn offers() -> Rc<Offers<'static, Vec<String>, Reply>> {
                 } else {
                     Transport::Value
                 },
-                move |calls: &mut Vec<String>, call: Invocation<'_>| {
+                move |calls: &mut Vec<String>, call: HostCall<'_>| {
                     calls.push(name.into());
                     assert_ne!(
                         name, "boxed",
@@ -222,7 +222,7 @@ fn later_runs_and_profile_reloads_collect_fresh_entry_facts() {
                 Offer::new(
                     checked_declarations.declaration(selector).unwrap(),
                     Transport::Value,
-                    move |calls: &mut Vec<String>, call: Invocation<'_>| {
+                    move |calls: &mut Vec<String>, call: HostCall<'_>| {
                         counting_reply(name, &call.arguments()[0], calls)
                     },
                 )

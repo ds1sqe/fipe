@@ -314,7 +314,7 @@ fn callable_import_quotas_accept_exact_and_refuse_one_less() {
     let offer = crate::admit::Offer::new(
         checked_declarations.declaration(selector).unwrap(),
         crate::admit::Transport::Value,
-        move |&mut (), call: crate::admit::Invocation<'_>| {
+        move |&mut (), call: crate::admit::HostCall<'_>| {
             observed.set(observed.get() + 1);
             crate::embed::Reply::Value(Ok(call.arguments()[0].clone()))
         },

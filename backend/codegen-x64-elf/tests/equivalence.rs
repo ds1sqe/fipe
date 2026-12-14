@@ -2006,7 +2006,7 @@ fn operation_witness_fixture(name: &str, declared: bool) {
     assert_eq!(code, 0);
 }
 
-/// Inspect the actual pending Host invocation, using the joined Machine program.
+/// Inspect the pending host call using the machine's joined program.
 fn observe_invoked_declared_operation(program: &Program) {
     let mut machine = Machine::new(None);
     let Outcome::Request(Request::Call {

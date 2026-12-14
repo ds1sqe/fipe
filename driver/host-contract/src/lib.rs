@@ -1,8 +1,8 @@
 //! An offer pairs a checked declaration with a handler and specifies the
 //! transport for its reply. A host groups its offers for admission and
-//! dispatch. Each handler receives an invocation, and the dispatched reply
-//! carries the call's identity. Admission, checking and the virtual machine
-//! live in other crates.
+//! dispatch. Each handler receives a [`HostCall`](offers::HostCall).
+//! The dispatched reply carries the call's identity. Admission, checking
+//! and the virtual machine live in other crates.
 //!
 //! This example builds a greeting offer and adds it to the host's offers.
 //!

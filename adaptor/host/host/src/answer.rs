@@ -8,7 +8,7 @@ use fipe_base::{
 use fipe_embed::embed::{Reply, Request};
 use fipe_hir::hir::{self, Tables};
 use fipe_host_contract::{
-    offers::{Invocation, Offer, Offers, Transport},
+    offers::{HostCall, Offer, Offers, Transport},
     CheckedDeclarations,
 };
 use fipe_host_runtime::work::Site;
@@ -182,7 +182,7 @@ fn find(key: &str) -> Option<&'static Member> {
 /// An `environment` member's body: it reads only the supplied
 /// environment, never the policy or the process.
 type EnvBody =
-    fn(&environment::Environment, &Invocation<'_>) -> Result<Value, String>;
+    fn(&environment::Environment, &HostCall<'_>) -> Result<Value, String>;
 
 /// The `environment` members, by `namespace.label`. Only
 /// [`Host::offers`] binds them, each as `Value`: [`Host::answer`] and
@@ -203,8 +203,8 @@ const ENV_MEMBERS: &[(&str, EnvBody)] = &[
     }),
 ];
 
-/// A host call as the member bodies read it, from a legacy request or
-/// a checked invocation alike.
+/// The member bodies use this view of a call for both legacy requests
+/// and checked calls.
 struct Call<'a> {
     tables: &'a Tables,
     declaration: usize,
@@ -296,8 +296,8 @@ impl Host {
                     return Some(Offer::new(
                         checked_declarations.declaration(selector)?,
                         member.transport,
-                        move |host: &mut Self, invocation: Invocation<'_>| {
-                            host.invoke(member, &invocation)
+                        move |host: &mut Self, host_call: HostCall<'_>| {
+                            host.invoke(member, &host_call)
                         },
                     ));
                 }
@@ -306,9 +306,9 @@ impl Host {
                 Some(Offer::new(
                     checked_declarations.declaration(selector)?,
                     Transport::Value,
-                    move |host: &mut Self, invocation: Invocation<'_>| {
+                    move |host: &mut Self, host_call: HostCall<'_>| {
                         host.failed_output().unwrap_or_else(|| {
-                            Reply::Value(body(&host.environment, &invocation))
+                            Reply::Value(body(&host.environment, &host_call))
                         })
                     },
                 ))
@@ -320,21 +320,17 @@ impl Host {
     /// Answer a checked call by its member's body. While the output
     /// streams are failed, the call gets that failure without its
     /// effect, as `fipe_host_runner::HostRun::run` answers a call after a failed flush.
-    fn invoke(
-        &mut self,
-        member: &Member,
-        invocation: &Invocation<'_>,
-    ) -> Reply {
+    fn invoke(&mut self, member: &Member, host_call: &HostCall<'_>) -> Reply {
         if let Some(failed) = self.failed_output() {
             return failed;
         }
         let mut call = self.call(
-            invocation.tables(),
-            invocation.declaration(),
-            invocation.arguments(),
-            invocation.environment(),
+            host_call.tables(),
+            host_call.declaration(),
+            host_call.arguments(),
+            host_call.environment(),
         );
-        call.site = (invocation.site(), invocation.namespace());
+        call.site = (host_call.site(), host_call.namespace());
         Reply::Value((member.body)(self, &call))
     }
 

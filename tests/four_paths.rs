@@ -6,9 +6,8 @@
 mod common;
 
 use fipe::admit::{
-    CheckedDeclarations, CheckedMachine, CheckedSession, Executable,
-    Invocation, Limits, Offer, OfferLimits, Offers, ProducerLimits, RunLimits,
-    Transport,
+    CheckedDeclarations, CheckedMachine, CheckedSession, Executable, HostCall,
+    Limits, Offer, OfferLimits, Offers, ProducerLimits, RunLimits, Transport,
 };
 use fipe::{
     check,
@@ -81,7 +80,7 @@ fn offers_for(declarations: &Declarations) -> Rc<Offers<'static, (), Reply>> {
             Offer::new(
                 declaration,
                 Transport::Value,
-                |(): &mut (), call: Invocation<'_>| {
+                |(): &mut (), call: HostCall<'_>| {
                     answer(call.tables(), call.declaration(), call.arguments())
                 },
             )
@@ -1244,7 +1243,7 @@ fn unbound_ends(entries: &[&str]) -> [(End, usize); 2] {
             Offer::new(
                 checked_declarations.declaration(at).unwrap(),
                 Transport::Value,
-                |(): &mut (), call: Invocation<'_>| {
+                |(): &mut (), call: HostCall<'_>| {
                     count_call(call.arguments());
                     Reply::Value(Ok(call.arguments()[0].clone()))
                 },
@@ -1976,7 +1975,7 @@ fn a_derived_default_proves_its_host_call_before_any_effect() {
                 vec![Offer::new(
                     checked_declarations.declaration(0).unwrap(),
                     Transport::Value,
-                    move |(): &mut (), call: Invocation<'_>| {
+                    move |(): &mut (), call: HostCall<'_>| {
                         calls.set(calls.get() + 1);
                         Reply::Value(Ok(call.arguments()[0].clone()))
                     },
@@ -3156,7 +3155,7 @@ fn ahead_offers() -> Rc<Offers<'static, (), Reply>> {
             Offer::new(
                 checked_declarations.declaration(index).unwrap(),
                 Transport::Value,
-                |(): &mut (), call: Invocation<'_>| {
+                |(): &mut (), call: HostCall<'_>| {
                     count_call(call.arguments());
                     Reply::Value(Ok(call.arguments()[0].clone()))
                 },
