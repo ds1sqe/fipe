@@ -23,13 +23,16 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/slots.rs` | `backend/vm/src/vm/assign.rs` | `562c42a4269bea2b` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
 | `src/ops/slots.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | a field read, a switch's key, an unset global's body run first, or its Fault at the reading site when it has none |
 | `src/ops/slots.rs` | `backend/vm/src/vm/globals.rs` | `4fde5b5ea92b5e32` | the globals a step reads, before it runs |
-| `src/ops/calls.rs` | `backend/vm/src/vm/calls.rs` | `f709851c6242ce64` | the callee kinds, selected rows, receiver admission, eval/apply and ordered guard admission, partial/beyond transfers and definition invocation |
-| `src/ops/calls.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
+| `src/ops/calls.rs` | `backend/vm/src/vm/calls.rs` | `f306990d087a99d5` | the callee kinds and native calls |
 | `src/ops/calls.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | a call terminator: its witnesses and result type substituted |
-| `src/ops/calls.rs` | `backend/vm/src/vm/pending.rs` | `8d74857bcaf9386a` | supplied targets/caller result, lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls.rs` | `backend/vm/src/vm/drive.rs` | `5810c0e6e9f474d7` | what an invocation runs |
 | `src/ops/calls.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
-| `src/ops/calls.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | guarded closure copies and the choice of how to copy each closure meaning |
+| `src/ops/calls/rows.rs` | `backend/vm/src/vm/calls/rows.rs` | `ef93cec6755817b3` | dispatch, receiver adapters, selected rows and definition invocation |
+| `src/ops/calls/rows.rs` | `backend/vm/src/vm/pending.rs` | `8d74857bcaf9386a` | supplied targets and caller result |
+| `src/ops/calls/values.rs` | `backend/vm/src/vm/calls/values.rs` | `d4aef8cc6c4727a5` | receiver admission, eval/apply and ordered guard admission, partial/beyond transfers |
+| `src/ops/calls/values.rs` | `backend/vm/src/vm/pending.rs` | `8d74857bcaf9386a` | lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
+| `src/ops/calls/callables.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
+| `src/ops/calls/callables.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | guarded closure copies and the choice of how to copy each closure meaning |
 | `src/ops/mod.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/mod.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | the test for charging the full resource price |
@@ -503,3 +506,19 @@ by the `Machine::withdraw` doc.
   The receiver `opaque` arm has no association test: a pack holding a
   resource is made natively only by `Packed::pack_current`, which
   always captures one, so the VM's test holds for every value there.
+
+## Call dispatch and closure application review (2026-12-14)
+
+The VM and native runtime now keep dispatch in `calls/rows.rs` and
+closure application in `calls/values.rs`. Both use `dispatched` for
+selection and `adapter_call` for a receiver adapter. The VM's
+`derived` shares the walk setup after either direct substitution or
+row binding. Both native paths still call `walk::derived`. The native
+`row` keeps the declared and definition arms corresponding to
+`declared_call` and `definition_call`.
+
+The VM's `defer_apply` selects guards beyond the body's arity before
+`enter_closure` handles the current arguments. Native `call_value`
+keeps that order, enters the body synchronously and applies deferred
+guards and remaining arguments to its result. The callable and predicate
+type copies used through `calls.rs` now live in `calls/callables.rs`.

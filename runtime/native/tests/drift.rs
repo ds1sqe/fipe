@@ -51,6 +51,14 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../../../backend/vm/src/vm/calls.rs"),
     ),
     (
+        "backend/vm/src/vm/calls/rows.rs",
+        include_str!("../../../backend/vm/src/vm/calls/rows.rs"),
+    ),
+    (
+        "backend/vm/src/vm/calls/values.rs",
+        include_str!("../../../backend/vm/src/vm/calls/values.rs"),
+    ),
+    (
         "backend/vm/src/vm/casts.rs",
         include_str!("../../../backend/vm/src/vm/casts.rs"),
     ),
