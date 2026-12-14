@@ -7,7 +7,6 @@
 1944 client/fipe/tests/cli.rs
 2412 client/repl-core/src/lib.rs
 4197 client/repl-core/tests/repl.rs
-1247 compile/src/compile.rs
 1340 driver/admit/src/admit/cache/tests.rs
 2617 driver/admit/src/admit/producer.rs
 3015 driver/admit/src/admit/runtime.rs

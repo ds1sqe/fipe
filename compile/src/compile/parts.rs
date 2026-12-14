@@ -140,10 +140,6 @@ impl<'a> Builder<'_, 'a> {
     }
 
     /// An irrefutable binding pattern: its parts into locals.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one worklist lowering with an arm per pattern kind"
-    )]
     pub(super) fn bind_pattern(
         &mut self,
         pattern: &'a Pattern,
@@ -168,68 +164,7 @@ impl<'a> Builder<'_, 'a> {
                         }
                         _ => {}
                     }
-                    let ty = self.place_type(place)?;
-                    let count = match &pattern.kind {
-                        PatternKind::Tuple(parts)
-                        | PatternKind::List(parts)
-                        | PatternKind::Constructor { parts, .. } => parts.len(),
-                        PatternKind::Record { fields, .. } => fields.len(),
-                        other => {
-                            unreachable!("an irrefutable composite {other:?}")
-                        }
-                    };
-                    self.lowering.charge(
-                        1,
-                        count
-                            .checked_add(1)
-                            .ok_or(crate::meter::RunBound::Edges)?,
-                        u64::try_from(count).unwrap_or(u64::MAX),
-                    )?;
-                    let (shape, parts): (Shape, Vec<_>) = match &pattern.kind {
-                        PatternKind::Tuple(parts) => {
-                            (Shape::Tuple, parts.iter().enumerate().collect())
-                        }
-                        PatternKind::List(parts) => {
-                            assert!(
-                                matches!(&ty.0[0], Type::Array { .. }),
-                                "a list binding takes an array"
-                            );
-                            (Shape::Array, parts.iter().enumerate().collect())
-                        }
-                        PatternKind::Constructor {
-                            meaning,
-                            constructor,
-                            parts,
-                        } => (
-                            Shape::Record {
-                                meaning: *meaning,
-                                constructor: *constructor,
-                            },
-                            parts.iter().enumerate().collect(),
-                        ),
-                        PatternKind::Record {
-                            meaning,
-                            constructor,
-                            fields,
-                        } => (
-                            Shape::Record {
-                                meaning: *meaning,
-                                constructor: *constructor,
-                            },
-                            fields
-                                .iter()
-                                .map(|(index, part)| (*index, part))
-                                .collect(),
-                        ),
-                        _ => unreachable!(),
-                    };
-                    pending.push(Binding::Parts {
-                        place,
-                        ty,
-                        shape,
-                        parts: parts.into_iter(),
-                        read: Vec::new(),
-                    });
+                    pending.push(self.binding_parts(pattern, place)?);
                 }
                 Binding::Parts {
                     place,
@@ -238,15 +173,9 @@ impl<'a> Builder<'_, 'a> {
                     mut parts,
                     mut read,
                 } => {
-                    let mut next = None;
-                    for (index, part) in parts.by_ref() {
-                        self.lowering.charge(0, 0, 1)?;
-                        if !matches!(part.kind, PatternKind::Any) {
-                            next = Some((index, part));
-                            break;
-                        }
-                    }
-                    if let Some((index, part)) = next {
+                    if let Some((index, part)) =
+                        self.next_bound_part(&mut parts)?
+                    {
                         let operand = self.part(
                             place, &ty.0[0], shape, index, &mut read, node,
                         )?;
@@ -264,6 +193,83 @@ impl<'a> Builder<'_, 'a> {
             }
         }
         Ok(())
+    }
+
+    fn binding_parts(
+        &self,
+        pattern: &'a Pattern,
+        place: Operand,
+    ) -> super::Lowered<Binding<'a>> {
+        let ty = self.place_type(place)?;
+        let count = match &pattern.kind {
+            PatternKind::Tuple(parts)
+            | PatternKind::List(parts)
+            | PatternKind::Constructor { parts, .. } => parts.len(),
+            PatternKind::Record { fields, .. } => fields.len(),
+            other => {
+                unreachable!("an irrefutable composite {other:?}")
+            }
+        };
+        self.lowering.charge(
+            1,
+            count.checked_add(1).ok_or(crate::meter::RunBound::Edges)?,
+            u64::try_from(count).unwrap_or(u64::MAX),
+        )?;
+        let (shape, parts): (Shape, Vec<_>) = match &pattern.kind {
+            PatternKind::Tuple(parts) => {
+                (Shape::Tuple, parts.iter().enumerate().collect())
+            }
+            PatternKind::List(parts) => {
+                assert!(
+                    matches!(&ty.0[0], Type::Array { .. }),
+                    "a list binding takes an array"
+                );
+                (Shape::Array, parts.iter().enumerate().collect())
+            }
+            PatternKind::Constructor {
+                meaning,
+                constructor,
+                parts,
+            } => (
+                Shape::Record {
+                    meaning: *meaning,
+                    constructor: *constructor,
+                },
+                parts.iter().enumerate().collect(),
+            ),
+            PatternKind::Record {
+                meaning,
+                constructor,
+                fields,
+            } => (
+                Shape::Record {
+                    meaning: *meaning,
+                    constructor: *constructor,
+                },
+                fields.iter().map(|(index, part)| (*index, part)).collect(),
+            ),
+            _ => unreachable!(),
+        };
+        Ok(Binding::Parts {
+            place,
+            ty,
+            shape,
+            parts: parts.into_iter(),
+            read: Vec::new(),
+        })
+    }
+
+    fn next_bound_part(
+        &self,
+        parts: &mut alloc::vec::IntoIter<(usize, &'a Pattern)>,
+    ) -> super::Lowered<Option<(usize, &'a Pattern)>> {
+        for (index, part) in parts {
+            self.lowering.charge(0, 0, 1)?;
+            if !matches!(part.kind, PatternKind::Any) {
+                return Ok(Some((index, part)));
+            }
+        }
+        Ok(None)
     }
 
     /// A pattern's slot takes a part: a line's name stores its global,

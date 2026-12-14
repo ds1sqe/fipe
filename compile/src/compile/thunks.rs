@@ -516,10 +516,6 @@ impl super::Lowering<'_> {
         })
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one pass that lowers each adapter's ordered parts"
-    )]
     pub(super) fn complete_receiver_adapters(&mut self) -> super::Lowered<()> {
         self.charge(
             0,
@@ -534,202 +530,259 @@ impl super::Lowering<'_> {
             .cloned()
             .collect();
         for adapter in adapters {
-            let tables = self.tables;
-            let row = &tables.dispatch[adapter.member].rows[adapter.row];
-            let node = self.bodies[adapter.body].node;
-            let declared =
-                matches!(&row.target, hir::Implementation::Declared(_));
-            let (parameters, mut result, mut hidden, target) = self
-                .receiver_adapter_prototype(
-                    &row.target,
-                    &row.ty,
-                    row.declared_arity,
-                )?;
-            let input_parameters = match row.input_contract {
-                None => Vec::new(),
-                Some(entry) => {
-                    self.charge(0, 1, 1)?;
-                    let predicate =
-                        crate::hir::owned::Predicates(alloc::vec![self
-                            .copied_predicate(
-                                &tables.entries[entry].predicate
-                            )?]);
-                    self.reach_predicate(&predicate.0[0])?;
-                    input_parameters(
-                        &predicate.0[0],
-                        self.admission_meter.as_ref(),
-                    )?
-                }
-            };
-            for parameter in &input_parameters {
-                self.charge(
-                    0,
-                    0,
-                    u64::try_from(hidden.len())
-                        .map_err(|_| crate::meter::RunBound::Work)?,
-                )?;
-                if !hidden.contains(parameter) {
-                    self.charge(0, 1, 1)?;
-                    hidden.push(*parameter);
-                }
-            }
-            let mut used =
-                type_parameters(&row.ty, self.admission_meter.as_ref())?;
-            self.charge(
-                0,
-                hidden.len(),
-                u64::try_from(hidden.len())
-                    .map_err(|_| crate::meter::RunBound::Work)?,
-            )?;
-            used.extend(hidden.iter().copied());
-            self.charge(
-                0,
-                0,
-                u64::try_from(parameters.0.len())
-                    .map_err(|_| crate::meter::RunBound::Work)?,
-            )?;
-            for parameter in &parameters.0 {
-                let mut found =
-                    type_parameters(parameter, self.admission_meter.as_ref())?;
-                self.charge(
-                    0,
-                    found.len(),
-                    u64::try_from(found.len())
-                        .map_err(|_| crate::meter::RunBound::Work)?,
-                )?;
-                used.append(&mut found);
-            }
-            let mut found =
-                type_parameters(&result.0[0], self.admission_meter.as_ref())?;
-            self.charge(
-                0,
-                found.len(),
-                u64::try_from(found.len())
-                    .map_err(|_| crate::meter::RunBound::Work)?,
-            )?;
-            used.append(&mut found);
-            let mut fresh = 0;
-            while fresh <= used.len() {
-                self.charge(
-                    0,
-                    0,
-                    u64::try_from(used.len())
-                        .map_err(|_| crate::meter::RunBound::Work)?,
-                )?;
-                if !used.contains(&fresh) {
-                    break;
-                }
-                fresh += 1;
-            }
-            assert!(fresh <= used.len(), "a fresh parameter");
-            self.charge(
-                0,
-                hidden
-                    .len()
-                    .checked_add(1)
-                    .ok_or(crate::meter::RunBound::Edges)?,
-                u64::try_from(hidden.len())
-                    .map_err(|_| crate::meter::RunBound::Work)?
-                    .checked_add(1)
-                    .ok_or(crate::meter::RunBound::Work)?,
-            )?;
-            let mut witnesses = alloc::vec![fresh];
-            witnesses.extend(hidden);
-            let protocol_result = if declared {
-                self.charge(0, 1, 1)?;
-                used.push(fresh);
-                let mut result_id = 0;
-                while result_id <= used.len() {
-                    self.charge(
-                        0,
-                        0,
-                        u64::try_from(used.len())
-                            .map_err(|_| crate::meter::RunBound::Work)?,
-                    )?;
-                    if !used.contains(&result_id) {
-                        break;
-                    }
-                    result_id += 1;
-                }
-                assert!(result_id <= used.len(), "a fresh result parameter");
-                crate::hir::owned::Forest::drain(&mut result.0[0]);
-                result.0[0] = hir::Type::Parameter(result_id);
-                let position = witnesses.len();
-                self.charge(0, 1, 1)?;
-                witnesses.push(result_id);
-                Some(crate::mir::ReceiverResult {
-                    meaning: position,
-                    arity: parameters.0.len(),
-                })
-            } else {
-                None
-            };
-            let mut builder = Builder::new(
-                self,
-                node,
-                result.0.pop().expect("adapter result"),
-                witnesses,
-                Vec::new(),
-            )?;
-            builder.record_contract_row(
-                adapter.member,
-                adapter.row,
-                hir::host::Operation::ReceiverAdapter {
-                    dispatch: adapter.member,
-                    row: adapter.row,
-                },
-            )?;
-            builder.spot(None, hir::Type::Parameter(fresh))?;
-            for (spot, ty) in parameters.0.iter().enumerate() {
-                if spot != adapter.receiver_spot {
-                    builder.spot(None, builder.lowering.copied_type(ty)?)?;
-                }
-            }
-            builder.lowering.charge(
-                0,
-                parameters.0.len(),
-                u64::try_from(parameters.0.len())
-                    .map_err(|_| crate::meter::RunBound::Work)?
-                    .checked_mul(2)
-                    .ok_or(crate::meter::RunBound::Work)?,
-            )?;
-            let mut args: Vec<_> =
-                (2..=parameters.0.len()).map(Operand::Local).collect();
-            args.insert(adapter.receiver_spot, Operand::Local(1));
-            builder.apply(
-                target,
-                Arguments {
-                    args,
-                    receiver: None,
-                    argument: None,
-                },
-                0,
-                node,
-            )?;
-            builder.terminate(Terminator::Return, node)?;
-            builder.finish(Some(adapter.body))?;
-            let growth = self
-                .bodies
-                .len()
-                .saturating_sub(self.receiver_contexts.len());
-            self.charge(
-                0,
-                growth,
-                u64::try_from(growth)
-                    .map_err(|_| crate::meter::RunBound::Work)?,
-            )?;
-            self.receiver_contexts.resize(self.bodies.len(), None);
-            self.receiver_contexts[adapter.body] =
-                Some(crate::mir::ReceiverContext {
-                    input_contract: row.input_contract,
-                    input_parameters,
-                    receiver_meaning: 0,
-                    protocol_result,
-                    comparison: self.receiver_comparison(adapter.member)?,
-                });
+            self.complete_receiver_adapter(&adapter)?;
         }
         self.receiver_contexts.resize(self.bodies.len(), None);
         Ok(())
+    }
+
+    fn complete_receiver_adapter(
+        &mut self,
+        adapter: &crate::mir::ReceiverAdapter,
+    ) -> super::Lowered<()> {
+        let tables = self.tables;
+        let row = &tables.dispatch[adapter.member].rows[adapter.row];
+        let node = self.bodies[adapter.body].node;
+        let declared = matches!(&row.target, hir::Implementation::Declared(_));
+        let (parameters, mut result, mut hidden, target) = self
+            .receiver_adapter_prototype(
+                &row.target,
+                &row.ty,
+                row.declared_arity,
+            )?;
+        let input_parameters =
+            self.adapter_inputs(row.input_contract, &mut hidden)?;
+        let mut used = type_parameters(&row.ty, self.admission_meter.as_ref())?;
+        self.collect_adapter_parameters(&mut used, &hidden, &parameters.0)?;
+        let mut found =
+            type_parameters(&result.0[0], self.admission_meter.as_ref())?;
+        self.append_parameters(&mut used, &mut found)?;
+        let fresh = self.fresh_parameter(&used)?;
+        assert!(fresh <= used.len(), "a fresh parameter");
+        self.charge(
+            0,
+            hidden
+                .len()
+                .checked_add(1)
+                .ok_or(crate::meter::RunBound::Edges)?,
+            u64::try_from(hidden.len())
+                .map_err(|_| crate::meter::RunBound::Work)?
+                .checked_add(1)
+                .ok_or(crate::meter::RunBound::Work)?,
+        )?;
+        let mut witnesses = alloc::vec![fresh];
+        witnesses.extend(hidden);
+        let protocol_result = if declared {
+            Some(self.declared_adapter_result(
+                &mut used,
+                fresh,
+                &mut result.0[0],
+                &mut witnesses,
+                parameters.0.len(),
+            )?)
+        } else {
+            None
+        };
+        let mut builder = Builder::new(
+            self,
+            node,
+            result.0.pop().expect("adapter result"),
+            witnesses,
+            Vec::new(),
+        )?;
+        builder.record_contract_row(
+            adapter.member,
+            adapter.row,
+            hir::host::Operation::ReceiverAdapter {
+                dispatch: adapter.member,
+                row: adapter.row,
+            },
+        )?;
+        let arguments = builder.receiver_arguments(
+            fresh,
+            &parameters.0,
+            adapter.receiver_spot,
+        )?;
+        builder.apply(target, arguments, 0, node)?;
+        builder.terminate(Terminator::Return, node)?;
+        builder.finish(Some(adapter.body))?;
+        self.record_receiver_context(
+            adapter,
+            row.input_contract,
+            input_parameters,
+            protocol_result,
+        )
+    }
+
+    fn adapter_inputs(
+        &mut self,
+        input_contract: Option<usize>,
+        hidden: &mut Vec<usize>,
+    ) -> super::Lowered<Vec<usize>> {
+        let input_parameters = match input_contract {
+            None => Vec::new(),
+            Some(entry) => {
+                self.charge(0, 1, 1)?;
+                let predicate =
+                    crate::hir::owned::Predicates(alloc::vec![self
+                        .copied_predicate(
+                            &self.tables.entries[entry].predicate
+                        )?]);
+                self.reach_predicate(&predicate.0[0])?;
+                input_parameters(
+                    &predicate.0[0],
+                    self.admission_meter.as_ref(),
+                )?
+            }
+        };
+        merge_parameters(
+            hidden,
+            &input_parameters,
+            self.admission_meter.as_ref(),
+        )?;
+        Ok(input_parameters)
+    }
+
+    fn collect_adapter_parameters(
+        &self,
+        used: &mut Vec<usize>,
+        hidden: &[usize],
+        parameters: &[hir::Type],
+    ) -> super::Lowered<()> {
+        self.charge(
+            0,
+            hidden.len(),
+            u64::try_from(hidden.len())
+                .map_err(|_| crate::meter::RunBound::Work)?,
+        )?;
+        used.extend(hidden.iter().copied());
+        self.charge(
+            0,
+            0,
+            u64::try_from(parameters.len())
+                .map_err(|_| crate::meter::RunBound::Work)?,
+        )?;
+        for parameter in parameters {
+            let mut found =
+                type_parameters(parameter, self.admission_meter.as_ref())?;
+            self.append_parameters(used, &mut found)?;
+        }
+        Ok(())
+    }
+
+    fn append_parameters(
+        &self,
+        used: &mut Vec<usize>,
+        found: &mut Vec<usize>,
+    ) -> super::Lowered<()> {
+        self.charge(
+            0,
+            found.len(),
+            u64::try_from(found.len())
+                .map_err(|_| crate::meter::RunBound::Work)?,
+        )?;
+        used.append(found);
+        Ok(())
+    }
+
+    fn fresh_parameter(&self, used: &[usize]) -> super::Lowered<usize> {
+        let mut fresh = 0;
+        while fresh <= used.len() {
+            self.charge(
+                0,
+                0,
+                u64::try_from(used.len())
+                    .map_err(|_| crate::meter::RunBound::Work)?,
+            )?;
+            if !used.contains(&fresh) {
+                break;
+            }
+            fresh += 1;
+        }
+        Ok(fresh)
+    }
+
+    fn declared_adapter_result(
+        &self,
+        used: &mut Vec<usize>,
+        fresh: usize,
+        result: &mut hir::Type,
+        witnesses: &mut Vec<usize>,
+        arity: usize,
+    ) -> super::Lowered<crate::mir::ReceiverResult> {
+        self.charge(0, 1, 1)?;
+        used.push(fresh);
+        let result_id = self.fresh_parameter(used)?;
+        assert!(result_id <= used.len(), "a fresh result parameter");
+        crate::hir::owned::Forest::drain(result);
+        *result = hir::Type::Parameter(result_id);
+        let position = witnesses.len();
+        self.charge(0, 1, 1)?;
+        witnesses.push(result_id);
+        Ok(crate::mir::ReceiverResult {
+            meaning: position,
+            arity,
+        })
+    }
+
+    fn record_receiver_context(
+        &mut self,
+        adapter: &crate::mir::ReceiverAdapter,
+        input_contract: Option<usize>,
+        input_parameters: Vec<usize>,
+        protocol_result: Option<crate::mir::ReceiverResult>,
+    ) -> super::Lowered<()> {
+        let growth = self
+            .bodies
+            .len()
+            .saturating_sub(self.receiver_contexts.len());
+        self.charge(
+            0,
+            growth,
+            u64::try_from(growth).map_err(|_| crate::meter::RunBound::Work)?,
+        )?;
+        self.receiver_contexts.resize(self.bodies.len(), None);
+        self.receiver_contexts[adapter.body] =
+            Some(crate::mir::ReceiverContext {
+                input_contract,
+                input_parameters,
+                receiver_meaning: 0,
+                protocol_result,
+                comparison: self.receiver_comparison(adapter.member)?,
+            });
+        Ok(())
+    }
+}
+
+impl Builder<'_, '_> {
+    fn receiver_arguments(
+        &mut self,
+        fresh: usize,
+        parameters: &[hir::Type],
+        receiver_spot: usize,
+    ) -> super::Lowered<Arguments> {
+        self.spot(None, hir::Type::Parameter(fresh))?;
+        for (spot, ty) in parameters.iter().enumerate() {
+            if spot != receiver_spot {
+                self.spot(None, self.lowering.copied_type(ty)?)?;
+            }
+        }
+        self.lowering.charge(
+            0,
+            parameters.len(),
+            u64::try_from(parameters.len())
+                .map_err(|_| crate::meter::RunBound::Work)?
+                .checked_mul(2)
+                .ok_or(crate::meter::RunBound::Work)?,
+        )?;
+        let mut args: Vec<_> =
+            (2..=parameters.len()).map(Operand::Local).collect();
+        args.insert(receiver_spot, Operand::Local(1));
+        Ok(Arguments {
+            args,
+            receiver: None,
+            argument: None,
+        })
     }
 }
 
@@ -848,19 +901,11 @@ pub(super) fn input_parameters(
                         .map_err(|_| RunBound::Work)?,
                 )?;
                 for ty in meanings {
-                    for id in type_parameters(ty, meter)? {
-                        charge(
-                            meter,
-                            0,
-                            0,
-                            u64::try_from(found.len())
-                                .map_err(|_| RunBound::Work)?,
-                        )?;
-                        if !found.contains(&id) {
-                            charge(meter, 0, 1, 1)?;
-                            found.push(id);
-                        }
-                    }
+                    merge_parameters(
+                        &mut found,
+                        &type_parameters(ty, meter)?,
+                        meter,
+                    )?;
                 }
             }
             hir::Predicate::Function { .. }
@@ -868,4 +913,26 @@ pub(super) fn input_parameters(
         }
     }
     Ok(found)
+}
+
+pub(super) fn merge_parameters(
+    found: &mut Vec<usize>,
+    ids: &[usize],
+    meter: Option<&alloc::rc::Rc<crate::meter::RunMeter>>,
+) -> super::Lowered<()> {
+    use crate::meter::RunBound;
+    use crate::mir::dispatch::charge;
+    for &id in ids {
+        charge(
+            meter,
+            0,
+            0,
+            u64::try_from(found.len()).map_err(|_| RunBound::Work)?,
+        )?;
+        if !found.contains(&id) {
+            charge(meter, 0, 1, 1)?;
+            found.push(id);
+        }
+    }
+    Ok(())
 }

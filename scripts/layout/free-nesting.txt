@@ -8,7 +8,6 @@ backend/vm/src/vm/tests.rs dropping_machine_preserves_deep_external_alias_until_
 backend/vm/src/vm/walk.rs cmp_step
 client/fipe/src/doc.rs declared_exports
 client/fipe/src/doc.rs signature
-compile/src/compile/thunks.rs input_parameters
 driver/admit/src/admit/cache/tests.rs hit_equals_cold_and_misfit_falls_back
 driver/admit/src/admit/graph/tests/call_contexts.rs borrowed_local_sources_follow_reachable_branch_and_constructor_definitions
 driver/admit/src/admit/graph/tests/filter_sources.rs selection_chain

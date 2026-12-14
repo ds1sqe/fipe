@@ -527,10 +527,6 @@ fn supplied_stage(tables: &hir::Tables, mut stage: usize, left: usize) -> bool {
     }
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "nesting ratchet: restructure when this function is next changed"
-)]
 pub(super) fn supplied_target(
     tables: &hir::Tables,
     mut stage: usize,
@@ -543,29 +539,35 @@ pub(super) fn supplied_target(
                 callee, supplies, ..
             } => {
                 for supply in supplies {
-                    let mut value = supply.value;
-                    let mut found = false;
-                    loop {
-                        if value == left {
-                            if found {
-                                return true;
-                            }
-                            break;
-                        }
-                        found |= value == target;
-                        value = match &tables.nodes[value].kind {
-                            hir::Kind::Cast { value, .. }
-                            | hir::Kind::Pack { value, .. }
-                            | hir::Kind::Enter { value, .. } => *value,
-                            hir::Kind::Block(parts) if parts.len() == 1 => {
-                                parts[0]
-                            }
-                            _ => break,
-                        };
+                    if supply_passes_target(tables, supply.value, target, left)
+                    {
+                        return true;
                     }
                 }
                 *callee
             }
+            hir::Kind::Cast { value, .. }
+            | hir::Kind::Pack { value, .. }
+            | hir::Kind::Enter { value, .. } => *value,
+            hir::Kind::Block(parts) if parts.len() == 1 => parts[0],
+            _ => return false,
+        };
+    }
+}
+
+fn supply_passes_target(
+    tables: &hir::Tables,
+    mut value: usize,
+    target: usize,
+    left: usize,
+) -> bool {
+    let mut found = false;
+    loop {
+        if value == left {
+            return found;
+        }
+        found |= value == target;
+        value = match &tables.nodes[value].kind {
             hir::Kind::Cast { value, .. }
             | hir::Kind::Pack { value, .. }
             | hir::Kind::Enter { value, .. } => *value,
