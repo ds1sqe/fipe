@@ -661,11 +661,18 @@ fn host_declared_receiverless_row_is_incomplete_not_refused() {
 }
 
 #[test]
-fn derived_default_receiver_enters_the_row_its_type_selects() {
-    // The graph does not follow a derived default as a receiver; the row
-    // selected by the receiver's type alone is entered instead.
+fn derived_default_dispatch_keeps_the_unresolved_receiver_operand() {
     receiver_trace(None, "type M: Default { n: Integer = 2 }\nimpl M { op = self delta => self.n + delta }\ncall = r => r.op 1\nwrapper: Integer -> Integer = k => call M.default\n",
         5, (Scalar::Int, Scalar::Int), 0, |value, _| *value == Value::Int(3), |traced| {
             assert_eq!(traced.entered_rows(), ["op:M"]);
+            // A later pass selects the same row with the constructed record.
+            // Only the type-selected view of r.op keeps r as an operand.
+            let trace = &traced.trace;
+            assert!(trace.calls.iter().flat_map(|call| &call.results).any(|result| {
+                let CallResult::View(index) = result else { return false };
+                let view = &trace.views[*index];
+                matches!(view.source, ValueSource::Dispatch { .. })
+                    && matches!(view.arguments.as_slice(), [Some(ArgumentSource::Operand(_))])
+            }), "r.op retains the receiver before its default is resolved");
         });
 }
