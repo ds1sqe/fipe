@@ -1,4 +1,8 @@
 use super::*;
+use crate::{
+    embed::{Outcome, Reply},
+    vm::Stop,
+};
 
 #[test]
 fn answering_a_host_fault_ends_the_fact_lifetime_before_the_terminal_stop() {

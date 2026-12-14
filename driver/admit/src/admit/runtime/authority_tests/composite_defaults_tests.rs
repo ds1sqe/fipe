@@ -1,7 +1,9 @@
+use super::super::proof::ProvedCalls;
 use super::super::*;
 use super::support::{checked, meter};
 use crate::admit::producer::CheckedSession;
 use crate::admit::{Limits, OfferLimits, ProducerLimits};
+use crate::embed::Outcome;
 use crate::hir::Derived;
 
 #[test]

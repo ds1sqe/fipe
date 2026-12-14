@@ -1,4 +1,5 @@
 use super::*;
+use crate::{embed::Outcome, vm::Stop};
 
 #[test]
 fn reply_collection_refusal_stays_invalid_reply_and_keeps_waiting() {

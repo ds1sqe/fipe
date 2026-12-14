@@ -1,3 +1,4 @@
+use super::proof::RetainedProof;
 use super::*;
 use crate::admit::{
     CheckedSession, Limits, OfferLimits, ProducerLimits, RunLimits,

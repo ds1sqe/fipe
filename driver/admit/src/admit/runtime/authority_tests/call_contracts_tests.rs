@@ -1,7 +1,9 @@
+use super::super::proof::source_selector;
 use super::super::*;
 use super::support::{checked, meter};
 use crate::admit::producer::CheckedSession;
 use crate::admit::{Limits, OfferLimits, ProducerLimits, RunLimits};
+use crate::meter::Locator;
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]

@@ -1,6 +1,7 @@
 use super::super::*;
 use crate::admit::producer::{CheckedReport, CheckedSession};
 use crate::admit::{Limits, ProducerLimits, RunLimits};
+use crate::embed::Outcome;
 
 pub(super) fn source() -> CheckedSession {
     CheckedSession::new(

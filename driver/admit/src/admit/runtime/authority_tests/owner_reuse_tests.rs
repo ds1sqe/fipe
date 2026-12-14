@@ -1,6 +1,7 @@
 use super::super::*;
 use super::support::{checked, meter, source};
 use crate::admit::OfferLimits;
+use crate::embed::Outcome;
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "one end-to-end test scenario")]

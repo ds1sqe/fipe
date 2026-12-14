@@ -1,0 +1,639 @@
+//! Driving a begun run: stepping to its stops, dispatching the owed Host
+//! call, checking and committing its reply, running on to the next request,
+//! and abandoning it.
+
+use super::{
+    CallId, CheckedMachine, Deferred, Executable, Installed, OwedCall,
+    RunError, RunMeter, TransportPlace, Value,
+};
+use crate::{
+    admit::{AcquireError, Dispatched, HostCall, InputDescriptor},
+    embed::{Outcome, Reply, Request},
+    meter::Locator,
+    vm::Stop,
+};
+use alloc::{rc::Rc, vec::Vec};
+
+impl<'handler, H, R> CheckedMachine<'handler, H, R> {
+    /// Step the begun run to its next stop from its current state. An owed
+    /// Host call is reported again, from its retained Request, until replied.
+    ///
+    /// # Errors
+    /// `InvalidCall` if no run can stop, or `InvalidContract` if the machine
+    /// emits a host call for which admission selected no handler.
+    pub fn next_stop(
+        &mut self,
+        limits: super::RunLimits,
+    ) -> Result<Stop, RunError> {
+        let meter = RunMeter::new(limits);
+        if self.data_entry {
+            let stop = super::machine::take_retained_data(&mut self.machine)
+                .ok_or(RunError::InvalidCall)?;
+            let Stop::Done(result) = &stop else {
+                return Err(RunError::InvalidCall);
+            };
+            self.terminal = result
+                .as_ref()
+                .ok()
+                .map(super::super::transfer::Terminal::new);
+            self.data_entry = false;
+            if let Some(installed) = &mut self.installed {
+                installed.root = None;
+            }
+            return Ok(stop);
+        }
+        if let Some(owed) = &self.owed {
+            if super::machine::waiting(&self.machine) {
+                return Ok(Stop::Request(owed.request.clone()));
+            }
+            self.owed = None;
+        }
+        let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
+        if !super::machine::stop_ready(&self.machine) {
+            return Err(RunError::InvalidCall);
+        }
+        lookup(&meter, installed.hosts.len(), installed.deferred.len())?;
+        self.spent(&meter);
+        let stop = self.machine.next_stop();
+        if let Stop::Done(result) = &stop {
+            self.terminal = result
+                .as_ref()
+                .ok()
+                .map(super::super::transfer::Terminal::new);
+        }
+        let Stop::Request(request) = &stop else {
+            if matches!(stop, Stop::Done(_)) {
+                let installed =
+                    self.installed.as_mut().ok_or(RunError::InvalidCall)?;
+                installed.facts = None;
+                installed.root = None;
+            }
+            return Ok(stop);
+        };
+        let at = Locator {
+            span: super::machine::pending_site(&self.machine)
+                .unwrap_or_default(),
+            ..Locator::default()
+        };
+        let Request::Call { declaration, .. } = request else {
+            return Err(RunError::InvalidContract { at });
+        };
+        let selector = installed
+            .hosts
+            .iter()
+            .rev()
+            .find(|(original, _)| original == declaration)
+            .map(|(_, bound)| *bound)
+            .ok_or(RunError::InvalidContract { at })?;
+        let deferred = installed
+            .deferred
+            .iter()
+            .filter(|obligation| obligation.declaration == *declaration)
+            .copied()
+            .collect();
+        self.requests += 1;
+        self.owed = Some(OwedCall {
+            ordinary_reply: self.machine.ordinary_resources,
+            call: CallId {
+                machine: Rc::clone(&self.identity),
+                run: installed.run,
+                request: self.requests,
+                offers: installed.epoch,
+            },
+            request: request.clone(),
+            declaration: *declaration,
+            offers: Rc::clone(&installed.offers),
+            selector,
+            deferred,
+            dispatched: false,
+        });
+        Ok(stop)
+    }
+
+    /// The retained owed call `call` names, if it is this machine's current
+    /// one.
+    pub(super) fn current(
+        &self,
+        call: &CallId,
+    ) -> Result<&OwedCall<'handler, H, R>, RunError> {
+        let waiting = super::machine::waiting(&self.machine);
+        self.owed
+            .as_ref()
+            .filter(|owed| waiting && owed.call == *call)
+            .ok_or(RunError::InvalidCall)
+    }
+
+    /// Invoke the owed call's original bound handler exactly once, after the
+    /// pure gate: a current call, not yet dispatched, whose deferred generic
+    /// transports fit the actual arguments. Grants stay the handler's policy.
+    ///
+    /// # Errors
+    /// `InvalidCall` without an owed call, `AlreadyDispatched` on a repeat,
+    /// `UnsupportedTransport` for an actual non-scalar deferred transport.
+    pub fn dispatch(
+        &mut self,
+        host: &mut H,
+        limits: super::RunLimits,
+    ) -> Result<Dispatched<R>, RunError> {
+        let meter = Rc::new(RunMeter::new(limits));
+        let waiting = super::machine::waiting(&self.machine);
+        let owed = self
+            .owed
+            .as_mut()
+            .filter(|_| waiting)
+            .ok_or(RunError::InvalidCall)?;
+        if owed.dispatched {
+            return Err(RunError::AlreadyDispatched);
+        }
+        let site = super::machine::pending_site(&self.machine)
+            .ok_or(RunError::InvalidCall)?;
+        let at = Locator {
+            span: site,
+            ..Locator::default()
+        };
+        let Request::Call {
+            arguments,
+            environment,
+            ..
+        } = &owed.request
+        else {
+            return Err(RunError::InvalidCall);
+        };
+        for obligation in &owed.deferred {
+            meter.work(1)?;
+            let parameter = match obligation.place {
+                TransportPlace::Parameter(position) => Some(position),
+                TransportPlace::Result => None,
+            };
+            if !super::machine::pending_scalar(
+                &self.machine,
+                arguments,
+                parameter,
+            ) {
+                return Err(RunError::UnsupportedTransport {
+                    required: obligation.required,
+                    at,
+                });
+            }
+        }
+        let (parameters, result, meanings) =
+            super::machine::pending_shape(&self.machine)
+                .ok_or(RunError::InvalidContract { at })?;
+        let offers = Rc::clone(&owed.offers);
+        let offer = offers
+            .offer(owed.selector, &meter)?
+            .ok_or(RunError::InvalidContract { at })?;
+        let program = self
+            .machine
+            .program()
+            .ok_or(RunError::InvalidContract { at })?;
+        let tables = program.tables.borrow();
+        // The frames keep the exact current call node until it is replied.
+        let node = match self.machine.frames().last() {
+            Some(crate::vm::Frame::Native(frame)) => Some(frame.node),
+            Some(crate::vm::Frame::Body(frame)) => program
+                .bodies
+                .get(frame.body)
+                .and_then(|body| body.blocks.get(frame.block))
+                .and_then(|block| block.nodes.last().copied()),
+            None => None,
+        };
+        let namespace = node
+            .and_then(|node| tables.nodes.get(node))
+            .map(|node| node.namespace)
+            .ok_or(RunError::InvalidContract { at })?;
+        // Marked before invoking: no path can run this handler twice.
+        owed.dispatched = true;
+        let owed = &*owed;
+        let machine = &self.machine;
+        // Projections borrow the frozen expectation and pay the dispatch
+        // meter; the mutating, fuel-charging legacy projection is not used.
+        let mut project = |path: &[crate::value::resource::ResourceStep]| {
+            if path.is_empty() {
+                machine.pending_resource_type()
+            } else {
+                super::machine::pending_projection(
+                    machine,
+                    path,
+                    Rc::clone(&meter),
+                )
+            }
+        };
+        let result = offer.invoke(
+            host,
+            HostCall {
+                declaration: owed.declaration,
+                selector: owed.selector,
+                site,
+                namespace,
+                tables: &tables,
+                arguments,
+                environment,
+                parameters,
+                result,
+                meanings,
+                project: &mut project,
+            },
+        );
+        drop(tables);
+        let call = owed.call.clone();
+        self.spent(&meter);
+        Ok(Dispatched { call, result })
+    }
+
+    /// Check a reply without consuming it (C8). The call must be current
+    /// and dispatched. A value must fit the frozen result shape and domain.
+    /// Check every callable the reply carries against the current offers.
+    /// The machine stays unchanged on refusal.
+    fn preflight(
+        &self,
+        call: &CallId,
+        reply: &Reply,
+        meter: &Rc<RunMeter>,
+    ) -> Result<Option<ReplyPlan>, RunError> {
+        if !self.current(call)?.dispatched {
+            return Err(RunError::InvalidCall);
+        }
+        let value = match reply {
+            Reply::File(_) => return Err(RunError::InvalidReply),
+            // A Host failure is an ordinary runtime Fault at the call.
+            Reply::Value(Err(_)) => return Ok(None),
+            Reply::Value(Ok(value)) => value,
+        };
+        if !super::machine::pending_result_fits(&self.machine, value, meter)? {
+            return Err(RunError::InvalidReply);
+        }
+
+        if !self.reply_has_callable(call, value, meter)? {
+            // Its statically known transport was admitted with the run.
+            return Ok(None);
+        }
+        let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
+        let at = Locator {
+            span: super::machine::pending_site(&self.machine)
+                .unwrap_or_default(),
+            ..Locator::default()
+        };
+        let (_, result, _) = super::machine::pending_shape(&self.machine)
+            .ok_or(RunError::InvalidContract { at })?;
+        // New reply code is gated now, over the current run's own join.
+        let prepared = self.prepare_installed(installed, meter)?;
+        let roots = super::graph::InputRoots::collect(
+            value,
+            result,
+            &prepared.program().tables.borrow(),
+            prepared.prelude(),
+            meter,
+        )
+        .map_err(|error| match error {
+            RunError::InputMismatch { .. }
+            | RunError::InvalidInputReference { .. } => RunError::InvalidReply,
+            other => other,
+        })?;
+        // New reply code runs after the owed call retires. It therefore
+        // uses the current offers even if the call used earlier ones.
+        let (hosts, natives, deferred) = self
+            .prove(
+                &installed.offers,
+                &prepared,
+                roots,
+                installed.input.as_ref(),
+                installed.facts.as_ref(),
+                meter,
+            )
+            .map_err(|error| match error {
+                RunError::InputMismatch { .. }
+                | RunError::InvalidInputReference { .. } => {
+                    RunError::InvalidReply
+                }
+                other => other,
+            })?;
+        let mut plan = ReplyPlan {
+            hosts: Vec::new(),
+            deferred: Vec::new(),
+            natives: None,
+            root: (value.clone(), result.clone()),
+        };
+
+        plan.add_hosts(installed, hosts, at, meter)?;
+        plan.add_deferred(installed, deferred, meter)?;
+        plan.add_natives(installed, natives, &prepared, meter)?;
+        Ok(Some(plan))
+    }
+
+    fn reply_has_callable(
+        &self,
+        call: &CallId,
+        value: &Value,
+        meter: &Rc<RunMeter>,
+    ) -> Result<bool, RunError> {
+        let mut callable = false;
+        let restricted = self.current(call)?.ordinary_reply;
+        crate::vm::retained::visit_values(value, meter, |part| {
+            if restricted
+                && matches!(
+                    part,
+                    Value::Meaning(_)
+                        | Value::Packed(_)
+                        | Value::Resource(_)
+                        | Value::Function(_)
+                )
+            {
+                return Err(RunError::InvalidReply);
+            }
+            callable |= matches!(part, Value::Function(_));
+            Ok(())
+        })?;
+        Ok(callable)
+    }
+
+    /// Accept the reply, retire the owed call and add the selectors and
+    /// transport checks for the new code to the current run.
+    fn commit(&mut self, reply: Reply, plan: Option<ReplyPlan>) {
+        if let (Some(plan), Some(installed)) = (plan, self.installed.as_mut()) {
+            installed.hosts.extend(plan.hosts);
+            installed.deferred.extend(plan.deferred);
+            installed.replies.push(plan.root);
+            if let Some((selected, table)) = plan.natives {
+                installed.natives = selected;
+                super::machine::install_native_table(&mut self.machine, table);
+            }
+        }
+        self.owed = None;
+        self.machine.answer(reply);
+        if super::machine::idle(&self.machine) {
+            if let Some(installed) = &mut self.installed {
+                installed.facts = None;
+            }
+        }
+    }
+
+    /// Reply to the dispatched call `call` and stop: the next `next_stop`
+    /// continues from the delivered value.
+    ///
+    /// # Errors
+    /// `InvalidCall` for a stale, foreign, undispatched or already replied
+    /// call; `InvalidReply` for a reply of the wrong kind, shape or domain;
+    /// the admission refusals of a callable the reply carries. Every refusal
+    /// leaves the waiting call, the owed call, the offers and fuel intact.
+    pub fn answer(
+        &mut self,
+        call: &CallId,
+        reply: Reply,
+        limits: super::RunLimits,
+    ) -> Result<(), RunError> {
+        let meter = Rc::new(RunMeter::new(limits));
+        let plan = self.preflight(call, &reply, &meter)?;
+        self.spent(&meter);
+        self.commit(reply, plan);
+        Ok(())
+    }
+
+    /// Reply to the dispatched call `call`, then run on to the next Host
+    /// request or the end of the run.
+    ///
+    /// # Errors
+    /// As [`Self::answer`] before the reply is accepted; afterwards, the
+    /// refusals of `next_stop`. An accepted reply is never rolled back.
+    pub fn reply(
+        &mut self,
+        call: &CallId,
+        reply: Reply,
+        limits: super::RunLimits,
+    ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
+        let meter = Rc::new(RunMeter::new(limits));
+        let plan = self.preflight(call, &reply, &meter)?;
+        self.spent(&meter);
+        // The next step pays for handler lookup on a fresh meter (C9).
+        // Checking the reply need not cover that cost. Reserve it now so a
+        // refusal leaves the reply unconsumed.
+        let installed = self.installed.as_ref().ok_or(RunError::InvalidCall)?;
+        let added = plan
+            .as_ref()
+            .map_or((0, 0), |plan| (plan.hosts.len(), plan.deferred.len()));
+        let step = RunMeter::new(limits);
+        lookup(
+            &step,
+            installed.hosts.len() + added.0,
+            installed.deferred.len() + added.1,
+        )?;
+        self.spent(&step);
+        self.commit(reply, plan);
+        self.advance(limits)
+    }
+
+    /// Run `code` after the complete admission gate of [`Self::begin`] to
+    /// its first Host request or its end.
+    ///
+    /// As for `begin`, a line refused here stays published in its
+    /// [`CheckedSession`]; the caller withdraws it with
+    /// [`CheckedSession::withdraw`].
+    ///
+    /// [`CheckedSession`]: super::super::CheckedSession
+    /// [`CheckedSession::withdraw`]: super::super::CheckedSession::withdraw
+    ///
+    /// # Errors
+    /// The refusals of `begin`, before any effect, with the old Machine
+    /// untouched; afterwards, the refusals of `next_stop`.
+    pub fn run(
+        &mut self,
+        code: &Executable,
+        limits: super::RunLimits,
+    ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
+        // For each host selector and deferred transport check, `begin`
+        // charged an edge and its work. These charges cover each step's
+        // lookup on every counter, so a run admitted by `begin` stays
+        // within the same lookup limits after installation.
+        self.begin(code, limits)?;
+        self.advance(limits)
+    }
+
+    /// Run `code` applied to `input` after the complete admission gate of
+    /// [`Self::begin_with_input`] to its first Host request or its end.
+    ///
+    /// # Errors
+    /// As [`Self::run`], with the input refusals of `begin_with_input`.
+    pub fn run_with_input(
+        &mut self,
+        code: &Executable,
+        input: Value,
+        limits: super::RunLimits,
+    ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
+        self.begin_with_input(code, input, limits)?;
+        self.advance(limits)
+    }
+
+    /// Run `code` applied to host input that `read` supplies only once
+    /// the run can take it (C8): first the pure gate of code, input arity
+    /// and the graph (for a text or bytes spot, applied to an empty input
+    /// of that kind, which carries no code); then `read` is
+    /// called exactly once with the spot's [`InputDescriptor`]; then the
+    /// complete gate of [`Self::run_with_input`] proves the actual value
+    /// against the current source and offers and commits the run.
+    ///
+    /// A run whose last line takes no input is [`Self::run`], and `read`
+    /// is never called. A source revision published or withdrawn while
+    /// `read` runs is seen by the final gate.
+    ///
+    /// # Errors
+    /// `Refused` with the refusals of `run_with_input` (`InputArity` for
+    /// more than one spot), before `read` is called or after it; `Reader`
+    /// with `read`'s own error. Every refusal and reader error leaves the
+    /// Machine, its waiting call, module inits and the Host untouched; the
+    /// input `read` consumed is not rolled back.
+    pub fn run_with_input_from<E>(
+        &mut self,
+        code: &Executable,
+        limits: super::RunLimits,
+        read: impl FnOnce(InputDescriptor) -> Result<Value, E>,
+    ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, AcquireError<E>> {
+        let Some(descriptor) = self.input_gate(code, limits)? else {
+            return Ok(self.run(code, limits)?);
+        };
+        let input = read(descriptor).map_err(AcquireError::Reader)?;
+        Ok(self.run_with_input(code, input, limits)?)
+    }
+
+    /// End the run in progress without invoking the Host or undoing any
+    /// effect. The owed call, dispatched or not, is dropped: its `CallId`
+    /// is stale from now on, and a late reply to it is `InvalidCall`. The
+    /// machine is no longer paused, so a checked withdrawal is accepted.
+    /// Globals, module initializations, lines, charges, offers and
+    /// installed code all stay unchanged.
+    ///
+    /// Returns true when a run was abandoned. False, as for the ordinary
+    /// Machine, leaves an already queued terminal stop intact; consume it
+    /// with `next_stop`.
+    pub fn abandon(&mut self) -> bool {
+        self.owed = None;
+        if let Some(installed) = &mut self.installed {
+            installed.facts = None;
+            installed.root = None;
+        }
+        self.machine.abandon()
+    }
+
+    /// Step to the next Host request or the end of the run.
+    pub(in super::super) fn advance(
+        &mut self,
+        limits: super::RunLimits,
+    ) -> Result<Outcome<Result<Value, crate::vm::Fault>>, RunError> {
+        loop {
+            match self.next_stop(limits)? {
+                Stop::Request(request) => return Ok(Outcome::Request(request)),
+                Stop::Done(result) => return Ok(Outcome::Done(result)),
+                Stop::Before(_) | Stop::After(..) => {}
+            }
+        }
+    }
+}
+
+/// Charge for looking up handlers and deferred transport checks before
+/// the step runs. A later refusal would lose the request it emits.
+fn lookup(
+    meter: &RunMeter,
+    hosts: usize,
+    deferred: usize,
+) -> Result<(), RunError> {
+    let count = |items: usize| {
+        u64::try_from(items).map_err(|_| meter.refuse(super::RunBound::Work))
+    };
+    meter.work(count(hosts)?)?;
+    meter.work(count(deferred)?)?;
+    meter.edges(deferred)?;
+    Ok(())
+}
+
+/// The selectors, checks, natives and live root an accepted reply adds.
+struct ReplyPlan {
+    hosts: Vec<(usize, usize)>,
+    deferred: Vec<Deferred>,
+    natives: Option<(Vec<usize>, Rc<crate::vm::Natives>)>,
+    /// The reply value and its owed result type, kept as a live root.
+    root: (Value, crate::hir::Type),
+}
+
+impl ReplyPlan {
+    fn add_hosts<H, R>(
+        &mut self,
+        installed: &Installed<'_, H, R>,
+        hosts: Vec<(usize, usize)>,
+        at: Locator,
+        meter: &RunMeter,
+    ) -> Result<(), RunError> {
+        for (declaration, selector) in hosts {
+            meter.work(
+                u64::try_from(installed.hosts.len())
+                    .map_err(|_| meter.refuse(super::RunBound::Work))?,
+            )?;
+            let prior = installed
+                .hosts
+                .iter()
+                .find(|(original, _)| *original == declaration);
+            match prior {
+                Some((_, prior)) if *prior != selector => {
+                    return Err(RunError::InvalidContract { at });
+                }
+                Some(_) => {}
+                None => {
+                    meter.edges(1)?;
+                    self.hosts.push((declaration, selector));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn add_deferred<H, R>(
+        &mut self,
+        installed: &Installed<'_, H, R>,
+        deferred: Vec<Deferred>,
+        meter: &RunMeter,
+    ) -> Result<(), RunError> {
+        for obligation in deferred {
+            meter.work(1)?;
+            let known = installed.deferred.iter().any(|prior| {
+                (prior.declaration, prior.place, prior.required)
+                    == (
+                        obligation.declaration,
+                        obligation.place,
+                        obligation.required,
+                    )
+            });
+            if !known {
+                meter.edges(1)?;
+                self.deferred.push(obligation);
+            }
+        }
+        Ok(())
+    }
+
+    fn add_natives<H, R>(
+        &mut self,
+        installed: &Installed<'_, H, R>,
+        natives: Vec<usize>,
+        prepared: &super::machine::PreparedProgram,
+        meter: &Rc<RunMeter>,
+    ) -> Result<(), RunError> {
+        let mut selected = installed.natives.clone();
+        for declaration in natives {
+            meter.work(
+                u64::try_from(selected.len())
+                    .map_err(|_| meter.refuse(super::RunBound::Work))?,
+            )?;
+            if !selected.contains(&declaration) {
+                meter.edges(1)?;
+                selected.push(declaration);
+            }
+        }
+        if selected.len() > installed.natives.len() {
+            let table = super::machine::checked_native_table(
+                &prepared.program().tables.borrow(),
+                &selected,
+                meter,
+            )?;
+            self.natives = Some((selected, table));
+        }
+        Ok(())
+    }
+}
