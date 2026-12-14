@@ -1,6 +1,7 @@
 //! Finish inference and complete references in typed records.
 use super::{bind, Error, Generalized, Infer, SavedRoot, Status, Use};
 use crate::{
+    ast::Entry,
     resolve::Origin,
     typed::{files::FileCache, Typed},
     types::Type,
@@ -273,5 +274,36 @@ fn import_checks(cache: &FileCache, typed: &mut Typed) {
             check.known.rehome(&Origin::File(stem.clone()));
             typed.checks.push(check);
         }
+    }
+}
+
+impl Infer<'_> {
+    pub(super) fn main_type(&mut self) -> Type {
+        let mut main = self
+            .module
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| {
+                if let Entry::Line(id) = entry {
+                    self.state.types[id.0].clone()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(Type::Unit);
+        for lift in core::mem::take(&mut self.state.main_lifts)
+            .into_iter()
+            .rev()
+        {
+            main = self.rebuild(
+                &self.apply(&lift.value),
+                true,
+                main,
+                lift.span,
+                lift.span,
+            );
+        }
+        main
     }
 }
