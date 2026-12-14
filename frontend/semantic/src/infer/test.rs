@@ -1,16 +1,18 @@
 //! Retain supplied limit bodies as checked functions of self.
 use super::{
+    bind, last,
     lower::{SelfKind, Vars},
-    Infer, Slot,
+    prelude, Error, Expected, Infer, Reason, Slot,
 };
 use crate::{
-    ast::{Entry, ItemKind, Limit},
+    ast::{Entry, ExprId, ExprKind, ItemKind, Limit, Module, Name},
     limits::meanings::meaning,
-    resolve::Origin,
-    typed,
+    resolve::{Origin, Resolved, Target},
+    token::Span,
+    typed::{self, Typed},
     types::Type,
 };
-use alloc::{collections::BTreeSet, string::String, vec::Vec};
+use alloc::{collections::BTreeSet, string::String, vec, vec::Vec};
 
 impl Infer<'_> {
     pub(super) fn assume_test_owner(
@@ -291,6 +293,270 @@ impl Infer<'_> {
                 },
             );
         }
+    }
+}
+
+impl Infer<'_> {
+    /// Obligations settle, members resolve or fail, and
+    /// every type is applied through the final substitution.
+    fn limit_reads_line(&self, target: &Target, self_site: Span) -> bool {
+        let site = match target {
+            Target::Local { site } => *site,
+            Target::Members { head, .. } => {
+                return self.limit_reads_line(head, self_site)
+            }
+            _ => return false,
+        };
+        if site == self_site {
+            return false;
+        }
+        core::iter::once(self.module)
+            .chain(self.frame.into_iter().flat_map(|f| f.accepted.modules()))
+            .any(|module| {
+                module.expressions.iter().any(|e| {
+                    let ExprKind::Bind { pattern, value, .. } = e.kind else {
+                        return false;
+                    };
+                    module.patterns[pattern.0].span == site
+                        && !matches!(
+                            module.expressions[value.0].kind,
+                            ExprKind::Arms(_)
+                        )
+                })
+            })
+    }
+
+    fn assume_type_parameters(
+        &mut self,
+        name: &Name,
+        parameters: &[crate::ast::TypeParameter],
+    ) -> (Type, usize) {
+        let named = Type::named(
+            Origin::This,
+            &last(name),
+            parameters
+                .iter()
+                .map(|p| Type::Rigid(last(&p.name)))
+                .collect(),
+        );
+        let mark = self.state.obligations.len();
+        self.assume_parameter_claims(&named, name.span);
+        (named, mark)
+    }
+
+    /// A type's tests, each typed as a `Bool` with `self` bound.
+    pub(super) fn check_tests(&mut self, item: &crate::ast::Item) {
+        let module = self.module;
+        let resolved = self.resolved;
+        let ItemKind::Type {
+            resource: _,
+            name,
+            base,
+            members,
+            limits,
+            parameters,
+        } = &item.kind
+        else {
+            return;
+        };
+        let (named, mark) = self.assume_type_parameters(name, parameters);
+        let owner = named.clone();
+        let ty = self.limited(named);
+        let ty = meaning(&ty).clone();
+        self.bind_local(
+            &Name {
+                segments: vec![String::from("self")],
+                span: name.span,
+            },
+            ty.clone(),
+        );
+        self.self_type = Some(ty);
+        for limit in limits {
+            if let crate::ast::Limit::Test(id) = limit {
+                let span = module.expressions[id.0].span;
+                if base.is_none() && members.is_none() {
+                    self.error(
+                        span,
+                        Reason::Limit {
+                            message: String::from("a test needs a base"),
+                        },
+                    );
+                    continue;
+                }
+                let enters_self =
+                    resolved.expressions().any(|(expr, target)| {
+                        let expression = &module.expressions[expr.0];
+                        span.start <= expression.span.start
+                            && expression.span.end <= span.end
+                            && test_enters_self(
+                                module,
+                                resolved,
+                                expr,
+                                target,
+                                &last(name),
+                            )
+                    });
+                let line_binding =
+                    resolved.expressions().any(|(expr, target)| {
+                        let expression = &module.expressions[expr.0];
+                        span.start <= expression.span.start
+                            && expression.span.end <= span.end
+                            && self.limit_reads_line(target, name.span)
+                    });
+                if line_binding {
+                    self.error(
+                        span,
+                        Reason::Limit {
+                            message: String::from(
+                                "a limit cannot read a line binding",
+                            ),
+                        },
+                    );
+                    continue;
+                }
+                if enters_self {
+                    self.error(
+                        span,
+                        Reason::Limit {
+                            message: String::from("a test enters its own type"),
+                        },
+                    );
+                    continue;
+                }
+                self.record_local_test(&owner, name.span, *id);
+                self.expr(
+                    *id,
+                    Some(&Expected::new(prelude("Bool"), name.span)),
+                );
+            }
+        }
+        self.dots();
+        for owed in &mut self.state.obligations[mark..] {
+            owed.assumed = false;
+        }
+        self.self_type = None;
+    }
+
+    /// A name binding whose value is no function runs that value once,
+    /// with no meaning for a variable its scheme quantifies. A test the
+    /// value runs on a type holding such a variable has no witness for
+    /// it, so the binding is refused at its name, before lowering. When
+    /// a top-level value is itself a function, a test inside a lambda
+    /// nested in it runs only when that function is called, with the
+    /// call's meanings, so it is left. Any other value may call such a
+    /// lambda while it is built, or keep it where no use gives it
+    /// meanings; a local function value is not given its call's
+    /// meanings.
+    pub(super) fn generic_value_tests(&self, typed: &Typed) -> Vec<Error> {
+        let mut errors = Vec::new();
+        let lambdas: Vec<_> = self
+            .module
+            .expressions
+            .iter()
+            .filter(|expression| matches!(expression.kind, ExprKind::Arms(_)))
+            .map(|expression| expression.span)
+            .collect();
+        for (index, expression) in self.module.expressions.iter().enumerate() {
+            let ExprKind::Bind { pattern, value, .. } = expression.kind else {
+                continue;
+            };
+            let crate::ast::PatternKind::Name(name) =
+                &self.module.patterns[pattern.0].kind
+            else {
+                continue;
+            };
+            let mut body = value;
+            while let ExprKind::Group(parts) =
+                &self.module.expressions[body.0].kind
+            {
+                let [part] = parts.as_slice() else { break };
+                body = *part;
+            }
+            if matches!(self.module.expressions[body.0].kind, ExprKind::Arms(_))
+            {
+                continue;
+            }
+            // Its body parameters: each quantified variable, or the
+            // written name an annotation quantifies.
+            let Some(parameters) =
+                typed.body_parameters.get(&(name.span.start, name.span.end))
+            else {
+                continue;
+            };
+            let span = self.module.expressions[value.0].span;
+            let top =
+                self.module.entries.iter().any(
+                    |entry| matches!(entry, Entry::Line(id) if id.0 == index),
+                );
+            let function = top
+                && typed
+                    .schemes
+                    .get(&(name.span.start, name.span.end))
+                    .is_some_and(|scheme| {
+                        matches!(scheme.ty, Type::Function { .. })
+                    });
+            let tested = typed.checks.iter().any(|check| {
+                let Some(target) = &check.target else {
+                    return false;
+                };
+                let (mut variables, mut written) = (Vec::new(), Vec::new());
+                target.variables(&mut variables);
+                bind::rigids(target, &mut written);
+                check.role == crate::typed::plan::CheckRole::Local
+                    && !check.gate
+                    && check.place_origin == Origin::This
+                    && span.start <= check.place.start
+                    && check.place.end <= span.end
+                    && parameters.iter().any(|parameter| match parameter {
+                        Type::Var(var) => variables.contains(var),
+                        Type::Rigid(name) => written.contains(name),
+                        _ => false,
+                    })
+                    && !(function
+                        && lambdas.iter().any(|lambda| {
+                            span.start <= lambda.start
+                                && lambda.end <= span.end
+                                && lambda.start <= check.place.start
+                                && check.place.end <= lambda.end
+                        }))
+            });
+            if tested {
+                errors.push(Error {
+                    span: name.span,
+                    reason: Reason::GenericValue {
+                        name: name.segments.join("."),
+                    },
+                });
+            }
+        }
+        errors
+    }
+}
+
+fn test_enters_self(
+    module: &Module,
+    resolved: &Resolved,
+    expr: ExprId,
+    target: &Target,
+    name: &str,
+) -> bool {
+    match target {
+        Target::Type {
+            origin: Origin::This,
+            name: target,
+        } => target == name,
+        Target::Constructor {
+            origin: Origin::This,
+            ty,
+            ..
+        } => ty == name,
+        Target::Value {
+            origin: Origin::Prelude,
+            name: target,
+        } if matches!(target.as_str(), "to" | "try" | "read") => {
+            matches!(&module.expressions[expr.0].kind, ExprKind::Instance { arguments, .. } if arguments.iter().any(|arg| matches!(resolved.ty(*arg), Some(Target::Type { origin: Origin::This, name: target }) if target == name)))
+        }
+        _ => false,
     }
 }
 

@@ -22,7 +22,6 @@
 1821 frontend/lowering/src/lowering/emit.rs
 1207 frontend/lowering/src/lowering/expressions.rs
 1167 frontend/semantic/src/decl/claims.rs
-2697 frontend/semantic/src/infer.rs
 1015 frontend/semantic/src/infer/bind.rs
 1967 frontend/semantic/src/infer/claims.rs
 1848 frontend/semantic/src/infer/dot.rs
