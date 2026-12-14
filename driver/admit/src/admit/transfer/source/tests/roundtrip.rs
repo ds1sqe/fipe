@@ -75,7 +75,7 @@ fn derived_defaults_and_bound_roots_roundtrip() {
 fn pending_initializer_runs_once_before_root_and_never_source_main() {
     use crate::admit::{HostCall, Offer, Transport};
     use crate::embed::Reply;
-    fn binding(
+    fn offers(
         declarations: &crate::decl::Declarations,
     ) -> Rc<Offers<'static, Vec<i64>, Reply>> {
         let checked_declarations =
@@ -131,7 +131,7 @@ fn pending_initializer_runs_once_before_root_and_never_source_main() {
         .module("io", "pub echo: Integer -> Integer")
         .unwrap();
     let code = crate::admit::Executable::check_source("use state\nuse io\nio.echo 999\nstate.f", declarations.clone(), alloc::vec![("state".into(), "use io\npub make: Integer -> (Integer -> Integer) = k => (n => io.echo (k + n))\npub saved = make (io.echo 10)\npub f: Integer -> Integer = n => saved n".into())], crate::check::Options::default(), Limits::default(), ProducerLimits::default()).unwrap();
-    let mut machine = CheckedMachine::new(binding(&declarations), None);
+    let mut machine = CheckedMachine::new(offers(&declarations), None);
     let mut source_calls = Vec::new();
     let outcome = machine.run(&code, RunLimits::default()).unwrap();
     assert!(matches!(
@@ -222,7 +222,7 @@ fn pending_initializer_runs_once_before_root_and_never_source_main() {
         charges: meter.finish(),
     };
     let (mut destination, root) =
-        CheckedMachine::import(packet, binding(&declarations), None, limits)
+        CheckedMachine::import(packet, offers(&declarations), None, limits)
             .unwrap_or_else(|failure| {
                 panic!("pending import: {:?}", failure.into_parts().1)
             });
