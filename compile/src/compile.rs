@@ -24,6 +24,7 @@ mod outcomes;
 mod parts;
 mod patterns;
 mod program;
+mod receiver_adapters;
 mod thunks;
 
 use crate::{
