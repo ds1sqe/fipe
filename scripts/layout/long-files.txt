@@ -12,7 +12,6 @@
 1047 driver/library/library/std/codec/csv.fipe
 1232 driver/library/library/std/codec/json.fipe
 2297 driver/library/library/std/codec/yaml.fipe
-1085 frontend/format/src/format/documentation.rs
 1120 frontend/lowering/src/lowering.rs
 1821 frontend/lowering/src/lowering/emit.rs
 1207 frontend/lowering/src/lowering/expressions.rs

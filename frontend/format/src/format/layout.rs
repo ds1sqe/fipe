@@ -107,60 +107,77 @@ fn bodies(
                 if !entries.is_empty()
                     && !has_comments(text, expression.span) =>
             {
-                let first = module.expr(entries[0]).unwrap().span;
-                let last = module.expr(*entries.last().unwrap()).unwrap().span;
-                if options.body == BodyStyle::Expanded {
-                    gap(
-                        text,
-                        expression.span.start + 1,
-                        first.start,
-                        "\n",
-                        edits,
-                    );
-                    gap(text, last.end, expression.span.end - 1, "\n", edits);
-                } else if entries.len() == 1
-                    && inline_width(text, expression.span)
-                        .is_some_and(|width| width <= options.width)
-                {
-                    gap(
-                        text,
-                        expression.span.start + 1,
-                        first.start,
-                        " ",
-                        edits,
-                    );
-                    gap(text, last.end, expression.span.end - 1, " ", edits);
-                }
+                block_body(
+                    text,
+                    module,
+                    expression.span,
+                    entries,
+                    options,
+                    edits,
+                );
             }
             ExprKind::Arms(arms) => {
-                for arm in arms {
-                    let body = module.expr(arm.body).unwrap();
-                    if matches!(body.kind, ExprKind::Block(_)) {
-                        continue;
-                    }
-                    let before = lex(&text[arm.span.start..body.span.start]);
-                    let arrow = before.tokens.iter().rev().find(|token| {
-                        token.kind == Kind::Symbol(Symbol::FatArrow)
-                    });
-                    if let Some(arrow) = arrow {
-                        let replacement = if options.body == BodyStyle::Expanded
-                        {
-                            "\n"
-                        } else {
-                            " "
-                        };
-                        gap(
-                            text,
-                            arm.span.start + arrow.span.end,
-                            body.span.start,
-                            replacement,
-                            edits,
-                        );
-                    }
-                }
+                arm_bodies(text, module, arms, options, edits);
             }
             _ => {}
         }
+    }
+}
+
+fn block_body(
+    text: &str,
+    module: &ast::Module,
+    span: Span,
+    entries: &[ast::ExprId],
+    options: Options,
+    edits: &mut Vec<Edit>,
+) {
+    let first = module.expr(entries[0]).unwrap().span;
+    let last = module.expr(*entries.last().unwrap()).unwrap().span;
+    if options.body == BodyStyle::Expanded {
+        gap(text, span.start + 1, first.start, "\n", edits);
+        gap(text, last.end, span.end - 1, "\n", edits);
+    } else if entries.len() == 1
+        && inline_width(text, span).is_some_and(|width| width <= options.width)
+    {
+        gap(text, span.start + 1, first.start, " ", edits);
+        gap(text, last.end, span.end - 1, " ", edits);
+    }
+}
+
+fn arm_bodies(
+    text: &str,
+    module: &ast::Module,
+    arms: &[ast::Arm],
+    options: Options,
+    edits: &mut Vec<Edit>,
+) {
+    for arm in arms {
+        let body = module.expr(arm.body).unwrap();
+        if matches!(body.kind, ExprKind::Block(_)) {
+            continue;
+        }
+        let before = lex(&text[arm.span.start..body.span.start]);
+        let arrow = before
+            .tokens
+            .iter()
+            .rev()
+            .find(|token| token.kind == Kind::Symbol(Symbol::FatArrow));
+        let Some(arrow) = arrow else {
+            continue;
+        };
+        let replacement = if options.body == BodyStyle::Expanded {
+            "\n"
+        } else {
+            " "
+        };
+        gap(
+            text,
+            arm.span.start + arrow.span.end,
+            body.span.start,
+            replacement,
+            edits,
+        );
     }
 }
 
