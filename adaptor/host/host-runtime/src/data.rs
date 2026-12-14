@@ -46,7 +46,7 @@ pub enum DataError {
     Budget(Dimension),
     Failed,
 }
-/// Native protocol refusals are distinct from checked provider failures.
+/// Native protocol refusals differ from failures of the checked data call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetadataError {
     Association,
@@ -185,7 +185,7 @@ pub struct FieldSchema {
     pub dtype: DType,
     pub nullable: bool,
 }
-/// Immutable provider ceilings. Only the five native ledger dimensions apply.
+/// Each shared record fixes limits for the five native ledger dimensions.
 #[derive(Clone, Debug)]
 pub struct DataLimits {
     ledger: Limits,
@@ -685,7 +685,7 @@ impl Drop for SchemaPayloadOwner {
         self.count.fetch_sub(1, Ordering::Relaxed);
     }
 }
-/// Descriptive ownership only. This contains no provider or backing owner.
+/// Owns only the description. It retains no shared record or backing.
 #[derive(Clone)]
 pub struct SchemaObservation {
     owner: Arc<SchemaPayloadOwner>,
@@ -820,8 +820,8 @@ impl Registry {
             })
             .count()
     }
-    // `b`/`p`/`s`/`f` name binding, provider, state and field as in
-    // `prepare`; the binding-revision comparison is intended.
+    // As in `prepare`, `b`, `p`, `s` and `f` name the binding, data source,
+    // state and field. The binding-revision comparison is intended.
     #[allow(
         clippy::many_single_char_names,
         clippy::suspicious_operation_groupings,
@@ -1189,8 +1189,8 @@ impl Registry {
         self.next = id;
         Ok(id)
     }
-    // One dispatch over the data members; `b`/`p`/`s` name binding,
-    // provider and state in every arm.
+    // In each arm of the data dispatch, `b`, `p` and `s` name the binding,
+    // data source and state.
     #[allow(clippy::many_single_char_names, clippy::too_many_lines)]
     #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(crate) fn prepare(
@@ -1632,7 +1632,7 @@ impl FieldLease {
     }
 }
 
-// Short names track records, providers, fields, Contexts and Hosts. Each
+// Short names track records, data sources, fields, Contexts and Hosts. Each
 // test keeps one complete protocol scenario and its assertions together.
 #[allow(clippy::many_single_char_names, clippy::too_many_lines)]
 #[cfg(test)]

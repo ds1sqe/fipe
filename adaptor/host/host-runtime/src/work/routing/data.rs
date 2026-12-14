@@ -7,7 +7,7 @@ use crate::work::{
     DataOp, Execution, Host, MetadataReply, Progress, Rc, RefCell, Value,
 };
 
-/// Authentic owner-thread association; retains no payload or provider.
+/// Identifies the owner thread without retaining a payload or data source.
 #[derive(Clone)]
 pub struct MetadataTicket(pub(in crate::work) MetadataAssociation);
 /// A native protocol refusal preserves the submitted reply for its rightful owner.

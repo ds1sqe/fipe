@@ -1,7 +1,7 @@
 # fipe-host: the std host
 
 `fipe-host` provides Standard's declarations, policy and handlers in the [layer ownership model](../../../Documentation/architecture.md).
-It uses the host contract, host runtime and pipeline crates directly.
+It uses `fipe-host-contract`, `fipe-host-runtime` and pipeline crates directly.
 It is optional for application embedding: a custom Host can use `fipe` alone
 and supply its own declarations and request replies.
 
@@ -9,8 +9,8 @@ The [std runner](../../../runner/host/README.md) runs scripts against the
 host's files, arguments and environment. It supplies the loaders, `Graph`,
 and the `HostRun` and `PrepareProfile` extension traits. `fipe run`,
 `fipe repl` and a live DAP launch run through it, and a native
-executable binds the host's handlers with `PrepareProfile::interface`
-and `Host::profile`, so one script gives the same bytes and exit code
+executable builds the same offers with `PrepareProfile::checked_declarations`
+and `Host::offers`, so one script gives the same bytes and exit code
 under each (under `fipe run`, once admission admits it; see
 [Guarded runtime](#guarded-runtime)). This README is the host's
 documented contract ([host](../../../Documentation/spec/09-host.md)
@@ -171,8 +171,8 @@ fatal adapter path are separately tracked; this is not a whole-REPL output claim
 ([runtime admission](../../../Documentation/runtime-admission.md)); `fipe run`
 runs every script through it.
 
-- `Host::profile(interface())` is the handler table: one entry for each
-  std member, dispatching to the same body `Host::answer` runs. `grep`,
+- `Host::offers(checked_declarations())` builds an offer for each std
+  member. Its handler runs the same body as `Host::answer`. `grep`,
   `text.trim` and `text.wrap` carry only scalars and use the `Scalar`
   transport; every other member carries entries, resources, sinks,
   sequences, `Maybe` or `Result` and uses `Value`.

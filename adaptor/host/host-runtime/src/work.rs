@@ -289,7 +289,7 @@ impl Host {
     pub fn retire_clock(&self) {
         self.state.borrow().clock.retire();
     }
-    /// Supplier control: preserve the first detected provider failure.
+    /// Signal a clock failure, preserving the first failure recorded.
     // Publishing poison is useful even when the caller does not need the reason.
     #[allow(clippy::must_use_candidate)]
     pub fn clock_provider_failed(&self) -> ClockError {
@@ -472,7 +472,7 @@ pub(crate) enum DataOp {
 }
 
 impl Host {
-    /// Set current time authority, independently of the context's selected entries.
+    /// Set time grants independently of the offers selected for this context.
     /// Grants default to false and survive reset; changing them never samples a clock.
     pub fn grant_time(&mut self, groups: TimeGroups) {
         self.state.borrow_mut().time_grants = groups;

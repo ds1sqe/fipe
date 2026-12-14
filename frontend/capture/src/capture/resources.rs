@@ -25,8 +25,8 @@ fn primitive(name: &str) -> bool {
     matches!(name, "Integer" | "String" | "F32" | "F64")
 }
 
-/// Each visit checks a value position. Function arrows for the provider's
-/// formal parameters are peeled by the caller, not accepted as value types.
+/// Each visit checks a value position. The caller strips the external
+/// declaration's parameter arrows. They are invalid as value types.
 fn layout(
     root: &hir::Type,
     tables: &hir::Tables,
@@ -103,9 +103,9 @@ fn layout(
     Ok(mode)
 }
 
-/// An erased or instantiated variable result does not certify an arbitrary
-/// provider. A type argument beneath a nominal is still checked in its actual
-/// indexed layout (including phantom arguments).
+/// An erased or instantiated result variable cannot certify every external
+/// declaration. Check a nominal's type arguments in its actual indexed layout,
+/// including phantom arguments.
 fn open_source(root: &Type, meter: &RunMeter) -> Result<bool, RunBound> {
     meter.edges(1)?;
     let mut pending = vec![root];
@@ -234,8 +234,8 @@ fn assess(
     if result.ingress == Ingress::Unknown {
         return Ok((result, carried));
     }
-    // Multiple checked uses can instantiate one provider differently. Accumulate
-    // the least permissive result for its original source identity.
+    // Checked uses can instantiate the same external declaration differently.
+    // Keep the least permissive result for the original source identity.
     let host = crate::typed::contract::host::HostTables::read(&tables.host);
     let uses = host
         .uses

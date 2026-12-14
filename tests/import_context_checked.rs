@@ -201,7 +201,7 @@ fn projected_file_field_default_matches_the_direct_import() {
         &declarations,
         "use leaf.value\npub type Box { pub n: Integer = value }",
     );
-    // The provider checks the declarations with the same import written directly.
+    // Build offers from declarations checked with a direct import.
     let files: Vec<_> = input
         .sources()
         .map(|(name, text)| {

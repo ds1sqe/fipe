@@ -21,9 +21,9 @@ effect.
 | --- | --- |
 | `CheckedSession` | Checks source lines like `Session` and publishes each accepted line as an `Executable`. |
 | `Executable` | Checked compiler output. One published by a `CheckedSession` is bound to that session. `Executable::check_script` produces one from a whole script, as `check::check_at` checks it; it belongs to no session. There is no conversion from a public `Unit` or `Program`. |
-| `Interface` | The Host header, checked independently of the script's session. |
-| `Entry`, `Profile` | The handler table: one entry per implemented member, with its transport and handler closure. |
-| `CheckedMachine` | Owns a VM `Machine` and runs `Executable`s against one `Profile`. |
+| `CheckedDeclarations` | The host declarations, checked independently of the script's session. |
+| `Offer`, `Offers` | Each offer pairs a checked declaration with its transport and handler. Together they describe what the host offers. |
+| `CheckedMachine` | Owns a VM `Machine` and runs `Executable`s with the host's offers. |
 | `RunView` | A read-only view of a `CheckedMachine`'s installed tables and bodies. |
 
 ### Scripts
@@ -47,45 +47,45 @@ them. The report's executable is present exactly when there are none; it has no
 accepted line. The caller supplies every file the script uses; the producer
 reads nothing. `Executable::check_source` keeps session-line semantics.
 
-A `Profile` is immutable. The same entry table is used to prove membership at
-admission and to dispatch the call later, so a run cannot be admitted against one
-handler and served by another. An entry's handler may be a capturing closure; it
-can borrow a specific provider for the profile's lifetime `'p`.
+`Offers` is immutable. Admission and dispatch use the same offers, so the
+handler that serves a call is the one admission checked for that call.
+A handler can capture a provider by reference for the lifetime `'p` of the
+offers.
 
 ~~~text
-Interface::provider(&self, selector: usize) -> Option<ProviderMember>
-Entry::new(member: ProviderMember, transport: Transport,
-           handler: impl for<'c> Fn(&mut H, Invocation<'c>) -> R + 'p) -> Entry<'p, H, R>
-Profile::new(interface: Interface, entries: Vec<Entry<'p, H, R>>, limits: ProfileLimits)
-    -> Result<Profile<'p, H, R>, RunError>
-CheckedMachine::new(profile: Rc<Profile<'p, H, R>>, fuel: Option<u64>) -> CheckedMachine<'p, H, R>
+CheckedDeclarations::declaration(&self, selector: usize) -> Option<CheckedDeclaration>
+Offer::new(member: CheckedDeclaration, transport: Transport,
+           handler: impl for<'c> Fn(&mut H, HostCall<'c>) -> R + 'p) -> Offer<'p, H, R>
+Offers::new(checked_declarations: CheckedDeclarations, offer_rows: Vec<Offer<'p, H, R>>, limits: OfferLimits)
+    -> Result<Offers<'p, H, R>, RunError>
+CheckedMachine::new(offers: Rc<Offers<'p, H, R>>, fuel: Option<u64>) -> CheckedMachine<'p, H, R>
 Transport = Value | Scalar
 ~~~
 
-`selector` is an index into `interface.members()`. `Interface::provider`
-returns `None` for a selector that is out of range, names written Fipe code
-rather than a provider, or does not come from a Host or `commands` module.
-A `ProviderMember` records the member's selector and its full declared
-contract, parameter and result types with their ranges and `where`
-refinements, so an entry knows exactly which member it was built for.
-`Profile::new` refuses, before any run, an entry whose member is not the
-member at its selector in the profile's own interface with the same contract
-(`InvalidProfile`), and a selector listed twice (`DuplicateEntry`). It
-compares with the checker's own source comparison, the one dispatch uses to
-map a call to its profile selector. So an entry built for one interface and
-placed in a profile over another (members reordered, another module, arity
-or scalar type, or only a refinement such as `U8` instead of `Integer`) is
-refused, and an entry is only ever dispatched calls for its own member. Build
-entries from the profile's interface, or from an equal one. `fuel` is the ordinary VM fuel budget;
-admission work is metered separately (see [Limits](#limits)).
+`selector` indexes `checked_declarations.members()`.
+`CheckedDeclarations::declaration` returns `None` if the selector is out of
+range or the member is not an external declaration in a Host or `commands`
+module. A `CheckedDeclaration` records the selector and the full declared
+contract, including parameter and result types, ranges and `where` refinements.
+
+Build each offer from the same checked declarations you pass to `Offers::new`
+or from equal ones. Before any run, `Offers::new` checks that each offer
+matches the member and contract at its selector. It uses the same source
+comparison that dispatch uses to find the selector for a call. Reordering
+members, changing a module, arity or scalar type, or even changing a
+refinement from `Integer` to `U8` can cause `InvalidProfile`. Listing a
+selector twice gives `DuplicateEntry`.
+
+`fuel` sets the ordinary VM fuel budget. Admission work has a separate
+meter (see [Limits](#limits)).
 
 `Transport::Value` carries any checked value, including resources and
 callbacks. `Transport::Scalar` carries only `()`, `Bool`, `Integer`, `F32`,
-`F64` and `String` in every parameter and the result. A generic parameter or
-result of a Scalar entry is checked at dispatch against the actual call.
+`F64` and `String` in every parameter and the result. Dispatch checks each
+generic parameter or result of a scalar offer against the actual call.
 
-Sources: [`Entry::new`](../driver/host-contract/src/offers.rs),
-[`Profile::new`](../driver/host-contract/src/offers.rs),
+Sources: [`Offer::new`](../driver/host-contract/src/offers.rs),
+[`Offers::new`](../driver/host-contract/src/offers.rs),
 [`CheckedMachine::new`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::prove_calls`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::dispatch`](../driver/admit/src/admit/runtime.rs).
@@ -110,9 +110,9 @@ run while part of its graph is unchecked. The gate checks, in this order:
    callbacks in its input, including dispatch rows and native callbacks. Code
    that runs at a site other than a call is entered as well: the `where` test
    bodies of an argument's entry, of a gate pattern and of a checked
-   conversion, and the input guards of an admitted argument. Every Host call in
-   the traced code is matched to a profile entry, its source contract is
-   compared with the profile's header, and its transport is checked. Every
+   conversion, and the input guards of an admitted argument. For every Host
+   call in the traced code, admission finds an offer, compares its declaration
+   with the source contract and checks that the transport can carry the call. Every
    intrinsic call in the traced code, and every intrinsic a witness selects, is
    checked against the session's intrinsic catalog.
    Otherwise `MissingMember`, `IncompatibleInterface`, `UnsupportedTransport`,
@@ -152,9 +152,9 @@ Other constructed values, inputs and replies keep their whole-type checks.
 
 An idle main entry may also use generation-checked retained session values,
 provided no module initializer is pending. These constructor facts describe
-that run's initial state and stay with it through callable-reply and paused
-profile re-proofs, which revisit main from its entry. Called contexts do not
-inherit them. Completion, a runtime fault, abandon or withdrawal discards the
+that run's initial state. When a reply carries a callable or the offers
+change during a pause, admission revisits main with those facts. Called
+contexts do not inherit them. Completion, a runtime fault, abandon or withdrawal discards the
 record; a later run collects fresh facts from its own entry state. A failed
 binding ends its submission; a later arithmetic use of its skipped successful
 binding remains `Incomplete`.
@@ -240,12 +240,12 @@ data-only, once the code holding the walk is entered by an ordinary run; a
 walk in code reached only from an ordinary input or reply callable stays
 refused. A retained preparation also collects these rows before entering
 its root, so export covers their code and import proves their Host calls
-against the destination profile. This includes `eq`/`count`, `cmp`, `show`,
+against the destination host's offers. This includes `eq`/`count`, `cmp`, `show`,
 written `read`, and the modeled `add`/`zero` paths of `sum`. Unmodeled rows
-keep their ordinary invocation refusals. Every
-position of the walked types is visited, also below a written row. A free `read` into a concrete meaning with a written `read` row
-enters that row the same way, called with the text. The rows' own calls are
-traced: a Host call in a row is matched to the profile like any other.
+keep their ordinary call refusals. The walk visits every position of the
+types, including those below a written row. A free `read` into a concrete
+meaning with a written `read` row enters that row with the text. Admission
+also traces the rows' own calls and looks up an offer for each Host call.
 
 A data-only local checked by an entry that is not a function contract, such
 as `n: I64 = round 2.5`, keeps its value: the entry tests it, entering any
@@ -344,19 +344,19 @@ CheckedMachine::dispatch(&mut self, &mut H, RunLimits) -> Result<Dispatched<R>, 
 CheckedMachine::answer(&mut self, &CallId, Reply, RunLimits) -> Result<(), RunError>
 CheckedMachine::reply(&mut self, &CallId, Reply, RunLimits)
     -> Result<Outcome<Result<Value, Fault>>, RunError>
-CheckedMachine::replace_profile(&mut self, Rc<Profile<'p, H, R>>, RunLimits) -> Result<(), RunError>
+CheckedMachine::replace_offers(&mut self, Rc<Offers<'p, H, R>>, RunLimits) -> Result<(), RunError>
 CheckedMachine::withdraw(&mut self, &CheckedWithdrawal) -> Result<(), RunError>
 CheckedMachine::abandon(&mut self) -> bool
 ~~~
 
-This stepped run is refused while the profile lacks `read`, then admitted and
-served once `read` is registered:
+This stepped run is refused until the host offers `read`. Once it does,
+admission succeeds and the handler serves the call.
 
 ```rust
 use std::rc::Rc;
 use fipe::admit::{
-    CheckedMachine, CheckedSession, Entry, Interface, Limits, ProducerLimits,
-    Profile, ProfileLimits, RunError, RunLimits, Transport,
+    CheckedMachine, CheckedSession, Offer, CheckedDeclarations, Limits, ProducerLimits,
+    Offers, OfferLimits, RunError, RunLimits, Transport,
 };
 use fipe::{check, decl::Declarations, embed::{Outcome, Reply}, value::Value, vm::Stop};
 
@@ -367,19 +367,19 @@ let header = || {
     declarations.module("io", "pub read: () -> Integer\npub write: Integer -> ()").unwrap();
     declarations
 };
-// A profile over its own checked header, implementing only `names`.
-let profile = |names: &[&str]| {
-    let interface = Interface::check(&header(), &[], Limits::default()).unwrap();
-    let entries = names.iter().map(|name| {
-        let selector = interface.members().iter()
+// Check the declarations and build offers only for the members in `names`.
+let offers = |names: &[&str]| {
+    let checked_declarations = CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
+    let offer_rows = names.iter().map(|name| {
+        let selector = checked_declarations.members().iter()
             .position(|source| source.member.name == *name).unwrap();
-        let member = interface.provider(selector).unwrap();
-        Entry::new(member, Transport::Scalar, |host: &mut Counter, _call| {
+        let member = checked_declarations.declaration(selector).unwrap();
+        Offer::new(member, Transport::Scalar, |host: &mut Counter, _call| {
             host.reads += 1;
             Reply::Value(Ok(Value::Int(host.reads)))
         })
     }).collect();
-    Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap())
+    Rc::new(Offers::new(checked_declarations, offer_rows, OfferLimits::default()).unwrap())
 };
 
 let mut session = CheckedSession::new(
@@ -392,11 +392,11 @@ let code = report.unwrap().into_executable().expect("the line checks");
 
 let limits = RunLimits::default();
 let mut host = Counter { reads: 0 };
-let mut machine = CheckedMachine::new(profile(&["write"]), None);
+let mut machine = CheckedMachine::new(offers(&["write"]), None);
 // Refused before any effect: nothing implements `read`.
 assert!(matches!(machine.begin(&code, limits), Err(RunError::MissingMember { .. })));
 
-machine.replace_profile(profile(&["read"]), limits).unwrap(); // idle: taken as is
+machine.replace_offers(offers(&["read"]), limits).unwrap(); // idle: taken as is
 machine.begin(&code, limits).unwrap();
 let result = loop {
     match machine.next_stop(limits).unwrap() {
@@ -430,7 +430,7 @@ value and keep this order:
 2. The reader is called exactly once with the spot's `InputDescriptor`: `Text`,
    `Bytes` or `Other`. Core performs no I/O.
 3. The complete gate of `run_with_input` proves the actual value against the
-   current source and profile, then commits the run.
+   current source and offers, then commits the run.
 
 A last line that takes no input runs as `run` (or `begin`); the reader is never
 called. A source revision published or withdrawn by the reader is seen in step
@@ -448,13 +448,13 @@ Executable::input_descriptor(&self, RunLimits) -> Result<Option<InputDescriptor>
 
 ### next_stop
 
-`next_stop` steps from the current state. On a Host request it binds the call to
-the entry admitted for its declaration and keeps the emitted `Request`, that
-binding and a fresh `CallId` while the call is owed. Until it is replied to,
-`next_stop` reports the same `Request` again without stepping. Without a run
-that can stop (none begun, or already ended) it refuses with `InvalidCall`. A request with no admitted binding is
-`InvalidContract`. An admitted run cannot reach one: admission traced and bound
-every call, or refused the run as `Incomplete`.
+`next_stop` steps from the current state. On a Host request it finds the
+handler admitted for that declaration. It keeps the emitted `Request`,
+the handler and a fresh `CallId` until the call is answered. Meanwhile,
+`next_stop` reports the same `Request` again without stepping. If no run
+has begun or the run has ended, it returns `InvalidCall`. A request without
+an admitted handler would give `InvalidContract`. Admission traces every
+call and finds a handler or refuses the run as `Incomplete`.
 
 ### dispatch
 
@@ -465,7 +465,7 @@ and invokes the call's original handler exactly once. A repeat, even after a
 handler panic, cannot run it twice. The result is `Dispatched<R>`: the handler's
 own `R`, unchecked, and the call's `CallId`.
 
-The handler receives an `Invocation` with the declaration, its selector, the
+The handler receives a `HostCall` with the declaration, its selector, the
 original source site and its namespace (`namespace()`, an index into the
 tables' namespaces: `main`, a file module's stem or a session line), the run's
 tables borrowed for the call only (`tables()`), the actual arguments and `with` environment, the
@@ -485,34 +485,34 @@ Both take the call's `CallId` and run the same preflight first:
    becomes the ordinary runtime Fault (`Reason::Host`) at the call.
 3. A value must fit the owed result's frozen shape and domain; otherwise
    `InvalidReply`. A resource issued for another session is refused here.
-4. When the value carries a function, its graph is traced and proved against
-   the run's current profile, as at admission, including the `Incomplete`
-   refusal. A new binding becomes part of the run.
+4. When the value carries a function, admission traces its graph against
+   the current offers. The same `Incomplete` refusal applies. The run keeps
+   the handlers found for the new calls.
 
 The preflight reads the machine through shared borrows, so every refusal leaves
-the waiting call, the owed call, the profile and fuel intact, and the same call
+the waiting call, the owed call, the offers and fuel intact, and the same call
 can be answered again. `answer` then delivers the value and stops. `reply`
-also reserves the next step's binding lookup before it delivers, then runs on
+also reserves the next step's handler lookup before it delivers, then runs on
 to the next `Request` or `Done`. An accepted reply is never rolled back: a
 refusal from a later `next_stop` leaves it delivered.
 
-### replace_profile
+### replace_offers
 
-Between runs, the new profile is simply taken; the next `begin` proves
-against it. An ended run with its terminal result still queued counts as
-between runs: replacement needs no re-proof and leaves that result queued.
+Between runs, the machine accepts new offers immediately. The next `begin`
+checks them. An ended run with its terminal result still queued counts as
+between runs. Replacement leaves the result queued and needs no new proof.
 In that same state, `withdraw` still returns `RunPaused` until `next_stop`
 consumes the terminal result.
 
 A run is paused from `begin` until it ends, even when no call is owed and no
-stop is queued. A paused run is first re-proved, purely, against the new
-profile: the graph admission traced from its entries, its input and every
-accepted callback-carrying reply, with the same `Incomplete` refusal.
-On acceptance, later
-requests and reply code bind to the new profile under the next profile epoch. A
-call already owed, dispatched or not, keeps its `CallId` and its original
-handler until it retires: an issued operation is never retargeted. A refusal
-leaves the machine, owed call, profile and epoch unchanged.
+stop is queued. Before changing any state, the machine checks the paused
+run against the new offers. It revisits the graph traced from the run's
+entries, input and every accepted reply that carried a callback. The same
+`Incomplete` refusal applies. On success the epoch advances and subsequent
+requests and reply code use the new offers. A call already owed keeps
+its `CallId` and original handler until it retires, even if dispatch has
+yet to happen. A refusal leaves the machine, owed call, offers and epoch
+unchanged.
 
 The re-proof covers everything the run could reach, not only what lies after
 the current position. A replacement that drops a member the run used only
@@ -524,7 +524,7 @@ earlier is therefore refused while the run is paused.
 effect. The owed call, dispatched or not, is dropped: its `CallId` is stale, and
 a late `reply`, `answer` or `dispatch` is `InvalidCall`. The machine is no
 longer paused, so `withdraw` is accepted. Nothing else changes: globals, module
-inits, lines, charges, the profile and the installed code stay. It returns true
+inits, lines, charges, the offers and the installed code stay. It returns true
 when a run was abandoned. False, as for `Machine::abandon`, leaves an already
 queued terminal stop intact; consume it with `next_stop`.
 
@@ -560,7 +560,7 @@ live prefix stays usable and later lines may reuse the freed indexes.
 - `RunPaused`: a run is in progress, even with no owed call or queued stop.
   Paused code may still reach the line. Even after the run ends, consume its
   queued terminal result with `next_stop` before retrying the same ticket.
-  `replace_profile` already accepts a replacement without re-proof while that
+  `replace_offers` already accepts a replacement without re-proof while that
   terminal result is queued.
 
 An admission refusal of `begin` or `run` does not withdraw the refused line
@@ -570,18 +570,17 @@ caller that wants to drop the line withdraws it with `CheckedSession::withdraw`
 only, while it is still the session's last accepted line. The machine never
 joined the line, so there is nothing to apply to the machine.
 
-A source revision published while a run is paused does not change that run:
-replies and profile replacement keep using the catalog the run was admitted
-with.
+If a new source revision appears during a pause, replies and changes to
+the offers still use the catalog in effect when admission succeeded.
 
 Sources: [`CheckedMachine::next_stop`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::dispatch`](../driver/admit/src/admit/runtime.rs),
-[`Invocation`](../driver/host-contract/src/offers.rs),
+[`HostCall`](../driver/host-contract/src/offers.rs),
 [`CheckedMachine::preflight`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::answer`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::reply`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::run`](../driver/admit/src/admit/runtime.rs),
-[`CheckedMachine::replace_profile`](../driver/admit/src/admit/runtime.rs),
+[`CheckedMachine::replace_offers`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::withdraw`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::run_with_input_from`](../driver/admit/src/admit/runtime.rs),
 [`CheckedMachine::abandon`](../driver/admit/src/admit/runtime.rs),
@@ -643,13 +642,13 @@ A query that a limit refuses is `LimitExceeded`. Refused before its copy, it
 changes nothing, a waiting query included. Refused later, it has abandoned the
 waiting query and changed nothing else.
 
-`strict` and `compile_budget` set the options of the lines and queries to
-come; accepted lines keep their checks. The session interface cache and its
-intrinsic comparisons read neither option: an interface is built from the
-declarations, files and interface limits only, and a comparison's verdict
-depends only on the interface. The setters therefore leave the cache as it
-is, and a line after a change equals, charges included, the same line in a
-session built with the new option. The builder still pays, as in Limits.
+`strict` and `compile_budget` apply to future lines and queries. Accepted
+lines keep their checks. The session checks declarations using only the
+declarations, files and `Limits`. Intrinsic comparisons depend only on
+those checked declarations. Changing either option leaves the cache intact.
+A subsequent line gives the same result and charges as in a session built
+with the new option. The operation that builds the cache still pays for it
+(see [Limits](#limits)).
 
 `:ir` and `:mir` are not views: a REPL keeps a display-only legacy compile for
 them, which never runs.
@@ -669,11 +668,11 @@ expires the receipt. An explicitly retained root owns its result independently.
 
 `CheckedMachine::export(&root, TransferLimits)` produces a move-only
 `TransferPacket` only for a root belonging to that quiescent machine. The packet
-is `Send`; Machines, Values, handlers and Profiles remain owner-local. Import
-constructs fresh local allocations:
+is `Send`. Machines, values, handlers and offers stay with their owner.
+Import constructs fresh local allocations:
 
 ~~~text
-CheckedMachine::import(packet, destination_profile, fuel, TransferLimits)
+CheckedMachine::import(packet, destination_offers, fuel, TransferLimits)
     -> Result<(CheckedMachine, TransferRoot), ImportFailure>
 ImportFailure::into_parts(self) -> (TransferPacket, TransferError)
 TransferPacket::charges(&self) -> TransferCharges
@@ -685,8 +684,8 @@ CheckedMachine::run_root(&root, input: Option<Value>, RunLimits)
 
 Every failed import returns the original packet for recovery. Export/import run
 no source, initializer, predicate or host handler. Import reconstructs the
-actual checked source products and proves retained code against the destination
-profile; the source profile's bindings do not cross threads. Values, captures,
+checked source products and proves retained code against the destination
+host's offers. The original handlers stay on the source thread. Values, captures,
 constants and nominal witnesses preserve shared allocations and distinct equal
 allocations. Nominal records, callables, Meaning and Packed values retain their
 checked catalog and compiler metadata. Actual resources refuse `Affinity`,
@@ -695,12 +694,12 @@ that belong in the small integer representation), and malformed creation
 generation/revision counters refuse `InvalidPacket`. There is no public raw
 Value, Program or byte-to-packet constructor.
 
-`begin_root` proves the retained result against the machine's current profile
+`begin_root` proves the retained result against the machine's current offers
 before changing its run. A callable accepts exactly its zero or one remaining
 spot; data accepts no input and returns directly. Covered pending module
 initializers run once before a callable, then the existing VM call machinery
 enters that callable. Source main is never replayed. `next_stop`, `dispatch`,
-`answer`, `reply` and paused profile replacement drive and re-prove the same
+`answer`, `reply` and `replace_offers` during a pause drive and re-prove the same
 run. A later input or callable-carrying reply cannot use omitted code, constants
 or globals. A failed gate preserves the old run; a stale or foreign root cannot
 authorize entry.
@@ -736,9 +735,10 @@ not measure the allocator. Ordinary admission has no transfer observer.
 
 Measured with Rust 1.98.1, 64-bit debug builds and independent fresh
 export/import meters. An external counting allocator checked cumulative
-allocation requests, including reallocations; import excludes profile
-construction. Import charges below are the minimum successful allocation
-allowance, found by an exact/one-less binary boundary search. Packet bytes
+allocation requests, including reallocations. The import measurement excludes
+the cost of building the offers. The import charges below give the minimum
+successful allocation allowance, found by an exact/one-less binary boundary
+search. Packet bytes
 are the structured content counter; this private Rust packet has no
 serialized wire length.
 
@@ -751,8 +751,8 @@ serialized wire length.
 
 ## Call identity
 
-A `CallId` binds four things: the machine that issued it, the run, the request
-within that run, and the profile epoch. Two ids are equal only when all four
+A `CallId` identifies the issuing machine, the run, the request within
+that run and the epoch of the offers. Two ids are equal only when all four
 match, and the machine part compares by owner identity, so an id with equal
 numbers from another machine is still foreign. Its fields are hidden from the
 documentation and are outside the supported API. They are public only so that
@@ -761,8 +761,8 @@ be narrowed in 0.2.6. Supported code obtains a `CallId` only from an issued
 call.
 
 - Each request gets a fresh id; a finished call's id is never current again.
-- A new `begin` starts a new run. The epoch advances when a run begins under a
-  different profile or a paused run accepts `replace_profile`.
+- Each `begin` starts a new run. The epoch advances when the new run uses
+  different offers or a paused run accepts `replace_offers`.
 - An id issued before a replacement stays current for its own call; it does not
   move to the new epoch.
 
@@ -774,7 +774,7 @@ Sources: [`CallId`](../driver/host-contract/src/offers.rs),
 
 Admission work is counted in logical units on a meter, separately from VM fuel.
 Each attempt gets a fresh meter: every `CheckedSession` line, reply or
-withdrawal, every `Profile::new`, and every `CheckedMachine` call that takes
+withdrawal, every `Offers::new`, and every `CheckedMachine` call that takes
 `RunLimits`. `run_with_input_from` and `begin_with_input_from` pay a meter for
 the gate before the read and a fresh one for the gate after it.
 `CheckedMachine::withdraw` takes none: it validates its ticket in
@@ -783,34 +783,34 @@ constant work and then does the ordinary `Machine::withdraw` work.
 | `RunLimits` field | Default | Counts |
 | --- | --- | --- |
 | `nodes` | 1,000,000 | graph and copy nodes |
-| `edges` | 4,000,000 | graph edges and bindings |
+| `edges` | 4,000,000 | graph edges and associations between calls and handlers |
 | `members` | 65,536 | member comparisons |
 | `work` | 100,000,000 | all logical work, including each node, edge and member |
 
-`ProducerLimits` and `ProfileLimits` are the same type with the same defaults.
-The source `Interface` keeps its own `Limits`. Bounds are inclusive. Each charge
-is reserved before the work it pays for; exceeding one gives
+`ProducerLimits` and `OfferLimits` are the same type with the same defaults.
+`CheckedDeclarations` has its own `Limits`. Bounds are inclusive. The meter
+reserves each charge before work begins. Exceeding a bound gives
 `LimitExceeded { bound }` and the entry's usual refusal guarantees. Every entry
 charges before its first mutation, and `begin`'s proof already pays at least
-each later step's binding lookup, so a run that `begin` admitted does not exceed
+each later step's handler lookup, so a run that `begin` admitted does not exceed
 the same limits while stepping.
 
-A `CheckedSession` builds its source interface once per file set, and the
-builder pays. The line, reply or withdrawal that builds it is charged for the
-whole build on its own meter, and is refused at its limit exactly as if
-nothing were cached. When that entry commits, the session keeps the interface
-and every intrinsic comparison verdict reached against it (errors are never
-kept). A later entry whose declarations, files and interface `Limits` are all
-equal reuses them and pays only its own work. A changed file set rebuilds and
-pays again. A refused entry keeps nothing, so the session and what it keeps
-stay as they were. Reuse only removes charges, so any limit that refuses a
-reusing entry also refuses the same entry when it rebuilds. Comparing the
-reuse key is not charged: the declarations were charged when the session was
-created, and the files when their replies arrived.
+A `CheckedSession` checks its declarations once per file set. The line,
+reply or withdrawal that builds the cache pays for the whole check on its
+own meter, with the same refusal at its limit as without caching. On
+commit the session keeps the checked declarations and the results of
+intrinsic comparisons against them. It never caches errors. A later
+operation with equal declarations, files and `Limits` reuses those results
+and pays only for its own work. A changed file set requires a fresh check
+at full cost. A refusal leaves the session and cache unchanged.
 
-`Profile::new` also charges each entry's contract comparison, the one
-dispatch uses, to its `ProfileLimits`. That costs far more than the entry's
-own node, edge and member: one entry for `good: Small -> U8`, with
+Reuse can only reduce charges. A limit that refuses an operation on a cache
+hit also refuses it on a rebuild. Comparing the cache key is free because
+the session paid for the declarations at creation and the files on receipt.
+
+`Offers::new` charges `OfferLimits` for comparing each offer's contract
+just as dispatch does. This costs much more than the node, edge and member
+for the offer itself. A single offer for `good: Small -> U8`, with
 `Small: Integer where self < 10`, needs about 1,700 nodes and 20,000 work.
 Too small a limit gives `LimitExceeded`, never `InvalidProfile`.
 
@@ -861,7 +861,7 @@ pins each shape.
 | `MissingMember`, `IncompatibleInterface`, `UnsupportedTransport` | A reached Host member is absent, its contract differs, or its transport cannot carry the call. |
 | `MissingIntrinsic`, `IncompatibleIntrinsic` | A reached intrinsic is absent from, or differs from, the session's catalog. |
 | `Incomplete { at }` | The run reaches a walk the graph does not model, so not every reached call is proved. |
-| `InvalidProfile { selector }`, `DuplicateEntry { selector }` | `Profile::new` refused an entry: its member is not a host provider, or not the member and contract at its selector in the profile's interface; or its selector is listed twice. |
+| `InvalidProfile { selector }`, `DuplicateEntry { selector }` | `Offers::new` requires an external host declaration with the same member and contract at the offer's selector. Each selector may occur only once. |
 | `InvalidCall`, `AlreadyDispatched`, `InvalidReply` | A step, dispatch or reply does not match the current call. |
 | `InvalidWithdrawal`, `RunPaused` | The withdrawal ticket is never valid here, or is valid only after the run ends and any queued terminal result is consumed. |
 | `LimitExceeded { bound, at }` | A logical limit was reached. |
@@ -909,18 +909,18 @@ Sources: [`RunError`](../driver/admit/src/admit/runtime.rs),
 
 - **Resources.** CPU time, heap, stack depth and latency are not bounded; the
   limits are logical quotas.
-- **Handler behavior.** Admission proves that an entry exists, matches its
-  contract and can carry the call. It does not prove that the handler returns
-  correct data or never fails. Grants are the handler's per-call policy: a
+- **Handler behavior.** Admission proves that an offer exists, matches the
+  declared contract and can carry the call. It cannot guarantee the handler
+  will return correct data or succeed. The handler checks grants per call. A
   handler that refuses returns `Reply::Value(Err(..))`, which is a runtime
   Fault at that call.
 - **Rollback.** Effects of accepted dispatches and replies are not undone by a
   later refusal or Fault.
 - **Consumed input.** A delayed-input entry refused after its read, or whose
   reader fails, does not restore the input the reader consumed.
-- **Other routes.** Standard's `HostRun::run`, and so `fipe run`, uses this path;
-  `HostRun::run_trusted` keeps the legacy one. FFI providers can bind entries
-  through `Provider::bind` for checked dispatch; the C/Rust provider proof
+- **Other routes.** Standard's `HostRun::run` and thus `fipe run` use this path.
+  `HostRun::run_trusted` keeps the legacy one. FFI providers can build offers
+  for checked dispatch with `Provider::bind`. The C/Rust provider proof
   exercises this path. The REPL and the debug adapter also use this path
   ([client/repl-core/README.md](../client/repl-core/README.md),
   [language-support/dap/README.md](../language-support/dap/README.md)). The native and LLVM backends

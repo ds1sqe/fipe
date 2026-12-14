@@ -9,7 +9,7 @@ pub enum WriteError {
     /// No bytes of the nonempty suffix were accepted.
     /// This is a distinct attempt outcome, not std's `write_all` error.
     NoProgress,
-    /// A provider returned a count beyond its offered suffix.
+    /// The endpoint reported a count larger than the offered suffix.
     /// Its possible physical effects must be handled conservatively by the owner.
     Protocol,
     /// The original native error, with its payload and full diagnostic intact.

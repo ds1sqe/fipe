@@ -63,7 +63,7 @@ enum Mode {
 /// One fixed monotonic source, with no threads, waits or language authority.
 ///
 /// Observations floor rational ticks to u64 nanoseconds; due conversion ceils
-/// nanoseconds to ticks. Rollback, observation overflow and provider failure
+/// nanoseconds to ticks. Rollback, observation overflow and clock failure
 /// poison the source until retirement; deadline overflow does not poison it.
 #[derive(Debug)]
 pub struct ClockSource {
@@ -207,7 +207,7 @@ impl ClockSource {
         *self.poison.get_or_insert(reason)
     }
 
-    /// Record a provider failure without overwriting earlier poison. After
+    /// Record a clock failure without overwriting earlier poison. After
     /// explicit retirement, Retired wins over every poison reason.
     pub fn provider_failed(&mut self) -> Error {
         if self.retired {
@@ -549,7 +549,7 @@ impl ClockDomain {
         self.clock.advance(tick)
     }
 
-    /// Record stable Provider poison without sampling or checking grants.
+    /// Record `Provider` without sampling the clock or checking grants.
     pub fn provider_failed(&mut self) -> Error {
         self.clock.provider_failed()
     }

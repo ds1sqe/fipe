@@ -322,7 +322,7 @@ where KIND is `value`, `type`, `constructor` or `module`; constructors append
 `-HEXTYPE`. Re-exports prepend `alias-`. Fields use `field-HEXOWNER-HEXNAME`,
 with a dotted type/constructor owner for sum fields; members use
 `member-HEXTYPE-HEXNAME`. Documented implementation groups use
-`implementation-HEXTYPE`. Distinct written providers append a source-order
+`implementation-HEXTYPE`. Distinct written implementations append a source-order
 number when necessary. Parameter anchors append `-parameter-slot-N` to their
 owner; distinct arms append `-arm-N`. Unresolved attachments use
 `-parameter-unresolved-N`, preserving their prose and attachment warnings.
@@ -331,7 +331,7 @@ offsets or a Markdown renderer's automatic heading slugs.
 
 Resolved `` [`symbol`] `` references become links only to precise, public,
 rendered destinations. Value-member chains require an issue-free checked final
-provider. Private, unknown, ambiguous, synthetic and unavailable destinations
+implementation. Private, unknown, ambiguous, synthetic and unavailable destinations
 remain readable, unlinked source spellings. All generated navigation, re-export
 and symbol destinations are checked against the **written page bytes**: their
 page must be a regular output file and their explicit anchor must occur once.

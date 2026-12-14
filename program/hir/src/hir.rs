@@ -22,8 +22,8 @@ pub use host::HostContracts;
 pub use lowering::{ConversionMode, Derived, Mode, Projection, Rebuild};
 pub use tree::{Arm, Form, Kind, Node, Pattern, PatternKind, Supply};
 
-/// A closed transport can supply data at an opaque nominal position. An
-/// arbitrary Value provider can also return a packed value there. Carried
+/// A closed transport can supply data at an opaque nominal position.
+/// A handler using Value transport can also return a packed value there. Carried
 /// marks a resource meaning at closed positions only; it is priced in full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[doc(hidden)]

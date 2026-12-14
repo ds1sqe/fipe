@@ -14,10 +14,10 @@ The host reads a selected interface once, compares its module and exact bytes to
 the linked descriptor, then registers into fresh declarations. Whitespace, comments
 and line endings are part of this scalar pairing. A mismatch stops before callback;
 matching bytes do not grant permission or authenticate code. The host then runs
-the script on the checked path: `Provider::bind` gives each authorized member a
-`CheckedMachine` profile entry that borrows the selected provider, and every
-reply goes through `CheckedMachine::answer`. A script that reaches a member
-without an entry is refused before any callback. This is a linked static
+the script on the checked path. `Provider::bind` builds an offer for each
+authorized member. Its handler borrows the selected provider. Every reply
+goes through `CheckedMachine::answer`. Admission refuses a script that
+reaches a member without an offer before any callback. This is a linked static
 fixture; dynamic unload is not qualified.
 
 ## Copy before building

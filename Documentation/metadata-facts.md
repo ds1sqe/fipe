@@ -18,12 +18,12 @@ optional field, and original Site describe its capture. They do not assert curre
 validity. `publish_metadata(&mut host, reply)` matches that exact still-pending
 Execution, Host, Context, generation, and owed call (`CallId`). Wrong-target native
 submissions return `MetadataPublishError`; `into_reply()` recovers the unchanged
-reply for its rightful Execution. A matching provider failure instead answers the
-original checked call with a fault at its original source span.
+reply for its rightful Execution. If the data source fails for a matching
+request, the original checked call Faults at its original source span.
 
-Publication validates the original binding epoch and provider identity, current
+Publication validates the original binding epoch and shared record identity, current
 schema permission, liveness, and source/schema revisions while holding the
-original registry and provider guard. A Field additionally requires its original
+original registry and record guard. A Field additionally requires its original
 data revision, layout, registered slot, result witness, and captured modes. It
 returns the same Field key, with no new View charge. A Schema occupies its reserved
 Schema slot and shares the copied payload; publication never copies it again.
@@ -43,9 +43,9 @@ contains no runtime length. `reply.universal_positive()` also returns `Unknown`,
 even after an explicit read returned 2. Declared names/default syntax, historical
 schema observations, immutable returned values, and private protected-use permits
 have different lifetimes. A retained integer 2 stays 2 after a checked write of 9;
-it establishes no predicate about future or all provider values. Source-only
-analysis uses the existing `analysis::analyze`, Namespace, and Typed APIs and
-never dispatches a provider to discover these facts.
+it says nothing about later values or the entire record. Source-only
+analysis uses the existing `analysis::analyze`, Namespace, and Typed APIs
+without calling a handler to discover these facts.
 
 Native protocol errors are `Association`, `AlreadyTaken`, `Unknown`,
 `Unavailable`, `Cancelled`, or `Data(DataError)`. Checked call failures print the
@@ -59,11 +59,11 @@ ordinary synchronous data operations.
 
 Default metadata pending capacity is four per Host, shared by all direct
 Executions and Scopes. `MetadataLimits::pending` only tightens that ceiling.
-Schema reservations count against the same Host/provider table limits as ordinary
+Schema reservations count against the same host and record limits as ordinary
 synchronous schema creation. Binding replacement releases its old reservations;
 the old pending call remains a bounded tombstone until it receives Stale or is
 cancelled/dropped. Field requests reserve no descriptor capacity. Snapshot
-observations use the existing provider count, full fixed-payload byte bound,
+observations use the existing per-record count limit, full fixed-payload byte bound,
 live CopyBytes and cumulative CopiedBytes budgets. A successful capture commits
 CopiedBytes once. Dropping the last payload alias releases live bytes and the
 observation count, never cumulative copies. Wrapper/source/control/allocator

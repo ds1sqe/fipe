@@ -130,7 +130,7 @@ impl Registry {
             if let Some(target) = &card.target {
                 unique(&mut self.targets, target.clone(), destination.clone());
             }
-            // Aliases keep their canonical target; written providers use their own site.
+            // Aliases keep the target site. Implementations use their own.
             if card.alias.is_none() {
                 unique(
                     &mut self.sites,

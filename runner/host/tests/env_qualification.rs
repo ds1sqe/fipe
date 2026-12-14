@@ -256,9 +256,9 @@ fn args_share_one_vector_whatever_its_size() {
     assert_eq!(charges.len(), 1, "{charges:?}");
 }
 
-/// Every entries and lookups size: one call per lookup, and a charge
-/// per lookup that the provider's size does not change. On the
-/// Standard host nothing is supplied, so each lookup is refused.
+/// Each lookup costs one call and a fixed charge regardless of the number
+/// of variables or lookups. The Standard host supplies no variables, so
+/// each lookup is refused.
 #[test]
 fn get_costs_one_call_and_a_fixed_charge_per_lookup() {
     let scripts = LOOKUPS.map(|lookups| (lookups, repeated(GET, lookups)));
@@ -313,8 +313,8 @@ fn vars_costs_one_call_and_a_charge_linear_in_its_length() {
     }
 }
 
-/// `env.get` and `env.vars` build fresh text at each call, a copy of
-/// the provider's bytes; `env.args` answers its shared vector.
+/// `env.get` and `env.vars` copy text from the variable map on each call.
+/// `env.args` returns its shared vector.
 #[test]
 fn get_and_vars_copy_their_text_at_each_call() {
     let rows = provider(1);
@@ -371,10 +371,10 @@ fn args_are_a_snapshot_and_variables_live_within_one_invocation() {
     assert_eq!(text(inner(inner(after))).as_str(), "w");
 }
 
-/// The grant is checked before the provider: 10,000 lookups outside
-/// the scope, under a held `borrow_mut`, all answer `Denied`, where a
-/// read would have answered `ProviderFailure`. So each call makes one
-/// scope check and no provider read.
+/// The grant is checked before reading the map. All 10,000 lookups
+/// outside the scope under a held `borrow_mut` answer `Denied`. A read
+/// would have answered `ProviderFailure`. Each call makes one scope
+/// check and no read.
 #[test]
 fn refused_lookups_read_the_provider_zero_times() {
     let rows = provider(16);

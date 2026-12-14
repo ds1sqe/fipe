@@ -455,8 +455,8 @@ env.get "V" | { Ok (Just v) => show (len v), Ok Nothing => "none", Err e => show
         assert_eq!(listed(&rows), text("InvalidName"));
     }
 
-    /// A refusal before the read never touches the provider: under a
-    /// held `borrow_mut`, a read would answer `ProviderFailure`.
+    /// A refusal before the read leaves the variable map untouched. A
+    /// read under the held `borrow_mut` would answer `ProviderFailure`.
     #[test]
     fn a_held_provider_fails_only_a_permitted_read() {
         let rows = provider(&[("HOME", "h")]);
@@ -474,8 +474,8 @@ env.get "V" | { Ok (Just v) => show (len v), Ok Nothing => "none", Err e => show
         assert_eq!(get(supplied(&rows), "HOME"), text(r#"Ok (Just "h")"#));
     }
 
-    /// Each call reads the provider as it is then, and holds no borrow
-    /// once it has answered.
+    /// Each call reads the current variable map and releases its borrow
+    /// before returning.
     #[test]
     fn the_provider_is_live_between_dispatches() {
         let rows = provider(&[]);

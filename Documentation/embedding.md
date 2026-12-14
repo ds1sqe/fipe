@@ -83,8 +83,8 @@ With `examples/embed_checked.rs` copied to `src/main.rs`, run:
 cargo +1.98.1 run --locked
 ```
 
-The program checks a pipeline into an `Executable`, builds an empty profile
-from its declarations with no Host members, runs a `CheckedMachine`, and asserts
+The program checks a pipeline into an `Executable`. It declares no Host
+members, so it runs a `CheckedMachine` with empty `Offers` and asserts
 the result is `Value::Int(12)`. It prints `Int(12)` using
 Rust Debug. Standard's textual output policy is not involved. A program that does
 not check must not be run; applications should present the diagnostics rather than
@@ -99,9 +99,9 @@ admission refusal with no bound `greet`. It then binds a handler to that member,
 admits the script and dispatches the request through the bound handler. The
 reply is checked before execution resumes, and the example asserts `Hello, Fipe!`.
 
-Declarations describe operations; the `Profile` binds the handlers that serve
-them. Admission proves every reachable call against that table before the first
-effect. Handlers still own permission and liveness checks and correct replies.
+Each offer pairs a declaration with the handler that serves it. Admission
+checks every reachable host call against the offers before the first effect.
+Handlers still own permission and liveness checks and correct replies.
 [Runtime admission](runtime-admission.md) defines these guarantees;
 [the embedding API](api/09-embed.md#requests-and-replies) owns request and reply
 contracts.
@@ -164,11 +164,11 @@ A source request is not necessarily a filesystem operation. Answer
 `CheckedSession::line`'s `Request::File` with the text for that stem, then continue
 the session until it yields a checked report. Run only a report with an
 `Executable`. Passing the same file text directly as a session line does not give
-it a file module's identity. The Host's `Profile` has one entry per member it
-implements, built with its `Interface` from the same declarations; `begin` admits
-the cell against it before any effect. Each owed call is then dispatched to its
-own entry, which applies your policy, and answered through its `CallId` until
-Done. The example's checked-source `expect` calls
+it a file module's identity. The host checks the same declarations and
+builds one `Offer` for each member it implements. Before any effect, `begin`
+admits the cell against these offers. Until the run reports Done, dispatch
+each owed call to its handler, which applies your policy, and answer using
+its `CallId`. The example's checked-source `expect` calls
 are fixture assertions, not a production policy for arbitrary invalid user input.
 
 The driver chooses when to collect `CheckedMachine::lines`, how to present values and
@@ -299,8 +299,8 @@ checking diagnostics; located diagnostics retain the relevant source identity.
 
 A selected source cannot replace a same-name Host namespace. Compose shared
 source/effect facades under an explicit identity contract. This API accepts source
-bytes only: it neither reads `.fipei` interfaces nor admits a checked program on a
-different Host profile. Current authority and liveness remain the driver's checks.
+bytes only. It cannot read `.fipei` interfaces or admit a checked program
+against different offers. The driver still checks authority and liveness.
 
 
 ## Portable slash paths without a filesystem
@@ -472,12 +472,12 @@ call `library::prepare_bound` with `env::SOURCES`, the `std` root and
 `env::BINDINGS`. After `use std.env`, `env.args`, `env.get` and `env.vars`
 call the corresponding supplied handlers. `env.cwd ()` parses the handler's
 text into the original `std.path.Path`, preserving its slash spelling.
-Provider errors pass through. A path parse error gives `env.LimitExceeded`
+Errors from the handler pass through. A path parse error gives `env.LimitExceeded`
 for oversized input and `env.InvalidPath` otherwise. For a path-free facade
 with just `args`, `get` and `vars`, use `env::SOURCES_NO_CWD` and empty bindings.
 
 The [outside environment Host](../tests/fixtures/env-host/src/lib.rs) uses
-Core and `alloc` to serve invocation arguments, a live variable map and a
+Core and `alloc` to serve the arguments for a run, a live variable map and a
 portable cwd. An application can install just the cwd handler to use
 `path.name` on its supplied base without filesystem or process services.
 

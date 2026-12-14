@@ -73,7 +73,7 @@ fn offers_for(declarations: &Declarations) -> Rc<Offers<'static, (), Reply>> {
     let checked_declarations =
         CheckedDeclarations::check(declarations, &[], Limits::default())
             .unwrap();
-    // A member with a written body has no provider.
+    // Only external declarations need handlers.
     let offer_rows = (0..checked_declarations.members().len())
         .filter_map(|selector| checked_declarations.declaration(selector))
         .map(|declaration| {

@@ -31,9 +31,10 @@ cargo run -p fipe --example custom_host_checked
 ```
 
 [`embed_checked.rs`](../../examples/embed_checked.rs) checks and admits a pure pipeline.
-[`custom_host_checked.rs`](../../examples/custom_host_checked.rs) declares `greet`, handles
-a refusal with no binding, then dispatches through its bound handler and replies. Both assert
-the expected result. Replace the literal source with your application's input
+[`custom_host_checked.rs`](../../examples/custom_host_checked.rs) declares
+`greet` and handles a refusal when the host omits it. The host then offers
+`greet`, dispatches the call and replies. Both examples assert the expected
+result. Replace the literal source with your application's input
 and handle syntax/check errors and Faults instead of using `expect`.
 The legacy [`embed.rs`](../../examples/embed.rs) and
 [`custom_host.rs`](../../examples/custom_host.rs) document the trusted path
@@ -46,4 +47,4 @@ including the conformance host. They are checked by the core test suite;
 their filesystem paths and host assumptions are fixtures, so they are not
 standalone tutorials for the standard host. `geometry.fipe` is the file module
 used by `05-modules.fipe`. Consult the [specification](../spec/README.md) for
-rules and the [standard-host contract](../../adaptor/host/host/README.md) for real I/O.
+rules and the [standard host](../../adaptor/host/host/README.md) for real I/O.

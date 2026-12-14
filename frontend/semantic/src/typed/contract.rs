@@ -9,8 +9,8 @@ use crate::{
 };
 use alloc::{rc::Rc, string::String, vec::Vec};
 
-/// Original provider identity. Source sites distinguish overloads within one owner;
-/// sites are provenance, never portable compatibility identities.
+/// Identity of the original declaration or implementation. Source sites
+/// distinguish overloads within one owner but cannot prove compatibility.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub origin: Origin,

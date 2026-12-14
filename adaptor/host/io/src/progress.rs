@@ -11,9 +11,9 @@ pub struct WriteProgress<'a> {
 /// A count that cannot advance a nonempty offered suffix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriteCountError {
-    /// The provider accepted no bytes of a nonempty suffix.
+    /// The endpoint accepted no bytes of a nonempty suffix.
     NoProgress,
-    /// The provider reported more bytes than were offered.
+    /// The endpoint reported more bytes than were offered.
     Protocol,
 }
 
@@ -36,7 +36,7 @@ impl<'a> WriteProgress<'a> {
         &self.bytes[self.accepted..]
     }
 
-    /// Accept a provider count only if it fits the offered suffix.
+    /// Accept the endpoint's count only if it fits the offered suffix.
     ///
     /// Invalid counts leave the cursor unchanged. A zero count is allowed only
     /// for an already empty range; no physical effect is implied by that case.

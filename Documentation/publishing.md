@@ -179,14 +179,14 @@ The candidate deliberately changes public Rust source APIs from published dev.2:
   `source_continuation` query adds no Session construction or I/O.
 - `fipe-repl-core` runs lines on the checked path. `Repl` is now
   `Repl<H = ()>`; `Repl::hosted(bool)` is replaced by
-  `Repl::with_host(host, profile)` with `ProfileOf<H>` (a
-  `fn(Interface) -> Result<Profile<'static, H, Reply>, RunError>`), and
+  `Repl::with_host(host, offers)` with `OffersOf<H>` (a
+  `fn(CheckedDeclarations) -> Result<Offers<'static, H, Reply>, RunError>`), and
   `Repl::answer(&id, |request, tables| reply)` by `Repl::answer(&id)`, which
-  dispatches to the profile's entry with the host; `Repl::host_mut` reaches the
+  passes the host and call to the handler. `Repl::host_mut` reaches the
   host. `complete` takes `&mut self`, and `strict` and `compile_budget` are no
   longer `const`. A refused run writes `not run: <refusal>` and withdraws its
   line with no Start.
-- `fipe_repl::Host` is `Host<'a, H>` with `host`, `profile` and `around`
+- `fipe_repl::Host` is `Host<'a, H>` with `host`, `offers` and `around`
   (`fn(&mut H) -> Result<(), String>`, run before and after each call) in place
   of the `answer` callback; `fipe_repl::run` is generic over `H`.
 - Native lowering/object/listing and LLVM module generation return fallible
@@ -295,9 +295,10 @@ same alias provenance as code; source tools should include them in renames.
 program AST nodes. Link failures do not reject the program.
 
 `Typed` gains `documentation`, a vector of checked value-member link records
-with per-segment original spans, optional `(Origin, Span)` providers and separate
-issues. Struct literals using `..Typed::default()` need no change. Tools should
-consume these destinations instead of inferring providers from displayed types.
+with per-segment original spans, optional `(Origin, Span)` implementation
+sites and separate issues. Struct literals using `..Typed::default()` need no
+change. Tools should use these destinations instead of inferring implementations
+from displayed types.
 `infer::infer_declared_documentation` checks admitted supplied namespaces in
 their actual home. LSP `Analysis::definitions_at` includes these member tails;
 resolver targets and head/alias rename identities retain their existing meaning.

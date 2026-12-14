@@ -569,14 +569,14 @@ pub struct DocumentationLink {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentationMember {
     pub span: crate::token::Span,
-    /// The actual written provider, never a displayed-type name match.
+    /// The site of the written implementation selected during checking.
     pub destination: Option<(crate::resolve::Origin, crate::token::Span)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocumentationIssue {
     Inference(diagnostic::Error),
-    /// The checked meaning has no unique written provider.
+    /// The checked meaning has no unique written implementation.
     NoWrittenProvider(crate::token::Span),
 }
 

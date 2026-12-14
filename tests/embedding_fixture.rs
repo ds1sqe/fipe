@@ -176,8 +176,8 @@ fn an_ungranted_member_is_refused_before_init_and_a_subset_still_runs() {
     );
     assert_eq!(standard.store.doc("motd"), Some("seen"));
 
-    // The minimal Host has no `write` entry: refused with a typed error,
-    // before module init or any handler, nothing opened.
+    // The minimal host does not offer `write`. Admission returns a typed
+    // error before initialization or any handler can open a file.
     let mut app = minimal();
     let code = checked(&mut app, audit);
     let refused = app.run(&code, Some(Value::text("motd")));

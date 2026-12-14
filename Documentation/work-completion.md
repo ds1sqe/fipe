@@ -15,13 +15,13 @@ select registered resources and are not filesystem or networking confinement.
 A `Context` owns one original `CheckedSession` and imports `app.work`. `prepare`
 accepts one expression, including block-local declarations. Top-level bindings,
 imports and multiple expressions are refused before the session changes.
-`Checked` keeps its `Executable` and originating context private. Every
-execution's `CheckedMachine` uses the Context's handler table: one `Profile`
-entry per `app.work`/`app.data` member, built with its `Interface` from the same
-declarations. An entry only returns a private description of the call (member,
-arguments, pending resource witness and site, all read through the
-`Invocation`); the execution routes it to the Host and replies through the
-call's `CallId`, or keeps that `CallId` in the `Observer` or `MetadataTicket` of
+`Checked` keeps its `Executable` and originating context private. The
+Context builds one offer per `app.work` or `app.data` member from the same
+checked declarations. Each execution's `CheckedMachine` uses these offers.
+Each handler reads the member, arguments, pending resource witness and site
+from `HostCall` and returns a private description of the call. The execution
+routes it to the Host and replies through the call's `CallId`, or keeps
+that `CallId` in the `Observer` or `MetadataTicket` of
 a wait. `execute` admits the whole run before any effect; optional input uses
 `CheckedMachine::run_with_input`. A run that can reach a member the table lacks
 (`Context::withholding`) is refused `Member` with no Host effect, even when an
@@ -42,17 +42,17 @@ The language surface is `app.work` (imported as `work`):
 
 `file: String -> File`, `stream: String -> Stream`, `start_read: File -> Work`,
 `start_stream_read: Stream -> Work`, and `wait: Work -> String` are ordinary
-checked declarations. Starting eagerly accepts one invocation. A pending result
+checked declarations. Starting eagerly accepts one call. A pending result
 returns an opaque Observer; pass it to that Execution's `observe`. Wait/observe
 never performs native I/O. Duplicate, foreign, old-run and reset tokens refuse
 before VM reply or physical accounting.
 
 `drive` performs one bounded pass, with at most one actual nonblocking read per
 pending stream. The first read may complete inline. File reads reuse the existing
-Owner/ReadJob worker and are joined only when finished. Provider jobs hold no VM,
+Owner/ReadJob worker and are joined only when finished. Read jobs hold no VM,
 Program or Rc language values. Read results contain the actual zero to three
 bytes: short reads and EOF are successful; invalid UTF8 is InvalidData. One
-immutable terminal text/error is cached per invocation; each observer receives
+immutable terminal text or error is cached per call. Each observer receives
 its own source-located fault at its wait call. Status retains the actual start
 site and separates publication, delivery and physical retirement.
 
@@ -95,8 +95,9 @@ A Scope admits original-context `Checked` programs through `execute`, with
 `OperationOptions::None`, `After(Duration)`, or `At(Deadline)`. Relative durations
 convert once using checked monotonic `Instant` arithmetic. Absolute deadlines
 come from `Host::deadline_after`; TaskReport/WorkReport retain monotonic admission,
-stored deadline and logical publication/acknowledgment checkpoint times. Foreign domains and overflow refuse before any
-provider effect. Zero duration publishes TimedOut without starting a provider.
+stored deadline and logical publication/acknowledgment checkpoint times.
+Foreign domains and overflow cause refusal before any I/O. Zero duration
+publishes TimedOut without starting a read.
 A task's owned producer inherits that stored deadline, even if the task computes
 a Work handle before its producer finishes. Native return alone is not logical
 publication: the next owner checkpoint checks deadline/cancellation first.
@@ -130,8 +131,8 @@ stream retires without another read. Repeated requests cannot replace a publishe
 result. If an explicit request is queued and its deadline is also overdue at the
 same owner checkpoint, acknowledging/publishing the queued cancellation wins that
 tie. The deadline sees that first terminal publication and cannot replace it.
-Request intent alone is still not publication: no provider attempt, delivery or
-VM step may intervene before checkpoint arbitration and deadline enforcement.
+Request intent alone does not publish the result. No read attempt, delivery
+or VM step may intervene before checkpoint arbitration and deadline enforcement.
 Already published success or Err stays unchanged; physical worker return alone
 never wins logical arbitration. Control handles retain exact operation ownership across reset/wrapper
 loss and permit retirement without restoring start/observation/view grants.

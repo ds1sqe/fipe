@@ -27,35 +27,34 @@ are contract errors.
 
 ## Checked path
 
-`Provider::bind(&self, &Interface, &[&str])` turns the named members of the
-provider's module into profile entries
-(`fipe_host_contract::profile::Entry`, also `fipe::admit::Entry`) for a
-`CheckedMachine`. Each entry's handler borrows this exact `Provider` and calls
-`Provider::call_invocation(&self, &Invocation)`, so a run admitted against the
-profile is served by this descriptor: the `H` passed to `dispatch` is ignored,
-and another provider of the same Rust type cannot serve the call. Each entry
-records the member it was bound for with its full declared contract, ranges
-and `where` refinements included, and `Profile::new` refuses it with
-`RunError::InvalidProfile`, before any run, unless the profile's interface has
-that same member with that same contract at the entry's selector. So an
-entry placed in a profile built from another `Interface` (members reordered,
-another module, arity, scalar type tag, or only a range such as `U8` instead
-of `Integer`) is refused before any callback. Each entry also keeps the
-label, module and scalar tags of its member and refuses any other call with
-`Error::Mismatch` before the callback runs; `Profile::new` makes that guard
-unreachable, and it stays as defence in depth. Members not named get no
-entry, so admission refuses a run that reaches one with `MissingMember` before
-any callback. `bind` refuses, before any callback, a name that is not one
-provider member of the module, a name given twice, a member whose contract in
-the interface differs from the provider's own declarations, and a generic or
-non-scalar parameter or result.
+`Provider::bind(&self, &CheckedDeclarations, &[&str])` builds an offer for
+each named member of the provider's module. `fipe_ffi::Offer` specializes
+`fipe_host_contract::offers::Offer` (also `fipe::admit::Offer`) for the
+provider's reply type. Each handler borrows this exact `Provider` and calls
+`Provider::handle(&self, &HostCall)`. It ignores the `H` passed to `dispatch`,
+so another provider of the same Rust type cannot serve the call.
+
+Each offer records its member's full contract, including ranges and `where`
+refinements. Before any run, `Offers::new` checks the member and contract
+at the offer's selector against the checked declarations. Reordering
+members, changing a module, arity or scalar tag, or even narrowing `Integer`
+to `U8` can cause `RunError::InvalidProfile` before any callback. As an
+additional safeguard, each handler checks the label, module and scalar tags
+before calling C. A mismatch gives `Error::Mismatch`, though the checks in
+`Offers::new` make this unreachable.
+
+If a run reaches a member omitted from the offers, admission returns
+`MissingMember` before any callback. `bind` itself rejects duplicate names
+and names that do not identify exactly one external declaration in the
+module. It also rejects a contract that differs from the provider's own
+declarations and any generic or non-scalar parameter or result.
 The handler's result is `Result<Value, Error>`; the driver answers the call
 with it. A reply of the wrong type (`Text` for an `Integer` result) is refused
 by the checked path's reply preflight with `RunError::InvalidReply`, leaving
 the call waiting; on the legacy path, `Machine::reply` turns it into a Fault.
 
-This binding is qualified for linked static code only: the descriptor and its
-code live in the process image for the profile's borrow. Dynamic loading and
+Only statically linked code is qualified. The descriptor and its code
+stay in the process image while the handlers borrow them. Dynamic loading and
 unloading are not qualified. The legacy `Provider::call` path is unchanged.
 
 `Provider::call` refuses resource-marked parameter and result types, including
@@ -83,7 +82,7 @@ retain none of them. Emit exactly once, synchronously on the invoking thread,
 without overlap or reentrancy. Emitted Value/text storage remains valid until
 emit returns; text is copied then. Never unwind Rust panics or C++ exceptions
 across either callback boundary. Provider state must be stateless/safely reentrant
-across independent wrappers, or every invocation sharing mutable state must be
+across independent wrappers, or every call sharing mutable state must be
 externally serialized. Provider being neither Send nor Sync alone does not protect
 state shared by multiple wrappers.
 
@@ -127,8 +126,8 @@ scalar proof to other targets, resources or native/LLVM execution.
 [examples/linked-provider](examples/linked-provider/README.md) supplies a small C
 object and separately compiled Rust crate, selected explicitly by a custom VM host.
 The host compares a saved `.fipi` module/source snapshot with the descriptor before
-fresh registration, then runs the script through `CheckedMachine` with entries
-bound to that provider. It uses the existing public API
+fresh registration, then runs the script through `CheckedMachine` using the
+selected provider's offers. It uses the existing public API
 and the actual shipped header. Both manifest templates must be copied/materialized
 outside this package so Cargo does not exclude the author assets as subpackages.
 

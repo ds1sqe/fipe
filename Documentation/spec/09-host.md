@@ -165,10 +165,9 @@ and `append` are host declarations, not reserved words; the conformance
 host declares exactly those the corpus uses. Host PATH is a policy for
 the command namespace, not a requirement.
 
-Standard's `text`, `fs`, `sys` and `cli` modules and its `Rd` constructor
-are implementation declarations, not requirements of the Host contract. An
-application Host supplies its own declarations; only `prelude` and `commands`
-are reserved root identities.
+Standard declares the `text`, `fs`, `sys` and `cli` modules and the `Rd`
+constructor. Each application host chooses its own declarations. Only
+`prelude` and `commands` are reserved root identities.
 
 ## Environment and resources
 
@@ -177,7 +176,7 @@ it. `with key value { body }` evaluates its body under a child environment
 for that evaluation only; lookup, mutation, fallback and permissions are
 declared host operations.
 
-A trusted Host/commands interface marks a reference with `type resource
+A trusted Host or `commands` module marks a reference with `type resource
 Rd<T>`. An unmarked opaque type is ordinary data. A supplied factory may take
 a number, word or other data, but only the Host can authorize an entry and
 issue its genuine reference. Scripts have no resource literal or structural
@@ -230,9 +229,9 @@ Writing is a declared host command with a value-last spot, never an
 operator; values stay typed data until the host's sink policy applies; a
 sink that cannot format or write a value fails that command, which Faults
 `Host` at the write.
-Output formatting, outcome unwrapping, exit codes, streaming and
-diagnostic presentation are the host's documented contract, so backends
-are compared under one host contract.
+The host specifies output formatting, outcome unwrapping, exit codes,
+streaming and diagnostic presentation. Compare backends using the same
+host and the same rules for presenting results.
 The std host is a tool, not part of this specification: `adaptor/host/host`
 declares its own modules and documents its contract in its
 [README](../../adaptor/host/host/README.md).

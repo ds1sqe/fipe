@@ -20,7 +20,7 @@ pub const MAX_ARGS_BYTES: usize = 1 << 20;
 /// At most this many Unicode scalars in the working context, a portable
 /// path's limit.
 pub const MAX_CWD_SCALARS: usize = 4096;
-/// At most this many variables in the provider.
+/// Maximum number of variables in the environment map.
 pub const MAX_VARS: usize = 4096;
 /// At most this many bytes in one variable's name.
 pub const MAX_NAME_BYTES: usize = 4096;
@@ -204,9 +204,9 @@ impl Environment {
         reply(tables, self.lookup(name, &Prelude::new(tables)))
     }
 
-    /// Availability, the scope (so an unreadable name is `Denied` even
-    /// when malformed, and the provider is not read), the name, then
-    /// the read; the borrow ends before the reply is built.
+    /// Check availability, scope and name before reading the map. Even a
+    /// malformed name outside the scope gets `Denied` without a read.
+    /// Release the borrow before building the reply.
     fn lookup(
         &self,
         name: &str,
@@ -265,7 +265,7 @@ impl Environment {
     }
 }
 
-/// The provider's size, checked before anything in it is read.
+/// Check the number of variables before reading any of them.
 fn count(variables: &BTreeMap<String, String>) -> Result<(), &'static str> {
     if variables.len() > MAX_VARS {
         Err("LimitExceeded")

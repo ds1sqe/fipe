@@ -2888,7 +2888,7 @@ fn replacement_replay_is_gated_cached_and_host_calls_are_refused() {
             end_gate(&repl.resume(&start).unwrap());
         assert_eq!(run, terminal_run);
         assert_eq!(matches!(result, fipe_repl_core::RunEnd::Fault(_)), fault);
-        // Any accidental provider Call or external File fails these exact shapes.
+        // An unexpected host call or file request fails these checks.
         outs = repl.resume(&end).unwrap();
     }
     assert_eq!(written(outs), "host: replacement\nfipe> ");

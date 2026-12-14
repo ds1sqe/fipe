@@ -14,12 +14,12 @@ for the selected Rust 1.98.1 floor and platform qualification gaps.
 | Find a runnable script or Rust example | [Examples index](examples/README.md), including the practical dogfood scripts |
 | Embed with an application-owned Host | [Practical embedding walkthrough](embedding.md), then [embedding API](api/09-embed.md) |
 | Prove a run against your handlers before any effect | [Runtime admission](runtime-admission.md) |
-| Choose between your Host and Standard | [Choose who performs effects](embedding.md#choose-who-performs-effects), [layer ownership](architecture.md) and [standard-host contract](../adaptor/host/host/README.md) |
+| Choose between your Host and Standard | [Choose who performs effects](embedding.md#choose-who-performs-effects), [layer ownership](architecture.md) and [standard host](../adaptor/host/host/README.md) |
 | Write or change Fipe with an agent | [Agent guidance](agents.md) and the [language specification](spec/README.md) |
 | Contribute or verify a checkout | [Contributor rules](contributing.md), [development and CI](development.md), and [publishing checks](publishing.md) |
 
-Core, Embed and the Host contract are available from `fipe` alone with `no_std` +
-`alloc`. Standard is optional and supplies OS operations. The examples and owning
+With `no_std` and `alloc`, `fipe` alone provides Core, Embed and the types
+for building offers. Standard adds OS operations. The examples and owning
 API chapters describe the boundary; this index does not add permission or resource
 guarantees.
 

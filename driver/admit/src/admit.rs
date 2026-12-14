@@ -1,4 +1,4 @@
-//! Immutable source Host-contract capture. This is metadata, not admission proof.
+//! Capture immutable source metadata for host calls before admission.
 
 pub(crate) mod cache;
 mod checked_declarations;

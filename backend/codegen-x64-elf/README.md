@@ -45,7 +45,7 @@ The link is `cc exe.o libfipe_native_runtime.a -lgcc_s -lutil -lrt -lpthread
 checks them again with `fipe-admit` at startup; it refuses to run (exit 2)
 when they no longer compile to the program it was built from. It also
 carries the compilation cache entries of the build's check and of the
-std host's interface (about 1.8 MB), and startup reuses them, as
+std host's checked declarations (about 1.8 MB), and startup reuses them, as
 `fipe run` reuses its cache. They are the executable's own bytes,
 trusted like the rest of it, and startup writes nothing. An entry from
 another build of the runtime, or a corrupt one, misses, and startup

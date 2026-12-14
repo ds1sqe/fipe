@@ -17,24 +17,25 @@ a `CheckedMachine`. Each line's run is admitted before its `Out::Start`: a run
 admission refuses (`not run: <refusal>`) makes no effect, yields no boundary,
 and its line is withdrawn.
 
-`Repl::new()` hosts nothing. `Repl::with_host(host, profile)` owns a host `H`
-and a `ProfileOf<H>`, a `fn(Interface) -> Result<Profile<'static, H, Reply>,
-RunError>` such as `fipe_host::Host::profile`. The profile is built again over
-each `:host` reload's declarations, with a new session and machine. A run that
-reaches a member the profile leaves out is refused `MissingMember`. Each host
-call comes out as `Out::Call { id }`; `answer(&id)` dispatches it to its entry
-with the host and delivers the reply. `host_mut()` reaches the host between
-calls, for example to write its output before and after each.
+`Repl::new()` hosts nothing. `Repl::with_host(host, offers)` owns a host `H`
+and a function that builds its offers. The function has type `OffersOf<H>`,
+a `fn(CheckedDeclarations) -> Result<Offers<'static, H, Reply>, RunError>`.
+One example is `fipe_host::Host::offers`. Each `:host` reload starts a new
+session and machine and rebuilds offers from the new declarations. If a run
+reaches a member the host does not offer, admission returns `MissingMember`.
+Each host call yields `Out::Call { id }`. `answer(&id)` passes the host and
+call to the handler and delivers the reply. Use `host_mut()` between calls
+to reach the host, for example to write its output.
 
-`Repl::with_prepared_host(host, profile, declarations, prepared)` starts over a
+`Repl::with_prepared_host(host, offers, declarations, prepared)` starts over a
 prepared library (`fipe_library::library::Prepared`) and the declarations it was
 prepared over, such as `fipe_host::SourceProfile::Standard`'s. Withdrawn lines,
 replay, `:ir`/`:mir` and completion keep the library; `:host` replaces it with
 the host's declarations alone.
 
-Without a host, and for the lines replayed after a reload, every declared
-provider member has an entry that refuses its call with `no host for
-<namespace>.<name>`, which Faults at the call as before.
+Without a host, and for lines replayed after a reload, every external
+declaration gets a handler that refuses the call with `no host for
+<namespace>.<name>`. This produces a Fault at the call as before.
 
 `:t`, `:r`, `:ast`, `:help` and `:checks` read the checked session and its
 reports. `:ir` and `:mir` display the unit of a legacy session built from the
@@ -47,7 +48,7 @@ for a file leaves that line waiting. Tab completion of a value's members runs
 such a query and takes `&mut self`.
 
 A checked session costs more to start than a legacy one: building it and its
-first line check the prelude interface (about half a second in a release
+first line check the prelude declarations (about half a second in a release
 build), once per session and per `:host` reload.
 
 Use `fipe-repl` for a terminal driver, or install `fipe` for the `fipe repl`

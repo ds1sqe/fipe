@@ -23,8 +23,8 @@ use alloc::{string::String, vec::Vec};
 ///
 /// # Examples
 ///
-/// The host contracts from `check::program` list the main body's call to
-/// `host.echo`.
+/// `check::program` records the main body's call to `host.echo` in
+/// `Program::host_contracts`.
 ///
 /// ```
 /// # use fipe_check::check;
@@ -43,8 +43,8 @@ use alloc::{string::String, vec::Vec};
 /// assert!(compile::compile(&unit).host_contracts.is_none());
 /// ```
 ///
-/// A program from `check::program` carries its host contracts;
-/// one from `compile::compile` alone does not.
+/// `check::program` records host calls in the program.
+/// `compile::compile` alone leaves `host_contracts` empty.
 ///
 /// ```
 /// # use fipe_check::check;

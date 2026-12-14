@@ -28,13 +28,13 @@ cargo run -p fipe --example embed_checked
 cargo run -p fipe --example custom_host_checked
 ```
 
-Both use `Executable::check_script`, a `Profile` built from the same
-`Declarations`, and `CheckedMachine`. The custom host handles a missing-member
-refusal before any effect, then binds `greet` to its handler with `Entry::new`.
-`dispatch` invokes that member's bound handler; the driver passes its reply and
-`CallId` to `reply`. Admission proves membership and transport, while the
-handler still owns grants, service availability and reply behavior. The pure
-profile has no entries because its declarations have no host members.
+Both examples check a script with `Executable::check_script`, build `Offers`
+from the same `Declarations` and run a `CheckedMachine`. The custom host
+handles a missing-member refusal before any effect, then pairs `greet` with
+its handler using `Offer::new`. `dispatch` calls that handler and the driver
+passes its reply and `CallId` to `reply`. Admission proves membership and
+transport. The handler checks grants and service availability and supplies
+the reply. The pure example has no host declarations, so its offers are empty.
 
 [`examples/embed.rs`](../../examples/embed.rs) and
 [`examples/custom_host.rs`](../../examples/custom_host.rs) retain the legacy
@@ -47,9 +47,9 @@ or bind calls to handlers before effects. Run them with
 For the standard filesystem/environment host, use path dependencies on
 `adaptor/host/host` and `runner/host`. Both packages use the unpublished
 version `0.2.3-dev`. The [provider](../../adaptor/host/host/README.md)
-supplies `Policy` and the `Host::profile` handler table. The
+supplies `Policy` and builds the host's offers with `Host::offers`. The
 [runner](../../runner/host/README.md) supplies `load_checked` and
-`HostRun::run`, which proves a run against that table before its first effect
+`HostRun::run`, which checks the run against those offers before its first effect
 or input read, as `fipe run` does. Its `load` and `HostRun::run_trusted`
 provide the legacy trusted path without admission. Applications defining their
 own capabilities can depend on `fipe` alone. Pin matching prerelease versions
@@ -88,15 +88,15 @@ indices and dispatch row use indices address `uses()`; each use's `source` index
 concrete row selections with receiver/bindings, dynamic candidate rows, structural
 walker candidate rows and exact receiver adapters. Call block locators retain the
 actual MIR argument/witness context; potential rows are not unconditional
-requirements. A source's `member.provider` distinguishes a signature-only provider
-operation from a written Fipe code dependency.
+requirements. A source's `member.provider` tells you whether the member is
+an external declaration or has a written Fipe implementation.
 
 Parsed `SourceExpression` links retain their original immutable module. They do
 not establish that an expression was checked or executed; consumed checked code
 is exposed separately through `checked_expressions()`. Spans, expression IDs and
 whole-module equality are provenance, not portable semantic compatibility.
 
-This API produces metadata only. It does not compare providers, admit a program,
+This API produces metadata only. It does not compare offers, admit a program,
 validate retained values or prevent effects. Hand-built public `Program` literals
 must set `host_contracts` explicitly. Calling `compile::compile` alone leaves it
 as `None`, which means capture is missing. The VM preserves captured metadata
@@ -104,24 +104,24 @@ when it joins bodies from successive session programs.
 Later table edits cannot mutate an existing snapshot, but arbitrary mutation of
 public MIR is not validated by this API.
 
-## Compare independently checked source interfaces
+## Compare independently checked declarations
 
-`admit::Interface::check(&declarations, &files, limits)` constructs an
-owned source catalog without executing Fipe or requesting a provider. `files`
+`admit::CheckedDeclarations::check(&declarations, &files, limits)` constructs
+an owned source catalog without executing Fipe or calling a handler. `files`
 is ordinary in-memory source context. `members()` exposes the original
 `Rc<SourceContract>` schemas, retaining source generic binders, callable place
 labels/defaults, receiver policy, named layouts, resource markers, parameter
-bounds/default type arguments and constraints. The implicit Prelude is not an
-external provider catalog.
+bounds/default type arguments and constraints. The implicit Prelude
+supplies no external declarations for the host to implement.
 
 ```rust
-use fipe::{admit::{Interface, Limits}, decl::Declarations};
+use fipe::{admit::{CheckedDeclarations, Limits}, decl::Declarations};
 let mut required = Declarations::new();
 required.module("app", "pub echo: a -> a").unwrap();
 let mut target = Declarations::new();
 target.module("app", "pub extra: Bool\npub echo: b -> b").unwrap();
-let required = Interface::check(&required, &[], Limits::default()).unwrap();
-let target = Interface::check(&target, &[], Limits::default()).unwrap();
+let required = CheckedDeclarations::check(&required, &[], Limits::default()).unwrap();
+let target = CheckedDeclarations::check(&target, &[], Limits::default()).unwrap();
 let echo = required.members().iter()
     .position(|member| member.member.name == "echo").unwrap();
 target.compatible(&required, &[echo], Limits::default()).unwrap();
@@ -143,9 +143,9 @@ work, including source queries, string copying and comparison. Implicit Prelude
 nodes and work count without consuming an explicit module slot. Bounds are inclusive;
 `LimitExceeded` is a typed refusal, not an allocator or elapsed-time guarantee.
 Other typed refusals distinguish invalid source/catalog selectors, missing
-members and incompatible contracts. Interface success proves source
-correspondence only. Actual implementation membership, transport, program
-reachability, resource authority and safe execution admission remain separate.
+members and incompatible contracts. Comparing checked declarations proves
+source correspondence only. Admission still needs to check offers, transport
+and reachability. The host decides resource authority.
 
 ## Requests and replies
 
@@ -210,7 +210,7 @@ checker proves its transport ordinary, data or carried; see the
 [native backend](../../backend/codegen-x64-elf/README.md). Codec data and
 scalar FFI gain no resource transport.
 
-A trusted Host/commands interface may declare `pub type resource Table` and
+A trusted Host or `commands` module may declare `pub type resource Table` and
 operations returning or accepting `Table`. A loaded script file cannot declare
 a resource type. Scripts can copy references, put them in typed containers and
 capture them in functions, but cannot manufacture them from records, integers,
@@ -331,7 +331,7 @@ Ordinals are local to the checked result schema, not global Meaning indices or
 portable handles. Records use their sole constructor ordinal 0; variants choose
 one explicitly. `Element` selects a homogeneous Vec/Deque/Array type element,
 not a value index. `Packed` selects one explicit alternative. These operations
-never execute a getter, constructor, default, provider or written member.
+never execute a getter, constructor, default, handler or written member.
 Resource arguments form identity; they are not payload children. Function captures,
 opaque payloads and wildcard data have no constructive child path. Repeated nominal
 steps are allowed and may change generic arguments through frozen field templates.
@@ -489,13 +489,13 @@ owns its guarantees, lifecycle, limits and errors. Its run entry, with a handler
 table built from the Host's own checked header:
 
 ~~~text
-Interface::provider(&self, selector: usize) -> Option<ProviderMember>
-Entry::new(ProviderMember, Transport, handler: Fn(&mut H, Invocation) -> R) -> Entry<'p, H, R>
-Profile::new(Interface, Vec<Entry<'p, H, R>>, ProfileLimits) -> Result<Profile<'p, H, R>, RunError>
+CheckedDeclarations::declaration(&self, selector: usize) -> Option<CheckedDeclaration>
+Offer::new(CheckedDeclaration, Transport, handler: Fn(&mut H, HostCall) -> R) -> Offer<'p, H, R>
+Offers::new(CheckedDeclarations, Vec<Offer<'p, H, R>>, OfferLimits) -> Result<Offers<'p, H, R>, RunError>
 CheckedSession::new(Declarations, check::Options, Limits, ProducerLimits)
     -> Result<CheckedSession, PrepareError>
 CheckedSession::line(&mut self, &str) -> Outcome<Result<CheckedReport, PrepareError>>
-CheckedMachine::new(Rc<Profile<'p, H, R>>, fuel: Option<u64>) -> CheckedMachine<'p, H, R>
+CheckedMachine::new(Rc<Offers<'p, H, R>>, fuel: Option<u64>) -> CheckedMachine<'p, H, R>
 CheckedMachine::run(&mut self, &Executable, RunLimits)
     -> Result<Outcome<Result<Value, Fault>>, RunError>
 CheckedMachine::dispatch(&mut self, &mut H, RunLimits) -> Result<Dispatched<R>, RunError>
@@ -503,17 +503,17 @@ CheckedMachine::reply(&mut self, &CallId, Reply, RunLimits)
     -> Result<Outcome<Result<Value, Fault>>, RunError>
 ~~~
 
-An entry is built for one `ProviderMember` of an `Interface`, which records
-that member's full declared contract, refinements included. `Profile::new`
-refuses (`InvalidProfile`) an entry whose member and contract are not the
-member at its selector in the profile's interface, so an entry never serves
-another member.
+Build each `Offer` from a `CheckedDeclaration` selected from
+`CheckedDeclarations`. It records the full declared contract, including
+refinements. `Offers::new` returns `InvalidProfile` if the offer's selector
+does not identify the same member with the same contract in those checked
+declarations. This keeps each handler tied to its declaration.
 
 ```rust
 use std::rc::Rc;
 use fipe::admit::{
-    CheckedMachine, CheckedSession, Entry, Interface, Limits, ProducerLimits,
-    Profile, ProfileLimits, RunLimits, Transport,
+    CheckedMachine, CheckedSession, Offer, CheckedDeclarations, Limits, ProducerLimits,
+    Offers, OfferLimits, RunLimits, Transport,
 };
 use fipe::{check, decl::Declarations, embed::{Outcome, Reply}, value::Value};
 
@@ -526,15 +526,15 @@ let header = || {
 };
 
 // The handler table: `read` is implemented by a closure over the Host.
-let interface = Interface::check(&header(), &[], Limits::default()).unwrap();
-let read = interface.members().iter()
+let checked_declarations = CheckedDeclarations::check(&header(), &[], Limits::default()).unwrap();
+let read = checked_declarations.members().iter()
     .position(|source| source.member.name == "read")
-    .and_then(|selector| interface.provider(selector)).unwrap();
-let entries = vec![Entry::new(read, Transport::Scalar, |host: &mut Counter, _call| {
+    .and_then(|selector| checked_declarations.declaration(selector)).unwrap();
+let offer_rows = vec![Offer::new(read, Transport::Scalar, |host: &mut Counter, _call| {
     host.reads += 1;
     Reply::Value(Ok(Value::Int(host.reads)))
 })];
-let profile = Rc::new(Profile::new(interface, entries, ProfileLimits::default()).unwrap());
+let offers = Rc::new(Offers::new(checked_declarations, offer_rows, OfferLimits::default()).unwrap());
 
 // The script is checked by its own session.
 let mut session = CheckedSession::new(
@@ -547,7 +547,7 @@ let code = report.unwrap().into_executable().expect("the line checks");
 
 // `run` refuses before any effect unless every reachable call is traced
 // and served.
-let mut machine = CheckedMachine::new(profile, None);
+let mut machine = CheckedMachine::new(offers, None);
 let mut host = Counter { reads: 0 };
 let limits = RunLimits::default();
 let mut outcome = machine.run(&code, limits).unwrap();
@@ -561,9 +561,9 @@ assert!(matches!(outcome, Outcome::Done(Ok(Value::Int(3)))));
 
 A script read from files is checked with `Executable::check_script` (the
 semantics of `check::check_at`), and stream input is read only after the gate
-with `run_with_input_from`; an `Invocation` hands its handler the call-site
-namespace and the run's tables; `abandon` cancels a paused run. Runtime
-admission documents each.
+with `run_with_input_from`. Each handler receives a `HostCall` with the
+call-site namespace and the run's tables. `abandon` cancels a paused run.
+Runtime admission documents each operation.
 
 A handler may return any `R`; the driver turns it into a `Reply`. An admission
 refusal of a run, a dispatch or a reply returns a `RunError` before any effect
@@ -578,7 +578,7 @@ pattern or a `read` is traced like any other code.
 [`examples/minimal_host`](../../examples/minimal_host/main.rs) is a standalone
 application Host on this path, with no Standard adapter. Its shared core,
 [`host.rs`](../../examples/minimal_host/host.rs), needs only `core` and `alloc`.
-It registers its interface and portable sources from memory, grants one
+It registers its declarations and portable sources from memory, grants one
 read-only document store, takes the input and output streams from the
 application, and leaves scheduling to the application. A run that can reach
 the declared but ungranted `write` is refused before module initialization or
@@ -791,11 +791,11 @@ distinguish the outcome errors; the latter recommends `||` or `|:`.
 starts loading host files directly from a directory, without interpreting the
 path as source or commands. Drivers call it before feeding session input and
 service each `Out::File { id, path }` with `Repl::file(&id, &path, text)`.
-`Out::Call { id }` is answered with `Repl::answer(&id)`, which dispatches the
-call to its entry in the profile of a `Repl::with_host(host, profile)` with the
-host. These methods return a `Result`; a stale or wrong-kind identity, or wrong
-file path, returns `DriveError::WrongRequest` without changing the request or
-invoking the host. Ordinary executable units yield `Out::Start { run, resume }`
+Answer `Out::Call { id }` with `Repl::answer(&id)`. The REPL passes the
+host and call to the handler supplied through `Repl::with_host(host, offers)`.
+These methods return a `Result`. A stale or wrong-kind identity or an
+incorrect file path gives `DriveError::WrongRequest` without changing the
+request or invoking the host. Ordinary executable units yield `Out::Start { run, resume }`
 before runtime execution and `Out::End { run, result, resume }` before
 presentation, failed-line withdrawal or next buffered acceptance. Handle each
 boundary and process `Repl::resume(&resume)` outputs in order; stale/foreign

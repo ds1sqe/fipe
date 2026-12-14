@@ -4,8 +4,9 @@ The Fipe REPL: one pump over `fipe-repl-core`, built with the `std`
 platform (default) or for x86_64 Linux with no `std`
 (`--no-default-features --features linux`). The package is a library,
 `fipe_repl::run` with its `Options` and an optional `Host` whose
-profile answers the session's calls, and the `fipe-repl` binary over it; `fipe repl`
-([`client/fipe`](../fipe/README.md)) is the same pump over the std host.
+handlers answer the session's calls. The `fipe-repl` binary uses this
+library. `fipe repl` ([`client/fipe`](../fipe/README.md)) runs the same
+pump over the std host.
 
 ```sh
 fipe-repl [--cwd <dir>] [--host <dir>] [--strict] [--budget <n>] \
@@ -51,9 +52,9 @@ The std platform is selected for Linux, Windows and both macOS architectures;
 real Windows/macOS terminal qualification is pending. The exclusive linux feature
 remains x86-64 Linux only and requires panic abort.
 
-A `Host` carries the host value, its `profile` builder
-(`fipe_repl_core::ProfileOf`) and `around`, which runs before and after each
-call. An entry's `Reply::Value(Err(_))` is an ordinary recoverable language
+A `Host` carries the host value, its `offers` function
+(`fipe_repl_core::OffersOf`) and `around`, which runs before and after each
+call. A handler's `Reply::Value(Err(_))` is an ordinary recoverable language
 fault; `around` returning `Err` is a fatal driver/transport failure, and one
 before a call keeps the host from answering it. The CLI adapter writes its Host
 output there, before and after effects. A rendering error or

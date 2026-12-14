@@ -349,7 +349,7 @@ fn checked_run(
     done(outcome).unwrap()
 }
 
-// Compare both the final value and the exact provider trace on each route.
+// Compare the final value and exact sequence of host calls on each route.
 fn four_paths(
     input: &Prepared,
     entries: &[&str],

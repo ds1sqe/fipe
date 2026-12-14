@@ -8,7 +8,7 @@ budgets are available only on Unix.
 
 The runtime uses `fipe-io` for I/O and the pipeline crates `fipe-base`,
 `fipe-embed` and `fipe-value`. Each facet and `runner` add
-`fipe-host-contract` for checked interfaces, profiles and standard
+`fipe-host-contract` for checked declarations, offers and standard
 declarations; only `runner` adds the pipeline crates for preparing and
 running checked work.
 

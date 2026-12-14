@@ -123,7 +123,7 @@ require a provenance update without changing the copied production behavior.
 
 Native resource-program and resource-value refusal remains separate from
 ordinary logical data scan accounting. These hashes do not convey resource
-authority or certify every Host contract. Changes to a watched source or its
+authority or certify the behavior of every handler. Changes to a watched source or its
 native consumer require source review before updating the recorded hash.
 
 ## Bound argument admission and guard-copy work review

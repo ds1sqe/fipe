@@ -7,6 +7,6 @@ prove a script before its first effect. The trusted path uses `load`
 and `run_trusted`.
 
 Import `fipe_host_runner::PrepareProfile` to prepare a library, parse its
-modules or check its interface on a `fipe_host::SourceProfile`. The
+modules or check its declarations on a `fipe_host::SourceProfile`. The
 `Graph` and `File` types retain source text for tools. The `cache` module
 stores checked entries under a private directory.

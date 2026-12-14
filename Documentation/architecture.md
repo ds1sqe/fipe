@@ -1,17 +1,17 @@
 # Layer ownership
 
 Core → Embed → Host → Standard names logical ownership boundaries, not four
-required crates. Dependencies point inward: Standard implements the Host contract
-and uses Embed and Core. An application's Host is an alternative to Standard.
+required crates. Dependencies point inward. Standard supplies handlers and
+uses Embed and Core. An application can supply its own handlers instead.
 
 | Layer | Owns | Implementation and dependencies |
 | --- | --- | --- |
 | Core | Language rules, checking, compilation and evaluation | `fipe`; uses only `core` and `alloc` |
 | Embed | Driver-facing requests, replies, outcomes, sessions and stepping; exposes line values for the driver | `fipe`; uses Core. Optional `fipe-repl-core` supplies a REPL state machine without I/O |
 | Host | Declarations, source lookup, answering calls, permission and resource policy, and presentation of values | The request/reply contract is available from `fipe` alone; an application implements it through Embed, without a mandatory Rust trait |
-| Standard | OS-backed source loading, filesystem and environment operations, write roots and sink policy | `fipe-host-runner` loads and runs scripts on `fipe-host`, which uses the host contract, host runtime, pipeline crates and `std` |
+| Standard | OS-backed source loading, filesystem and environment operations, write roots and sink policy | `fipe-host-runner` loads and runs scripts on `fipe-host`, which uses `fipe-host-contract`, `fipe-host-runtime`, pipeline crates and `std` |
 
-Core, Embed and the Host contract are `no_std` + `alloc` and perform no OS
+Core, Embed and `fipe-host-contract` are `no_std` + `alloc` and perform no OS
 I/O: they do not read paths, environment variables or clocks. `no_std` alone
 would not guarantee this; no OS effects is a separate boundary. Fipe returns a
 `Request` instead of calling the host; the driver supplies a `Reply` and resumes
@@ -19,9 +19,9 @@ execution through an `Outcome`. See the [embedding API](api/09-embed.md).
 A source request's stem is a module identity; only the host decides whether it
 maps to a filesystem path, an in-memory source or an application resource.
 
-Only `prelude` and `commands` are reserved root identities. Standard's `text`,
-`fs`, `sys` and `cli`, including its `Rd` constructor, are its declarations, not
-requirements of the Host contract. Calls retain their full namespace identity,
+Only `prelude` and `commands` are reserved root identities. Standard declares
+`text`, `fs`, `sys` and `cli`, including its `Rd` constructor. Other hosts can
+choose their own declarations. Calls retain their full namespace identity,
 so an application may supply its own `text.open` and `fs.fs`. See the
 [host specification](spec/09-host.md#nested-host-namespaces).
 

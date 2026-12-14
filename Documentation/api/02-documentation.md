@@ -70,10 +70,10 @@ member tail can be navigated.
 `Typed::documentation` records checked value-member links separately from
 executable decisions. Each `typed::DocumentationLink` retains the original
 bracketed `span`, per-tail `DocumentationMember { span, destination }` records,
-and separate `issues`. A destination is the actual provider's `(Origin, Span)`;
-field selection uses the inferred nominal owner, arguments and field index.
-Unresolved, rigid or derived meanings without a unique written provider retain
-`None` and a `DocumentationIssue`, rather than a guessed declaration. Earlier
+and separate `issues`. A destination gives the `(Origin, Span)` of the
+selected implementation. Field selection uses the inferred nominal owner,
+arguments and field index. Unresolved, rigid or derived meanings without
+a unique written implementation retain `None` and a `DocumentationIssue`. Earlier
 proven segments remain navigable when a later segment fails; the whole Markdown
 link resolves only when every tail is proven without issues.
 
@@ -288,7 +288,7 @@ copied. Private field/default/body text cannot enter a card through signatures.
 
 Mapped symbol links use actual static targets or successful checked final
 member destinations, never a displayed type-name search. Nonrendered and
-ambiguous providers stay unlinked. The command verifies its generated
+ambiguous implementations stay unlinked. The command verifies its generated
 navigation, alias and symbol destinations against actual output files and unique
 explicit anchors. It preserves ordinary authored Markdown links without copying
 or validating their targets. See the [CLI contract](../../client/fipe/README.md#generate-markdown-api-documentation)

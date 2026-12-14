@@ -212,7 +212,7 @@ Value-instance tails such as `` [`value.child.field`] `` follow the resolved
 head's inferred nominal identity, type arguments and lexical binding. Each
 segment uses the same field/member visibility and chain completion as code.
 Rigid or ambiguous meanings and derived operations without a unique written
-provider remain unresolved. Failed links never change code errors, executable
+implementation remain unresolved. Failed links never change code errors, executable
 dependencies, defaults or initialization. Member navigation does not add field
 rename support. The explicit `fipe doc FILE -o DIR` command renders checked public API Markdown
 using these identities; unknown or nonrendered destinations stay unlinked.

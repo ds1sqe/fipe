@@ -76,11 +76,11 @@ another repository, pin the published crate in `Cargo.toml`.
 fipe = "=0.2.2"
 ```
 
-Check a program into an `Executable`, then admit it against the host's
-`Profile` before running it:
+Check a program into an `Executable`. Before running it, admit it against
+the host's `Offers`.
 
 ```rust
-//! Check and admit a pure pipeline without binding any host capabilities.
+//! Check and admit a pure pipeline that makes no host calls.
 use std::rc::Rc;
 
 use fipe::{
@@ -108,7 +108,7 @@ fn main() {
     .expect("valid script")
     .into_executable()
     .expect("no diagnostics");
-    // These declarations have no host members, so the complete profile is empty.
+    // The host declares no operations, so it supplies no offers.
     let checked_declarations =
         CheckedDeclarations::check(&declarations, &[], Limits::default())
             .unwrap();
@@ -148,12 +148,12 @@ cargo run -p fipe --example custom_host_checked
 The custom host first handles a refusal because `greet` is declared but not
 bound, before any handler runs. It then binds a handler to that exact member,
 admits the same script and answers calls through `CheckedMachine::dispatch`
-and `reply`. The profile is built from the declarations used to check the script;
-admission proves reachable host membership and transport before execution.
+and `reply`. Build the offers from the declarations used to check the script.
+Admission checks membership and transport for reachable calls before execution.
 Handlers remain responsible for grants, service availability and correct replies.
 
-Core, Embed and the Host contract are available from `fipe` alone. An
-application Host supplies its own capabilities; the optional Standard
+`fipe` alone provides Core, Embed and the types for building offers.
+An application host supplies its own capabilities. The optional Standard
 provider is `fipe-host` and its runner is `fipe-host-runner`. The [layer ownership guide](Documentation/architecture.md)
 explains the boundaries and dependency direction. VM fuel and admission limits
 are logical work bounds, not time or memory limits.

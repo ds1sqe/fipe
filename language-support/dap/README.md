@@ -6,24 +6,22 @@ package beside the pipeline crates. It depends on the pipeline crates, `fipe-hos
 Every value the adapter shows is the VM's and every stop
 is one the VM took, on the guarded runtime (`fipe_admit::admit`): the
 program is checked by `Executable::check_script` (or `check_prepared_script`
-under a host profile with a library), and `CheckedMachine::begin` (or
-`begin_with_input_from`) admits the whole run against a profile before
-any effect or input. Each host call is then `dispatch`ed to the entry
-admission bound it to and `answer`ed; frames, locals, globals, lines
+for a source profile with a library). `CheckedMachine::begin` (or
+`begin_with_input_from`) admits the run against the host's offers before
+any effect or input. Each host call goes through `dispatch` to the handler
+selected at admission, then through `answer`. Frames, locals, globals, lines
 and the budget come from the machine's observation API (`frames`,
 `globals`, `lines`, `charged`, `budget`, `view`).
 
-The profile is the host's handler table:
+The launch mode determines which handlers serve calls.
 
-- live, the std host's own (`fipe_host::Host::profile`); a member it
-  does not implement (one a `host` directory declares, say) refuses the
-  run;
-- under a trace, a replay profile with an entry for every provider
-  member the declarations name, each answering with the trace's next
-  recorded reply, or with the replay's failure, which Faults the run at
-  that call, when the trace records another call or none. A recorded
-  reply that does not fit the call's declared result is such a failure
-  too.
+- A live launch uses the std host's offers (`fipe_host::Host::offers`).
+  Admission refuses a run that reaches an unimplemented member, for example
+  one declared by a `host` directory.
+- Replay supplies a handler for every external declaration. Each handler
+  answers with the trace's next recorded reply. If the trace records a
+  different call or no call, replay fails and the run Faults at that call.
+  A recorded reply of the wrong type causes the same failure.
 
 A run admission refuses fails `launch` before any effect:
 `the run is not admitted for <program path>: <why>`. The path identifies
@@ -56,7 +54,7 @@ fragment for a refusal that may come from a used module or the prelude.
   program against the std host's declarations (or `host`'s) with its
   file modules read beside it, as before. `standard` and `none` read
   the program's file modules as `fipe run` does, refuse an adjacent
-  `std.fipe` it imports, and check it over the profile's prepared `std`
+  `std.fipe` it imports, and check it over the source profile's prepared `std`
   (`std.path`, `std.codec.json`, `std.env` and `std.time` for
   `standard`; the path-and-JSON library over no host declarations for
   `none`). Live, the host is built as `fipe run` builds it: no write
@@ -64,7 +62,7 @@ fragment for a refusal that may come from a used module or the prelude.
   `env.args` (a NUL, or more than `fipe run`'s bounds, fails the launch)
   and every clock is granted; `env.get`, `env.vars` and `env.cwd`
   answer `Unavailable`. `none` takes no `args`. Under a trace, the
-  replay binds the profile's declarations, so `env.*` calls are answered
+  replay uses the source profile's declarations, so `env.*` calls are answered
   from the trace's record. `host` together with `hostProfile` fails the
   launch.
 - `host`: Legacy only. A directory of host declaration files; `commands.fipe` is the

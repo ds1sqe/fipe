@@ -195,7 +195,7 @@ enum End {
     Refused(RunError),
 }
 
-/// The checked session, its machine and the provider they read.
+/// The checked session, its machine and the shared records they read.
 struct Scenario {
     session: CheckedSession,
     machine: CheckedMachine<'static, Provider, Reply>,
