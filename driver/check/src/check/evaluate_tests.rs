@@ -1,6 +1,8 @@
-use super::*;
+use super::constant::{constant, constant_with_meter};
+use super::demanded::known;
 use crate::meter::{RunBound, RunLimits, RunMeter};
 use crate::value::copy::tables::Constants;
+use crate::{embed::Outcome, value::Value, vm::Machine};
 use alloc::rc::Rc;
 
 #[test]
