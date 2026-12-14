@@ -932,3 +932,66 @@ fn inactive_default_leaf(chain: bool) {
     assert!(machine.program().is_none());
     assert_eq!(machine.charged(), 0);
 }
+
+#[test]
+fn written_default_function_target_yields_an_unsupplied_view() {
+    let (machine, values, shapes) = stored_callback_fixture(
+        "type Token: Default { n: Integer }\nimpl Token: Default { default = Token 1 }\ntype Holder: Default { value: Token }\nmake: () -> Token = _ => Token 2\nwrapper: () -> Holder = _ => Holder.default\n(wrapper, make)",
+        &crate::decl::Declarations::new(),
+    );
+    let program = machine.program().unwrap();
+    let meter = Rc::new(RunMeter::new(RunLimits::default()));
+    let wrapper = traced_body(program, "wrapper");
+    let mut tables = program.tables.borrow_mut();
+    let prelude = Prelude::new(&tables);
+    let mut roots = InputRoots::retained(&values[0], &tables, &meter).unwrap();
+    let make = tables
+        .definitions
+        .iter()
+        .position(|definition| definition.label == "make")
+        .unwrap();
+    let member = tables
+        .dispatch
+        .iter()
+        .position(|member| member.label == "default")
+        .unwrap();
+    let row = tables.dispatch[member].rows.iter().position(|row|
+        matches!(row.receiver, hir::Type::Meaning {index, ..} if tables.meanings[index].label == "Token")
+            && matches!(row.target, hir::Implementation::Definition { .. })).unwrap();
+    // Mechanical corruption after checking: a source-valid Token.default
+    // must produce Token, so it cannot name the unary function directly.
+    let original = core::mem::replace(
+        &mut tables.dispatch[member].rows[row].target,
+        hir::Implementation::Definition {
+            index: make,
+            meanings: Vec::new(),
+        },
+    );
+    drop(tables);
+    roots
+        .closure_parts(program, &shapes, &prelude, &meter)
+        .unwrap();
+    let references =
+        machine::program_references(program, &shapes, &[wrapper], &meter)
+            .unwrap();
+    let mut trace = roots
+        .calls(program, &shapes, &references, &machine, &meter)
+        .unwrap();
+    let (sources, ready) = trace
+        .return_fields(program, &references, trace.roots[0], &[0], &meter)
+        .unwrap();
+    assert!(ready, "the written child completes the record default");
+    let [source @ ValueSource::DefaultPart(_)] = sources.as_slice() else {
+        panic!("the field retains its function-valued default part");
+    };
+    let view = trace
+        .view_state(*source, program, &shapes, &meter)
+        .unwrap()
+        .expect("the written default supplies a callable");
+    program.tables.borrow_mut().dispatch[member].rows[row].target = original;
+    assert_eq!(
+        trace.view_body(&view, program).unwrap(),
+        program.definitions[make].unwrap()
+    );
+    assert_eq!(view.supplied, 0);
+}
