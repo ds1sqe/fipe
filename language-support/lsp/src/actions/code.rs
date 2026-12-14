@@ -342,24 +342,32 @@ fn exports(module: &ast::Module) -> Vec<String> {
                 }
                 ItemKind::Impl { .. } => {}
             },
-            Entry::Line(id) => {
-                if let Some(ExprKind::Bind {
-                    public, pattern, ..
-                }) = module.expr(*id).map(|expr| &expr.kind)
-                {
-                    if let Some(PatternKind::Name(name)) =
-                        module.pattern(*pattern).map(|pattern| &pattern.kind)
-                    {
-                        let name = name.segments.join(".");
-                        names.retain(|known| known != &name);
-                        if *public {
-                            names.push(name);
-                        }
-                    }
-                }
-            }
+            Entry::Line(id) => binding_export(module, *id, &mut names),
             Entry::Item(_) => {}
         }
     }
     names
+}
+
+fn binding_export(
+    module: &ast::Module,
+    id: ast::ExprId,
+    names: &mut Vec<String>,
+) {
+    let Some(ExprKind::Bind {
+        public, pattern, ..
+    }) = module.expr(id).map(|expr| &expr.kind)
+    else {
+        return;
+    };
+    let Some(PatternKind::Name(name)) =
+        module.pattern(*pattern).map(|pattern| &pattern.kind)
+    else {
+        return;
+    };
+    let name = name.segments.join(".");
+    names.retain(|known| known != &name);
+    if *public {
+        names.push(name);
+    }
 }

@@ -23,9 +23,6 @@ frontend/capture/src/capture/resources.rs assess_unit
 frontend/format/src/format/layout.rs bodies
 frontend/lowering/src/lowering/calls.rs declaration_arity
 frontend/semantic/src/infer/declare.rs check_declarations
-language-support/lsp/src/actions/code.rs exports
-language-support/lsp/src/actions/complete.rs locals
-language-support/lsp/src/analysis.rs member_spans
 language-support/tree-sitter/tests/lexical.rs the_chapter_blocks_lex_as_the_crate_does
 program/value/src/value/typework.rs predicates_equal
 runner/host/tests/cache.rs warm_equals_cold_on_the_parity_rows

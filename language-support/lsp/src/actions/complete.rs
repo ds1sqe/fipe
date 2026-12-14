@@ -873,47 +873,62 @@ fn pattern_names(module: &Module, id: PatternId, offers: &mut Vec<Offer>) {
 /// holds.
 fn locals(module: &Module, id: ExprId, offset: usize, offers: &mut Vec<Offer>) {
     let Some(expr) = module.expr(id) else { return };
-    let holds = |id: ExprId| {
-        module
-            .expr(id)
-            .is_some_and(|e| e.span.start <= offset && offset <= e.span.end)
-    };
     match &expr.kind {
-        ExprKind::Arms(arms) => {
-            for arm in arms {
-                if arm.span.start <= offset && offset <= arm.span.end {
-                    for pattern in &arm.patterns {
-                        pattern_names(module, *pattern, offers);
-                    }
-                    for inner in arm.guard.iter().chain([&arm.body]) {
-                        if holds(*inner) {
-                            locals(module, *inner, offset, offers);
-                        }
-                    }
-                }
-            }
-        }
-        ExprKind::Block(lines) => {
-            for line in lines {
-                let Some(inner) = module.expr(*line) else {
-                    continue;
-                };
-                if let ExprKind::Bind { pattern, .. } = &inner.kind {
-                    if inner.span.end <= offset {
-                        pattern_names(module, *pattern, offers);
-                    }
-                }
-                if holds(*line) {
-                    locals(module, *line, offset, offers);
-                }
-            }
-        }
+        ExprKind::Arms(arms) => arm_locals(module, arms, offset, offers),
+        ExprKind::Block(lines) => block_locals(module, lines, offset, offers),
         kind => {
             for child in children(kind) {
-                if holds(child) {
+                if holds(module, child, offset) {
                     locals(module, child, offset, offers);
                 }
             }
+        }
+    }
+}
+
+fn holds(module: &Module, id: ExprId, offset: usize) -> bool {
+    module
+        .expr(id)
+        .is_some_and(|e| e.span.start <= offset && offset <= e.span.end)
+}
+
+fn arm_locals(
+    module: &Module,
+    arms: &[ast::Arm],
+    offset: usize,
+    offers: &mut Vec<Offer>,
+) {
+    for arm in arms {
+        if arm.span.start <= offset && offset <= arm.span.end {
+            for pattern in &arm.patterns {
+                pattern_names(module, *pattern, offers);
+            }
+            for inner in arm.guard.iter().chain([&arm.body]) {
+                if holds(module, *inner, offset) {
+                    locals(module, *inner, offset, offers);
+                }
+            }
+        }
+    }
+}
+
+fn block_locals(
+    module: &Module,
+    lines: &[ExprId],
+    offset: usize,
+    offers: &mut Vec<Offer>,
+) {
+    for line in lines {
+        let Some(inner) = module.expr(*line) else {
+            continue;
+        };
+        if let ExprKind::Bind { pattern, .. } = &inner.kind {
+            if inner.span.end <= offset {
+                pattern_names(module, *pattern, offers);
+            }
+        }
+        if holds(module, *line, offset) {
+            locals(module, *line, offset, offers);
         }
     }
 }
