@@ -28,7 +28,6 @@
 1728 frontend/semantic/src/infer/lower.rs
 1030 frontend/semantic/src/infer/record.rs
 1080 frontend/semantic/src/typed.rs
-2105 frontend/semantic/src/types.rs
 1325 language-support/dap/src/debuggee.rs
 1451 language-support/dap/tests/sessions.rs
 1207 language-support/lsp/tests/interfaces.rs
