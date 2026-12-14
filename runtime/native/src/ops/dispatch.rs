@@ -362,34 +362,7 @@ pub fn select_for(
     value: Option<&Value>,
 ) -> Option<Selected> {
     if let Some(value @ Value::Packed(_)) = value {
-        if !packed_indices(value, tables) {
-            return None;
-        }
-        if let Some(ty) = ty.filter(|ty| concrete(ty)) {
-            if let Some(selected) = select(tables, member, ty, None) {
-                if eligible(tables, prelude, member, &selected, value) {
-                    return Some(selected);
-                }
-            }
-        }
-        let original = value;
-        let mut layer = value;
-        while let Value::Packed(packed) = layer {
-            for ty in [packed.target_type(), packed.source_type()] {
-                if let Some(selected) = select(tables, member, ty, None) {
-                    if eligible(tables, prelude, member, &selected, original) {
-                        return Some(selected);
-                    }
-                }
-            }
-            if let Value::Packed(inner) = packed.value() {
-                if !equal(packed.source_type(), inner.target_type()) {
-                    return None;
-                }
-            }
-            layer = packed.value();
-        }
-        return None;
+        return packed_select(tables, prelude, member, ty, value);
     }
     if let Some(ty) = ty.filter(|ty| concrete(ty)) {
         if let Some(selected) = select(tables, member, ty, None) {
@@ -404,11 +377,44 @@ pub fn select_for(
     select_by_head(tables, member, meaning)
 }
 
+fn packed_select(
+    tables: &hir::Tables,
+    prelude: &Prelude,
+    member: usize,
+    ty: Option<&Type>,
+    value: &Value,
+) -> Option<Selected> {
+    if !packed_indices(value, tables) {
+        return None;
+    }
+    if let Some(ty) = ty.filter(|ty| concrete(ty)) {
+        if let Some(selected) = select(tables, member, ty, None) {
+            if eligible(tables, prelude, member, &selected, value) {
+                return Some(selected);
+            }
+        }
+    }
+    let original = value;
+    let mut layer = value;
+    while let Value::Packed(packed) = layer {
+        for ty in [packed.target_type(), packed.source_type()] {
+            if let Some(selected) = select(tables, member, ty, None) {
+                if eligible(tables, prelude, member, &selected, original) {
+                    return Some(selected);
+                }
+            }
+        }
+        if let Value::Packed(inner) = packed.value() {
+            if !equal(packed.source_type(), inner.target_type()) {
+                return None;
+            }
+        }
+        layer = packed.value();
+    }
+    None
+}
+
 /// Validate every operand before committing an opened receiver.
-#[expect(
-    clippy::excessive_nesting,
-    reason = "nesting ratchet: restructure when this function is next changed"
-)]
 pub fn unpack(
     args: &mut [Value],
     spot: usize,
@@ -431,50 +437,84 @@ pub fn unpack(
     let selected = exposed(value, &receiver.0[0], field, &tables, prelude)?;
     let opened = !std::ptr::eq(value, selected);
     let mut changes = vec![(spot, selected.clone())];
-    if eq || cmp {
-        for (i, other) in args.iter().enumerate() {
-            if i == spot {
-                continue;
-            }
-            if let Value::Packed(packed) = other {
-                if !packed_indices(other, &tables) {
-                    return Err(value::Reason::Message(
-                        "invalid packed type index".into(),
-                    ));
-                }
-                // Check the other side even when unequal source syntax short-circuits.
-                let other_value =
-                    exposed(other, &receiver.0[0], field, &tables, prelude);
-                if opened {
-                    let Value::Packed(this) = value else {
-                        unreachable!()
-                    };
-                    if !equal(this.source_type(), packed.source_type()) {
-                        // Source validity is independent of compatibility with this row.
-                        if !super::fits::captured(
-                            packed.value(),
-                            packed.source_type(),
-                            &tables,
-                            prelude,
-                        ) {
-                            return Err(value::Reason::Message(
-                                "invalid packed comparison operand".into(),
-                            ));
-                        }
-                        if cmp {
-                            return Err(value::Reason::Message(
-                                "incompatible packed ordering types".into(),
-                            ));
-                        }
-                        return Ok(false);
-                    }
-                }
-                changes.push((i, other_value?.clone()));
-            }
-        }
+    if (eq || cmp)
+        && !comparison_operands(
+            args,
+            spot,
+            &receiver.0[0],
+            (field, opened, cmp),
+            (&tables, prelude),
+            &mut changes,
+        )?
+    {
+        return Ok(false);
     }
     for (i, value) in changes {
         args[i] = value;
+    }
+    Ok(true)
+}
+
+fn comparison_operands(
+    args: &[Value],
+    spot: usize,
+    receiver: &Type,
+    (field, opened, cmp): (bool, bool, bool),
+    (tables, prelude): (&hir::Tables, &Prelude),
+    changes: &mut Vec<(usize, Value)>,
+) -> Result<bool, value::Reason> {
+    let value = &args[spot];
+    for (i, other) in args.iter().enumerate() {
+        if i == spot {
+            continue;
+        }
+        if let Value::Packed(packed) = other {
+            if !packed_indices(other, tables) {
+                return Err(value::Reason::Message(
+                    "invalid packed type index".into(),
+                ));
+            }
+            // Check the other side even when unequal source syntax short-circuits.
+            let other_value = exposed(other, receiver, field, tables, prelude);
+            if opened
+                && !opened_sources_match(value, packed, cmp, tables, prelude)?
+            {
+                return Ok(false);
+            }
+            changes.push((i, other_value?.clone()));
+        }
+    }
+    Ok(true)
+}
+
+fn opened_sources_match(
+    value: &Value,
+    packed: &value::Packed,
+    cmp: bool,
+    tables: &hir::Tables,
+    prelude: &Prelude,
+) -> Result<bool, value::Reason> {
+    let Value::Packed(this) = value else {
+        unreachable!()
+    };
+    if !equal(this.source_type(), packed.source_type()) {
+        // Source validity is independent of compatibility with this row.
+        if !super::fits::captured(
+            packed.value(),
+            packed.source_type(),
+            tables,
+            prelude,
+        ) {
+            return Err(value::Reason::Message(
+                "invalid packed comparison operand".into(),
+            ));
+        }
+        if cmp {
+            return Err(value::Reason::Message(
+                "incompatible packed ordering types".into(),
+            ));
+        }
+        return Ok(false);
     }
     Ok(true)
 }
@@ -605,95 +645,98 @@ fn materialize<'a>(
     while let Some(job) = jobs.pop() {
         match job {
             Copy::Read(ty, replace) => {
-                if let Type::Session(i) = ty {
-                    if let Some(Some(fixed)) =
-                        tables.and_then(|t| t.session_meanings.get(*i))
-                    {
-                        jobs.push(Copy::Read(fixed, replace));
-                        continue;
-                    }
-                }
-                if replace {
-                    if let Type::Parameter(i) = ty {
-                        if let Some((_, actual)) =
-                            bindings.iter().find(|(p, _)| p == i)
-                        {
-                            jobs.push(Copy::Read(actual, false));
-                            continue;
-                        }
-                    }
-                }
-                let (shape, children): (Shape, Vec<&Type>) = match ty {
-                    Type::Unit => {
-                        done.0.push(Type::Unit);
-                        continue;
-                    }
-                    Type::Parameter(i) => {
-                        done.0.push(Type::Parameter(*i));
-                        continue;
-                    }
-                    Type::Session(i) => {
-                        done.0.push(Type::Session(*i));
-                        continue;
-                    }
-                    Type::Number(n) => {
-                        done.0.push(Type::Number(n.clone()));
-                        continue;
-                    }
-                    Type::Meaning { index, arguments } => {
-                        (Shape::Meaning(*index), arguments.iter().collect())
-                    }
-                    Type::Tuple(p) => (Shape::Tuple, p.iter().collect()),
-                    Type::Packed(p) => (Shape::Packed, p.iter().collect()),
-                    Type::All(p) => (Shape::All, p.iter().collect()),
-                    Type::Sum(p) => (Shape::Sum, p.iter().collect()),
-                    Type::Array { element, length } => {
-                        (Shape::Array, vec![element, length])
-                    }
-                    Type::Function { parameter, result } => {
-                        (Shape::Function, vec![parameter, result])
-                    }
-                    Type::Not(inner) => (Shape::Not, vec![inner]),
-                };
-                jobs.push(Copy::Finish(shape, children.len()));
-                jobs.extend(
-                    children.into_iter().rev().map(|t| Copy::Read(t, replace)),
-                );
+                read_type(ty, replace, bindings, tables, &mut jobs, &mut done);
             }
-            Copy::Finish(shape, n) => {
-                let mut children = Types(done.0.split_off(done.0.len() - n));
-                let ty = match shape {
-                    Shape::Meaning(index) => Type::Meaning {
-                        index,
-                        arguments: std::mem::take(&mut children.0),
-                    },
-                    Shape::Tuple => {
-                        Type::Tuple(std::mem::take(&mut children.0))
-                    }
-                    Shape::Packed => {
-                        Type::Packed(std::mem::take(&mut children.0))
-                    }
-                    Shape::All => Type::All(std::mem::take(&mut children.0)),
-                    Shape::Sum => Type::Sum(std::mem::take(&mut children.0)),
-                    Shape::Array => {
-                        let length = Box::new(children.0.pop().unwrap());
-                        let element = Box::new(children.0.pop().unwrap());
-                        Type::Array { element, length }
-                    }
-                    Shape::Function => {
-                        let result = Box::new(children.0.pop().unwrap());
-                        let parameter = Box::new(children.0.pop().unwrap());
-                        Type::Function { parameter, result }
-                    }
-                    Shape::Not => {
-                        Type::Not(Box::new(children.0.pop().unwrap()))
-                    }
-                };
-                done.0.push(ty);
-            }
+            Copy::Finish(shape, n) => finish_type(shape, n, &mut done),
         }
     }
     done.0.pop().expect("one copied root")
+}
+
+fn read_type<'a>(
+    ty: &'a Type,
+    replace: bool,
+    bindings: &[(usize, &'a Type)],
+    tables: Option<&'a hir::Tables>,
+    jobs: &mut Vec<Copy<'a>>,
+    done: &mut Types,
+) {
+    if let Type::Session(i) = ty {
+        if let Some(Some(fixed)) =
+            tables.and_then(|t| t.session_meanings.get(*i))
+        {
+            jobs.push(Copy::Read(fixed, replace));
+            return;
+        }
+    }
+    if replace {
+        if let Type::Parameter(i) = ty {
+            if let Some((_, actual)) = bindings.iter().find(|(p, _)| p == i) {
+                jobs.push(Copy::Read(actual, false));
+                return;
+            }
+        }
+    }
+    let (shape, children): (Shape, Vec<&Type>) = match ty {
+        Type::Unit => {
+            done.0.push(Type::Unit);
+            return;
+        }
+        Type::Parameter(i) => {
+            done.0.push(Type::Parameter(*i));
+            return;
+        }
+        Type::Session(i) => {
+            done.0.push(Type::Session(*i));
+            return;
+        }
+        Type::Number(n) => {
+            done.0.push(Type::Number(n.clone()));
+            return;
+        }
+        Type::Meaning { index, arguments } => {
+            (Shape::Meaning(*index), arguments.iter().collect())
+        }
+        Type::Tuple(p) => (Shape::Tuple, p.iter().collect()),
+        Type::Packed(p) => (Shape::Packed, p.iter().collect()),
+        Type::All(p) => (Shape::All, p.iter().collect()),
+        Type::Sum(p) => (Shape::Sum, p.iter().collect()),
+        Type::Array { element, length } => {
+            (Shape::Array, vec![element, length])
+        }
+        Type::Function { parameter, result } => {
+            (Shape::Function, vec![parameter, result])
+        }
+        Type::Not(inner) => (Shape::Not, vec![inner]),
+    };
+    jobs.push(Copy::Finish(shape, children.len()));
+    jobs.extend(children.into_iter().rev().map(|t| Copy::Read(t, replace)));
+}
+
+fn finish_type(shape: Shape, n: usize, done: &mut Types) {
+    let mut children = Types(done.0.split_off(done.0.len() - n));
+    let ty = match shape {
+        Shape::Meaning(index) => Type::Meaning {
+            index,
+            arguments: std::mem::take(&mut children.0),
+        },
+        Shape::Tuple => Type::Tuple(std::mem::take(&mut children.0)),
+        Shape::Packed => Type::Packed(std::mem::take(&mut children.0)),
+        Shape::All => Type::All(std::mem::take(&mut children.0)),
+        Shape::Sum => Type::Sum(std::mem::take(&mut children.0)),
+        Shape::Array => {
+            let length = Box::new(children.0.pop().unwrap());
+            let element = Box::new(children.0.pop().unwrap());
+            Type::Array { element, length }
+        }
+        Shape::Function => {
+            let result = Box::new(children.0.pop().unwrap());
+            let parameter = Box::new(children.0.pop().unwrap());
+            Type::Function { parameter, result }
+        }
+        Shape::Not => Type::Not(Box::new(children.0.pop().unwrap())),
+    };
+    done.0.push(ty);
 }
 
 #[cfg(test)]

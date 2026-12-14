@@ -569,20 +569,18 @@ pub fn spell(ty: &hir::Type, tables: &hir::Tables) -> String {
     spell_with(ty, tables, &typework::Work::new(None))
         .expect("ordinary type spelling")
 }
-#[expect(
-    clippy::too_many_lines,
-    reason = "one worklist spelling with an arm per type variant"
-)]
+
+enum Job<'a> {
+    Read(&'a hir::Type, bool),
+    Text(&'a str),
+}
+
 fn spell_with(
     ty: &hir::Type,
     tables: &hir::Tables,
     work: &typework::Work,
 ) -> Result<String, crate::value::Reason> {
     use crate::value::Reason;
-    enum Job<'a> {
-        Read(&'a hir::Type, bool),
-        Text(&'a str),
-    }
     let mut out = String::new();
     work.edges(1)?;
     let mut jobs = vec![Job::Read(ty, false)];
@@ -629,84 +627,108 @@ fn spell_with(
             out.push('(');
             jobs.push(Job::Text(")"));
         }
-        match ty {
-            hir::Type::Unit => out.push_str("()"),
-            hir::Type::Parameter(_) => out.push('_'),
-            hir::Type::Session(slot) => {
-                match tables.session_meanings.get(*slot) {
-                    Some(Some(fixed)) => jobs.push(Job::Read(fixed, false)),
-                    _ => out.push('_'),
-                }
-            }
-            hir::Type::Number(n) => {
-                let bits =
-                    n.bit_length().checked_add(1).ok_or(Reason::Budget)?;
-                let bytes = bits.checked_mul(3).ok_or(Reason::Budget)?;
-                work.edges(bytes)?;
-                let steps = bits
-                    .checked_mul(bits.div_ceil(64))
-                    .and_then(|n| n.checked_add(bytes))
-                    .ok_or(Reason::Budget)?;
-                work.proof(u64::try_from(steps).unwrap_or(u64::MAX))?;
-                let _ = write!(out, "{n}");
-            }
-            hir::Type::Meaning { index, arguments } => {
-                let meaning = tables.meanings.get(*index);
-                if meaning.is_none() && work.is_bounded() {
-                    return Err(Reason::Host(
-                        "invalid type spelling meaning".into(),
-                    ));
-                }
-                let label = meaning
-                    .map_or("checked value", |meaning| meaning.label.as_str());
-                work.edges(label.len())?;
-                work.proof(u64::try_from(label.len()).unwrap_or(u64::MAX))?;
-                out.push_str(label);
-                if !arguments.is_empty() {
-                    out.push('<');
-                    jobs.push(Job::Text(">"));
-                    for (index, part) in arguments.iter().enumerate().rev() {
-                        jobs.push(Job::Read(part, false));
-                        if index > 0 {
-                            jobs.push(Job::Text(", "));
-                        }
-                    }
-                }
-            }
-            hir::Type::Tuple(parts)
-            | hir::Type::Packed(parts)
-            | hir::Type::All(parts)
-            | hir::Type::Sum(parts) => {
-                let between = match ty {
-                    hir::Type::Tuple(_) => " * ",
-                    hir::Type::Packed(_) => " | ",
-                    hir::Type::All(_) => " & ",
-                    _ => " + ",
-                };
-                for (index, part) in parts.iter().enumerate().rev() {
-                    jobs.push(Job::Read(part, true));
-                    if index > 0 {
-                        jobs.push(Job::Text(between));
-                    }
-                }
-            }
-            hir::Type::Array { element, length } => {
-                out.push('[');
-                jobs.push(Job::Text("]"));
-                jobs.push(Job::Read(length, false));
-                jobs.push(Job::Text("; "));
-                jobs.push(Job::Read(element, false));
-            }
-            hir::Type::Function { parameter, result } => {
-                jobs.push(Job::Read(result, false));
-                jobs.push(Job::Text(" -> "));
-                jobs.push(Job::Read(parameter, true));
-            }
-            hir::Type::Not(inner) => {
-                out.push('!');
-                jobs.push(Job::Read(inner, true));
-            }
-        }
+        spell_type(ty, tables, &mut jobs, &mut out, work)?;
     }
     Ok(out)
+}
+
+fn spell_type<'a>(
+    ty: &'a hir::Type,
+    tables: &'a hir::Tables,
+    jobs: &mut Vec<Job<'a>>,
+    out: &mut String,
+    work: &typework::Work,
+) -> Result<(), crate::value::Reason> {
+    use crate::value::Reason;
+    match ty {
+        hir::Type::Unit => out.push_str("()"),
+        hir::Type::Parameter(_) => out.push('_'),
+        hir::Type::Session(slot) => match tables.session_meanings.get(*slot) {
+            Some(Some(fixed)) => jobs.push(Job::Read(fixed, false)),
+            _ => out.push('_'),
+        },
+        hir::Type::Number(n) => {
+            let bits = n.bit_length().checked_add(1).ok_or(Reason::Budget)?;
+            let bytes = bits.checked_mul(3).ok_or(Reason::Budget)?;
+            work.edges(bytes)?;
+            let steps = bits
+                .checked_mul(bits.div_ceil(64))
+                .and_then(|n| n.checked_add(bytes))
+                .ok_or(Reason::Budget)?;
+            work.proof(u64::try_from(steps).unwrap_or(u64::MAX))?;
+            let _ = write!(out, "{n}");
+        }
+        hir::Type::Meaning { index, arguments } => {
+            spell_meaning(*index, arguments, tables, jobs, out, work)?;
+        }
+        hir::Type::Tuple(parts)
+        | hir::Type::Packed(parts)
+        | hir::Type::All(parts)
+        | hir::Type::Sum(parts) => {
+            let between = match ty {
+                hir::Type::Tuple(_) => " * ",
+                hir::Type::Packed(_) => " | ",
+                hir::Type::All(_) => " & ",
+                _ => " + ",
+            };
+            spell_list(jobs, parts, true, between);
+        }
+        hir::Type::Array { element, length } => {
+            out.push('[');
+            jobs.push(Job::Text("]"));
+            jobs.push(Job::Read(length, false));
+            jobs.push(Job::Text("; "));
+            jobs.push(Job::Read(element, false));
+        }
+        hir::Type::Function { parameter, result } => {
+            jobs.push(Job::Read(result, false));
+            jobs.push(Job::Text(" -> "));
+            jobs.push(Job::Read(parameter, true));
+        }
+        hir::Type::Not(inner) => {
+            out.push('!');
+            jobs.push(Job::Read(inner, true));
+        }
+    }
+    Ok(())
+}
+
+fn spell_meaning<'a>(
+    index: usize,
+    arguments: &'a [hir::Type],
+    tables: &'a hir::Tables,
+    jobs: &mut Vec<Job<'a>>,
+    out: &mut String,
+    work: &typework::Work,
+) -> Result<(), crate::value::Reason> {
+    use crate::value::Reason;
+    let meaning = tables.meanings.get(index);
+    if meaning.is_none() && work.is_bounded() {
+        return Err(Reason::Host("invalid type spelling meaning".into()));
+    }
+    let label =
+        meaning.map_or("checked value", |meaning| meaning.label.as_str());
+    work.edges(label.len())?;
+    work.proof(u64::try_from(label.len()).unwrap_or(u64::MAX))?;
+    out.push_str(label);
+    if !arguments.is_empty() {
+        out.push('<');
+        jobs.push(Job::Text(">"));
+        spell_list(jobs, arguments, false, ", ");
+    }
+    Ok(())
+}
+
+fn spell_list<'a>(
+    jobs: &mut Vec<Job<'a>>,
+    parts: &'a [hir::Type],
+    grouped: bool,
+    between: &'a str,
+) {
+    for (index, part) in parts.iter().enumerate().rev() {
+        jobs.push(Job::Read(part, grouped));
+        if index > 0 {
+            jobs.push(Job::Text(between));
+        }
+    }
 }

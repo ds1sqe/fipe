@@ -264,10 +264,6 @@ impl Count {
         })))
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub(super) fn step(
         &mut self,
         ctx: &Ctx<'_>,
@@ -283,23 +279,7 @@ impl Count {
             }
             let Some(item) = self.current.clone() else {
                 if self.index == self.items.len() {
-                    if ctx.work.is_bounded() {
-                        let count = self.distinct.len();
-                        let allocation =
-                            ctx.work.sum(count, 1).and_then(|nodes| {
-                                ctx.work.product(count, 3).and_then(|edges| {
-                                    ctx.work.allocation(nodes, edges, count)
-                                })
-                            });
-                        if let Err(reason) = allocation {
-                            return Step::Fault(reason);
-                        }
-                    }
-                    let counts = core::mem::take(&mut self.distinct)
-                        .into_iter()
-                        .map(|(item, n)| ctx.prelude.count(item, n))
-                        .collect();
-                    return Step::Done(Value::seq(counts));
+                    return self.finish_counts(ctx);
                 }
                 if let Err(reason) = ctx.work.allocation(0, 1, 1) {
                     return Step::Fault(reason);
@@ -317,31 +297,61 @@ impl Count {
                 self.current = None;
                 continue;
             }
-            let known = &self.distinct[self.probe].0;
-            if plain(member, &item, known)
-                && (!ctx.work.is_bounded()
-                    || (super::step::leaf(&item) && super::step::leaf(known)))
-            {
-                let equal = if ctx.work.is_bounded() {
-                    match super::immediate::equal_leaf(&item, known, ctx) {
-                        Ok(equal) => equal,
-                        Err(reason) => return Step::Fault(reason),
-                    }
-                } else {
-                    structural::eq(&item, known)
-                };
-                self.answer(equal);
-                continue;
+            if let Some(step) = self.compare_item(ctx, member, item) {
+                return step;
             }
-            let projected = match item_type(ctx) {
-                Ok(ty) => ty,
-                Err(reason) => return Step::Fault(reason),
-            };
-            if let Err(reason) = ctx.work.allocation(2, 1, 2) {
+        }
+    }
+
+    fn finish_counts(&mut self, ctx: &Ctx<'_>) -> Step {
+        if ctx.work.is_bounded() {
+            let count = self.distinct.len();
+            let allocation = ctx.work.sum(count, 1).and_then(|nodes| {
+                ctx.work
+                    .product(count, 3)
+                    .and_then(|edges| ctx.work.allocation(nodes, edges, count))
+            });
+            if let Err(reason) = allocation {
                 return Step::Fault(reason);
             }
-            return walk(Walk::eq(item, known.clone()).with_type(projected));
         }
+        let counts = core::mem::take(&mut self.distinct)
+            .into_iter()
+            .map(|(item, n)| ctx.prelude.count(item, n))
+            .collect();
+        Step::Done(Value::seq(counts))
+    }
+
+    fn compare_item(
+        &mut self,
+        ctx: &Ctx<'_>,
+        member: Option<usize>,
+        item: Value,
+    ) -> Option<Step> {
+        let known = &self.distinct[self.probe].0;
+        if plain(member, &item, known)
+            && (!ctx.work.is_bounded()
+                || (super::step::leaf(&item) && super::step::leaf(known)))
+        {
+            let equal = if ctx.work.is_bounded() {
+                match super::immediate::equal_leaf(&item, known, ctx) {
+                    Ok(equal) => equal,
+                    Err(reason) => return Some(Step::Fault(reason)),
+                }
+            } else {
+                structural::eq(&item, known)
+            };
+            self.answer(equal);
+            return None;
+        }
+        let projected = match item_type(ctx) {
+            Ok(ty) => ty,
+            Err(reason) => return Some(Step::Fault(reason)),
+        };
+        if let Err(reason) = ctx.work.allocation(2, 1, 2) {
+            return Some(Step::Fault(reason));
+        }
+        Some(walk(Walk::eq(item, known.clone()).with_type(projected)))
     }
 
     /// The current item against the probed distinct one.

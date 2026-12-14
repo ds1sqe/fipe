@@ -1,9 +1,13 @@
-//! The callees, copied from `backend/vm/src/vm/calls.rs` (the callee kinds, a
-//! selected row, eval/apply of a function value with its guards, a
-//! definition's invocation), `backend/vm/src/vm/step.rs` (a call terminator)
-//! and `backend/vm/src/vm.rs` (a host call and its reply). Where the VM pushes
-//! a frame and waits for its value, the runtime calls machine code, which
-//! returns it.
+//! Callee kinds and native calls from `backend/vm/src/vm/calls.rs`, call
+//! terminators from `backend/vm/src/vm/step.rs`, running an `Invoke` from
+//! `backend/vm/src/vm/drive.rs`, and host calls, replies and initialization
+//! from `backend/vm/src/vm.rs`. The runtime calls machine code where the VM
+//! pushes a frame and waits for its value.
+//!
+//! `calls/rows.rs` handles selected rows and definitions from
+//! `backend/vm/src/vm/calls/rows.rs`. `calls/values.rs` applies closures with
+//! guards from `backend/vm/src/vm/calls/values.rs`. `calls/callables.rs`
+//! copies callable types and guarded closures.
 mod callables;
 mod rows;
 mod values;

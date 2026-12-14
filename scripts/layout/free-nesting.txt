@@ -2,10 +2,8 @@ adaptor/host/host-runtime/src/data/tests/worker_coordination.rs cohort
 adaptor/host/host-runtime/tests/engine_time.rs wall_readings_are_independent_and_obey_their_own_precedence
 backend/codegen-x64-elf/tests/equivalence.rs native_sorted_observe_integer
 backend/codegen-x64-elf/tests/per_use.rs issued_resources_run_natively_at_the_vm_price
-backend/vm/src/vm/fits.rs spell_with
 backend/vm/src/vm/order_tests.rs sort_cross_field_aliases_and_weak_final_owners_drop_iteratively
 backend/vm/src/vm/tests.rs dropping_machine_preserves_deep_external_alias_until_its_owner_releases
-backend/vm/src/vm/walk.rs cmp_step
 driver/admit/src/admit/cache/tests.rs hit_equals_cold_and_misfit_falls_back
 driver/admit/src/admit/graph/tests/call_contexts.rs borrowed_local_sources_follow_reachable_branch_and_constructor_definitions
 driver/admit/src/admit/graph/tests/filter_sources.rs selection_chain
@@ -24,9 +22,6 @@ language-support/tree-sitter/tests/lexical.rs the_chapter_blocks_lex_as_the_crat
 program/value/src/value/typework.rs predicates_equal
 runner/host/tests/cache.rs warm_equals_cold_on_the_parity_rows
 runner/host/tests/io_compat.rs run
-runtime/native/src/ops/dispatch.rs materialize
-runtime/native/src/ops/dispatch.rs select_for
-runtime/native/src/ops/fits.rs spell
 tests/admission_incomplete.rs implicit_sort_key_projection_runs_as_the_ordinary_machine
 tests/check/ir.rs indexed_local_defaults_keep_each_call_and_lexical_scope
 tests/format_defaults.rs literal_fences_keep_exact_payloads_when_hoisted

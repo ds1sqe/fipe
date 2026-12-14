@@ -18,8 +18,14 @@ source is still hashed, and the drift fixtures of the backend
 | --- | --- | --- | --- |
 | `src/ops/budget.rs` | `backend/vm/src/vm/budget.rs` | `dc33238ef61975f5` | paying nodes and units; every native's size term |
 | `src/ops/natives.rs` | `backend/vm/src/vm/natives.rs` | `72efaaf78646b76f` | the natives' table by prelude label and declared type; the members a walk consults |
-| `src/ops/immediate.rs` | `backend/vm/src/vm/immediate.rs` | `1e609fd53c524191` | what each native does; a Fault where a list function meets a written `Items` value |
+| `src/ops/immediate.rs` | `backend/vm/src/vm/immediate.rs` | `7e05a2ec35c5a921` | native dispatch, simple operations and shared argument helpers; a Fault where a list function meets a written `Items` value |
 | `src/ops/immediate.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | a leaf value |
+| `src/ops/immediate/construction.rs` | `backend/vm/src/vm/immediate/construction.rs` | `1b80c9e5d24de882` | literals, reading, zero and default values |
+| `src/ops/immediate/members.rs` | `backend/vm/src/vm/immediate/members.rs` | `f6c962c541ec8a3d` | structural comparisons, display, length and concatenation |
+| `src/ops/immediate/numbers.rs` | `backend/vm/src/vm/immediate/numbers.rs` | `a549bb6b60cb9d7c` | arithmetic and floating-point operations |
+| `src/ops/immediate/outcomes.rs` | `backend/vm/src/vm/immediate/outcomes.rs` | `cdffe41e439350ad` | mapping, chaining and choosing outcomes |
+| `src/ops/immediate/sequences.rs` | `backend/vm/src/vm/immediate/sequences.rs` | `98c9bc9ce48726af` | sequence callbacks, element access and transformations |
+| `src/ops/immediate/strings.rs` | `backend/vm/src/vm/immediate/strings.rs` | `283dee707ea06288` | text conversion, splitting, joining and search |
 | `src/ops/slots.rs` | `backend/vm/src/vm/assign.rs` | `562c42a4269bea2b` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
 | `src/ops/slots.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | a field read, a switch's key, an unset global's body run first, or its Fault at the reading site when it has none |
 | `src/ops/slots.rs` | `backend/vm/src/vm/globals.rs` | `4fde5b5ea92b5e32` | the globals a step reads, before it runs |
@@ -36,16 +42,16 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/mod.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | a Fault at a node; a frame's witnesses substituted in a type |
 | `src/ops/mod.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | the `Line`, `Store`, `Push` and `Pop` statements; the `Unreachable` Fault |
 | `src/ops/mod.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | the test for charging the full resource price |
-| `src/ops/dispatch.rs` | `backend/vm/src/vm/dispatch.rs` | `b9e35dd812af460d` | a row by a witness or a value's tag; a packed receiver unpacked |
+| `src/ops/dispatch.rs` | `backend/vm/src/vm/dispatch.rs` | `02af1db3e405fd1a` | a row by a witness or a value's tag; a packed receiver unpacked |
 | `src/ops/dispatch.rs` | `program/mir/src/mir/dispatch.rs` | `e495bb258bc48c26` | a row by type or head meaning; the witness substitution (`substitute`, `fixed`, `map`) |
 | `src/ops/dispatch.rs` | `program/hir/src/hir/owned.rs` | `8a2b316b4a4fa597` | iterative destruction and structural equality of owned types |
-| `src/ops/walk.rs` | `backend/vm/src/vm/walk.rs` | `f868c64aede44046` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
-| `src/ops/walk.rs` | `backend/vm/src/vm/defaults.rs` | `57469807dfde86b6` | the default of a type, a written `default` where met |
+| `src/ops/walk.rs` | `backend/vm/src/vm/walk.rs` | `e4e8bf25f98835a0` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
+| `src/ops/walk.rs` | `backend/vm/src/vm/defaults.rs` | `28d36870e81fcc6c` | the default of a type, a written `default` where met |
 | `src/ops/walk.rs` | `backend/vm/src/vm/pending/invoke.rs` | `f9d9b74b07d7ae83` | a written row by a type or a value's tag, and its call |
 | `src/ops/higher.rs` | `backend/vm/src/vm/pending.rs` | `8cfc01f408225369` | *rewritten*: `map`, `fold`, `filter` |
 | `src/ops/higher.rs` | `backend/vm/src/vm/pending/sum.rs` | `8aac65e1743a936d` | *rewritten*: `sum` (its `add` row by the result type) |
-| `src/ops/higher.rs` | `backend/vm/src/vm/order.rs` | `de852092a5a2aaf5` | *rewritten*: `sort` (the VM's merge order), `count` |
-| `src/ops/predicates.rs` | `backend/vm/src/vm/predicates.rs` | `aa15afb07caf1a34` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
+| `src/ops/higher.rs` | `backend/vm/src/vm/order.rs` | `88e9315de65d7024` | *rewritten*: `sort` (the VM's merge order), `count` |
+| `src/ops/predicates.rs` | `backend/vm/src/vm/predicates.rs` | `9f3455907aaecbe4` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
 | `src/ops/predicates.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
 | `src/ops/predicates.rs` | `program/hir/src/hir/owned.rs` | `8a2b316b4a4fa597` | iterative owned Predicate forest cleanup; Test meanings drain through the existing Type forest |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | predicate witness snapshots and copies of guards and guard lists |
@@ -55,21 +61,21 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/entries.rs` | `backend/vm/src/vm/entries.rs` | `cbdfc74b98ca9fde` | projected components and creator-bound guards; ordinary snapshot before empty-component capture/run bypass, function-local attachment before snapshot |
 | `src/ops/entries.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | the `Enter` statement |
 | `src/ops/casts.rs` | `backend/vm/src/vm/casts.rs` | `2bb144514d3aa316` | the casts' rows |
-| `src/ops/fits.rs` | `backend/vm/src/vm/fits.rs` | `b6c090439f3bc6e4` | the shape a reply must have, whole |
+| `src/ops/fits.rs` | `backend/vm/src/vm/fits.rs` | `01db67575cbe0801` | the shape a reply must have, whole |
 | `src/ops/fits.rs` | `program/value/src/value/resource.rs` | `dadcbe6b2c54dbcb` | proof-independent logical data traversal and visit and edge charges in the native carrier scan |
 | `src/ops/fits.rs` | `program/value/src/value/current.rs` | `a841cbc1e45aa7c2` | allocation identities used to memoize receiver and reply fits |
 | `src/abi.rs` | `backend/vm/src/vm/frames.rs` | `7a9c3a3d66fa6e3f` | a frame's locals as it opens |
 | `src/start.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | input fit before main and replacement of its last line with the applied result |
 | `src/ops/priced.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | the frozen reply and input expectation and its meaning templates |
 | `src/ops/priced.rs` | `program/value/src/value/current.rs` | `a841cbc1e45aa7c2` | packed metadata, current type, pack validation |
-| `src/ops/priced.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged type materialization, equality and substitution used by resource pricing |
-| `src/ops/priced.rs` | `backend/vm/src/vm/fits.rs` | `b6c090439f3bc6e4` | a source or retained receiver fitted at the full price |
-| `src/ops/priced.rs` | `backend/vm/src/vm/dispatch.rs` | `b9e35dd812af460d` | charged unpacking and the resource pair |
+| `src/ops/priced/typework.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged type materialization, equality and substitution used by resource pricing |
+| `src/ops/priced.rs` | `backend/vm/src/vm/fits.rs` | `01db67575cbe0801` | a source or retained receiver fitted at the full price |
+| `src/ops/priced.rs` | `backend/vm/src/vm/dispatch.rs` | `02af1db3e405fd1a` | charged unpacking and the resource pair |
 | `src/ops/priced.rs` | `program/value/src/value/resource.rs` | `dadcbe6b2c54dbcb` | data-only traversal of shared values and its visit and edge charges |
 | `src/ops/priced.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | the remaining budget available for resource work |
 | `src/ops/priced.rs` | `backend/vm/src/vm/assign.rs` | `562c42a4269bea2b` | validation of a packed field receiver before reading its payload |
 | `src/ops/priced/matches.rs` | `backend/vm/src/vm/resource/matches.rs` | `323c324a7968a127` | concrete types, pattern matching and dispatch row selection |
-| `src/ops/priced/matches.rs` | `backend/vm/src/vm/dispatch.rs` | `b9e35dd812af460d` | charged selection by type, head meaning or packed layer |
+| `src/ops/priced/matches.rs` | `backend/vm/src/vm/dispatch.rs` | `02af1db3e405fd1a` | charged selection by type, head meaning or packed layer |
 | `src/ops/priced/capture.rs` | `backend/vm/src/vm/resource/capture.rs` | `012ac8bfe8d42b50` | capture of the frozen expectation, resource summaries and required stamps |
 | `src/ops/priced/fits.rs` | `backend/vm/src/vm/resource/fits.rs` | `e34bab604b17b147` | fitting replies and inputs to the frozen expectation and naming a mismatch |
 
@@ -542,3 +548,109 @@ and the supplied row functions in `calls/rows.rs`. The guard jobs,
 `Arguments` and `apply_step` stay in `pending.rs`. Native `calls/values.rs`
 checks current arguments in order and applies deferred guards and
 remaining arguments after the body returns.
+
+## Immediate operations, walks and dispatch review (2026-12-14)
+
+The native type operations from `program/value/src/value/typework.rs`
+now live in `ops/priced/typework.rs`. The price switches `bound` and
+`copied` select `substitute` and `copy` for charged substitution and
+materialization. These pay for bindings or parameters before entering
+`calls::type_mode`. The native `equal` and `equal_current` keep the VM's
+visit order, including the numeric comparison price in `limbs`. The
+native run pays for work without the VM's admission and transfer
+reservations. The move preserves all seven bodies.
+
+**Immediate operations.** Both `immediate` dispatchers retain Not, Fault,
+Log, Sequence, To and Try. The six corresponding `immediate/` children
+use the same names on both sides.
+
+- `numbers::numeric_ops` dispatches arithmetic and floating-point
+  operations. The VM's `arithmetic` and `limb_arithmetic` preflight
+  bounded work. Native arithmetic calls the value operations directly.
+- `members::structural` handles Eq, Cmp and Show. Native leaf operations
+  use structural equality, comparison and display directly. The VM's
+  `equal_leaf`, `order_leaf` and `comparison` account for bounded
+  comparisons. `members::len` and `members::concat` each receive just
+  their own operation's arguments and keep the written-member fallback.
+- `construction::construct` handles literals, reads, zero and default.
+  Native `read` holds the VM's Read arm. Both use `read_target` and
+  `written_read`. The VM alone needs the bounded `literal` and
+  `numeric_parse` estimates.
+- `outcomes::outcome` handles Map, Pure, Then, Empty and Or. Native
+  `higher::map` and `calls::call_value` complete callbacks synchronously.
+- `sequences::sequence_callbacks` starts Fold, Filter, Sum, Count and Sort.
+  Native `higher` runs them to completion. `sequence_access` handles
+  lookup and slicing. `reshape_sequence` handles flattening, collecting,
+  reversing and pairing. Both use `collect` for the first error.
+- `strings::text_conversion`, `text_parts` and `text_search` preserve
+  argument order for conversion, splitting and joining, and searching
+  and replacing. The VM reserves space before constructing results.
+
+**Walks.** VM `cmp_step` corresponds to native `cmp`. Both use
+`has_written_cmp` for the packed left, resource pair, two resources and
+two records in that order. Native checks the resource pair at the full
+price. `intrinsic_cmp` uses `ordered_children` to queue a tie-break
+before reversed children and `packed_cmp` to descend only on equal
+sources. VM `show_step` corresponds to native `show`. Both look for a
+written row only on resources, records and packs, then use
+`show_intrinsic`, `record_pieces` and `sequence_pieces`. Native
+`append_shown_return` consumes the direct answer where the VM resumes.
+The VM alone projects child types and reserves traversal space.
+
+VM `defaults::default_step` corresponds to native `walk::default`.
+Both use `compound_default` for tuples and arrays and `meaning_default`
+for a written default, a structural fallback or a record build. Native
+invokes a written default immediately where the VM suspends.
+
+**Spelling and dispatch.** VM `fits::spell_with` and native `fits::spell`
+keep the worklist, grouping and output. Both use `spell_type`,
+`spell_meaning` and `spell_list`. Meaning arguments are ungrouped,
+other lists group their children. Native owns punctuation strings
+where the metered VM borrows them.
+
+VM `dispatch::unpack_borrowed` corresponds to charged `priced::unpack`.
+Both use `comparison_operands` and `retained_operands`. For an opened
+receiver, `comparison_sources` validates every source before the pair
+loop checks `resource_pair`, `packed_sources_match` for equality only,
+and `paired_operand`. Native queues cloned replacements where the VM
+reports borrows. Charged `select_for` and `packed_select` stay in
+`priced/matches.rs`.
+
+Ordinary `ops/dispatch.rs` mirrors VM `select_for` and `packed_select`
+with index and eligibility checks on the original value, trying the
+explicit type once and then each layer's target before its source.
+Ordinary `unpack` combines the VM's `unpack` and `unpack_borrowed`.
+Its `comparison_operands` visits packed partners only. It saves the
+result of `exposed` before comparing sources and propagates that result
+afterwards. For an opened receiver, `opened_sources_match` checks both
+equality and ordering and validates the captured value on mismatch.
+There is no separate retained loop, source preflight pass or raw
+partner fit in this ordinary path. Its `materialize` implements MIR
+dispatch's `substitute`, `fixed` and recursive `map` iteratively.
+`read_type` schedules substitutions and children, and `finish_type`
+rebuilds each parent from its completed children.
+
+**Resumed operations.** Native `higher::count` combines the iteration
+of VM `Count::step`, the synchronous equality check for `compare_item`
+and the final mapping for `finish_counts`. Native `predicates::holds`
+recurses where `Run::step` settles a returned verdict and `descend`
+pushes combinators. Its Test arm enters the body for `test_call`.
+Neither needs a suspended frame. VM `merge/join.rs` has no native copy.
+Only the session VM joins successive programs, reusing and numbering
+bodies, remapping roots, receiver metadata and host contracts.
+
+**Calls.** Native `calls/rows.rs` keeps the adapter lookup from VM
+`row` and the rotation from `align_receiver` in `dispatched`.
+Native `adapter_call` also includes `adapter_meanings` and
+`adapter_prefix`. It builds the receiver and operation witnesses
+before appending the checked callable when required.
+
+VM `call_value` and `call_value_shaped` correspond to native
+`calls/values.rs`'s `call_value`. VM `defer_apply` selects guards beyond
+the arity and saves the continuation. Native `call_value` selects those
+guards inline and its tail handles the work of `apply_step`, attaching
+guards and reapplying any remaining arguments. VM `enter_closure`
+corresponds to native `admit_arguments` for current guard selection and
+the updates made by `Arguments::step`, then `enter_closure` for hidden
+meanings and body entry. The native caller owns all three type vectors
+through the deferred work.

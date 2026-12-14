@@ -95,6 +95,30 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../../../backend/vm/src/vm/immediate.rs"),
     ),
     (
+        "backend/vm/src/vm/immediate/construction.rs",
+        include_str!("../../../backend/vm/src/vm/immediate/construction.rs"),
+    ),
+    (
+        "backend/vm/src/vm/immediate/members.rs",
+        include_str!("../../../backend/vm/src/vm/immediate/members.rs"),
+    ),
+    (
+        "backend/vm/src/vm/immediate/numbers.rs",
+        include_str!("../../../backend/vm/src/vm/immediate/numbers.rs"),
+    ),
+    (
+        "backend/vm/src/vm/immediate/outcomes.rs",
+        include_str!("../../../backend/vm/src/vm/immediate/outcomes.rs"),
+    ),
+    (
+        "backend/vm/src/vm/immediate/sequences.rs",
+        include_str!("../../../backend/vm/src/vm/immediate/sequences.rs"),
+    ),
+    (
+        "backend/vm/src/vm/immediate/strings.rs",
+        include_str!("../../../backend/vm/src/vm/immediate/strings.rs"),
+    ),
+    (
         "backend/vm/src/vm/natives.rs",
         include_str!("../../../backend/vm/src/vm/natives.rs"),
     ),

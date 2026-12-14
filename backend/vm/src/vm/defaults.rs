@@ -200,10 +200,6 @@ fn meaning_default(
     None
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one state machine step with an arm per default state"
-)]
 pub(super) fn default_step(
     work: &mut Vec<Build>,
     ctx: &Ctx<'_>,
@@ -262,59 +258,64 @@ pub(super) fn default_step(
             Err(reason) => return Step::Fault(reason),
         };
         let ty = &copied.0[0];
-        match ty {
-            hir::Type::Tuple(parts) => {
-                if let Err(reason) = ctx.work.allocation(2, 1, 1) {
-                    return Step::Fault(reason);
-                }
-                work.push(Build {
-                    shape: Shape::Tuple,
-                    parts: match copy_parts(parts.iter(), &[], &[], ctx) {
-                        Ok(parts) => parts,
-                        Err(reason) => return Step::Fault(reason),
-                    },
-                    built: Vec::new(),
-                });
+        match compound_default(ctx, ty) {
+            Ok(Some(compound)) => {
+                work.push(compound);
+                continue;
             }
-            hir::Type::Array { element, length } => {
-                let Some(length) = array_length(length) else {
-                    return Step::Fault(Reason::Message(String::from(
-                        "an array length is a number",
-                    )));
-                };
-                if let Err(reason) = ctx.work.allocation(2, 1, 1) {
-                    return Step::Fault(reason);
-                }
-                work.push(Build {
-                    shape: Shape::Array(length),
-                    parts: match copy_parts(
-                        core::iter::once(element.as_ref()),
-                        &[],
-                        &[],
-                        ctx,
-                    ) {
-                        Ok(parts) => parts,
-                        Err(reason) => return Step::Fault(reason),
-                    },
-                    built: Vec::new(),
-                });
+            Err(reason) => return Step::Fault(reason),
+            Ok(None) => {}
+        }
+        if let hir::Type::Meaning { .. } = ty {
+            if let Some(step) = meaning_default(work, ctx, ty) {
+                return step;
             }
-            hir::Type::Meaning { .. } => {
-                if let Some(step) = meaning_default(work, ctx, ty) {
-                    return step;
-                }
+        } else {
+            if let Err(reason) = ctx.work.edges(1) {
+                return Step::Fault(reason);
             }
-            _ => {
-                if let Err(reason) = ctx.work.edges(1) {
-                    return Step::Fault(reason);
-                }
-                match structural::default(ty, ctx.tables, ctx.prelude) {
-                    Ok(value) => build.built.push(value),
-                    Err(reason) => return Step::Fault(reason),
-                }
+            match structural::default(ty, ctx.tables, ctx.prelude) {
+                Ok(value) => build.built.push(value),
+                Err(reason) => return Step::Fault(reason),
             }
         }
     }
+}
+
+fn compound_default(
+    ctx: &Ctx<'_>,
+    ty: &hir::Type,
+) -> Result<Option<Build>, Reason> {
+    let build = match ty {
+        hir::Type::Tuple(parts) => {
+            ctx.work.allocation(2, 1, 1)?;
+            Build {
+                shape: Shape::Tuple,
+                parts: copy_parts(parts.iter(), &[], &[], ctx)?,
+                built: Vec::new(),
+            }
+        }
+        hir::Type::Array { element, length } => {
+            let Some(length) = array_length(length) else {
+                return Err(Reason::Message(String::from(
+                    "an array length is a number",
+                )));
+            };
+            ctx.work.allocation(2, 1, 1)?;
+            Build {
+                shape: Shape::Array(length),
+                parts: copy_parts(
+                    core::iter::once(element.as_ref()),
+                    &[],
+                    &[],
+                    ctx,
+                )?,
+                built: Vec::new(),
+            }
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(build))
 }
 
 #[cfg(test)]

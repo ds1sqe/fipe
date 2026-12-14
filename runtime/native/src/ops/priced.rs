@@ -21,12 +21,10 @@
 //! expectation issued, which no public API exposes; no Host the native
 //! routes run returns a script's pack, so those two arms refuse.
 use super::{
-    calls,
     dispatch::{self, Selected, Types},
     fail, pay, Ctx, Faulted,
 };
 use crate::start;
-use fipe_base::token;
 use fipe_hir::hir::{self, Type};
 use fipe_value::value::{self, Packed, Prelude, Reason, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,9 +32,12 @@ use std::collections::{BTreeMap, BTreeSet};
 mod capture;
 mod fits;
 mod matches;
+mod typework;
 
 use capture::Summary;
 pub(super) use matches::select_for;
+pub(super) use typework::{bound, copied, copy, substitute};
+use typework::{equal, equal_current, limbs};
 
 fn units(count: usize) -> u64 {
     u64::try_from(count).unwrap_or(u64::MAX)
@@ -119,68 +120,6 @@ pub(super) fn unpacked(
     }
 }
 
-/// A row's type with its bindings in place (`substitute_bindings`), at
-/// the run's price.
-pub(super) fn bound(
-    ctx: &Ctx,
-    ty: &Type,
-    bindings: &[(usize, Type)],
-    node: usize,
-) -> Result<Type, Faulted> {
-    if ctx.charges {
-        substitute(&ctx.tables(), ty, bindings, node)
-    } else {
-        Ok(dispatch::substitute(ty, bindings))
-    }
-}
-
-/// A plain copy of a type (`materialize` with no bindings), at the run's
-/// price.
-pub(super) fn copied(
-    ctx: &Ctx,
-    ty: &Type,
-    node: usize,
-) -> Result<Type, Faulted> {
-    if ctx.charges {
-        copy(&ctx.tables(), ty, &[], &[], node)
-    } else {
-        Ok(dispatch::copy(ty))
-    }
-}
-
-/// `materialize` over `tables`: the parameters' count, then the copy.
-pub(super) fn copy(
-    tables: &hir::Tables,
-    ty: &Type,
-    parameters: &[usize],
-    arguments: &[Type],
-    node: usize,
-) -> Result<Type, Faulted> {
-    pay(units(parameters.len()), node)?;
-    let bindings: Vec<_> =
-        parameters.iter().copied().zip(arguments.iter()).collect();
-    let mut done =
-        calls::type_mode((tables, &mut Ok), ty, &bindings, (true, true), node)?;
-    Ok(done.0.pop().expect("copied type"))
-}
-
-/// `substitute_bindings`: the bindings' count, then the copy.
-pub(super) fn substitute(
-    tables: &hir::Tables,
-    ty: &Type,
-    bindings: &[(usize, Type)],
-    node: usize,
-) -> Result<Type, Faulted> {
-    pay(units(bindings.len()), node)?;
-    let borrowed: Vec<_> = bindings
-        .iter()
-        .map(|(parameter, ty)| (*parameter, ty))
-        .collect();
-    let mut done =
-        calls::type_mode((tables, &mut Ok), ty, &borrowed, (true, true), node)?;
-    Ok(done.0.pop().expect("substituted type"))
-}
-
 fn children<'a>(
     ty: &'a Type,
     nodes: &mut Vec<&'a Type>,
@@ -215,91 +154,6 @@ fn children<'a>(
         | Type::Session(_) => {}
     }
     Ok(())
-}
-
-fn limbs(a: &token::Magnitude, b: &token::Magnitude) -> u64 {
-    units(a.bit_length().max(b.bit_length()).div_ceil(64))
-}
-
-/// `equal`, `nominal` deciding (and paying for) two meaning indices.
-fn equal(
-    a: &Type,
-    b: &Type,
-    node: usize,
-    nominal: &mut impl FnMut(usize, usize) -> Result<bool, Faulted>,
-) -> Result<bool, Faulted> {
-    let mut nodes = vec![(a, b)];
-    while let Some((a, b)) = nodes.pop() {
-        pay(1, node)?;
-        match (a, b) {
-            (
-                Type::Meaning {
-                    index: i,
-                    arguments: a,
-                },
-                Type::Meaning {
-                    index: j,
-                    arguments: b,
-                },
-            ) => {
-                if !nominal(*i, *j)? || a.len() != b.len() {
-                    return Ok(false);
-                }
-                pay(units(a.len()), node)?;
-                nodes.extend(a.iter().zip(b));
-            }
-            (Type::Tuple(a), Type::Tuple(b))
-            | (Type::Packed(a), Type::Packed(b))
-            | (Type::All(a), Type::All(b))
-            | (Type::Sum(a), Type::Sum(b)) => {
-                if a.len() != b.len() {
-                    return Ok(false);
-                }
-                pay(units(a.len()), node)?;
-                nodes.extend(a.iter().zip(b));
-            }
-            (
-                Type::Array {
-                    element: a,
-                    length: n,
-                },
-                Type::Array {
-                    element: b,
-                    length: m,
-                },
-            )
-            | (
-                Type::Function {
-                    parameter: a,
-                    result: n,
-                },
-                Type::Function {
-                    parameter: b,
-                    result: m,
-                },
-            ) => {
-                nodes.push((a, b));
-                nodes.push((n, m));
-            }
-            (Type::Not(a), Type::Not(b)) => nodes.push((a, b)),
-            (Type::Unit, Type::Unit) => {}
-            (Type::Parameter(a), Type::Parameter(b))
-            | (Type::Session(a), Type::Session(b))
-                if a == b => {}
-            (Type::Number(a), Type::Number(b)) => {
-                pay(limbs(a, b), node)?;
-                if a != b {
-                    return Ok(false);
-                }
-            }
-            _ => return Ok(false),
-        }
-    }
-    Ok(true)
-}
-
-fn equal_current(a: &Type, b: &Type, node: usize) -> Result<bool, Faulted> {
-    equal(a, b, node, &mut |i, j| Ok(i == j))
 }
 
 /// The distinct meanings of `roots`, as `capture_bindings` stamps them.
@@ -837,45 +691,16 @@ fn comparison_operands(
 ) -> Result<bool, Faulted> {
     let value = &args[spot];
     if retained {
-        for (index, other) in args.iter().enumerate() {
-            if index == spot {
-                continue;
-            }
-            if matches!(other, Value::Packed(_)) {
-                let Some((opened, true)) =
-                    open_for(other, receiver, false, tables, prelude, node)?
-                else {
-                    return Err(host(
-                        node,
-                        "packed comparison operand does not fit its wrapper",
-                    ));
-                };
-                replace.push((index, opened.clone()));
-            } else if !retained_receiver(
-                other, receiver, false, tables, prelude, node,
-            )? {
-                return Err(host(
-                    node,
-                    "comparison operand does not fit its wrapper",
-                ));
-            }
-        }
-        return Ok(true);
+        return retained_operands(
+            args,
+            spot,
+            receiver,
+            (tables, prelude),
+            replace,
+            node,
+        );
     }
-    for (index, other) in args.iter().enumerate() {
-        if index == spot {
-            continue;
-        }
-        if let Value::Packed(other) = other {
-            let source = packed_type(other, false, tables, node)?;
-            if !fit(other.value(), &source.0[0], tables, prelude, node)? {
-                return Err(host(
-                    node,
-                    "packed comparison source has no valid receiver",
-                ));
-            }
-        }
-    }
+    comparison_sources(args, spot, tables, prelude, node)?;
     for (index, other) in args.iter().enumerate() {
         if index == spot {
             continue;
@@ -893,19 +718,10 @@ fn comparison_operands(
                 ))
             };
         }
-        if let (Value::Packed(this), Value::Packed(that)) = (value, other) {
-            if eq
-                && !equal_current(this.source_type(), that.source_type(), node)?
-            {
-                return Ok(false);
-            }
+        if !packed_sources_match(value, other, eq, node)? {
+            return Ok(false);
         }
-        let opened = if matches!(other, Value::Packed(_)) {
-            open_for(other, receiver, false, tables, prelude, node)?
-                .map(|(opened, _)| opened)
-        } else {
-            fit(other, receiver, tables, prelude, node)?.then_some(other)
-        };
+        let opened = paired_operand(other, receiver, tables, prelude, node)?;
         let Some(opened) = opened else {
             let message = if matches!(other, Value::Packed(_)) {
                 "different structural sources have no intrinsic ordering"
@@ -923,6 +739,92 @@ fn comparison_operands(
         }
     }
     Ok(true)
+}
+
+fn retained_operands(
+    args: &[Value],
+    spot: usize,
+    receiver: &Type,
+    (tables, prelude): (&hir::Tables, &Prelude),
+    replace: &mut Vec<(usize, Value)>,
+    node: usize,
+) -> Result<bool, Faulted> {
+    for (index, other) in args.iter().enumerate() {
+        if index == spot {
+            continue;
+        }
+        if matches!(other, Value::Packed(_)) {
+            let Some((opened, true)) =
+                open_for(other, receiver, false, tables, prelude, node)?
+            else {
+                return Err(host(
+                    node,
+                    "packed comparison operand does not fit its wrapper",
+                ));
+            };
+            replace.push((index, opened.clone()));
+        } else if !retained_receiver(
+            other, receiver, false, tables, prelude, node,
+        )? {
+            return Err(host(
+                node,
+                "comparison operand does not fit its wrapper",
+            ));
+        }
+    }
+    Ok(true)
+}
+
+fn comparison_sources(
+    args: &[Value],
+    spot: usize,
+    tables: &hir::Tables,
+    prelude: &Prelude,
+    node: usize,
+) -> Result<(), Faulted> {
+    for (index, other) in args.iter().enumerate() {
+        if index == spot {
+            continue;
+        }
+        if let Value::Packed(other) = other {
+            let source = packed_type(other, false, tables, node)?;
+            if !fit(other.value(), &source.0[0], tables, prelude, node)? {
+                return Err(host(
+                    node,
+                    "packed comparison source has no valid receiver",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn packed_sources_match(
+    value: &Value,
+    other: &Value,
+    eq: bool,
+    node: usize,
+) -> Result<bool, Faulted> {
+    if let (Value::Packed(this), Value::Packed(that)) = (value, other) {
+        if eq {
+            return equal_current(this.source_type(), that.source_type(), node);
+        }
+    }
+    Ok(true)
+}
+
+fn paired_operand<'a>(
+    other: &'a Value,
+    receiver: &Type,
+    tables: &hir::Tables,
+    prelude: &Prelude,
+    node: usize,
+) -> Result<Option<&'a Value>, Faulted> {
+    if matches!(other, Value::Packed(_)) {
+        return Ok(open_for(other, receiver, false, tables, prelude, node)?
+            .map(|(opened, _)| opened));
+    }
+    Ok(fit(other, receiver, tables, prelude, node)?.then_some(other))
 }
 
 /// `dispatch::resource_pair`: whether two values that are not both

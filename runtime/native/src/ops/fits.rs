@@ -406,11 +406,12 @@ pub(super) fn named(ty: &hir::Type, tables: &hir::Tables) -> String {
     format!("{} {spelled}", if vowel { "an" } else { "a" })
 }
 
+enum Piece<'a> {
+    Type(&'a hir::Type, bool),
+    Text(String),
+}
+
 fn spell(ty: &hir::Type, tables: &hir::Tables) -> String {
-    enum Piece<'a> {
-        Type(&'a hir::Type, bool),
-        Text(String),
-    }
     let mut work = vec![Piece::Type(ty, false)];
     let mut out = String::new();
     while let Some(piece) = work.pop() {
@@ -434,68 +435,86 @@ fn spell(ty: &hir::Type, tables: &hir::Tables) -> String {
             out.push('(');
             work.push(Piece::Text(")".into()));
         }
-        match ty {
-            hir::Type::Unit => out.push_str("()"),
-            hir::Type::Parameter(_) => out.push('_'),
-            hir::Type::Session(i) => match tables.session_meanings.get(*i) {
-                Some(Some(fixed)) => work.push(Piece::Type(fixed, false)),
-                _ => out.push('_'),
-            },
-            hir::Type::Number(n) => out.push_str(&n.to_string()),
-            hir::Type::Meaning { index, arguments } => {
-                out.push_str(
-                    tables
-                        .meanings
-                        .get(*index)
-                        .map_or("_", |m| m.label.as_str()),
-                );
-                if !arguments.is_empty() {
-                    out.push('<');
-                    work.push(Piece::Text(">".into()));
-                    for (i, ty) in arguments.iter().enumerate().rev() {
-                        work.push(Piece::Type(ty, false));
-                        if i > 0 {
-                            work.push(Piece::Text(", ".into()));
-                        }
-                    }
-                }
-            }
-            hir::Type::Tuple(parts)
-            | hir::Type::Packed(parts)
-            | hir::Type::All(parts)
-            | hir::Type::Sum(parts) => {
-                let between = match ty {
-                    hir::Type::Tuple(_) => " * ",
-                    hir::Type::Packed(_) => " | ",
-                    hir::Type::All(_) => " & ",
-                    _ => " + ",
-                };
-                for (i, ty) in parts.iter().enumerate().rev() {
-                    work.push(Piece::Type(ty, true));
-                    if i > 0 {
-                        work.push(Piece::Text(between.into()));
-                    }
-                }
-            }
-            hir::Type::Array { element, length } => {
-                out.push('[');
-                work.push(Piece::Text("]".into()));
-                work.push(Piece::Type(length, false));
-                work.push(Piece::Text("; ".into()));
-                work.push(Piece::Type(element, false));
-            }
-            hir::Type::Function { parameter, result } => {
-                work.push(Piece::Type(result, false));
-                work.push(Piece::Text(" -> ".into()));
-                work.push(Piece::Type(parameter, true));
-            }
-            hir::Type::Not(inner) => {
-                out.push('!');
-                work.push(Piece::Type(inner, true));
-            }
-        }
+        spell_type(ty, tables, &mut work, &mut out);
     }
     out
+}
+
+fn spell_type<'a>(
+    ty: &'a hir::Type,
+    tables: &'a hir::Tables,
+    work: &mut Vec<Piece<'a>>,
+    out: &mut String,
+) {
+    match ty {
+        hir::Type::Unit => out.push_str("()"),
+        hir::Type::Parameter(_) => out.push('_'),
+        hir::Type::Session(i) => match tables.session_meanings.get(*i) {
+            Some(Some(fixed)) => work.push(Piece::Type(fixed, false)),
+            _ => out.push('_'),
+        },
+        hir::Type::Number(n) => out.push_str(&n.to_string()),
+        hir::Type::Meaning { index, arguments } => {
+            spell_meaning(*index, arguments, tables, work, out);
+        }
+        hir::Type::Tuple(parts)
+        | hir::Type::Packed(parts)
+        | hir::Type::All(parts)
+        | hir::Type::Sum(parts) => {
+            let between = match ty {
+                hir::Type::Tuple(_) => " * ",
+                hir::Type::Packed(_) => " | ",
+                hir::Type::All(_) => " & ",
+                _ => " + ",
+            };
+            spell_list(work, parts, true, between);
+        }
+        hir::Type::Array { element, length } => {
+            out.push('[');
+            work.push(Piece::Text("]".into()));
+            work.push(Piece::Type(length, false));
+            work.push(Piece::Text("; ".into()));
+            work.push(Piece::Type(element, false));
+        }
+        hir::Type::Function { parameter, result } => {
+            work.push(Piece::Type(result, false));
+            work.push(Piece::Text(" -> ".into()));
+            work.push(Piece::Type(parameter, true));
+        }
+        hir::Type::Not(inner) => {
+            out.push('!');
+            work.push(Piece::Type(inner, true));
+        }
+    }
+}
+
+fn spell_meaning<'a>(
+    index: usize,
+    arguments: &'a [hir::Type],
+    tables: &hir::Tables,
+    work: &mut Vec<Piece<'a>>,
+    out: &mut String,
+) {
+    out.push_str(tables.meanings.get(index).map_or("_", |m| m.label.as_str()));
+    if !arguments.is_empty() {
+        out.push('<');
+        work.push(Piece::Text(">".into()));
+        spell_list(work, arguments, false, ", ");
+    }
+}
+
+fn spell_list<'a>(
+    work: &mut Vec<Piece<'a>>,
+    parts: &'a [hir::Type],
+    grouped: bool,
+    between: &str,
+) {
+    for (i, ty) in parts.iter().enumerate().rev() {
+        work.push(Piece::Type(ty, grouped));
+        if i > 0 {
+            work.push(Piece::Text(between.into()));
+        }
+    }
 }
 
 #[cfg(test)]

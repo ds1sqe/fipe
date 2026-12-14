@@ -178,10 +178,6 @@ impl Run {
 
     /// One move: fold a returned Bool into the combinators, then descend
     /// to the next leaf, calling a test body when one is met.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one state machine step with an arm per combinator state"
-    )]
     pub(super) fn step(
         &mut self,
         ctx: &Ctx<'_>,
@@ -233,71 +229,90 @@ impl Run {
             );
             let mut owned = crate::hir::owned::Predicates(alloc::vec![part]);
             node.next += 1;
-            match &mut owned.0[0] {
-                Predicate::All(parts) => self.stack.push(Node {
-                    kind: Kind::All,
-                    parts: core::mem::take(parts),
-                    next: 0,
-                }),
-                Predicate::Any(parts) => self.stack.push(Node {
-                    kind: Kind::Any,
-                    parts: core::mem::take(parts),
-                    next: 0,
-                }),
-                Predicate::Not(inner) => self.stack.push(Node {
-                    kind: Kind::Not,
-                    parts: alloc::vec![*core::mem::replace(
-                        inner,
-                        alloc::boxed::Box::new(Predicate::All(Vec::new()))
-                    )],
-                    next: 0,
-                }),
-                // The division test is charged as one comparison. A
-                // divisor of a generic meaning is tested only when the
-                // instance is an integer; a float divisor of zero Faults
-                // `NotFinite` in the division itself.
-                Predicate::Nonzero { when_integer } => {
-                    if let Err(reason) = ctx.work.pay(1) {
-                        return Step::Fault(reason);
-                    }
-                    let integer =
-                        matches!(self.value, Value::Int(_) | Value::Big(_));
-                    result = Some(
-                        (*when_integer && !integer) || nonzero(&self.value),
-                    );
-                }
-                // A function value is not tested; its calls are.
-                Predicate::Function { .. } => result = Some(true),
-                Predicate::Test { index, meanings } => {
-                    let index = *index;
-                    let Some(body) = ctx.program.tests[index] else {
-                        return Step::Fault(Reason::Message(alloc::format!(
-                            "limit test {index} has no body"
-                        )));
-                    };
-                    let raw_meanings =
-                        crate::hir::owned::Forest(core::mem::take(meanings));
-                    let mut meanings = match super::resource::predicate_meanings(
-                        &raw_meanings.0,
-                        self.witnesses(),
-                        ctx.tables,
-                        ctx.work,
-                    ) {
-                        Ok(meanings) => meanings,
-                        Err(reason) => return Step::Fault(reason),
-                    };
-                    if let Err(reason) = ctx.work.allocation(1, 1, 1) {
-                        return Step::Fault(reason);
-                    }
-                    return Step::Call(Invoke::Body {
-                        body,
-                        args: alloc::vec![self.value.clone()],
-                        meanings: core::mem::take(&mut meanings.0),
-                        shape: None,
-                    });
-                }
+            if let Some(step) = self.descend(ctx, &mut owned.0[0], &mut result)
+            {
+                return step;
             }
         }
+    }
+
+    fn descend(
+        &mut self,
+        ctx: &Ctx<'_>,
+        part: &mut Predicate,
+        result: &mut Option<bool>,
+    ) -> Option<Step> {
+        match part {
+            Predicate::All(parts) => self.stack.push(Node {
+                kind: Kind::All,
+                parts: core::mem::take(parts),
+                next: 0,
+            }),
+            Predicate::Any(parts) => self.stack.push(Node {
+                kind: Kind::Any,
+                parts: core::mem::take(parts),
+                next: 0,
+            }),
+            Predicate::Not(inner) => self.stack.push(Node {
+                kind: Kind::Not,
+                parts: alloc::vec![*core::mem::replace(
+                    inner,
+                    alloc::boxed::Box::new(Predicate::All(Vec::new()))
+                )],
+                next: 0,
+            }),
+            // The division test is charged as one comparison. A
+            // divisor of a generic meaning is tested only when the
+            // instance is an integer; a float divisor of zero Faults
+            // `NotFinite` in the division itself.
+            Predicate::Nonzero { when_integer } => {
+                if let Err(reason) = ctx.work.pay(1) {
+                    return Some(Step::Fault(reason));
+                }
+                let integer =
+                    matches!(self.value, Value::Int(_) | Value::Big(_));
+                *result =
+                    Some((*when_integer && !integer) || nonzero(&self.value));
+            }
+            // A function value is not tested; its calls are.
+            Predicate::Function { .. } => *result = Some(true),
+            Predicate::Test { index, meanings } => {
+                return Some(self.test_call(ctx, *index, meanings));
+            }
+        }
+        None
+    }
+
+    fn test_call(
+        &self,
+        ctx: &Ctx<'_>,
+        index: usize,
+        meanings: &mut Vec<hir::Type>,
+    ) -> Step {
+        let Some(body) = ctx.program.tests[index] else {
+            return Step::Fault(Reason::Message(alloc::format!(
+                "limit test {index} has no body"
+            )));
+        };
+        let raw_meanings = crate::hir::owned::Forest(core::mem::take(meanings));
+        let mut meanings = match super::resource::predicate_meanings(
+            &raw_meanings.0,
+            self.witnesses(),
+            ctx.tables,
+            ctx.work,
+        ) {
+            Ok(meanings) => meanings,
+            Err(reason) => return Step::Fault(reason),
+        };
+        if let Err(reason) = ctx.work.allocation(1, 1, 1) {
+            return Step::Fault(reason);
+        }
+        Step::Call(Invoke::Body {
+            body,
+            args: alloc::vec![self.value.clone()],
+            meanings: core::mem::take(&mut meanings.0),
+            shape: None,
+        })
     }
 
     /// Fold a leaf's verdict into the combinators above it; the run's

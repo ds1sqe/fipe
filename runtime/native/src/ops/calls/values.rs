@@ -258,6 +258,38 @@ pub fn call_value(
     let beyond = GuardJobs::select(closure, node, |guard| {
         (guard.spot >= arity).then(|| guard.spot - arity)
     })?;
+    admit_arguments(ctx, closure, &mut spots, node)?;
+    let mut meanings = dispatch::Types::default();
+    let returned = enter_closure(
+        ctx,
+        closure,
+        &spots,
+        protocol,
+        &mut copied,
+        &mut projected,
+        &mut meanings,
+    )?;
+    let returned = match returned {
+        Value::Function(closure) if !beyond.is_empty() => {
+            let mut closure = copied_guarded_closure(ctx, &closure, node)?;
+            append_deferred_guards(ctx, &mut closure, beyond, node)?;
+            Value::Function(Rc::new(closure))
+        }
+        value => value,
+    };
+    if rest.is_empty() {
+        Ok(returned)
+    } else {
+        call_value(ctx, &returned, rest, node)
+    }
+}
+
+fn admit_arguments(
+    ctx: &Ctx,
+    closure: &Rc<Closure>,
+    spots: &mut [Value],
+    node: usize,
+) -> Result<(), Faulted> {
     let input = ctx
         .program
         .receiver_contexts
@@ -280,7 +312,18 @@ pub fn call_value(
             )?;
         }
     }
-    let mut meanings = dispatch::Types::default();
+    Ok(())
+}
+
+fn enter_closure(
+    ctx: &Ctx,
+    closure: &Closure,
+    spots: &[Value],
+    protocol: Option<&mir::ReceiverResult>,
+    copied: &mut dispatch::Types,
+    projected: &mut dispatch::Types,
+    meanings: &mut dispatch::Types,
+) -> Result<Value, Faulted> {
     let hidden = if ctx.charges {
         if let Some(result) = protocol {
             copied.0[result.meaning] =
@@ -304,20 +347,7 @@ pub fn call_value(
             },
         )
     };
-    let returned = enter(closure.body, &spots, &closure.captures, hidden)?;
-    let returned = match returned {
-        Value::Function(closure) if !beyond.is_empty() => {
-            let mut closure = copied_guarded_closure(ctx, &closure, node)?;
-            append_deferred_guards(ctx, &mut closure, beyond, node)?;
-            Value::Function(Rc::new(closure))
-        }
-        value => value,
-    };
-    if rest.is_empty() {
-        Ok(returned)
-    } else {
-        call_value(ctx, &returned, rest, node)
-    }
+    enter(closure.body, spots, &closure.captures, hidden)
 }
 
 /// `call_meanings` at the full price: every witness copied before

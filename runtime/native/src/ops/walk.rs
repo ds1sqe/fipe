@@ -246,10 +246,6 @@ pub fn ordering_of(value: &Value) -> Ordering {
 }
 
 /// Order by tag, a written `cmp` where a record's meaning has one.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one comparison walk with an arm per value pair, as the VM's"
-)]
 pub fn cmp(
     ctx: &Ctx,
     a: Value,
@@ -269,24 +265,7 @@ pub fn cmp(
             }
             Order::Pair(a, b) => (a, b),
         };
-        let children = |a: &[Value],
-                        b: &[Value],
-                        after: Ordering,
-                        work: &mut Vec<Order>| {
-            work.push(Order::Decided(after));
-            work.extend(
-                a.iter()
-                    .cloned()
-                    .zip(b.iter().cloned())
-                    .rev()
-                    .map(|(a, b)| Order::Pair(a, b)),
-            );
-        };
-        // The VM's order: a pack's written row, the resource pair, then
-        // two resources' written row.
-        if matches!(a, Value::Packed(_))
-            && written_row(ctx, member, &a, None, node)?.is_some()
-        {
+        if has_written_cmp(ctx, &a, &b, node)? {
             let answer = written(ctx, member, &a, vec![b], node)?;
             let ordering = ordering_of(&answer);
             if ordering != Ordering::Equal {
@@ -294,94 +273,124 @@ pub fn cmp(
             }
             continue;
         }
-        if ctx.charges
-            && priced::resource_pair(&a, &b, &ctx.tables(), node)?
-                == Some(false)
-        {
-            return Err(fail(
-                node,
-                Reason::Message(
-                    "different resource types have no intrinsic ordering"
-                        .into(),
-                ),
-            ));
-        }
-        if matches!((&a, &b), (Value::Resource(_), Value::Resource(_))) {
-            if written_row(ctx, member, &a, None, node)?.is_none() {
-                return Err(fail(
-                    node,
-                    Reason::Message(
-                        "resource has no intrinsic ordering".into(),
-                    ),
-                ));
-            }
-            let answer = written(ctx, member, &a, vec![b], node)?;
-            let ordering = ordering_of(&answer);
-            if ordering != Ordering::Equal {
-                return decided(ordering);
-            }
-            continue;
-        }
-        match (&a, &b) {
-            (Value::Record(x), Value::Record(y)) => {
-                if written_row(ctx, member, &a, None, node)?.is_some() {
-                    let answer = written(ctx, member, &a, vec![b], node)?;
-                    let ordering = ordering_of(&answer);
-                    if ordering != Ordering::Equal {
-                        return decided(ordering);
-                    }
-                    continue;
-                }
-                match x.constructor.cmp(&y.constructor) {
-                    Ordering::Equal => {
-                        children(
-                            &x.fields,
-                            &y.fields,
-                            Ordering::Equal,
-                            &mut work,
-                        );
-                    }
-                    ordering => return decided(ordering),
-                }
-            }
-            (Value::Seq(x), Value::Seq(y))
-            | (Value::Tuple(x), Value::Tuple(y)) => {
-                children(x, y, x.len().cmp(&y.len()), &mut work);
-            }
-            (Value::Packed(x), Value::Packed(y)) => {
-                let ordering = match (x.source_type(), y.source_type()) {
-                    (
-                        hir::Type::Meaning { index: a, .. },
-                        hir::Type::Meaning { index: b, .. },
-                    ) => a.cmp(b),
-                    (a, b) if dispatch::equal(a, b) => Ordering::Equal,
-                    _ => {
-                        return Err(fail(
-                            node,
-                            Reason::Message(
-                                "incompatible packed ordering types".into(),
-                            ),
-                        ))
-                    }
-                };
-                match ordering {
-                    Ordering::Equal => work.push(Order::Pair(
-                        x.value().clone(),
-                        y.value().clone(),
-                    )),
-                    ordering => return decided(ordering),
-                }
-            }
-
-            _ => {
-                let ordering = structural::cmp(&a, &b);
-                if ordering != Ordering::Equal {
-                    return decided(ordering);
-                }
-            }
+        let ordering = intrinsic_cmp(&mut work, &a, &b, node)?;
+        if ordering != Ordering::Equal {
+            return decided(ordering);
         }
     }
     decided(Ordering::Equal)
+}
+
+fn has_written_cmp(
+    ctx: &Ctx,
+    a: &Value,
+    b: &Value,
+    node: usize,
+) -> Result<bool, Faulted> {
+    let member = ctx.natives.members.cmp;
+    // The VM's order: a pack's written row, the resource pair, then
+    // two resources' written row.
+    if matches!(a, Value::Packed(_))
+        && written_row(ctx, member, a, None, node)?.is_some()
+    {
+        return Ok(true);
+    }
+    if ctx.charges
+        && priced::resource_pair(a, b, &ctx.tables(), node)? == Some(false)
+    {
+        return Err(fail(
+            node,
+            Reason::Message(
+                "different resource types have no intrinsic ordering".into(),
+            ),
+        ));
+    }
+    if matches!((a, b), (Value::Resource(_), Value::Resource(_))) {
+        if written_row(ctx, member, a, None, node)?.is_none() {
+            return Err(fail(
+                node,
+                Reason::Message("resource has no intrinsic ordering".into()),
+            ));
+        }
+        return Ok(true);
+    }
+    Ok(matches!((a, b), (Value::Record(_), Value::Record(_)))
+        && written_row(ctx, member, a, None, node)?.is_some())
+}
+
+fn intrinsic_cmp(
+    work: &mut Vec<Order>,
+    a: &Value,
+    b: &Value,
+    node: usize,
+) -> Result<Ordering, Faulted> {
+    match (a, b) {
+        (Value::Record(x), Value::Record(y)) => {
+            match x.constructor.cmp(&y.constructor) {
+                Ordering::Equal => {
+                    ordered_children(
+                        &x.fields,
+                        &y.fields,
+                        Ordering::Equal,
+                        work,
+                    );
+                }
+                ordering => return Ok(ordering),
+            }
+        }
+        (Value::Seq(x), Value::Seq(y)) | (Value::Tuple(x), Value::Tuple(y)) => {
+            ordered_children(x, y, x.len().cmp(&y.len()), work);
+        }
+        (Value::Packed(x), Value::Packed(y)) => {
+            return packed_cmp(work, x, y, node);
+        }
+        _ => return Ok(structural::cmp(a, b)),
+    }
+    Ok(Ordering::Equal)
+}
+
+fn packed_cmp(
+    work: &mut Vec<Order>,
+    x: &fipe_value::value::Packed,
+    y: &fipe_value::value::Packed,
+    node: usize,
+) -> Result<Ordering, Faulted> {
+    let ordering = match (x.source_type(), y.source_type()) {
+        (
+            hir::Type::Meaning { index: a, .. },
+            hir::Type::Meaning { index: b, .. },
+        ) => a.cmp(b),
+        (a, b) if dispatch::equal(a, b) => Ordering::Equal,
+        _ => {
+            return Err(fail(
+                node,
+                Reason::Message("incompatible packed ordering types".into()),
+            ))
+        }
+    };
+    match ordering {
+        Ordering::Equal => {
+            work.push(Order::Pair(x.value().clone(), y.value().clone()));
+        }
+        ordering => return Ok(ordering),
+    }
+    Ok(Ordering::Equal)
+}
+
+fn ordered_children(
+    a: &[Value],
+    b: &[Value],
+    after: Ordering,
+    work: &mut Vec<Order>,
+) {
+    work.push(Order::Decided(after));
+    work.extend(
+        a.iter()
+            .cloned()
+            .zip(b.iter().cloned())
+            .rev()
+            .map(|(a, b)| Order::Pair(a, b)),
+    );
 }
 
 enum Piece {
@@ -408,67 +417,94 @@ pub fn show(ctx: &Ctx, value: Value, node: usize) -> Result<Value, Faulted> {
         ) && written_row(ctx, member, &value, None, node)?.is_some()
         {
             let answer = written(ctx, member, &value, vec![], node)?;
-            let Value::Text(shown) = answer else {
-                unreachable!("show gives text")
-            };
-            if is_argument && shown.contains(' ') {
-                out.push('(');
-                out.push_str(&shown);
-                out.push(')');
-            } else {
-                out.push_str(&shown);
-            }
+            append_shown_return(&mut out, is_argument, answer);
             continue;
         }
-        match &value {
-            Value::Resource(_) => out.push_str("<resource>"),
-            Value::Record(record) => {
-                let parenthesize = is_argument && !record.fields.is_empty();
-                if parenthesize {
-                    work.push(Piece::Text(String::from(")")));
-                }
-                for field in record.fields.iter().rev() {
-                    work.push(Piece::Value(field.clone(), true));
-                    work.push(Piece::Text(String::from(" ")));
-                }
-                let tables = ctx.tables();
-                let meaning = &tables.meanings[record.meaning];
-                let label = meaning
-                    .constructors
-                    .get(record.constructor)
-                    .map_or(&meaning.label, |constructor| &constructor.label);
-                work.push(Piece::Text(label.clone()));
-                if parenthesize {
-                    work.push(Piece::Text(String::from("(")));
-                }
-            }
-            Value::Seq(parts) | Value::Tuple(parts) => {
-                let (open, close) = if matches!(value, Value::Seq(_)) {
-                    ("[", "]")
-                } else {
-                    ("(", ")")
-                };
-                work.push(Piece::Text(String::from(close)));
-                for (index, part) in parts.iter().enumerate().rev() {
-                    work.push(Piece::Value(part.clone(), false));
-                    if index > 0 {
-                        work.push(Piece::Text(String::from(", ")));
-                    }
-                }
-                work.push(Piece::Text(String::from(open)));
-            }
-            Value::Packed(packed) => {
-                work.push(Piece::Value(packed.value().clone(), is_argument));
-            }
-            Value::Int(_) | Value::Big(_) => out.push_str(&arith::show(&value)),
-            Value::F32(_) | Value::F64(_) => out.push_str(&float::show(&value)),
-            Value::Text(_) => out.push_str(&text::show(&value)),
-            Value::Unit | Value::Function(_) | Value::Meaning(_) => {
-                out.push_str(&structural::show(&value, &ctx.tables()));
-            }
-        }
+        show_intrinsic(&mut work, &mut out, ctx, &value, is_argument);
     }
     Ok(Value::text(&out))
+}
+
+fn append_shown_return(out: &mut String, is_argument: bool, answer: Value) {
+    let Value::Text(shown) = answer else {
+        unreachable!("show gives text")
+    };
+    if is_argument && shown.contains(' ') {
+        out.push('(');
+        out.push_str(&shown);
+        out.push(')');
+    } else {
+        out.push_str(&shown);
+    }
+}
+
+fn show_intrinsic(
+    work: &mut Vec<Piece>,
+    out: &mut String,
+    ctx: &Ctx,
+    value: &Value,
+    is_argument: bool,
+) {
+    match value {
+        Value::Resource(_) => out.push_str("<resource>"),
+        Value::Record(record) => {
+            record_pieces(work, record, is_argument, ctx);
+        }
+        Value::Seq(parts) | Value::Tuple(parts) => {
+            sequence_pieces(work, value, parts);
+        }
+        Value::Packed(packed) => {
+            work.push(Piece::Value(packed.value().clone(), is_argument));
+        }
+        Value::Int(_) | Value::Big(_) => out.push_str(&arith::show(value)),
+        Value::F32(_) | Value::F64(_) => out.push_str(&float::show(value)),
+        Value::Text(_) => out.push_str(&text::show(value)),
+        Value::Unit | Value::Function(_) | Value::Meaning(_) => {
+            out.push_str(&structural::show(value, &ctx.tables()));
+        }
+    }
+}
+
+fn record_pieces(
+    work: &mut Vec<Piece>,
+    record: &Record,
+    is_argument: bool,
+    ctx: &Ctx,
+) {
+    let parenthesize = is_argument && !record.fields.is_empty();
+    if parenthesize {
+        work.push(Piece::Text(String::from(")")));
+    }
+    for field in record.fields.iter().rev() {
+        work.push(Piece::Value(field.clone(), true));
+        work.push(Piece::Text(String::from(" ")));
+    }
+    let tables = ctx.tables();
+    let meaning = &tables.meanings[record.meaning];
+    let label = meaning
+        .constructors
+        .get(record.constructor)
+        .map_or(&meaning.label, |constructor| &constructor.label);
+    work.push(Piece::Text(label.clone()));
+    if parenthesize {
+        work.push(Piece::Text(String::from("(")));
+    }
+}
+
+fn sequence_pieces(work: &mut Vec<Piece>, value: &Value, parts: &[Value]) {
+    let (open, close) = if matches!(value, Value::Seq(_)) {
+        ("[", "]")
+    } else {
+        ("(", ")")
+    };
+    work.push(Piece::Text(String::from(close)));
+    for (index, part) in parts.iter().enumerate().rev() {
+        work.push(Piece::Value(part.clone(), false));
+        if index > 0 {
+            work.push(Piece::Text(String::from(", ")));
+        }
+    }
+    work.push(Piece::Text(String::from(open)));
 }
 
 /// A value under construction from its parts' defaults.
@@ -611,68 +647,16 @@ fn default(ctx: &Ctx, ty: hir::Type, node: usize) -> Result<Value, Faulted> {
             continue;
         }
         if let hir::Type::Meaning { index, arguments } = &ty.0[0] {
-            if let Some(call) = written_default(ctx, &ty.0[0], node)? {
-                let value = calls::invoke(ctx, call, node)?;
-                build.built.push(value);
-                continue;
+            if let Some(record) = meaning_default(
+                ctx,
+                &ty.0[0],
+                *index,
+                arguments,
+                &mut build.built,
+                node,
+            )? {
+                work.push(record);
             }
-            let prelude = &*ctx.prelude;
-            let known = [
-                prelude.integer,
-                prelude.f32,
-                prelude.f64,
-                prelude.string,
-                prelude.vec,
-                prelude.deque,
-                prelude.maybe,
-                prelude.bool,
-            ]
-            .contains(&Some(*index));
-            let tables = ctx.tables();
-            let meaning = tables.meanings.get(*index).ok_or_else(|| {
-                at(Reason::Message("invalid witness meaning".into()))
-            })?;
-            if known || meaning.constructors.len() != 1 {
-                let value = structural::default(&ty.0[0], &tables, prelude)
-                    .map_err(at)?;
-                build.built.push(value);
-                continue;
-            }
-            if meaning.resource {
-                return Err(at(Reason::Message(
-                    "resource has no intrinsic default".into(),
-                )));
-            }
-            let parts = meaning.constructors[0]
-                .fields
-                .iter()
-                .map(|field| {
-                    if ctx.charges {
-                        priced::copy(
-                            &tables,
-                            &field.ty,
-                            &meaning.parameters,
-                            arguments,
-                            node,
-                        )
-                    } else {
-                        Ok(dispatch::arguments(
-                            &field.ty,
-                            &meaning.parameters,
-                            arguments,
-                        ))
-                    }
-                })
-                .collect::<Result<_, _>>()?;
-            drop(tables);
-            work.push(Build {
-                shape: Shape::Record {
-                    meaning: *index,
-                    constructor: 0,
-                },
-                parts,
-                built: Vec::new(),
-            });
         } else {
             let value =
                 structural::default(&ty.0[0], &ctx.tables(), &ctx.prelude)
@@ -680,4 +664,77 @@ fn default(ctx: &Ctx, ty: hir::Type, node: usize) -> Result<Value, Faulted> {
             build.built.push(value);
         }
     }
+}
+
+fn meaning_default(
+    ctx: &Ctx,
+    ty: &hir::Type,
+    index: usize,
+    arguments: &[hir::Type],
+    built: &mut Vec<Value>,
+    node: usize,
+) -> Result<Option<Build>, Faulted> {
+    let at = |reason| fail(node, reason);
+    if let Some(call) = written_default(ctx, ty, node)? {
+        let value = calls::invoke(ctx, call, node)?;
+        built.push(value);
+        return Ok(None);
+    }
+    let prelude = &*ctx.prelude;
+    let known = [
+        prelude.integer,
+        prelude.f32,
+        prelude.f64,
+        prelude.string,
+        prelude.vec,
+        prelude.deque,
+        prelude.maybe,
+        prelude.bool,
+    ]
+    .contains(&Some(index));
+    let tables = ctx.tables();
+    let meaning = tables
+        .meanings
+        .get(index)
+        .ok_or_else(|| at(Reason::Message("invalid witness meaning".into())))?;
+    if known || meaning.constructors.len() != 1 {
+        let value = structural::default(ty, &tables, prelude).map_err(at)?;
+        built.push(value);
+        return Ok(None);
+    }
+    if meaning.resource {
+        return Err(at(Reason::Message(
+            "resource has no intrinsic default".into(),
+        )));
+    }
+    let parts = meaning.constructors[0]
+        .fields
+        .iter()
+        .map(|field| {
+            if ctx.charges {
+                priced::copy(
+                    &tables,
+                    &field.ty,
+                    &meaning.parameters,
+                    arguments,
+                    node,
+                )
+            } else {
+                Ok(dispatch::arguments(
+                    &field.ty,
+                    &meaning.parameters,
+                    arguments,
+                ))
+            }
+        })
+        .collect::<Result<_, _>>()?;
+    drop(tables);
+    Ok(Some(Build {
+        shape: Shape::Record {
+            meaning: index,
+            constructor: 0,
+        },
+        parts,
+        built: Vec::new(),
+    }))
 }

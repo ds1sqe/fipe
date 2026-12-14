@@ -313,10 +313,6 @@ pub fn unpack_borrowed<'a>(
     }
     Ok(true)
 }
-#[expect(
-    clippy::excessive_nesting,
-    reason = "nesting ratchet: restructure when this function is next changed"
-)]
 fn comparison_operands<'a>(
     count: usize,
     get: &impl Fn(usize) -> &'a Value,
@@ -332,79 +328,104 @@ fn comparison_operands<'a>(
     // An unopened opaque wrapper does not expose the source layout. Its
     // paired operand must still fit the same retained boundary and indices.
     if retained {
-        for index in 0..count {
-            let other = get(index);
-            if index == spot {
-                continue;
-            }
-            if matches!(other, Value::Packed(_)) {
-                let Some((opened, true)) =
-                    open_for(other, receiver, false, tables, prelude, work)?
-                else {
-                    return Err(Reason::Host(
-                        "packed comparison operand does not fit its wrapper"
-                            .into(),
-                    ));
-                };
-                replace(index, opened)?;
-            } else if !super::fits::retained_receiver(
-                other, receiver, false, tables, prelude, work,
-            )? {
-                return Err(Reason::Host(
-                    "comparison operand does not fit its wrapper".into(),
-                ));
-            }
+        return retained_operands(count, get, spot, receiver, context, replace);
+    }
+    comparison_sources(count, get, spot, tables, prelude, work)?;
+    for index in 0..count {
+        let other = get(index);
+        if index == spot {
+            continue;
         }
-    } else {
-        comparison_sources(count, get, spot, tables, prelude, work)?;
-        for index in 0..count {
-            let other = get(index);
-            if index == spot {
-                continue;
-            }
-            if resource_pair(value, other, tables, work)? == Some(false) {
-                return if eq {
-                    Ok(false)
-                } else {
-                    Err(Reason::Message(
-                        "different resource types have no intrinsic ordering"
-                            .into(),
-                    ))
-                };
-            }
-            if let Value::Packed(other_packed) = other {
-                if eq {
-                    if let Value::Packed(this) = value {
-                        if !typework::equal_current(
-                            this.source_type(),
-                            other_packed.source_type(),
-                            work,
-                        )? {
-                            return Ok(false);
-                        }
-                    }
-                }
-            }
-            let Some(opened) =
-                paired_operand(other, receiver, tables, prelude, work)?
-            else {
-                return if eq {
-                    Ok(false)
-                } else if matches!(other, Value::Packed(_)) {
-                    Err(Reason::Message("different structural sources have no intrinsic ordering".into()))
-                } else {
-                    Err(Reason::Message(
-                        "different sources have no intrinsic ordering".into(),
-                    ))
-                };
+        if resource_pair(value, other, tables, work)? == Some(false) {
+            return if eq {
+                Ok(false)
+            } else {
+                Err(Reason::Message(
+                    "different resource types have no intrinsic ordering"
+                        .into(),
+                ))
             };
-            if matches!(other, Value::Packed(_)) {
-                replace(index, opened)?;
+        }
+        if !packed_sources_match(value, other, eq, work)? {
+            return Ok(false);
+        }
+        let Some(opened) =
+            paired_operand(other, receiver, tables, prelude, work)?
+        else {
+            return if eq {
+                Ok(false)
+            } else if matches!(other, Value::Packed(_)) {
+                Err(Reason::Message(
+                    "different structural sources have no intrinsic ordering"
+                        .into(),
+                ))
+            } else {
+                Err(Reason::Message(
+                    "different sources have no intrinsic ordering".into(),
+                ))
+            };
+        };
+        if matches!(other, Value::Packed(_)) {
+            replace(index, opened)?;
+        }
+    }
+    Ok(true)
+}
+
+fn retained_operands<'a>(
+    count: usize,
+    get: &impl Fn(usize) -> &'a Value,
+    spot: usize,
+    receiver: &hir::Type,
+    context: (&hir::Tables, &Prelude, &Work),
+    replace: &mut impl FnMut(usize, &'a Value) -> Result<(), Reason>,
+) -> Result<bool, Reason> {
+    let (tables, prelude, work) = context;
+    for index in 0..count {
+        let other = get(index);
+        if index == spot {
+            continue;
+        }
+        if matches!(other, Value::Packed(_)) {
+            let Some((opened, true)) =
+                open_for(other, receiver, false, tables, prelude, work)?
+            else {
+                return Err(Reason::Host(
+                    "packed comparison operand does not fit its wrapper".into(),
+                ));
+            };
+            replace(index, opened)?;
+        } else if !super::fits::retained_receiver(
+            other, receiver, false, tables, prelude, work,
+        )? {
+            return Err(Reason::Host(
+                "comparison operand does not fit its wrapper".into(),
+            ));
+        }
+    }
+    Ok(true)
+}
+
+fn packed_sources_match(
+    value: &Value,
+    other: &Value,
+    eq: bool,
+    work: &Work,
+) -> Result<bool, Reason> {
+    if let Value::Packed(other_packed) = other {
+        if eq {
+            if let Value::Packed(this) = value {
+                return typework::equal_current(
+                    this.source_type(),
+                    other_packed.source_type(),
+                    work,
+                );
             }
         }
     }
     Ok(true)
 }
+
 /// One non-retained paired operand against the selected receiver: a package
 /// opens to that receiver's source, anything else must fit it. `None` is the
 /// intrinsic mismatch, where `eq` answers false and `cmp` faults.
