@@ -28,9 +28,9 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/calls.rs` | `backend/vm/src/vm/drive.rs` | `5810c0e6e9f474d7` | what an invocation runs |
 | `src/ops/calls.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | a host call and its reply, with the `with` environment and the main lines kept; a module's init body before the main |
 | `src/ops/calls/rows.rs` | `backend/vm/src/vm/calls/rows.rs` | `ef93cec6755817b3` | dispatch, receiver adapters, selected rows and definition invocation |
-| `src/ops/calls/rows.rs` | `backend/vm/src/vm/pending.rs` | `8d74857bcaf9386a` | supplied targets and caller result |
+| `src/ops/calls/rows.rs` | `backend/vm/src/vm/pending/invoke.rs` | `f9d9b74b07d7ae83` | supplied targets and caller result |
 | `src/ops/calls/values.rs` | `backend/vm/src/vm/calls/values.rs` | `d4aef8cc6c4727a5` | receiver admission, eval/apply and ordered guard admission, partial/beyond transfers |
-| `src/ops/calls/values.rs` | `backend/vm/src/vm/pending.rs` | `8d74857bcaf9386a` | lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
+| `src/ops/calls/values.rs` | `backend/vm/src/vm/pending.rs` | `8cfc01f408225369` | lazy source-owner/index guard selection and ordered current-argument updates; synchronous instead of resumed frames |
 | `src/ops/calls/callables.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged iterative semantic C/closure meanings and raw predicate Type materialization: Read/Finish, substitution, limbs, Session modes and guarded partial roots |
 | `src/ops/calls/callables.rs` | `backend/vm/src/vm/resource.rs` | `c915f930a34a9ee2` | guarded closure copies and the choice of how to copy each closure meaning |
 | `src/ops/mod.rs` | `backend/vm/src/vm.rs` | `d2b2ad0333292e80` | a Fault at a node; a frame's witnesses substituted in a type |
@@ -41,8 +41,9 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/dispatch.rs` | `program/hir/src/hir/owned.rs` | `8a2b316b4a4fa597` | iterative destruction and structural equality of owned types |
 | `src/ops/walk.rs` | `backend/vm/src/vm/walk.rs` | `f868c64aede44046` | the `eq`, `cmp` and `show` walks by tag, a written member where met |
 | `src/ops/walk.rs` | `backend/vm/src/vm/defaults.rs` | `57469807dfde86b6` | the default of a type, a written `default` where met |
-| `src/ops/walk.rs` | `backend/vm/src/vm/pending.rs` | `8d74857bcaf9386a` | a written row by a type or a value's tag, and its call |
-| `src/ops/higher.rs` | `backend/vm/src/vm/pending.rs` | `8d74857bcaf9386a` | *rewritten*: `map`, `fold`, `filter`, `sum` (its `add` row by the result type) |
+| `src/ops/walk.rs` | `backend/vm/src/vm/pending/invoke.rs` | `f9d9b74b07d7ae83` | a written row by a type or a value's tag, and its call |
+| `src/ops/higher.rs` | `backend/vm/src/vm/pending.rs` | `8cfc01f408225369` | *rewritten*: `map`, `fold`, `filter` |
+| `src/ops/higher.rs` | `backend/vm/src/vm/pending/sum.rs` | `8aac65e1743a936d` | *rewritten*: `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `backend/vm/src/vm/order.rs` | `de852092a5a2aaf5` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/predicates.rs` | `aa15afb07caf1a34` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
 | `src/ops/predicates.rs` | `program/value/src/value/typework.rs` | `be2e367451b151a7` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
@@ -522,3 +523,22 @@ The VM's `defer_apply` selects guards beyond the body's arity before
 keeps that order, enters the body synchronously and applies deferred
 guards and remaining arguments to its result. The callable and predicate
 type copies used through `calls.rs` now live in `calls/callables.rs`.
+
+## Pending native calls review (2026-12-14)
+
+The VM keeps the returned values in `Pending::step` while a state
+reserves space before consuming its answer. Native calls complete
+synchronously. The `Native::Then` arm in `immediate.rs` calls `call_value`
+directly where `then_step` starts a call and later forwards its result.
+The native `higher::map`, `higher::fold` and `higher::filter` loops or
+iterators combine the VM constructors with `Map::step`, `Fold::step`
+and `Filter::step`, respectively. They apply callbacks in input order.
+
+In `pending/sum.rs`, `Pending::sum` and `Sum::step` correspond to
+`higher::sum`. Both select written addition by the result type and use
+`zero_of` for a written zero. The member lookup and supplied targets in
+`pending/invoke.rs` correspond to `walk::written_row`, `walk::member_call`
+and the supplied row functions in `calls/rows.rs`. The guard jobs,
+`Arguments` and `apply_step` stay in `pending.rs`. Native `calls/values.rs`
+checks current arguments in order and applies deferred guards and
+remaining arguments after the body returns.

@@ -107,6 +107,14 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../../../backend/vm/src/vm/pending.rs"),
     ),
     (
+        "backend/vm/src/vm/pending/sum.rs",
+        include_str!("../../../backend/vm/src/vm/pending/sum.rs"),
+    ),
+    (
+        "backend/vm/src/vm/pending/invoke.rs",
+        include_str!("../../../backend/vm/src/vm/pending/invoke.rs"),
+    ),
+    (
         "backend/vm/src/vm/predicates.rs",
         include_str!("../../../backend/vm/src/vm/predicates.rs"),
     ),
