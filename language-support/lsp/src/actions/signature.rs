@@ -7,7 +7,7 @@ use lsp_types::{
     SignatureInformation,
 };
 
-use super::complete::{command, spot_details};
+use super::spots::{command, spot_details};
 use crate::analysis::Analysis;
 use crate::loader::Host;
 
