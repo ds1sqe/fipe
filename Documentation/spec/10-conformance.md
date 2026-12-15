@@ -111,7 +111,7 @@ resource execution on that backend.
 | --- | --- |
 | Contextual modifier/raw spans/joins, ordinary names | `tests/parse/items.rs::resource_modifier_is_contextual_and_keeps_original_byte_spans`; Tree-sitter `resource_headers_match_core_flags_and_name_spans` |
 | Trusted declaration origin; main/Session/query/File refusal | `tests/decl.rs::resource_registration_is_a_trusted_host_api_and_is_atomic`; Session `resource_markers_in_main_session_query_and_files_are_not_host_registration` |
-| No automatic Codec or data constructor; explicit Host operations and Packet preserved | `tests/check/casts.rs::resource_types_exclude_automatic_codec_and_data_construction`, `resource_host_written_constructor_full_check` |
+| No automatic Codec or data constructor; explicit Host operations and Packet preserved | `tests/check/casts/resources.rs::resource_types_exclude_automatic_codec_and_data_construction`, `tests/check/casts/host.rs::resource_host_written_constructor_full_check` |
 | Exact generic/context identity, typed containers, opaque hiding refusal | VM `resource_pending_generic_arguments_and_typed_containers`, `resource_fresh_tables_reject_same_name_and_slot`, `resource_cannot_hide_in_opaque_data` |
 | Frozen input/reply and direct/stepped refusal before later effects | VM `resource_direct_and_stepped_input_gate_module_init_and_preserve_alias`, `resource_stepped_reply_admits_exact_alias_and_refuses_before_later_effect`, `resource_reply_uses_frozen_fields_and_frozen_error_site` |
 | NEW composite issuance, caller-only generic arguments and checked Packed association | VM `resource_projection_generic_envelope_factory_uses_only_pending_witness`, `resource_projection_fresh_packed_factory_has_no_seed_witness` |
@@ -138,8 +138,9 @@ tests:
 | `N<T>{Leaf(value:T),Next(value:N<Vec<T>>)}` at `N<Integer>` | `resource_recursion_conformance_ordinary_depths_and_shape_negatives`: replies at depths 0, 1 and 2 retain exact values. Wrong scalar, constructor index, field count, recursive child and instantiated leaf each refuse with Host Fault. |
 | `N<T>{Leaf(value:T),Next(value:N<Rd<T>>)}` at `N<Integer>` | `resource_recursion_conformance_concrete_nested_alias_and_scalar_negative`: one actual `acquire` issues `Rd<Integer>`; a later `get` admits `Next(Leaf(alias))` retaining the identical Resource Rc. A scalar stand-in refuses in a separate run. No acquisition replay or fresh nested-factory claim follows. |
 
-Both oracles live in `tests/vm/resources.rs`. They are finite public boundary
-observations, not an arbitrary-depth normalization or cyclic-value test.
+Both oracles live in `tests/vm/resources/recursive_replies.rs`. They are finite
+public boundary observations, not an arbitrary-depth normalization or
+cyclic-value test.
 
 The following controls already have qualified executable owners and are
 reused, not new pending language requirements:
