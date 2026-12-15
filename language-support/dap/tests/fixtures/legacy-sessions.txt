@@ -92,9 +92,9 @@
 {"command":"configurationDone","message":"no program is launched","request_seq":3,"seq":3,"success":false,"type":"response"}
 ## std-env
 {"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
-{"command":"launch","message":"${DIR}/env.fipe does not check: 2 diagnostics, the first at 1:5: unknown module","request_seq":2,"seq":2,"success":false,"type":"response"}
+{"command":"launch","message":"${DIR}/env.fipe does not check: 2 diagnostics, the first at 1:5: error[RES012] resolve.unknown-module: unknown module","request_seq":2,"seq":2,"success":false,"type":"response"}
 {"command":"configurationDone","message":"no program is launched","request_seq":3,"seq":3,"success":false,"type":"response"}
 ## null
 {"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
-{"command":"launch","message":"${DIR}/env.fipe does not check: 2 diagnostics, the first at 1:5: unknown module","request_seq":2,"seq":2,"success":false,"type":"response"}
+{"command":"launch","message":"${DIR}/env.fipe does not check: 2 diagnostics, the first at 1:5: error[RES012] resolve.unknown-module: unknown module","request_seq":2,"seq":2,"success":false,"type":"response"}
 {"command":"configurationDone","message":"no program is launched","request_seq":3,"seq":3,"success":false,"type":"response"}

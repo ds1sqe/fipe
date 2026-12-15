@@ -375,7 +375,12 @@ impl<H> Repl<H> {
                 ast::CallStyle::Space => "one tuple argument",
                 ast::CallStyle::Parenthesized => "an argument list",
             };
-            located("", &text, warning.span, &format!("warning: written as {reading}; both readings bind; write double parentheses to keep the tuple"), out);
+            let label = warning.entry().label();
+            let message = format!(
+                "{label}: written as {reading}; both readings bind; \
+                 write double parentheses to keep the tuple"
+            );
+            located("", &text, warning.span, &message, out);
         }
         for diagnostic in report.diagnostics() {
             self.diagnostic(diagnostic, &report, &text, out);

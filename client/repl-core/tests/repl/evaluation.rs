@@ -22,7 +22,7 @@ fn a_rejected_entry_defines_nothing() {
     let text = written(test_feed(&mut repl, b"\n"));
     assert!(
         text.starts_with(
-            "1:5: no meaning reads all literal forms: Whole, Text\n"
+            "1:5: error[TYP013] type.no-common-meaning: no meaning reads all literal forms: Whole, Text\n"
         ),
         "{text}"
     );

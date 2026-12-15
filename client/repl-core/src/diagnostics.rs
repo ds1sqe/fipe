@@ -1,10 +1,6 @@
 //! Locating and rendering diagnostics, refusals and runtime faults.
 
-use crate::{
-    host_path,
-    render::{self, Context},
-    Outs, Repl,
-};
+use crate::{host_path, render::Context, Outs, Repl};
 use alloc::{format, string::String};
 use core::fmt::Write as _;
 use fipe_admit::admit::{CheckedReport, PrepareError};
@@ -56,109 +52,60 @@ impl<H> Repl<H> {
         line: &str,
         out: &mut Outs,
     ) {
-        let at = Context {
-            source: self.session.source(),
-            line,
-        };
-        match diagnostic {
-            Diagnostic::Syntax(error) => {
-                let reason = render::syntax(error.reason);
-                located("", line, error.span, &reason, out);
-            }
-            Diagnostic::Resolve(error) => {
-                let mut reason = render::resolve(&error.reason, &at);
-                let word = line.get(error.span.start..error.span.end);
-                if matches!(
-                    error.reason,
-                    resolve::Reason::UnknownName | resolve::Reason::UnknownType
-                ) && word.is_some_and(|word| self.session.withdrawn(word))
-                {
-                    let word = word.unwrap_or_default();
-                    reason = format!(
-                        "{reason}: the line that bound `{word}` was withdrawn; give it again"
-                    );
-                }
-                located("", line, error.span, &reason, out);
-            }
-            Diagnostic::Type(error) => {
-                let mut reason = render::infer(&error.reason);
-                if matches!(error.reason, infer::Reason::Mismatch { .. })
-                    && unbound_word(report, error.span)
-                {
-                    let word = line
-                        .get(error.span.start..error.span.end)
-                        .unwrap_or_default();
-                    let _ = write!(
-                        reason,
-                        "; `{word}` is text here: no name `{word}` is bound"
-                    );
-                }
-                if error.reason == infer::Reason::LiteralApplied {
-                    let word = line
-                        .get(error.span.start..error.span.end)
-                        .unwrap_or_default();
-                    reason = format!("{reason}: `{word}` is an operand here");
-                    if !word.is_empty()
-                        && !word.chars().any(char::is_alphanumeric)
-                    {
-                        reason.push_str(
-                            ", not an operator; the arithmetic operators are `+ - * / %`",
-                        );
+        let (origin, span, mut reason) = diagnostic.diagnostic();
+        if let Diagnostic::Resolve(error)
+        | Diagnostic::FileResolve { error, .. } = diagnostic
+        {
+            if let resolve::Reason::Duplicate { first } = error.reason {
+                let at = if let Origin::File(stem) = &origin {
+                    Context {
+                        source: "",
+                        line: self.shown(stem).unwrap_or_default(),
                     }
-                }
-                located("", line, error.span, &reason, out);
-            }
-            Diagnostic::File { stem, error } => {
-                let text = self.shown(stem).unwrap_or_default();
-                let path = format!("{}:", self.path(stem));
-                let reason = render::syntax(error.reason);
-                located(&path, text, error.span, &reason, out);
-            }
-            Diagnostic::FileResolve { stem, error } => {
-                let text = self.shown(stem).unwrap_or_default();
-                let path = format!("{}:", self.path(stem));
-                let at = Context {
-                    source: "",
-                    line: text,
+                } else {
+                    Context {
+                        source: self.session.source(),
+                        line,
+                    }
                 };
-                let reason = render::resolve(&error.reason, &at);
-                located(&path, text, error.span, &reason, out);
-            }
-            Diagnostic::FileType { stem, error } => {
-                let text = self.shown(stem).unwrap_or_default();
-                let path = format!("{}:", self.path(stem));
-                let reason = render::infer(&error.reason);
-                located(&path, text, error.span, &reason, out);
-            }
-            Diagnostic::Compile {
-                origin,
-                span,
-                what,
-                reason,
-            } => {
-                self.compile_diagnostic(
-                    origin,
-                    *span,
-                    &render::compile(what, reason),
-                    line,
-                    out,
-                );
+                let _ = write!(reason, ": first defined at {}", at.site(first));
             }
         }
-    }
-
-    fn compile_diagnostic(
-        &self,
-        origin: &resolve::Origin,
-        span: Span,
-        reason: &str,
-        line: &str,
-        out: &mut Outs,
-    ) {
-        match origin {
-            Origin::This => located("", line, span, reason, out),
+        if let Diagnostic::Resolve(error) = diagnostic {
+            let word = line.get(span.start..span.end);
+            if matches!(
+                error.reason,
+                resolve::Reason::UnknownName | resolve::Reason::UnknownType
+            ) && word.is_some_and(|word| self.session.withdrawn(word))
+            {
+                let word = word.unwrap_or_default();
+                let _ = write!(reason, ": the line that bound `{word}` was withdrawn; give it again");
+            }
+        }
+        if let Diagnostic::Type(error) = diagnostic {
+            let word = line.get(span.start..span.end).unwrap_or_default();
+            if matches!(error.reason, infer::Reason::Mismatch { .. })
+                && unbound_word(report, span)
+            {
+                let _ = write!(
+                    reason,
+                    "; `{word}` is text here: no name `{word}` is bound"
+                );
+            }
+            if error.reason == infer::Reason::LiteralApplied {
+                let _ = write!(reason, ": `{word}` is an operand here");
+                if !word.is_empty() && !word.chars().any(char::is_alphanumeric)
+                {
+                    reason.push_str(
+                        ", not an operator; the arithmetic operators are `+ - * / %`",
+                    );
+                }
+            }
+        }
+        match &origin {
+            Origin::This => located("", line, span, &reason, out),
             Origin::Line(_) => {
-                located("", self.session.source(), span, reason, out);
+                located("", self.session.source(), span, &reason, out);
             }
             Origin::File(stem) => {
                 let path = format!("{}:", self.path(stem));
@@ -166,18 +113,18 @@ impl<H> Repl<H> {
                     &path,
                     self.shown(stem).unwrap_or_default(),
                     span,
-                    reason,
+                    &reason,
                     out,
                 );
             }
             Origin::Prelude | Origin::Commands | Origin::Host(_) => {
-                let name = match origin {
+                let name = match &origin {
                     Origin::Host(name) => name.as_str(),
                     Origin::Prelude => "prelude",
                     _ => "commands",
                 };
                 if let Some((path, source)) = self.source_of(name) {
-                    located(&format!("{path}:"), source, span, reason, out);
+                    located(&format!("{path}:"), source, span, &reason, out);
                 } else {
                     out.write(
                         format!("{name}: {reason} (source unavailable)\n")

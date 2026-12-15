@@ -75,7 +75,7 @@ fn exact_selection_outcomes_continue_and_normal_commands_do_not_execute() {
         "Bool false",
         "non-Bool",
         "final expression",
-        "syntax:",
+        "error[SYN002] syntax.expected: ",
         "unclosed test fence",
     ] {
         assert!(out(&output).contains(message), "{}", out(&output));
@@ -85,6 +85,30 @@ fn exact_selection_outcomes_continue_and_normal_commands_do_not_execute() {
     assert!(!f.0.join("illustrative").exists());
     f.file("zero.fipe", "## ```fipe\n## False\n## ```\nTrue\n");
     assert_run(&f, &["test", "zero.fipe"], 0, "0 passed; 0 failed; 0 tests");
+}
+#[test]
+fn each_fragment_error_has_its_own_label_and_location() {
+    let f = Fixture::new();
+    f.file("many.fipe", &doc("missing == absent"));
+    let output = f.run(&["test", "many.fipe"]);
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "FAIL many.fipe:1:4\n\
+         many.fipe:2:4: error[RES003] resolve.unknown-name: unknown name\n\
+         many.fipe:2:15: error[RES003] resolve.unknown-name: unknown name\n"
+    );
+}
+#[test]
+fn combined_source_parse_errors_point_into_the_fragment() {
+    let f = Fixture::new();
+    // The fragment's leading module docs lose their owner after the binding.
+    f.file("combined.fipe", &(doc("## Fragment\n\nTrue") + "\nx = 1\n"));
+    assert_run(
+        &f,
+        &["test", "combined.fipe"],
+        1,
+        "combined.fipe:4:4: error[SYN015] syntax.unattached-doc: doc has no owner",
+    );
 }
 #[test]
 fn original_nominal_owner_private_helper_alias_and_supplemental_imports() {

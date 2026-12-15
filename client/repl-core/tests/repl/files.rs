@@ -55,7 +55,7 @@ fn load_takes_a_stem_or_a_path() {
     let outs = test_feed(&mut repl, b":load ./x/y.fipe\n");
     let id = file_request(&outs, "./x/y.fipe");
     let text = written(test_file(&mut repl, &id, "./x/y.fipe", None).unwrap());
-    assert!(text.starts_with("1:5: unknown module\nuse y\n"), "{text}");
+    assert!(text.starts_with("1:5: error[RES012] resolve.unknown-module: unknown module\nuse y\n"), "{text}");
     let outs = test_feed(&mut repl, b":load shapes.fipe\n");
     file_request(&outs, "shapes.fipe");
 }
@@ -87,7 +87,7 @@ fn a_file_diagnostic_is_located_in_its_file() {
     );
     assert_eq!(
         text,
-        "bad.fipe:2:9: no meaning reads all literal forms: Whole, Text\n\
+        "bad.fipe:2:9: error[TYP013] type.no-common-meaning: no meaning reads all literal forms: Whole, Text\n\
          pub g = 1 + \"a\"\n        ^^^^^^^\nfipe> "
     );
 }
@@ -122,7 +122,7 @@ fn an_absent_file_is_an_unknown_module() {
         written(test_file(&mut repl, &id, "missing.fipe", None).unwrap());
     assert_eq!(
         text,
-        "1:5: unknown module\nuse missing\n    ^^^^^^^\nfipe> "
+        "1:5: error[RES012] resolve.unknown-module: unknown module\nuse missing\n    ^^^^^^^\nfipe> "
     );
 }
 
@@ -161,7 +161,7 @@ fn two_types_of_one_name_are_printed_with_their_modules() {
     let text = written(test_feed(&mut repl, b"next (Prime \"x\")\n\n"));
     assert_eq!(
         text,
-        "1:7: expected primes.Prime, found session[2].Prime\n\
+        "1:7: error[TYP004] type.mismatch: expected primes.Prime, found session[2].Prime\n\
          next (Prime \"x\")\n      ^^^^^^^^^\nfipe> "
     );
 }
@@ -178,7 +178,7 @@ fn the_identity_and_literal_smokes() {
         written(test_feed(&mut repl, b"p = Prime 7\n\nnext (p.n + 2)\n\n"));
     assert_eq!(
         text,
-        "1:7: expected Prime, found Integer\n\
+        "1:7: error[TYP004] type.mismatch: expected Prime, found Integer\n\
          next (p.n + 2)\n      ^^^^^^^\nfipe> "
     );
 }

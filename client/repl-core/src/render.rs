@@ -1,5 +1,4 @@
-//! Diagnostic reasons in words, one function per reason enum; types
-//! print through their `Display`, never `Debug`.
+//! Render values, faults, names and checks for the session.
 
 use alloc::{
     format,
@@ -8,8 +7,7 @@ use alloc::{
 use core::fmt::Write as _;
 use fipe_base::token::{Source, Span};
 use fipe_hir::hir;
-use fipe_parse::parse;
-use fipe_semantic::{decl, infer, resolve, typed};
+use fipe_semantic::{decl, resolve, typed};
 use fipe_value::value::{structural, Reason, Value};
 
 /// A value in the language's spelling (`6`, `Just 2`, `[1, 2]`, `"a"`,
@@ -33,7 +31,7 @@ pub struct Context<'a> {
 
 impl Context<'_> {
     /// An accepted line by its number, or `line:col` in the entry.
-    fn site(&self, span: Span) -> String {
+    pub fn site(&self, span: Span) -> String {
         if span.start < self.source.len() {
             let before = self.source.get(..span.start).unwrap_or_default();
             format!("line {}", before.matches("\n\n").count() + 1)
@@ -43,23 +41,6 @@ impl Context<'_> {
             format!("{line}:{col}")
         }
     }
-}
-
-pub fn syntax(reason: parse::Reason) -> String {
-    reason.to_string()
-}
-
-pub fn resolve(reason: &resolve::Reason, at: &Context) -> String {
-    match reason {
-        resolve::Reason::Duplicate { first } => {
-            format!("{reason}: first defined at {}", at.site(*first))
-        }
-        other => other.to_string(),
-    }
-}
-
-pub fn infer(reason: &infer::Reason) -> String {
-    reason.to_string()
 }
 
 /// A host declaration file's reason; `text` is that file.
@@ -165,9 +146,4 @@ pub fn settled(
         &line[..open],
         settled.value
     )
-}
-
-/// A compile-time evaluation that refuted its test or Faulted.
-pub fn compile(what: &fipe_check::check::Evaluated, reason: &Reason) -> String {
-    what.describe(reason)
 }

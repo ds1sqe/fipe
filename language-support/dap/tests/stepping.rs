@@ -522,7 +522,7 @@ fn a_launch_that_does_not_check_says_where_in_words() {
     let message = response["message"].as_str().unwrap();
     assert!(
         message.contains(
-            "does not check: 1 diagnostic, the first at 1:5: unknown name"
+            "does not check: 1 diagnostic, the first at 1:5: error[RES003] resolve.unknown-name: unknown name"
         ),
         "{message}"
     );

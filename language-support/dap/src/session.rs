@@ -15,7 +15,7 @@ use fipe_admit::admit::{
     PrepareError, ProducerLimits, RunBound, RunError,
 };
 use fipe_ast::ast;
-use fipe_base::token::{Source, Span};
+use fipe_base::token::Source;
 use fipe_check::check;
 use fipe_host::{Environment, SourceProfile, TimeGroups};
 use fipe_host_runner::{Graph, PrepareProfile};
@@ -729,56 +729,15 @@ fn admission_words(error: &RunError) -> String {
 /// A check error in words: where it is and the pipeline crates' own words
 /// for what it is.
 fn describe(error: &check::Error, files: &Files) -> String {
-    let at = |origin: &Origin, span: Span| {
-        let Some((name, text)) = files.source(origin) else {
-            return String::from("diagnostic source unavailable");
-        };
-        let (line, column) = Source::new(text).line_col(span.start);
-        if *origin == Origin::This {
-            format!("at {line}:{column}")
-        } else {
-            format!("in {name} at {line}:{column}")
-        }
+    let (origin, span, message) = error.diagnostic();
+    let Some((name, text)) = files.source(&origin) else {
+        return format!("diagnostic source unavailable: {message}");
     };
-    match error {
-        check::Error::Syntax(error) => {
-            format!("{}: {}", at(&Origin::This, error.span), error.reason)
-        }
-        check::Error::Resolve(error) => {
-            format!("{}: {}", at(&Origin::This, error.span), error.reason)
-        }
-        check::Error::Type(error) => {
-            format!("{}: {}", at(&Origin::This, error.span), error.reason)
-        }
-        check::Error::File { stem, error } => {
-            format!(
-                "{}: {}",
-                at(&Origin::File(stem.clone()), error.span),
-                error.reason
-            )
-        }
-        check::Error::FileResolve { stem, error } => {
-            format!(
-                "{}: {}",
-                at(&Origin::File(stem.clone()), error.span),
-                error.reason
-            )
-        }
-        check::Error::FileType { stem, error } => {
-            format!(
-                "{}: {}",
-                at(&Origin::File(stem.clone()), error.span),
-                error.reason
-            )
-        }
-        check::Error::Compile {
-            origin,
-            span,
-            what,
-            reason,
-        } => {
-            format!("{}: {}", at(origin, *span), what.describe(reason))
-        }
+    let (line, column) = Source::new(text).line_col(span.start);
+    if origin == Origin::This {
+        format!("at {line}:{column}: {message}")
+    } else {
+        format!("in {name} at {line}:{column}: {message}")
     }
 }
 

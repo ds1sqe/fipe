@@ -330,62 +330,29 @@ impl Case<'_> {
         }
     }
 
-    fn diagnostic(
+    fn diagnostics(
         &self,
         graph: &Graph,
-        error: &check::Error,
+        errors: impl IntoIterator<Item = check::Error>,
         boundary: Option<usize>,
     ) -> String {
-        let (origin, span, message) = match error {
-            check::Error::Syntax(error) => {
-                (Origin::This, error.span, error.reason.to_string())
-            }
-            check::Error::Resolve(error) => {
-                (Origin::This, error.span, error.reason.to_string())
-            }
-            check::Error::Type(error) => {
-                (Origin::This, error.span, error.reason.to_string())
-            }
-            check::Error::File { stem, error } => (
-                Origin::File(stem.clone()),
-                error.span,
-                error.reason.to_string(),
-            ),
-            check::Error::FileResolve { stem, error } => (
-                Origin::File(stem.clone()),
-                error.span,
-                error.reason.to_string(),
-            ),
-            check::Error::FileType { stem, error } => (
-                Origin::File(stem.clone()),
-                error.span,
-                error.reason.to_string(),
-            ),
-            check::Error::Compile {
-                origin,
-                span,
-                what,
-                reason,
-            } => (origin.clone(), *span, what.describe(reason)),
-        };
-        self.message(graph, &origin, span, boundary, &message)
+        errors
+            .into_iter()
+            .map(|error| {
+                let (origin, span, message) = error.diagnostic();
+                self.message(graph, &origin, span, boundary, &message)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn execute(&self, options: &Options) -> Result<(), Failure> {
         let fragment = parse::parse(lex::lex(self.code)).map_err(|errors| {
-            errors
-                .iter()
-                .map(|error| {
-                    self.message(
-                        self.graph,
-                        &Origin::This,
-                        error.span,
-                        None,
-                        &format!("syntax: {}", error.reason),
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
+            self.diagnostics(
+                self.graph,
+                errors.into_iter().map(check::Error::Syntax),
+                None,
+            )
         })?;
         let final_span = final_expression(&fragment)
             .ok_or("test needs a final expression (empty or setup only)")?;
@@ -416,19 +383,11 @@ impl Case<'_> {
             let source = format!("{}\n\n{}", self.file.text(), self.code);
             let boundary = self.file.text().len() + 2;
             combined = parse::parse(lex::lex(&source)).map_err(|errors| {
-                errors
-                    .iter()
-                    .map(|error| {
-                        self.message(
-                            &graph,
-                            &Origin::This,
-                            error.span,
-                            Some(boundary),
-                            &format!("syntax: {}", error.reason),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                self.diagnostics(
+                    &graph,
+                    errors.into_iter().map(check::Error::Syntax),
+                    Some(boundary),
+                )
             })?;
             (
                 Context::Entry {
@@ -441,12 +400,12 @@ impl Case<'_> {
         };
         let checked = check_fragment(&graph, context, options.compile_budget)
             .map_err(|error| match error {
-            ContextError::Diagnostics(errors) => errors
-                .iter()
-                .map(|error| self.diagnostic(&graph, error, boundary))
-                .collect::<Vec<_>>()
-                .join("\n"),
-            error => format!("invalid test context: {error:?}"),
+            ContextError::Diagnostics(errors) => {
+                self.diagnostics(&graph, errors, boundary)
+            }
+            ContextError::MissingOwner(_) | ContextError::Boundary => {
+                format!("invalid test context: {error:?}")
+            }
         })?;
         self.drive(&graph, &checked, final_span, boundary, options)
     }

@@ -13,7 +13,12 @@ fn a_load_whose_module_faults_is_withdrawn_and_asks_again() {
     );
     assert!(text.contains("the result is not finite"), "{text}");
     let text = written(test_feed(&mut repl, b"m.a\n\n"));
-    assert!(text.starts_with("1:1: unknown name"), "{text}");
+    assert!(
+        text.starts_with(
+            "1:1: error[RES003] resolve.unknown-name: unknown name"
+        ),
+        "{text}"
+    );
     let outs = test_feed(&mut repl, b":load m\n");
     let id = file_request(&outs, "m.fipe");
     assert_eq!(
@@ -54,7 +59,7 @@ fn a_line_whose_run_faults_is_withdrawn() {
     assert!(text.contains("stop"), "{text}");
     assert_eq!(
         written(test_feed(&mut repl, b"x + 1\n\n")),
-        "1:1: unknown name: the line that bound `x` was withdrawn; give it again\nx + 1\n^\nfipe> "
+        "1:1: error[RES003] resolve.unknown-name: unknown name: the line that bound `x` was withdrawn; give it again\nx + 1\n^\nfipe> "
     );
     assert_eq!(
         written(test_feed(&mut repl, b"x = 1\n\nx + 1\n\n")),
@@ -73,12 +78,17 @@ fn a_name_of_a_withdrawn_line_says_why_it_is_unknown() {
     let text = written(test_feed(&mut repl, b"x + 1.0\n\n"));
     assert!(
         text.starts_with(
-            "1:1: unknown name: the line that bound `x` was withdrawn; give it again\n"
+            "1:1: error[RES003] resolve.unknown-name: unknown name: the line that bound `x` was withdrawn; give it again\n"
         ),
         "{text}"
     );
     let text = written(test_feed(&mut repl, b"y + 1.0\n\n"));
-    assert!(text.starts_with("1:1: unknown name\n"), "{text}");
+    assert!(
+        text.starts_with(
+            "1:1: error[RES003] resolve.unknown-name: unknown name\n"
+        ),
+        "{text}"
+    );
 }
 
 #[test]

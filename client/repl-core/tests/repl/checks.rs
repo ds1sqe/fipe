@@ -146,7 +146,7 @@ fn global_checks_name_their_functions_with_local_positions() {
 fn timing_diagnostic_names_the_impure_input() {
     let text = written(test_feed(&mut Repl::new(), b":t Compile (sin 1.0)\n"));
     assert!(
-        text.contains("1:10: timing requires compile; input `sin` is not pure"),
+        text.contains("1:10: error[TYP042] type.limit: timing requires compile; input `sin` is not pure"),
         "{text}"
     );
     assert!(text.contains("         ^^^"), "{text}");
@@ -196,7 +196,7 @@ fn a_named_test_on_an_exact_value_is_proved_at_compile_time() {
     );
     assert_eq!(
         written(test_feed(&mut repl, b"q: Prime = 8\n\n")),
-        "1:4: refuted entry against Prime: 8\nq: Prime = 8\n   ^^^^^\nfipe> "
+        "1:4: error[CHK005] check.refuted: refuted entry against Prime: 8\nq: Prime = 8\n   ^^^^^\nfipe> "
     );
     assert_eq!(
         written(test_feed(&mut repl, b"n: U8 & Prime = 13\n\n")),
@@ -235,7 +235,7 @@ impl Mask: Literal {\n    literal = {\n        Whole { value, radix: 2, digits: 
     );
     assert_eq!(
         written(test_feed(&mut repl, b"k: Mask = 15\n\n")),
-        "1:11: the literal Faults reading Mask: a Mask is written as eight \
+        "1:11: error[CHK009] check.message: the literal Faults reading Mask: a Mask is written as eight \
          binary digits\nk: Mask = 15\n          ^^\nfipe> "
     );
 }
@@ -257,7 +257,7 @@ fn a_compile_demand_is_shown_exact() {
     );
     assert_eq!(
         written(test_feed(&mut repl, b"z = Compile (1 / ([0] | head))\n\n")),
-        "1:18: the value demanded at compile time Faults: division by zero\n\
+        "1:18: error[CHK002] check.divide-by-zero: the value demanded at compile time Faults: division by zero\n\
          z = Compile (1 / ([0] | head))\n                 ^^^^^^^^^^^^\nfipe> "
     );
 }
@@ -270,7 +270,7 @@ impl Pos: Sequence<Integer> { sequence = xs => if (xs | head) > 0 { Self (xs | h
     assert_eq!(written(test_feed(&mut repl, pos)), "fipe> ");
     assert_eq!(
         written(test_feed(&mut repl, b"p: Pos = [0]\n\n")),
-        "1:10: the sequence of Pos Faults on this bracket: not positive\n\
+        "1:10: error[CHK009] check.message: the sequence of Pos Faults on this bracket: not positive\n\
          p: Pos = [0]\n         ^^^\nfipe> "
     );
     assert_eq!(

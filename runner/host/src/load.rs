@@ -587,25 +587,9 @@ fn diagnostic(
     files: &[File],
     profile: SourceProfile,
 ) -> Diagnostic {
-    use check::Error;
     use resolve::Origin;
 
-    let entry = error.entry();
-    let (span, message) = match error {
-        Error::Syntax(e) | Error::File { error: e, .. } => {
-            (e.span, labelled(entry, &e.reason))
-        }
-        Error::Resolve(e) | Error::FileResolve { error: e, .. } => {
-            (e.span, labelled(entry, &e.reason))
-        }
-        Error::Type(e) | Error::FileType { error: e, .. } => {
-            (e.span, labelled(entry, &e.reason))
-        }
-        Error::Compile {
-            span, what, reason, ..
-        } => (*span, labelled(entry, &what.describe(reason))),
-    };
-
+    let (origin, span, message) = error.diagnostic();
     let host = |name: &str, message: String| {
         // As for a Fault in an unknown namespace, use offset zero
         // when the host has no source for this name.
@@ -616,29 +600,21 @@ fn diagnostic(
             .map_or("", |(_, source)| source);
         located(Path::new(&format!("{name}.fipe")), source, span, message)
     };
-    let stem = match error {
-        Error::Syntax(_) | Error::Resolve(_) | Error::Type(_) => {
+    let stem = match &origin {
+        Origin::This | Origin::Line(_) => {
             return located(path, text, span, message);
         }
-        Error::File { stem, .. }
-        | Error::FileResolve { stem, .. }
-        | Error::FileType { stem, .. } => stem,
-        Error::Compile { origin, .. } => match origin {
-            Origin::File(stem) => stem,
-            Origin::Prelude => {
-                return located(
-                    Path::new("prelude.fipe"),
-                    decl::prelude_source(),
-                    span,
-                    message,
-                );
-            }
-            Origin::Commands => return host("commands", message),
-            Origin::Host(name) => return host(name, message),
-            Origin::This | Origin::Line(_) => {
-                return located(path, text, span, message);
-            }
-        },
+        Origin::File(stem) => stem,
+        Origin::Prelude => {
+            return located(
+                Path::new("prelude.fipe"),
+                decl::prelude_source(),
+                span,
+                message,
+            );
+        }
+        Origin::Commands => return host("commands", message),
+        Origin::Host(name) => return host(name, message),
     };
     if let Some(file) = files.iter().find(|file| file.stem == *stem) {
         return located(&file.path, &file.text, span, message);

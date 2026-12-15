@@ -11,7 +11,7 @@ fn a_local_resolves_to_its_site() {
 #[test]
 fn a_diagnostic_underlines_its_span() {
     let text = written(test_feed(&mut Repl::new(), b"nope 1\n\n"));
-    assert_eq!(text, "1:1: unknown name\nnope 1\n^^^^\nfipe> ");
+    assert_eq!(text, "1:1: error[RES003] resolve.unknown-name: unknown name\nnope 1\n^^^^\nfipe> ");
 }
 
 #[test]
@@ -19,7 +19,7 @@ fn a_duplicate_in_one_entry_names_its_first_site() {
     let text = written(test_feed(&mut Repl::new(), b"type B { C,\n  C }\n\n"));
     assert_eq!(
         text,
-        "2:3: already defined: first defined at 1:10\n  C }\n  ^\nfipe> "
+        "2:3: error[RES009] resolve.duplicate: already defined: first defined at 1:10\n  C }\n  ^\nfipe> "
     );
 }
 
@@ -27,13 +27,19 @@ fn a_duplicate_in_one_entry_names_its_first_site() {
 fn an_ambiguity_names_its_class() {
     let text = written(test_feed(&mut Repl::new(), b"[] == []\n\n"));
     let line = text.lines().next().unwrap();
-    assert_eq!(line, "1:4: ambiguous: `Eq` on an unknown type");
+    assert_eq!(
+        line,
+        "1:4: error[TYP043] type.ambiguous: ambiguous: `Eq` on an unknown type"
+    );
 }
 
 #[test]
 fn a_syntax_error_names_what_it_expected_in_words() {
     let text = written(test_feed(&mut Repl::new(), b"q = (1 ]\n\n"));
-    assert!(text.starts_with("1:8: expected )\n"), "{text}");
+    assert!(
+        text.starts_with("1:8: error[SYN002] syntax.expected: expected )\n"),
+        "{text}"
+    );
     assert!(!text.contains("Symbol"), "{text}");
 }
 
@@ -42,7 +48,7 @@ fn a_mismatch_prints_types_by_display() {
     let text = written(test_feed(&mut Repl::new(), b"n = 1\n\nn + \"a\"\n\n"));
     assert_eq!(
         text,
-        "1:5: expected Integer, found String\nn + \"a\"\n    ^^^\nfipe> "
+        "1:5: error[TYP004] type.mismatch: expected Integer, found String\nn + \"a\"\n    ^^^\nfipe> "
     );
 }
 
@@ -51,7 +57,10 @@ fn a_diagnostic_past_column_65535_underlines_without_a_panic() {
     let line = format!("{}nope\n\n", " ".repeat(70_000));
     let text = written(test_feed(&mut Repl::new(), line.as_bytes()));
     let rows: Vec<&str> = text.lines().collect();
-    assert_eq!(rows[0], "1:70001: unknown name");
+    assert_eq!(
+        rows[0],
+        "1:70001: error[RES003] resolve.unknown-name: unknown name"
+    );
     assert_eq!(rows[2], format!("{}^^^^", " ".repeat(70_000)));
 }
 
@@ -60,7 +69,7 @@ fn a_lowercase_numeric_type_earns_its_hint() {
     let text = written(test_feed(&mut Repl::new(), b"x: i64 = 1\n\n"));
     assert_eq!(
         text,
-        "1:4: numeric types are uppercase: write `I64`\n\
+        "1:4: error[RES023] resolve.numeric-name: numeric types are uppercase: write `I64`\n\
          x: i64 = 1\n   ^^^\nfipe> "
     );
 }
@@ -82,7 +91,7 @@ fn container_types_warnings_and_conversion_hint_are_visible() {
     let text = written(test_feed(&mut Repl::new(), b"xs = [1, 2, 3]\n:t xs ++ [4, 5]\ng = x (y = 0) => x\n\ng (1, 2)\n\ntotal: Vec<Integer> -> Integer = xs => xs | sum\n\ntotal -xs xs\n\n"));
     assert!(text.contains("[Integer; 5]"), "{text}");
     assert!(
-        text.contains("warning: written as one tuple argument"),
+        text.contains("warning[WRN001] warning.ambiguous-call: written as one tuple argument"),
         "{text}"
     );
     assert!(text.contains("to<Vec<Integer>>"), "{text}");

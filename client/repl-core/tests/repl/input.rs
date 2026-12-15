@@ -13,7 +13,7 @@ fn a_partial_line_waits_for_its_end_or_a_flush() {
     assert_eq!(test_feed(&mut repl, b"nope"), []);
     assert_eq!(
         written(test_flush(&mut repl)),
-        "1:1: unknown name\nnope\n^^^^\n"
+        "1:1: error[RES003] resolve.unknown-name: unknown name\nnope\n^^^^\n"
     );
     assert_eq!(test_flush(&mut repl), []);
 }
@@ -76,7 +76,10 @@ fn a_blank_line_inside_a_bracket_stays_in_the_entry() {
     assert_eq!(written(test_feed(&mut repl, b"w = (1\n")), "....> ");
     assert_eq!(written(test_feed(&mut repl, b"\n")), "....> ");
     let text = written(test_feed(&mut repl, b"]\n\n"));
-    assert!(text.starts_with("3:1: expected "), "{text}");
+    assert!(
+        text.starts_with("3:1: error[SYN002] syntax.expected: expected "),
+        "{text}"
+    );
     assert!(text.contains("\n]\n^\n"), "{text}");
     assert!(text.ends_with("fipe> "), "{text}");
     // End of input submits an entry whatever it has open.
@@ -141,7 +144,7 @@ fn entries_are_independent_of_read_boundaries() {
     assert_eq!(whole, lines);
     assert!(
         whole.starts_with(
-            "1:5: no meaning reads all literal forms: Whole, Text\n"
+            "1:5: error[TYP013] type.no-common-meaning: no meaning reads all literal forms: Whole, Text\n"
         ),
         "{whole}"
     );
@@ -158,10 +161,19 @@ fn a_complete_query_finishes_before_a_later_leading_operator() {
 #[test]
 fn a_command_or_a_blank_line_ends_the_entry_a_comment_does_not() {
     for (input, at) in [
-        ("x = 1\n:t\n+ 2\n\n", "1:1: expected "),
-        ("x = 1\n\n\n+ 2\n\n", "1:1: expected "),
+        (
+            "x = 1\n:t\n+ 2\n\n",
+            "1:1: error[SYN002] syntax.expected: expected ",
+        ),
+        (
+            "x = 1\n\n\n+ 2\n\n",
+            "1:1: error[SYN002] syntax.expected: expected ",
+        ),
         // A comment line is the entry's text, blank to the grammar.
-        ("x = 1\n# note\n+ 2\n\n", "3:1: expected "),
+        (
+            "x = 1\n# note\n+ 2\n\n",
+            "3:1: error[SYN002] syntax.expected: expected ",
+        ),
     ] {
         let text = written(test_feed(&mut Repl::new(), input.as_bytes()));
         assert!(text.contains(at), "{input:?}: {text}");
@@ -172,7 +184,10 @@ fn a_command_or_a_blank_line_ends_the_entry_a_comment_does_not() {
     let id = file_request(&outs, "k.fipe");
     written(test_file(&mut repl, &id, "k.fipe", Some("pub k = 1\n")).unwrap());
     let text = written(test_feed(&mut repl, b"+ 2\n\n"));
-    assert!(text.starts_with("1:1: expected "), "{text}");
+    assert!(
+        text.starts_with("1:1: error[SYN002] syntax.expected: expected "),
+        "{text}"
+    );
 }
 
 #[test]

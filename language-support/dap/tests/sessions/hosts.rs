@@ -175,6 +175,26 @@ fn profile_launch_arguments_are_refused_before_any_effect() {
 }
 
 #[test]
+fn each_profile_labels_the_first_check_error() {
+    let program = scratch("check-errors").join("many.fipe");
+    std::fs::write(&program, "missing == absent\n").unwrap();
+    for profile in ["legacy", "standard", "none"] {
+        let (response, _) = refused_launch(
+            json!({ "program": program, "hostProfile": profile }),
+        );
+        assert_eq!(
+            response["message"],
+            format!(
+                "{} does not check: 2 diagnostics, the first at 1:1: \
+                 error[RES003] resolve.unknown-name: unknown name",
+                program.display()
+            ),
+            "{profile}"
+        );
+    }
+}
+
+#[test]
 fn a_none_launch_does_not_check_use_std_env() {
     let dir = scratch("none-env");
     let program = dir.join("env.fipe");
