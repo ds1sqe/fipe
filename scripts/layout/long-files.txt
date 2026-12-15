@@ -16,7 +16,6 @@
 6094 tests/four_paths.rs
 1393 tests/import_context.rs
 1437 tests/interface_correspondence.rs
-1834 tests/limits.rs
 2617 tests/mir.rs
 1104 tests/resolve.rs
 6037 tests/session.rs
