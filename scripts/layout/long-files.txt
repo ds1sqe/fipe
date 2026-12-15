@@ -23,5 +23,4 @@
 2617 tests/mir.rs
 1104 tests/resolve.rs
 6037 tests/session.rs
-4688 tests/vm/dispatch.rs
 4999 tests/vm/resources.rs

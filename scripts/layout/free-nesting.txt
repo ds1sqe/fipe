@@ -35,10 +35,10 @@ tests/mir/names.rs locals
 tests/mir/walk.rs check_program
 tests/parameter_documentation.rs inline_header_docs_keep_physical_blank_boundaries_after_every_pipe
 tests/parse/recovery.rs malformed_short_combinations_terminate_with_valid_diagnostic_spans
-tests/vm/dispatch.rs assert_inherited_program_runtime
-tests/vm/dispatch.rs assert_intermediate_access_snapshot
-tests/vm/dispatch.rs local_inherited_predicates_keep_host_nominal_arguments_before_effects
-tests/vm/dispatch.rs reentry_inputs
+tests/vm/dispatch/default_snapshots.rs assert_intermediate_access_snapshot
+tests/vm/dispatch/inherited_predicates.rs assert_inherited_program_runtime
+tests/vm/dispatch/inherited_predicates.rs local_inherited_predicates_keep_host_nominal_arguments_before_effects
+tests/vm/dispatch/reentry.rs reentry_inputs
 tests/vm/entries/declared_rows.rs declared_row_partial_input_refuses_before_saved_and_host_operation
 tests/vm/entries/external_members.rs run_external_provider_case
 tests/vm/entries/fold_copy.rs observe_fold_copy_entry
