@@ -468,6 +468,14 @@ fn yaml_flow_keys_scalars_and_located_unsupported_features() {
 }
 
 #[test]
+fn input_limit_precedes_work_limit() {
+    Harness::new().yes(
+        "x",
+        "(yaml.parse (yaml.ParseLimits 0 1 1 1 0) input) == (Err (yaml.ParseError yaml.InputLimit 0 1 1))",
+    );
+}
+
+#[test]
 fn independent_inclusive_limits_and_callback_envelopes() {
     let mut h = Harness::new();
 
