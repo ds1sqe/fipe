@@ -1,7 +1,7 @@
 //! The envelope format: the sources an executable built under a library
 //! profile carries, their check, and the fingerprint that seals them.
 use super::{
-    bytes, executable, fnv, number, parsed, parsed_files, transported, Error,
+    bytes, fnv, number, parsed, parsed_files, transported, CheckSources, Error,
     Reader, SourceProfile,
 };
 #[cfg(doc)]
@@ -50,7 +50,7 @@ impl Envelope {
         main: &str,
         files: Vec<(String, String)>,
     ) -> Result<(Self, Executable), String> {
-        Self::new_in(profile, main, files, None)
+        Self::new_in(profile, main, files, None, None)
     }
 
     /// As [`Self::new_checked`], its check reusing and filling `store`,
@@ -64,13 +64,14 @@ impl Envelope {
         files: Vec<(String, String)>,
         store: &dyn Store,
     ) -> Result<(Self, Executable), String> {
-        Self::new_in(profile, main, files, Some(store))
+        Self::new_in(profile, main, files, None, Some(store))
     }
 
-    fn new_in(
+    pub(super) fn new_in(
         profile: SourceProfile,
         main: &str,
         files: Vec<(String, String)>,
+        home: Option<&str>,
         store: Option<&dyn Store>,
     ) -> Result<(Self, Executable), String> {
         let prepared = profile
@@ -104,7 +105,7 @@ impl Envelope {
             files,
             fingerprint: 0,
         };
-        let (code, program) = envelope.checked(store)?;
+        let (code, program) = envelope.checked(home, store)?;
         envelope.fingerprint = envelope.seal(program);
         Ok((envelope, code))
     }
@@ -124,7 +125,7 @@ impl Envelope {
     /// Declarations or a library that do not prepare, a source
     /// diagnostic, or a located native transport refusal.
     pub fn compile_checked(&self) -> Result<Executable, String> {
-        self.checked(None).map(|(code, _)| code)
+        self.checked(None, None).map(|(code, _)| code)
     }
 
     /// The checked code, reusing `store`'s entries when there is one, so
@@ -132,6 +133,7 @@ impl Envelope {
     /// the join it emits.
     pub(super) fn checked(
         &self,
+        home: Option<&str>,
         store: Option<&dyn Store>,
     ) -> Result<(Executable, u64), String> {
         let (files, options) = (self.files.clone(), check::Options::default());
@@ -146,7 +148,7 @@ impl Envelope {
                     self.roots.iter().map(String::as_str).collect();
                 let report = Executable::check_bound_script_cached(
                     &self.main,
-                    "",
+                    home.unwrap_or_default(),
                     files,
                     &sources,
                     &roots,
@@ -166,7 +168,7 @@ impl Envelope {
             }
             None => Executable::check_prepared_script(
                 &self.main,
-                "",
+                home.unwrap_or_default(),
                 files,
                 &self.prepared()?,
                 options,
@@ -174,8 +176,8 @@ impl Envelope {
                 limits,
             ),
         };
-        let code = executable(report)?;
-        let fingerprint = transported(&code, || self.standalone())?;
+        let code = self.check_sources().executable(report)?;
+        let fingerprint = transported(&code, || self.standalone_at(home))?;
         Ok((code, fingerprint))
     }
 
@@ -185,6 +187,13 @@ impl Envelope {
     /// # Errors
     /// As [`Self::compile_checked`], without the transport check.
     pub fn standalone(&self) -> Result<Standalone, String> {
+        self.standalone_at(None)
+    }
+
+    pub(super) fn standalone_at(
+        &self,
+        home: Option<&str>,
+    ) -> Result<Standalone, String> {
         let prepared = self.prepared()?;
         let module = parsed("main", &self.main)?;
         let files = parsed_files(&self.files)?;
@@ -193,9 +202,18 @@ impl Envelope {
             &prepared,
             &files,
             check::Options::default(),
-            None,
+            home,
         )
-        .map_err(|errors| format!("main: {errors:?}"))
+        .map_err(|errors| self.check_sources().diagnostics(&errors))
+    }
+
+    fn check_sources(&self) -> CheckSources<'_> {
+        CheckSources {
+            main: &self.main,
+            host: &self.declarations,
+            files: &self.files,
+            prepared: &self.prepared,
+        }
     }
 
     fn prepared(&self) -> Result<library::Prepared, String> {

@@ -143,3 +143,22 @@ fn envelope_round_trips_and_decode_refuses_malformed_bytes() {
         );
     }
 }
+
+#[test]
+fn a_compile_fault_is_located_in_its_prepared_source() {
+    let (mut envelope, _) =
+        Envelope::new_checked(SourceProfile::None, "42", vec![]).unwrap();
+    let (_, text, _) = envelope
+        .prepared
+        .iter_mut()
+        .find(|(name, _, _)| name == "std")
+        .unwrap();
+    text.push_str("\n\npub boom: Integer -> Integer = n => fault \"bad\"\n");
+    let line = text.lines().count();
+    envelope.main = "use std\nx: Integer = Compile (std.boom 3)\nx\n".into();
+    let expected = format!(
+        "std:{line}:37: error[CHK009] check.message: the value demanded at compile time Faults: bad"
+    );
+    assert_eq!(envelope.compile_checked().err().as_ref(), Some(&expected));
+    assert_eq!(envelope.standalone().err().as_ref(), Some(&expected));
+}

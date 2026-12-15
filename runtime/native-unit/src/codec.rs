@@ -22,14 +22,17 @@ pub use embedded::{
 pub use envelope::{Envelope, ENVELOPE_MAGIC};
 use fipe_admit::admit::{self, Executable, Limits, Store};
 use fipe_ast::ast;
-use fipe_base::token::Span;
+use fipe_base::token::{Source, Span};
 use fipe_check::check::{self, NativeRoute, Standalone};
 use fipe_embed::embed::Request;
 pub use fipe_host::SourceProfile;
 use fipe_lex::lex::lex;
 use fipe_mir::mir::{self, Program};
 use fipe_parse::parse::parse;
-use fipe_semantic::decl::Declarations;
+use fipe_semantic::{
+    decl::{self, Declarations},
+    resolve::Origin,
+};
 use fipe_value::value::Value;
 use fipe_vm::vm::Fault;
 use std::{fmt, rc::Rc};
@@ -269,7 +272,7 @@ impl Unit {
         host: Vec<(String, String)>,
         files: Vec<(String, String)>,
     ) -> Result<(Self, Executable), String> {
-        Self::new_in(main, host, files, None)
+        Self::new_in(main, host, files, None, None)
     }
 
     /// As [`Self::new_checked`], its check reusing and filling `store`,
@@ -283,17 +286,18 @@ impl Unit {
         files: Vec<(String, String)>,
         store: &dyn Store,
     ) -> Result<(Self, Executable), String> {
-        Self::new_in(main, host, files, Some(store))
+        Self::new_in(main, host, files, None, Some(store))
     }
 
     fn new_in(
         main: &str,
         host: Vec<(String, String)>,
         files: Vec<(String, String)>,
+        home: Option<&str>,
         store: Option<&dyn Store>,
     ) -> Result<(Self, Executable), String> {
         let mut unit = Self::from_sources(main, host, files);
-        let (code, fingerprint) = unit.checked(store)?;
+        let (code, fingerprint) = unit.checked(home, store)?;
         unit.fingerprint = fingerprint;
         Ok((unit, code))
     }
@@ -331,13 +335,14 @@ impl Unit {
     /// # Errors
     /// A source diagnostic or a located native transport refusal.
     pub fn compile_checked(&self) -> Result<Executable, String> {
-        self.checked(None).map(|(code, _)| code)
+        self.checked(None, None).map(|(code, _)| code)
     }
 
     /// The checked code, reusing `store`'s entries when there is one, and
     /// the fingerprint of the join it emits.
     fn checked(
         &self,
+        home: Option<&str>,
         store: Option<&dyn Store>,
     ) -> Result<(Executable, u64), String> {
         let (declarations, main) = self.declarations()?;
@@ -347,7 +352,7 @@ impl Unit {
         let report = match store {
             Some(store) => Executable::check_script_cached(
                 main,
-                "",
+                home.unwrap_or_default(),
                 files,
                 &declarations,
                 options,
@@ -357,7 +362,7 @@ impl Unit {
             ),
             None => Executable::check_script(
                 main,
-                "",
+                home.unwrap_or_default(),
                 files,
                 &declarations,
                 options,
@@ -365,8 +370,8 @@ impl Unit {
                 limits,
             ),
         };
-        let code = executable(report)?;
-        let fingerprint = transported(&code, || self.standalone())?;
+        let code = self.check_sources(main).executable(report)?;
+        let fingerprint = transported(&code, || self.standalone_at(home))?;
         Ok((code, fingerprint))
     }
 
@@ -376,6 +381,10 @@ impl Unit {
     /// # Errors
     /// A source diagnostic.
     pub fn standalone(&self) -> Result<Standalone, String> {
+        self.standalone_at(None)
+    }
+
+    fn standalone_at(&self, home: Option<&str>) -> Result<Standalone, String> {
         let (declarations, main) = self.declarations()?;
         let module = parsed("main", main)?;
         let files = parsed_files(&self.files)?;
@@ -384,9 +393,18 @@ impl Unit {
             &declarations,
             &files,
             check::Options::default(),
-            None,
+            home,
         )
-        .map_err(|errors| format!("main: {errors:?}"))
+        .map_err(|errors| self.check_sources(main).diagnostics(&errors))
+    }
+
+    fn check_sources<'a>(&'a self, main: &'a str) -> CheckSources<'a> {
+        CheckSources {
+            main,
+            host: &self.sources,
+            files: &self.files,
+            prepared: &[],
+        }
     }
 
     fn declarations(&self) -> Result<(Declarations, &str), String> {
@@ -441,21 +459,94 @@ impl Unit {
     }
 }
 
-/// The code of a checked script, or its diagnostics as `main: ...`.
-fn executable(
-    report: Result<admit::CheckedReport, admit::PrepareError>,
-) -> Result<Executable, String> {
-    let report = report.map_err(|error| format!("main: {error:?}"))?;
-    if !report.diagnostics().is_empty() {
-        return Err(format!("main: {:?}", report.diagnostics()));
+/// The source map for a check, keeping file and host namespaces distinct.
+struct CheckSources<'a> {
+    main: &'a str,
+    host: &'a [(String, String)],
+    files: &'a [(String, String)],
+    prepared: &'a [(String, String, Vec<String>)],
+}
+
+impl CheckSources<'_> {
+    fn executable(
+        &self,
+        report: Result<admit::CheckedReport, admit::PrepareError>,
+    ) -> Result<Executable, String> {
+        let report = report.map_err(|error| format!("main: {error:?}"))?;
+        if !report.diagnostics().is_empty() {
+            return Err(self.diagnostics(report.diagnostics()));
+        }
+        report
+            .into_executable()
+            .ok_or_else(|| String::from("main: no executable"))
     }
-    report
-        .into_executable()
-        .ok_or_else(|| String::from("main: no executable"))
+
+    fn diagnostics(&self, errors: &[check::Error]) -> String {
+        errors
+            .iter()
+            .map(|error| {
+                let (origin, span, message) = error.diagnostic();
+                let (name, text) = self.source(&origin);
+                located(name, text, span, &message)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn source<'a>(&self, origin: &'a Origin) -> (&'a str, Option<&str>) {
+        let host = |key: &str| {
+            self.host
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, text)| text.as_str())
+        };
+        match origin {
+            Origin::This | Origin::Line(_) => ("main", Some(self.main)),
+            Origin::Prelude => ("prelude", Some(decl::prelude_source())),
+            Origin::Commands => ("commands", host("commands")),
+            Origin::Host(name) => (name, host(name)),
+            Origin::File(stem) => {
+                let text = self
+                    .files
+                    .iter()
+                    .find(|(name, _)| name == stem)
+                    .map(|(_, text)| text)
+                    .or_else(|| {
+                        self.prepared
+                            .iter()
+                            .find(|(name, _, _)| name == stem)
+                            .map(|(_, text, _)| text)
+                    });
+                (stem, text.map(String::as_str))
+            }
+        }
+    }
+}
+
+fn located(
+    name: &str,
+    text: Option<&str>,
+    span: Span,
+    message: &str,
+) -> String {
+    let Some(text) = text else {
+        return format!("{name}: {message}");
+    };
+    let (line, column) = Source::new(text).line_col(span.start);
+    format!("{name}:{line}:{column}: {message}")
 }
 
 fn parsed(name: &str, text: &str) -> Result<ast::Module, String> {
-    parse(lex(text)).map_err(|errors| format!("{name}: {errors:?}"))
+    parse(lex(text)).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|e| {
+                let (_, span, message) = check::Error::Syntax(e).diagnostic();
+                located(name, Some(text), span, &message)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
 }
 
 fn parsed_files(

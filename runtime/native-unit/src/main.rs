@@ -9,7 +9,7 @@
 //! its check, which startup reuses.
 
 use fipe_codegen_x64_elf::{elf, host_declarations, link, lower};
-use fipe_native::codec::{self, NativeInput, Recorded, Unit};
+use fipe_native::codec::{NativeInput, Unit};
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
@@ -84,10 +84,7 @@ fn build(build: &Build) -> Result<(), String> {
             Ok((stem.to_string_lossy().into_owned(), read(path)?))
         })
         .collect::<Result<_, String>>()?;
-    let recorded = Recorded::default();
-    let (unit, input) = Unit::new_cached(&main, host, files, &recorded)?;
-    let legacy = codec::SourceProfile::Legacy;
-    let carried = codec::embedded(&unit.encode(), legacy, recorded);
+    let (carried, input) = Unit::build(&build.source, &main, host, files)?;
     let object = input
         .with_native_transport(|program| lower::object(program, &carried))?;
     let bytes = elf::write(&object).map_err(|error| error.to_string())?;

@@ -6,8 +6,11 @@ use super::{
 };
 use fipe_admit::admit::{Executable, Store};
 use fipe_host_runner::PrepareProfile;
+use fipe_lex::lex::lex;
 use fipe_mir::mir::Program;
-use std::collections::BTreeMap;
+use fipe_parse::parse::parse;
+use fipe_semantic::resolve;
+use std::{collections::BTreeMap, path::Path};
 
 /// The first eight bytes of an executable's [`embedded`] bytes.
 ///
@@ -42,10 +45,110 @@ impl Store for Embedded<'_> {
     fn put(&self, _: &str, _: &[u8]) {}
 }
 
+impl Unit {
+    /// Check a file entry and return its embedded bytes and native code.
+    /// The stem of `path` anchors `self.child` in the supplied file modules.
+    ///
+    /// # Errors
+    /// As [`Self::new_cached`].
+    ///
+    /// ```
+    /// use fipe_native::codec::{Unit, rebuild};
+    /// let files = vec![("app.child".into(), "pub n = 8".into())];
+    /// let (bytes, _) = Unit::build("app.fipe".as_ref(),
+    ///     "use self.child\nchild.n", vec![], files).unwrap();
+    /// assert!(rebuild(&bytes).is_ok());
+    /// ```
+    pub fn build(
+        path: &Path,
+        main: &str,
+        host: Vec<(String, String)>,
+        files: Vec<(String, String)>,
+    ) -> Result<(Vec<u8>, Executable), String> {
+        build(path, main, SourceProfile::Legacy, |home, store| {
+            let (unit, code) =
+                Self::new_in(main, host, files, home, Some(store))?;
+            Ok((unit.encode(), code))
+        })
+    }
+}
+
+impl Envelope {
+    /// As [`Unit::build`] for a library profile.
+    ///
+    /// # Errors
+    /// As [`Self::new_cached`].
+    ///
+    /// ```
+    /// use fipe_native::codec::{Envelope, SourceProfile, rebuild};
+    /// let files = vec![("app.child".into(), "pub n = 8".into())];
+    /// let (bytes, _) = Envelope::build("app.fipe".as_ref(), SourceProfile::None,
+    ///     "use self.child\nchild.n", files).unwrap();
+    /// assert!(rebuild(&bytes).is_ok());
+    /// ```
+    pub fn build(
+        path: &Path,
+        profile: SourceProfile,
+        main: &str,
+        files: Vec<(String, String)>,
+    ) -> Result<(Vec<u8>, Executable), String> {
+        build(path, main, profile, |home, store| {
+            let (envelope, code) =
+                Self::new_in(profile, main, files, home, Some(store))?;
+            Ok((envelope.encode(), code))
+        })
+    }
+}
+
+// A home precedes the unit or envelope inside the cache framing. The
+// second word is an impossible source count even if a unit's fingerprint
+// happens to match the first word.
+const HOME_MAGIC: &[u8] = b"\0fipdir\x01\xff\xff\xff\xff\xff\xff\xff\xff";
+
+fn build(
+    path: &Path,
+    main: &str,
+    profile: SourceProfile,
+    check: impl FnOnce(
+        Option<&str>,
+        &Recorded,
+    ) -> Result<(Vec<u8>, Executable), String>,
+) -> Result<(Vec<u8>, Executable), String> {
+    // Only explicit child imports depend on the entry stem. Keep the
+    // existing cache key and bytes for all other scripts. The check
+    // below owns diagnostics, including syntax errors.
+    let children = parse(lex(main)).is_ok_and(|module| {
+        resolve::imported_modules(&module)
+            .iter()
+            .any(|(root, _)| root.starts_with("self."))
+    });
+    let home = children
+        .then(|| path.file_stem().unwrap_or_default().to_string_lossy());
+    let recorded = Recorded::default();
+    let (mut inner, code) = check(home.as_deref(), &recorded)?;
+    if let Some(home) = home {
+        let mut named = HOME_MAGIC.to_vec();
+        bytes(&mut named, home.as_bytes());
+        named.extend(inner);
+        inner = named;
+    }
+    Ok((embedded(&inner, profile, recorded), code))
+}
+
+fn split_home(bytes: &[u8]) -> Result<(Option<String>, &[u8]), String> {
+    let Some(rest) = bytes.strip_prefix(HOME_MAGIC) else {
+        return Ok((None, bytes));
+    };
+    let mut input = Reader(rest);
+    let home = input.text().map_err(|error| error.to_string())?;
+    Ok((Some(home), input.0))
+}
+
 /// The bytes an executable carries with cache entries.
 ///
-/// After [`ENTRIES_MAGIC`] comes `inner`, the encoding of a unit or
-/// envelope. The named cache entries follow, including those in
+/// After [`ENTRIES_MAGIC`] comes `inner`, a unit or envelope prefixed
+/// by the entry stem when the entry imports children. The named
+/// cache entries follow, including those in
 /// `recorded` and the checked declarations for `profile`. Startup reuses
 /// each matching entry and checks cold on a miss.
 #[must_use]
@@ -140,17 +243,18 @@ pub fn rebuild(bytes: &[u8]) -> Result<Rebuilt<'_>, String> {
         )
     };
     let (bytes, entries) = entries(bytes).map_err(|error| error.to_string())?;
+    let (home, bytes) = split_home(bytes)?;
     let store = entries.as_ref().map(|entries| entries as &dyn Store);
     let (code, profile, sources, sealed) = if bytes.starts_with(&ENVELOPE_MAGIC)
     {
         let envelope =
             Envelope::decode(bytes).map_err(|error| error.to_string())?;
-        let (code, program) = envelope.checked(store)?;
+        let (code, program) = envelope.checked(home.as_deref(), store)?;
         let sealed = envelope.seal(program) == envelope.fingerprint;
         (code, envelope.profile, envelope.sources(), sealed)
     } else {
         let unit = Unit::decode(bytes).map_err(|error| error.to_string())?;
-        let (code, program) = unit.checked(store)?;
+        let (code, program) = unit.checked(home.as_deref(), store)?;
         let sources = unit.sources.iter().chain(&unit.files).cloned().collect();
         (
             code,
@@ -180,14 +284,15 @@ pub fn rebuild(bytes: &[u8]) -> Result<Rebuilt<'_>, String> {
 /// As [`rebuild`].
 pub fn carried_bytes(bytes: &[u8]) -> Result<bool, String> {
     let (bytes, _) = entries(bytes).map_err(|error| error.to_string())?;
+    let (home, bytes) = split_home(bytes)?;
     let standalone = if bytes.starts_with(&ENVELOPE_MAGIC) {
         Envelope::decode(bytes)
             .map_err(|error| error.to_string())?
-            .standalone()?
+            .standalone_at(home.as_deref())?
     } else {
         Unit::decode(bytes)
             .map_err(|error| error.to_string())?
-            .standalone()?
+            .standalone_at(home.as_deref())?
     };
     Ok(carried(&standalone))
 }

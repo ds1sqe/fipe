@@ -58,7 +58,9 @@ use fipe_host_runner::{
     cache::Cache, load, load_checked_cached, load_checked_in, HostRun,
     LoadError, PrepareProfile,
 };
-use fipe_native::codec::{self, Envelope, NativeInput, Recorded, Unit};
+#[cfg(test)]
+use fipe_native::codec::{self, Recorded};
+use fipe_native::codec::{Envelope, NativeInput, Unit};
 use std::{
     ffi::OsString,
     fs,
@@ -626,12 +628,8 @@ fn carried(
             .iter()
             .map(|(name, text)| (String::from(*name), String::from(*text)))
             .collect();
-        let recorded = Recorded::default();
-        let (unit, program) =
-            Unit::new_cached(&main.1, host, files.to_vec(), &recorded)
-                .map_err(|error| format!("fipe: {error}"))?;
-        let bytes = codec::embedded(&unit.encode(), profile, recorded);
-        return Ok((bytes, program));
+        return Unit::build(path, &main.1, host, files.to_vec())
+            .map_err(|error| format!("fipe: {error}"));
     }
     let script =
         load_checked_in(path, profile).map_err(|error| error.to_string())?;
@@ -644,14 +642,8 @@ fn carried(
     let files = sources
         .filter(|(name, _)| !library.contains(&name.as_str()))
         .collect();
-    let recorded = Recorded::default();
-    let (envelope, program) =
-        Envelope::new_cached(profile, &main, files, &recorded)
-            .map_err(|error| format!("fipe: {error}"))?;
-    Ok((
-        codec::embedded(&envelope.encode(), profile, recorded),
-        program,
-    ))
+    Envelope::build(path, profile, &main, files)
+        .map_err(|error| format!("fipe: {error}"))
 }
 
 #[cfg(test)]

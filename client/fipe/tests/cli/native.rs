@@ -110,6 +110,21 @@ fn native_build_rejects_unsupported_hosts_before_effects() {
     }
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn native_build_resolves_an_entry_child_under_every_profile() {
+    let dir = scratch("native-child");
+    fs::write(dir.join("sibling.fipe"), "use self.child\nchild.n\n").unwrap();
+    fs::create_dir(dir.join("sibling")).unwrap();
+    fs::write(dir.join("sibling/child.fipe"), "pub n = 8\n").unwrap();
+    for profile in ["legacy", "standard", "none"] {
+        let exe =
+            built_with(&dir, "sibling.fipe", &["--host-profile", profile]);
+        let ran = run_exe(&dir, &exe, &[], b"", &[]);
+        assert_eq!(shown(&ran), ("8\n".into(), String::new(), 0), "{profile}");
+    }
+}
+
 /// `build --host-profile standard|none` carries the profile's library,
 /// so the executable prints what `run` prints, a program holding an
 /// `Instant` too; Legacy is unchanged.

@@ -88,7 +88,7 @@ fn a_unit_reuses_its_entries_and_a_flipped_entry_checks_cold() {
     }
     // A hit: every entry is found and nothing is put.
     let counting = Counting::new(&entries);
-    let (_, program) = unit.checked(Some(&counting)).unwrap();
+    let (_, program) = unit.checked(None, Some(&counting)).unwrap();
     assert_eq!(program, unit.fingerprint);
     drop(SourceProfile::Legacy.checked_declarations(Some(&counting)));
     assert_eq!(counting.counts(), (4, 0, 0));
@@ -106,7 +106,7 @@ fn a_unit_reuses_its_entries_and_a_flipped_entry_checks_cold() {
         panic!("embedded entries");
     };
     let counting = Counting::new(&entries);
-    let (_, program) = unit.checked(Some(&counting)).unwrap();
+    let (_, program) = unit.checked(None, Some(&counting)).unwrap();
     assert_eq!(program, unit.fingerprint);
     assert_eq!(counting.counts(), (3, 0, 3));
     assert_eq!(shown(&rebuild(&flipped).unwrap()), shown(&cold));
@@ -126,7 +126,7 @@ fn a_standard_envelope_reuses_its_entries_without_preparing() {
     assert_eq!(entries.0.len(), 4);
     // The hit returns before the library is prepared.
     let counting = Counting::new(&entries);
-    let (_, program) = envelope.checked(Some(&counting)).unwrap();
+    let (_, program) = envelope.checked(None, Some(&counting)).unwrap();
     assert_eq!(envelope.seal(program), envelope.fingerprint);
     drop(SourceProfile::Standard.checked_declarations(Some(&counting)));
     assert_eq!(counting.counts(), (4, 0, 0));
@@ -178,4 +178,44 @@ fn malformed_entry_framing_is_refused() {
         ..unit
     };
     assert!(rebuild(&disguised.encode()).is_err());
+}
+
+#[test]
+fn entry_children_resolve_without_cache_entries_and_in_the_standalone_check() {
+    let path = std::path::Path::new("dir/app.v1.fipe");
+    let main = "use self.child\nchild.n";
+    let files = vec![
+        ("app.v1.child".into(), "pub n = 8".into()),
+        ("other.child".into(), "pub n = 9".into()),
+    ];
+    for bytes in [
+        Unit::build(path, main, vec![], files.clone()).unwrap().0,
+        Envelope::build(path, SourceProfile::None, main, files)
+            .unwrap()
+            .0,
+    ] {
+        let (inner, _) = entries(&bytes).unwrap();
+        let cold = rebuild(inner).unwrap();
+        assert_eq!(shown(&cold), shown(&rebuild(&bytes).unwrap()));
+        assert!(carried_bytes(inner).is_ok());
+    }
+}
+
+#[test]
+fn a_child_of_an_imported_module_does_not_need_the_entry_stem() {
+    let main = "# use self.child\nuse parent\nparent.n";
+    let files = vec![
+        ("parent".into(), "use self.child\npub n = child.n".into()),
+        ("parent.child".into(), "pub n = 8".into()),
+    ];
+    let recorded = Recorded::default();
+    let (unit, _) =
+        Unit::new_cached(main, vec![], files.clone(), &recorded).unwrap();
+    let expected = embedded(&unit.encode(), SourceProfile::Legacy, recorded);
+    let (bytes, _) =
+        Unit::build("app.fipe".as_ref(), main, vec![], files).unwrap();
+    assert!(
+        bytes == expected,
+        "the entry stem changed the embedded bytes"
+    );
 }

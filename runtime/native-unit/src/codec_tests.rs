@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn absent_source_text_has_no_coordinates_but_empty_text_does() {
+    let sources = CheckSources {
+        main: "x",
+        host: &[("empty".into(), String::new())],
+        files: &[],
+        prepared: &[],
+    };
+    for (origin, location) in [
+        (Origin::File("lost".into()), "lost"),
+        (Origin::Host("absent".into()), "absent"),
+        (Origin::Commands, "commands"),
+        (Origin::Host("empty".into()), "empty:1:1"),
+    ] {
+        let error = check::Error::Compile {
+            origin,
+            span: Span { start: 36, end: 37 },
+            what: check::Evaluated::Demand,
+            reason: Reason::DivideByZero,
+        };
+        assert_eq!(
+            sources.diagnostics(&[error]),
+            format!("{location}: error[CHK002] check.divide-by-zero: the value demanded at compile time Faults: division by zero")
+        );
+    }
+}
+
+#[test]
 fn encoded_reply_limit_accepts_true_boundary_and_refuses_larger_payloads() {
     let maximum = usize::try_from(MAX_REPLY_BYTES).unwrap();
     for size in [maximum - 25, maximum - 24, maximum - 23] {

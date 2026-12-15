@@ -126,3 +126,77 @@ fn resource_cli_refuses_before_overwriting_an_object() {
     ));
     assert_eq!(std::fs::read(&output).unwrap(), b"preserved");
 }
+
+#[test]
+fn the_cli_resolves_an_explicit_child_by_its_qualified_stem() {
+    let dir = common::scratch("child");
+    let main = dir.join("sibling.fipe");
+    let child = dir.join("sibling.child.fipe");
+    let exe = dir.join("out");
+    std::fs::write(&main, "use self.child\nchild.n\n").unwrap();
+    std::fs::write(&child, "pub n = 8\n").unwrap();
+    let build = |modules: &[&Path]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fipe-native"));
+        command.arg("build").arg(&main).arg("-o").arg(&exe);
+        for module in modules {
+            command.arg("--module").arg(module);
+        }
+        command
+            .arg("--runtime")
+            .arg(common::runtime())
+            .output()
+            .unwrap()
+    };
+    let missing = build(&[]);
+    assert!(!missing.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&missing.stderr),
+        "fipe-native: main:1:5: error[RES012] resolve.unknown-module: unknown module\n\
+         main:2:1: error[RES003] resolve.unknown-name: unknown name\n"
+    );
+    let decoy = dir.join(".child.fipe");
+    std::fs::write(&decoy, "pub n = 99\n").unwrap();
+    assert_eq!(build(&[&decoy]).stderr, missing.stderr);
+    let linked = build(&[&decoy, &child]);
+    assert!(linked.status.success(), "{linked:?}");
+    let ran = Command::new(exe).output().unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+    assert_eq!(ran.stdout, b"8\n");
+    assert!(ran.stderr.is_empty());
+}
+
+#[test]
+fn a_compile_fault_is_located_in_its_module_or_host_source() {
+    let dir = common::scratch("foreign-fault");
+    let host = dir.join("host");
+    std::fs::create_dir(&host).unwrap();
+    let helper = host.join("helper.fipe");
+    std::fs::write(
+        &helper,
+        "# a\n# b\n# c\n\npub boom: Integer -> Integer = n => fault \"bad\"\n",
+    )
+    .unwrap();
+    let main = dir.join("fault.fipe");
+    std::fs::write(
+        &main,
+        "use helper\nx: Integer = Compile (helper.boom 3)\nx\n",
+    )
+    .unwrap();
+    for (flag, path) in [("--module", &helper), ("--host", &host)] {
+        let out = Command::new(env!("CARGO_BIN_EXE_fipe-native"))
+            .arg("build")
+            .arg(&main)
+            .arg(flag)
+            .arg(path)
+            .args(["--object", "-o"])
+            .arg(dir.join("test.o"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            "fipe-native: helper:5:37: error[CHK009] check.message: the value demanded at compile time Faults: bad\n",
+            "{flag}"
+        );
+    }
+}
