@@ -7,13 +7,22 @@
 # .lua, .c, .h and their parent directories; .fipe and .fipi have only a line limit.
 # In production Rust, an inline module with a cfg mentioning the word test is a
 # violation, including cfg(not(test)) and cfg(any(test, x)).
-# include! is found by plain text, so a string or comment can trip it: list a
-# false hit in pagination.txt with a reason.
+# A string or comment can trip the include! scan. See "Ratchet lists" in
+# Documentation/development.md for reporting a false positive.
+trap 'if (( $? )) && [[ -z ${rule_printed:-} ]]; then
+    echo "See Documentation/development.md#verify-a-change" >&2
+fi' EXIT
 set -euo pipefail
 
-usage() { echo "usage: scripts/check-layout.sh --check|--fix" >&2; exit 2; }
-case "${1:-}" in --check) fix=false ;; --fix) fix=true ;; *) usage ;; esac
 scripts=$(cd "$(dirname "$0")" && pwd)
+source "$scripts/lib.sh"
+
+usage() {
+    echo "usage: scripts/check-layout.sh --check|--fix" >&2
+    rule ratchet-lists >&2
+    exit 2
+}
+case "${1:-}" in --check) fix=false ;; --fix) fix=true ;; *) usage ;; esac
 root=${CHECK_LAYOUT_ROOT:-$scripts/..}
 cd "$root"
 lists=scripts/layout
@@ -29,7 +38,12 @@ source_ext='rs|sh|py|toml|js|lua|c|h'
 declare -A long=() inline=() pag=() want_long=() want_inline=() want_pag=()
 declare -A edges=() want_edges=()
 failures=0
-fail() { echo "FAIL: $1"; failures=$((failures + 1)); $fix && echo "  -> $2"; return 0; }
+fail() {
+    failures=$((failures + 1))
+    echo "FAIL: $2"
+    if $fix; then echo "  -> $3"; fi
+    rule "$1"
+}
 
 # An include! whose statement names OUT_DIR is build output, not assembly.
 include_line() {
@@ -98,20 +112,25 @@ while IFS= read -r f; do
 done < <(printf '%s\0' "${files[@]}" | xargs -0 grep -lF -- 'include!' || true)
 
 if (( ${#rust_files[@]} + ${#test_files[@]} )); then
+    scan_status=0
     hits=$(printf '%s\0' "${test_files[@]}" -- "${rust_files[@]}" |
-        python3 "$scripts/layout/inline-modules.py" "${generated[@]}")
+        python3 "$scripts/layout/inline-modules.py" "${generated[@]}") || scan_status=$?
     while read -r l f; do
         if [[ $l == edge ]]; then
             read -r owner target location <<< "$f"
             edges["$owner $target"]=$location
         elif [[ $l == guard ]]; then
-            fail "$f" "keep test sources behind a test-gated mod declaration"
+            fail test-files "$f" "keep test sources behind a test-gated mod declaration"
         elif [[ $l == duplicate ]]; then
-            fail "module $f" "give root modules distinct names across crates"
+            fail module-edges "module $f" "give root modules distinct names across crates"
         elif [[ -n $f ]]; then
             inline[$f]=$l
         fi
     done <<< "$hits"
+    if (( scan_status )); then
+        rule test-files >&2
+        exit "$scan_status"
+    fi
 fi
 
 read_list() { # read_list file key-field: sets entries; duplicates and disorder fail
@@ -121,60 +140,80 @@ read_list() { # read_list file key-field: sets entries; duplicates and disorder 
     (( ${#entries[@]} )) || return 0
     keys=$(printf '%s\n' "${entries[@]}" | awk -v k="$2" '{ print $k }')
     while read -r e; do
-        fail "$p lists $e twice" "keep one line for $e"
+        fail ratchet-lists "$p lists $e twice" "keep one line for $e"
     done < <(LC_ALL=C sort <<< "$keys" | uniq -d)
     e=$(LC_ALL=C sort -c <<< "$keys" 2>&1) ||
-        fail "$p is not sorted: ${e##*disorder: } is out of place" "sort it with LC_ALL=C sort"
+        fail ratchet-lists "$p is not sorted: ${e##*disorder: } is out of place" \
+            "sort it with LC_ALL=C sort"
+}
+malformed_row() {
+    echo "$lists/$1: $2" >&2
+    rule ratchet-lists >&2
+    exit 1
 }
 read_list long-files.txt 2
-for e in "${entries[@]}"; do read -r n f <<< "$e"; want_long[$f]=$n; done
+for e in "${entries[@]}"; do
+    read -r n f <<< "$e"
+    [[ -n $f ]] || malformed_row long-files.txt "missing path in '$e'"
+    [[ $n =~ ^(0|[1-9][0-9]*)$ ]] || malformed_row long-files.txt "invalid ceiling '$n' for $f"
+    want_long[$f]=$n
+done
 read_list inline-tests.txt 1; for e in "${entries[@]}"; do want_inline[$e]=1; done
-read_list pagination.txt 1; for e in "${entries[@]}"; do want_pag[${e%% *}]=1; done
+read_list pagination.txt 1
+for e in "${entries[@]}"; do
+    [[ -n ${e%% *} ]] || malformed_row pagination.txt "missing path in '$e'"
+    want_pag[${e%% *}]=1
+done
 read_list module-edges.txt 0; for e in "${entries[@]}"; do want_edges[$e]=1; done
 
 if ! loops=$(printf '%s\n' "${!want_edges[@]}" | LC_ALL=C tsort 2>&1 >/dev/null); then
     # Each loop header is followed by one "tsort: module" line per member.
     cycle=$(awk '/^tsort: [^ ]+$/ { print $2; found = 1; next } found { exit }' \
         <<< "$loops" | paste -sd ' ')
-    [[ -n $cycle ]] || { echo "$loops" >&2; exit 1; }
-    fail "module edges form a cycle: $cycle" "remove one edge of the cycle by moving the dependency down"
+    if [[ -z $cycle ]]; then
+        echo "$loops" >&2
+        rule module-edges >&2
+        exit 1
+    fi
+    fail module-edges "module edges form a cycle: $cycle" \
+        "remove one edge of the cycle by moving the dependency down"
 fi
 for e in "${!edges[@]}"; do
-    [[ -n ${want_edges[$e]:-} ]] || fail "new module edge $e at ${edges[$e]}" \
+    [[ -n ${want_edges[$e]:-} ]] || fail module-edges "new module edge $e at ${edges[$e]}" \
         "remove the cross-module dependency"
 done
 for e in "${!want_edges[@]}"; do
-    [[ -n ${edges[$e]:-} ]] || fail "stale module edge $e" \
+    [[ -n ${edges[$e]:-} ]] || fail module-edges "stale module edge $e" \
         "delete its line from $lists/module-edges.txt"
 done
 
 for f in "${!long[@]}"; do
     n=${long[$f]} w=${want_long[$f]:-}
-    if [[ -z $w ]]; then fail "$f has $n lines (limit $max)" "split $f by meaning"
+    if [[ -z $w ]]; then fail file-size "$f has $n lines (limit $max)" "split $f by meaning"
     elif (( n > w )); then
-        fail "$f grew to $n lines (listed at $w)" "shrink $f to $w lines or fewer"
+        fail file-size "$f grew to $n lines (listed at $w)" "shrink $f to $w lines or fewer"
     elif (( n < w )) && $fix; then echo "NOTE: $f shrank; set '$n $f' in $lists/long-files.txt"
     fi
 done
 for f in "${!want_long[@]}"; do
-    [[ -n ${long[$f]:-} ]] || fail "$f is within $max lines; remove it from the list" \
+    [[ -n ${long[$f]:-} ]] || fail file-size "$f is within $max lines; remove it from the list" \
         "delete its line from $lists/long-files.txt"
 done
 for f in "${!inline[@]}"; do
     [[ -n ${want_inline[$f]:-} ]] ||
-        fail "$f:${inline[$f]} has an inline module with a cfg mentioning test" \
+        fail test-files "$f:${inline[$f]} has an inline module with a cfg mentioning test" \
         "move the body to its own file and keep its gated mod declaration here"
 done
 for f in "${!want_inline[@]}"; do
-    [[ -n ${inline[$f]:-} ]] || fail "$f has no inline test module; remove it from the list" \
+    [[ -n ${inline[$f]:-} ]] || fail test-files "$f has no inline test module; remove it from the list" \
         "delete its line from $lists/inline-tests.txt"
 done
 for f in "${!pag[@]}"; do
-    [[ -n ${want_pag[$f]:-} ]] || fail "$f is mechanical pagination (${pag[$f]})" \
+    [[ -n ${want_pag[$f]:-} ]] || fail splitting-by-meaning "$f is mechanical pagination (${pag[$f]})" \
         "split or rename it by meaning"
 done
 for f in "${!want_pag[@]}"; do
-    [[ -n ${pag[$f]:-} ]] || fail "$f is no longer paginated; remove it from the list" \
+    [[ -n ${pag[$f]:-} ]] || fail splitting-by-meaning "$f is no longer paginated; remove it from the list" \
         "delete its line from $lists/pagination.txt"
 done
 

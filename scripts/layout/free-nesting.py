@@ -58,7 +58,8 @@ def main():
         if diagnostic["level"] in ("error", "error: internal compiler error"):
             errors += 1
             print(diagnostic["rendered"], end="", file=sys.stderr)
-        if (diagnostic.get("code") or {}).get("code") != "clippy::excessive_nesting":
+        code = diagnostic["code"]
+        if code is None or code["code"] != "clippy::excessive_nesting":
             continue
         for span in diagnostic["spans"]:
             if span["is_primary"]:
@@ -66,6 +67,7 @@ def main():
                 hits.add((path.as_posix(), span["line_start"]))
     if errors:
         print(f"free-nesting: FAIL: {errors} compiler errors", file=sys.stderr)
+        print("See Documentation/development.md#clippy", file=sys.stderr)
         return 1
 
     found = set()
@@ -89,6 +91,7 @@ def main():
     failures += [f"stale: {entry}" for entry in sorted(set(entries) - found)]
     for failure in failures:
         print("free-nesting: FAIL:", failure)
+        print("See Documentation/development.md#clippy")
     if failures:
         return 1
     print(f"free-nesting: OK ({len(entries)} listed)")
@@ -96,4 +99,11 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        if isinstance(error, KeyError):
+            error = f"missing key {error}"
+        print("free-nesting: FAIL:", error, file=sys.stderr)
+        print("See Documentation/development.md#clippy", file=sys.stderr)
+        sys.exit(1)

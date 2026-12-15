@@ -102,7 +102,7 @@ def module_edges(path, src, code, modules):
     owner = parts[0]
     if owner not in modules:
         return
-    # Production has no inline mod blocks today. Their bodies would add depth.
+    # File depth misses any extra levels inside inline modules.
     depth = len(parts) - (parts[-1] == "mod")
     for match in ROOT_PATH.finditer(code):
         prefix, name = match.groups()
@@ -222,6 +222,13 @@ def check_test_modules(lib, sources, tests):
         print("guard", path, "has no mod declaration reachable from", lib)
 
 
+def read_source(path):
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        sys.exit(f"{path}: {error}")
+
+
 def main():
     paths = os.fsdecode(sys.stdin.buffer.read()).split("\0")[:-1]
     separator = paths.index("--")
@@ -237,7 +244,7 @@ def main():
     for lib in sorted(production):
         if not crate_root.fullmatch(lib.as_posix()):
             continue
-        root_code = mask_literals_and_comments(lib.read_text(encoding="utf-8"))
+        root_code = mask_literals_and_comments(read_source(lib))
         modules[lib.parent] = set(re.findall(r"\bmod\s+(?:r#)?(\w+)\s*;", root_code))
         # The facade's re-exported modules share one namespace. It does not re-export fipe-native.
         if lib == Path("runtime/native-unit/src/lib.rs"):
@@ -257,7 +264,7 @@ def main():
     seen = set()
     sources = {src: {} for src in modules}
     for path in [*production, *tests]:
-        source = path.read_text(encoding="utf-8")
+        source = read_source(path)
         src = crate_src.get(path)
         if src is None and "test" not in source:
             continue

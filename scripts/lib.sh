@@ -16,3 +16,9 @@ identity() {
 }
 # Native test helpers invoke offline Cargo in the outer target directory.
 fetch() { cargo_ci fetch --locked; }
+
+rule_printed=
+rule() {
+    printf 'See Documentation/development.md#%s\n' "$1"
+    rule_printed=1
+}
