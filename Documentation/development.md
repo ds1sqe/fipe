@@ -33,10 +33,10 @@ standard-host scripts from the language/conformance examples.
 - `bash scripts/check.sh` checks schemas and layout, fetches locked dependencies,
   and runs formatting, Clippy and documentation checks.
   The edges listed in `scripts/layout/module-edges.txt` must form no cycle.
-  A second Clippy pass at nesting threshold 5 holds free functions to the
-  4 levels methods get; the free functions it flags must match
-  `scripts/layout/free-nesting.txt` exactly. That list holds the functions
-  that exceeded when the pass was added; it only shrinks as they are fixed.
+  A second Clippy pass at nesting threshold 5 flags free functions that
+  exceed the four levels allowed for methods, and the check requires those
+  functions to match `scripts/layout/free-nesting.txt` exactly. Each commit
+  that adds a function to the list must explain why.
 - `bash scripts/test.sh` runs workspace tests offline. Run `cargo fetch --locked`
   first if dependencies are missing. For the whole suite, `scripts/dev.sh run`
   sets the disk-backed `TMPDIR` required by [Test storage](contributing.md)
