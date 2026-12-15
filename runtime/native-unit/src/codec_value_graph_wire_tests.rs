@@ -195,6 +195,15 @@ fn shown_function_containers_cannot_be_referenced_in_opaque_mode() {
 }
 
 #[test]
+fn depth_limit_refuses_before_writing_the_next_header() {
+    let over = nested(Value::Unit, MAX_VALUE_DEPTH + 1);
+    let mut bytes = Vec::new();
+    assert_eq!(value_into(&mut bytes, &over, false), Err(Error::Malformed));
+    // Each admitted tuple contributes only its tag and child count.
+    assert_eq!(bytes.len(), MAX_VALUE_DEPTH * 2 * size_of::<u64>());
+}
+
+#[test]
 fn depth_bound_and_partial_value_type_cleanup_are_stack_bounded() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)

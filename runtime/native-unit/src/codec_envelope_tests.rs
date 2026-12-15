@@ -37,9 +37,8 @@ fn legacy_unit_bytes_are_unchanged_and_a_magic_fingerprint_is_refused() {
     );
 }
 
-#[test]
-fn envelope_round_trips_and_decode_refuses_malformed_bytes() {
-    let envelope = Envelope {
+fn sample_envelope() -> Envelope {
+    Envelope {
         profile: SourceProfile::Standard,
         declarations: vec![("a".into(), "x".into())],
         prepared: vec![("std".into(), "t".into(), vec!["std.path".into()])],
@@ -48,7 +47,59 @@ fn envelope_round_trips_and_decode_refuses_malformed_bytes() {
         main: "1".into(),
         files: vec![("f".into(), "y".into())],
         fingerprint: 7,
+    }
+}
+
+#[test]
+fn envelope_bytes_include_every_section_in_order() {
+    let envelope = Envelope {
+        profile: SourceProfile::None,
+        ..sample_envelope()
     };
+    let golden = [
+        &b"\0fipenv\x01"[..],
+        &word(1), // version
+        &word(2), // profile
+        &word(1), // declarations
+        &word(1),
+        b"a",
+        &word(1),
+        b"x",
+        &word(1), // prepared sources
+        &word(3),
+        b"std",
+        &word(1),
+        b"t",
+        &word(1), // dependencies
+        &word(8),
+        b"std.path",
+        &word(1), // roots
+        &word(3),
+        b"std",
+        &word(1), // bindings
+        &word(3),
+        b"std",
+        &word(1),
+        b"p",
+        &word(8),
+        b"std.path",
+        &word(1), // main
+        b"1",
+        &word(1), // files
+        &word(1),
+        b"f",
+        &word(1),
+        b"y",
+        &word(7), // fingerprint
+    ]
+    .concat();
+    assert_eq!(envelope.encode(), golden);
+    assert_eq!(Envelope::decode(&golden).as_ref(), Ok(&envelope));
+}
+
+#[test]
+fn envelope_round_trips_and_decode_refuses_malformed_bytes() {
+    let envelope = sample_envelope();
     let bytes = envelope.encode();
     assert!(bytes.starts_with(&ENVELOPE_MAGIC));
     assert_eq!(Envelope::decode(&bytes).as_ref(), Ok(&envelope));
