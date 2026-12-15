@@ -1,7 +1,7 @@
 ## Parse a single YAML document with flow and indented collections.
 
-use yaml_types.[Document, Null, Sequence, Mapping, Reason, Syntax, Indentation, NonStringKey, UnsupportedDirective, UnsupportedIndentlessSequence, UnsupportedFlowEntry, UnsupportedMultilineScalar, MultipleDocuments, InputLimit, DepthLimit, WorkLimit, ParseLimits, ParseError]
-use yaml_scan.[State, Failure, move, spend, node, at, peek, horizontal, ended, sep, slice, raw_check, hspace, line_tail, next_line, column, marker, flow_space, token, key_text, absent]
+use std_codec_yaml_types.[Document, Null, Sequence, Mapping, Reason, Syntax, Indentation, NonStringKey, UnsupportedDirective, UnsupportedIndentlessSequence, UnsupportedFlowEntry, UnsupportedMultilineScalar, MultipleDocuments, InputLimit, DepthLimit, WorkLimit, ParseLimits, ParseError]
+use std_codec_yaml_scan.[State, Failure, move, spend, node, at, peek, horizontal, ended, sep, slice, raw_check, hspace, line_tail, next_line, column, marker, flow_space, token, key_text, absent]
 use self.block_text.[scalar_block]
 
 parse_location:

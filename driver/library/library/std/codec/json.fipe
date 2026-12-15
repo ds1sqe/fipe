@@ -1,6 +1,6 @@
 ## Bounded JSON documents, independent of filesystem, networking and Host calls.
 
-pub use json_types.[Value, Null, Boolean, Number, Text, Array, Object, Reason, Syntax, InvalidEscape, InvalidSurrogate, InvalidNumber, DuplicateKey, InputLimit, OutputLimit, DepthLimit, NodeLimit, WorkLimit, WrongType, NonIntegral, DigitLimit, MissingField, UnknownField, InvalidValue, Step, Field, Index, ParseLimits, EncodeLimits, IntegerLimits, ParseError, ConversionError, EncodeError, DecodeError, ParseFailed, DecodeFailed]
+pub use std_codec_json_types.[Value, Null, Boolean, Number, Text, Array, Object, Reason, Syntax, InvalidEscape, InvalidSurrogate, InvalidNumber, DuplicateKey, InputLimit, OutputLimit, DepthLimit, NodeLimit, WorkLimit, WrongType, NonIntegral, DigitLimit, MissingField, UnknownField, InvalidValue, Step, Field, Index, ParseLimits, EncodeLimits, IntegerLimits, ParseError, ConversionError, EncodeError, DecodeError, ParseFailed, DecodeFailed]
 pub use self.parser.[parse]
 pub use self.encoder.[stringify]
 pub use self.numbers.[integer]

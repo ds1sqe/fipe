@@ -1,6 +1,6 @@
 ## Convert CSV cells to bounded exact integers.
 
-use csv_types.[Reason, WorkLimit, InvalidNumber, NonIntegral, DigitLimit, Step, IntegerLimits, ConversionError]
+use std_codec_csv_types.[Reason, WorkLimit, InvalidNumber, NonIntegral, DigitLimit, Step, IntegerLimits, ConversionError]
 
 type Failure {
     reason:  Reason,

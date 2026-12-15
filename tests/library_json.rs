@@ -121,8 +121,8 @@ fn bundled_sources_are_json_only_and_keep_public_identity() {
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>(),
         [
-            "json_types",
-            "json_scan",
+            "std_codec_json_types",
+            "std_codec_json_scan",
             "std.codec.json.parser",
             "std.codec.json.encoder",
             "std.codec.json.numbers",

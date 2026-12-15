@@ -1,6 +1,6 @@
 ## Bounded UTF8 CSV tables. Cells retain text without inference or trimming.
 
-pub use csv_types.[Row, Table, Header, NoHeader, FirstRow, Newline, LF, CRLF, Options, Reason, Syntax, InvalidDialect, MissingHeader, EmptyHeader, DuplicateHeader, RaggedRow, InputLimit, OutputLimit, RowLimit, FieldLimit, FieldBytesLimit, WorkLimit, WrongType, InvalidNumber, NonIntegral, DigitLimit, MissingField, UnknownField, InvalidValue, Step, DataRow, Column, Field, ParseLimits, EncodeLimits, IntegerLimits, ParseError, ConversionError, EncodeError, DecodeError, ParseFailed, DecodeFailed]
+pub use std_codec_csv_types.[Row, Table, Header, NoHeader, FirstRow, Newline, LF, CRLF, Options, Reason, Syntax, InvalidDialect, MissingHeader, EmptyHeader, DuplicateHeader, RaggedRow, InputLimit, OutputLimit, RowLimit, FieldLimit, FieldBytesLimit, WorkLimit, WrongType, InvalidNumber, NonIntegral, DigitLimit, MissingField, UnknownField, InvalidValue, Step, DataRow, Column, Field, ParseLimits, EncodeLimits, IntegerLimits, ParseError, ConversionError, EncodeError, DecodeError, ParseFailed, DecodeFailed]
 pub use self.parser.[parse]
 pub use self.encoder.[stringify]
 pub use self.numbers.[integer]

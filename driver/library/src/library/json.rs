@@ -29,7 +29,7 @@ pub const JSON: Source<'static> = Source {
     name: "std.codec.json",
     text: include_str!("../../library/std/codec/json.fipe"),
     dependencies: &[
-        "json_types",
+        "std_codec_json_types",
         "std.codec.json.parser",
         "std.codec.json.encoder",
         "std.codec.json.numbers",
@@ -39,10 +39,10 @@ pub const JSON: Source<'static> = Source {
 /// JSON values, limits and errors shared by all JSON sources.
 ///
 /// ```
-/// assert_eq!(fipe_library::library::json::TYPES.name, "json_types");
+/// assert_eq!(fipe_library::library::json::TYPES.name, "std_codec_json_types");
 /// ```
 pub const TYPES: Source<'static> = Source {
-    name: "json_types",
+    name: "std_codec_json_types",
     text: include_str!("../../library/std/codec/json/types.fipe"),
     dependencies: &[],
 };
@@ -50,12 +50,12 @@ pub const TYPES: Source<'static> = Source {
 /// Shared JSON number scanner and parser state.
 ///
 /// ```
-/// assert_eq!(fipe_library::library::json::SCAN.name, "json_scan");
+/// assert_eq!(fipe_library::library::json::SCAN.name, "std_codec_json_scan");
 /// ```
 pub const SCAN: Source<'static> = Source {
-    name: "json_scan",
+    name: "std_codec_json_scan",
     text: include_str!("../../library/std/codec/json/scan.fipe"),
-    dependencies: &["json_types"],
+    dependencies: &["std_codec_json_types"],
 };
 
 /// Parser for complete JSON documents.
@@ -66,7 +66,7 @@ pub const SCAN: Source<'static> = Source {
 pub const PARSER: Source<'static> = Source {
     name: "std.codec.json.parser",
     text: include_str!("../../library/std/codec/json/parser.fipe"),
-    dependencies: &["json_types", "json_scan"],
+    dependencies: &["std_codec_json_types", "std_codec_json_scan"],
 };
 
 /// JSON output validation and rendering.
@@ -77,7 +77,7 @@ pub const PARSER: Source<'static> = Source {
 pub const ENCODER: Source<'static> = Source {
     name: "std.codec.json.encoder",
     text: include_str!("../../library/std/codec/json/encoder.fipe"),
-    dependencies: &["json_types", "json_scan"],
+    dependencies: &["std_codec_json_types", "std_codec_json_scan"],
 };
 
 /// Exact JSON integer conversion.
@@ -88,5 +88,5 @@ pub const ENCODER: Source<'static> = Source {
 pub const NUMBERS: Source<'static> = Source {
     name: "std.codec.json.numbers",
     text: include_str!("../../library/std/codec/json/numbers.fipe"),
-    dependencies: &["json_types", "json_scan"],
+    dependencies: &["std_codec_json_types", "std_codec_json_scan"],
 };

@@ -1,7 +1,7 @@
 ## Scan YAML lines, quoted and plain tokens and mapping keys.
 
-use yaml_types.[Document, Text, Reason, Syntax, InvalidEscape, InvalidSurrogate, DuplicateKey, Indentation, NonStringKey, ScalarLimit, UnsupportedTag, UnsupportedAnchor, UnsupportedAlias, UnsupportedMerge, UnsupportedKey, UnsupportedDirective, UnsupportedMultilineScalar, NodeLimit, WorkLimit, ParseLimits]
-use yaml_scalars.[hex, classify]
+use std_codec_yaml_types.[Document, Text, Reason, Syntax, InvalidEscape, InvalidSurrogate, DuplicateKey, Indentation, NonStringKey, ScalarLimit, UnsupportedTag, UnsupportedAnchor, UnsupportedAlias, UnsupportedMerge, UnsupportedKey, UnsupportedDirective, UnsupportedMultilineScalar, NodeLimit, WorkLimit, ParseLimits]
+use std_codec_yaml_scalars.[hex, classify]
 
 pub type Failure {
     pub reason:  Reason,

@@ -1,7 +1,7 @@
 ## Check JSON output bounds before rendering.
 
-use json_types.[Value, Null, Boolean, Number, Text, Array, Object, Reason, DuplicateKey, OutputLimit, DepthLimit, NodeLimit, WorkLimit, Step, Field, Index, EncodeLimits, EncodeError]
-use json_scan.number_work
+use std_codec_json_types.[Value, Null, Boolean, Number, Text, Array, Object, Reason, DuplicateKey, OutputLimit, DepthLimit, NodeLimit, WorkLimit, Step, Field, Index, EncodeLimits, EncodeError]
+use std_codec_json_scan.number_work
 
 type EState {
     work:  Natural,

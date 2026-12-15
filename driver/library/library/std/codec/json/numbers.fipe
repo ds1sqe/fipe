@@ -1,7 +1,7 @@
 ## Convert integral JSON numbers without floating point.
 
-use json_types.[Value, Number, Reason, InvalidNumber, WorkLimit, WrongType, NonIntegral, DigitLimit, Step, IntegerLimits, ConversionError]
-use json_scan.number_work
+use std_codec_json_types.[Value, Number, Reason, InvalidNumber, WorkLimit, WrongType, NonIntegral, DigitLimit, Step, IntegerLimits, ConversionError]
+use std_codec_json_scan.number_work
 
 conversion_error:
     Reason ->                                                                      ConversionError =

@@ -1,6 +1,6 @@
 ## Validate CSV tables and render quoted fields within bounds.
 
-use csv_types.[Row, Table, NoHeader, FirstRow, LF, Options, Reason, InvalidDialect, MissingHeader, EmptyHeader, DuplicateHeader, RaggedRow, OutputLimit, RowLimit, FieldLimit, FieldBytesLimit, WorkLimit, InvalidValue, Step, DataRow, Column, Field, EncodeLimits, EncodeError, valid_delimiter]
+use std_codec_csv_types.[Row, Table, NoHeader, FirstRow, LF, Options, Reason, InvalidDialect, MissingHeader, EmptyHeader, DuplicateHeader, RaggedRow, OutputLimit, RowLimit, FieldLimit, FieldBytesLimit, WorkLimit, InvalidValue, Step, DataRow, Column, Field, EncodeLimits, EncodeError, valid_delimiter]
 
 type CState {
     work:   Natural,

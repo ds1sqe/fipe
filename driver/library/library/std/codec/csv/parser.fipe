@@ -1,6 +1,6 @@
 ## Read complete CSV records and locate dialect and row errors.
 
-use csv_types.[Row, Table, FirstRow, Options, Reason, Syntax, InvalidDialect, MissingHeader, EmptyHeader, DuplicateHeader, RaggedRow, InputLimit, RowLimit, FieldLimit, FieldBytesLimit, WorkLimit, ParseLimits, ParseError, valid_delimiter]
+use std_codec_csv_types.[Row, Table, FirstRow, Options, Reason, Syntax, InvalidDialect, MissingHeader, EmptyHeader, DuplicateHeader, RaggedRow, InputLimit, RowLimit, FieldLimit, FieldBytesLimit, WorkLimit, ParseLimits, ParseError, valid_delimiter]
 
 type PState {
     pos:    Natural,

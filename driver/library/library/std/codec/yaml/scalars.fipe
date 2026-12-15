@@ -1,6 +1,6 @@
 ## Resolve core scalar spellings and validate finite numbers.
 
-use yaml_types.[Document, Null, Boolean, Number, Text, Reason, InvalidNumber, NonFinite, WorkLimit]
+use std_codec_yaml_types.[Document, Null, Boolean, Number, Text, Reason, InvalidNumber, NonFinite, WorkLimit]
 
 pub digit:
     Integer ->                                                                                Bool =

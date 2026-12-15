@@ -1,7 +1,7 @@
 ## Measure YAML documents and emit deterministic block text.
 
-use yaml_types.[Document, Null, Boolean, Number, Text, Sequence, Mapping, Reason, DuplicateKey, ScalarLimit, OutputLimit, DepthLimit, NodeLimit, WorkLimit, Step, Field, Index, EncodeLimits, EncodeError]
-use yaml_scalars.number_work
+use std_codec_yaml_types.[Document, Null, Boolean, Number, Text, Sequence, Mapping, Reason, DuplicateKey, ScalarLimit, OutputLimit, DepthLimit, NodeLimit, WorkLimit, Step, Field, Index, EncodeLimits, EncodeError]
+use std_codec_yaml_scalars.number_work
 
 type EState {
     work:  Natural,

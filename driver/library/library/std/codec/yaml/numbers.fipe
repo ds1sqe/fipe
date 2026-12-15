@@ -1,7 +1,7 @@
 ## Convert YAML decimal, octal and hexadecimal integers exactly.
 
-use yaml_types.[Document, Number, Reason, InvalidNumber, WorkLimit, WrongType, NonIntegral, DigitLimit, Step, IntegerLimits, ConversionError]
-use yaml_scalars.[hex, number_work]
+use std_codec_yaml_types.[Document, Number, Reason, InvalidNumber, WorkLimit, WrongType, NonIntegral, DigitLimit, Step, IntegerLimits, ConversionError]
+use std_codec_yaml_scalars.[hex, number_work]
 
 conversion_error:
     Reason ->                                                                      ConversionError =

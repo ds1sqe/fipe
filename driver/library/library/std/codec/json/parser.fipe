@@ -1,7 +1,7 @@
 ## Parse and locate a complete JSON value.
 
-use json_types.[Value, Null, Boolean, Number, Text, Array, Object, Syntax, InvalidEscape, InvalidSurrogate, DuplicateKey, InputLimit, DepthLimit, NodeLimit, WorkLimit, ParseLimits, ParseError]
-use json_scan.[Failure, State, move, spend, digit, number_scanner]
+use std_codec_json_types.[Value, Null, Boolean, Number, Text, Array, Object, Syntax, InvalidEscape, InvalidSurrogate, DuplicateKey, InputLimit, DepthLimit, NodeLimit, WorkLimit, ParseLimits, ParseError]
+use std_codec_json_scan.[Failure, State, move, spend, digit, number_scanner]
 
 byte:
     Natural ->                                 Vec<U8> ->                                 Integer =

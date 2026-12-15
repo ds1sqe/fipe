@@ -26,7 +26,7 @@ pub(super) const YAML: Source<'static> = Source {
     name: "std.codec.yaml",
     text: include_str!("../../library/std/codec/yaml.fipe"),
     dependencies: &[
-        "yaml_types",
+        "std_codec_yaml_types",
         "std.codec.yaml.parser",
         "std.codec.yaml.encoder",
         "std.codec.yaml.numbers",
@@ -34,35 +34,39 @@ pub(super) const YAML: Source<'static> = Source {
 };
 
 pub(super) const TYPES: Source<'static> = Source {
-    name: "yaml_types",
+    name: "std_codec_yaml_types",
     text: include_str!("../../library/std/codec/yaml/types.fipe"),
     dependencies: &[],
 };
 
 pub(super) const SCALARS: Source<'static> = Source {
-    name: "yaml_scalars",
+    name: "std_codec_yaml_scalars",
     text: include_str!("../../library/std/codec/yaml/scalars.fipe"),
-    dependencies: &["yaml_types"],
+    dependencies: &["std_codec_yaml_types"],
 };
 
 pub(super) const SCAN: Source<'static> = Source {
-    name: "yaml_scan",
+    name: "std_codec_yaml_scan",
     text: include_str!("../../library/std/codec/yaml/scan.fipe"),
-    dependencies: &["yaml_types", "yaml_scalars"],
+    dependencies: &["std_codec_yaml_types", "std_codec_yaml_scalars"],
 };
 
 pub(super) const BLOCK_TEXT: Source<'static> = Source {
     name: "std.codec.yaml.parser.block_text",
     text: include_str!("../../library/std/codec/yaml/parser/block_text.fipe"),
-    dependencies: &["yaml_types", "yaml_scalars", "yaml_scan"],
+    dependencies: &[
+        "std_codec_yaml_types",
+        "std_codec_yaml_scalars",
+        "std_codec_yaml_scan",
+    ],
 };
 
 pub(super) const PARSER: Source<'static> = Source {
     name: "std.codec.yaml.parser",
     text: include_str!("../../library/std/codec/yaml/parser.fipe"),
     dependencies: &[
-        "yaml_types",
-        "yaml_scan",
+        "std_codec_yaml_types",
+        "std_codec_yaml_scan",
         "std.codec.yaml.parser.block_text",
     ],
 };
@@ -70,11 +74,11 @@ pub(super) const PARSER: Source<'static> = Source {
 pub(super) const ENCODER: Source<'static> = Source {
     name: "std.codec.yaml.encoder",
     text: include_str!("../../library/std/codec/yaml/encoder.fipe"),
-    dependencies: &["yaml_types", "yaml_scalars"],
+    dependencies: &["std_codec_yaml_types", "std_codec_yaml_scalars"],
 };
 
 pub(super) const NUMBERS: Source<'static> = Source {
     name: "std.codec.yaml.numbers",
     text: include_str!("../../library/std/codec/yaml/numbers.fipe"),
-    dependencies: &["yaml_types", "yaml_scalars"],
+    dependencies: &["std_codec_yaml_types", "std_codec_yaml_scalars"],
 };

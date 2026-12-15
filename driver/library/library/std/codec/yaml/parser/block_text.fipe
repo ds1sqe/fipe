@@ -1,8 +1,8 @@
 ## Collect, fold and chomp YAML block scalars.
 
-use yaml_types.[Document, Text, Indentation, ScalarLimit, UnsupportedBlockIndent, ParseLimits]
-use yaml_scalars.digit
-use yaml_scan.[State, Failure, peek, move, spend, ended, line_tail]
+use std_codec_yaml_types.[Document, Text, Indentation, ScalarLimit, UnsupportedBlockIndent, ParseLimits]
+use std_codec_yaml_scalars.digit
+use std_codec_yaml_scan.[State, Failure, peek, move, spend, ended, line_tail]
 
 type Piece {
     text:  String,

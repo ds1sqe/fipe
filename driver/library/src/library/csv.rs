@@ -23,7 +23,7 @@ pub(super) const CSV: Source<'static> = Source {
     name: "std.codec.csv",
     text: include_str!("../../library/std/codec/csv.fipe"),
     dependencies: &[
-        "csv_types",
+        "std_codec_csv_types",
         "std.codec.csv.parser",
         "std.codec.csv.encoder",
         "std.codec.csv.numbers",
@@ -31,7 +31,7 @@ pub(super) const CSV: Source<'static> = Source {
 };
 
 pub(super) const TYPES: Source<'static> = Source {
-    name: "csv_types",
+    name: "std_codec_csv_types",
     text: include_str!("../../library/std/codec/csv/types.fipe"),
     dependencies: &[],
 };
@@ -39,17 +39,17 @@ pub(super) const TYPES: Source<'static> = Source {
 pub(super) const PARSER: Source<'static> = Source {
     name: "std.codec.csv.parser",
     text: include_str!("../../library/std/codec/csv/parser.fipe"),
-    dependencies: &["csv_types"],
+    dependencies: &["std_codec_csv_types"],
 };
 
 pub(super) const ENCODER: Source<'static> = Source {
     name: "std.codec.csv.encoder",
     text: include_str!("../../library/std/codec/csv/encoder.fipe"),
-    dependencies: &["csv_types"],
+    dependencies: &["std_codec_csv_types"],
 };
 
 pub(super) const NUMBERS: Source<'static> = Source {
     name: "std.codec.csv.numbers",
     text: include_str!("../../library/std/codec/csv/numbers.fipe"),
-    dependencies: &["csv_types"],
+    dependencies: &["std_codec_csv_types"],
 };

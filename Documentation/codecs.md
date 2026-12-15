@@ -12,11 +12,23 @@ Import `std.codec.csv`, `std.codec.json` or `std.codec.yaml`. Each profile
 uses the same defining sources for its types, so aliases keep their identity.
 Prepare one profile at a time. Each supplies its own `std` facade.
 
-The shared sources `csv_types`, `json_types`, `json_scan`,
-`yaml_types`, `yaml_scalars` and `yaml_scan`
-can also be imported directly where supplied. Avoid these names in application
-sources and Host declarations. Types re-exported from a `_types` source may
-appear under that name in diagnostics.
+Each codec also supplies directly importable sources.
+
+| Codec | Shared sources |
+| --- | --- |
+| CSV | `std_codec_csv_types` |
+| JSON | `std_codec_json_types`, `std_codec_json_scan` |
+| YAML | `std_codec_yaml_types`, `std_codec_yaml_scalars`, `std_codec_yaml_scan` |
+
+The single-codec profiles prepare their own row. `library::codec::SOURCES`
+prepares all three rows. `library::ds::JSON_SOURCES` includes the JSON row.
+The default `library::SOURCES` and the Standard and None host profiles
+prepare both JSON sources for every program, even if it never imports JSON.
+Legacy prepares no library sources.
+
+A program file module with the same name as a prepared source is refused.
+Avoid those names in Host declarations too. Diagnostics may show a type
+under the name of its defining `_types` source.
 
 All operations consume supplied memory and return typed results. They require
 no filesystem, network, FFI or Host operation. A caller-provided conversion

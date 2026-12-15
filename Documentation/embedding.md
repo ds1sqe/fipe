@@ -344,7 +344,7 @@ particular embedded heap.
 ## Portable JSON from supplied text
 
 The eight modules in `fipe::library::json::SOURCES` include `std`, `std.codec`,
-`std.codec.json`, `json_types`, `json_scan` and the parser, encoder and
+`std.codec.json`, `std_codec_json_types`, `std_codec_json_scan` and the parser, encoder and
 numbers children of `std.codec.json`. Prepare the `std` root with empty
 application declarations and enough source-byte allowance. JSON has no path,
 filesystem, Standard, network or C FFI dependency.
@@ -515,7 +515,7 @@ policy remains application code.
 The independent `path::SOURCES` and `json::SOURCES` bundles keep their separate
 closures. Choose one profile; concatenating those two bundles refuses their
 conflicting `std` identities. Aliases and reexports preserve the identities of
-`std.path.Path` and `json_types.Value`. No OS adapter, provider, filesystem,
+`std.path.Path` and `std_codec_json_types.Value`. No OS adapter, provider, filesystem,
 network or C ABI is required. Path operations remain lexical and grant no
 confinement or permission.
 

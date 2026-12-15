@@ -179,17 +179,26 @@ fn canonical_closures_and_independent_profiles() {
             (
                 "std.codec.json",
                 &[
-                    "json_types",
+                    "std_codec_json_types",
                     "std.codec.json.parser",
                     "std.codec.json.encoder",
                     "std.codec.json.numbers"
                 ][..]
             ),
-            ("json_types", &[][..]),
-            ("json_scan", &["json_types"][..]),
-            ("std.codec.json.parser", &["json_types", "json_scan"][..]),
-            ("std.codec.json.encoder", &["json_types", "json_scan"][..]),
-            ("std.codec.json.numbers", &["json_types", "json_scan"][..]),
+            ("std_codec_json_types", &[][..]),
+            ("std_codec_json_scan", &["std_codec_json_types"][..]),
+            (
+                "std.codec.json.parser",
+                &["std_codec_json_types", "std_codec_json_scan"][..]
+            ),
+            (
+                "std.codec.json.encoder",
+                &["std_codec_json_types", "std_codec_json_scan"][..]
+            ),
+            (
+                "std.codec.json.numbers",
+                &["std_codec_json_types", "std_codec_json_scan"][..]
+            ),
         ]
     );
     for (sources, expected, absent) in [
@@ -197,8 +206,8 @@ fn canonical_closures_and_independent_profiles() {
             SOURCES,
             vec![
                 "std.path",
-                "json_types",
-                "json_scan",
+                "std_codec_json_types",
+                "std_codec_json_scan",
                 "std.codec.json.parser",
                 "std.codec.json.encoder",
                 "std.codec.json.numbers",
@@ -216,8 +225,8 @@ fn canonical_closures_and_independent_profiles() {
         (
             library::json::SOURCES,
             vec![
-                "json_types",
-                "json_scan",
+                "std_codec_json_types",
+                "std_codec_json_scan",
                 "std.codec.json.parser",
                 "std.codec.json.encoder",
                 "std.codec.json.numbers",

@@ -1,6 +1,6 @@
 ## Scan JSON number syntax and account for its work.
 
-use json_types.[Reason, InvalidNumber, WorkLimit]
+use std_codec_json_types.[Reason, InvalidNumber, WorkLimit]
 
 pub type Failure {
     pub reason:  Reason,
