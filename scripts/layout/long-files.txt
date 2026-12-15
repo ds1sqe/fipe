@@ -14,7 +14,5 @@
 1138 tests/admission_incomplete.rs
 1594 tests/fixtures/lifecycle-host/tests/cancellation.rs
 6094 tests/four_paths.rs
-1393 tests/import_context.rs
 1437 tests/interface_correspondence.rs
-1104 tests/resolve.rs
 6037 tests/session.rs
