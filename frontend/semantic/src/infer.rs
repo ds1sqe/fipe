@@ -36,6 +36,7 @@ mod items;
 mod lexical;
 mod lower;
 mod outcome;
+mod overloads;
 mod phantoms;
 mod record;
 mod spots;
