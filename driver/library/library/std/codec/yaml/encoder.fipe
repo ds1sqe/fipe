@@ -1,0 +1,362 @@
+## Measure YAML documents and emit deterministic block text.
+
+use yaml_types.[Document, Null, Boolean, Number, Text, Sequence, Mapping, Reason, DuplicateKey, ScalarLimit, OutputLimit, DepthLimit, NodeLimit, WorkLimit, Step, Field, Index, EncodeLimits, EncodeError]
+use yaml_scalars.number_work
+
+type EState {
+    work:  Natural,
+    nodes: Natural,
+    size:  Natural
+}
+encoding_error:
+    Reason ->                               Vec<Step> ->                               EncodeError =
+    reason                                  path =>
+    EncodeError reason path Nothing
+espend:
+    Natural ->            Vec<Step> ->            EState ->            Result<EState, EncodeError> =
+    n                     path                    s => {
+    if n > s.work {
+        Err (encoding_error WorkLimit path)
+    }
+    else {
+        Ok (EState (s.work - n) s.nodes s.size)
+    }
+}
+enode:
+    EncodeLimits ->          Vec<Step> ->          EState ->          Result<EState, EncodeError> =
+    limits                   path                  s => {
+    if s.nodes >= limits.nodes {
+        Err (encoding_error NodeLimit path)
+    }
+    else {
+        Ok (EState s.work (s.nodes + 1) s.size)
+    }
+}
+output:
+    Natural ->     EncodeLimits ->     Vec<Step> ->     EState ->     Result<EState, EncodeError> =
+    n              limits              path             s => {
+    if n > (limits.output_bytes - s.size) {
+        Err (encoding_error OutputLimit path)
+    }
+    else {
+        Ok (EState s.work s.nodes (s.size + n))
+    }
+}
+quoted_measure:
+    String ->     EncodeLimits ->     Vec<Step> ->     EState ->     Result<EState, EncodeError> =
+    text          limits              path             s => {
+    if (len text) > limits.scalar_bytes {
+        Err (encoding_error ScalarLimit path)
+    } else {
+        Ok s = output 2 limits path s
+        if (len text) > (limits.output_bytes - s.size) {
+            Err (encoding_error OutputLimit path)
+        }
+        else {
+            Ok s = espend (4 * (len text)) path s
+            bs = bytes text
+            if (len bs) > limits.scalar_bytes {
+                Err (encoding_error ScalarLimit path)
+            } else {
+                quoted_bytes:
+                    Natural ->                EState ->                Result<EState, EncodeError> =
+                    i                         s => {
+                    if i >= (len bs) {
+                        Ok s
+                    }
+                    else {
+                        Ok s = espend 1 path s
+                        b = nth i bs
+                                | { Just b =>
+                                b, _ =>
+                                fault "internal YAML quote index" }
+                        c1 = b == 194
+                                 && ((nth (i + 1) bs)
+                                    | { Just next =>
+                                    next >= 128
+                                        && next <= 159, _ =>
+                                    False })
+                        n: Natural = if c1 {
+                            6
+                        } else if (b < 32
+                                       || b == 127) {
+                            6
+                        } else if b == 34 {
+                            2
+                        } else if b == 92 {
+                            2
+                        } else {
+                            1
+                        }
+                        Ok s = output n limits path s
+                        quoted_bytes (i + (if c1 {
+                                    2
+                                } else {
+                                    1
+                                })) s
+                    }
+                }
+                quoted_bytes 0 s
+            }
+        }
+    }
+}
+encode_unique: String -> Vec<String * Document> -> Natural -> EncodeLimits -> Vec<Step> -> EState -> Result<EState, EncodeError> = key entries i limits path s => {
+    if i >= (len entries) {
+        Ok s
+    }
+    else {
+        (k, _) = nth i entries
+                     | { Just entry =>
+                entry, _ =>
+                fault "internal YAML encoding index" }
+        Ok s = espend (1 + (len path) + 4 * ((len key) + (len k))) path s
+        if k == key {
+            Err (encoding_error DuplicateKey (path ++ [Field key]))
+        }
+        else {
+            encode_unique key entries (i + 1) limits path s
+        }
+    }
+}
+hex_digits = bytes "0123456789abcdef"
+escape_byte:
+    U8 ->                                                                                  Vec<U8> =
+    b => {
+    if b == 34 {
+        [92, 34]
+    }
+    else if b == 92 {
+        [92, 92]
+    }
+    else if (b < 32
+                 || b == 127) {
+        [92, 117, 48, 48, (nth (b / 16) hex_digits
+                               | { Just h =>
+                        h, _ =>
+                        48 }), (nth (b % 16) hex_digits
+                                    | { Just h =>
+                        h, _ =>
+                        48 })]
+    }
+    else {
+        [b]
+    }
+}
+quote:
+    String ->                                                                               String =
+    text => {
+    mark: Vec<U8> = [34]
+    bs = bytes text
+    control:
+        Integer ->                                                                            Bool =
+        b =>
+        b >= 128
+            && b <= 159
+    at:
+        Natural ->                                                                         Integer =
+        i =>
+        nth i bs
+            | { Just b =>
+                b, _ =>
+                -1 }
+    escaped = bs
+                  | enumerate
+                  | map ((i, b) => {
+            if (b == 194
+                    && control (at (i + 1))) {
+                empty: Vec<U8> = []
+                empty
+            }
+            else if (i > 0
+                         && (at (i - 1)) == 194
+                         && control b) {
+                [92, 117, 48, 48, (nth (b / 16) hex_digits
+                                       | { Just h =>
+                                h, _ =>
+                                48 }), (nth (b % 16) hex_digits
+                                            | { Just h =>
+                                h, _ =>
+                                48 })]
+                    | to<Vec<U8>>
+            } else {
+                escape_byte b
+            }
+        })
+                  | flatten
+    utf8 (mark ++ escaped ++ mark)
+        | { Ok out =>
+            out, Err _ =>
+            fault "internal YAML UTF8 encoding" }
+}
+
+indentation:
+    Natural ->                                                                              String =
+    depth =>
+    if depth == 0 {
+        ""
+    } else {
+        "  " ++ (indentation (depth - 1))
+    }
+container:
+    Document ->                                                                               Bool =
+    doc =>
+    doc
+        | { Sequence xs =>
+            (len xs) > 0, Mapping xs =>
+            (len xs) > 0, _ =>
+            False }
+render:
+    Natural ->                                 Document ->                                 String =
+    depth                                      doc =>
+    doc
+        | {
+        Null =>
+            "null", Boolean b =>
+            if b {
+                "true"
+            } else {
+                "false"
+            }, Number text =>
+            text, Text text =>
+            quote text,
+        Sequence xs =>
+            if (len xs) == 0 {
+                "[]"
+            } else {
+                xs
+                    | map (item =>
+                        (indentation depth) ++ "-" ++ (if container item {
+                                "\n" ++ (render (depth + 1) item)
+                            } else {
+                                " " ++ (render (depth + 1) item)
+                            }))
+                    | join "\n"
+            },
+        Mapping xs =>
+            if (len xs) == 0 {
+                "{}"
+            } else {
+                xs
+                    | map ((key, item) =>
+                        (indentation depth) ++ (quote key) ++ ":" ++ (if container item {
+                                "\n" ++ (render (depth + 1) item)
+                            } else {
+                                " " ++ (render (depth + 1) item)
+                            }))
+                    | join "\n"
+            },
+    }
+measure:
+    Document ->  Natural ->  EncodeLimits ->  Vec<Step> ->  EState ->  Result<EState, EncodeError> =
+    doc          depth       limits           path          s => {
+    if depth > limits.depth {
+        Err (encoding_error DepthLimit path)
+    } else {
+        Ok s = enode limits path s
+        Ok s = espend (1 + (len path)) path s
+        scalar:
+            Natural ->                    EState ->                    Result<EState, EncodeError> =
+            n                             s =>
+            output n limits path s
+        child:
+            Document ->         Vec<Step> ->         EState ->         Result<EState, EncodeError> =
+            value               child_path           s => {
+            Ok s = output 1 limits child_path s
+            measure value (depth + 1) limits child_path s
+        }
+        doc
+            | {
+            Null =>
+                scalar 4 s,
+            Boolean b =>
+                scalar (if b {
+                        4
+                    } else {
+                        5
+                    }) s,
+            Text text =>
+                quoted_measure text limits path s,
+            Number text => {
+                if (len text) > limits.scalar_bytes {
+                    Err (encoding_error ScalarLimit path)
+                } else {
+                    number_work s.work text
+                        | {
+                        Err reason =>
+                            Err (encoding_error reason path),
+                        Ok remaining =>
+                            output (len text) limits path (EState remaining s.nodes s.size),
+                    }
+                }
+            },
+            Sequence xs => {
+                loop:
+                    Natural ->                EState ->                Result<EState, EncodeError> =
+                    i                         s =>
+                    if i >= (len xs) {
+                        Ok s
+                    } else {
+                        value = nth i xs
+                                    | { Just v =>
+                                v, _ =>
+                                fault "YAML sequence index" }
+                        Ok s = output (2 * (depth - 1) + 1 + (if i == 0 {
+                                    0
+                                } else {
+                                    1
+                                })) limits path s
+                        Ok s = child value (path ++ [Index i]) s
+                        loop (i + 1) s
+                    }
+                if (len xs) == 0 {
+                    scalar 2 s
+                } else {
+                    loop 0 s
+                }
+            },
+            Mapping entries => {
+                loop:
+                    Natural ->                EState ->                Result<EState, EncodeError> =
+                    i                         s =>
+                    if i >= (len entries) {
+                        Ok s
+                    } else {
+                        (key, value) = nth i entries
+                                           | { Just v =>
+                                v, _ =>
+                                fault "YAML mapping index" }
+                        child_path = path ++ [Field key]
+                        if depth >= limits.depth {
+                            Err (encoding_error DepthLimit child_path)
+                        } else {
+                            Ok s = enode limits child_path s
+                            Ok s = encode_unique key entries (i + 1) limits path s
+                            Ok s = output (2 * (depth - 1) + 1 + (if i == 0 {
+                                        0
+                                    } else {
+                                        1
+                                    })) limits child_path s
+                            Ok s = quoted_measure key limits child_path s
+                            Ok s = child value child_path s
+                            loop (i + 1) s
+                        }
+                    }
+                if (len entries) == 0 {
+                    scalar 2 s
+                } else {
+                    loop 0 s
+                }
+            },
+        }
+    }
+}
+## Validate manual documents and measure the deterministic block output before rendering.
+pub stringify:
+    EncodeLimits ->                    Document ->                    Result<String, EncodeError> =
+    limits                             doc => {
+    path: Vec<Step> = []
+    Ok s = measure doc 1 limits path (EState limits.work 0 0)
+    Ok _ = espend (8 * s.size * (s.nodes + 1)) path s
+    Ok (render 0 doc)
+}

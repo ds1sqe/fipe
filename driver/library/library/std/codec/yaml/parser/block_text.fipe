@@ -1,0 +1,231 @@
+## Collect, fold and chomp YAML block scalars.
+
+use yaml_types.[Document, Text, Indentation, ScalarLimit, UnsupportedBlockIndent, ParseLimits]
+use yaml_scalars.digit
+use yaml_scan.[State, Failure, peek, move, spend, ended, line_tail]
+
+type Piece {
+    text:  String,
+    more:    Bool,
+    ended:   Bool
+}
+
+pub scalar_block:
+    (Natural -> Integer) ->
+    (Natural -> Natural -> State -> Result<String * State, Failure>) ->
+    ParseLimits -> Natural -> State -> Result<Document * State, Failure> =
+    read cut limits parent start => {
+    current = peek read
+    folded = (current start) == 62
+    s = move 1 start
+    chomp = current s
+    s = if (chomp == 45
+                || chomp == 43) {
+        move 1 s
+    } else {
+        s
+    }
+    if digit (current s) {
+        Err (Failure UnsupportedBlockIndent s.pos)
+    }
+    else {
+        Ok s = line_tail read s
+        content_spaces:
+            Natural ->            State ->            Result<Natural * State, Failure> =
+            n                     s => {
+            Ok s = spend 1 s
+            if (current s) == 32 {
+                content_spaces (n + 1) (move 1 s)
+            }
+            else if ((current s) == 9
+                         && n <= parent) {
+                Err (Failure Indentation s.pos)
+            }
+            else {
+                Ok (n, s)
+            }
+        }
+        # Leading empty indentation is remembered until the first content line.
+        collect: Maybe<Natural> -> Natural -> Vec<Piece> -> State -> Result<Vec<Piece> * State, Failure> = indent leading pieces s => {
+            line_start = s
+            Ok (spaces, content) = content_spaces 0 s
+            endline:
+                State ->                                        Result<State, Failure> =
+                s => {
+                Ok s = spend 1 s
+                if ended (current s) {
+                    Ok s
+                } else {
+                    endline (move 1 s)
+                }
+            }
+            Ok end = endline content
+            blank = end.pos == content.pos
+            if (current content) == -1 {
+                Ok (pieces, content)
+            }
+            else if blank {
+                Ok checked = spend ((len pieces) + 1) end
+                next = if (current end) == 13 {
+                    move 2 checked
+                } else if (current end) == 10 {
+                    move 1 checked
+                } else {
+                    checked
+                }
+                next_leading = indent
+                                   | { Just _ =>
+                        0, Nothing =>
+                        if spaces > leading {
+                            spaces
+                        } else {
+                            leading
+                        } }
+                collect indent next_leading (pieces ++ [Piece "" -more=False -ended=((current end) != -1)]) next
+            }
+            else if spaces <= parent {
+                Ok (pieces, line_start)
+            }
+            else {
+                actual = indent
+                             | { Just n =>
+                        n, Nothing =>
+                        spaces }
+                if leading > actual {
+                    Err (Failure Indentation line_start.pos)
+                }
+                else if spaces < actual {
+                    Err (Failure Indentation content.pos)
+                }
+                else {
+                    Ok (part, end) = cut (line_start.pos + actual) (end.pos - line_start.pos - actual) end
+                    Ok end = spend ((len pieces) + 1) end
+                    next = if (current end) == 13 {
+                        move 2 end
+                    } else if (current end) == 10 {
+                        move 1 end
+                    } else {
+                        end
+                    }
+                    collect (Just actual) 0 (pieces ++ [Piece part -more=(spaces > actual
+                                                                              || (current content) == 9) -ended=((current end) != -1)]) next
+                }
+            }
+        }
+        Ok (pieces, s) = collect Nothing 0 [] s
+        # Keep trailing line breaks as a count until chomping decides which are data.
+        write_text:
+            String -> Natural -> String -> State -> Result<String * State, Failure> =
+            out       pending    part      s => {
+            lines:
+                Natural ->    String ->    State ->    Result<String * State, Failure> =
+                n             out          s => {
+                if n == 0 {
+                    Ok (out, s)
+                }
+                else {
+                    Ok s = spend (4 * ((len out) + 1)) s
+                    lines (n - 1) (out ++ "\n") s
+                }
+            }
+            if (pending == 0
+                    && part == "") {
+                Ok (out, s)
+            }
+            else if ((len out) + pending + (len part)) > limits.scalar_bytes {
+                Err (Failure ScalarLimit start.pos)
+            }
+            else {
+                Ok s = spend (4 * ((len out) + (len part))) s
+                if ((len (bytes out)) + pending + (len (bytes part))) > limits.scalar_bytes {
+                    Err (Failure ScalarLimit start.pos)
+                }
+                else {
+                    Ok (out, s) = lines pending out s
+                    if part == "" {
+                        Ok (out, s)
+                    }
+                    else {
+                        Ok s = spend (4 * ((len out) + (len part))) s
+                        Ok (out ++ part, s)
+                    }
+                }
+            }
+        }
+        build: Natural -> String -> Natural -> State -> Result<String * Natural * State, Failure> = i out pending s => {
+            if i >= (len pieces) {
+                Ok (out, pending, s)
+            }
+            else {
+                Ok s = spend 1 s
+                piece = nth i pieces
+                            | { Just p =>
+                        p, _ =>
+                        fault "YAML block index" }
+                next = nth (i + 1) pieces
+                separator = if piece.ended == False {
+                    ""
+                }
+                else if (folded == False
+                             || piece.more) {
+                    "\n"
+                }
+                else {
+                    next
+                        | {
+                        Nothing =>
+                            "\n",
+                        Just next =>
+                            if next.more {
+                                "\n"
+                            } else if next.text == "" {
+                                "\n"
+                            }
+                            else if piece.text == "" {
+                                if out == "" {
+                                    "\n"
+                                } else {
+                                    ""
+                                }
+                            } else {
+                                " "
+                            },
+                    }
+                }
+                Ok (out, s) = if piece.text == "" {
+                    Ok (out, s)
+                } else {
+                    write_text out pending piece.text s
+                }
+                pending = if piece.text == "" {
+                    pending
+                } else {
+                    0
+                }
+                if separator == "\n" {
+                    build (i + 1) out (pending + 1) s
+                }
+                else if separator == " " {
+                    Ok (out, s) = write_text out pending " " s
+                    build (i + 1) out 0 s
+                }
+                else {
+                    build (i + 1) out pending s
+                }
+            }
+        }
+        Ok (out, pending, s) = build 0 "" 0 s
+        tail: Natural = if chomp == 43 {
+            pending
+        }
+        else if (chomp == 45
+                     || out == ""
+                     || pending == 0) {
+            0
+        } else {
+            1
+        }
+        Ok (out, s) = write_text out tail "" s
+        Ok (Text out, s)
+    }
+}

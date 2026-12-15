@@ -1,0 +1,503 @@
+## Parse a single YAML document with flow and indented collections.
+
+use yaml_types.[Document, Null, Sequence, Mapping, Reason, Syntax, Indentation, NonStringKey, UnsupportedDirective, UnsupportedIndentlessSequence, UnsupportedFlowEntry, UnsupportedMultilineScalar, MultipleDocuments, InputLimit, DepthLimit, WorkLimit, ParseLimits, ParseError]
+use yaml_scan.[State, Failure, move, spend, node, at, peek, horizontal, ended, sep, slice, raw_check, hspace, line_tail, next_line, column, marker, flow_space, token, key_text, absent]
+use self.block_text.[scalar_block]
+
+parse_location:
+    Vec<U8> ->                                Failure ->                                ParseError =
+    bs                                        error => {
+    go:
+        Natural ->                Natural ->                Natural ->                ParseError =
+        pos                       line                      column => {
+        if pos >= error.offset {
+            ParseError error.reason error.offset line column
+        }
+        else {
+            b = nth pos bs
+                    | { Just b =>
+                    b, _ =>
+                    0 }
+            if b == 10 {
+                go (pos + 1) (line + 1) 1
+            }
+            else if b >= 128 {
+                if b < 192 {
+                    go (pos + 1) line column
+                } else {
+                    go (pos + 1) line (column + 1)
+                }
+            }
+            else {
+                go (pos + 1) line (column + 1)
+            }
+        }
+    }
+    go 0 1 1
+}
+
+# Flow collections own their separators; quoted keys permit JSON-style adjacency.
+flow_node:
+    (Natural -> Integer) ->
+    (Natural -> Natural -> State -> Result<String * State, Failure>) ->
+    ParseLimits -> Natural -> State -> Result<Document * State, Failure> =
+    read cut limits depth s => {
+    current = peek read
+    flow_seq:
+        Natural ->   Vec<Document> ->   State ->   Result<Document * State, Failure> =
+        depth        items              s => {
+        Ok s = flow_space read s
+        if (current s) == 93 {
+            Ok (Sequence items, move 1 s)
+        }
+        else if (current s) == -1 {
+            Err (Failure Syntax s.pos)
+        }
+        else {
+            start = s
+            Ok (item, s) = flow_node read cut limits (depth + 1) s
+            Ok s = flow_space read s
+            if (current s) == 58 {
+                Err (Failure UnsupportedFlowEntry start.pos)
+            }
+            else {
+                Ok s = spend ((len items) + 1) s
+                items = items ++ [item]
+                if (current s) == 44 {
+                    flow_seq depth items (move 1 s)
+                }
+                else if (current s) == 93 {
+                    Ok (Sequence items, move 1 s)
+                }
+                else {
+                    Err (Failure Syntax s.pos)
+                }
+            }
+        }
+    }
+    flow_map: Natural -> Vec<String * Document> -> State -> Result<Document * State, Failure> = depth entries s => {
+        Ok s = flow_space read s
+        if (current s) == 125 {
+            Ok (Mapping entries, move 1 s)
+        }
+        else if (current s) == -1 {
+            Err (Failure Syntax s.pos)
+        }
+        else {
+            start = s
+            if depth >= limits.depth {
+                Err (Failure DepthLimit s.pos)
+            }
+            else {
+                Ok s = node s
+                quoted_key = (current s) == 34
+                                 || (current s) == 39
+                Ok (doc, s) = token read cut limits -flow=True -key=True s
+                Ok key = key_text doc start
+                Ok s = hspace read s
+                if (current s) != 58 {
+                    Err (Failure UnsupportedFlowEntry start.pos)
+                }
+                else {
+                    after = move 1 s
+                    if (quoted_key == False
+                            && (sep (current after)) == False
+                            && (current after) != 44
+                            && (current after) != 125) {
+                        Err (Failure Syntax after.pos)
+                    }
+                    else {
+                        Ok checked = absent key entries 0 (State start.pos after.work after.nodes after.max_depth after.max_nodes)
+                        s = State after.pos checked.work checked.nodes checked.max_depth checked.max_nodes
+                        Ok s = flow_space read s
+                        Ok (value, s) = if ((current s) == 44
+                                                || (current s) == 125) {
+                            Ok s = node s
+                            Ok (Null, s)
+                        } else {
+                            flow_node read cut limits (depth + 1) s
+                        }
+                        Ok s = spend ((len entries) + 1) s
+                        entries = entries ++ [(key, value)]
+                        Ok s = flow_space read s
+                        if (current s) == 44 {
+                            flow_map depth entries (move 1 s)
+                        }
+                        else if (current s) == 125 {
+                            Ok (Mapping entries, move 1 s)
+                        }
+                        else {
+                            Err (Failure Syntax s.pos)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if depth > limits.depth {
+        Err (Failure DepthLimit s.pos)
+    }
+    else {
+        Ok s = node s
+        b = current s
+        if b == 91 {
+            flow_seq depth [] (move 1 s)
+        }
+        else if b == 123 {
+            flow_map depth [] (move 1 s)
+        }
+        else {
+            token read cut limits -flow=True -key=False s
+        }
+    }
+}
+
+# Real flow parsing owns collection boundaries; this lookahead only recognizes scalar keys.
+mapping_colon:
+    (Natural -> Integer) -> Natural -> Integer -> State -> Result<Maybe<Natural> * State, Failure> =
+    read pos quote s => {
+    go:
+        Natural ->     Integer ->     State ->     Result<Maybe<Natural> * State, Failure> =
+        pos            quote          s => {
+        Ok s = spend 1 s
+        b = read pos
+        if ended b {
+            Ok (Nothing, s)
+        }
+        else if (pos == s.pos
+                     && (b == 91
+                        || b == 123)) {
+            Ok (Nothing, s)
+        }
+        else if quote != 0 {
+            if (quote == 34
+                    && b == 92) {
+                go (pos + 2) quote s
+            }
+            else if b == quote {
+                if (quote == 39
+                        && (read (pos + 1)) == 39) {
+                    go (pos + 2) quote s
+                } else {
+                    go (pos + 1) 0 s
+                }
+            }
+            else {
+                go (pos + 1) quote s
+            }
+        }
+        else if ((b == 34
+                      || b == 39)
+                     && pos == s.pos) {
+            go (pos + 1) b s
+        }
+        else if (b == 35
+                     && (pos == 0
+                        || horizontal (read (pos - 1)))) {
+            Ok (Nothing, s)
+        }
+        else if (b == 58
+                     && sep (read (pos + 1))) {
+            Ok (Just pos, s)
+        }
+        else {
+            go (pos + 1) 0 s
+        }
+    }
+    go pos quote s
+}
+
+inline:
+    (Natural -> Integer) ->
+    (Natural -> Natural -> State -> Result<String * State, Failure>) ->
+    ParseLimits -> Natural -> Natural -> State -> Result<Document * State, Failure> =
+    read cut limits depth indent s => {
+    if depth > limits.depth {
+        Err (Failure DepthLimit s.pos)
+    }
+    else if ((peek read s) == 91
+                 || (peek read s) == 123) {
+        start = s.pos
+        Ok (doc, s) = flow_node read cut limits depth s
+        Ok s = hspace read s
+        if (peek read s) == 58 {
+            Err (Failure NonStringKey start)
+        } else {
+            Ok (doc, s)
+        }
+    }
+    else {
+        Ok s = node s
+        if ((peek read s) == 124
+                || (peek read s) == 62) {
+            scalar_block read cut limits indent s
+        }
+        else {
+            token read cut limits -flow=False -key=False s
+        }
+    }
+}
+
+# Values are either inline or a genuinely indented child; no prefix document is accepted.
+block:
+    (Natural -> Integer) ->
+    (Natural -> Natural -> State -> Result<String * State, Failure>) ->
+    ParseLimits -> Natural -> Natural -> State -> Result<Document * State, Failure> =
+    read cut limits depth indent s => {
+    current = peek read
+    value_after:
+        Bool ->  Natural ->  Natural ->  State ->  Result<Document * State, Failure> =
+        mapping  depth       parent      s => {
+        Ok s = hspace read s
+        if (ended (current s)
+                || (current s) == 35) {
+            Ok s = line_tail read s
+            Ok (indent, s) = next_line read s
+            if ((current s) == -1
+                    || indent <= parent) {
+                if (mapping
+                        && indent == parent
+                        && (current s) == 45
+                        && sep (read (s.pos + 1))) {
+                    Err (Failure UnsupportedIndentlessSequence s.pos)
+                }
+                else if depth > limits.depth {
+                    Err (Failure DepthLimit s.pos)
+                }
+                else {
+                    Ok s = node s
+                    Ok (Null, s)
+                }
+            } else {
+                block read cut limits depth indent s
+            }
+        } else {
+            block_text = (current s) == 124
+                             || (current s) == 62
+            Ok (doc, s) = inline read cut limits depth parent s
+            Ok s = if block_text {
+                Ok s
+            } else {
+                line_tail read s
+            }
+            Ok (next_indent, s) = next_line read s
+            if block_text {
+                Ok (doc, s)
+            }
+            else {
+                doc
+                    | {
+                    Sequence _ =>
+                        Ok (doc, s), Mapping _ =>
+                        Ok (doc, s),
+                    _ =>
+                        if (next_indent > parent
+                                && (current s) != -1) {
+                            Err (Failure UnsupportedMultilineScalar s.pos)
+                        } else {
+                            Ok (doc, s)
+                        },
+                }
+            }
+        }
+    }
+    block_map: Natural -> Natural -> Vec<String * Document> -> State -> Result<Document * State, Failure> = depth indent entries s => {
+        if ((current s) == -1
+                || (column read s.pos) < indent
+                || marker read 45 s
+                || marker read 46 s) {
+            Ok (Mapping entries, s)
+        }
+        else if (column read s.pos) > indent {
+            Err (Failure Indentation s.pos)
+        }
+        else if depth >= limits.depth {
+            Err (Failure DepthLimit s.pos)
+        }
+        else {
+            start = s
+            Ok s = node s
+            Ok (key, s) = token read cut limits -flow=False -key=True s
+            Ok key = key_text key start
+            Ok s = hspace read s
+            if (current s) != 58 {
+                Err (Failure Syntax s.pos)
+            }
+            else {
+                Ok checked = absent key entries 0 (State start.pos s.work s.nodes s.max_depth s.max_nodes)
+                s = State (s.pos + 1) checked.work checked.nodes checked.max_depth checked.max_nodes
+                Ok (value, s) = value_after -mapping=True (depth + 1) indent s
+                Ok s = spend ((len entries) + 1) s
+                block_map depth indent (entries ++ [(key, value)]) s
+            }
+        }
+    }
+    block_seq: Natural -> Natural -> Vec<Document> -> State -> Result<Document * State, Failure> = depth indent items s => {
+        if ((current s) == -1
+                || (column read s.pos) < indent
+                || marker read 45 s
+                || marker read 46 s) {
+            Ok (Sequence items, s)
+        }
+        else if (column read s.pos) > indent {
+            Err (Failure Indentation s.pos)
+        }
+        else if ((current s) != 45
+                     || (sep (read (s.pos + 1))) == False) {
+            Err (Failure Syntax s.pos)
+        }
+        else {
+            Ok after = hspace read (move 1 s)
+            Ok (value, s) = if (ended (current after)
+                                    || (current after) == 35) {
+                value_after -mapping=False (depth + 1) indent after
+            }
+            else {
+                Ok (colon, after) = mapping_colon read after.pos 0 after
+                colon
+                    | {
+                    Just _ =>
+                        if depth >= limits.depth {
+                            Err (Failure DepthLimit after.pos)
+                        } else {
+                            Ok after = node after
+                            block_map (depth + 1) (column read after.pos) [] after
+                        },
+                    Nothing =>
+                        value_after -mapping=False (depth + 1) indent after,
+                }
+            }
+            Ok s = spend ((len items) + 1) s
+            block_seq depth indent (items ++ [value]) s
+        }
+    }
+
+    if depth > limits.depth {
+        Err (Failure DepthLimit s.pos)
+    }
+    else if (marker read 45 s
+                 || marker read 46 s) {
+        Err (Failure MultipleDocuments s.pos)
+    }
+    else if ((current s) == 45
+                 && sep (read (s.pos + 1))) {
+        Ok s = node s
+        block_seq depth indent [] s
+    }
+    else {
+        Ok (colon, s) = mapping_colon read s.pos 0 s
+        colon
+            | {
+            Just _ => {
+                Ok s = node s
+                block_map depth indent [] s
+            },
+            Nothing => {
+                block_text = (current s) == 124
+                                 || (current s) == 62
+                Ok (doc, s) = inline read cut limits depth indent s
+                if block_text {
+                    Ok (_, s) = next_line read s
+                    Ok (doc, s)
+                } else {
+                    Ok s = line_tail read s
+                    Ok (_, s) = next_line read s
+                    Ok (doc, s)
+                }
+            },
+        }
+    }
+}
+
+document:
+    Vec<U8> -> ParseLimits -> Natural -> Result<Document, Failure> =
+    bs limits expansion => {
+    # Bind the vector once. Passing it to each byte read charges for every element.
+    read = at bs
+    cut = slice bs limits
+    Ok s = raw_check read (len bs) 0 (State 0 (limits.work - expansion) 0 limits.depth limits.nodes)
+    if ((read 0) == 239
+            && (read 1) == 187
+            && (read 2) == 191) {
+        Err (Failure Syntax 0)
+    }
+    else {
+        Ok (indent, s) = next_line read s
+        Ok (indent, s) = if marker read 45 s {
+            Ok s = line_tail read (move 3 s)
+            next_line read s
+        } else {
+            Ok (indent, s)
+        }
+        Ok (doc, s) = if ((peek read s) == -1
+                              || marker read 46 s) {
+            if limits.depth == 0 {
+                Err (Failure DepthLimit s.pos)
+            } else {
+                Ok s = node s
+                Ok (Null, s)
+            }
+        }
+        else if indent != 0 {
+            Err (Failure Indentation s.pos)
+        }
+        else {
+            block read cut limits 1 0 s
+        }
+        Ok (_, s) = next_line read s
+        Ok s = if marker read 46 s {
+            Ok s = line_tail read (move 3 s)
+            Ok (_, s) = next_line read s
+            if (peek read s) == -1 {
+                Ok s
+            } else {
+                Err (Failure MultipleDocuments s.pos)
+            }
+        }
+        else {
+            Ok s
+        }
+        if (peek read s) == -1 {
+            Ok doc
+        }
+        else if marker read 45 s {
+            Err (Failure MultipleDocuments s.pos)
+        }
+        else if (peek read s) == 37 {
+            Err (Failure UnsupportedDirective s.pos)
+        }
+        else {
+            Err (Failure UnsupportedMultilineScalar s.pos)
+        }
+    }
+}
+
+## Parse one complete YAML Data Grammar v1 document, refusing unsupported features locally.
+pub parse:
+    ParseLimits ->                     String ->                     Result<Document, ParseError> =
+    limits                             text => {
+    early:
+        Reason ->                                                     Result<Document, ParseError> =
+        reason =>
+        Err (ParseError reason 0 1 1)
+    expansion = 4 * (len text)
+    if (len text) > limits.input_bytes {
+        early InputLimit
+    }
+    else if expansion > limits.work {
+        early WorkLimit
+    }
+    else {
+        bs = bytes text
+        if (len bs) > limits.input_bytes {
+            early InputLimit
+        }
+        else {
+            document bs limits expansion
+                | { Ok doc =>
+                    Ok doc, Err error =>
+                    Err (parse_location bs error) }
+        }
+    }
+}

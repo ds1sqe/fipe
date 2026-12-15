@@ -1,6 +1,6 @@
 //! All three portable codecs under one std facade.
 use super::{csv, json, yaml, Source};
-/// All 14 modules for the combined JSON, YAML and CSV profile.
+/// All 21 modules for the combined JSON, YAML and CSV profile.
 pub const SOURCES: &[Source<'static>] = &[
     Source {
         name: "std",
@@ -19,6 +19,13 @@ pub const SOURCES: &[Source<'static>] = &[
     json::ENCODER,
     json::NUMBERS,
     yaml::YAML,
+    yaml::TYPES,
+    yaml::SCALARS,
+    yaml::SCAN,
+    yaml::BLOCK_TEXT,
+    yaml::PARSER,
+    yaml::ENCODER,
+    yaml::NUMBERS,
     csv::CSV,
     csv::TYPES,
     csv::PARSER,

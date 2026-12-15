@@ -529,7 +529,7 @@ an allocator ceiling, hardware execution or production throughput.
 ### Portable CSV, YAML and combined codec profiles
 
 `library::csv::SOURCES` selects 7 modules and `library::yaml::SOURCES` selects
-3. The 14 modules in `library::codec::SOURCES` provide JSON, YAML and CSV
+10. The 21 modules in `library::codec::SOURCES` provide JSON, YAML and CSV
 under one `std` facade. JSON types have the same identity as in the
 9-module default path-and-JSON profile. Use `library::prepare` with one
 profile at a time. See the [codec profiles](codecs.md) for shared source names.
