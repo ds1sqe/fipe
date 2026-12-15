@@ -79,7 +79,12 @@ fn run_and_the_built_executable_give_equal_bytes_and_exit_codes() {
     let ran = shown(&fipe(&dir, &["run", "bad.fipe"], b""));
     assert_eq!(
         ran,
-        (String::new(), "bad.fipe:1:1: unknown name\n".into(), 2)
+        (
+            String::new(),
+            "bad.fipe:1:1: error[RES003] resolve.unknown-name: unknown name\n"
+                .into(),
+            2
+        )
     );
     let built = fipe(&dir, &["build", "bad.fipe", "-o", "bad.exe"], b"");
     assert_eq!(shown(&built), ran);

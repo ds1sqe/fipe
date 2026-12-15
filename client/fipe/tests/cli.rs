@@ -101,7 +101,7 @@ fn standard_sink_inspects_values_without_calling_the_host() {
     let path = dir.join("phase.fipe");
     fs::write(&path, "use probe\nCompile ((probe.provider ()) + 2)").unwrap();
     let diagnostic =
-        "phase.fipe:2:11: timing requires compile; input `probe.provider` is not pure\n";
+        "phase.fipe:2:11: error[TYP042] type.limit: timing requires compile; input `probe.provider` is not pure\n";
     assert_eq!(
         shown(&fipe(&dir, &["run", "phase.fipe"], b"")),
         (String::new(), diagnostic.into(), 2)

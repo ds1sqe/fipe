@@ -338,7 +338,12 @@ fn a_script_that_does_not_check_is_located() {
     assert_eq!(diagnostics[0].path, path);
     assert_eq!((diagnostics[0].line, diagnostics[0].column), (2, 5));
     let shown = diagnostics[0].to_string();
-    assert!(shown.ends_with("bad.fipe:2:5: unknown name"), "{shown}");
+    assert!(
+        shown.ends_with(
+            "bad.fipe:2:5: error[RES003] resolve.unknown-name: unknown name"
+        ),
+        "{shown}"
+    );
     assert!(matches!(
         load(&temp.path("absent.fipe")),
         Err(LoadError::Read { .. })

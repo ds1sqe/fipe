@@ -85,6 +85,19 @@ fn verify(pages: &BTreeMap<String, String>) {
 }
 
 #[test]
+fn attachment_warning_is_labelled_on_the_page() {
+    let f = Fixture::new();
+    f.file("entry.fipe", "pub f =\n## - absent: Unknown.\nx => x\n");
+    let result = f.run(&["doc", "entry.fipe", "-o", "out"], 0);
+    assert!(result.stdout.is_empty());
+    assert!(result.stderr.is_empty());
+    assert!(f.pages("out")["index.md"].contains(
+        "Documentation attachment: warning[DOC001] doc.unknown-parameter: \
+         documentation names unknown parameter 'absent'.\n"
+    ));
+}
+
+#[test]
 fn final_exports_aliases_members_privacy_and_original_homes() {
     let f = Fixture::new();
     f.file("entry.fipe", "## Entry [`facade.Item`] [`facade.Alias`] [`facade.act`] [`facade.work`] [`facade.item.value`] [`facade.item.get`] [`facade.Item.value`] [`facade.Item.hidden`] [`facade.item.hidden`] [`unknown`] [`fs.list`] [`I64`] [`put`].\n## [guide](guide.md) and `[`literal`]`.\n## ```fipe test\n## put ./effect \"never\"\n## ```\n\npub use facade as api\nuse facade\nuse fs\nuse prelude\nput ./runtime_effect \"never\"\n");
@@ -483,7 +496,7 @@ fn host_profiles_document_the_library_and_legacy_is_unchanged() {
         1,
     );
     assert!(String::from_utf8_lossy(&none.stderr)
-        .contains("lib.fipe:2:5: the module exports no such name"));
+        .contains("lib.fipe:2:5: error[RES013] resolve.not-exported: the module exports no such name"));
     f.file("std.fipe", "pub x = 1\n");
     f.file("adjacent.fipe", "use std\npub n = 1\n");
     let adjacent = f.run(

@@ -230,7 +230,7 @@ fn the_none_profile_refuses_std_time_before_input() {
     let (stdout, stderr, code) = &ran;
     assert_eq!((stdout.as_str(), *code), ("", 2), "{stderr}");
     assert!(
-        stderr.starts_with("t.fipe:1:5: the module exports no such name\n"),
+        stderr.starts_with("t.fipe:1:5: error[RES013] resolve.not-exported: the module exports no such name\n"),
         "{stderr}"
     );
     for more in [&[][..], &["--llvm"]] {

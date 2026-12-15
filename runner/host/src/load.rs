@@ -1,11 +1,16 @@
 //! A script and the file modules it `use`s, read, checked against the
 //! std host's declarations and compiled.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::PrepareProfile;
 use fipe_admit::admit::{
     Executable, Limits, PrepareError, ProducerLimits, Store,
 };
 use fipe_ast::ast::{Entry, Module};
-use fipe_base::token::{Source, Span};
+use fipe_base::{
+    error,
+    token::{Source, Span},
+};
 use fipe_check::check::{self, Standalone};
 use fipe_host::{declarations, SourceProfile};
 use fipe_lex::lex::lex;
@@ -426,7 +431,7 @@ impl Graph {
                             &file.path,
                             &file.text,
                             error.span,
-                            error.reason.to_string(),
+                            labelled(error.reason.entry(), &error.reason),
                         )
                     })
                     .collect(),
@@ -547,11 +552,20 @@ fn parsed(path: &Path, text: &str) -> Result<Module, LoadError> {
             errors
                 .iter()
                 .map(|error| {
-                    located(path, text, error.span, error.reason.to_string())
+                    located(
+                        path,
+                        text,
+                        error.span,
+                        labelled(error.reason.entry(), &error.reason),
+                    )
                 })
                 .collect(),
         )
     })
+}
+
+fn labelled(entry: &error::Entry, detail: &dyn fmt::Display) -> String {
+    format!("{}: {detail}", entry.label())
 }
 
 fn located(path: &Path, text: &str, span: Span, message: String) -> Diagnostic {
@@ -573,84 +587,73 @@ fn diagnostic(
     files: &[File],
     profile: SourceProfile,
 ) -> Diagnostic {
-    let in_file = |stem: &str, span: Span, message: String| {
-        if let Some(file) = files.iter().find(|file| file.stem == stem) {
-            return located(&file.path, &file.text, span, message);
+    use check::Error;
+    use resolve::Origin;
+
+    let entry = error.entry();
+    let (span, message) = match error {
+        Error::Syntax(e) | Error::File { error: e, .. } => {
+            (e.span, labelled(entry, &e.reason))
         }
-        profile
-            .prepared()
-            .and_then(|prepared| {
-                prepared.sources().find(|(name, _)| *name == stem).map(
-                    |(name, source)| {
-                        located(
-                            Path::new(&format!("{name}.fipe")),
-                            source,
-                            span,
-                            message.clone(),
-                        )
-                    },
-                )
-            })
-            .unwrap_or_else(|| located(path, text, span, message.clone()))
+        Error::Resolve(e) | Error::FileResolve { error: e, .. } => {
+            (e.span, labelled(entry, &e.reason))
+        }
+        Error::Type(e) | Error::FileType { error: e, .. } => {
+            (e.span, labelled(entry, &e.reason))
+        }
+        Error::Compile {
+            span, what, reason, ..
+        } => (*span, labelled(entry, &what.describe(reason))),
     };
-    match error {
-        check::Error::Syntax(error) => {
-            located(path, text, error.span, error.reason.to_string())
+
+    let host = |name: &str, message: String| {
+        // As for a Fault in an unknown namespace, use offset zero
+        // when the host has no source for this name.
+        let source = profile
+            .declaration_sources()
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map_or("", |(_, source)| source);
+        located(Path::new(&format!("{name}.fipe")), source, span, message)
+    };
+    let stem = match error {
+        Error::Syntax(_) | Error::Resolve(_) | Error::Type(_) => {
+            return located(path, text, span, message);
         }
-        check::Error::Resolve(error) => {
-            located(path, text, error.span, error.reason.to_string())
-        }
-        check::Error::Type(error) => {
-            located(path, text, error.span, error.reason.to_string())
-        }
-        check::Error::File { stem, error } => {
-            in_file(stem, error.span, error.reason.to_string())
-        }
-        check::Error::FileResolve { stem, error } => {
-            in_file(stem, error.span, error.reason.to_string())
-        }
-        check::Error::FileType { stem, error } => {
-            in_file(stem, error.span, error.reason.to_string())
-        }
-        check::Error::Compile {
-            origin,
-            span,
-            what,
-            reason,
-        } => {
-            use resolve::Origin;
-            let message = what.describe(reason);
-            match origin {
-                Origin::File(stem) => in_file(stem, *span, message),
-                Origin::Prelude => located(
+        Error::File { stem, .. }
+        | Error::FileResolve { stem, .. }
+        | Error::FileType { stem, .. } => stem,
+        Error::Compile { origin, .. } => match origin {
+            Origin::File(stem) => stem,
+            Origin::Prelude => {
+                return located(
                     Path::new("prelude.fipe"),
                     decl::prelude_source(),
-                    *span,
+                    span,
                     message,
-                ),
-                Origin::Commands | Origin::Host(_) => {
-                    let name = match origin {
-                        Origin::Host(name) => name.as_str(),
-                        _ => "commands",
-                    };
-                    // At offset zero should a name have no source, as a
-                    // Fault in an unknown namespace is located.
-                    let source = profile
-                        .declaration_sources()
-                        .iter()
-                        .find(|(key, _)| *key == name)
-                        .map_or("", |(_, source)| source);
-                    located(
-                        Path::new(&format!("{name}.fipe")),
-                        source,
-                        *span,
-                        message,
-                    )
-                }
-                Origin::This | Origin::Line(_) => {
-                    located(path, text, *span, message)
-                }
+                );
             }
+            Origin::Commands => return host("commands", message),
+            Origin::Host(name) => return host(name, message),
+            Origin::This | Origin::Line(_) => {
+                return located(path, text, span, message);
+            }
+        },
+    };
+    if let Some(file) = files.iter().find(|file| file.stem == *stem) {
+        return located(&file.path, &file.text, span, message);
+    }
+    if let Some(prepared) = profile.prepared() {
+        if let Some((name, source)) =
+            prepared.sources().find(|(name, _)| *name == stem)
+        {
+            return located(
+                Path::new(&format!("{name}.fipe")),
+                source,
+                span,
+                message,
+            );
         }
     }
+    located(path, text, span, message)
 }

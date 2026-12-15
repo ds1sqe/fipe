@@ -79,13 +79,13 @@ fn standard_run_answers_only_the_script_arguments() {
     assert_eq!((stderr.as_str(), *exit), ("", 0), "{wall}");
     assert!(wall.trim_end().parse::<i64>().unwrap() > 0, "{wall}");
     assert_eq!(ran[6], ok("[\"a\", \"b\"]\n"));
-    let not_none = "s.fipe:1:5: the module exports no such name\n\
-                    s.fipe:2:1: unknown name\n";
+    let not_none = "s.fipe:1:5: error[RES013] resolve.not-exported: the module exports no such name\n\
+                    s.fipe:2:1: error[RES003] resolve.unknown-name: unknown name\n";
     assert_eq!(ran[7], (String::new(), not_none.into(), 2));
     // `check` runs nothing: no output, only the exit code.
     assert_eq!(ran[8], ok(""));
     assert_eq!(ran[9], (String::new(), not_none.into(), 1));
-    let legacy = "s.fipe:1:5: unknown module\ns.fipe:2:1: unknown name\n";
+    let legacy = "s.fipe:1:5: error[RES012] resolve.unknown-module: unknown module\ns.fipe:2:1: error[RES003] resolve.unknown-name: unknown name\n";
     assert_eq!(ran[10], (String::new(), legacy.into(), 2));
     // Invalid arguments exit 2 before the script is read: the file
     // does not exist.

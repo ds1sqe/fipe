@@ -3,6 +3,14 @@ use alloc::{collections::BTreeSet, format, string::String};
 use core::fmt::Write;
 
 #[test]
+fn call_style_label_is_a_warning() {
+    assert_eq!(
+        format!("{}", super::wrn::AMBIGUOUS_CALL.label()),
+        "warning[WRN001] warning.ambiguous-call"
+    );
+}
+
+#[test]
 fn catalogue_matches_family_rules_and_golden_files() {
     const FORBIDDEN: [&str; 6] =
         ["internal", "failed", "failure", "unknown", "other", "error"];

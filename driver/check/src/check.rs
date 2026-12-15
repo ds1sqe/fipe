@@ -1,4 +1,5 @@
 //! Shared checking diagnostics and policies for files and sessions.
+mod catalogue;
 mod context;
 #[doc(hidden)]
 pub mod evaluate;

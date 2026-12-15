@@ -116,8 +116,13 @@ fn append_blocks(
             block.owner == owner
                 && block.text.text_offset(issue.span.start).is_some()
         }) {
-            write!(output, "Documentation attachment: {}.\n\n", issue.reason)
-                .expect("string write");
+            write!(
+                output,
+                "Documentation attachment: {}: {}.\n\n",
+                issue.reason.entry().label(),
+                issue.reason
+            )
+            .expect("string write");
         }
     }
 }

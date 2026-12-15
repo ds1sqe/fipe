@@ -399,7 +399,12 @@ fn host_profiles_check_fragments_over_the_library_independently_of_host() {
     ] {
         assert_run(&f, args, 0, "2 passed; 0 failed; 2 tests");
     }
-    assert_run(&f, &["test", "f.fipe"], 1, "f.fipe:4:5: unknown module");
+    assert_run(
+        &f,
+        &["test", "f.fipe"],
+        1,
+        "f.fipe:4:5: error[RES012] resolve.unknown-module: unknown module",
+    );
     f.file(
         "e.fipe",
         &format!(
@@ -411,7 +416,7 @@ fn host_profiles_check_fragments_over_the_library_independently_of_host() {
         &f,
         &["test", "--host-profile", "none", "e.fipe"],
         1,
-        "e.fipe:4:5: the module exports no such name",
+        "e.fipe:4:5: error[RES013] resolve.not-exported: the module exports no such name",
     );
     // `--host` keeps saying who answers: none refuses, the std host has
     // no environment members.

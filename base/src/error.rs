@@ -6,6 +6,8 @@
 //! assert_eq!(entry.code, "lex.unterminated-quote");
 //! ```
 
+use core::fmt;
+
 /// The information shared by every occurrence of a diagnostic.
 ///
 /// ```
@@ -29,6 +31,28 @@ pub struct Entry {
     pub why: &'static str,
     /// How to correct the input.
     pub fix: &'static str,
+}
+
+impl Entry {
+    /// The severity, id and code that precede a diagnostic's detail.
+    /// Call style and documentation issues are warnings regardless of kind.
+    ///
+    /// ```
+    /// use fipe_base::error::typ;
+    /// assert_eq!(typ::MISMATCH.label().to_string(), "error[TYP004] type.mismatch");
+    /// ```
+    #[must_use]
+    pub fn label(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(move |f| {
+            let severity =
+                if self.id.starts_with("WRN") || self.id.starts_with("DOC") {
+                    "warning"
+                } else {
+                    "error"
+                };
+            write!(f, "{severity}[{}] {}", self.id, self.code)
+        })
+    }
 }
 
 /// Broad classification shared across diagnostic families.

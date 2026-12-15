@@ -25,8 +25,8 @@ fipe check count.fipe
 printf 'one two three\n' | fipe run count.fipe --budget 10000
 ```
 
-The result is `3`. `check` emits diagnostics as `file:line:column: reason`
-and runs no effects. Exit codes differ by command:
+The result is `3`. `check` runs no effects. It reports each check error as
+`file:line:column: error[ID] code: reason`. Exit codes differ by command.
 
 | Command | 0 | 1 | 2 |
 | --- | --- | --- | --- |

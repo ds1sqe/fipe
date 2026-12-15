@@ -120,8 +120,9 @@ to the error output. `put out` and
 `append out` write their bytes to the success output, in order with the
 lines. A Fault writes `fault in <namespace> at <line>:<column>:
 <reason>` and a line feed to the error output, `main` naming the script.
-A script that does not check writes each diagnostic as `<file>:<line>:
-<column>: <reason>` to the error output and does not run.
+A script that does not check writes each check error as
+`<file>:<line>:<column>: error[<ID>] <code>: <reason>` to the error
+output and does not run.
 
 ## Input
 

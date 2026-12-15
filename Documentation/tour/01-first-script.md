@@ -61,8 +61,10 @@ expression, is grouped: `show (len text)`, `(len parts) > 1`.
 | 1 | the run ended with `Err e`, or Faulted |
 | 2 | the script does not check, or its input is refused |
 
-A script that does not check prints each diagnostic as
-`file:line:column: reason` and runs nothing. A Fault, as a division by
-zero, is written as `fault in main at line:column: reason`. Both go to
+A script that does not check runs nothing. Each check error includes
+its location, catalogue ID, code and reason, as in
+`type.fipe:1:14: error[TYP004] type.mismatch: expected Integer, found Bool`.
+A Fault such as division by zero is written as
+`fault in main at line:column: reason`. Both go to
 the standard error. [Outcomes](03-outcomes.md) shows how a script
 reports an `Err` of its own.

@@ -12,14 +12,19 @@ fn check_exits_by_the_worst_file() {
     let ran = shown(&fipe(&dir, &["check", "ok.fipe", "bad.fipe"], b""));
     assert_eq!(
         ran,
-        (String::new(), "bad.fipe:1:1: unknown name\n".into(), 1)
+        (
+            String::new(),
+            "bad.fipe:1:1: error[RES003] resolve.unknown-name: unknown name\n"
+                .into(),
+            1
+        )
     );
     let both = fipe(&dir, &["check", "bad.fipe", "none.fipe"], b"");
     let (_, stderr, code) = shown(&both);
     assert_eq!(code, 2);
     assert!(
         stderr.starts_with(
-            "bad.fipe:1:1: unknown name\nnone.fipe: cannot read: "
+            "bad.fipe:1:1: error[RES003] resolve.unknown-name: unknown name\nnone.fipe: cannot read: "
         ),
         "{stderr}"
     );
@@ -40,6 +45,38 @@ fn check_exits_by_the_worst_file() {
     let (_, stderr, code) = shown(&wrong);
     assert_eq!(code, 2);
     assert!(stderr.starts_with("--budget takes a number\n"), "{stderr}");
+}
+
+#[test]
+fn check_and_run_label_the_original_detail_at_its_source() {
+    let dir = scratch("check-labels");
+    for (source, expected) in [
+        (
+            "\"unterminated\n",
+            "bad.fipe:1:1: error[LEX001] lex.unterminated-quote: unterminated quote\n",
+        ),
+        (
+            "x = )\n",
+            "bad.fipe:1:5: error[SYN002] syntax.expected: expected an expression\n",
+        ),
+        (
+            "x: Integer = True\nx\n",
+            "bad.fipe:1:14: error[TYP004] type.mismatch: expected Integer, found Bool\n",
+        ),
+        (
+            "x: Integer = Compile (fault \"bad\")\n",
+            "bad.fipe:1:14: error[CHK009] check.message: the value demanded at compile time Faults: bad\n",
+        ),
+    ] {
+        fs::write(dir.join("bad.fipe"), source).unwrap();
+        for (command, code) in [("check", 1), ("run", 2)] {
+            assert_eq!(
+                shown(&fipe(&dir, &[command, "bad.fipe"], b"")),
+                (String::new(), expected.into(), code),
+                "{command} on {source:?}"
+            );
+        }
+    }
 }
 
 /// `run` proves the run first: one admission cannot prove is refused

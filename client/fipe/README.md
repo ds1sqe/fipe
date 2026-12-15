@@ -23,8 +23,8 @@ stderr as the run goes, stdin as host input when the last line takes
 it, the arguments after `--` as `cli.args`, `--budget` the VM's charge
 units (unbounded otherwise). Exit 0 a value, 1 an `Err` value or a
 Fault, 2 when the script could not run: it does not check (each
-diagnostic as `FILE:LINE:COLUMN: reason`), admission refuses it, or its
-input is refused. A refused script makes no effect and writes only its
+check error as `FILE:LINE:COLUMN: error[ID] code: reason`), admission refuses
+it, or its input is refused. A refused script makes no effect and writes only its
 refusal; admission reads stdin only after the run is proved. A run
 admission cannot prove is reported as
 

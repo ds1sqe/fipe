@@ -70,7 +70,10 @@ fn std_path_runs_on_standard_and_none_and_is_unknown_on_legacy() {
     let legacy = check_error(&path, SourceProfile::Legacy);
     let first = &legacy[0];
     assert_eq!((first.line, first.column), (1, 5), "{legacy:?}");
-    assert_eq!(first.message, "unknown module");
+    assert_eq!(
+        first.message,
+        "error[RES012] resolve.unknown-module: unknown module"
+    );
     // `load_checked` is the Legacy branch.
     assert!(matches!(load_checked(&path), Err(LoadError::Check(_))));
 }
