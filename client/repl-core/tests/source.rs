@@ -383,6 +383,24 @@ fn observed_2_11_double_joined_indent_repaired() {
 }
 
 #[test]
+fn nesting_limit_at_eof_precedes_open_delimiter() {
+    let mut source = format!("({}", "!".repeat(60));
+    assert_eq!(
+        source_continuation(&source),
+        SourceContinuation::Open(ContinuationReason::Delimiter)
+    );
+    source.push('!');
+    let lexed = lex::lex(&source);
+    assert!(lexed.errors.is_empty());
+    let errors = parse::parse_line(lexed).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].reason, parse::Reason::NestingLimit);
+    assert_eq!(errors[0].span.start, source.len());
+    assert_eq!(errors[0].span.end, source.len());
+    assert_eq!(source_continuation(&source), SourceContinuation::Complete);
+}
+
+#[test]
 fn a_rejected_default_repair_does_not_imply_open_promises_a_valid_suffix() {
     let prefix = "f = (copy =\n";
     let rejected = "f = (copy =\n7) => copy";
