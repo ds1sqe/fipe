@@ -1,6 +1,39 @@
-//! Hover links and documentation destinations across edits and stale sources.
+//! Hover links and documentation destinations for shared names and edited sources.
 
 use super::*;
+
+#[test]
+fn definitions_and_hover_links_prefer_the_field_before_the_impl_member() {
+    let path = directory("member-spans").join("main.fipe");
+    let text = "type Box { value: I64 }
+impl Box { value = self => 1 }
+## See [`Box.value`].
+keep = x => x
+keep 1";
+    let replies = run(&[
+        initialize(0, &json!({})),
+        open(&path, text),
+        at(1, "textDocument/definition", &path, 2, 14),
+        at(2, "textDocument/hover", &path, 4, 1),
+    ]);
+    let location = |line: u32| {
+        json!({"uri": uri(&path), "range": {
+            "start": {"line": line, "character": 11},
+            "end": {"line": line, "character": 16},
+        }})
+    };
+    assert_eq!(
+        response(&replies, 1)["result"],
+        json!([location(0), location(1)])
+    );
+    let card = response(&replies, 2)["result"]["contents"]["value"]
+        .as_str()
+        .unwrap();
+    assert!(
+        card.contains(&format!("[`Box.value`](<{}#L1,12>)", uri(&path))),
+        "{card}"
+    );
+}
 
 #[test]
 fn typed_doc_destinations_use_selected_sources_and_drop_stale_locations() {

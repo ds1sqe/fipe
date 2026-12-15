@@ -1,4 +1,4 @@
-//! Explicit metadata selection is offline, atomic and scoped to initialization.
+//! Offline metadata selection, reloads and editor responses.
 
 mod common;
 
@@ -167,6 +167,8 @@ fn stale(messages: &[Value], id: u64, client: &Path) {
 #[path = "../../../tests/fixtures/inspection/standard.rs"]
 mod inspection;
 
+#[path = "interfaces/completion.rs"]
+mod completion;
 #[path = "interfaces/hover.rs"]
 mod hover;
 #[path = "interfaces/inspection_view.rs"]
@@ -177,3 +179,5 @@ mod reload;
 mod resources;
 #[path = "interfaces/selection.rs"]
 mod selection;
+#[path = "interfaces/symbols.rs"]
+mod symbols;
