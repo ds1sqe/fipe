@@ -9,6 +9,13 @@ pub use fipe_analysis::analysis;
 pub use fipe_ast::ast;
 pub use fipe_ast::documentation;
 pub use fipe_base::artifact;
+/// Look up diagnostics by id or by code.
+///
+/// ```
+/// assert_eq!(fipe::error::find("LEX001").unwrap().code, "lex.unterminated-quote");
+/// assert_eq!(fipe::error::find("lex.stray").unwrap().id, "LEX004");
+/// ```
+pub use fipe_base::error;
 pub use fipe_base::token;
 pub use fipe_check::check;
 pub use fipe_compile::compile;

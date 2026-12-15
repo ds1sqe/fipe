@@ -76,7 +76,7 @@ For normal dependencies, lower layers come first. Add
 
 | Directory | Packages and responsibilities |
 | --- | --- |
-| `base/` | `base` holds tokens, meters, codecs and artifacts. |
+| `base/` | `base` holds tokens, the error catalogue, meters, codecs and artifacts. |
 | `program/` | `hir`, `value` (runtime values), `mir` and `embed` (data exchanged with an embedder) define the program form. The `program` facade re-exports all four. |
 | `frontend/` | `ast` defines syntax. `lex` and `parse` read text. `format` prints source. `semantic` resolves names and types. `lowering` produces HIR. `capture` collects host requirements. |
 | `compile/` | `compile` builds MIR. |
@@ -190,6 +190,31 @@ implementation. Review names with the diff.
 - Use IPC for communication across processes to avoid confusion with a
   Fipe pipeline.
 - Name a code generator for its output, as in `fipe-codegen-x64-elf`.
+
+## Errors
+
+The [error catalogue](../base/src/error.rs) is available as `fipe::error`.
+The module that owns a reason depends on `error`. The catalogue uses no
+other root module of `fipe-base`.
+
+1. Append a named entry to the family's `catalogue!` list, following
+   [LEX](../base/src/error/lex.rs). The family prefix is three uppercase
+   ASCII letters. Follow it with the next three-digit number starting
+   at 001. Choose a kind (`Syntax` for LEX) and a unique dotted code.
+   Start the code with the family's segment and a dot (`lex.` for LEX).
+   No segment may be empty. The last segment cannot be `internal`,
+   `failed`, `failure`, `unknown`, `other` or `error`. Write a one-line
+   summary in printable ASCII (spaces and graphic characters) without
+   dynamic values. Explain the rule and show how to fix the input.
+2. Append the matching `ID code` line to the family's
+   [golden file](../base/src/error/lex.ids). This file only grows.
+   Reject changes that edit, remove or reorder existing lines.
+3. Match the cause to the named constant in the owning type's
+   `const fn entry` without a wildcard. Keep values in the cause.
+   Test the mapping and run `scripts/test.sh -p fipe-base`.
+
+For a new family, register its `ALL` in `families()` and its prefix,
+code segment and golden file in the [catalogue tests](../base/src/error/tests.rs).
 
 ## Source layout
 

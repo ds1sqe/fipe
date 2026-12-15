@@ -1,0 +1,4 @@
+LEX001 lex.unterminated-quote
+LEX002 lex.bad-escape
+LEX003 lex.invalid-utf8
+LEX004 lex.stray

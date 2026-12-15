@@ -18,6 +18,7 @@ limits typed
 limits types
 meter token
 resolve decl
+token error
 typed decl
 typed resolve
 typed types

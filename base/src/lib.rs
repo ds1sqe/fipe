@@ -1,4 +1,4 @@
-//! Tokens, metering, codecs, and artifacts.
+//! Tokens, the error catalogue, metering, codecs, and artifacts.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -9,5 +9,6 @@ extern crate alloc;
 
 pub mod artifact;
 pub mod codec;
+pub mod error;
 pub mod meter;
 pub mod token;

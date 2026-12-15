@@ -1,0 +1,117 @@
+//! The error catalogue associates stable ids and codes with explanations.
+//!
+//! ```
+//! use fipe_base::error;
+//! let entry = error::find("LEX001").unwrap();
+//! assert_eq!(entry.code, "lex.unterminated-quote");
+//! ```
+
+/// The information shared by every occurrence of a diagnostic.
+///
+/// ```
+/// use fipe_base::error::{Entry, lex};
+/// let entry: &Entry = &lex::BAD_ESCAPE;
+/// assert_eq!(entry.id, "LEX002");
+/// assert!(!entry.summary.is_empty());
+/// assert!(!entry.why.is_empty());
+/// assert!(!entry.fix.is_empty());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// Three letters for the family and three digits starting at 001.
+    pub id: &'static str,
+    /// Stable dotted name used by tools.
+    pub code: &'static str,
+    pub kind: Kind,
+    /// One line independent of the values at the error site.
+    pub summary: &'static str,
+    /// The rule the input broke.
+    pub why: &'static str,
+    /// How to correct the input.
+    pub fix: &'static str,
+}
+
+/// Broad classification shared across diagnostic families.
+///
+/// ```
+/// use fipe_base::error::{Kind, lex};
+/// assert_eq!(lex::STRAY.kind, Kind::Syntax);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Kind {
+    Usage,
+    Io,
+    Syntax,
+    Name,
+    Type,
+    Check,
+    Limit,
+    Refused,
+    Fault,
+    Corrupt,
+    Defect,
+}
+
+macro_rules! catalogue {
+    ($(
+        $name:ident: $id:literal, $code:literal, $kind:ident,
+        $summary:literal, $why:literal, $fix:literal;
+    )+) => {
+        use super::{Entry, Kind};
+
+        $(
+            #[doc = $summary]
+            pub const $name: Entry = Entry {
+                id: $id,
+                code: $code,
+                kind: Kind::$kind,
+                summary: $summary,
+                why: $why,
+                fix: $fix,
+            };
+        )+
+
+        /// All entries in this family in id order.
+        pub const ALL: &[&Entry] = &[$(&$name),+];
+    };
+}
+
+/// Lexical diagnostics.
+///
+/// ```
+/// use fipe_base::error::lex;
+/// assert_eq!(lex::ALL[0], &lex::UNTERMINATED_QUOTE);
+/// assert!(lex::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod lex;
+
+/// All families, each in id order.
+///
+/// ```
+/// use fipe_base::error;
+/// assert!(error::families().contains(&error::lex::ALL));
+/// ```
+#[must_use]
+pub const fn families() -> &'static [&'static [&'static Entry]] {
+    &[lex::ALL]
+}
+
+/// Look up an exact id or dotted code.
+///
+/// ```
+/// use fipe_base::error::{find, lex};
+/// assert_eq!(find("LEX004"), Some(&lex::STRAY));
+/// assert_eq!(find("lex.stray"), Some(&lex::STRAY));
+/// assert_eq!(find("LEX000"), None);
+/// ```
+#[must_use]
+pub fn find(key: &str) -> Option<&'static Entry> {
+    families()
+        .iter()
+        .flat_map(|family| family.iter().copied())
+        .find(|entry| entry.id == key || entry.code == key)
+}
+
+#[cfg(test)]
+mod tests;

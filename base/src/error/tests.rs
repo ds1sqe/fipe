@@ -1,0 +1,46 @@
+use super::{families, find};
+use alloc::{collections::BTreeSet, format, string::String};
+use core::fmt::Write;
+
+#[test]
+fn catalogue_matches_family_rules_and_golden_files() {
+    const FORBIDDEN: [&str; 6] =
+        ["internal", "failed", "failure", "unknown", "other", "error"];
+    let expected = [("LEX", "lex", include_str!("lex.ids"))];
+    assert_eq!(families().len(), expected.len());
+
+    let mut ids = BTreeSet::new();
+    let mut codes = BTreeSet::new();
+    for (family, (prefix, segment, golden)) in families().iter().zip(expected) {
+        assert_eq!(prefix.len(), 3);
+        assert!(prefix.bytes().all(|b| b.is_ascii_uppercase()));
+        assert!((1..=999).contains(&family.len()));
+        let mut actual = String::new();
+        for (index, entry) in family.iter().copied().enumerate() {
+            assert_eq!(entry.id, format!("{prefix}{:03}", index + 1));
+            assert!(ids.insert(entry.id), "duplicate id {}", entry.id);
+            assert!(codes.insert(entry.code), "duplicate code {}", entry.code);
+            let (head, tail) = entry.code.split_once('.').unwrap();
+            assert_eq!(head, segment);
+            assert!(tail.split('.').all(|part| !part.is_empty()));
+            let last = tail.rsplit('.').next().unwrap();
+            assert!(!FORBIDDEN.contains(&last), "{}", entry.code);
+            assert_eq!(find(entry.id), Some(entry));
+            assert_eq!(find(entry.code), Some(entry));
+            writeln!(actual, "{} {}", entry.id, entry.code).unwrap();
+        }
+        assert_eq!(actual, golden);
+    }
+}
+
+#[test]
+fn explanations_are_present_and_summaries_fit_one_line() {
+    for family in families() {
+        for entry in *family {
+            for text in [entry.summary, entry.why, entry.fix] {
+                assert!(!text.trim().is_empty(), "{}", entry.id);
+            }
+            assert!(entry.summary.bytes().all(|b| (b' '..=b'~').contains(&b)));
+        }
+    }
+}
