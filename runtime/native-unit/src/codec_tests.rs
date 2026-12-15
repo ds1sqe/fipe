@@ -105,3 +105,23 @@ fn resource_value_boundary_memo_counts_stored_edges_without_owned_copies() {
         Err(Error::Opaque)
     );
 }
+
+#[test]
+fn a_second_main_is_refused_even_in_a_decoded_unit() {
+    let host = vec![("main".into(), "pub n = 8".into())];
+    let expected = "host file main.fipe conflicts with the program entry";
+    assert_eq!(
+        Unit::new_checked("91", host.clone(), vec![])
+            .err()
+            .as_deref(),
+        Some(expected)
+    );
+    let unit = Unit {
+        sources: vec![("main".into(), "91".into()), host[0].clone()],
+        files: vec![],
+        fingerprint: 0,
+    };
+    let decoded = Unit::decode(&unit.encode()).unwrap();
+    assert_eq!(decoded.compile_checked().err().as_deref(), Some(expected));
+    assert_eq!(decoded.standalone().err().as_deref(), Some(expected));
+}

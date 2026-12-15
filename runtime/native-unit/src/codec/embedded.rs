@@ -65,6 +65,7 @@ impl Unit {
         host: Vec<(String, String)>,
         files: Vec<(String, String)>,
     ) -> Result<(Vec<u8>, Executable), String> {
+        Self::check_host(&host)?;
         build(path, main, SourceProfile::Legacy, |home, store| {
             let (unit, code) =
                 Self::new_in(main, host, files, home, Some(store))?;

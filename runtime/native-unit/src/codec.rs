@@ -345,13 +345,13 @@ impl Unit {
         home: Option<&str>,
         store: Option<&dyn Store>,
     ) -> Result<(Executable, u64), String> {
-        let (declarations, main) = self.declarations()?;
+        let (declarations, sources) = self.declarations()?;
         let (files, options) = (self.files.clone(), check::Options::default());
         let (interface, limits) =
             (Limits::default(), admit::ProducerLimits::default());
         let report = match store {
             Some(store) => Executable::check_script_cached(
-                main,
+                sources.main,
                 home.unwrap_or_default(),
                 files,
                 &declarations,
@@ -361,7 +361,7 @@ impl Unit {
                 store,
             ),
             None => Executable::check_script(
-                main,
+                sources.main,
                 home.unwrap_or_default(),
                 files,
                 &declarations,
@@ -370,7 +370,7 @@ impl Unit {
                 limits,
             ),
         };
-        let code = self.check_sources(main).executable(report)?;
+        let code = sources.executable(report)?;
         let fingerprint = transported(&code, || self.standalone_at(home))?;
         Ok((code, fingerprint))
     }
@@ -385,8 +385,8 @@ impl Unit {
     }
 
     fn standalone_at(&self, home: Option<&str>) -> Result<Standalone, String> {
-        let (declarations, main) = self.declarations()?;
-        let module = parsed("main", main)?;
+        let (declarations, sources) = self.declarations()?;
+        let module = parsed("main", sources.main)?;
         let files = parsed_files(&self.files)?;
         Standalone::check(
             &module,
@@ -395,33 +395,41 @@ impl Unit {
             check::Options::default(),
             home,
         )
-        .map_err(|errors| self.check_sources(main).diagnostics(&errors))
+        .map_err(|errors| sources.diagnostics(&errors))
     }
 
-    fn check_sources<'a>(&'a self, main: &'a str) -> CheckSources<'a> {
-        CheckSources {
-            main,
-            host: &self.sources,
-            files: &self.files,
-            prepared: &[],
+    fn check_host(host: &[(String, String)]) -> Result<(), String> {
+        if host.iter().any(|(name, _)| name == "main") {
+            return Err(
+                "host file main.fipe conflicts with the program entry".into()
+            );
         }
+        Ok(())
     }
 
-    fn declarations(&self) -> Result<(Declarations, &str), String> {
+    fn declarations(&self) -> Result<(Declarations, CheckSources<'_>), String> {
+        let ((_, main), host) = self
+            .sources
+            .split_first()
+            .filter(|((name, _), _)| name == "main")
+            .ok_or("missing program entry")?;
+        Self::check_host(host)?;
         let mut declarations = Declarations::new();
-        let mut main = "";
-        for (name, text) in &self.sources {
-            let declared = match name.as_str() {
-                "main" => {
-                    main = text;
-                    Ok(())
-                }
-                "commands" => declarations.commands(text),
-                _ => declarations.module(name, text),
+        for (name, text) in host {
+            let declared = if name == "commands" {
+                declarations.commands(text)
+            } else {
+                declarations.module(name, text)
             };
             declared.map_err(|errors| format!("{name}: {errors:?}"))?;
         }
-        Ok((declarations, main))
+        let sources = CheckSources {
+            main,
+            host,
+            files: &self.files,
+            prepared: &[],
+        };
+        Ok((declarations, sources))
     }
 
     #[must_use]
