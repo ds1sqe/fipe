@@ -1,0 +1,9 @@
+CHK001 check.budget
+CHK002 check.divide-by-zero
+CHK003 check.not-finite
+CHK004 check.not-exact
+CHK005 check.refuted
+CHK006 check.cast
+CHK007 check.unreachable
+CHK008 check.host
+CHK009 check.message

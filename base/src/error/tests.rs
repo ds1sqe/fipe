@@ -11,6 +11,7 @@ fn catalogue_matches_family_rules_and_golden_files() {
         ("SYN", "syntax", include_str!("syn.ids")),
         ("DOC", "doc", include_str!("doc.ids")),
         ("WRN", "warning", include_str!("wrn.ids")),
+        ("CHK", "check", include_str!("chk.ids")),
     ];
     assert_eq!(families().len(), expected.len());
 

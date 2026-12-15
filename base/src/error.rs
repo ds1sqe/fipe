@@ -113,6 +113,15 @@ pub mod doc;
 /// ```
 pub mod wrn;
 
+/// Compile-time evaluation diagnostics.
+///
+/// ```
+/// use fipe_base::error::chk;
+/// assert_eq!(chk::ALL[0], &chk::BUDGET);
+/// assert!(chk::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod chk;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -121,7 +130,7 @@ pub mod wrn;
 /// ```
 #[must_use]
 pub const fn families() -> &'static [&'static [&'static Entry]] {
-    &[lex::ALL, syn::ALL, doc::ALL, wrn::ALL]
+    &[lex::ALL, syn::ALL, doc::ALL, wrn::ALL, chk::ALL]
 }
 
 /// Look up an exact id or dotted code.

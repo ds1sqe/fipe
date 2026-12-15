@@ -436,6 +436,7 @@ fn compile_catalog_covers_current_variants() {
     ];
     for (reason, expected) in cases {
         assert_eq!(compile(&reason), expected);
+        assert_eq!(reason.check_entry().code, compile(&reason));
     }
 }
 

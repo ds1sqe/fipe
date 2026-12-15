@@ -6,6 +6,7 @@
 //! the two float widths, `text` on text, `structural` on any value by
 //! its tag. Each returns a [`Reason`] where the language Faults.
 pub mod arith;
+mod catalogue;
 mod codec;
 #[doc(hidden)]
 pub mod copy;
