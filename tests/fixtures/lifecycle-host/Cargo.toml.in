@@ -8,8 +8,8 @@ publish = false
 [workspace]
 
 [dependencies]
-fipe = { version = "=0.2.3", default-features = false }
-fipe-host-runtime = { version = "=0.2.3", features = ["native-io", "data", "test-support", "runner"] }
+fipe = { version = "=0.2.4-dev", default-features = false }
+fipe-host-runtime = { version = "=0.2.4-dev", features = ["native-io", "data", "test-support", "runner"] }
 
 [lints.rust]
 unsafe_code = "forbid"

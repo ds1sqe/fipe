@@ -1,6 +1,6 @@
 {
   "name": "tree-sitter-fipe",
-  "version": "0.2.3",
+  "version": "0.2.4-dev",
   "description": "Fipe grammar for tree-sitter",
   "type": "module",
   "repository": {
