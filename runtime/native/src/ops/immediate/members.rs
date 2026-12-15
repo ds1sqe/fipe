@@ -1,44 +1,45 @@
 //! Structural and written members copied from `vm/immediate/members.rs`.
-use super::{leaf, Ctx, Faulted, Native};
+use super::{leaf, Ctx, Faulted};
 use crate::ops::{calls, walk};
 use fipe_hir::hir;
 use fipe_value::value::{structural, text, Value};
 
-pub(super) fn structural(
-    native: Native,
+#[derive(Clone, Copy)]
+pub(super) enum Comparison {
+    Eq,
+    Cmp,
+}
+
+pub(super) fn compare(
+    op: Comparison,
     arg: &mut impl FnMut(usize) -> Value,
     ctx: &Ctx,
     node: usize,
 ) -> Result<Value, Faulted> {
     let prelude = &*ctx.prelude;
-    match native {
-        Native::Eq | Native::Cmp => {
-            let (other, this) = (arg(0), arg(1));
-            if leaf(&this) && leaf(&other) {
-                return Ok(if native == Native::Eq {
-                    prelude.bool(structural::eq(&this, &other))
-                } else {
-                    prelude.ordering(structural::cmp(&this, &other))
-                });
-            }
-            if native == Native::Eq {
-                walk::eq(ctx, this, other, node)
-            } else {
-                walk::cmp(ctx, this, other, node)
-            }
-        }
-        Native::Show => {
-            let value = arg(0);
-            if leaf(&value) {
-                return Ok(Value::text(&structural::show(
-                    &value,
-                    &ctx.tables(),
-                )));
-            }
-            walk::show(ctx, value, node)
-        }
-        _ => unreachable!(),
+    let (other, this) = (arg(0), arg(1));
+    if leaf(&this) && leaf(&other) {
+        return Ok(match op {
+            Comparison::Eq => prelude.bool(structural::eq(&this, &other)),
+            Comparison::Cmp => prelude.ordering(structural::cmp(&this, &other)),
+        });
     }
+    match op {
+        Comparison::Eq => walk::eq(ctx, this, other, node),
+        Comparison::Cmp => walk::cmp(ctx, this, other, node),
+    }
+}
+
+pub(super) fn show(
+    arg: &mut impl FnMut(usize) -> Value,
+    ctx: &Ctx,
+    node: usize,
+) -> Result<Value, Faulted> {
+    let value = arg(0);
+    if leaf(&value) {
+        return Ok(Value::text(&structural::show(&value, &ctx.tables())));
+    }
+    walk::show(ctx, value, node)
 }
 
 pub(super) fn len(

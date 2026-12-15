@@ -18,14 +18,14 @@ source is still hashed, and the drift fixtures of the backend
 | --- | --- | --- | --- |
 | `src/ops/budget.rs` | `backend/vm/src/vm/budget.rs` | `dc33238ef61975f5` | paying nodes and units; every native's size term |
 | `src/ops/natives.rs` | `backend/vm/src/vm/natives.rs` | `72efaaf78646b76f` | the natives' table by prelude label and declared type; the members a walk consults |
-| `src/ops/immediate.rs` | `backend/vm/src/vm/immediate.rs` | `7e05a2ec35c5a921` | native dispatch, simple operations and shared argument helpers; a Fault where a list function meets a written `Items` value |
+| `src/ops/immediate.rs` | `backend/vm/src/vm/immediate.rs` | `56d917117964e921` | native dispatch, simple operations and shared argument helpers; a Fault where a list function meets a written `Items` value |
 | `src/ops/immediate.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | a leaf value |
-| `src/ops/immediate/construction.rs` | `backend/vm/src/vm/immediate/construction.rs` | `1b80c9e5d24de882` | literals, reading, zero and default values |
-| `src/ops/immediate/members.rs` | `backend/vm/src/vm/immediate/members.rs` | `f6c962c541ec8a3d` | structural comparisons, display, length and concatenation |
-| `src/ops/immediate/numbers.rs` | `backend/vm/src/vm/immediate/numbers.rs` | `a549bb6b60cb9d7c` | arithmetic and floating-point operations |
-| `src/ops/immediate/outcomes.rs` | `backend/vm/src/vm/immediate/outcomes.rs` | `cdffe41e439350ad` | mapping, chaining and choosing outcomes |
-| `src/ops/immediate/sequences.rs` | `backend/vm/src/vm/immediate/sequences.rs` | `98c9bc9ce48726af` | sequence callbacks, element access and transformations |
-| `src/ops/immediate/strings.rs` | `backend/vm/src/vm/immediate/strings.rs` | `283dee707ea06288` | text conversion, splitting, joining and search |
+| `src/ops/immediate/construction.rs` | `backend/vm/src/vm/immediate/construction.rs` | `c54c4532f054b6c1` | literals, reading, zero and default values |
+| `src/ops/immediate/members.rs` | `backend/vm/src/vm/immediate/members.rs` | `ead3cce1ba2f7132` | structural comparisons, display, length and concatenation |
+| `src/ops/immediate/numbers.rs` | `backend/vm/src/vm/immediate/numbers.rs` | `2dd89784ca33ec0f` | arithmetic and floating-point operations |
+| `src/ops/immediate/outcomes.rs` | `backend/vm/src/vm/immediate/outcomes.rs` | `b3582630655b1468` | mapping, chaining and choosing outcomes |
+| `src/ops/immediate/sequences.rs` | `backend/vm/src/vm/immediate/sequences.rs` | `53214c9a3968384a` | sequence callbacks, element access and transformations |
+| `src/ops/immediate/strings.rs` | `backend/vm/src/vm/immediate/strings.rs` | `e18a71cbb47ead18` | text conversion, splitting, joining and search |
 | `src/ops/slots.rs` | `backend/vm/src/vm/assign.rs` | `562c42a4269bea2b` | every rvalue but a use and a field into a local, including ordered `Admit` callee/argument transport; checked `Convert` modes use `predicates.rs` |
 | `src/ops/slots.rs` | `backend/vm/src/vm/step.rs` | `445122e0221a2531` | a field read, a switch's key, an unset global's body run first, or its Fault at the reading site when it has none |
 | `src/ops/slots.rs` | `backend/vm/src/vm/globals.rs` | `4fde5b5ea92b5e32` | the globals a step reads, before it runs |
@@ -49,7 +49,7 @@ source is still hashed, and the drift fixtures of the backend
 | `src/ops/walk.rs` | `backend/vm/src/vm/defaults.rs` | `28d36870e81fcc6c` | the default of a type, a written `default` where met |
 | `src/ops/walk.rs` | `backend/vm/src/vm/pending/invoke.rs` | `f9d9b74b07d7ae83` | a written row by a type or a value's tag, and its call |
 | `src/ops/higher.rs` | `backend/vm/src/vm/pending.rs` | `ba84ec85979466ab` | *rewritten*: `map`, `fold`, `filter` |
-| `src/ops/higher.rs` | `backend/vm/src/vm/pending/sum.rs` | `8aac65e1743a936d` | *rewritten*: `sum` (its `add` row by the result type) |
+| `src/ops/higher.rs` | `backend/vm/src/vm/pending/sum.rs` | `02f49d1a9fa84624` | *rewritten*: `sum` (its `add` row by the result type) |
 | `src/ops/higher.rs` | `backend/vm/src/vm/order.rs` | `88e9315de65d7024` | *rewritten*: `sort` (the VM's merge order), `count` |
 | `src/ops/predicates.rs` | `backend/vm/src/vm/predicates.rs` | `9f3455907aaecbe4` | *rewritten*: root snapshot and per-component preparation, immediate leaf payment, creator-bound witnesses; branch and checked conversion verdicts |
 | `src/ops/predicates.rs` | `program/value/src/value/typework.rs` | `f54a5d1318763a50` | charged raw Predicate snapshot/preparation traversal; Type events delegate to the existing `calls.rs` engine |
@@ -700,3 +700,16 @@ uncharged. It zips children forward and pushes element before length
 and parameter before result. Its stack therefore visits siblings in
 the reverse of MIR's order. Both give the same verdict and the same
 bindings by parameter.
+
+## Immediate dispatch review (2026-12-15)
+
+Both `immediate.rs` files match every `Native` directly. The six children
+take the operation's inputs, with `Binary` and `Comparison` selecting the
+shared arithmetic and comparison paths. The VM also groups operations
+that share slice, pair or text charges. Native code calls the simple
+text operations directly. Both dispatchers preserve argument order. The
+VM still reserves work at the same points.
+
+In `pending/sum.rs`, the VM now requests the addition price with
+`Binary::Add`. Native `higher::sum` has no such reservation and still
+adds the items in order.

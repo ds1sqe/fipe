@@ -1,15 +1,13 @@
 //! Summing a sequence by arithmetic or a written addition and zero.
 use super::{
+    immediate::{arithmetic, is_float, seq, Binary},
     invoke::{invoke_step, member_invoke, supplied_target},
+    natives::{of_type, Of},
     Ctx, Pending, Step,
 };
 use crate::{
     hir,
     value::{arith, float, Reason, Value},
-    vm::{
-        immediate::{is_float, seq},
-        natives::{of_type, Of},
-    },
 };
 use alloc::{rc::Rc, vec::Vec};
 
@@ -72,8 +70,8 @@ impl Sum {
             }
             if let Some(acc) = &self.acc {
                 if super::step::leaf(acc) {
-                    if let Err(reason) = super::immediate::arithmetic(
-                        super::natives::Native::Add,
+                    if let Err(reason) = arithmetic(
+                        Binary::Add,
                         acc,
                         &self.items[self.index],
                         ctx,

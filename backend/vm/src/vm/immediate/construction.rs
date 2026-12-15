@@ -1,70 +1,71 @@
 //! Literals, reading, zero and default values.
-use super::{limbs, numbers::limb_arithmetic, Ctx, Native, Step};
-use crate::value::{arith, float, resource::Values, Reason, Value};
+use super::{limbs, numbers::limb_arithmetic, Binary, Ctx, Step};
+use crate::value::{arith, float, Reason, Value};
 use crate::vm::{natives::Of, pending::Pending};
 use alloc::vec::Vec;
 
-pub(super) fn construct(
-    native: Native,
-    args: &Values,
+pub(super) fn literal(
+    of: Of,
+    form: &Value,
+    ctx: &Ctx<'_>,
+) -> Result<Value, Reason> {
+    charge_literal(of, form, ctx)?;
+    let value = match of {
+        Of::Integer => arith::literal(form)?,
+        Of::F32 => float::literal(form, false)?,
+        Of::F64 => float::literal(form, true)?,
+        Of::Text | Of::Bytes | Of::Seq => match form {
+            Value::Record(record) => record.fields[0].clone(),
+            other => unreachable!("a form, not {other:?}"),
+        },
+        other => unreachable!("a literal of {other:?}"),
+    };
+    Ok(value)
+}
+
+pub(super) fn read(
+    of: Of,
+    text: &Value,
     ctx: &Ctx<'_>,
 ) -> Result<Step, Reason> {
     let prelude = ctx.prelude;
-    let done = |value: Value| Ok(Step::Done(value));
-    match native {
-        Native::Literal(of) => {
-            let form = &args.0[0];
-            literal(of, form, ctx)?;
-            let value = match of {
-                Of::Integer => arith::literal(form)?,
-                Of::F32 => float::literal(form, false)?,
-                Of::F64 => float::literal(form, true)?,
-                Of::Text | Of::Bytes | Of::Seq => match &form {
-                    Value::Record(record) => record.fields[0].clone(),
-                    other => unreachable!("a form, not {other:?}"),
-                },
-                other => unreachable!("a literal of {other:?}"),
-            };
-            done(value)
-        }
-        Native::Read(of) => {
-            let text = &args.0[0];
-            // The free `read` reads the meaning its call's result holds:
-            // a number by its reader, a program's meaning by its member.
-            let target = ctx.result.and_then(read_target);
-            let of = match target {
-                Some(ty) => match super::natives::of_type(ty, ctx.tables) {
-                    Of::Other => {
-                        if let Some(step) = written_read(ty, text, ctx)? {
-                            return Ok(Pending::started(step));
-                        }
-                        Of::Other
-                    }
-                    of => of,
-                },
-                None => of,
-            };
-            let Value::Text(text) = text else {
-                unreachable!("text")
-            };
-            numeric_parse(ctx, text.len(), matches!(of, Of::F32 | Of::F64))?;
-            done(match of {
-                Of::F32 => float::read(text, false, prelude),
-                Of::F64 => float::read(text, true, prelude),
-                _ => arith::read(text, prelude),
-            })
-        }
-        Native::Zero(of) => done(match of {
-            Of::F32 => Value::F32(0.0),
-            Of::F64 => Value::F64(0.0),
-            _ => arith::zero(),
-        }),
-        Native::Default(_) => {
-            ctx.work.allocation(1, 0, 0)?;
-            done(Value::seq(Vec::new()))
-        }
-        _ => unreachable!(),
+    // The free `read` reads the meaning its call's result holds:
+    // a number by its reader, a program's meaning by its member.
+    let target = ctx.result.and_then(read_target);
+    let of = match target {
+        Some(ty) => match super::natives::of_type(ty, ctx.tables) {
+            Of::Other => {
+                if let Some(step) = written_read(ty, text, ctx)? {
+                    return Ok(Pending::started(step));
+                }
+                Of::Other
+            }
+            of => of,
+        },
+        None => of,
+    };
+    let Value::Text(text) = text else {
+        unreachable!("text")
+    };
+    numeric_parse(ctx, text.len(), matches!(of, Of::F32 | Of::F64))?;
+    Ok(Step::Done(match of {
+        Of::F32 => float::read(text, false, prelude),
+        Of::F64 => float::read(text, true, prelude),
+        _ => arith::read(text, prelude),
+    }))
+}
+
+pub(super) const fn zero(of: Of) -> Value {
+    match of {
+        Of::F32 => Value::F32(0.0),
+        Of::F64 => Value::F64(0.0),
+        _ => arith::zero(),
     }
+}
+
+pub(super) fn default(ctx: &Ctx<'_>) -> Result<Step, Reason> {
+    ctx.work.allocation(1, 0, 0)?;
+    Ok(Step::Done(Value::seq(Vec::new())))
 }
 
 fn numeric_parse(
@@ -98,7 +99,7 @@ fn numeric_parse(
         work,
     )
 }
-fn literal(of: Of, form: &Value, ctx: &Ctx<'_>) -> Result<(), Reason> {
+fn charge_literal(of: Of, form: &Value, ctx: &Ctx<'_>) -> Result<(), Reason> {
     if !ctx.work.is_bounded() || !matches!(of, Of::Integer | Of::F32 | Of::F64)
     {
         return Ok(());
@@ -153,7 +154,7 @@ fn literal(of: Of, form: &Value, ctx: &Ctx<'_>) -> Result<(), Reason> {
                 _ => unreachable!(),
             };
             limb_arithmetic(
-                if negative { Native::Div } else { Native::Mul },
+                if negative { Binary::Div } else { Binary::Mul },
                 a,
                 scale,
                 ctx,

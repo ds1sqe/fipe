@@ -1,53 +1,52 @@
 //! Structural comparisons, display, length and concatenation.
-use super::{limbs, Ctx, Native, Step};
+use super::{limbs, Ctx, Step};
 use crate::value::{
     resource::Values, structural, text, typework, Reason, Value,
 };
 use crate::vm::{pending::Pending, walk::Walk};
 use alloc::{rc::Rc, vec::Vec};
 
-pub(super) fn structural(
-    native: Native,
+#[derive(Clone, Copy)]
+pub(super) enum Comparison {
+    Eq,
+    Cmp,
+}
+
+pub(super) fn compare(
+    op: Comparison,
     args: &mut Values,
     ctx: &Ctx<'_>,
 ) -> Result<Step, Reason> {
     let prelude = ctx.prelude;
-    let done = |value: Value| Ok(Step::Done(value));
-    match native {
-        Native::Eq | Native::Cmp => {
-            let (other, this) = (&args.0[0], &args.0[1]);
-            if super::step::leaf(this) && super::step::leaf(other) {
-                return done(if native == Native::Eq {
-                    prelude.bool(equal_leaf(this, other, ctx)?)
-                } else {
-                    prelude.ordering(order_leaf(this, other, ctx)?)
-                });
-            }
-            let ty = ctx.parameter(1)?;
-            ctx.work.allocation(1, 1, 1)?;
-            let (other, this) = (args.take(0), args.take(1));
-            let walk = if native == Native::Eq {
-                Walk::eq(this, other)
-            } else {
-                Walk::cmp(this, other)
-            };
-            Ok(Step::Start(Pending::Walk(walk.with_type(ty))))
-        }
-        Native::Show => {
-            if super::step::leaf(&args.0[0]) {
-                ctx.work.nodes(1)?;
-                return done(Value::Text(Rc::new(
-                    ctx.work.render(&args.0[0], ctx.tables)?,
-                )));
-            }
-            let ty = ctx.parameter(0)?;
-            ctx.work.allocation(1, 1, 1)?;
-            Ok(Step::Start(Pending::Walk(
-                Walk::show(args.take(0)).with_type(ty),
-            )))
-        }
-        _ => unreachable!(),
+    let (other, this) = (&args.0[0], &args.0[1]);
+    if super::step::leaf(this) && super::step::leaf(other) {
+        return Ok(Step::Done(match op {
+            Comparison::Eq => prelude.bool(equal_leaf(this, other, ctx)?),
+            Comparison::Cmp => prelude.ordering(order_leaf(this, other, ctx)?),
+        }));
     }
+    let ty = ctx.parameter(1)?;
+    ctx.work.allocation(1, 1, 1)?;
+    let (other, this) = (args.take(0), args.take(1));
+    let walk = match op {
+        Comparison::Eq => Walk::eq(this, other),
+        Comparison::Cmp => Walk::cmp(this, other),
+    };
+    Ok(Step::Start(Pending::Walk(walk.with_type(ty))))
+}
+
+pub(super) fn show(args: &mut Values, ctx: &Ctx<'_>) -> Result<Step, Reason> {
+    if super::step::leaf(&args.0[0]) {
+        ctx.work.nodes(1)?;
+        return Ok(Step::Done(Value::Text(Rc::new(
+            ctx.work.render(&args.0[0], ctx.tables)?,
+        ))));
+    }
+    let ty = ctx.parameter(0)?;
+    ctx.work.allocation(1, 1, 1)?;
+    Ok(Step::Start(Pending::Walk(
+        Walk::show(args.take(0)).with_type(ty),
+    )))
 }
 
 pub(super) fn len(args: &Values, ctx: &Ctx<'_>) -> Result<Step, Reason> {

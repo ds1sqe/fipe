@@ -1,45 +1,38 @@
 //! Literals, reads and defaults copied from `vm/immediate/construction.rs`.
-use super::{fail, Ctx, Faulted, Native};
+use super::{fail, Ctx, Faulted};
 use crate::ops::{calls, natives::Of};
 use fipe_hir::hir;
 use fipe_value::value::{arith, float, Reason, Value};
 
-pub(super) fn construct(
-    native: Native,
-    arg: &mut impl FnMut(usize) -> Value,
-    ctx: &Ctx,
-    result: Option<&hir::Type>,
+pub(super) fn literal(
+    of: Of,
+    form: &Value,
     node: usize,
 ) -> Result<Value, Faulted> {
     let at = |reason: Reason| fail(node, reason);
-    match native {
-        Native::Literal(of) => {
-            let form = arg(0);
-            match of {
-                Of::Integer => arith::literal(&form).map_err(at),
-                Of::F32 => float::literal(&form, false).map_err(at),
-                Of::F64 => float::literal(&form, true).map_err(at),
-                Of::Text | Of::Bytes | Of::Seq => match &form {
-                    Value::Record(record) => Ok(record.fields[0].clone()),
-                    other => unreachable!("a form, not {other:?}"),
-                },
-                other => unreachable!("a literal of {other:?}"),
-            }
-        }
-        Native::Read(of) => read(ctx, of, arg(0), result, node),
-        Native::Zero(of) => Ok(match of {
-            Of::F32 => Value::F32(0.0),
-            Of::F64 => Value::F64(0.0),
-            _ => arith::zero(),
-        }),
-        Native::Default(_) => Ok(Value::seq(Vec::new())),
-        _ => unreachable!(),
+    match of {
+        Of::Integer => arith::literal(form).map_err(at),
+        Of::F32 => float::literal(form, false).map_err(at),
+        Of::F64 => float::literal(form, true).map_err(at),
+        Of::Text | Of::Bytes | Of::Seq => match form {
+            Value::Record(record) => Ok(record.fields[0].clone()),
+            other => unreachable!("a form, not {other:?}"),
+        },
+        other => unreachable!("a literal of {other:?}"),
+    }
+}
+
+pub(super) const fn zero(of: Of) -> Value {
+    match of {
+        Of::F32 => Value::F32(0.0),
+        Of::F64 => Value::F64(0.0),
+        _ => arith::zero(),
     }
 }
 
 /// The free `read` reads the meaning its call's result holds: a number
 /// by its reader, a program's meaning by its member.
-fn read(
+pub(super) fn read(
     ctx: &Ctx,
     of: Of,
     text: Value,
