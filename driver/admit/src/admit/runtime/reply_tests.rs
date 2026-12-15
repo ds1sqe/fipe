@@ -162,6 +162,22 @@ fn stale_or_foreign_reply_refuses_without_consuming_waiting() {
 }
 
 #[test]
+fn host_failure_cannot_answer_an_undispatched_call() {
+    let code = checked(&mut session(ALL), WRITES);
+    let mut owner = owner(&["write"]);
+    owner.begin(&code, RunLimits::default()).unwrap();
+    request(&mut owner);
+    let call = owner.owed.as_ref().unwrap().call.clone();
+    let before = state(&owner);
+    let failed = Reply::Value(Err(String::from("disk failed")));
+    assert_eq!(
+        owner.answer(&call, failed, RunLimits::default()),
+        Err(RunError::InvalidCall)
+    );
+    preserved(&owner, &call, &before);
+}
+
+#[test]
 fn duplicate_reply_is_invalid_call() {
     let mut source = session(ALL);
     let code = checked(&mut source, WRITES);
