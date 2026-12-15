@@ -6,7 +6,10 @@ use core::fmt::Write;
 fn catalogue_matches_family_rules_and_golden_files() {
     const FORBIDDEN: [&str; 6] =
         ["internal", "failed", "failure", "unknown", "other", "error"];
-    let expected = [("LEX", "lex", include_str!("lex.ids"))];
+    let expected = [
+        ("LEX", "lex", include_str!("lex.ids")),
+        ("SYN", "syntax", include_str!("syn.ids")),
+    ];
     assert_eq!(families().len(), expected.len());
 
     let mut ids = BTreeSet::new();

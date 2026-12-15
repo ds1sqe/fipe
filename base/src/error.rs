@@ -86,6 +86,15 @@ macro_rules! catalogue {
 /// ```
 pub mod lex;
 
+/// Syntax diagnostics.
+///
+/// ```
+/// use fipe_base::error::syn;
+/// assert_eq!(syn::ALL[0], &syn::INVALID_TOKEN_STREAM);
+/// assert!(syn::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod syn;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -94,7 +103,7 @@ pub mod lex;
 /// ```
 #[must_use]
 pub const fn families() -> &'static [&'static [&'static Entry]] {
-    &[lex::ALL]
+    &[lex::ALL, syn::ALL]
 }
 
 /// Look up an exact id or dotted code.

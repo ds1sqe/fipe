@@ -1,5 +1,8 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::token::{lexical, Span, Symbol};
 use core::fmt;
+use fipe_base::error::{syn, Entry, Kind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
@@ -32,6 +35,48 @@ pub enum Reason {
     EitherNot,
     /// A definition doc has no eligible owner.
     UnattachedDoc,
+}
+
+impl Reason {
+    /// The catalogue entry shared by all instances of this reason.
+    ///
+    /// ```
+    /// use fipe_ast::ast::syntax::Reason;
+    /// assert_eq!(Reason::ChainedComparison.entry().code, "syntax.chained-comparison");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static Entry {
+        match self {
+            Self::Lexical(inner) => inner.entry(),
+            Self::InvalidTokenStream => &syn::INVALID_TOKEN_STREAM,
+            Self::Expected(_) => &syn::EXPECTED,
+            Self::OperatorInArguments => &syn::OPERATOR_IN_ARGUMENTS,
+            Self::ApplicationInOperator => &syn::APPLICATION_IN_OPERATOR,
+            Self::ChainedComparison => &syn::CHAINED_COMPARISON,
+            Self::FlagValueMustTouch => &syn::FLAG_VALUE_MUST_TOUCH,
+            Self::ArmsNeedGroup => &syn::ARMS_NEED_GROUP,
+            Self::MixedArmsAndLines => &syn::MIXED_ARMS_AND_LINES,
+            Self::InvalidRestPattern => &syn::INVALID_REST_PATTERN,
+            Self::CommaBeforeLineBreak => &syn::COMMA_BEFORE_LINE_BREAK,
+            Self::NestingLimit => &syn::NESTING_LIMIT,
+            Self::DepthLimit => &syn::DEPTH_LIMIT,
+            Self::BindingValue => &syn::BINDING_VALUE,
+            Self::EitherNot => &syn::EITHER_NOT,
+            Self::UnattachedDoc => &syn::UNATTACHED_DOC,
+        }
+    }
+
+    /// The diagnostic kind of this reason.
+    ///
+    /// ```
+    /// use fipe_ast::ast::syntax::Reason;
+    /// use fipe_base::error::Kind;
+    /// assert_eq!(Reason::ChainedComparison.kind(), Kind::Syntax);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.entry().kind
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

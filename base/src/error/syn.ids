@@ -1,0 +1,15 @@
+SYN001 syntax.invalid-token-stream
+SYN002 syntax.expected
+SYN003 syntax.operator-in-arguments
+SYN004 syntax.application-in-operator
+SYN005 syntax.chained-comparison
+SYN006 syntax.flag-value-must-touch
+SYN007 syntax.arms-need-group
+SYN008 syntax.mixed-arms-and-lines
+SYN009 syntax.invalid-rest-pattern
+SYN010 syntax.comma-before-line-break
+SYN011 syntax.nesting-limit
+SYN012 syntax.depth-limit
+SYN013 syntax.binding-value
+SYN014 syntax.either-not
+SYN015 syntax.unattached-doc

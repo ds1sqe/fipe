@@ -11,6 +11,7 @@ fn lexical_catalog_covers_current_variants() {
     ];
     for (reason, expected) in cases {
         assert_eq!(lexical(reason), expected);
+        assert_eq!(reason.entry().code, lexical(reason));
     }
 }
 
@@ -66,6 +67,7 @@ fn syntax_catalog_covers_current_variants() {
     ];
     for (reason, expected) in cases {
         assert_eq!(syntax(reason), expected);
+        assert_eq!(reason.entry().code, syntax(reason));
     }
 }
 
