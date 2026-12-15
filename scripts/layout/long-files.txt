@@ -7,6 +7,5 @@
 1232 driver/library/library/std/codec/json.fipe
 2297 driver/library/library/std/codec/yaml.fipe
 1451 language-support/dap/tests/sessions.rs
-1207 language-support/lsp/tests/interfaces.rs
 1190 language-support/tree-sitter/tests/oracle.rs
 1594 tests/fixtures/lifecycle-host/tests/cancellation.rs
