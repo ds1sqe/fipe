@@ -123,15 +123,15 @@ case "$mode" in
         cargo_ci test -p fipe-repl-core -p fipe-lsp -p fipe-dap \
             "${pipeline[@]/#/-p}" -p fipe-program \
             --locked --offline ${profile_arg:+"$profile_arg"}
-        # Host run.rs has Unix-only source; CLI cli.rs also contains native tests.
+        # Host run.rs has Unix-only source; the CLI tests include native runs.
         cargo_ci test -p fipe-host --test declarations --test admission_callers \
             --test admission_transfer --locked --offline ${profile_arg:+"$profile_arg"}
         cargo_ci test -p fipe --test tour --test dogfood \
             --locked --offline ${profile_arg:+"$profile_arg"}
-        for test in the_repl_shows_values_and_performs_effects_through_the_std_host \
-            check_exits_by_the_worst_file \
-            native_build_rejects_unsupported_hosts_before_effects \
-            repl_eof_drains_trailing_input_and_effects_without_quit; do
+        for test in repl::the_repl_shows_values_and_performs_effects_through_the_std_host \
+            commands::check_exits_by_the_worst_file \
+            native::native_build_rejects_unsupported_hosts_before_effects \
+            repl::repl_eof_drains_trailing_input_and_effects_without_quit; do
             # Cargo exits 0 when the name matches no test.
             log=$(mktemp "${TMPDIR:-/tmp}/fipe-cli-exact.XXXXXX")
             cargo_ci test -p fipe --test cli --locked --offline \
