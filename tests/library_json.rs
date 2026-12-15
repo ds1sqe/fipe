@@ -110,7 +110,7 @@ fn bundled_sources_are_json_only_and_keep_public_identity() {
         &["std"],
         &Declarations::new(),
         Limits {
-            modules: 3,
+            modules: 8,
             source_bytes: 131_072,
         },
     )
@@ -120,9 +120,18 @@ fn bundled_sources_are_json_only_and_keep_public_identity() {
             .iter()
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>(),
-        ["std.codec.json", "std.codec", "std"]
+        [
+            "json_types",
+            "json_scan",
+            "std.codec.json.parser",
+            "std.codec.json.encoder",
+            "std.codec.json.numbers",
+            "std.codec.json",
+            "std.codec",
+            "std"
+        ]
     );
-    assert_eq!(SOURCES.len(), 3);
+    assert_eq!(SOURCES.len(), 8);
     assert!(!SOURCES.iter().any(|source| source.name == "std.path"));
     assert!(!SOURCES[0].text.contains("self.path"));
     let mut h = Harness::new();

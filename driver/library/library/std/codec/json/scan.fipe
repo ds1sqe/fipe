@@ -1,0 +1,157 @@
+## Scan JSON number syntax and account for its work.
+
+use json_types.[Reason, InvalidNumber, WorkLimit]
+
+pub type Failure {
+    pub reason:  Reason,
+    pub offset: Natural
+}
+pub type State {
+    pub pos:       Natural,
+    pub work:      Natural,
+    pub nodes:     Natural,
+    pub max_depth: Natural,
+    pub max_nodes: Natural
+}
+pub move:
+    Natural ->                                   State ->                                   State =
+    n                                            s =>
+    State (s.pos + n) s.work s.nodes s.max_depth s.max_nodes
+pub spend:
+    Natural ->                           State ->                           Result<State, Failure> =
+    n                                    s => {
+    if n > s.work {
+        Err (Failure WorkLimit s.pos)
+    }
+    else {
+        Ok (State s.pos (s.work - n) s.nodes s.max_depth s.max_nodes)
+    }
+}
+pub digit:
+    Integer ->                                                                                Bool =
+    b =>
+    if b >= 48 {
+        b <= 57
+    } else {
+        False
+    }
+nonzero:
+    Integer ->                                                                                Bool =
+    b =>
+    if b >= 49 {
+        b <= 57
+    } else {
+        False
+    }
+# Capture bytes once so recursive scanner entries carry only scalar state.
+pub number_scanner: Vec<U8> -> (State -> Result<State, Failure>) = bs => {
+    byte_at:
+        Natural ->                                                                         Integer =
+        pos =>
+        nth pos bs
+            | { Just b =>
+                b, _ =>
+                -1 }
+    peek:
+        State ->                                                                           Integer =
+        s =>
+        byte_at s.pos
+    digits:
+        State ->                                                            Result<State, Failure> =
+        s => {
+        Ok s = spend 1 s
+        if digit (peek s) {
+            digits (move 1 s)
+        } else {
+            Ok s
+        }
+    }
+    scan_number:
+        State ->                                                            Result<State, Failure> =
+        s => {
+        Ok s = spend 1 s
+        s = if (peek s) == 45 {
+            move 1 s
+        } else {
+            s
+        }
+        Ok s = spend 1 s
+        b = peek s
+        Ok s = if b == 48 {
+            Ok (move 1 s)
+        }
+        else if nonzero b {
+            digits (move 1 s)
+        }
+        else {
+            Err (Failure InvalidNumber s.pos)
+        }
+        Ok s = spend 1 s
+        Ok s = if (peek s) == 46 {
+            s = move 1 s
+            Ok s = spend 1 s
+            if digit (peek s) {
+                digits (move 1 s)
+            } else {
+                Err (Failure InvalidNumber s.pos)
+            }
+        } else {
+            Ok s
+        }
+        Ok s = spend 1 s
+        b = peek s
+        if (if b == 101 {
+                True
+            } else {
+                b == 69
+            }) {
+            s = move 1 s
+            Ok s = spend 1 s
+            b = peek s
+            s = if (if b == 43 {
+                    True
+                } else {
+                    b == 45
+                }) {
+                move 1 s
+            } else {
+                s
+            }
+            Ok s = spend 1 s
+            if digit (peek s) {
+                digits (move 1 s)
+            } else {
+                Err (Failure InvalidNumber s.pos)
+            }
+        } else {
+            Ok s
+        }
+    }
+    scan_number
+}
+pub number_work:
+    Natural ->                          String ->                          Result<Natural, Reason> =
+    work                                text => {
+    expansion = 4 * (len text)
+    if expansion > work {
+        Err WorkLimit
+    }
+    else {
+        bs = bytes text
+        if (len bs) > work {
+            Err WorkLimit
+        }
+        else {
+            s = State 0 (work - expansion) 0 1 1
+            (number_scanner bs) s
+                | {
+                Ok s if s.pos == (len bs) =>
+                    Ok s.work,
+                Ok _ =>
+                    Err InvalidNumber,
+                Err e =>
+                    Err e.reason,
+            }
+        }
+    }
+}

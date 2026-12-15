@@ -2,8 +2,9 @@
 
 `library::ds::SOURCES` selects seven source modules: `std`, `std.ds`,
 `ds_limits`, `std.ds.dict`, `std.ds.set`, `std.ds.queue`, and `std.ds.heap`.
-Prepare the `std` root with `library::prepare`. `JSON_SOURCES` selects those
-modules plus the original `std.codec` and `std.codec.json`, with one facade.
+Prepare the `std` root with `library::prepare`. The 14 modules in `JSON_SOURCES`
+combine the collections with `std.codec`, `std.codec.json` and the five JSON
+implementation sources under a single `std` facade.
 The existing `library::SOURCES` remains the path-and-JSON profile. The
 canonical root `ds_limits` is reexported as `std.ds.limits`: ordinary source
 imports cannot directly select a sibling file without a facade cycle.

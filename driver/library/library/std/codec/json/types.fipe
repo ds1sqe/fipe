@@ -1,0 +1,48 @@
+## JSON values, limits and located errors.
+
+pub type Value: Eq {
+    Null,
+    Boolean(value: Bool),
+    Number(lexeme: String),
+    Text(value: String),
+    Array(values: Vec<Value>),
+    Object(entries: Vec<String * Value>),
+}
+pub type Reason: Eq {
+    Syntax, InvalidEscape, InvalidSurrogate, InvalidNumber, DuplicateKey,
+    InputLimit, OutputLimit, DepthLimit, NodeLimit, WorkLimit, WrongType,
+    NonIntegral, DigitLimit, MissingField, UnknownField, InvalidValue,
+}
+pub type Step: Eq { Field(name: String), Index(index: Natural) }
+pub type ParseLimits {
+    pub input_bytes: Natural,
+    pub depth:       Natural,
+    pub nodes:       Natural,
+    pub work:        Natural
+}
+pub type EncodeLimits {
+    pub output_bytes: Natural,
+    pub depth:        Natural,
+    pub nodes:        Natural,
+    pub work:         Natural
+}
+pub type IntegerLimits {
+    pub digits: Natural,
+    pub work:   Natural
+}
+pub type ParseError: Eq {
+    pub reason:  Reason,
+    pub offset: Natural,
+    pub line:   Natural,
+    pub column: Natural
+}
+pub type ConversionError: Eq {
+    pub reason:    Reason,
+    pub path:   Vec<Step>
+}
+pub type EncodeError: Eq {
+    pub reason:                     Reason,
+    pub path:                    Vec<Step>,
+    pub conversion: Maybe<ConversionError>
+}
+pub type DecodeError: Eq { ParseFailed(error: ParseError), DecodeFailed(error: ConversionError) }

@@ -52,7 +52,7 @@ fn assert_true(entry: &str) {
 #[test]
 fn profiles_and_smoke() {
     assert_eq!(files(false).len(), 7);
-    assert_eq!(files(true).len(), 9);
+    assert_eq!(files(true).len(), 14);
     assert_true("d: dict.Dict<Integer, String> = dict.empty (limits.Limits 3 1000)\n(dict.get d 1) == (Ok Nothing)");
     assert_true("q: queue.Queue<Integer> = queue.empty (limits.Limits 3 1000)\n(queue.peek q) == (Ok Nothing)");
     assert_true("h: heap.Heap<Integer> = heap.empty (limits.Limits 3 1000)\n(heap.peek h) == (Ok Nothing)");
@@ -248,8 +248,8 @@ fn private_constructor_storage_and_profile_identity() {
         let errors = check::check(&module, &Declarations::new(), &modules, check::Options::default()).expect_err("private storage must refuse");
         assert!(format!("{errors:?}").contains("PrivateField"), "{source}: {errors:?}");
     }
-    assert_eq!(library::SOURCES.len(), 4);
-    assert_eq!(library::json::SOURCES.len(), 3);
+    assert_eq!(library::SOURCES.len(), 9);
+    assert_eq!(library::json::SOURCES.len(), 8);
     assert_eq!(library::path::SOURCES.len(), 2);
     assert_eq!(library::text::SOURCES.len(), 2);
     for child in library::json::SOURCES.iter().skip(1) {

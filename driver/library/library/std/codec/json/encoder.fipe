@@ -1,0 +1,266 @@
+## Check JSON output bounds before rendering.
+
+use json_types.[Value, Null, Boolean, Number, Text, Array, Object, Reason, DuplicateKey, OutputLimit, DepthLimit, NodeLimit, WorkLimit, Step, Field, Index, EncodeLimits, EncodeError]
+use json_scan.number_work
+
+type EState {
+    work:  Natural,
+    nodes: Natural,
+    size:  Natural
+}
+encoding_error:
+    Reason ->                               Vec<Step> ->                               EncodeError =
+    reason                                  path =>
+    EncodeError reason path Nothing
+espend:
+    Natural ->            Vec<Step> ->            EState ->            Result<EState, EncodeError> =
+    n                     path                    s => {
+    if n > s.work {
+        Err (encoding_error WorkLimit path)
+    }
+    else {
+        Ok (EState (s.work - n) s.nodes s.size)
+    }
+}
+enode:
+    EncodeLimits ->          Vec<Step> ->          EState ->          Result<EState, EncodeError> =
+    limits                   path                  s => {
+    if s.nodes >= limits.nodes {
+        Err (encoding_error NodeLimit path)
+    }
+    else {
+        Ok (EState s.work (s.nodes + 1) s.size)
+    }
+}
+output:
+    Natural ->     EncodeLimits ->     Vec<Step> ->     EState ->     Result<EState, EncodeError> =
+    n              limits              path             s => {
+    if n > (limits.output_bytes - s.size) {
+        Err (encoding_error OutputLimit path)
+    }
+    else {
+        Ok (EState s.work s.nodes (s.size + n))
+    }
+}
+quoted_measure:
+    String ->     EncodeLimits ->     Vec<Step> ->     EState ->     Result<EState, EncodeError> =
+    text          limits              path             s => {
+    Ok s = output 2 limits path s
+    if (len text) > (limits.output_bytes - s.size) {
+        Err (encoding_error OutputLimit path)
+    }
+    else {
+        Ok s = espend (4 * (len text)) path s
+        bs = bytes text
+        quoted_bytes:
+            Natural ->                    EState ->                    Result<EState, EncodeError> =
+            i                             s => {
+            if i >= (len bs) {
+                Ok s
+            }
+            else {
+                Ok s = espend 1 path s
+                b = nth i bs
+                        | { Just b =>
+                        b, _ =>
+                        fault "internal JSON quote index" }
+                n: Natural = if b < 32 {
+                    6
+                } else if b == 34 {
+                    2
+                } else if b == 92 {
+                    2
+                } else {
+                    1
+                }
+                Ok s = output n limits path s
+                quoted_bytes (i + 1) s
+            }
+        }
+        quoted_bytes 0 s
+    }
+}
+encode_unique: String -> Vec<String * Value> -> Natural -> EncodeLimits -> Vec<Step> -> EState -> Result<EState, EncodeError> = key entries i limits path s => {
+    if i >= (len entries) {
+        Ok s
+    }
+    else {
+        (k, _) = nth i entries
+                     | { Just entry =>
+                entry, _ =>
+                fault "internal JSON encoding index" }
+        Ok s = espend (1 + (len path) + 4 * ((len key) + (len k))) path s
+        if k == key {
+            Err (encoding_error DuplicateKey (path ++ [Field key]))
+        }
+        else {
+            encode_unique key entries (i + 1) limits path s
+        }
+    }
+}
+measure:
+    Value ->  Natural ->  EncodeLimits ->  Vec<Step> ->  EState ->  Result<EState, EncodeError> =
+    value     depth       limits           path          s => {
+    measure_array: Vec<Value> -> Natural -> Natural -> EncodeLimits -> Vec<Step> -> EState -> Result<EState, EncodeError> = items i depth limits path s => {
+        if i >= (len items) {
+            Ok s
+        }
+        else if depth >= limits.depth {
+            Err (encoding_error DepthLimit path)
+        }
+        else {
+            Ok s = espend (1 + (len path)) path s
+            item = nth i items
+                       | { Just item =>
+                    item, _ =>
+                    fault "internal JSON array index" }
+            Ok s = measure item (depth + 1) limits (path ++ [Index i]) s
+            measure_array items (i + 1) depth limits path s
+        }
+    }
+    measure_object: Vec<String * Value> -> Natural -> Natural -> EncodeLimits -> Vec<Step> -> EState -> Result<EState, EncodeError> = entries i depth limits path s => {
+        if i >= (len entries) {
+            Ok s
+        }
+        else if depth >= limits.depth {
+            Err (encoding_error DepthLimit path)
+        }
+        else {
+            (key, item) = nth i entries
+                              | { Just entry =>
+                    entry, _ =>
+                    fault "internal JSON object index" }
+            Ok s = espend (1 + (len path)) path s
+            child = path ++ [Field key]
+            Ok s = enode limits child s
+            Ok s = encode_unique key entries (i + 1) limits path s
+            Ok s = quoted_measure key limits child s
+            Ok s = measure item (depth + 1) limits child s
+            measure_object entries (i + 1) depth limits path s
+        }
+    }
+
+    if depth > limits.depth {
+        Err (encoding_error DepthLimit path)
+    }
+    else {
+        Ok s = enode limits path s
+        Ok s = espend 1 path s
+        value
+            | {
+            Null =>
+                output 4 limits path s,
+            Boolean b =>
+                output (if b {
+                        4
+                    } else {
+                        5
+                    }) limits path s,
+            Number text => {
+                if (len text) > (limits.output_bytes - s.size) {
+                    Err (encoding_error OutputLimit path)
+                }
+                else {
+                    number_work s.work text
+                        | {
+                        Ok remaining =>
+                            output (len text) limits path (EState remaining s.nodes s.size),
+                        Err reason =>
+                            Err (encoding_error reason path),
+                    }
+                }
+            },
+            Text text =>
+                quoted_measure text limits path s,
+            Array items => {
+                n = len items
+                Ok s = output (2 + (if n == 0 {
+                            0
+                        } else {
+                            n - 1
+                        })) limits path s
+                measure_array items 0 depth limits path s
+            },
+            Object entries => {
+                n = len entries
+                Ok s = output (2 + n + (if n == 0 {
+                            0
+                        } else {
+                            n - 1
+                        })) limits path s
+                measure_object entries 0 depth limits path s
+            },
+        }
+    }
+}
+hex_digits = bytes "0123456789abcdef"
+escape_byte:
+    U8 ->                                                                                  Vec<U8> =
+    b => {
+    if b == 34 {
+        [92, 34]
+    }
+    else if b == 92 {
+        [92, 92]
+    }
+    else if b < 32 {
+        [92, 117, 48, 48, (nth (b / 16) hex_digits
+                               | { Just h =>
+                        h, _ =>
+                        48 }), (nth (b % 16) hex_digits
+                                    | { Just h =>
+                        h, _ =>
+                        48 })]
+    }
+    else {
+        [b]
+    }
+}
+quote:
+    String ->                                                                               String =
+    text => {
+    mark: Vec<U8> = [34]
+    utf8 (mark ++ (bytes text
+                       | map escape_byte
+                       | flatten) ++ mark)
+        | { Ok text =>
+            text, Err _ =>
+            fault "internal JSON UTF8 encoding" }
+}
+render:
+    Value ->                                                                                String =
+    value =>
+    value
+        | {
+        Null =>
+            "null",
+        Boolean b =>
+            if b {
+                "true"
+            } else {
+                "false"
+            },
+        Number text =>
+            text,
+        Text text =>
+            quote text,
+        Array items =>
+            "[" ++ (items
+                        | map render
+                        | join ",") ++ "]",
+        Object entries =>
+            "{" ++ (entries
+                        | map ((key, item) =>
+                        (quote key) ++ ":" ++ (render item))
+                        | join ",") ++ "}",
+    }
+## Validate and measure before rendering. Controls use lowercase JSON \u00xx escapes.
+pub stringify:
+    EncodeLimits ->                      Value ->                      Result<String, EncodeError> =
+    limits                               value => {
+    path: Vec<Step> = []
+    Ok measured = measure value 1 limits path (EState limits.work 0 0)
+    # Reserve a conservative bound for rendering nested concatenations and escapes.
+    Ok _ = espend (8 * measured.size * (measured.nodes + 1)) path measured
+    Ok (render value)
+}

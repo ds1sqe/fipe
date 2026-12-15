@@ -3,16 +3,16 @@
 | Profile | Modules |
 | --- | ---: |
 | `library::csv::SOURCES` | 7 |
-| `library::json::SOURCES` | 3 |
+| `library::json::SOURCES` | 8 |
 | `library::yaml::SOURCES` | 3 |
-| `library::codec::SOURCES` (all three) | 9 |
-| `library::SOURCES` (path and JSON) | 4 |
+| `library::codec::SOURCES` (all three) | 14 |
+| `library::SOURCES` (path and JSON) | 9 |
 
 Import `std.codec.csv`, `std.codec.json` or `std.codec.yaml`. Each profile
 uses the same defining sources for its types, so aliases keep their identity.
 Prepare one profile at a time. Each supplies its own `std` facade.
 
-The shared sources `csv_types`
+The shared sources `csv_types`, `json_types` and `json_scan`
 can also be imported directly where supplied. Avoid these names in application
 sources and Host declarations. Types re-exported from a `_types` source may
 appear under that name in diagnostics.

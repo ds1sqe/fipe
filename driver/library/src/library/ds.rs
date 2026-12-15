@@ -46,7 +46,7 @@ pub const SOURCES: &[Source<'static>] = &[
     QUEUE,
     HEAP,
 ];
-/// Exact nine-module collections and original JSON profile, with one facade.
+/// The 14-module collections and JSON profile with one `std` facade.
 pub const JSON_SOURCES: &[Source<'static>] = &[
     Source {
         name: "std",
@@ -61,4 +61,9 @@ pub const JSON_SOURCES: &[Source<'static>] = &[
     HEAP,
     json::CODEC,
     json::JSON,
+    json::TYPES,
+    json::SCAN,
+    json::PARSER,
+    json::ENCODER,
+    json::NUMBERS,
 ];

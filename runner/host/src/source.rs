@@ -16,6 +16,11 @@ const STANDARD_SOURCES: &[Source<'static>] = &[
     library::path::PATH,
     library::json::CODEC,
     library::json::JSON,
+    library::json::TYPES,
+    library::json::SCAN,
+    library::json::PARSER,
+    library::json::ENCODER,
+    library::json::NUMBERS,
     library::env::ENV,
     library::time::TIME,
 ];

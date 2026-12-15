@@ -43,8 +43,8 @@ pub struct Source<'a> {
     pub dependencies: &'a [&'a str],
 }
 
-/// The shipped path-and-JSON profile: `std`, `std.path`, `std.codec` and
-/// `std.codec.json`. This is not a bundle of every portable module.
+/// The nine-module path-and-JSON profile includes `std`, `std.path`,
+/// `std.codec`, `std.codec.json` and its five implementation sources.
 ///
 /// Prepare the `std` root with [`prepare`]. The independent [`path::SOURCES`]
 /// and [`json::SOURCES`] profiles remain available; do not concatenate them,
@@ -60,6 +60,11 @@ pub const SOURCES: &[Source<'static>] = &[
     path::PATH,
     json::CODEC,
     json::JSON,
+    json::TYPES,
+    json::SCAN,
+    json::PARSER,
+    json::ENCODER,
+    json::NUMBERS,
 ];
 
 /// Inclusive bounds on the unique selected closure, charged before parsing.

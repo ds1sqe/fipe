@@ -85,10 +85,20 @@ fn measure_entries_against_the_gates() {
         let (source, files) = if group == "usejson" {
             (
                 String::from("use json\nlimits = json.ParseLimits { input_bytes: 1000, depth: 64, nodes: 1000, work: 100000 }\nout = json.EncodeLimits { output_bytes: 100000, depth: 64, nodes: 1000, work: 100000 }\njson.parse limits \"[1, 2, {\\\"a\\\": true}]\" | { Ok v => json.stringify out v | { Ok s => s, Err _ => \"encode failed\" }, Err _ => \"parse failed\" }"),
-                vec![(
-                    String::from("json"),
-                    text(&root.join("driver/library/library/std/codec/json.fipe")),
-                )],
+                [
+                    ("json", "json"),
+                    ("json_types", "json/types"),
+                    ("json_scan", "json/scan"),
+                    ("json.parser", "json/parser"),
+                    ("json.encoder", "json/encoder"),
+                    ("json.numbers", "json/numbers"),
+                ]
+                .into_iter()
+                .map(|(stem, file)| {
+                    let path = format!("driver/library/library/std/codec/{file}.fipe");
+                    (String::from(stem), text(&root.join(path)))
+                })
+                .collect(),
             )
         } else {
             let directory = root.join("Documentation").join(group);

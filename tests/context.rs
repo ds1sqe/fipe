@@ -479,7 +479,7 @@ fn library() -> fipe::library::Prepared {
         &["std"],
         &Declarations::new(),
         fipe::library::Limits {
-            modules: 4,
+            modules: 9,
             source_bytes: usize::MAX,
         },
         &[],

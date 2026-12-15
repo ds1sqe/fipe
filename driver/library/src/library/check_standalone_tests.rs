@@ -201,7 +201,7 @@ fn check_prepared_composes_files_after_the_library_and_refuses_shadowing() {
         &["std"],
         &Declarations::new(),
         crate::library::Limits {
-            modules: 4,
+            modules: 9,
             source_bytes: usize::MAX,
         },
         &[],

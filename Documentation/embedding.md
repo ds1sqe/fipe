@@ -343,10 +343,11 @@ particular embedded heap.
 
 ## Portable JSON from supplied text
 
-The `fipe::library::json::SOURCES` bundle contains the `std` and `std.codec`
-facades and the ordinary `std.codec.json` implementation. Prepare it with the
-`std` root, empty application declarations and enough source-byte allowance; it
-has no path, filesystem, Standard, network or C FFI dependency.
+The eight modules in `fipe::library::json::SOURCES` include `std`, `std.codec`,
+`std.codec.json`, `json_types`, `json_scan` and the parser, encoder and
+numbers children of `std.codec.json`. Prepare the `std` root with empty
+application declarations and enough source-byte allowance. JSON has no path,
+filesystem, Standard, network or C FFI dependency.
 In 0.2.2 run it on the ordinary `Machine`: a checked script or
 `CheckedSession` refuses any call to `json.parse` or `json.stringify` before
 its first effect ([known limits](runtime-admission.md#known-limits-in-022);
@@ -483,10 +484,9 @@ portable cwd. An application can install just the cwd handler to use
 
 ## Combined path-and-JSON source profile
 
-`fipe::library::SOURCES` supplies one canonical source each for `std`, `std.path`,
-`std.codec` and `std.codec.json`. Its `std` facade explicitly exports both path
-and codec; codec exports json. This selected path-and-JSON profile does not claim
-to contain every portable module. Prepare it from memory:
+The nine modules in `fipe::library::SOURCES` combine `std.path` with the JSON
+sources above. A single `std` facade exports path and codec, and codec exports
+json. Prepare the profile from memory as follows.
 
 ```rust
 use fipe::{decl::Declarations, library::{self, Limits, SOURCES}};
@@ -514,9 +514,10 @@ policy remains application code.
 
 The independent `path::SOURCES` and `json::SOURCES` bundles keep their separate
 closures. Choose one profile; concatenating those two bundles refuses their
-conflicting `std` identities. Aliases and reexports preserve the original Path
-and Value identities. No OS adapter, provider, filesystem, network or C ABI is
-required. Path operations remain lexical and grant no confinement or permission.
+conflicting `std` identities. Aliases and reexports preserve the identities of
+`std.path.Path` and `json_types.Value`. No OS adapter, provider, filesystem,
+network or C ABI is required. Path operations remain lexical and grant no
+confinement or permission.
 
 Registration checks the same parsed source bytes; it accepts no separately
 supplied `.fipei` and makes no stale-interface or authority claim. Selected source
@@ -528,9 +529,9 @@ an allocator ceiling, hardware execution or production throughput.
 ### Portable CSV, YAML and combined codec profiles
 
 `library::csv::SOURCES` selects 7 modules and `library::yaml::SOURCES` selects
-3. The 9 modules in `library::codec::SOURCES` provide JSON, YAML and CSV
+3. The 14 modules in `library::codec::SOURCES` provide JSON, YAML and CSV
 under one `std` facade. JSON types have the same identity as in the
-4-module default path-and-JSON profile. Use `library::prepare` with one
+9-module default path-and-JSON profile. Use `library::prepare` with one
 profile at a time. See the [codec profiles](codecs.md) for shared source names.
 
 These are ordinary source parsers over supplied UTF8 memory. YAML has its own

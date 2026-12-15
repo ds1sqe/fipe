@@ -176,13 +176,36 @@ fn canonical_closures_and_independent_profiles() {
             ("std", &["std.path", "std.codec"][..]),
             ("std.path", &[][..]),
             ("std.codec", &["std.codec.json"][..]),
-            ("std.codec.json", &[][..]),
+            (
+                "std.codec.json",
+                &[
+                    "json_types",
+                    "std.codec.json.parser",
+                    "std.codec.json.encoder",
+                    "std.codec.json.numbers"
+                ][..]
+            ),
+            ("json_types", &[][..]),
+            ("json_scan", &["json_types"][..]),
+            ("std.codec.json.parser", &["json_types", "json_scan"][..]),
+            ("std.codec.json.encoder", &["json_types", "json_scan"][..]),
+            ("std.codec.json.numbers", &["json_types", "json_scan"][..]),
         ]
     );
     for (sources, expected, absent) in [
         (
             SOURCES,
-            vec!["std.path", "std.codec.json", "std.codec", "std"],
+            vec![
+                "std.path",
+                "json_types",
+                "json_scan",
+                "std.codec.json.parser",
+                "std.codec.json.encoder",
+                "std.codec.json.numbers",
+                "std.codec.json",
+                "std.codec",
+                "std",
+            ],
             None,
         ),
         (
@@ -192,7 +215,16 @@ fn canonical_closures_and_independent_profiles() {
         ),
         (
             library::json::SOURCES,
-            vec!["std.codec.json", "std.codec", "std"],
+            vec![
+                "json_types",
+                "json_scan",
+                "std.codec.json.parser",
+                "std.codec.json.encoder",
+                "std.codec.json.numbers",
+                "std.codec.json",
+                "std.codec",
+                "std",
+            ],
             Some("use std.path"),
         ),
     ] {
@@ -287,5 +319,5 @@ fn registration_refusals_happen_before_initialization() {
         ),
         library::Error::SourceByteLimit
     );
-    assert_eq!(files(SOURCES).len(), 4);
+    assert_eq!(files(SOURCES).len(), 9);
 }
