@@ -2,6 +2,7 @@
 //! dot classified, items collected, with located diagnostics. Nothing
 //! here infers a type or reads a spot list.
 
+mod catalogue;
 #[cfg(test)]
 use crate::ast::{Entry, ExprKind};
 use crate::{

@@ -122,6 +122,15 @@ pub mod wrn;
 /// ```
 pub mod chk;
 
+/// Name resolution diagnostics.
+///
+/// ```
+/// use fipe_base::error::res;
+/// assert_eq!(res::ALL[0], &res::DEFAULT_SCOPE);
+/// assert!(res::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod res;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -130,7 +139,7 @@ pub mod chk;
 /// ```
 #[must_use]
 pub const fn families() -> &'static [&'static [&'static Entry]] {
-    &[lex::ALL, syn::ALL, doc::ALL, wrn::ALL, chk::ALL]
+    &[lex::ALL, syn::ALL, doc::ALL, wrn::ALL, chk::ALL, res::ALL]
 }
 
 /// Look up an exact id or dotted code.

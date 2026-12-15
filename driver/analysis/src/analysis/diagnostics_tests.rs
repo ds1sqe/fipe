@@ -145,6 +145,7 @@ fn resolution_catalog_covers_current_variants() {
     ];
     for (reason, expected) in cases {
         assert_eq!(resolution(&reason), expected);
+        assert_eq!(reason.entry().code, resolution(&reason));
     }
 }
 
