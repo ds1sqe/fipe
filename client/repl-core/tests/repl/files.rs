@@ -1,0 +1,253 @@
+//! File requests, module loading, aliases, visibility and diagnostic locations.
+
+use super::*;
+
+#[test]
+fn use_asks_for_the_file_and_resumes() {
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b"use geometry.Point\nPoint 1\n:r Point\n");
+    let id = file_request(&outs, "geometry.fipe");
+    let text = written(
+        test_file(&mut repl, &id, "geometry.fipe", Some(GEOMETRY)).unwrap(),
+    );
+    assert!(
+        text.contains("1:1 Point: constructor geometry.Point.Point"),
+        "{text}"
+    );
+}
+
+#[test]
+fn load_asks_for_the_stem() {
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b":load geometry\n");
+    let id = file_request(&outs, "geometry.fipe");
+    let text = written(
+        test_file(&mut repl, &id, "geometry.fipe", Some(GEOMETRY)).unwrap(),
+    );
+    assert!(!text.contains("expected F64"), "{text}");
+    assert!(text.ends_with("fipe> "), "{text}");
+    let text = written(test_feed(&mut repl, b":r geometry.Point 1\n"));
+    assert!(text.contains("constructor"), "{text}");
+}
+
+#[test]
+fn load_takes_a_stem_or_a_path() {
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b":load 01-files\n");
+    let id = {
+        let [Out::Write(bytes), Out::File { id, path }] = outs.as_slice()
+        else {
+            panic!("{outs:?}")
+        };
+        assert_eq!(bytes, b"01-files as files\n");
+        assert_eq!(path, "01-files.fipe");
+        id.clone()
+    };
+    let text = written(
+        test_file(&mut repl, &id, "01-files.fipe", Some("pub k = 1\n"))
+            .unwrap(),
+    );
+    assert_eq!(text, "fipe> ");
+    assert_eq!(
+        written(test_feed(&mut repl, b":t files.k\n")),
+        "files.k: Integer\nexact 1\nknown at compile\nfipe> "
+    );
+    let outs = test_feed(&mut repl, b":load ./x/y.fipe\n");
+    let id = file_request(&outs, "./x/y.fipe");
+    let text = written(test_file(&mut repl, &id, "./x/y.fipe", None).unwrap());
+    assert!(text.starts_with("1:5: unknown module\nuse y\n"), "{text}");
+    let outs = test_feed(&mut repl, b":load shapes.fipe\n");
+    file_request(&outs, "shapes.fipe");
+}
+
+#[test]
+fn load_without_a_stem_and_unknown_commands_say_so() {
+    let text =
+        written(test_feed(&mut Repl::new(), b":load\n:bogus 1\n:ast x\n"));
+    assert_eq!(
+        text,
+        "usage: :load <stem or path>\nunknown command :bogus\n\
+         usage: :ast (the last line that parsed)\nfipe> "
+    );
+}
+
+#[test]
+fn a_file_diagnostic_is_located_in_its_file() {
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b":load bad\n");
+    let id = file_request(&outs, "bad.fipe");
+    let text = written(
+        test_file(
+            &mut repl,
+            &id,
+            "bad.fipe",
+            Some("x = 1\npub g = 1 + \"a\"\n"),
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        text,
+        "bad.fipe:2:9: no meaning reads all literal forms: Whole, Text\n\
+         pub g = 1 + \"a\"\n        ^^^^^^^\nfipe> "
+    );
+}
+
+#[test]
+fn a_fault_in_a_loaded_module_is_located_in_that_file() {
+    let mut repl = Repl::new();
+    written(test_feed(&mut repl, b"a = 1\n\nb = 2\n\n"));
+    let outs = test_feed(&mut repl, b"use geo\n\n");
+    let id = file_request(&outs, "geo.fipe");
+    written(
+        test_file(
+            &mut repl,
+            &id,
+            "geo.fipe",
+            Some("pub reveal = _ => 7\npub boom = n => n / 0.0\n"),
+        )
+        .unwrap(),
+    );
+    let text = written(test_feed(&mut repl, b"geo.boom 1.0\n\n"));
+    assert!(text.contains("fault at geo.fipe:2:"), "{text}");
+    assert!(text.contains("pub boom = n => n / 0.0\n"), "{text}");
+    assert!(!text.contains("line 1"), "{text}");
+}
+
+#[test]
+fn an_absent_file_is_an_unknown_module() {
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b"use missing\n\n");
+    let id = file_request(&outs, "missing.fipe");
+    let text =
+        written(test_file(&mut repl, &id, "missing.fipe", None).unwrap());
+    assert_eq!(
+        text,
+        "1:5: unknown module\nuse missing\n    ^^^^^^^\nfipe> "
+    );
+}
+
+#[test]
+fn a_private_inherent_member_is_named() {
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b"use shapes.P\n\n");
+    let id = file_request(&outs, "shapes.fipe");
+    let text = written(
+        test_file(
+            &mut repl,
+            &id,
+            "shapes.fipe",
+            Some("pub type P { pub x: I64 }\nimpl P { hidden = self => 1 }\n"),
+        )
+        .unwrap(),
+    );
+    assert_eq!(text, "fipe> ");
+    let text = written(test_feed(&mut repl, b"P.hidden\n\n"));
+    assert!(text.contains("member `hidden` is private"), "{text}");
+}
+
+const PRIMES: &str = "pub type Prime { pub n: U64 }
+impl Prime { pub check: Prime -> Bool = self => self.n > 1 }
+pub next: Prime -> Prime = p => Prime { n: p.n + 1 }
+";
+
+#[test]
+fn two_types_of_one_name_are_printed_with_their_modules() {
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b"use primes.Prime primes.next\n\n");
+    let id = file_request(&outs, "primes.fipe");
+    written(test_file(&mut repl, &id, "primes.fipe", Some(PRIMES)).unwrap());
+    let text = written(test_feed(&mut repl, b"type Prime { s: String }\n\n"));
+    assert_eq!(text, "fipe> ");
+    let text = written(test_feed(&mut repl, b"next (Prime \"x\")\n\n"));
+    assert_eq!(
+        text,
+        "1:7: expected primes.Prime, found session[2].Prime\n\
+         next (Prime \"x\")\n      ^^^^^^^^^\nfipe> "
+    );
+}
+
+#[test]
+fn the_identity_and_literal_smokes() {
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b"use primes.Prime primes.next\n\n");
+    let id = file_request(&outs, "primes.fipe");
+    written(test_file(&mut repl, &id, "primes.fipe", Some(PRIMES)).unwrap());
+    let text = written(test_feed(&mut repl, b":t Prime.check\n:t 2 + 2.5\n"));
+    assert_eq!(text, "Prime.check: Prime -> Bool\nknown at compile\n2 + 2.5: F64\nknown at compile\nheld Size<8>\nfipe> ");
+    let text =
+        written(test_feed(&mut repl, b"p = Prime 7\n\nnext (p.n + 2)\n\n"));
+    assert_eq!(
+        text,
+        "1:7: expected Prime, found Integer\n\
+         next (p.n + 2)\n      ^^^^^^^\nfipe> "
+    );
+}
+
+#[test]
+fn load_of_a_second_file_for_a_loaded_module_changes_nothing() {
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b":load 01-files\n");
+    assert_eq!(outs[0], Out::Write(b"01-files as files\n".to_vec()));
+    let id = file_request(&outs[1..], "01-files.fipe");
+    written(
+        test_file(&mut repl, &id, "01-files.fipe", Some("pub k = 1\n"))
+            .unwrap(),
+    );
+    let text = written(test_feed(&mut repl, b":load 02-files\n"));
+    assert_eq!(text, "02-files: already loaded as `files`\nfipe> ");
+    assert_eq!(
+        written(test_feed(&mut repl, b":t files.k\n")),
+        "files.k: Integer\nexact 1\nknown at compile\nfipe> "
+    );
+    let outs = test_feed(&mut repl, b":load 01-files\n");
+    assert_eq!(
+        outs,
+        [Out::Write(b"01-files as files\nfipe> ".to_vec())],
+        "reloading the same file is still allowed"
+    );
+}
+
+#[test]
+fn grouped_import_aliases_survive_file_resume_and_ast_queries() {
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b"use numbers.[a as first,b]\n\n");
+    let id = file_request(&outs, "numbers.fipe");
+    let text = written(
+        test_file(
+            &mut repl,
+            &id,
+            "numbers.fipe",
+            Some("pub a = 3\npub b = 4\npub c = 9"),
+        )
+        .unwrap(),
+    );
+    assert!(!text.contains("unknown"), "{text}");
+    assert_eq!(repl.complete("fir").candidates, ["first"]);
+    let tree = written(test_feed(&mut repl, b":ast\n"));
+    assert!(tree.contains("Use numbers.a as first numbers.b"), "{tree}");
+    let text = written(test_feed(&mut repl, b"first + b\n\n"));
+    assert!(text.contains("7\n"), "{text}");
+}
+
+#[test]
+fn load_maps_children_beside_the_original_named_file() {
+    let mut repl = Repl::new();
+    let outs = test_feed(&mut repl, b":load project/01-feature.fipe\n");
+    assert_eq!(outs[0], Out::Write(b"01-feature as feature\n".to_vec()));
+    let id = file_request(&outs[1..], "project/01-feature.fipe");
+    let outs = repl
+        .file(&id, "project/01-feature.fipe", Some("pub use self.helper"))
+        .unwrap();
+    let outs = drain(&mut repl, outs);
+    let child = file_request(&outs, "project/01-feature/helper.fipe");
+    let outs = repl
+        .file(&child, "project/01-feature/helper.fipe", Some("pub x = 7"))
+        .unwrap();
+    drain(&mut repl, outs);
+    let text = written(test_feed(&mut repl, b"feature.helper.x\n\n"));
+    assert!(text.contains("7\n"), "{text}");
+    written(test_feed(&mut repl, b"use feature as renamed\n\n"));
+    assert_eq!(repl.complete("renamed.").candidates, ["helper"]);
+    assert_eq!(repl.complete("renamed.helper.").candidates, ["x"]);
+    assert_eq!(repl.complete("fea").candidates, ["feature"]);
+}
