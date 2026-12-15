@@ -183,6 +183,7 @@ fn typing_catalog_heads_and_constraints() {
     ];
     for (reason, expected) in cases {
         assert_eq!(typing(&reason), expected);
+        assert_eq!(reason.entry().code, typing(&reason));
     }
 }
 
@@ -232,6 +233,7 @@ fn typing_catalog_calls_and_conversion() {
     ];
     for (reason, expected) in cases {
         assert_eq!(typing(&reason), expected);
+        assert_eq!(reason.entry().code, typing(&reason));
     }
 }
 
@@ -265,6 +267,7 @@ fn typing_catalog_arguments_and_defaults() {
     ];
     for (reason, expected) in cases {
         assert_eq!(typing(&reason), expected);
+        assert_eq!(reason.entry().code, typing(&reason));
     }
 }
 
@@ -307,6 +310,7 @@ fn typing_catalog_outcomes_and_fields() {
     ];
     for (reason, expected) in cases {
         assert_eq!(typing(&reason), expected);
+        assert_eq!(reason.entry().code, typing(&reason));
     }
 }
 
@@ -348,6 +352,7 @@ fn typing_catalog_literal_and_payload() {
     ];
     for (reason, expected) in cases {
         assert_eq!(typing(&reason), expected);
+        assert_eq!(reason.entry().code, typing(&reason));
     }
 }
 
@@ -401,6 +406,7 @@ fn typing_catalog_visibility() {
     ];
     for (reason, expected) in cases {
         assert_eq!(typing(&reason), expected);
+        assert_eq!(reason.entry().code, typing(&reason));
     }
 }
 

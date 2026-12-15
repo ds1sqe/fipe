@@ -1,3 +1,4 @@
+mod catalogue;
 mod display;
 
 use crate::{resolve::Origin, token::Span, types::Type};

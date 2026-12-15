@@ -131,6 +131,15 @@ pub mod chk;
 /// ```
 pub mod res;
 
+/// Type checking diagnostics.
+///
+/// ```
+/// use fipe_base::error::typ;
+/// assert_eq!(typ::ALL[0], &typ::SPOTS);
+/// assert!(typ::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod typ;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -139,7 +148,15 @@ pub mod res;
 /// ```
 #[must_use]
 pub const fn families() -> &'static [&'static [&'static Entry]] {
-    &[lex::ALL, syn::ALL, doc::ALL, wrn::ALL, chk::ALL, res::ALL]
+    &[
+        lex::ALL,
+        syn::ALL,
+        doc::ALL,
+        wrn::ALL,
+        chk::ALL,
+        res::ALL,
+        typ::ALL,
+    ]
 }
 
 /// Look up an exact id or dotted code.
