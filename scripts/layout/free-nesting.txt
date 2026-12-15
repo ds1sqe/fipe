@@ -1,6 +1,6 @@
 adaptor/host/host-runtime/src/data/tests/worker_coordination.rs cohort
 adaptor/host/host-runtime/tests/engine_time.rs wall_readings_are_independent_and_obey_their_own_precedence
-backend/codegen-x64-elf/tests/equivalence.rs native_sorted_observe_integer
+backend/codegen-x64-elf/tests/equivalence/sorted.rs native_sorted_observe_integer
 backend/codegen-x64-elf/tests/per_use.rs issued_resources_run_natively_at_the_vm_price
 backend/vm/src/vm/order_tests.rs sort_cross_field_aliases_and_weak_final_owners_drop_iteratively
 backend/vm/src/vm/tests.rs dropping_machine_preserves_deep_external_alias_until_its_owner_releases
