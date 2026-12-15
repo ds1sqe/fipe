@@ -138,7 +138,6 @@ repository = "https://github.com/ds1sqe/fipe"
 
 [workspace.dependencies]
 fipe-base = { version = "=0.2.3-dev", path = "base" }
-fipe-program = { version = "=0.2.3-dev", path = "program" }
 fipe-hir = { version = "=0.2.3-dev", path = "program/hir" }
 fipe-value = { version = "=0.2.3-dev", path = "program/value" }
 fipe-mir = { version = "=0.2.3-dev", path = "program/mir" }
@@ -159,7 +158,6 @@ fipe-analysis = { version = "=0.2.3-dev", path = "driver/analysis" }
 fipe-host-contract = { version = "=0.2.3-dev", path = "driver/host-contract" }
 fipe-admit = { version = "=0.2.3-dev", path = "driver/admit" }
 fipe-native = { version = "=0.2.3-dev", path = "runtime/native-unit" }
-fipe = { version = "=0.2.3-dev", path = "." }
 fipe-host-runner = { version = "=0.2.3-dev", path = "runner/host" }
 fipe-host = { version = "=0.2.3-dev", path = "adaptor/host/host" }
 fipe-codegen-core = { version = "=0.2.3-dev", path = "backend/codegen-core" }
