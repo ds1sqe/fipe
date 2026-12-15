@@ -1,10 +1,12 @@
 # Linked Linux File ownership example
 
-`tests/fixtures/lifecycle-host` is an independent application Host using only
-Core and Rust std. It is a reusable concrete single-entry `Owner` and checked
-`Driver`, not a Core lifecycle service. Copy the manifest template to
-`Cargo.toml` outside the workspace and patch its exact Core dependency to
-the matching extracted package. No Standard or scalar FFI is involved.
+`tests/fixtures/lifecycle-host` is an independent application Host using
+Core, `fipe-host-runtime` and Rust std. The application supplies a reusable
+single-entry `Owner` and checked `Driver`. Copy the fixture outside the
+workspace and rename `Cargo.toml.in` to `Cargo.toml`. In `[patch.crates-io]`,
+point both Core (`fipe`) and `fipe-host-runtime` to their matching extracted
+packages.
+No Standard or scalar FFI is involved.
 
 `Owner::new` authorizes one exact application-controlled path. Grant read before
 `Driver::start` executes `io.acquire ()`; acquisition obtains the actual pending

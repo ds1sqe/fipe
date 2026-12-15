@@ -1,8 +1,8 @@
 # Fipe
 
-Start with the route that matches your task. These pages describe the current
-checkout; some development APIs are newer than the published `0.2.2`
-baseline. Use matching source and documentation, and consult the
+Start with the route that matches your task. These pages describe the release
+they ship with. Some APIs, including `fipe::admit`, differ from those in
+`0.2.2`. Use matching source and documentation, and consult the
 [compatibility and support policy](development.md#compatibility-and-support)
 for the selected Rust 1.98.1 floor and platform qualification gaps.
 

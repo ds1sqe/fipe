@@ -9,10 +9,10 @@ distinguishes this boundary from an application Host and optional Standard.
 The [practical embedding walkthrough](../embedding.md) covers an independent
 project, pure execution, application-owned effects and the optional Standard
 choice. Its [qualification checks](../embedding.md#qualification-and-limits)
-use a source override. The checked examples in
-this chapter are unchanged from published `0.2.2`. The legacy examples
+use a source override. The checked examples use `fipe::admit`, which
+`0.2.2` did not provide. The legacy examples
 `embed.rs` and `custom_host.rs` use `compile::compile` in `0.2.2` and
-`check::program` in this checkout. Keep source, documentation and exact
+`check::program` in this release. Keep source, documentation and exact
 package versions matched. To try this checkout in another repository,
 use a path dependency.
 

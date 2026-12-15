@@ -842,11 +842,12 @@ each pass over the higher-order shapes, add contexts until the node limit
 is reached. The refusal is `LimitExceeded { bound: Nodes }`, except that a
 checked script with the fold is refused earlier with `ValueProof`. Either
 way it comes before any effect: no host call runs, so nothing is written.
-The ordinary `Machine` runs the same programs. So in 0.2.2 the JSON codec
-runs only on the ordinary `Machine`, and the checked qualification
+The ordinary `Machine` runs the same programs. As in 0.2.2, the JSON codec
+runs only on the ordinary `Machine` in this release. The checked qualification
 transform from stdin to stdout uses `std.path` only. A fix is tracked for
-0.2.3. [tests/admission_known_limits.rs](../tests/admission_known_limits.rs)
-pins each shape.
+a later release.
+[tests/admission_known_limits.rs](../tests/admission_known_limits.rs) pins
+each shape.
 
 ## Errors
 

@@ -54,6 +54,8 @@ to review the copy and update the hash in the same commit.
 
 ## Version
 
+Start with a clean tree so that if the script fails you can run
+`git checkout -- .` from the root and repeat the steps.
 Edit the single line in `VERSION`, run `scripts/set-version.sh` and commit
 `VERSION` together with the resulting changes. The script refreshes the
 locks offline. `scripts/check.sh` checks the workspace version, exact

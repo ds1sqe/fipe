@@ -23,14 +23,11 @@ The core Rust crate and its pipeline crates use only `core` and `alloc`,
 have no third-party dependencies, and forbid unsafe code. A VM, native backend,
 REPL, language server and debug adapter are available as separate packages.
 
-The registry examples below use the published `0.2.2` release. Pin all Fipe
-packages to the same version. Language rules and Rust APIs may change. The earlier
-`0.1.0` language is different. The [specification](Documentation/spec/README.md)
-describes this implementation, with unresolved rules listed in
+Pin all Fipe packages to the same version. Language rules and Rust APIs
+may change. The earlier `0.1.0` language is different. The
+[specification](Documentation/spec/README.md) describes this implementation,
+with unresolved rules listed in
 [open decisions](Documentation/spec/11-open.md).
-
-Documentation follows this checkout. For APIs added after `0.2.2`, use
-the matching source and documentation.
 
 See the [compatibility and support policy](Documentation/development.md#compatibility-and-support)
 for Rust 1.98.1, selected platform targets, qualification gaps and final `0.2.x`
@@ -41,10 +38,11 @@ patch guarantees.
 Install the command with Rust and Cargo:
 
 ```sh
-cargo install fipe-cli --version 0.2.2 --locked
+cargo install fipe --version 0.2.3 --locked
 ```
 
-`fipe-cli` gets no further version, and from 0.2.3 the command is installed with `cargo install fipe`.
+Starting with 0.2.3, the `fipe` package provides the command and
+`fipe-cli` gets no further version.
 
 Save the example above as `hello.fipe`, then:
 
@@ -66,12 +64,12 @@ and environment operations; applications add other capabilities through
 
 ## Embed in Rust
 
-The checked embedding API below is available in `0.2.2`. To use it in
-another repository, pin the published crate in `Cargo.toml`.
+To use the checked embedding API in another repository, pin `fipe`
+in `Cargo.toml`.
 
 ```toml
 [dependencies]
-fipe = "=0.2.2"
+fipe = "=0.2.3"
 ```
 
 Check a program into an `Executable`. Before running it, admit it against
@@ -189,8 +187,13 @@ providers on x86-64 Linux; it does not establish resource transport, native/LLVM
 provider execution or other-platform support. See the [native library boundary](Documentation/api/10-native-libraries.md)
 for the exact contract and remaining work.
 
-Install editor servers with `cargo install fipe-lsp fipe-dap --version
-0.2.2 --locked`. [Neovim](language-support/editor/nvim/README.md) and
+Install the editor servers with Cargo.
+
+```sh
+cargo install fipe-lsp fipe-dap --version 0.2.3 --locked
+```
+
+[Neovim](language-support/editor/nvim/README.md) and
 [Helix](language-support/editor/helix/README.md) setup is included. The language server
 needs the declarations of your host for host-specific completion and checks.
 

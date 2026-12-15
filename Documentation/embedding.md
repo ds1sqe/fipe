@@ -347,10 +347,10 @@ The eight modules in `fipe::library::json::SOURCES` include `std`, `std.codec`,
 numbers children of `std.codec.json`. Prepare the `std` root with empty
 application declarations and enough source-byte allowance. JSON has no path,
 filesystem, Standard, network or C FFI dependency.
-In 0.2.2 run it on the ordinary `Machine`: a checked script or
+Run the codec on the ordinary `Machine`. As in 0.2.2, a checked script or
 `CheckedSession` refuses any call to `json.parse` or `json.stringify` before
-its first effect ([known limits](runtime-admission.md#known-limits-in-022);
-the fix is tracked for 0.2.3).
+its first effect. The fix is tracked for a later release
+([known limits](runtime-admission.md#known-limits-in-022)).
 
 ```fipe
 use std.codec.json
