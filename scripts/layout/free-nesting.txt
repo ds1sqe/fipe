@@ -19,7 +19,7 @@ language-support/tree-sitter/tests/lexical.rs the_chapter_blocks_lex_as_the_crat
 program/value/src/value/typework.rs predicates_equal
 runner/host/tests/cache.rs warm_equals_cold_on_the_parity_rows
 runner/host/tests/io_compat.rs run
-tests/admission_incomplete.rs implicit_sort_key_projection_runs_as_the_ordinary_machine
+tests/admission_incomplete/sorting.rs implicit_sort_key_projection_runs_as_the_ordinary_machine
 tests/check/ir/defaults.rs indexed_local_defaults_keep_each_call_and_lexical_scope
 tests/format_defaults.rs literal_fences_keep_exact_payloads_when_hoisted
 tests/format_documentation.rs nested_rich_docs_keep_scope_maps_once_only_examples_and_runtime
