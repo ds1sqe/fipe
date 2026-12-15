@@ -454,8 +454,8 @@ impl Graph {
                 {
                     continue;
                 }
-                // Prepared names are never read from disk; only the
-                // bare `std` root can name an adjacent file to refuse.
+                // For every prepared source name, refuse an adjacent
+                // file of the same name without reading it.
                 if prepared
                     .as_ref()
                     .is_some_and(|p| p.sources().any(|(name, _)| name == root))
