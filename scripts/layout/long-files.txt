@@ -12,4 +12,3 @@
 1207 language-support/lsp/tests/interfaces.rs
 1190 language-support/tree-sitter/tests/oracle.rs
 1594 tests/fixtures/lifecycle-host/tests/cancellation.rs
-6037 tests/session.rs
