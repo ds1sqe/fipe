@@ -1,4 +1,5 @@
 adaptor/host/host-runtime/src/data/tests/worker_coordination.rs cohort
+adaptor/host/host-runtime/tests/engine_clock/native.rs owners_fail_once
 adaptor/host/host-runtime/tests/engine_time.rs wall_readings_are_independent_and_obey_their_own_precedence
 backend/codegen-x64-elf/tests/equivalence/sorted.rs native_sorted_observe_integer
 backend/codegen-x64-elf/tests/per_use.rs issued_resources_run_natively_at_the_vm_price

@@ -1,7 +1,8 @@
 //! Actual checked delayed requests; no native row operation substitutes for dispatch.
 // Short names track records, Contexts, Hosts, executions and tickets.
 // Each test keeps the metadata protocol transitions and assertions together.
-#![allow(clippy::many_single_char_names, clippy::too_many_lines)]
+#![allow(clippy::many_single_char_names)]
+#![expect(clippy::too_many_lines)]
 use fipe::value::{Reason, Value};
 use fipe_lifecycle_host_proof::{data::*, work::*};
 const fn grants() -> DataGrants {
