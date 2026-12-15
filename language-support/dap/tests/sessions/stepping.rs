@@ -135,3 +135,151 @@ fn a_frame_that_does_not_exist_is_refused() {
     }
     assert_eq!(response(6)["success"], true);
 }
+
+/// Send one numbered request and collect all messages up to the next stop.
+fn request(
+    session: &mut Session,
+    seq: u64,
+    command: &str,
+    args: Value,
+) -> Vec<Value> {
+    let mut request = json!({
+        "seq": seq, "type": "request", "command": command,
+    });
+    request["arguments"] = args;
+    assert_eq!(session.handle(&request), Control::Continue);
+    session.settle();
+    let messages = session.out.take();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m["request_seq"] == seq && m["success"] == true),
+        "{request}: {messages:?}"
+    );
+    messages
+}
+
+#[test]
+fn a_default_pipe_keeps_its_input_when_its_stage_enters_the_defining_module() {
+    let dir = scratch("default-pipe");
+    let program = dir.join("main.fipe");
+    let module = dir.join("helper.fipe");
+    std::fs::write(&program, "use helper\nhelper.Pick 7\n").unwrap();
+    // The caller evaluates the default. Its inline stage has a frame
+    // of its own in helper, where a breakpoint can see the pipe.
+    let source = "pub type Pick { pub x: Integer, pub y: Maybe<Integer> = (Just x |: (n => n + 1)) }\n";
+    std::fs::write(&module, source).unwrap();
+    let column = source.find("|:").unwrap() + 1;
+    let mut session = Session::default();
+    request(&mut session, 1, "initialize", json!({"adapterID": "fipe"}));
+    request(
+        &mut session,
+        2,
+        "launch",
+        json!({"program": program, "cwd": dir}),
+    );
+    request(
+        &mut session,
+        3,
+        "setBreakpoints",
+        json!({
+            "source": {"path": module}, "breakpoints": [{"line": 1, "column": column}],
+        }),
+    );
+    let stop = request(&mut session, 4, "configurationDone", json!({}));
+    assert!(
+        stop.iter()
+            .any(|m| m["event"] == "stopped"
+                && m["body"]["reason"] == "breakpoint"),
+        "{stop:?}"
+    );
+    let scopes = request(&mut session, 5, "scopes", json!({"frameId": 0}));
+    let pipe = scopes[0]["body"]["scopes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|scope| scope["name"] == "Pipe")
+        .expect("Pipe scope");
+    let values = request(
+        &mut session,
+        6,
+        "variables",
+        json!({
+            "variablesReference": pipe["variablesReference"],
+        }),
+    );
+    let items: Vec<_> = values[0]["body"]["variables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| (v["name"].as_str().unwrap(), v["value"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            ("mark", "|:"),
+            ("in", "Just 7"),
+            ("side", "good"),
+            ("stage", "runs"),
+            ("out", "not yet")
+        ]
+    );
+}
+
+#[test]
+fn line_stepping_sends_the_recorded_responses_and_events() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stepping.txt");
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut recorded = text.lines();
+    for name in [
+        "01-files",
+        "02-outcomes",
+        "03-types",
+        "04-text",
+        "05-modules",
+    ] {
+        assert_eq!(recorded.next().unwrap(), format!("## {name}"));
+        let program =
+            root().join(format!("Documentation/examples/{name}.fipe"));
+        let lines = std::fs::read_to_string(&program).unwrap().lines().count();
+        let every: Vec<Value> =
+            (1..=lines).map(|line| json!({"line": line})).collect();
+        let mut session = Session::default();
+        let mut seq = 0;
+        let mut send = |command, args| {
+            seq += 1;
+            let messages = request(&mut session, seq, command, args);
+            for message in &messages {
+                let expected: Value = serde_json::from_str(
+                    recorded.next().expect("recorded message"),
+                )
+                .unwrap();
+                assert_eq!(message, &expected, "{name}: request {seq}");
+            }
+            messages.iter().any(|m| {
+                m["event"] == "terminated"
+                    || (m["event"] == "stopped"
+                        && m["body"]["reason"] == "exception")
+            })
+        };
+        send("initialize", json!({"adapterID": "fipe"}));
+        send(
+            "launch",
+            json!({
+                "program": program,
+                "host": root().join("tests/fixtures/host"),
+                "trace": root().join(format!("tests/fixtures/traces/{name}.txt")),
+            }),
+        );
+        send(
+            "setBreakpoints",
+            json!({"source": {"path": program}, "breakpoints": every}),
+        );
+        let mut ended = send("configurationDone", json!({}));
+        while !ended {
+            ended = send("next", json!({"threadId": 1}));
+        }
+    }
+    assert_eq!(recorded.next(), None);
+}

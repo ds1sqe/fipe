@@ -1,0 +1,503 @@
+## 01-files
+{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
+{"command":"launch","request_seq":2,"seq":2,"success":true,"type":"response"}
+{"event":"initialized","seq":3,"type":"event"}
+{"body":{"breakpoints":[{"id":1,"line":1,"verified":true},{"id":2,"line":2,"message":"nothing runs on line 2","verified":false},{"id":3,"line":3,"message":"nothing runs on line 3","verified":false},{"id":4,"line":4,"message":"nothing runs on line 4","verified":false},{"id":5,"line":5,"message":"nothing runs on line 5","verified":false},{"id":6,"line":6,"verified":true},{"id":7,"line":7,"verified":true},{"id":8,"line":8,"verified":true},{"id":9,"line":9,"verified":true},{"id":10,"line":10,"verified":true},{"id":11,"line":11,"message":"nothing runs on line 11","verified":false},{"id":12,"line":12,"message":"nothing runs on line 12","verified":false},{"id":13,"line":13,"verified":true},{"id":14,"line":14,"verified":true},{"id":15,"line":15,"verified":true},{"id":16,"line":16,"verified":true},{"id":17,"line":17,"message":"nothing runs on line 17","verified":false},{"id":18,"line":18,"message":"nothing runs on line 18","verified":false},{"id":19,"line":19,"message":"nothing runs on line 19","verified":false},{"id":20,"line":20,"verified":true},{"id":21,"line":21,"verified":true},{"id":22,"line":22,"message":"nothing runs on line 22","verified":false},{"id":23,"line":23,"message":"nothing runs on line 23","verified":false},{"id":24,"line":24,"verified":true},{"id":25,"line":25,"message":"nothing runs on line 25","verified":false},{"id":26,"line":26,"message":"nothing runs on line 26","verified":false},{"id":27,"line":27,"verified":true},{"id":28,"line":28,"verified":true},{"id":29,"line":29,"verified":true},{"id":30,"line":30,"verified":true},{"id":31,"line":31,"verified":true}]},"command":"setBreakpoints","request_seq":3,"seq":4,"success":true,"type":"response"}
+{"command":"configurationDone","request_seq":4,"seq":5,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[6],"reason":"breakpoint","threadId":1},"event":"stopped","seq":6,"type":"event"}
+{"command":"next","request_seq":5,"seq":7,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"/var/log\") -> Ok \"/var/log\"\n"},"event":"output","seq":8,"type":"event"}
+{"body":{"category":"console","output":"call commands.ls (\"/var/log\", True, False, 1, \"*\") -> [Entry \"syslog\" \"/var/log/syslog\" 2400000 172800, Entry \"auth.log\" \"/var/log/auth.log\" 300 864000, Entry \"kern.log\" \"/var/log/kern.log\" 1500000 3600]\n"},"event":"output","seq":9,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[7],"reason":"breakpoint","threadId":1},"event":"stopped","seq":10,"type":"event"}
+{"command":"next","request_seq":6,"seq":11,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[8],"reason":"breakpoint","threadId":1},"event":"stopped","seq":12,"type":"event"}
+{"command":"next","request_seq":7,"seq":13,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[9],"reason":"breakpoint","threadId":1},"event":"stopped","seq":14,"type":"event"}
+{"command":"next","request_seq":8,"seq":15,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[10],"reason":"breakpoint","threadId":1},"event":"stopped","seq":16,"type":"event"}
+{"command":"next","request_seq":9,"seq":17,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[6],"reason":"breakpoint","threadId":1},"event":"stopped","seq":18,"type":"event"}
+{"command":"next","request_seq":10,"seq":19,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"[\"syslog\", \"kern.log\"]\n"},"event":"output","seq":20,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[13],"reason":"breakpoint","threadId":1},"event":"stopped","seq":21,"type":"event"}
+{"command":"next","request_seq":11,"seq":22,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"/var/log\") -> Ok \"/var/log\"\n"},"event":"output","seq":23,"type":"event"}
+{"body":{"category":"console","output":"call commands.ls (\"/var/log\", True, False, 1, \"*\") -> [Entry \"syslog\" \"/var/log/syslog\" 2400000 172800, Entry \"auth.log\" \"/var/log/auth.log\" 300 864000, Entry \"kern.log\" \"/var/log/kern.log\" 1500000 3600]\n"},"event":"output","seq":24,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[14],"reason":"breakpoint","threadId":1},"event":"stopped","seq":25,"type":"event"}
+{"command":"next","request_seq":12,"seq":26,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":27,"type":"event"}
+{"command":"next","request_seq":13,"seq":28,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[15],"reason":"breakpoint","threadId":1},"event":"stopped","seq":29,"type":"event"}
+{"command":"next","request_seq":14,"seq":30,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":31,"type":"event"}
+{"command":"next","request_seq":15,"seq":32,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[16],"reason":"breakpoint","threadId":1},"event":"stopped","seq":33,"type":"event"}
+{"command":"next","request_seq":16,"seq":34,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":35,"type":"event"}
+{"command":"next","request_seq":17,"seq":36,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":37,"type":"event"}
+{"command":"next","request_seq":18,"seq":38,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"./big-logs\") -> Ok \"./big-logs\"\n"},"event":"output","seq":39,"type":"event"}
+{"body":{"category":"console","output":"call commands.put (\"./big-logs\", [91, 34, 115, 121, 115, 108, 111, 103, 34, 44, 32, 34, 107, 101, 114, 110, 46, 108, 111, 103, 34, 93]) -> ()\n"},"event":"output","seq":40,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[21],"reason":"breakpoint","threadId":1},"event":"stopped","seq":41,"type":"event"}
+{"command":"next","request_seq":19,"seq":42,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"/tmp\") -> Ok \"/tmp\"\n"},"event":"output","seq":43,"type":"event"}
+{"body":{"category":"console","output":"call commands.ls (\"/tmp\", True, False, 1, \"*\") -> [Entry \"a.txt\" \"/tmp/a.txt\" 10 691200, Entry \"b.txt\" \"/tmp/b.txt\" 20 3600]\n"},"event":"output","seq":44,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":45,"type":"event"}
+{"command":"next","request_seq":20,"seq":46,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[20],"reason":"breakpoint","threadId":1},"event":"stopped","seq":47,"type":"event"}
+{"command":"next","request_seq":21,"seq":48,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":49,"type":"event"}
+{"command":"next","request_seq":22,"seq":50,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[20],"reason":"breakpoint","threadId":1},"event":"stopped","seq":51,"type":"event"}
+{"command":"next","request_seq":23,"seq":52,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":53,"type":"event"}
+{"command":"next","request_seq":24,"seq":54,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":55,"type":"event"}
+{"command":"next","request_seq":25,"seq":56,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":57,"type":"event"}
+{"command":"next","request_seq":26,"seq":58,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"./stale\") -> Ok \"./stale\"\n"},"event":"output","seq":59,"type":"event"}
+{"body":{"category":"console","output":"call commands.append (\"./stale\", [91, 34, 97, 46, 116, 120, 116, 34, 93]) -> ()\n"},"event":"output","seq":60,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[24],"reason":"breakpoint","threadId":1},"event":"stopped","seq":61,"type":"event"}
+{"command":"next","request_seq":27,"seq":62,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"/etc\") -> Ok \"/etc\"\n"},"event":"output","seq":63,"type":"event"}
+{"body":{"category":"console","output":"call commands.ls (\"/etc\", False, True, 2, \"*.conf\") -> [Entry \"hosts\" \"/etc/hosts\" 120 86400, Entry \"fipe.conf\" \"/etc/fipe.conf\" 40 7200]\n"},"event":"output","seq":64,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":65,"type":"event"}
+{"command":"next","request_seq":28,"seq":66,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"[\"/etc/hosts\", \"/etc/fipe.conf\"]\n"},"event":"output","seq":67,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[27],"reason":"breakpoint","threadId":1},"event":"stopped","seq":68,"type":"event"}
+{"command":"next","request_seq":29,"seq":69,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"./notes.md\") -> Ok (Entry \"notes.md\" \"./notes.md\" 29 60)\n"},"event":"output","seq":70,"type":"event"}
+{"body":{"category":"console","output":"call commands.cat (Entry \"notes.md\" \"./notes.md\" 29 60) -> \"# Notes\\n\\nbuy milk\\n\\ncall home\\n\"\n"},"event":"output","seq":71,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":72,"type":"event"}
+{"command":"next","request_seq":30,"seq":73,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":74,"type":"event"}
+{"command":"next","request_seq":31,"seq":75,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":76,"type":"event"}
+{"command":"next","request_seq":32,"seq":77,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"3\n"},"event":"output","seq":78,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[28],"reason":"breakpoint","threadId":1},"event":"stopped","seq":79,"type":"event"}
+{"command":"next","request_seq":33,"seq":80,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"./notes.md\") -> Ok (Entry \"notes.md\" \"./notes.md\" 29 60)\n"},"event":"output","seq":81,"type":"event"}
+{"body":{"category":"console","output":"call commands.cat (Entry \"notes.md\" \"./notes.md\" 29 60) -> \"# Notes\\n\\nbuy milk\\n\\ncall home\\n\"\n"},"event":"output","seq":82,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[29],"reason":"breakpoint","threadId":1},"event":"stopped","seq":83,"type":"event"}
+{"command":"next","request_seq":34,"seq":84,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[30],"reason":"breakpoint","threadId":1},"event":"stopped","seq":85,"type":"event"}
+{"command":"next","request_seq":35,"seq":86,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[31],"reason":"breakpoint","threadId":1},"event":"stopped","seq":87,"type":"event"}
+{"command":"next","request_seq":36,"seq":88,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[28],"reason":"breakpoint","threadId":1},"event":"stopped","seq":89,"type":"event"}
+{"command":"next","request_seq":37,"seq":90,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"3\n"},"event":"output","seq":91,"type":"event"}
+{"body":{"category":"console","output":"value 3\n"},"event":"output","seq":92,"type":"event"}
+{"body":{"exitCode":0},"event":"exited","seq":93,"type":"event"}
+{"event":"terminated","seq":94,"type":"event"}
+## 02-outcomes
+{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
+{"command":"launch","request_seq":2,"seq":2,"success":true,"type":"response"}
+{"event":"initialized","seq":3,"type":"event"}
+{"body":{"breakpoints":[{"id":1,"line":1,"verified":true},{"id":2,"line":2,"message":"nothing runs on line 2","verified":false},{"id":3,"line":3,"message":"nothing runs on line 3","verified":false},{"id":4,"line":4,"message":"nothing runs on line 4","verified":false},{"id":5,"line":5,"message":"nothing runs on line 5","verified":false},{"id":6,"line":6,"verified":true},{"id":7,"line":7,"verified":true},{"id":8,"line":8,"message":"nothing runs on line 8","verified":false},{"id":9,"line":9,"message":"nothing runs on line 9","verified":false},{"id":10,"line":10,"verified":true},{"id":11,"line":11,"verified":true},{"id":12,"line":12,"verified":true},{"id":13,"line":13,"verified":true},{"id":14,"line":14,"message":"nothing runs on line 14","verified":false},{"id":15,"line":15,"message":"nothing runs on line 15","verified":false},{"id":16,"line":16,"message":"nothing runs on line 16","verified":false},{"id":17,"line":17,"verified":true},{"id":18,"line":18,"verified":true},{"id":19,"line":19,"verified":true},{"id":20,"line":20,"message":"nothing runs on line 20","verified":false},{"id":21,"line":21,"message":"nothing runs on line 21","verified":false},{"id":22,"line":22,"message":"nothing runs on line 22","verified":false},{"id":23,"line":23,"verified":true},{"id":24,"line":24,"verified":true},{"id":25,"line":25,"verified":true},{"id":26,"line":26,"verified":true},{"id":27,"line":27,"message":"nothing runs on line 27","verified":false},{"id":28,"line":28,"verified":true},{"id":29,"line":29,"message":"nothing runs on line 29","verified":false},{"id":30,"line":30,"message":"nothing runs on line 30","verified":false},{"id":31,"line":31,"message":"nothing runs on line 31","verified":false},{"id":32,"line":32,"verified":true},{"id":33,"line":33,"verified":true},{"id":34,"line":34,"verified":true},{"id":35,"line":35,"verified":true},{"id":36,"line":36,"message":"nothing runs on line 36","verified":false},{"id":37,"line":37,"message":"nothing runs on line 37","verified":false},{"id":38,"line":38,"message":"nothing runs on line 38","verified":false},{"id":39,"line":39,"verified":true},{"id":40,"line":40,"verified":true},{"id":41,"line":41,"message":"nothing runs on line 41","verified":false},{"id":42,"line":42,"message":"nothing runs on line 42","verified":false},{"id":43,"line":43,"verified":true},{"id":44,"line":44,"verified":true},{"id":45,"line":45,"verified":true}]},"command":"setBreakpoints","request_seq":3,"seq":4,"success":true,"type":"response"}
+{"command":"configurationDone","request_seq":4,"seq":5,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[6],"reason":"breakpoint","threadId":1},"event":"stopped","seq":6,"type":"event"}
+{"command":"next","request_seq":5,"seq":7,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[7],"reason":"breakpoint","threadId":1},"event":"stopped","seq":8,"type":"event"}
+{"command":"next","request_seq":6,"seq":9,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"./config.toml\") -> Ok \"./config.toml\"\n"},"event":"output","seq":10,"type":"event"}
+{"body":{"category":"console","output":"call commands.find (\"./config.toml\") -> Just (Entry \"config.toml\" \"./config.toml\" 12 60)\n"},"event":"output","seq":11,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":12,"type":"event"}
+{"command":"next","request_seq":7,"seq":13,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.cat (Entry \"config.toml\" \"./config.toml\" 12 60) -> \"port = 8080\\n\"\n"},"event":"output","seq":14,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":15,"type":"event"}
+{"command":"next","request_seq":8,"seq":16,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":17,"type":"event"}
+{"command":"next","request_seq":9,"seq":18,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"\"port = 8080\\n\"\n"},"event":"output","seq":19,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[10],"reason":"breakpoint","threadId":1},"event":"stopped","seq":20,"type":"event"}
+{"command":"next","request_seq":10,"seq":21,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"./config.toml\") -> Ok \"./config.toml\"\n"},"event":"output","seq":22,"type":"event"}
+{"body":{"category":"console","output":"call commands.find (\"./config.toml\") -> Just (Entry \"config.toml\" \"./config.toml\" 12 60)\n"},"event":"output","seq":23,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":24,"type":"event"}
+{"command":"next","request_seq":11,"seq":25,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[11],"reason":"breakpoint","threadId":1},"event":"stopped","seq":26,"type":"event"}
+{"command":"next","request_seq":12,"seq":27,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.cat (Entry \"config.toml\" \"./config.toml\" 12 60) -> \"port = 8080\\n\"\n"},"event":"output","seq":28,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[10],"reason":"breakpoint","threadId":1},"event":"stopped","seq":29,"type":"event"}
+{"command":"next","request_seq":13,"seq":30,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":31,"type":"event"}
+{"command":"next","request_seq":14,"seq":32,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"\"port = 8080\\n\"\n"},"event":"output","seq":33,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[28],"reason":"breakpoint","threadId":1},"event":"stopped","seq":34,"type":"event"}
+{"command":"next","request_seq":15,"seq":35,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"./x\") -> Ok \"./x\"\n"},"event":"output","seq":36,"type":"event"}
+{"body":{"category":"console","output":"call commands.find (\"./x\") -> Nothing\n"},"event":"output","seq":37,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":38,"type":"event"}
+{"command":"next","request_seq":16,"seq":39,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[23],"reason":"breakpoint","threadId":1},"event":"stopped","seq":40,"type":"event"}
+{"command":"next","request_seq":17,"seq":41,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[26],"reason":"breakpoint","threadId":1},"event":"stopped","seq":42,"type":"event"}
+{"command":"next","request_seq":18,"seq":43,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":44,"type":"event"}
+{"command":"next","request_seq":19,"seq":45,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"\"-\"\n"},"event":"output","seq":46,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[39],"reason":"breakpoint","threadId":1},"event":"stopped","seq":47,"type":"event"}
+{"command":"next","request_seq":20,"seq":48,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"./cache\") -> Ok \"./cache\"\n"},"event":"output","seq":49,"type":"event"}
+{"body":{"category":"console","output":"call commands.find (\"./cache\") -> Nothing\n"},"event":"output","seq":50,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":51,"type":"event"}
+{"command":"next","request_seq":21,"seq":52,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":53,"type":"event"}
+{"command":"next","request_seq":22,"seq":54,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[40],"reason":"breakpoint","threadId":1},"event":"stopped","seq":55,"type":"event"}
+{"command":"next","request_seq":23,"seq":56,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[32],"reason":"breakpoint","threadId":1},"event":"stopped","seq":57,"type":"event"}
+{"command":"next","request_seq":24,"seq":58,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":59,"type":"event"}
+{"command":"next","request_seq":25,"seq":60,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[32],"reason":"breakpoint","threadId":1},"event":"stopped","seq":61,"type":"event"}
+{"command":"next","request_seq":26,"seq":62,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[33],"reason":"breakpoint","threadId":1},"event":"stopped","seq":63,"type":"event"}
+{"command":"next","request_seq":27,"seq":64,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":65,"type":"event"}
+{"command":"next","request_seq":28,"seq":66,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":67,"type":"event"}
+{"command":"next","request_seq":29,"seq":68,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[44],"reason":"breakpoint","threadId":1},"event":"stopped","seq":69,"type":"event"}
+{"command":"next","request_seq":30,"seq":70,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[45],"reason":"breakpoint","threadId":1},"event":"stopped","seq":71,"type":"event"}
+{"command":"next","request_seq":31,"seq":72,"success":true,"type":"response"}
+{"body":{"category":"console","output":"value ()\n"},"event":"output","seq":73,"type":"event"}
+{"body":{"exitCode":0},"event":"exited","seq":74,"type":"event"}
+{"event":"terminated","seq":75,"type":"event"}
+## 03-types
+{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
+{"command":"launch","request_seq":2,"seq":2,"success":true,"type":"response"}
+{"event":"initialized","seq":3,"type":"event"}
+{"body":{"breakpoints":[{"id":1,"line":1,"verified":true},{"id":2,"line":2,"message":"nothing runs on line 2","verified":false},{"id":3,"line":3,"message":"nothing runs on line 3","verified":false},{"id":4,"line":4,"message":"nothing runs on line 4","verified":false},{"id":5,"line":5,"message":"nothing runs on line 5","verified":false},{"id":6,"line":6,"message":"nothing runs on line 6","verified":false},{"id":7,"line":7,"message":"nothing runs on line 7","verified":false},{"id":8,"line":8,"message":"nothing runs on line 8","verified":false},{"id":9,"line":9,"message":"nothing runs on line 9","verified":false},{"id":10,"line":10,"message":"nothing runs on line 10","verified":false},{"id":11,"line":11,"message":"nothing runs on line 11","verified":false},{"id":12,"line":12,"message":"nothing runs on line 12","verified":false},{"id":13,"line":13,"message":"nothing runs on line 13","verified":false},{"id":14,"line":14,"message":"nothing runs on line 14","verified":false},{"id":15,"line":15,"message":"nothing runs on line 15","verified":false},{"id":16,"line":16,"message":"nothing runs on line 16","verified":false},{"id":17,"line":17,"message":"nothing runs on line 17","verified":false},{"id":18,"line":18,"message":"nothing runs on line 18","verified":false},{"id":19,"line":19,"message":"nothing runs on line 19","verified":false},{"id":20,"line":20,"message":"nothing runs on line 20","verified":false},{"id":21,"line":21,"message":"nothing runs on line 21","verified":false},{"id":22,"line":22,"verified":true},{"id":23,"line":23,"message":"nothing runs on line 23","verified":false},{"id":24,"line":24,"message":"nothing runs on line 24","verified":false},{"id":25,"line":25,"message":"nothing runs on line 25","verified":false},{"id":26,"line":26,"verified":true},{"id":27,"line":27,"verified":true},{"id":28,"line":28,"message":"nothing runs on line 28","verified":false},{"id":29,"line":29,"verified":true},{"id":30,"line":30,"message":"nothing runs on line 30","verified":false},{"id":31,"line":31,"verified":true},{"id":32,"line":32,"message":"nothing runs on line 32","verified":false},{"id":33,"line":33,"verified":true},{"id":34,"line":34,"message":"nothing runs on line 34","verified":false},{"id":35,"line":35,"verified":true},{"id":36,"line":36,"message":"nothing runs on line 36","verified":false},{"id":37,"line":37,"message":"nothing runs on line 37","verified":false},{"id":38,"line":38,"message":"nothing runs on line 38","verified":false},{"id":39,"line":39,"verified":true},{"id":40,"line":40,"verified":true},{"id":41,"line":41,"verified":true},{"id":42,"line":42,"verified":true},{"id":43,"line":43,"message":"nothing runs on line 43","verified":false},{"id":44,"line":44,"message":"nothing runs on line 44","verified":false},{"id":45,"line":45,"message":"nothing runs on line 45","verified":false},{"id":46,"line":46,"message":"nothing runs on line 46","verified":false},{"id":47,"line":47,"verified":true},{"id":48,"line":48,"message":"nothing runs on line 48","verified":false},{"id":49,"line":49,"verified":true},{"id":50,"line":50,"verified":true},{"id":51,"line":51,"verified":true},{"id":52,"line":52,"message":"nothing runs on line 52","verified":false},{"id":53,"line":53,"message":"nothing runs on line 53","verified":false},{"id":54,"line":54,"message":"nothing runs on line 54","verified":false},{"id":55,"line":55,"message":"nothing runs on line 55","verified":false},{"id":56,"line":56,"message":"nothing runs on line 56","verified":false},{"id":57,"line":57,"message":"nothing runs on line 57","verified":false},{"id":58,"line":58,"message":"nothing runs on line 58","verified":false},{"id":59,"line":59,"message":"nothing runs on line 59","verified":false},{"id":60,"line":60,"message":"nothing runs on line 60","verified":false},{"id":61,"line":61,"message":"nothing runs on line 61","verified":false},{"id":62,"line":62,"message":"nothing runs on line 62","verified":false},{"id":63,"line":63,"message":"nothing runs on line 63","verified":false},{"id":64,"line":64,"message":"nothing runs on line 64","verified":false},{"id":65,"line":65,"message":"nothing runs on line 65","verified":false},{"id":66,"line":66,"message":"nothing runs on line 66","verified":false},{"id":67,"line":67,"message":"nothing runs on line 67","verified":false},{"id":68,"line":68,"verified":true},{"id":69,"line":69,"verified":true},{"id":70,"line":70,"message":"nothing runs on line 70","verified":false},{"id":71,"line":71,"verified":true},{"id":72,"line":72,"verified":true},{"id":73,"line":73,"verified":true},{"id":74,"line":74,"verified":true},{"id":75,"line":75,"message":"nothing runs on line 75","verified":false},{"id":76,"line":76,"message":"nothing runs on line 76","verified":false},{"id":77,"line":77,"message":"nothing runs on line 77","verified":false},{"id":78,"line":78,"message":"nothing runs on line 78","verified":false},{"id":79,"line":79,"verified":true},{"id":80,"line":80,"verified":true},{"id":81,"line":81,"verified":true},{"id":82,"line":82,"verified":true},{"id":83,"line":83,"verified":true},{"id":84,"line":84,"verified":true},{"id":85,"line":85,"verified":true},{"id":86,"line":86,"message":"nothing runs on line 86","verified":false},{"id":87,"line":87,"verified":true},{"id":88,"line":88,"verified":true},{"id":89,"line":89,"verified":true},{"id":90,"line":90,"verified":true},{"id":91,"line":91,"verified":true},{"id":92,"line":92,"verified":true}]},"command":"setBreakpoints","request_seq":3,"seq":4,"success":true,"type":"response"}
+{"command":"configurationDone","request_seq":4,"seq":5,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[79],"reason":"breakpoint","threadId":1},"event":"stopped","seq":6,"type":"event"}
+{"command":"next","request_seq":5,"seq":7,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[27],"reason":"breakpoint","threadId":1},"event":"stopped","seq":8,"type":"event"}
+{"command":"next","request_seq":6,"seq":9,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[26],"reason":"breakpoint","threadId":1},"event":"stopped","seq":10,"type":"event"}
+{"command":"next","request_seq":7,"seq":11,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":12,"type":"event"}
+{"command":"next","request_seq":8,"seq":13,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[80],"reason":"breakpoint","threadId":1},"event":"stopped","seq":14,"type":"event"}
+{"command":"next","request_seq":9,"seq":15,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[27],"reason":"breakpoint","threadId":1},"event":"stopped","seq":16,"type":"event"}
+{"command":"next","request_seq":10,"seq":17,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[26],"reason":"breakpoint","threadId":1},"event":"stopped","seq":18,"type":"event"}
+{"command":"next","request_seq":11,"seq":19,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":20,"type":"event"}
+{"command":"next","request_seq":12,"seq":21,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[81],"reason":"breakpoint","threadId":1},"event":"stopped","seq":22,"type":"event"}
+{"command":"next","request_seq":13,"seq":23,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[29],"reason":"breakpoint","threadId":1},"event":"stopped","seq":24,"type":"event"}
+{"command":"next","request_seq":14,"seq":25,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[27],"reason":"breakpoint","threadId":1},"event":"stopped","seq":26,"type":"event"}
+{"command":"next","request_seq":15,"seq":27,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[26],"reason":"breakpoint","threadId":1},"event":"stopped","seq":28,"type":"event"}
+{"command":"next","request_seq":16,"seq":29,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[82],"reason":"breakpoint","threadId":1},"event":"stopped","seq":30,"type":"event"}
+{"command":"next","request_seq":17,"seq":31,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[33],"reason":"breakpoint","threadId":1},"event":"stopped","seq":32,"type":"event"}
+{"command":"next","request_seq":18,"seq":33,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":34,"type":"event"}
+{"command":"next","request_seq":19,"seq":35,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[83],"reason":"breakpoint","threadId":1},"event":"stopped","seq":36,"type":"event"}
+{"command":"next","request_seq":20,"seq":37,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[35],"reason":"breakpoint","threadId":1},"event":"stopped","seq":38,"type":"event"}
+{"command":"next","request_seq":21,"seq":39,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[27],"reason":"breakpoint","threadId":1},"event":"stopped","seq":40,"type":"event"}
+{"command":"next","request_seq":22,"seq":41,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[26],"reason":"breakpoint","threadId":1},"event":"stopped","seq":42,"type":"event"}
+{"command":"next","request_seq":23,"seq":43,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":44,"type":"event"}
+{"command":"next","request_seq":24,"seq":45,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":46,"type":"event"}
+{"command":"next","request_seq":25,"seq":47,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[47],"reason":"breakpoint","threadId":1},"event":"stopped","seq":48,"type":"event"}
+{"command":"next","request_seq":26,"seq":49,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":50,"type":"event"}
+{"command":"next","request_seq":27,"seq":51,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"\"6,8\"\n"},"event":"output","seq":52,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[84],"reason":"breakpoint","threadId":1},"event":"stopped","seq":53,"type":"event"}
+{"command":"next","request_seq":28,"seq":54,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[39],"reason":"breakpoint","threadId":1},"event":"stopped","seq":55,"type":"event"}
+{"command":"next","request_seq":29,"seq":56,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[39],"reason":"breakpoint","threadId":1},"event":"stopped","seq":57,"type":"event"}
+{"command":"next","request_seq":30,"seq":58,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[40],"reason":"breakpoint","threadId":1},"event":"stopped","seq":59,"type":"event"}
+{"command":"next","request_seq":31,"seq":60,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":61,"type":"event"}
+{"command":"next","request_seq":32,"seq":62,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"7.068577499999999\n"},"event":"output","seq":63,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[85],"reason":"breakpoint","threadId":1},"event":"stopped","seq":64,"type":"event"}
+{"command":"next","request_seq":33,"seq":65,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":66,"type":"event"}
+{"command":"next","request_seq":34,"seq":67,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[39],"reason":"breakpoint","threadId":1},"event":"stopped","seq":68,"type":"event"}
+{"command":"next","request_seq":35,"seq":69,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[39],"reason":"breakpoint","threadId":1},"event":"stopped","seq":70,"type":"event"}
+{"command":"next","request_seq":36,"seq":71,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[40],"reason":"breakpoint","threadId":1},"event":"stopped","seq":72,"type":"event"}
+{"command":"next","request_seq":37,"seq":73,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":74,"type":"event"}
+{"command":"next","request_seq":38,"seq":75,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[39],"reason":"breakpoint","threadId":1},"event":"stopped","seq":76,"type":"event"}
+{"command":"next","request_seq":39,"seq":77,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[39],"reason":"breakpoint","threadId":1},"event":"stopped","seq":78,"type":"event"}
+{"command":"next","request_seq":40,"seq":79,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[41],"reason":"breakpoint","threadId":1},"event":"stopped","seq":80,"type":"event"}
+{"command":"next","request_seq":41,"seq":81,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":82,"type":"event"}
+{"command":"next","request_seq":42,"seq":83,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[39],"reason":"breakpoint","threadId":1},"event":"stopped","seq":84,"type":"event"}
+{"command":"next","request_seq":43,"seq":85,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[39],"reason":"breakpoint","threadId":1},"event":"stopped","seq":86,"type":"event"}
+{"command":"next","request_seq":44,"seq":87,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[42],"reason":"breakpoint","threadId":1},"event":"stopped","seq":88,"type":"event"}
+{"command":"next","request_seq":45,"seq":89,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":90,"type":"event"}
+{"command":"next","request_seq":46,"seq":91,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":92,"type":"event"}
+{"command":"next","request_seq":47,"seq":93,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"9.14159\n"},"event":"output","seq":94,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[87],"reason":"breakpoint","threadId":1},"event":"stopped","seq":95,"type":"event"}
+{"command":"next","request_seq":48,"seq":96,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":97,"type":"event"}
+{"command":"next","request_seq":49,"seq":98,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[69],"reason":"breakpoint","threadId":1},"event":"stopped","seq":99,"type":"event"}
+{"command":"next","request_seq":50,"seq":100,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":101,"type":"event"}
+{"command":"next","request_seq":51,"seq":102,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[88],"reason":"breakpoint","threadId":1},"event":"stopped","seq":103,"type":"event"}
+{"command":"next","request_seq":52,"seq":104,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":105,"type":"event"}
+{"command":"next","request_seq":53,"seq":106,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[69],"reason":"breakpoint","threadId":1},"event":"stopped","seq":107,"type":"event"}
+{"command":"next","request_seq":54,"seq":108,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":109,"type":"event"}
+{"command":"next","request_seq":55,"seq":110,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"Polar 5.0 0.9272952180016122\n"},"event":"output","seq":111,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[89],"reason":"breakpoint","threadId":1},"event":"stopped","seq":112,"type":"event"}
+{"command":"next","request_seq":56,"seq":113,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":114,"type":"event"}
+{"command":"next","request_seq":57,"seq":115,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[71],"reason":"breakpoint","threadId":1},"event":"stopped","seq":116,"type":"event"}
+{"command":"next","request_seq":58,"seq":117,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[72],"reason":"breakpoint","threadId":1},"event":"stopped","seq":118,"type":"event"}
+{"command":"next","request_seq":59,"seq":119,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[27],"reason":"breakpoint","threadId":1},"event":"stopped","seq":120,"type":"event"}
+{"command":"next","request_seq":60,"seq":121,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[26],"reason":"breakpoint","threadId":1},"event":"stopped","seq":122,"type":"event"}
+{"command":"next","request_seq":61,"seq":123,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":124,"type":"event"}
+{"command":"next","request_seq":62,"seq":125,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[71],"reason":"breakpoint","threadId":1},"event":"stopped","seq":126,"type":"event"}
+{"command":"next","request_seq":63,"seq":127,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":128,"type":"event"}
+{"command":"next","request_seq":64,"seq":129,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[90],"reason":"breakpoint","threadId":1},"event":"stopped","seq":130,"type":"event"}
+{"command":"next","request_seq":65,"seq":131,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[47],"reason":"breakpoint","threadId":1},"event":"stopped","seq":132,"type":"event"}
+{"command":"next","request_seq":66,"seq":133,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":134,"type":"event"}
+{"command":"next","request_seq":67,"seq":135,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":136,"type":"event"}
+{"command":"next","request_seq":68,"seq":137,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"\"3,4\"\n"},"event":"output","seq":138,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[91],"reason":"breakpoint","threadId":1},"event":"stopped","seq":139,"type":"event"}
+{"command":"next","request_seq":69,"seq":140,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":141,"type":"event"}
+{"command":"next","request_seq":70,"seq":142,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[49],"reason":"breakpoint","threadId":1},"event":"stopped","seq":143,"type":"event"}
+{"command":"next","request_seq":71,"seq":144,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":145,"type":"event"}
+{"command":"next","request_seq":72,"seq":146,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":147,"type":"event"}
+{"command":"next","request_seq":73,"seq":148,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":149,"type":"event"}
+{"command":"next","request_seq":74,"seq":150,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":151,"type":"event"}
+{"command":"next","request_seq":75,"seq":152,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[50],"reason":"breakpoint","threadId":1},"event":"stopped","seq":153,"type":"event"}
+{"command":"next","request_seq":76,"seq":154,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[27],"reason":"breakpoint","threadId":1},"event":"stopped","seq":155,"type":"event"}
+{"command":"next","request_seq":77,"seq":156,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[26],"reason":"breakpoint","threadId":1},"event":"stopped","seq":157,"type":"event"}
+{"command":"next","request_seq":78,"seq":158,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":159,"type":"event"}
+{"command":"next","request_seq":79,"seq":160,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":161,"type":"event"}
+{"command":"next","request_seq":80,"seq":162,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":163,"type":"event"}
+{"command":"next","request_seq":81,"seq":164,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"Point 3 4 5\n"},"event":"output","seq":165,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[22],"reason":"breakpoint","threadId":1},"event":"stopped","seq":166,"type":"event"}
+{"command":"next","request_seq":82,"seq":167,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[92],"reason":"breakpoint","threadId":1},"event":"stopped","seq":168,"type":"event"}
+{"command":"next","request_seq":83,"seq":169,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"Width 80\n"},"event":"output","seq":170,"type":"event"}
+{"body":{"category":"console","output":"value Width 80\n"},"event":"output","seq":171,"type":"event"}
+{"body":{"exitCode":0},"event":"exited","seq":172,"type":"event"}
+{"event":"terminated","seq":173,"type":"event"}
+## 04-text
+{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
+{"command":"launch","request_seq":2,"seq":2,"success":true,"type":"response"}
+{"event":"initialized","seq":3,"type":"event"}
+{"body":{"breakpoints":[{"id":1,"line":1,"verified":true},{"id":2,"line":2,"message":"nothing runs on line 2","verified":false},{"id":3,"line":3,"message":"nothing runs on line 3","verified":false},{"id":4,"line":4,"message":"nothing runs on line 4","verified":false},{"id":5,"line":5,"message":"nothing runs on line 5","verified":false},{"id":6,"line":6,"message":"nothing runs on line 6","verified":false},{"id":7,"line":7,"verified":true},{"id":8,"line":8,"verified":true},{"id":9,"line":9,"verified":true},{"id":10,"line":10,"verified":true},{"id":11,"line":11,"verified":true},{"id":12,"line":12,"verified":true},{"id":13,"line":13,"verified":true},{"id":14,"line":14,"verified":true},{"id":15,"line":15,"verified":true},{"id":16,"line":16,"message":"nothing runs on line 16","verified":false},{"id":17,"line":17,"message":"nothing runs on line 17","verified":false},{"id":18,"line":18,"verified":true},{"id":19,"line":19,"message":"nothing runs on line 19","verified":false},{"id":20,"line":20,"verified":true},{"id":21,"line":21,"verified":true},{"id":22,"line":22,"verified":true},{"id":23,"line":23,"message":"nothing runs on line 23","verified":false},{"id":24,"line":24,"message":"nothing runs on line 24","verified":false},{"id":25,"line":25,"verified":true},{"id":26,"line":26,"verified":true},{"id":27,"line":27,"verified":true},{"id":28,"line":28,"message":"nothing runs on line 28","verified":false},{"id":29,"line":29,"message":"nothing runs on line 29","verified":false},{"id":30,"line":30,"verified":true},{"id":31,"line":31,"verified":true},{"id":32,"line":32,"message":"nothing runs on line 32","verified":false},{"id":33,"line":33,"message":"nothing runs on line 33","verified":false},{"id":34,"line":34,"verified":true},{"id":35,"line":35,"verified":true},{"id":36,"line":36,"verified":true},{"id":37,"line":37,"message":"nothing runs on line 37","verified":false},{"id":38,"line":38,"message":"nothing runs on line 38","verified":false},{"id":39,"line":39,"verified":true}]},"command":"setBreakpoints","request_seq":3,"seq":4,"success":true,"type":"response"}
+{"command":"configurationDone","request_seq":4,"seq":5,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[7],"reason":"breakpoint","threadId":1},"event":"stopped","seq":6,"type":"event"}
+{"command":"next","request_seq":5,"seq":7,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"./book.txt\") -> Ok (Entry \"book.txt\" \"./book.txt\" 33 60)\n"},"event":"output","seq":8,"type":"event"}
+{"body":{"category":"console","output":"call commands.cat (Entry \"book.txt\" \"./book.txt\" 33 60) -> \"Call me Ishmael.\\nSome years ago.\\n\"\n"},"event":"output","seq":9,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[8],"reason":"breakpoint","threadId":1},"event":"stopped","seq":10,"type":"event"}
+{"command":"next","request_seq":6,"seq":11,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[9],"reason":"breakpoint","threadId":1},"event":"stopped","seq":12,"type":"event"}
+{"command":"next","request_seq":7,"seq":13,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[10],"reason":"breakpoint","threadId":1},"event":"stopped","seq":14,"type":"event"}
+{"command":"next","request_seq":8,"seq":15,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[11],"reason":"breakpoint","threadId":1},"event":"stopped","seq":16,"type":"event"}
+{"command":"next","request_seq":9,"seq":17,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[12],"reason":"breakpoint","threadId":1},"event":"stopped","seq":18,"type":"event"}
+{"command":"next","request_seq":10,"seq":19,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[13],"reason":"breakpoint","threadId":1},"event":"stopped","seq":20,"type":"event"}
+{"command":"next","request_seq":11,"seq":21,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[14],"reason":"breakpoint","threadId":1},"event":"stopped","seq":22,"type":"event"}
+{"command":"next","request_seq":12,"seq":23,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[15],"reason":"breakpoint","threadId":1},"event":"stopped","seq":24,"type":"event"}
+{"command":"next","request_seq":13,"seq":25,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[7],"reason":"breakpoint","threadId":1},"event":"stopped","seq":26,"type":"event"}
+{"command":"next","request_seq":14,"seq":27,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"[Count \"call\" 1, Count \"ishmael.\" 1, Count \"some\" 1, Count \"years\" 1, Count \"ago.\" 1]\n"},"event":"output","seq":28,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[18],"reason":"breakpoint","threadId":1},"event":"stopped","seq":29,"type":"event"}
+{"command":"next","request_seq":15,"seq":30,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[21],"reason":"breakpoint","threadId":1},"event":"stopped","seq":31,"type":"event"}
+{"command":"next","request_seq":16,"seq":32,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[20],"reason":"breakpoint","threadId":1},"event":"stopped","seq":33,"type":"event"}
+{"command":"next","request_seq":17,"seq":34,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call text.trim (\"world\") -> \"world\"\n"},"event":"output","seq":35,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":36,"type":"event"}
+{"command":"next","request_seq":18,"seq":37,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":38,"type":"event"}
+{"command":"next","request_seq":19,"seq":39,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"\"hello, world\"\n"},"event":"output","seq":40,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[22],"reason":"breakpoint","threadId":1},"event":"stopped","seq":41,"type":"event"}
+{"command":"next","request_seq":20,"seq":42,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[20],"reason":"breakpoint","threadId":1},"event":"stopped","seq":43,"type":"event"}
+{"command":"next","request_seq":21,"seq":44,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call text.trim (\"name\") -> \"name\"\n"},"event":"output","seq":45,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":46,"type":"event"}
+{"command":"next","request_seq":22,"seq":47,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":48,"type":"event"}
+{"command":"next","request_seq":23,"seq":49,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"\"hello, name\"\n"},"event":"output","seq":50,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[25],"reason":"breakpoint","threadId":1},"event":"stopped","seq":51,"type":"event"}
+{"command":"next","request_seq":24,"seq":52,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[26],"reason":"breakpoint","threadId":1},"event":"stopped","seq":53,"type":"event"}
+{"command":"next","request_seq":25,"seq":54,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":55,"type":"event"}
+{"command":"next","request_seq":26,"seq":56,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":57,"type":"event"}
+{"command":"next","request_seq":27,"seq":58,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":59,"type":"event"}
+{"command":"next","request_seq":28,"seq":60,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":61,"type":"event"}
+{"command":"next","request_seq":29,"seq":62,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"1\n"},"event":"output","seq":63,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[27],"reason":"breakpoint","threadId":1},"event":"stopped","seq":64,"type":"event"}
+{"command":"next","request_seq":30,"seq":65,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":66,"type":"event"}
+{"command":"next","request_seq":31,"seq":67,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":68,"type":"event"}
+{"command":"next","request_seq":32,"seq":69,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"2\n"},"event":"output","seq":70,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[30],"reason":"breakpoint","threadId":1},"event":"stopped","seq":71,"type":"event"}
+{"command":"next","request_seq":33,"seq":72,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":73,"type":"event"}
+{"command":"next","request_seq":34,"seq":74,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"\"\\\"tab\\\\there\\\"\"\n"},"event":"output","seq":75,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[31],"reason":"breakpoint","threadId":1},"event":"stopped","seq":76,"type":"event"}
+{"command":"next","request_seq":35,"seq":77,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":78,"type":"event"}
+{"command":"next","request_seq":36,"seq":79,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"11\n"},"event":"output","seq":80,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[34],"reason":"breakpoint","threadId":1},"event":"stopped","seq":81,"type":"event"}
+{"command":"next","request_seq":37,"seq":82,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[35],"reason":"breakpoint","threadId":1},"event":"stopped","seq":83,"type":"event"}
+{"command":"next","request_seq":38,"seq":84,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":85,"type":"event"}
+{"command":"next","request_seq":39,"seq":86,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":87,"type":"event"}
+{"command":"next","request_seq":40,"seq":88,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":89,"type":"event"}
+{"command":"next","request_seq":41,"seq":90,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"8081\n"},"event":"output","seq":91,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[36],"reason":"breakpoint","threadId":1},"event":"stopped","seq":92,"type":"event"}
+{"command":"next","request_seq":42,"seq":93,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[39],"reason":"breakpoint","threadId":1},"event":"stopped","seq":94,"type":"event"}
+{"command":"next","request_seq":43,"seq":95,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":96,"type":"event"}
+{"command":"next","request_seq":44,"seq":97,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":98,"type":"event"}
+{"command":"next","request_seq":45,"seq":99,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"./letters\") -> Ok \"./letters\"\n"},"event":"output","seq":100,"type":"event"}
+{"body":{"category":"console","output":"call commands.put (\"./letters\", [97, 10, 98, 10, 99]) -> ()\n"},"event":"output","seq":101,"type":"event"}
+{"body":{"category":"console","output":"value ()\n"},"event":"output","seq":102,"type":"event"}
+{"body":{"exitCode":0},"event":"exited","seq":103,"type":"event"}
+{"event":"terminated","seq":104,"type":"event"}
+## 05-modules
+{"body":{"supportsBreakpointLocationsRequest":true,"supportsConfigurationDoneRequest":true,"supportsExceptionInfoRequest":true,"supportsTerminateRequest":true},"command":"initialize","request_seq":1,"seq":1,"success":true,"type":"response"}
+{"command":"launch","request_seq":2,"seq":2,"success":true,"type":"response"}
+{"event":"initialized","seq":3,"type":"event"}
+{"body":{"breakpoints":[{"id":1,"line":1,"verified":true},{"id":2,"line":2,"message":"nothing runs on line 2","verified":false},{"id":3,"line":3,"message":"nothing runs on line 3","verified":false},{"id":4,"line":4,"message":"nothing runs on line 4","verified":false},{"id":5,"line":5,"message":"nothing runs on line 5","verified":false},{"id":6,"line":6,"message":"nothing runs on line 6","verified":false},{"id":7,"line":7,"message":"nothing runs on line 7","verified":false},{"id":8,"line":8,"message":"nothing runs on line 8","verified":false},{"id":9,"line":9,"message":"nothing runs on line 9","verified":false},{"id":10,"line":10,"verified":true},{"id":11,"line":11,"message":"nothing runs on line 11","verified":false},{"id":12,"line":12,"verified":true},{"id":13,"line":13,"verified":true},{"id":14,"line":14,"verified":true},{"id":15,"line":15,"verified":true},{"id":16,"line":16,"verified":true},{"id":17,"line":17,"message":"nothing runs on line 17","verified":false},{"id":18,"line":18,"message":"nothing runs on line 18","verified":false},{"id":19,"line":19,"message":"nothing runs on line 19","verified":false},{"id":20,"line":20,"verified":true},{"id":21,"line":21,"message":"nothing runs on line 21","verified":false},{"id":22,"line":22,"message":"nothing runs on line 22","verified":false},{"id":23,"line":23,"message":"nothing runs on line 23","verified":false},{"id":24,"line":24,"verified":true},{"id":25,"line":25,"verified":true},{"id":26,"line":26,"verified":true},{"id":27,"line":27,"message":"nothing runs on line 27","verified":false},{"id":28,"line":28,"message":"nothing runs on line 28","verified":false},{"id":29,"line":29,"verified":true},{"id":30,"line":30,"verified":true},{"id":31,"line":31,"message":"nothing runs on line 31","verified":false},{"id":32,"line":32,"verified":true},{"id":33,"line":33,"message":"nothing runs on line 33","verified":false},{"id":34,"line":34,"message":"nothing runs on line 34","verified":false},{"id":35,"line":35,"message":"nothing runs on line 35","verified":false},{"id":36,"line":36,"verified":true}]},"command":"setBreakpoints","request_seq":3,"seq":4,"success":true,"type":"response"}
+{"command":"configurationDone","request_seq":4,"seq":5,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[10],"reason":"breakpoint","threadId":1},"event":"stopped","seq":6,"type":"event"}
+{"command":"next","request_seq":5,"seq":7,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[20],"reason":"breakpoint","threadId":1},"event":"stopped","seq":8,"type":"event"}
+{"command":"next","request_seq":6,"seq":9,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.root () -> \"/\"\n"},"event":"output","seq":10,"type":"event"}
+{"body":{"category":"console","output":"call commands.read (\"/module/fs/root\") -> Ok \"/module/fs/root\"\n"},"event":"output","seq":11,"type":"event"}
+{"body":{"category":"console","output":"call sys.lookup (\"/\", \"/module/fs/root\") -> 7\n"},"event":"output","seq":12,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":13,"type":"event"}
+{"command":"next","request_seq":7,"seq":14,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.Rd (7) -> \"rd\"\n"},"event":"output","seq":15,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[24],"reason":"breakpoint","threadId":1},"event":"stopped","seq":16,"type":"event"}
+{"command":"next","request_seq":8,"seq":17,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"/etc\") -> Ok \"/etc\"\n"},"event":"output","seq":18,"type":"event"}
+{"body":{"category":"console","output":"call fs.list (\"rd\", \"/etc\", False) -> [Entry \"hosts\" \"/etc/hosts\" 120 86400, Entry \"fipe.conf\" \"/etc/fipe.conf\" 40 7200]\n"},"event":"output","seq":19,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":20,"type":"event"}
+{"command":"next","request_seq":9,"seq":21,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[25],"reason":"breakpoint","threadId":1},"event":"stopped","seq":22,"type":"event"}
+{"command":"next","request_seq":10,"seq":23,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"\"hosts\"\n"},"event":"output","seq":24,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[26],"reason":"breakpoint","threadId":1},"event":"stopped","seq":25,"type":"event"}
+{"command":"next","request_seq":11,"seq":26,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call fs.size (Entry \"hosts\" \"/etc/hosts\" 120 86400) -> 120\n"},"event":"output","seq":27,"type":"event"}
+{"body":{"category":"stdout","output":"120\n"},"event":"output","seq":28,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[29],"reason":"breakpoint","threadId":1},"event":"stopped","seq":29,"type":"event"}
+{"command":"next","request_seq":12,"seq":30,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"./\") with cwd \"/tmp\" -> Ok \"./\"\n"},"event":"output","seq":31,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[30],"reason":"breakpoint","threadId":1},"event":"stopped","seq":32,"type":"event"}
+{"command":"next","request_seq":13,"seq":33,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.ls (\"./\", False, False, 1, \"*\") with cwd \"/tmp\" -> [Entry \"notes.md\" \"./notes.md\" 64 600, Entry \"names\" \"./names\" 16 600]\n"},"event":"output","seq":34,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":35,"type":"event"}
+{"command":"next","request_seq":14,"seq":36,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":37,"type":"event"}
+{"command":"next","request_seq":15,"seq":38,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"./listing\") with cwd \"/tmp\" -> Ok \"./listing\"\n"},"event":"output","seq":39,"type":"event"}
+{"body":{"category":"console","output":"call commands.put (\"./listing\", [91, 34, 110, 111, 116, 101, 115, 46, 109, 100, 34, 44, 32, 34, 110, 97, 109, 101, 115, 34, 93]) with cwd \"/tmp\" -> ()\n"},"event":"output","seq":40,"type":"event"}
+{"body":{"allThreadsStopped":true,"hitBreakpointIds":[32],"reason":"breakpoint","threadId":1},"event":"stopped","seq":41,"type":"event"}
+{"command":"next","request_seq":16,"seq":42,"success":true,"type":"response"}
+{"body":{"category":"console","output":"call commands.read (\"./names\") with lang \"C\" -> Ok (Entry \"names\" \"./names\" 13 60)\n"},"event":"output","seq":43,"type":"event"}
+{"body":{"category":"console","output":"call commands.cat (Entry \"names\" \"./names\" 13 60) with lang \"C\" -> \"zoe\\nadam\\nmia\\n\"\n"},"event":"output","seq":44,"type":"event"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":45,"type":"event"}
+{"command":"next","request_seq":17,"seq":46,"success":true,"type":"response"}
+{"body":{"allThreadsStopped":true,"reason":"step","threadId":1},"event":"stopped","seq":47,"type":"event"}
+{"command":"next","request_seq":18,"seq":48,"success":true,"type":"response"}
+{"body":{"category":"stdout","output":"[\"adam\", \"mia\", \"zoe\"]\n"},"event":"output","seq":49,"type":"event"}
+{"body":{"category":"console","output":"value Just ()\n"},"event":"output","seq":50,"type":"event"}
+{"body":{"exitCode":0},"event":"exited","seq":51,"type":"event"}
+{"event":"terminated","seq":52,"type":"event"}
