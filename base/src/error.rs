@@ -104,6 +104,15 @@ pub mod syn;
 /// ```
 pub mod doc;
 
+/// Call style diagnostics.
+///
+/// ```
+/// use fipe_base::error::wrn;
+/// assert_eq!(wrn::ALL[0], &wrn::AMBIGUOUS_CALL);
+/// assert!(wrn::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod wrn;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -112,7 +121,7 @@ pub mod doc;
 /// ```
 #[must_use]
 pub const fn families() -> &'static [&'static [&'static Entry]] {
-    &[lex::ALL, syn::ALL, doc::ALL]
+    &[lex::ALL, syn::ALL, doc::ALL, wrn::ALL]
 }
 
 /// Look up an exact id or dotted code.

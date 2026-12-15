@@ -587,14 +587,12 @@ fn related_locations_and_warning_payloads_keep_their_own_messages() {
         crate::ast::CallStyle::Space,
         crate::ast::CallStyle::Parenthesized,
     ] {
-        let diagnostic = warning(
-            &crate::typed::Warning {
-                span: Span { start: 0, end: 5 },
-                style,
-            },
-            sources,
-        )
-        .unwrap();
+        let call = crate::typed::Warning {
+            span: Span { start: 0, end: 5 },
+            style,
+        };
+        let diagnostic = warning(&call, sources).unwrap();
+        assert_eq!(call.entry().code, diagnostic.code);
         assert_eq!(diagnostic.severity, Severity::Warning);
         assert_eq!(diagnostic.code, "warning.ambiguous-call");
     }

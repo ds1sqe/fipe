@@ -3,6 +3,7 @@
 #[doc(hidden)]
 pub mod binding;
 pub(crate) mod bindings;
+mod catalogue;
 #[doc(hidden)]
 pub mod contract;
 pub(crate) mod diagnostic;
