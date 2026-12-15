@@ -6,10 +6,10 @@ tree → checked, typed intermediate form → backend, and no effect occurs
 before the whole unit checks. The prelude is part of the language; host
 APIs are supplied declarations.
 
-This specification follows the `0.2.3-dev` development source; release
-qualification remains in progress. The
-implementation includes parsing, type inference, static checks, a VM and
-native execution. The [conformance chapters](10-conformance.md) describe the
+This specification follows the `0.2.3` source. Release qualification
+remains in progress. The implementation includes parsing, type inference,
+static checks, a VM and native execution.
+The [conformance chapters](10-conformance.md) describe the
 required observations; [open decisions](11-open.md) identify rules that remain
 unresolved. Publishing the packages does not make those proposals final.
 Published `0.1.0` is the earlier dynamic language and does not conform.

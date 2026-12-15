@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "fipe"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-admit",
  "fipe-analysis",
@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-admit"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-ast",
  "fipe-base",
@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-analysis"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-ast",
  "fipe-base",
@@ -61,18 +61,18 @@ dependencies = [
 
 [[package]]
 name = "fipe-ast"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-base",
 ]
 
 [[package]]
 name = "fipe-base"
-version = "0.2.3-dev"
+version = "0.2.3"
 
 [[package]]
 name = "fipe-capture"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-ast",
  "fipe-base",
@@ -83,7 +83,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-check"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-ast",
  "fipe-base",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-compile"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-base",
  "fipe-hir",
@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-embed"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-base",
  "fipe-hir",
@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-ffi"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-base",
  "fipe-embed",
@@ -132,7 +132,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-format"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-ast",
  "fipe-base",
@@ -142,14 +142,14 @@ dependencies = [
 
 [[package]]
 name = "fipe-hir"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-base",
 ]
 
 [[package]]
 name = "fipe-host-contract"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-base",
  "fipe-hir",
@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-lex"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-ast",
  "fipe-base",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-library"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-ast",
  "fipe-base",
@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-lowering"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-ast",
  "fipe-base",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-mir"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-base",
  "fipe-hir",
@@ -199,7 +199,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-parse"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-ast",
  "fipe-base",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-semantic"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-ast",
  "fipe-base",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-session"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-ast",
  "fipe-base",
@@ -253,7 +253,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-value"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-base",
  "fipe-hir",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "fipe-vm"
-version = "0.2.3-dev"
+version = "0.2.3"
 dependencies = [
  "fipe-base",
  "fipe-embed",

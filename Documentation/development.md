@@ -567,7 +567,8 @@ for every workspace package through final `0.2.x` patches. Older compilers
 may also build Fipe.
 
 In an unpublished `-dev` checkout a deliberate breaking change needs
-no deprecated alias, second public path or changelog entry.
+no deprecated alias, second public path or changelog entry. This
+exception does not apply to the `0.2.3` release.
 
 Final `0.2.x` patches preserve public Rust APIs (including public fields, enums
 and modules), language and host namespace/permission semantics, CLI flags and

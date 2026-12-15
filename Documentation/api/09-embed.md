@@ -8,12 +8,12 @@ distinguishes this boundary from an application Host and optional Standard.
 
 The [practical embedding walkthrough](../embedding.md) covers an independent
 project, pure execution, application-owned effects and the optional Standard
-choice. It targets the unpublished `0.2.3-dev` checkout; its
+choice. It targets the unpublished `0.2.3` checkout; its
 registry-only walkthrough has not yet been verified. The checked examples in
 this chapter are unchanged from published `0.2.2`. The legacy examples
 `embed.rs` and `custom_host.rs` use `compile::compile` in `0.2.2` and
 `check::program` in this checkout. Keep source, documentation and exact
-package versions matched. To use `0.2.3-dev` in another repository, use a
+package versions matched. To use `0.2.3` in another repository, use a
 path dependency on this checkout.
 
 Start with [`examples/embed_checked.rs`](../../examples/embed_checked.rs),
@@ -46,7 +46,7 @@ or bind calls to handlers before effects. Run them with
 
 For the standard filesystem/environment host, use path dependencies on
 `adaptor/host/host` and `runner/host`. Both packages use the unpublished
-version `0.2.3-dev`. The [provider](../../adaptor/host/host/README.md)
+version `0.2.3`. The [provider](../../adaptor/host/host/README.md)
 supplies `Policy` and builds the host's offers with `Host::offers`. The
 [runner](../../runner/host/README.md) supplies `load_checked` and
 `HostRun::run`, which checks the run against those offers before its first effect
