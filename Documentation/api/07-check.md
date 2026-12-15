@@ -314,14 +314,17 @@ Locations are raw byte spans, including unchanged CRLF offsets and real
 zero-width EOF spans. Each related location has its own source, span and message.
 Paths, URI/UTF16 conversion and revision identities belong to the caller.
 
-Diagnostic `code` strings identify typed semantic categories independently of
-message wording. Severity is Error, Warning, Information or Hint; current
-checker errors and warnings emit only the first two. Syntax errors use
-`syntax.*` (lexical causes `lex.*`), resolution uses `resolve.*`, typing uses
-`type.*`, compile evaluation uses `check.*`, and ambiguous-call warnings use
-`warning.ambiguous-call`. File wrappers preserve the inner code and actual file
-location, with the reaching import as related information. Codes are not enum
-ordinals or Debug strings.
+Each diagnostic carries a catalogue entry. Read `diagnostic.entry.code`
+for the dotted code and `diagnostic.entry.id` for the stable ID. For example,
+a type mismatch has code `type.mismatch` and ID `TYP004`. Both identify the
+cause independently of message wording.
+
+Severity is Error, Warning, Information or Hint. The checker emits only the
+first two. Syntax errors use `syntax.*` (lexical causes `lex.*`), resolution
+uses `resolve.*`, typing uses `type.*` and compile evaluation uses `check.*`.
+Documentation warnings use `doc.*` and ambiguous calls use
+`warning.ambiguous-call`. File wrappers preserve the inner entry and actual
+file location, with the reaching import as related information.
 
 `Options::checking` preserves the normal strict/compile-budget policy. Optional
 `Limits` cap individual/total source bytes and source count before analysis;

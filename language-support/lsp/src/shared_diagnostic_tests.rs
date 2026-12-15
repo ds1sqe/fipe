@@ -1,4 +1,5 @@
 use super::*;
+use analysis::Primary;
 use fipe_lex::lex;
 use fipe_parse::parse;
 
@@ -39,7 +40,7 @@ fn shared_severity_codes_map_to_all_four_wire_values() {
             &analysis::RenderedDiagnostic {
                 span,
                 message: message.clone(),
-                common: Some(0),
+                primary: Primary::Shared(0),
                 additional: Vec::new(),
             },
         );
@@ -80,10 +81,11 @@ fn imported_diagnostic_keeps_file_location_in_wire_related_information() {
     });
     analysis.common = snapshot.diagnostics;
     analysis.diagnostic_sources = vec![Source::This, Source::File(0)];
-    let common = analysis
+    let (index, common) = analysis
         .common
         .iter()
-        .find(|diagnostic| diagnostic.location.source == 1)
+        .enumerate()
+        .find(|(_, diagnostic)| diagnostic.location.source == 1)
         .unwrap();
     let imported = common
         .related
@@ -97,16 +99,13 @@ fn imported_diagnostic_keeps_file_location_in_wire_related_information() {
         &analysis::RenderedDiagnostic {
             span,
             message: String::from("file error summary"),
-            common: analysis
-                .common
-                .iter()
-                .position(|diagnostic| core::ptr::eq(diagnostic, common)),
+            primary: Primary::Shared(index),
             additional: Vec::new(),
         },
     );
     assert_eq!(
         diagnostic.code,
-        Some(lsp_types::NumberOrString::String(common.code.into()))
+        Some(lsp_types::NumberOrString::String(common.entry.code.into()))
     );
     let related = diagnostic.related_information.unwrap();
     assert!(related.iter().any(|item| {
@@ -133,16 +132,19 @@ fn nested_analysis(server: &Server) -> Analysis {
 fn nested_file_summary_uses_the_actual_reaching_import() {
     let server = server();
     let analysis = nested_analysis(&server);
-    let rendered =
-        analysis
-            .rendered
-            .iter()
-            .find(|rendered| {
-                rendered.common.iter().chain(&rendered.additional).any(
-                    |index| analysis.common[*index].code == "type.not-exact",
-                )
-            })
-            .unwrap();
+    let (rendered, primary) = analysis
+        .rendered
+        .iter()
+        .find_map(|rendered| {
+            let Primary::Shared(index) = rendered.primary else {
+                return None;
+            };
+            std::iter::once(&index)
+                .chain(&rendered.additional)
+                .any(|&i| analysis.common[i].entry.code == "type.not-exact")
+                .then_some((rendered, index))
+        })
+        .unwrap();
     assert_eq!(rendered.span, (4, 5));
     let wire = server.analysis_diagnostic(
         &analysis,
@@ -152,7 +154,7 @@ fn nested_file_summary_uses_the_actual_reaching_import() {
     assert_eq!(
         wire.code,
         Some(lsp_types::NumberOrString::String(
-            analysis.common[rendered.common.unwrap()].code.into(),
+            analysis.common[primary].entry.code.into(),
         ))
     );
     let related = wire.related_information.unwrap();
@@ -178,10 +180,10 @@ fn same_use_diagnostics_keep_distinct_codes_despite_identical_summary_words() {
         let rendered = analysis::RenderedDiagnostic {
             span: (4, 5),
             message: String::from("identical presentation words"),
-            common: Some(index),
+            primary: Primary::Shared(index),
             additional: Vec::new(),
         };
-        if !["type.mismatch", "type.not-exact"].contains(&common.code) {
+        if !["type.mismatch", "type.not-exact"].contains(&common.entry.code) {
             continue;
         }
         assert_eq!(rendered.span, (4, 5));
@@ -192,7 +194,7 @@ fn same_use_diagnostics_keep_distinct_codes_despite_identical_summary_words() {
         );
         assert_eq!(
             wire.code,
-            Some(lsp_types::NumberOrString::String(common.code.into()))
+            Some(lsp_types::NumberOrString::String(common.entry.code.into()))
         );
         assert_eq!(wire.message, "identical presentation words");
         let file = analysis.files.iter().find(|file| file.stem == "b").unwrap();
@@ -200,7 +202,7 @@ fn same_use_diagnostics_keep_distinct_codes_despite_identical_summary_words() {
             item.location.uri == uri::of(&file.path)
                 && item.message == common.message
         }));
-        codes.insert(common.code);
+        codes.insert(common.entry.code);
         indices.insert(index);
     }
     assert_eq!(
@@ -219,7 +221,10 @@ fn nested_file_wire_group_keeps_every_actual_related_error_once() {
     let rendered = &analysis.rendered[0];
     assert_eq!(rendered.span, (4, 5));
     assert_eq!(rendered.additional.len(), 1);
-    let first = &analysis.common[rendered.common.unwrap()];
+    let Primary::Shared(primary) = rendered.primary else {
+        panic!("expected an imported diagnostic");
+    };
+    let first = &analysis.common[primary];
     let wire = server.analysis_diagnostic(
         &analysis,
         "file:///shared-diagnostic-main.fipe",
@@ -227,10 +232,11 @@ fn nested_file_wire_group_keeps_every_actual_related_error_once() {
     );
     assert_eq!(
         wire.code,
-        Some(lsp_types::NumberOrString::String(first.code.into()))
+        Some(lsp_types::NumberOrString::String(first.entry.code.into()))
     );
+    assert_eq!(wire.data, Some(json!({"id": first.entry.id})));
     let related = wire.related_information.unwrap();
-    for index in rendered.common.iter().chain(&rendered.additional) {
+    for index in std::iter::once(&primary).chain(&rendered.additional) {
         let common = &analysis.common[*index];
         let source = &analysis.diagnostic_sources[common.location.source];
         let expected = server

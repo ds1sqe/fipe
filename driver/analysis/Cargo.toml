@@ -10,10 +10,12 @@ include = ["/src/**", "/LICENSE-*"]
 
 [dependencies]
 fipe-base.workspace = true
-fipe-value.workspace = true
 fipe-ast.workspace = true
 fipe-semantic.workspace = true
 fipe-check.workspace = true
+
+[dev-dependencies]
+fipe-value.workspace = true
 
 [lints]
 workspace = true

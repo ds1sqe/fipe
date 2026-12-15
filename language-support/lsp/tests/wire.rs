@@ -640,3 +640,43 @@ fn header_documentation_links_keep_utf16_crlf_positions_and_warning_severity() {
         "doc.unknown-parameter"
     );
 }
+
+#[test]
+fn input_error_follows_import_read_error_without_catalogue_data() {
+    let dir = std::env::temp_dir()
+        .join(format!("fipe-lsp-input-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // The unreadable import has the current stem but a different source text.
+    std::fs::write(dir.join("broken.fipe"), [0xff]).unwrap();
+    let document = uri(&dir.join("broken.txt"));
+    let replies = exchange(&[], &[open(&document, "use broken")]);
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let diagnostics = published(&replies)[0].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    assert_eq!(diagnostics[0]["code"], "host.configuration");
+    assert!(diagnostics[0].get("data").is_none());
+    assert_eq!(
+        diagnostics[0]["range"],
+        json!({"start":{"line":0,"character":4},"end":{"line":0,"character":10}})
+    );
+    assert_eq!(
+        diagnostics[1],
+        json!({
+            "code": "analysis.input",
+            "message": "invalid analysis source map",
+            "range": {"start":{"line":0,"character":0},"end":{"line":0,"character":0}},
+            "severity": 1,
+            "source": "fipe",
+        })
+    );
+}
+
+#[test]
+fn type_mismatch_publishes_the_dotted_code_and_catalogue_id() {
+    let document = uri(&root().join("scratch/mismatch.fipe"));
+    let replies = exchange(&[], &[open(&document, "x: Integer = True\nx\n")]);
+    let diagnostic = &published(&replies)[0][0];
+    assert_eq!(diagnostic["code"], "type.mismatch");
+    assert_eq!(diagnostic["data"], json!({"id": "TYP004"}));
+}

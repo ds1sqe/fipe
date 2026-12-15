@@ -6,6 +6,7 @@ use crate::{
 };
 use alloc::{string::String, vec::Vec};
 use core::fmt;
+use fipe_base::error::Entry;
 
 /// An index in the caller's source-text slice; not a path or wire identity.
 pub type SourceId = usize;
@@ -30,11 +31,29 @@ pub struct Related {
     pub message: String,
 }
 
+/// A located finding with a catalogue entry and a message for this occurrence.
+///
+/// ```
+/// use fipe_analysis::analysis::{Diagnostic, Location, Severity};
+/// use fipe_base::{error::typ, token::Span};
+///
+/// // The span covers `True` in `x: Integer = True`.
+/// let diagnostic = Diagnostic {
+///     location: Location { source: 0, span: Span { start: 13, end: 17 } },
+///     severity: Severity::Error,
+///     entry: &typ::MISMATCH,
+///     message: "expected Integer, found Bool".into(),
+///     related: Vec::new(),
+/// };
+/// assert_eq!(diagnostic.entry.code, "type.mismatch");
+/// assert_eq!(diagnostic.entry.id, "TYP004");
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     pub location: Location,
     pub severity: Severity,
-    pub code: &'static str,
+    /// Catalogue identity and explanation shared by diagnostics of this cause.
+    pub entry: &'static Entry,
     pub message: String,
     pub related: Vec<Related>,
 }
@@ -241,11 +260,10 @@ pub fn analyze(
         )
     {
         for issue in documented.documentation_issues() {
-            let code = documentation_code(&issue.reason);
             diagnostics.push(Diagnostic {
                 location: sources.location(&origin, issue.span)?,
                 severity: Severity::Warning,
-                code,
+                entry: issue.reason.entry(),
                 message: alloc::format!("{}", issue.reason),
                 related: Vec::new(),
             });
@@ -259,26 +277,4 @@ pub fn analyze(
         typed,
         diagnostics,
     })
-}
-
-const fn documentation_code(
-    reason: &crate::documentation::IssueReason,
-) -> &'static str {
-    match reason {
-        crate::documentation::IssueReason::UnknownParameter(_) => {
-            "doc.unknown-parameter"
-        }
-        crate::documentation::IssueReason::AmbiguousParameter(_) => {
-            "doc.ambiguous-parameter"
-        }
-        crate::documentation::IssueReason::MissingParameter(_) => {
-            "doc.missing-parameter"
-        }
-        crate::documentation::IssueReason::DuplicateParameter => {
-            "doc.duplicate-parameter"
-        }
-        crate::documentation::IssueReason::DecreasingDepth => {
-            "doc.decreasing-depth"
-        }
-    }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::types::Type;
+use crate::{ast::syntax, token::lexical, types::Type};
 
 #[test]
 fn lexical_catalog_covers_current_variants() {
@@ -10,8 +10,7 @@ fn lexical_catalog_covers_current_variants() {
         (lexical::Reason::Stray('x'), "lex.stray"),
     ];
     for (reason, expected) in cases {
-        assert_eq!(lexical(reason), expected);
-        assert_eq!(reason.entry().code, lexical(reason));
+        assert_eq!(reason.entry().code, expected);
     }
 }
 
@@ -66,8 +65,7 @@ fn syntax_catalog_covers_current_variants() {
         (syntax::Reason::UnattachedDoc, "syntax.unattached-doc"),
     ];
     for (reason, expected) in cases {
-        assert_eq!(syntax(reason), expected);
-        assert_eq!(reason.entry().code, syntax(reason));
+        assert_eq!(reason.entry().code, expected);
     }
 }
 
@@ -144,8 +142,7 @@ fn resolution_catalog_covers_current_variants() {
         ),
     ];
     for (reason, expected) in cases {
-        assert_eq!(resolution(&reason), expected);
-        assert_eq!(reason.entry().code, resolution(&reason));
+        assert_eq!(reason.entry().code, expected);
     }
 }
 
@@ -182,8 +179,7 @@ fn typing_catalog_heads_and_constraints() {
         ),
     ];
     for (reason, expected) in cases {
-        assert_eq!(typing(&reason), expected);
-        assert_eq!(reason.entry().code, typing(&reason));
+        assert_eq!(reason.entry().code, expected);
     }
 }
 
@@ -232,8 +228,7 @@ fn typing_catalog_calls_and_conversion() {
         ),
     ];
     for (reason, expected) in cases {
-        assert_eq!(typing(&reason), expected);
-        assert_eq!(reason.entry().code, typing(&reason));
+        assert_eq!(reason.entry().code, expected);
     }
 }
 
@@ -266,8 +261,7 @@ fn typing_catalog_arguments_and_defaults() {
         ),
     ];
     for (reason, expected) in cases {
-        assert_eq!(typing(&reason), expected);
-        assert_eq!(reason.entry().code, typing(&reason));
+        assert_eq!(reason.entry().code, expected);
     }
 }
 
@@ -309,8 +303,7 @@ fn typing_catalog_outcomes_and_fields() {
         (infer::Reason::NeedsOutcome, "type.needs-outcome"),
     ];
     for (reason, expected) in cases {
-        assert_eq!(typing(&reason), expected);
-        assert_eq!(reason.entry().code, typing(&reason));
+        assert_eq!(reason.entry().code, expected);
     }
 }
 
@@ -351,8 +344,7 @@ fn typing_catalog_literal_and_payload() {
         ),
     ];
     for (reason, expected) in cases {
-        assert_eq!(typing(&reason), expected);
-        assert_eq!(reason.entry().code, typing(&reason));
+        assert_eq!(reason.entry().code, expected);
     }
 }
 
@@ -405,8 +397,7 @@ fn typing_catalog_visibility() {
         ),
     ];
     for (reason, expected) in cases {
-        assert_eq!(typing(&reason), expected);
-        assert_eq!(reason.entry().code, typing(&reason));
+        assert_eq!(reason.entry().code, expected);
     }
 }
 
@@ -442,8 +433,7 @@ fn compile_catalog_covers_current_variants() {
         ),
     ];
     for (reason, expected) in cases {
-        assert_eq!(compile(&reason), expected);
-        assert_eq!(reason.check_entry().code, compile(&reason));
+        assert_eq!(reason.check_entry().code, expected);
     }
 }
 
@@ -460,7 +450,7 @@ fn expected_and_spot_payloads_do_not_change_codes() {
         syntax::Expected::Symbol(crate::token::Symbol::Plus),
     ] {
         assert_eq!(
-            syntax(syntax::Reason::Expected(expected)),
+            syntax::Reason::Expected(expected).entry().code,
             "syntax.expected"
         );
     }
@@ -469,7 +459,7 @@ fn expected_and_spot_payloads_do_not_change_codes() {
         crate::decl::SpotProblem::AmbiguousFlag('x'),
         crate::decl::SpotProblem::SelfNotLast,
     ] {
-        assert_eq!(typing(&infer::Reason::Spots { problem }), "type.spots");
+        assert_eq!(infer::Reason::Spots { problem }.entry().code, "type.spots");
     }
 }
 #[test]
@@ -527,7 +517,7 @@ fn wrappers_and_compile_contexts_preserve_source_and_code() {
         ),
     ] {
         let diagnostic = checked(&error, sources).unwrap();
-        assert_eq!(diagnostic.code, code);
+        assert_eq!(diagnostic.entry.code, code);
         assert_eq!(diagnostic.location.source, source);
         assert_eq!(diagnostic.severity, Severity::Error);
     }
@@ -550,7 +540,10 @@ fn wrappers_and_compile_contexts_preserve_source_and_code() {
             what,
             reason: crate::value::Reason::Budget,
         };
-        assert_eq!(checked(&error, sources).unwrap().code, "check.budget");
+        assert_eq!(
+            checked(&error, sources).unwrap().entry.code,
+            "check.budget"
+        );
         let check::Error::Compile { origin, .. } = &error else {
             unreachable!()
         };
@@ -600,25 +593,8 @@ fn related_locations_and_warning_payloads_keep_their_own_messages() {
             style,
         };
         let diagnostic = warning(&call, sources).unwrap();
-        assert_eq!(call.entry().code, diagnostic.code);
+        assert_eq!(call.entry(), diagnostic.entry);
         assert_eq!(diagnostic.severity, Severity::Warning);
-        assert_eq!(diagnostic.code, "warning.ambiguous-call");
-    }
-}
-
-#[test]
-fn documentation_catalog_covers_current_variants() {
-    use crate::documentation::IssueReason;
-    for reason in [
-        IssueReason::UnknownParameter(String::new()),
-        IssueReason::AmbiguousParameter(String::new()),
-        IssueReason::MissingParameter(1),
-        IssueReason::DuplicateParameter,
-        IssueReason::DecreasingDepth,
-    ] {
-        assert_eq!(
-            reason.entry().code,
-            super::super::documentation_code(&reason)
-        );
+        assert_eq!(diagnostic.entry.code, "warning.ambiguous-call");
     }
 }

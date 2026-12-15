@@ -30,7 +30,7 @@ fn analysis_keeps_partial_stages_and_explicit_codes() {
     assert!(snapshot.resolved.expressions().next().is_some());
     assert!(snapshot.typed.bindings().next().is_some());
     assert!(snapshot.diagnostics.iter().any(|diagnostic| {
-        diagnostic.code == "resolve.unknown-name"
+        diagnostic.entry.code == "resolve.unknown-name"
             && diagnostic.severity == Severity::Error
     }));
     assert!(!analyze("a = (").diagnostics.is_empty());
@@ -49,9 +49,9 @@ fn analysis_matches_check_diagnostics_without_message_codes() {
     assert!(snapshot
         .diagnostics
         .iter()
-        .any(|diagnostic| diagnostic.code == "type.mismatch"));
+        .any(|diagnostic| diagnostic.entry.code == "type.mismatch"));
     let changed = analyze("a: Integer = False");
-    assert_eq!(snapshot.diagnostics[0].code, changed.diagnostics[0].code);
+    assert_eq!(snapshot.diagnostics[0].entry, changed.diagnostics[0].entry);
     assert!(!analyze("a = 1\na + 2")
         .diagnostics
         .iter()
@@ -64,7 +64,7 @@ fn analysis_preserves_unicode_crlf_and_eof_byte_spans() {
     let diagnostic = analyze(text)
         .diagnostics
         .into_iter()
-        .find(|diagnostic| diagnostic.code == "resolve.unknown-name")
+        .find(|diagnostic| diagnostic.entry.code == "resolve.unknown-name")
         .unwrap();
     assert_eq!(
         &text[diagnostic.location.span.start..diagnostic.location.span.end],
@@ -116,10 +116,9 @@ fn analysis_file_error_retains_its_source_and_related_use() {
 
 #[test]
 fn analysis_missing_module_is_a_diagnostic_without_loading() {
-    assert!(analyze("use absent")
-        .diagnostics
-        .iter()
-        .any(|diagnostic| { diagnostic.code == "resolve.unknown-module" }));
+    assert!(analyze("use absent").diagnostics.iter().any(|diagnostic| {
+        diagnostic.entry.code == "resolve.unknown-module"
+    }));
 }
 
 #[test]
@@ -216,7 +215,7 @@ fn analysis_import_cycle_alias_and_two_file_origins_are_exact() {
     assert!(snapshot
         .diagnostics
         .iter()
-        .any(|diagnostic| diagnostic.code == "resolve.import-cycle"));
+        .any(|diagnostic| diagnostic.entry.code == "resolve.import-cycle"));
     let main = "use one\nuse two";
     let one = "pub first: Integer = True";
     let two = "pub second: I64 = 2.5";
@@ -243,7 +242,8 @@ fn analysis_import_cycle_alias_and_two_file_origins_are_exact() {
     .unwrap();
     for (source, code) in [(1, "type.mismatch"), (2, "type.not-exact")] {
         assert!(snapshot.diagnostics.iter().any(|diagnostic| {
-            diagnostic.location.source == source && diagnostic.code == code
+            diagnostic.location.source == source
+                && diagnostic.entry.code == code
         }));
     }
 }
@@ -275,7 +275,7 @@ fn analysis_host_declaration_location_is_not_the_current_source() {
     let diagnostic = snapshot
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "type.declaration-value")
+        .find(|diagnostic| diagnostic.entry.code == "type.declaration-value")
         .unwrap();
     assert_eq!(diagnostic.location.source, 0);
     assert!(diagnostic.related.iter().any(|related| {
@@ -348,9 +348,9 @@ fn parameter_documentation_issues_are_warnings_and_do_not_reject_code() {
     assert!(snapshot
         .diagnostics
         .iter()
-        .any(|diagnostic| diagnostic.code == "doc.unknown-parameter"));
+        .any(|diagnostic| diagnostic.entry.code == "doc.unknown-parameter"));
     assert!(snapshot
         .diagnostics
         .iter()
-        .any(|diagnostic| diagnostic.code == "doc.duplicate-parameter"));
+        .any(|diagnostic| diagnostic.entry.code == "doc.duplicate-parameter"));
 }

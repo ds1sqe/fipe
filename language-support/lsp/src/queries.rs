@@ -15,7 +15,7 @@ use super::{
     resolve, shared, uri, Analysis, Answer, Origin, Server, Source,
 };
 use crate::actions::{code, hints, rename, signature, symbols};
-use crate::analysis::Located;
+use crate::analysis::{Located, Primary};
 
 impl Server {
     /// The diagnostics of open document `uri`, as a notification.
@@ -49,8 +49,14 @@ impl Server {
             location.source == 0
                 && (location.span.start, location.span.end) == span
         };
-        let common =
-            rendered.common.and_then(|index| analysis.common.get(index));
+        let (common, code) = match rendered.primary {
+            Primary::Shared(index) => {
+                let diagnostic = &analysis.common[index];
+                (Some(diagnostic), diagnostic.entry.code)
+            }
+            Primary::AnalysisInput => (None, "analysis.input"),
+            Primary::HostConfiguration => (None, "host.configuration"),
+        };
         let severity = common.map_or(DiagnosticSeverity::ERROR, |diagnostic| {
             match diagnostic.severity {
                 Severity::Error => DiagnosticSeverity::ERROR,
@@ -79,10 +85,11 @@ impl Server {
                 }
                 Some(())
             };
-            for index in rendered.common.iter().chain(&rendered.additional) {
-                let Some(item) = analysis.common.get(*index) else {
-                    continue;
-                };
+            let additional = rendered
+                .additional
+                .iter()
+                .map(|&index| &analysis.common[index]);
+            for item in common.into_iter().chain(additional) {
                 if !matches(&item.location) {
                     let _ = add(&item.location, &item.message);
                 }
@@ -94,11 +101,8 @@ impl Server {
         Diagnostic {
             range: position::range(&analysis.text, span, self.encoding),
             severity: Some(severity),
-            code: Some(lsp_types::NumberOrString::String(
-                common
-                    .map_or("host.configuration", |diagnostic| diagnostic.code)
-                    .to_owned(),
-            )),
+            code: Some(lsp_types::NumberOrString::String(code.to_owned())),
+            data: common.map(|diagnostic| json!({ "id": diagnostic.entry.id })),
             related_information: (!related.is_empty()).then_some(related),
             source: Some(String::from("fipe")),
             message: rendered.message.clone(),

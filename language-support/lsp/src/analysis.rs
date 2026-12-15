@@ -38,12 +38,20 @@ pub enum Source {
 /// A located span.
 pub type Located = (Source, (usize, usize));
 
-/// One wire presentation, explicitly associated with its shared diagnostic.
+/// Only shared diagnostics have a catalogue entry.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Primary {
+    Shared(usize),
+    AnalysisInput,
+    HostConfiguration,
+}
+
+/// One wire presentation, including any additional shared diagnostics.
 #[derive(Clone, Debug)]
 pub(crate) struct RenderedDiagnostic {
     pub span: (usize, usize),
     pub message: String,
-    pub common: Option<usize>,
+    pub primary: Primary,
     pub additional: Vec<usize>,
 }
 
@@ -87,23 +95,44 @@ impl Analysis {
             .and_then(|stem| stem.to_str());
         let (snapshot, diagnostic_sources) =
             snapshot(&module, text, &files, &pairs, host, stem);
+        let (resolved, typed, common, input_error) = match snapshot {
+            Ok(snapshot) => (
+                snapshot.resolved,
+                snapshot.typed,
+                snapshot.diagnostics,
+                None,
+            ),
+            Err(error) => {
+                // Keep partial stages for queries even when the source map fails.
+                let (resolved, _) = resolve_partial_at(
+                    &module,
+                    &host.declarations,
+                    &pairs,
+                    stem,
+                );
+                let (typed, _) = infer_partial(
+                    &module,
+                    &resolved,
+                    &host.declarations,
+                    &pairs,
+                );
+                (resolved, typed, Vec::new(), Some(error))
+            }
+        };
         let mut analysis = Self {
             path: path.map(Path::to_path_buf),
             text: String::from(text),
             module,
             files,
             pairs,
-            resolved: snapshot.resolved,
-            typed: snapshot.typed,
+            resolved,
+            typed,
             diagnostics: Vec::new(),
-            common: snapshot.diagnostics,
+            common,
             rendered: Vec::new(),
             diagnostic_sources,
         };
-        let stem = path
-            .and_then(Path::file_stem)
-            .and_then(|stem| stem.to_str());
-        analysis.diagnostics = analysis.check(host, stem);
+        analysis.diagnostics = analysis.check(host, stem, input_error);
         analysis
     }
 
@@ -111,6 +140,7 @@ impl Analysis {
         &mut self,
         host: &Host,
         stem: Option<&str>,
+        input_error: Option<analysis::InputError>,
     ) -> Vec<((usize, usize), String)> {
         self.rendered.clear();
         let mut diagnostics = Vec::new();
@@ -120,11 +150,22 @@ impl Analysis {
             self.rendered.push(RenderedDiagnostic {
                 span: (0, 0),
                 message,
-                common: None,
+                primary: Primary::HostConfiguration,
                 additional: Vec::new(),
             });
         }
         diagnostics.extend(self.read_diagnostics(stem));
+        if let Some(error) = input_error {
+            let message = error.to_string();
+            diagnostics.push(((0, 0), message.clone()));
+            self.rendered.push(RenderedDiagnostic {
+                span: (0, 0),
+                message,
+                primary: Primary::AnalysisInput,
+                additional: Vec::new(),
+            });
+            return diagnostics;
+        }
         let mut here = Vec::new();
         let mut files: Vec<(usize, RenderedDiagnostic)> = Vec::new();
         for (common, diagnostic) in self.common.iter().enumerate() {
@@ -135,7 +176,7 @@ impl Analysis {
                 Source::This => here.push(RenderedDiagnostic {
                     span,
                     message,
-                    common: Some(common),
+                    primary: Primary::Shared(common),
                     additional: Vec::new(),
                 }),
                 Source::File(index)
@@ -144,7 +185,7 @@ impl Analysis {
                     here.push(RenderedDiagnostic {
                         span,
                         message,
-                        common: Some(common),
+                        primary: Primary::Shared(common),
                         additional: Vec::new(),
                     });
                 }
@@ -219,7 +260,7 @@ impl Analysis {
                 self.rendered.push(RenderedDiagnostic {
                     span,
                     message,
-                    common: None,
+                    primary: Primary::HostConfiguration,
                     additional: Vec::new(),
                 });
             }
@@ -256,7 +297,7 @@ impl Analysis {
                 },
                 diagnostic.message
             ),
-            common: Some(common),
+            primary: Primary::Shared(common),
             additional: Vec::new(),
         }
     }
@@ -693,8 +734,11 @@ fn snapshot(
     pairs: &[(String, Module)],
     host: &Host,
     stem: Option<&str>,
-) -> (analysis::Snapshot, Vec<Source>) {
-    use analysis::{Diagnostic, Location, Options, Severity, Sources};
+) -> (
+    Result<analysis::Snapshot, analysis::InputError>,
+    Vec<Source>,
+) {
+    use analysis::{Options, Sources};
     let mut texts = vec![text];
     let mut places = vec![Source::This];
     let mut origins = Vec::new();
@@ -728,27 +772,6 @@ fn snapshot(
         pairs,
         sources,
         Options::default(),
-    )
-    .unwrap_or_else(|error| {
-        // A source-catalog failure is visible, never an empty successful check.
-        let (resolved, _) =
-            resolve_partial_at(module, &host.declarations, pairs, stem);
-        let (typed, _) =
-            infer_partial(module, &resolved, &host.declarations, pairs);
-        analysis::Snapshot {
-            resolved,
-            typed,
-            diagnostics: vec![Diagnostic {
-                location: Location {
-                    source: 0,
-                    span: token::Span::default(),
-                },
-                severity: Severity::Error,
-                code: "analysis.input",
-                message: error.to_string(),
-                related: Vec::new(),
-            }],
-        }
-    });
+    );
     (snapshot, places)
 }
