@@ -88,3 +88,42 @@ fn declared_binding_annotation_non_binding_default_does_not_resolve_unrelated_an
         "unrelated Missing annotation is not reached: {errors:?}"
     );
 }
+
+#[test]
+fn declared_binding_default_does_not_see_its_own_parameter() {
+    let text = "n = 7\npub keep: Integer -> Integer = (n = n) => n";
+    let mut declarations = Declarations::new();
+    declarations
+        .module("probe", text)
+        .expect("declaration source");
+    let module = &declarations.get_module("probe").expect("probe").module;
+    let value = module
+        .patterns
+        .iter()
+        .find_map(|pattern| {
+            let crate::ast::PatternKind::Default { value, .. } = pattern.kind
+            else {
+                return None;
+            };
+            Some(value)
+        })
+        .expect("head default");
+    let earlier = declared_pattern_scope(module, value).expect("head scope");
+    let home = Origin::Host("probe".into());
+    let (resolved, errors) = resolve_declared_expression(
+        module,
+        &declarations,
+        &home,
+        value,
+        &earlier,
+        None,
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        resolved.expr(value),
+        Some(&Target::Value {
+            origin: home,
+            name: "n".into()
+        })
+    );
+}
