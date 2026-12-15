@@ -4,7 +4,7 @@ backend/codegen-x64-elf/tests/equivalence.rs native_sorted_observe_integer
 backend/codegen-x64-elf/tests/per_use.rs issued_resources_run_natively_at_the_vm_price
 backend/vm/src/vm/order_tests.rs sort_cross_field_aliases_and_weak_final_owners_drop_iteratively
 backend/vm/src/vm/tests.rs dropping_machine_preserves_deep_external_alias_until_its_owner_releases
-driver/admit/src/admit/cache/tests.rs hit_equals_cold_and_misfit_falls_back
+driver/admit/src/admit/cache/tests/hits.rs hit_equals_cold_and_misfit_falls_back
 driver/admit/src/admit/graph/tests/call_contexts.rs borrowed_local_sources_follow_reachable_branch_and_constructor_definitions
 driver/admit/src/admit/graph/tests/filter_sources.rs selection_chain
 driver/admit/src/admit/graph/tests/guard_carriers.rs higher_order_guard_carrier

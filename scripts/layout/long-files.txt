@@ -3,7 +3,6 @@
 5627 backend/codegen-x64-elf/tests/equivalence.rs
 1944 client/fipe/tests/cli.rs
 4197 client/repl-core/tests/repl.rs
-1340 driver/admit/src/admit/cache/tests.rs
 1047 driver/library/library/std/codec/csv.fipe
 1232 driver/library/library/std/codec/json.fipe
 2297 driver/library/library/std/codec/yaml.fipe
