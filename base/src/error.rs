@@ -95,6 +95,15 @@ pub mod lex;
 /// ```
 pub mod syn;
 
+/// Documentation diagnostics.
+///
+/// ```
+/// use fipe_base::error::doc;
+/// assert_eq!(doc::ALL[0], &doc::UNKNOWN_PARAMETER);
+/// assert!(doc::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod doc;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -103,7 +112,7 @@ pub mod syn;
 /// ```
 #[must_use]
 pub const fn families() -> &'static [&'static [&'static Entry]] {
-    &[lex::ALL, syn::ALL]
+    &[lex::ALL, syn::ALL, doc::ALL]
 }
 
 /// Look up an exact id or dotted code.

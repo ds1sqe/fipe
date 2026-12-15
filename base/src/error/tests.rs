@@ -9,6 +9,7 @@ fn catalogue_matches_family_rules_and_golden_files() {
     let expected = [
         ("LEX", "lex", include_str!("lex.ids")),
         ("SYN", "syntax", include_str!("syn.ids")),
+        ("DOC", "doc", include_str!("doc.ids")),
     ];
     assert_eq!(families().len(), expected.len());
 

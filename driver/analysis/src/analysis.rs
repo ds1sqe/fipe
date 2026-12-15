@@ -241,23 +241,7 @@ pub fn analyze(
         )
     {
         for issue in documented.documentation_issues() {
-            let code = match &issue.reason {
-                crate::documentation::IssueReason::UnknownParameter(_) => {
-                    "doc.unknown-parameter"
-                }
-                crate::documentation::IssueReason::AmbiguousParameter(_) => {
-                    "doc.ambiguous-parameter"
-                }
-                crate::documentation::IssueReason::MissingParameter(_) => {
-                    "doc.missing-parameter"
-                }
-                crate::documentation::IssueReason::DuplicateParameter => {
-                    "doc.duplicate-parameter"
-                }
-                crate::documentation::IssueReason::DecreasingDepth => {
-                    "doc.decreasing-depth"
-                }
-            };
+            let code = documentation_code(&issue.reason);
             diagnostics.push(Diagnostic {
                 location: sources.location(&origin, issue.span)?,
                 severity: Severity::Warning,
@@ -275,4 +259,26 @@ pub fn analyze(
         typed,
         diagnostics,
     })
+}
+
+const fn documentation_code(
+    reason: &crate::documentation::IssueReason,
+) -> &'static str {
+    match reason {
+        crate::documentation::IssueReason::UnknownParameter(_) => {
+            "doc.unknown-parameter"
+        }
+        crate::documentation::IssueReason::AmbiguousParameter(_) => {
+            "doc.ambiguous-parameter"
+        }
+        crate::documentation::IssueReason::MissingParameter(_) => {
+            "doc.missing-parameter"
+        }
+        crate::documentation::IssueReason::DuplicateParameter => {
+            "doc.duplicate-parameter"
+        }
+        crate::documentation::IssueReason::DecreasingDepth => {
+            "doc.decreasing-depth"
+        }
+    }
 }

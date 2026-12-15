@@ -599,3 +599,20 @@ fn related_locations_and_warning_payloads_keep_their_own_messages() {
         assert_eq!(diagnostic.code, "warning.ambiguous-call");
     }
 }
+
+#[test]
+fn documentation_catalog_covers_current_variants() {
+    use crate::documentation::IssueReason;
+    for reason in [
+        IssueReason::UnknownParameter(String::new()),
+        IssueReason::AmbiguousParameter(String::new()),
+        IssueReason::MissingParameter(1),
+        IssueReason::DuplicateParameter,
+        IssueReason::DecreasingDepth,
+    ] {
+        assert_eq!(
+            reason.entry().code,
+            super::super::documentation_code(&reason)
+        );
+    }
+}

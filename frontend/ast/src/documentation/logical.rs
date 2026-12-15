@@ -1,4 +1,5 @@
 //! Logical documentation blocks, their parameter identities and attachment issues.
+mod catalogue;
 use super::{Kind, ParameterStyle, ParameterTarget, Text};
 use crate::{
     ast::{

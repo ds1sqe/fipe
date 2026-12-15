@@ -1,0 +1,5 @@
+DOC001 doc.unknown-parameter
+DOC002 doc.ambiguous-parameter
+DOC003 doc.missing-parameter
+DOC004 doc.duplicate-parameter
+DOC005 doc.decreasing-depth
