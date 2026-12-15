@@ -1,6 +1,6 @@
 use super::super::*;
 use crate::work::{Context, Host, Progress};
-use fipe_value::value;
+use fipe_value::value::{self, Value};
 use std::time::Duration;
 
 // Each checked session line costs seconds in a debug build (worker

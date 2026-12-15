@@ -21,7 +21,6 @@ impl Running {
         self.pending = None;
         Some(result)
     }
-    #[allow(clippy::too_many_lines)]
     pub(super) fn route_read(
         &mut self,
         host: &Host,
@@ -32,34 +31,7 @@ impl Running {
         let result = {
             let mut state = host.state.borrow_mut();
             match op {
-                WorkOp::View => match (&arguments[0], call.witness.clone()) {
-                    (Value::Text(name), Some(witness)) => {
-                        let index = state
-                            .native
-                            .views
-                            .iter()
-                            .position(|v| v.name == name.as_str())
-                            .ok_or(Refusal::Name);
-                        match index {
-                            Err(error) => Err(error),
-                            Ok(i) => {
-                                let v = &mut state.native.views[i];
-                                if v.witness
-                                    .as_ref()
-                                    .is_some_and(|ty| ty != &witness)
-                                {
-                                    Err(Refusal::Type)
-                                } else if !v.granted {
-                                    Err(Refusal::Grant)
-                                } else {
-                                    v.witness = Some(witness.clone());
-                                    Ok(state.key(&witness, i as u64))
-                                }
-                            }
-                        }
-                    }
-                    _ => Err(Refusal::Type),
-                },
+                WorkOp::View => Self::route_view(&mut state, call),
                 WorkOp::StartReadInto => {
                     call.witness.clone().ok_or(Refusal::Type).and_then(
                         |witness| {
@@ -93,51 +65,74 @@ impl Running {
                         },
                     )
                 }
-                WorkOp::Wait => match state.work(&arguments[0]) {
+                WorkOp::Wait => {
+                    return self.route_wait(&mut state, &arguments[0])
+                }
+            }
+        };
+        Route::Reply(result)
+    }
+
+    fn route_view(state: &mut State, call: &Call) -> Result<Value, Refusal> {
+        match (&call.arguments[0], call.witness.clone()) {
+            (Value::Text(name), Some(witness)) => {
+                let index = state
+                    .native
+                    .views
+                    .iter()
+                    .position(|v| v.name == name.as_str())
+                    .ok_or(Refusal::Name);
+                match index {
                     Err(error) => Err(error),
-                    Ok(_) if !state.native.observe_granted => {
-                        Err(Refusal::Grant)
-                    }
                     Ok(i) => {
-                        if let Some(terminal) =
-                            state.operations.works[i].status.terminal.clone()
-                        {
-                            return Route::Encoded(state.deliver(i, terminal));
-                        }
-                        {
-                            state
-                                .native
-                                .observers
-                                .retain(|p| p.strong_count() > 0);
-                            if state.native.observers.len() == LIMIT {
-                                Err(Refusal::Limit)
-                            } else {
-                                let permit = Rc::new(());
-                                state
-                                    .native
-                                    .observers
-                                    .push(Rc::downgrade(&permit));
-                                let association = Association {
-                                    execution: self.execution.clone(),
-                                    context: self.context.clone(),
-                                    host: state.domain.clone(),
-                                    generation: state.generation,
-                                    call: self
-                                        .call
-                                        .clone()
-                                        .expect("dispatched call"),
-                                    work: state.operations.works[i].status.id,
-                                };
-                                self.pending =
-                                    Some(Pending::Work(WorkPending {
-                                        association: association.clone(),
-                                        _permit: permit,
-                                    }));
-                                return Route::Pending(Observer(association));
-                            }
+                        let v = &mut state.native.views[i];
+                        if v.witness.as_ref().is_some_and(|ty| ty != &witness) {
+                            Err(Refusal::Type)
+                        } else if !v.granted {
+                            Err(Refusal::Grant)
+                        } else {
+                            v.witness = Some(witness.clone());
+                            Ok(state.key(&witness, i as u64))
                         }
                     }
-                },
+                }
+            }
+            _ => Err(Refusal::Type),
+        }
+    }
+
+    fn route_wait(&mut self, state: &mut State, value: &Value) -> Route {
+        let result = match state.work(value) {
+            Err(error) => Err(error),
+            Ok(_) if !state.native.observe_granted => Err(Refusal::Grant),
+            Ok(i) => {
+                if let Some(terminal) =
+                    state.operations.works[i].status.terminal.clone()
+                {
+                    return Route::Encoded(state.deliver(i, terminal));
+                }
+                {
+                    state.native.observers.retain(|p| p.strong_count() > 0);
+                    if state.native.observers.len() == LIMIT {
+                        Err(Refusal::Limit)
+                    } else {
+                        let permit = Rc::new(());
+                        state.native.observers.push(Rc::downgrade(&permit));
+                        let association = Association {
+                            execution: self.execution.clone(),
+                            context: self.context.clone(),
+                            host: state.domain.clone(),
+                            generation: state.generation,
+                            call: self.call.clone().expect("dispatched call"),
+                            work: state.operations.works[i].status.id,
+                        };
+                        self.pending = Some(Pending::Work(WorkPending {
+                            association: association.clone(),
+                            _permit: permit,
+                        }));
+                        return Route::Pending(Observer(association));
+                    }
+                }
             }
         };
         Route::Reply(result)

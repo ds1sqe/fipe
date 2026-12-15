@@ -11,6 +11,7 @@ use crate::io::{Budget, Caller, Kind};
 use fipe_base::meter::RunLimits;
 use fipe_embed::embed::{run::Stop, Request};
 use fipe_hir::hir::Type;
+use std::cell::RefMut;
 #[cfg(feature = "native-io")]
 mod native_io;
 use super::Observer;
@@ -81,6 +82,13 @@ struct Entry {
     requested: Option<Cause>,
     _charge: Charge,
 }
+
+struct Pass {
+    stops: usize,
+    observations: usize,
+    deliveries: usize,
+}
+
 /// Owner-thread scope; native ownership remains retained by Work/Retirement after wrapper loss.
 pub struct Scope {
     state: Rc<RefCell<State>>,
@@ -158,8 +166,6 @@ impl Scope {
             Some(&self.caller),
         )
     }
-    // Keep the admission order together across the optional operation facets.
-    #[allow(clippy::too_many_lines)]
     pub fn execute(
         &mut self,
         context: &mut Context,
@@ -168,6 +174,53 @@ impl Scope {
         input: Option<Value>,
         options: OperationOptions,
     ) -> Result<(Task, ScopedProgress), Refusal> {
+        let (identity, id, charge, timing) =
+            self.admit_task(context, host, checked, input.as_ref(), options)?;
+        let (machine, site, schema) =
+            self.begin_task(context, checked, input)?;
+        let running = Rc::new(RefCell::new(Running {
+            machine,
+            code: checked.code.clone(),
+            source: checked.source.clone(),
+            context: identity.clone(),
+            execution: ResourceDomain::new(),
+            call: None,
+            pending: None,
+            valid: true,
+        }));
+        let mut shared = context.shared.borrow_mut();
+        shared.executions.retain(|e| e.strong_count() > 0);
+        shared.executions.push(Rc::downgrade(&running));
+        drop(shared);
+        self.state.borrow_mut().context = Some(identity);
+        self.entries.push(Entry {
+            id,
+            running,
+            end: None,
+            site,
+            schema,
+            deadline: timing.deadline.clone(),
+            timing,
+            requested: None,
+            _charge: charge,
+        });
+        let task = Task {
+            issuer: self.issuer.clone(),
+            id,
+        };
+        self.checkpoint(self.entries.len() - 1);
+        Ok((task.clone(), self.progress(self.index(&task)?)))
+    }
+
+    // Keep the admission order together across the optional operation facets.
+    fn admit_task(
+        &self,
+        context: &Context,
+        host: &Host,
+        checked: &Checked,
+        input: Option<&Value>,
+        options: OperationOptions,
+    ) -> Result<(ResourceDomain, u64, Charge, Timing), Refusal> {
         self.host(host)?;
         let identity = context.shared.borrow().identity.clone();
         if identity != checked.context {
@@ -179,7 +232,7 @@ impl Scope {
         {
             return Err(Refusal::Context);
         }
-        if let Some(input) = &input {
+        if let Some(input) = input {
             state.scoped_input(input)?;
         }
         let (admitted, deadline) = match options {
@@ -208,6 +261,24 @@ impl Scope {
             &[(Dimension::Tasks, 1)],
         )?;
         drop(state);
+        Ok((
+            identity,
+            id,
+            charge,
+            Timing {
+                admitted,
+                deadline,
+                checkpoint: None,
+            },
+        ))
+    }
+
+    fn begin_task(
+        &self,
+        context: &Context,
+        checked: &Checked,
+        input: Option<Value>,
+    ) -> Result<(Machine, Site, Type), Refusal> {
         let mut machine =
             Machine::new(context.offers.clone(), Some(self.limits.fuel));
         let limits = RunLimits::default();
@@ -234,43 +305,9 @@ impl Scope {
         if let Type::Function { result, .. } = schema {
             schema = *result;
         }
-        let running = Rc::new(RefCell::new(Running {
-            machine,
-            code: checked.code.clone(),
-            source: checked.source.clone(),
-            context: identity.clone(),
-            execution: ResourceDomain::new(),
-            call: None,
-            pending: None,
-            valid: true,
-        }));
-        let mut shared = context.shared.borrow_mut();
-        shared.executions.retain(|e| e.strong_count() > 0);
-        shared.executions.push(Rc::downgrade(&running));
-        drop(shared);
-        self.state.borrow_mut().context = Some(identity);
-        self.entries.push(Entry {
-            id,
-            running,
-            end: None,
-            site,
-            schema,
-            deadline: deadline.clone(),
-            timing: Timing {
-                admitted,
-                deadline,
-                checkpoint: None,
-            },
-            requested: None,
-            _charge: charge,
-        });
-        let task = Task {
-            issuer: self.issuer.clone(),
-            id,
-        };
-        self.checkpoint(self.entries.len() - 1);
-        Ok((task.clone(), self.progress(self.index(&task)?)))
+        Ok((machine, site, schema))
     }
+
     fn progress(&self, i: usize) -> ScopedProgress {
         let entry = &self.entries[i];
         match &entry.end {
@@ -477,181 +514,18 @@ impl Scope {
         Ok(self.progress(i))
     }
     /// One Host pass shares stop/observation/delivery allowances among runnable tasks.
-    // One pass with shared allowances; splitting it would thread them through.
-    #[allow(clippy::too_many_lines)]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "nesting ratchet: restructure when this function is next changed"
-    )]
     pub fn drive(&mut self, host: &mut Host) -> Result<(), Refusal> {
         self.host(host)?;
         host.state.borrow_mut().begin_pass(self.limits.attempts);
         let count = self.entries.len();
-        let mut stops = 0;
-        let mut observations = 0;
-        let mut deliveries = 0;
+        let mut pass = Pass {
+            stops: 0,
+            observations: 0,
+            deliveries: 0,
+        };
         for offset in 0..count {
             let i = (self.cursor + offset) % count;
-            self.checkpoint(i);
-            if self.entries[i].end.is_some() || stops >= self.limits.stops {
-                continue;
-            }
-            let deadline = self.entries[i].deadline.clone();
-            host.state.borrow_mut().active_scope = Some((
-                self.id,
-                self.caller.local.clone(),
-                deadline,
-                self.entries[i].id,
-            ));
-            let handle = self.entries[i].running.clone();
-            let mut running = handle.borrow_mut();
-            if let Some(observer) = running
-                .pending_association()
-                .map(|association| Observer(association.clone()))
-            {
-                if observations >= self.limits.observations
-                    || deliveries >= self.limits.deliveries
-                {
-                    host.state.borrow_mut().active_scope = None;
-                    continue;
-                }
-                observations += 1;
-                match running.pending_answer(host, &observer) {
-                    Ok(Some(result)) => {
-                        running.answer(result).or_else(|e| abort(host, e))?;
-                        deliveries += 1;
-                    }
-                    Ok(None) => {
-                        host.state.borrow_mut().active_scope = None;
-                        continue;
-                    }
-                    Err(_) => {
-                        drop(running);
-                        host.state.borrow_mut().active_scope = None;
-                        self.entries[i].requested = Some(Cause::ScopeExit);
-                        self.checkpoint(i);
-                        continue;
-                    }
-                }
-            }
-            #[cfg(feature = "data")]
-            {
-                let metadata = match &running.pending {
-                    Some(Pending::Metadata(pending)) => Some(pending.0.clone()),
-                    _ => None,
-                };
-                if let Some(cell) = metadata {
-                    if observations >= self.limits.observations
-                        || deliveries >= self.limits.deliveries
-                        || cell.borrow().queued.is_none()
-                    {
-                        host.state.borrow_mut().active_scope = None;
-                        continue;
-                    }
-                    let reply =
-                        cell.borrow_mut().queued.take().expect("queued reply");
-                    observations += 1;
-                    let result = running.finish_metadata(host, &reply);
-                    drop(reply);
-                    running.answer(result).or_else(|e| abort(host, e))?;
-                    deliveries += 1;
-                }
-            }
-            // A deferred request stays owed and undispatched: the next
-            // `next_stop` reports it again without stepping.
-            let stop = running.machine.next_stop(RunLimits::default()).unwrap();
-            stops += 1;
-            drop(running);
-            self.checkpoint(i);
-            if self.entries[i].end.is_some() {
-                host.state.borrow_mut().active_scope = None;
-                continue;
-            }
-            let mut running = handle.borrow_mut();
-            let mut end = None;
-            match stop {
-                Stop::Before(node) | Stop::After(node, _) => {
-                    let view = running.machine.view().expect("begun run");
-                    let node = &view.tables().nodes[node];
-                    self.entries[i].site = Site {
-                        source: running.source.clone(),
-                        namespace: node.namespace,
-                        span: node.span,
-                    };
-                }
-                Stop::Request(request) => {
-                    let class = match &request {
-                        Request::Call {
-                            declaration,
-                            arguments,
-                            ..
-                        } => {
-                            let view =
-                                running.machine.view().expect("begun run");
-                            let tables = view.tables();
-                            let declaration =
-                                &tables.declarations[*declaration];
-                            Op::lookup(
-                                &tables.namespaces[declaration.namespace],
-                                &declaration.label,
-                            )
-                            .map_or(
-                                Class::Inline,
-                                |op| {
-                                    if op == Op::Time(TimeOp::Sleep)
-                                        && arguments.as_slice()
-                                            == [Value::Int(0)]
-                                    {
-                                        Class::Delivery
-                                    } else {
-                                        op.class()
-                                    }
-                                },
-                            )
-                        }
-                        Request::File { .. } => Class::Inline,
-                    };
-                    let deferred = (class == Class::Attempt
-                        && host.state.borrow().pass_attempts == Some(0))
-                        || (class == Class::Delivery
-                            && deliveries >= self.limits.deliveries);
-                    if !deferred {
-                        match running.dispatch(host, request) {
-                            Route::Pending(_) => {}
-                            #[cfg(feature = "data")]
-                            Route::Metadata(_) => {}
-                            Route::Reply(result) => running
-                                .answer(result.map_err(|e| format!("{e:?}")))
-                                .or_else(|e| abort(host, e))?,
-                            Route::Encoded(result) => {
-                                running
-                                    .answer(result)
-                                    .or_else(|e| abort(host, e))?;
-                                if class != Class::Attempt {
-                                    deliveries += 1;
-                                }
-                            }
-                        }
-                    }
-                }
-                Stop::Done(result) => {
-                    end = Some(match result {
-                        Ok(value) => TaskEnd::Computed {
-                            value,
-                            site: self.entries[i].site.clone(),
-                        },
-                        Err(fault) => TaskEnd::Fault {
-                            fault,
-                            source: running.source.clone(),
-                        },
-                    });
-                }
-            }
-            drop(running);
-            host.state.borrow_mut().active_scope = None;
-            if let Some(end) = end {
-                self.publish_task(i, end);
-            }
+            self.drive_task(host, i, &mut pass)?;
         }
         if count > 0 {
             self.cursor = (self.cursor + 1) % count;
@@ -660,6 +534,209 @@ impl Scope {
         host.state.borrow_mut().pass_attempts = None;
         Ok(())
     }
+
+    fn drive_task(
+        &mut self,
+        host: &Host,
+        i: usize,
+        pass: &mut Pass,
+    ) -> Result<(), Refusal> {
+        self.checkpoint(i);
+        if self.entries[i].end.is_some() || pass.stops >= self.limits.stops {
+            return Ok(());
+        }
+        let deadline = self.entries[i].deadline.clone();
+        host.state.borrow_mut().active_scope = Some((
+            self.id,
+            self.caller.local.clone(),
+            deadline,
+            self.entries[i].id,
+        ));
+        let handle = self.entries[i].running.clone();
+        let running = handle.borrow_mut();
+        let Some(running) = self.deliver_pending(host, i, running, pass)?
+        else {
+            return Ok(());
+        };
+        #[cfg(feature = "data")]
+        let Some(running) = self.deliver_metadata(host, running, pass)?
+        else {
+            return Ok(());
+        };
+        let mut running = running;
+        // A deferred request stays owed and undispatched: the next
+        // `next_stop` reports it again without stepping.
+        let stop = running.machine.next_stop(RunLimits::default()).unwrap();
+        pass.stops += 1;
+        drop(running);
+        self.checkpoint(i);
+        if self.entries[i].end.is_some() {
+            host.state.borrow_mut().active_scope = None;
+            return Ok(());
+        }
+        let mut running = handle.borrow_mut();
+        let mut end = None;
+        match stop {
+            Stop::Before(node) | Stop::After(node, _) => {
+                let view = running.machine.view().expect("begun run");
+                let node = &view.tables().nodes[node];
+                self.entries[i].site = Site {
+                    source: running.source.clone(),
+                    namespace: node.namespace,
+                    span: node.span,
+                };
+            }
+            Stop::Request(request) => {
+                self.dispatch_request(host, &mut running, request, pass)?;
+            }
+            Stop::Done(result) => {
+                end = Some(match result {
+                    Ok(value) => TaskEnd::Computed {
+                        value,
+                        site: self.entries[i].site.clone(),
+                    },
+                    Err(fault) => TaskEnd::Fault {
+                        fault,
+                        source: running.source.clone(),
+                    },
+                });
+            }
+        }
+        drop(running);
+        host.state.borrow_mut().active_scope = None;
+        if let Some(end) = end {
+            self.publish_task(i, end);
+        }
+        Ok(())
+    }
+
+    fn deliver_pending<'a>(
+        &mut self,
+        host: &Host,
+        i: usize,
+        mut running: RefMut<'a, Running>,
+        pass: &mut Pass,
+    ) -> Result<Option<RefMut<'a, Running>>, Refusal> {
+        if let Some(observer) = running
+            .pending_association()
+            .map(|association| Observer(association.clone()))
+        {
+            if pass.observations >= self.limits.observations
+                || pass.deliveries >= self.limits.deliveries
+            {
+                host.state.borrow_mut().active_scope = None;
+                return Ok(None);
+            }
+            pass.observations += 1;
+            match running.pending_answer(host, &observer) {
+                Ok(Some(result)) => {
+                    running.answer(result).or_else(|e| abort(host, e))?;
+                    pass.deliveries += 1;
+                }
+                Ok(None) => {
+                    host.state.borrow_mut().active_scope = None;
+                    return Ok(None);
+                }
+                Err(_) => {
+                    drop(running);
+                    host.state.borrow_mut().active_scope = None;
+                    self.entries[i].requested = Some(Cause::ScopeExit);
+                    self.checkpoint(i);
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(running))
+    }
+
+    #[cfg(feature = "data")]
+    fn deliver_metadata<'a>(
+        &self,
+        host: &Host,
+        mut running: RefMut<'a, Running>,
+        pass: &mut Pass,
+    ) -> Result<Option<RefMut<'a, Running>>, Refusal> {
+        let metadata = match &running.pending {
+            Some(Pending::Metadata(pending)) => Some(pending.0.clone()),
+            _ => None,
+        };
+        if let Some(cell) = metadata {
+            if pass.observations >= self.limits.observations
+                || pass.deliveries >= self.limits.deliveries
+                || cell.borrow().queued.is_none()
+            {
+                host.state.borrow_mut().active_scope = None;
+                return Ok(None);
+            }
+            let reply = cell.borrow_mut().queued.take().expect("queued reply");
+            pass.observations += 1;
+            let result = running.finish_metadata(host, &reply);
+            drop(reply);
+            running.answer(result).or_else(|e| abort(host, e))?;
+            pass.deliveries += 1;
+        }
+        Ok(Some(running))
+    }
+
+    fn request_class(running: &Running, request: &Request) -> Class {
+        match request {
+            Request::Call {
+                declaration,
+                arguments,
+                ..
+            } => {
+                let view = running.machine.view().expect("begun run");
+                let tables = view.tables();
+                let declaration = &tables.declarations[*declaration];
+                Op::lookup(
+                    &tables.namespaces[declaration.namespace],
+                    &declaration.label,
+                )
+                .map_or(Class::Inline, |op| {
+                    if op == Op::Time(TimeOp::Sleep)
+                        && arguments.as_slice() == [Value::Int(0)]
+                    {
+                        Class::Delivery
+                    } else {
+                        op.class()
+                    }
+                })
+            }
+            Request::File { .. } => Class::Inline,
+        }
+    }
+
+    fn dispatch_request(
+        &self,
+        host: &Host,
+        running: &mut Running,
+        request: Request,
+        pass: &mut Pass,
+    ) -> Result<(), Refusal> {
+        let class = Self::request_class(running, &request);
+        let deferred = (class == Class::Attempt
+            && host.state.borrow().pass_attempts == Some(0))
+            || (class == Class::Delivery
+                && pass.deliveries >= self.limits.deliveries);
+        if !deferred {
+            match running.dispatch(host, request) {
+                Route::Pending(_) => {}
+                #[cfg(feature = "data")]
+                Route::Metadata(_) => {}
+                Route::Reply(result) => running
+                    .answer(result.map_err(|e| format!("{e:?}")))
+                    .or_else(|e| abort(host, e))?,
+                Route::Encoded(result) => {
+                    running.answer(result).or_else(|e| abort(host, e))?;
+                    if class != Class::Attempt {
+                        pass.deliveries += 1;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Classify only this original checked task's stored Prelude `Result::Err`.
     pub fn report_err(
         &mut self,

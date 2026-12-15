@@ -1,9 +1,10 @@
 use super::super::*;
 use super::support::*;
 use crate::work::{Context, Host, Progress};
+use fipe_value::value::Value;
 use std::{
     sync::{
-        atomic::AtomicBool,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},

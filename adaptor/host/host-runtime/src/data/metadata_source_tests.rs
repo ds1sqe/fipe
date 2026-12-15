@@ -1,3 +1,12 @@
+// Short names track Context, checked code, execution and metadata ticket.
+// Each test keeps the complete source-association scenario together.
+#![allow(clippy::many_single_char_names)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "each test keeps the complete source-association scenario together"
+)]
+
+use super::metadata::{declared_length, MetadataError, SchemaPayload};
 use super::*;
 use crate::work::{Context, Host, Progress};
 use fipe_admit::admit::{CheckedMachine, CheckedSession};
@@ -17,8 +26,8 @@ use fipe_semantic::{
     decl::{Declarations, Kind},
     resolve::Origin,
 };
-use fipe_value::value;
-use std::rc::Rc;
+use fipe_value::value::{self, Value};
+use std::{mem::size_of, rc::Rc};
 
 #[test]
 fn delayed_reorder_bytes_and_matching_poison_leave_no_result_entry() {

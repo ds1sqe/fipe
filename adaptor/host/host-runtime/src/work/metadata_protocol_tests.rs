@@ -1,3 +1,7 @@
+// Short names track record, Context, Host, execution and request. Each
+// test keeps one complete metadata protocol scenario together.
+#![allow(clippy::many_single_char_names)]
+
 use super::*;
 use crate::data::{DataGrants, DataLimits, MetadataError, SharedRecord};
 use fipe_value::value;

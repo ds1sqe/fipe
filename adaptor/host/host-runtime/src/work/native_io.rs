@@ -1,12 +1,12 @@
 //! Native endpoints, read jobs and publication.
 use super::operations::{Completion, Job, Work, WorkKind, LIMIT};
 use super::{
-    io, Book, Cancel, Charge, Control, Dimension, Drive, Host, Ledger, Rc,
-    RefCell, Refusal, Site, Snapshot, State, Status, Terminal, Timing, Value,
-    Weak, WorkOutcome,
+    io, Book, Cancel, Charge, Control, Deadline, Dimension, Drive, Host,
+    Ledger, Rc, RefCell, Refusal, Site, Snapshot, State, Status, Terminal,
+    Timing, Value, Weak, WorkOutcome,
 };
 pub use crate::buffer::Buffer;
-use crate::buffer::View;
+use crate::buffer::{Lease, View};
 use crate::{Owner, Ownership, ReadJob};
 use fipe_value::value::resource::ResourceType;
 use std::{io::Read, os::unix::net::UnixStream, path::PathBuf};
@@ -465,7 +465,6 @@ impl State {
         self.start_into(value, file, witness, site, None)
     }
     // One admission sequence: each refusal comes before the first effect.
-    #[allow(clippy::too_many_lines)]
     #[cfg_attr(not(feature = "runner"), expect(dead_code))]
     pub(super) fn start_into(
         &mut self,
@@ -475,6 +474,68 @@ impl State {
         site: Site,
         view: Option<&Value>,
     ) -> Result<Value, Refusal> {
+        let (i, view_index, id, deadline) =
+            self.admit_read(value, file, view)?;
+        let admitted = self.clock.now();
+        let lease = self.read_lease(view_index, file)?;
+        let len =
+            view_index.map_or(3, |i| self.native.views[i].view.len) as u64;
+        let mut charge = self.reserve_read(file, len)?;
+        let kind = WorkKind::Read(ReadWork {
+            witness: witness.clone(),
+            endpoint: i,
+            attempt_quantum: self
+                .active_scope
+                .as_ref()
+                .map_or(LIMIT, |s| Ledger::limits(&s.1).attempts),
+        });
+        self.enter_operation(
+            id,
+            site,
+            kind,
+            Timing {
+                admitted,
+                deadline,
+                checkpoint: None,
+            },
+        );
+        if self.native.fail_setup {
+            self.native.fail_setup = false;
+            self.operations.works.pop();
+            return Err(Refusal::Setup);
+        }
+        let endpoint = &mut self.native.endpoints[i];
+        let job = Self::begin_read_job(endpoint, lease);
+        let job = match job {
+            Ok(job) => job,
+            Err(error) => {
+                self.operations.works.pop();
+                return Err(error);
+            }
+        };
+        if let Some(charge) = &mut charge {
+            charge.commit(Dimension::HandoffBytes, len);
+        }
+        self.operations.works.last_mut().unwrap().charge = charge;
+        self.operations.next = id;
+        if let Some(left) = self.pass_attempts.as_mut() {
+            *left -= 1;
+        }
+        endpoint.busy = true;
+        let index = self.operations.works.len() - 1;
+        if self.pass_attempts.is_some() {
+            self.operations.pass_started[index] = true;
+        }
+        self.start_read_job(i, index, job);
+        Ok(self.key(witness, id))
+    }
+
+    fn admit_read(
+        &self,
+        value: &Value,
+        file: bool,
+        view: Option<&Value>,
+    ) -> Result<(usize, Option<usize>, u64, Option<Deadline>), Refusal> {
         let (slot, ty) = self.identity(value)?;
         let i = usize::try_from(slot).map_err(|_| Refusal::Key)?;
         let endpoint = self.native.endpoints.get(i).ok_or(Refusal::Key)?;
@@ -515,7 +576,14 @@ impl State {
                 return Err(Refusal::Closed);
             }
         }
-        let admitted = self.clock.now();
+        Ok((i, view_index, id, deadline))
+    }
+
+    fn read_lease(
+        &self,
+        view_index: Option<usize>,
+        file: bool,
+    ) -> Result<Option<Lease>, Refusal> {
         let lease = match view_index {
             Some(i) => Some(self.native.views[i].view.lease()?),
             None if file && self.budget.is_some() => {
@@ -537,9 +605,15 @@ impl State {
             }
             None => None,
         };
-        let len =
-            view_index.map_or(3, |i| self.native.views[i].view.len) as u64;
-        let mut charge = self
+        Ok(lease)
+    }
+
+    fn reserve_read(
+        &self,
+        file: bool,
+        len: u64,
+    ) -> Result<Option<Charge>, Refusal> {
+        Ok(self
             .budget
             .as_ref()
             .map(|global| {
@@ -559,32 +633,14 @@ impl State {
                     ],
                 )
             })
-            .transpose()?;
-        let kind = WorkKind::Read(ReadWork {
-            witness: witness.clone(),
-            endpoint: i,
-            attempt_quantum: self
-                .active_scope
-                .as_ref()
-                .map_or(LIMIT, |s| Ledger::limits(&s.1).attempts),
-        });
-        self.enter_operation(
-            id,
-            site,
-            kind,
-            Timing {
-                admitted,
-                deadline,
-                checkpoint: None,
-            },
-        );
-        if self.native.fail_setup {
-            self.native.fail_setup = false;
-            self.operations.works.pop();
-            return Err(Refusal::Setup);
-        }
-        let endpoint = &mut self.native.endpoints[i];
-        let job = match &mut endpoint.provider {
+            .transpose()?)
+    }
+
+    fn begin_read_job(
+        endpoint: &mut Endpoint,
+        lease: Option<Lease>,
+    ) -> Result<NativeJob, Refusal> {
+        match &mut endpoint.provider {
             Provider::File { owner, .. } => {
                 let alias = owner.alias().unwrap();
                 lease
@@ -599,27 +655,10 @@ impl State {
                 stream: stream.take().expect("idle endpoint"),
                 bytes: [0; 3],
             }),
-        };
-        let job = match job {
-            Ok(job) => job,
-            Err(error) => {
-                self.operations.works.pop();
-                return Err(error);
-            }
-        };
-        if let Some(charge) = &mut charge {
-            charge.commit(Dimension::HandoffBytes, len);
         }
-        self.operations.works.last_mut().unwrap().charge = charge;
-        self.operations.next = id;
-        if let Some(left) = self.pass_attempts.as_mut() {
-            *left -= 1;
-        }
-        endpoint.busy = true;
-        let index = self.operations.works.len() - 1;
-        if self.pass_attempts.is_some() {
-            self.operations.pass_started[index] = true;
-        }
+    }
+
+    fn start_read_job(&mut self, i: usize, index: usize, job: NativeJob) {
         match job {
             NativeJob::Stream {
                 mut stream,
@@ -630,7 +669,8 @@ impl State {
                         Some(Job::Read(NativeJob::Stream { stream, bytes }));
                 }
                 result => {
-                    endpoint.provider = Provider::Stream(Some(stream));
+                    self.native.endpoints[i].provider =
+                        Provider::Stream(Some(stream));
                     self.publish_completion(
                         index,
                         Completion::Read(
@@ -647,7 +687,6 @@ impl State {
         }
         let work = &mut self.operations.works[index];
         work.set_physical(work.job.is_some());
-        Ok(self.key(witness, id))
     }
 }
 impl Host {

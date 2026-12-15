@@ -501,15 +501,9 @@ use operations::Control;
 mod state;
 use state::State;
 
-// Short names track Context, Host, streams and Work. Each test keeps
-// one complete Work protocol scenario and its assertions together.
-#[allow(clippy::many_single_char_names, clippy::too_many_lines)]
 #[cfg(all(test, feature = "native-io", feature = "runner"))]
 mod tests;
 
-// Short names track record, Context, Host, execution and request. Each
-// test keeps one complete metadata protocol scenario together.
-#[allow(clippy::many_single_char_names, clippy::too_many_lines)]
 #[cfg(all(test, feature = "data", feature = "runner"))]
 mod metadata_protocol_tests;
 

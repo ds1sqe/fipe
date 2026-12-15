@@ -1,3 +1,7 @@
+// Short names track Context, Host, streams and Work. Each test keeps
+// one complete Work protocol scenario and its assertions together.
+#![allow(clippy::many_single_char_names)]
+
 use super::*;
 use crate::work::interface::Machine;
 use fipe_base::meter::{RunError, RunLimits};

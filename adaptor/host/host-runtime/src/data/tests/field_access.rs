@@ -1,7 +1,13 @@
+use super::super::metadata::SchemaPayload;
+use super::super::operation::integer;
+use super::super::registry::FieldEntry;
 use super::super::*;
 use super::support::*;
 use crate::work::{Context, Host};
+use fipe_value::value::Value;
 use std::{
+    mem::size_of,
+    rc::Rc,
     sync::mpsc::{self, Sender},
     thread::{self, JoinHandle},
 };

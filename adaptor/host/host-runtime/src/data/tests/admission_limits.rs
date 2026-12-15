@@ -1,6 +1,9 @@
+use super::super::metadata::SchemaPayload;
+use super::super::registry::Registry;
 use super::super::*;
 use super::support::*;
 use crate::work::{Context, Host};
+use std::{mem::size_of, sync::atomic::Ordering};
 
 #[test]
 fn every_provider_dimension_and_ancillary_ceiling_has_exact_and_refused_admission(
