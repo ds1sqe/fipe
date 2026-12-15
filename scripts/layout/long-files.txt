@@ -1,5 +1,4 @@
 1097 adaptor/host/host-runtime/tests/engine_clock.rs
-1642 adaptor/host/host/tests/admission_transfer.rs
 5627 backend/codegen-x64-elf/tests/equivalence.rs
 1944 client/fipe/tests/cli.rs
 4197 client/repl-core/tests/repl.rs

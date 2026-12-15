@@ -1,0 +1,179 @@
+//! Captured closures, resource exclusions and limits on captured values.
+
+use super::*;
+
+#[test]
+fn captured_text_closure_returns_worker_result_on_destination_thread() {
+    let packet = std::thread::spawn(|| {
+        let mut source = session();
+        let code = code(&mut source, "make: String -> (String -> String) = greeting => (suffix => greeting | concat suffix)\nmake \"hello\"");
+        let mut machine = CheckedMachine::new(offers(), None);
+        let result = machine.run(&code, RunLimits::default()).unwrap();
+        assert!(matches!(result, Outcome::Done(Ok(Value::Function(_)))));
+        let root = machine.retain_result().unwrap();
+        machine.export(&root, TransferLimits::default()).unwrap()
+    }).join().unwrap();
+    std::thread::spawn(move || {
+        let (mut machine, root) = unwrap_import(CheckedMachine::import(packet, offers(), None, TransferLimits::default()));
+        assert!(matches!(machine.run_root(&root, Some(Value::text(" worker")), RunLimits::default()).unwrap(), Outcome::Done(Ok(Value::Text(text))) if &*text == "hello worker"));
+    }).join().unwrap();
+}
+
+#[test]
+fn nested_resources_refuse_but_unrelated_affine_globals_are_omitted() {
+    const SIGNATURE: &str = "pub type resource File\npub open: () -> File";
+    let calls = Rc::new(Cell::new(0));
+    let domain = value::resource::ResourceDomain::new();
+    let checked_declarations =
+        CheckedDeclarations::check(&header(SIGNATURE), &[], Limits::default())
+            .unwrap();
+    let selector = checked_declarations
+        .members()
+        .iter()
+        .position(|member| member.member.name == "open")
+        .unwrap();
+    let seen = Rc::clone(&calls);
+    let offer = Offer::new(
+        checked_declarations.declaration(selector).unwrap(),
+        Transport::Value,
+        move |&mut (), mut call: HostCall<'_>| {
+            seen.set(seen.get() + 1);
+            let ty = call.pending_resource_type().unwrap();
+            Reply::Value(Ok(domain.issue(&ty, Rc::from(&b"owned-file"[..]))))
+        },
+    );
+    let source_offers = Rc::new(
+        Offers::new(checked_declarations, vec![offer], OfferLimits::default())
+            .unwrap(),
+    );
+    let mut source = CheckedSession::new(
+        header(SIGNATURE),
+        check::Options::default(),
+        Limits::default(),
+        ProducerLimits::default(),
+    )
+    .unwrap();
+    let mut machine = CheckedMachine::new(source_offers, None);
+    let first = code(&mut source, "use io\nowned = io.open ()\nowned");
+    assert!(matches!(
+        machine.run(&first, RunLimits::default()).unwrap(),
+        Outcome::Request(_)
+    ));
+    assert_eq!(calls.get(), 0);
+    let (call, reply) = machine
+        .dispatch(&mut (), RunLimits::default())
+        .unwrap()
+        .into_parts();
+    assert!(matches!(
+        machine.reply(&call, reply, RunLimits::default()).unwrap(),
+        Outcome::Done(Ok(Value::Resource(_)))
+    ));
+    assert_eq!(calls.get(), 1);
+    calls.set(0);
+    let limits = TransferLimits {
+        allocations: 256 * 1024 * 1024,
+        ..TransferLimits::default()
+    };
+    for text in [
+        "nested = [[owned]]\nnested",
+        "make = captured => (_ => captured)\nmake owned",
+    ] {
+        let code = code(&mut source, text);
+        assert!(matches!(
+            machine.run(&code, RunLimits::default()).unwrap(),
+            Outcome::Done(Ok(_))
+        ));
+        let root = machine.retain_result().unwrap();
+        assert!(matches!(
+            machine.export(&root, limits),
+            Err(TransferError::Affinity { .. })
+        ));
+        assert_eq!(calls.get(), 0, "refusal cannot call the issuer");
+    }
+    let code = code(&mut source, "pure: Integer -> Integer = n => n + 1\npure");
+    let _ = machine.run(&code, RunLimits::default()).unwrap();
+    let root = machine.retain_result().unwrap();
+    let packet = machine.export(&root, limits).unwrap();
+    let (destination, _root) =
+        unwrap_import(CheckedMachine::import(packet, offers(), None, limits));
+    assert!(
+        destination
+            .globals()
+            .all(|(_, value)| !matches!(value, Value::Resource(_))),
+        "omitted resources are unavailable"
+    );
+    assert_eq!(calls.get(), 0);
+}
+
+#[test]
+fn host_nonfinite_values_refuse_both_captured_and_data_exports() {
+    for (ty, value) in [
+        ("F32", Value::F32(f32::NAN)),
+        ("F32", Value::F32(f32::INFINITY)),
+        ("F64", Value::F64(f64::NAN)),
+        ("F64", Value::F64(f64::NEG_INFINITY)),
+    ] {
+        let mut source = session();
+        let code = code(
+            &mut source,
+            &format!("hold: {ty} -> (Integer -> {ty}) = x => (n => x)\nhold"),
+        );
+        let mut machine = CheckedMachine::new(offers(), None);
+        let _ = machine.run(&code, RunLimits::default()).unwrap();
+        let hold = machine.retain_result().unwrap();
+        let outcome = machine
+            .run_root(&hold, Some(value), RunLimits::default())
+            .unwrap();
+        assert!(matches!(&outcome, Outcome::Done(Ok(Value::Function(_)))));
+        let captured = machine.retain_result().unwrap();
+        drop(outcome);
+        assert!(matches!(
+            machine.export(&captured, TransferLimits::default()),
+            Err(TransferError::InvalidPacket { .. })
+        ));
+        let outcome = machine
+            .run_root(&captured, Some(Value::Int(0)), RunLimits::default())
+            .unwrap();
+        assert!(
+            matches!(&outcome, Outcome::Done(Ok(Value::F32(value))) if !value.is_finite())
+                || matches!(&outcome, Outcome::Done(Ok(Value::F64(value))) if !value.is_finite())
+        );
+        let data = machine.retain_result().unwrap();
+        assert!(matches!(
+            machine.export(&data, TransferLimits::default()),
+            Err(TransferError::InvalidPacket { .. })
+        ));
+    }
+}
+
+#[test]
+fn distinct_text_captures_fit_the_default_work_limit() {
+    let mut source = session();
+    let code = code(
+        &mut source,
+        "hold: Vec<String> -> (Integer -> Vec<String>) = xs => (n => xs)\nhold",
+    );
+    let mut machine = CheckedMachine::new(offers(), None);
+    let _ = machine.run(&code, RunLimits::default()).unwrap();
+    let hold = machine.retain_result().unwrap();
+    let values = Value::seq(
+        (0..10_000)
+            .map(|index| Value::text(&index.to_string()))
+            .collect(),
+    );
+    let outcome = machine
+        .run_root(&hold, Some(values), RunLimits::default())
+        .unwrap();
+    assert!(matches!(&outcome, Outcome::Done(Ok(Value::Function(_)))));
+    let root = machine.retain_result().unwrap();
+    let packet = machine
+        .export(
+            &root,
+            TransferLimits {
+                allocations: 16 * 1024 * 1024 * 1024,
+                ..TransferLimits::default()
+            },
+        )
+        .unwrap();
+    assert!(packet.charges().run.work < TransferLimits::default().run.work);
+}
