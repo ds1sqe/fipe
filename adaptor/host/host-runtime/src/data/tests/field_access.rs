@@ -3,8 +3,8 @@ use super::super::operation::integer;
 use super::super::registry::FieldEntry;
 use super::super::*;
 use super::support::*;
-use crate::work::{Context, Host};
-use fipe_value::value::Value;
+use crate::work::{Context, DataOp, Host, Site};
+use fipe_value::value::{resource::ResourceType, Value};
 use std::{
     mem::size_of,
     rc::Rc,
@@ -31,6 +31,98 @@ fn get_uses_read_rights_without_atomic_authority() {
         "Denied",
     );
     assert_eq!(provider.status().unwrap().successful_reads(), 1);
+}
+
+fn site() -> Site {
+    Site {
+        source: "test".into(),
+        namespace: 0,
+        span: fipe_base::token::Span::default(),
+    }
+}
+
+// Obtain genuine witnesses from the checked host, then use a local
+// registry so the tests can inspect key allocation on refusal.
+fn record_registry(
+    provider: &SharedRecord,
+    grants: DataGrants,
+) -> (Registry, Value, ResourceType) {
+    let (_, _, mut context, mut host) = setup(DataLimits::default());
+    let mut witness = |source| {
+        let Value::Resource(resource) = run(&mut context, &mut host, source)
+        else {
+            panic!("expected a checked resource")
+        };
+        resource.resource_type().clone()
+    };
+    let record = witness("data.record \"r\"");
+    let field = witness("data.field (data.record \"r\") \"counter\"");
+    let mut registry = Registry::default();
+    registry
+        .register("r", provider.attach(grants).unwrap().0, false)
+        .unwrap();
+    let key = registry
+        .prepare(DataOp::Record, &[Value::text("r")], Some(record), site())
+        .unwrap()
+        .run()
+        .unwrap();
+    (registry, key, field)
+}
+
+#[test]
+fn prepare_checks_schema_access_before_field_name_and_witness() {
+    let provider = SharedRecord::new([2, 7], DataLimits::default()).unwrap();
+    let grants = DataGrants {
+        schema: false,
+        ..full()
+    };
+    let (mut registry, record, _) = record_registry(&provider, grants);
+    let before = provider.status().unwrap();
+    let next = registry.next;
+    let args = [record, Value::text("unknown")];
+    assert_eq!(
+        registry.prepare(DataOp::Field, &args, None, site()).err(),
+        Some(DataError::Denied)
+    );
+    assert_eq!(registry.next, next);
+    assert!(registry.fields.is_empty());
+    assert_eq!(provider.status().unwrap(), before);
+}
+
+#[test]
+fn capture_metadata_checks_field_witness_before_stale_revision() {
+    let provider = SharedRecord::new([2, 7], DataLimits::default()).unwrap();
+    let (mut registry, record, field_type) = record_registry(&provider, full());
+    let (_, record_type) = registry.decode(&record, 0).unwrap();
+    let key = registry
+        .prepare(
+            DataOp::Field,
+            &[record, Value::text("counter")],
+            Some(field_type.clone()),
+            site(),
+        )
+        .unwrap()
+        .run()
+        .unwrap();
+    provider.reorder(FieldOrder::TagCounter).unwrap();
+    let before = provider.status().unwrap();
+    let next = registry.next;
+    for (witness, expected) in [
+        (record_type, DataError::Type),
+        (field_type, DataError::Stale),
+    ] {
+        assert_eq!(
+            registry
+                .capture_metadata(MetadataKind::Field, &key, witness, site())
+                .err(),
+            Some(expected)
+        );
+        assert_eq!(registry.next, next);
+        assert_eq!(registry.fields.len(), 1);
+        assert!(registry.schemas.is_empty());
+        assert!(registry.reservations.is_empty());
+        assert_eq!(provider.status().unwrap(), before);
+    }
 }
 
 #[test]
