@@ -1,12 +1,21 @@
 # Portable codecs
 
-The `library::json::SOURCES`, `library::yaml::SOURCES` and
-`library::csv::SOURCES` profiles each select three ordinary source modules.
-`library::codec::SOURCES` selects five: `std`, `std.codec` and the three
-independent leaves. Import `std.codec.json`, `std.codec.yaml` or
-`std.codec.csv`; aliases retain the original nominal type identities. The
-existing default path-and-JSON profile remains four modules. Do not concatenate
-profiles with their own `std` facades.
+| Profile | Modules |
+| --- | ---: |
+| `library::csv::SOURCES` | 7 |
+| `library::json::SOURCES` | 3 |
+| `library::yaml::SOURCES` | 3 |
+| `library::codec::SOURCES` (all three) | 9 |
+| `library::SOURCES` (path and JSON) | 4 |
+
+Import `std.codec.csv`, `std.codec.json` or `std.codec.yaml`. Each profile
+uses the same defining sources for its types, so aliases keep their identity.
+Prepare one profile at a time. Each supplies its own `std` facade.
+
+The shared sources `csv_types`
+can also be imported directly where supplied. Avoid these names in application
+sources and Host declarations. Types re-exported from a `_types` source may
+appear under that name in diagnostics.
 
 All operations consume supplied memory and return typed results. They require
 no filesystem, network, FFI or Host operation. A caller-provided conversion

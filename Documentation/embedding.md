@@ -527,11 +527,11 @@ an allocator ceiling, hardware execution or production throughput.
 
 ### Portable CSV, YAML and combined codec profiles
 
-`library::csv::SOURCES` and `library::yaml::SOURCES` are independent
-three-module profiles; `library::codec::SOURCES` provides one five-module
-facade for JSON, YAML and CSV, preserving the canonical JSON type identity.
-The default path-and-JSON profile remains unchanged. Prepare a selected root
-with the same `library::prepare` API; do not concatenate profile facades.
+`library::csv::SOURCES` selects 7 modules and `library::yaml::SOURCES` selects
+3. The 9 modules in `library::codec::SOURCES` provide JSON, YAML and CSV
+under one `std` facade. JSON types have the same identity as in the
+4-module default path-and-JSON profile. Use `library::prepare` with one
+profile at a time. See the [codec profiles](codecs.md) for shared source names.
 
 These are ordinary source parsers over supplied UTF8 memory. YAML has its own
 Document AST and CSV its own Row/Table, explicit delimiter/header/newline

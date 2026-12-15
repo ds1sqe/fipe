@@ -1,0 +1,265 @@
+## Validate CSV tables and render quoted fields within bounds.
+
+use csv_types.[Row, Table, NoHeader, FirstRow, LF, Options, Reason, InvalidDialect, MissingHeader, EmptyHeader, DuplicateHeader, RaggedRow, OutputLimit, RowLimit, FieldLimit, FieldBytesLimit, WorkLimit, InvalidValue, Step, DataRow, Column, Field, EncodeLimits, EncodeError, valid_delimiter]
+
+type CState {
+    work:   Natural,
+    size:   Natural,
+    rows:   Natural,
+    fields: Natural
+}
+cerror:
+    Reason ->                               Vec<Step> ->                               EncodeError =
+    reason                                  path =>
+    EncodeError reason path Nothing
+cspend:
+    Natural ->            Vec<Step> ->            CState ->            Result<CState, EncodeError> =
+    n                     path                    s => {
+    if n > s.work {
+        Err (cerror WorkLimit path)
+    } else {
+        Ok (CState (s.work - n) s.size s.rows s.fields)
+    }
+}
+coutput:
+    Natural ->     EncodeLimits ->     Vec<Step> ->     CState ->     Result<CState, EncodeError> =
+    n              limits              path             s => {
+    if n > limits.output_bytes - s.size {
+        Err (cerror OutputLimit path)
+    }
+    else {
+        Ok s = cspend n path s
+        Ok (CState s.work (s.size + n) s.rows s.fields)
+    }
+}
+needs_quote:
+    U8 ->                                        String ->                                    Bool =
+    delimiter                                    text => {
+    if text == "" {
+        True
+    } else {
+        bytes text
+            | fold False (yes b =>
+                if b == delimiter {
+                    True
+                } else if b == 34 {
+                    True
+                } else if b == 13 {
+                    True
+                } else if b == 10 {
+                    True
+                } else if b >= 128 {
+                    True
+                } else {
+                    yes
+                })
+    }
+}
+## Validate manual tables and all bounds before emitting, with no terminal record separator.
+pub stringify:
+    Options ->           EncodeLimits ->           Table ->           Result<String, EncodeError> =
+    options              limits                    table => {
+    validate: Result<Natural, EncodeError> = {
+        if (valid_delimiter options.delimiter) == False {
+            Err (cerror InvalidDialect [])
+        }
+        else {
+            Ok (records, s) = table.header
+                                  | {
+                Nothing =>
+                    if options.header == FirstRow {
+                        Err (cerror MissingHeader [])
+                    } else {
+                        Ok (table.rows, CState limits.work 0 0 0)
+                    },
+                Just header =>
+                    if options.header == NoHeader {
+                        Err (cerror InvalidValue [Field "header"])
+                    } else if ((len table.rows) + 1) > limits.rows {
+                        path: Vec<Step> = if limits.rows == 0 {
+                            [Field "header"]
+                        } else {
+                            [DataRow (limits.rows - 1)]
+                        }
+                        Err (cerror RowLimit path)
+                    } else {
+                        Ok s = cspend (1 + (len table.rows)) [] (CState limits.work 0 0 0)
+                        prefix: Vec<Row> = [header]
+                        Ok (prefix ++ table.rows, s)
+                    }
+            }
+            record:
+                Natural ->        Natural ->        CState ->        Result<CState, EncodeError> =
+                i                 width             s => {
+                if i >= (len records) {
+                    Ok s
+                } else {
+                    header = options.header == FirstRow
+                                 && i == 0
+                    base: Vec<Step> = if header {
+                        [Field "header"]
+                    } else {
+                        [DataRow (i - (if options.header == FirstRow {
+                                        1
+                                    } else {
+                                        0
+                                    }))]
+                    }
+                    if s.rows >= limits.rows {
+                        Err (cerror RowLimit base)
+                    } else {
+                        r = nth i records
+                                | { Just r =>
+                                r, _ =>
+                                fault "CSV row index" }
+                        if (len r.fields) == 0 {
+                            Err (cerror (if header {
+                                        EmptyHeader
+                                    } else {
+                                        RaggedRow
+                                    }) (base ++ [Column 0]))
+                        }
+                        else if width != (len r.fields) {
+                            Err (cerror RaggedRow (base ++ [Column (if (len r.fields) < width {
+                                                len r.fields
+                                            } else {
+                                                width
+                                            })]))
+                        }
+                        else {
+                            field:
+                                Natural ->          CState ->          Result<CState, EncodeError> =
+                                k                   s => {
+                                if k >= (len r.fields) {
+                                    Ok s
+                                } else {
+                                    path = base ++ [Column k]
+                                    if s.fields >= limits.fields {
+                                        Err (cerror FieldLimit path)
+                                    } else {
+                                        text = nth k r.fields
+                                                   | { Just t =>
+                                                t, _ =>
+                                                fault "CSV field index" }
+                                        expansion = 4 * (len text)
+                                        Ok s = cspend expansion path s
+                                        bs = bytes text
+                                        if (len bs) > limits.field_bytes {
+                                            Err (cerror FieldBytesLimit path)
+                                        } else {
+                                            check:
+                                                Natural ->  CState ->  Result<CState, EncodeError> =
+                                                j           s => {
+                                                if j >= k {
+                                                    Ok s
+                                                } else {
+                                                    other = nth j r.fields
+                                                                | { Just t =>
+                                                            t, _ =>
+                                                            fault "CSV header index" }
+                                                    Ok s = cspend (1 + 4 * ((len text) + (len other))) path s
+                                                    if other == text {
+                                                        Err (cerror DuplicateHeader path)
+                                                    } else {
+                                                        check (j + 1) s
+                                                    }
+                                                }
+                                            }
+                                            Ok s = if header {
+                                                if text == "" {
+                                                    Err (cerror EmptyHeader path)
+                                                } else {
+                                                    check 0 s
+                                                }
+                                            } else {
+                                                Ok s
+                                            }
+                                            quotes = bs
+                                                         | fold 0 (n b =>
+                                                    n + (if b == 34 {
+                                                            1
+                                                        } else {
+                                                            0
+                                                        }))
+                                            size = (len bs) + quotes + (if needs_quote options.delimiter text {
+                                                    2
+                                                } else {
+                                                    0
+                                                }) + (if k == 0 {
+                                                    0
+                                                } else {
+                                                    1
+                                                })
+                                            Ok s = cspend (1 + (len bs) + quotes + size * size + size * 4) path s
+                                            Ok s = coutput size limits path s
+                                            field (k + 1) (CState s.work s.size s.rows (s.fields + 1))
+                                        }
+                                    }
+                                }
+                            }
+                            Ok s = field 0 s
+                            Ok s = if i == 0 {
+                                Ok s
+                            } else {
+                                coutput (if options.newline == LF {
+                                        1
+                                    } else {
+                                        2
+                                    }) limits base s
+                            }
+                            Ok s = cspend (s.size + (len records)) base s
+                            record (i + 1) width (CState s.work s.size (s.rows + 1) s.fields)
+                        }
+                    }
+                }
+            }
+            width = nth 0 records
+                        | { Just r =>
+                    len r.fields, _ =>
+                    0 }
+            if (len records) == 0 {
+                Ok s.work
+            } else {
+                Ok s = record 0 width s
+                Ok s.work
+            }
+        }
+    }
+    validate
+        | {
+        Err error =>
+            Err error,
+        Ok _ => {
+            separator = utf8 [options.delimiter]
+                            | { Ok t =>
+                    t, _ =>
+                    fault "CSV delimiter" }
+            quoted_field:
+                String ->                                                                   String =
+                text =>
+                if needs_quote options.delimiter text {
+                    "\"" ++ (join "\"\"" (split "\"" text)) ++ "\""
+                } else {
+                    text
+                }
+            render:
+                Row ->                                                                      String =
+                r =>
+                join separator (r.fields
+                                    | map quoted_field)
+            rendered = table.rows
+                           | map render
+            rendered = table.header
+                           | { Nothing =>
+                    rendered, Just h => {
+                    prefix: Vec<String> = [render h]
+                    prefix ++ rendered
+                } }
+            Ok (join (if options.newline == LF {
+                        "\n"
+                    } else {
+                        "\r\n"
+                    }) rendered)
+        }
+    }
+}
