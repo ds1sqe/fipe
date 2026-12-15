@@ -4,6 +4,7 @@ pub mod tables;
 use crate::hir::{
     self,
     owned::{Forest, Predicates},
+    Kind as K,
 };
 use crate::meter::{interface::Error, PrepareError, RunBound, RunMeter};
 use crate::value::typework;
@@ -314,36 +315,44 @@ impl Copier {
     }
 
     fn kind(&self, kind: &hir::Kind) -> Result<hir::Kind, RunBound> {
-        use hir::Kind as K;
         self.meter.nodes(1)?;
         Ok(match kind {
-            K::Local { .. }
-            | K::Capture { .. }
-            | K::Definition { .. }
-            | K::Declared(_)
-            | K::Derived { .. }
-            | K::Dispatch { .. } => self.reference_kind(kind)?,
-            K::Literal { .. }
-            | K::Construct { .. }
-            | K::Constructor { .. }
-            | K::Ordering { .. }
-            | K::Field { .. }
-            | K::Tuple(_)
-            | K::Array(_)
-            | K::Repeat { .. } => self.construction_kind(kind)?,
-            K::Timing { .. }
-            | K::If { .. }
-            | K::Block(_)
-            | K::Bind { .. }
-            | K::With { .. }
-            | K::Lift { .. }
-            | K::Pipe { .. }
-            | K::Marked { .. }
-            | K::Or { .. }
-            | K::And { .. }
-            | K::Enter { .. } => self.control_kind(kind)?,
-            K::Convert { .. } | K::Cast { .. } | K::Pack { .. } => {
-                self.conversion_kind(kind)?
+            K::Timing { phase, value } => Self::timing(*phase, *value),
+            K::Convert {
+                callee,
+                mode,
+                from,
+                to,
+                parameter,
+                target,
+            } => self.convert(*callee, *mode, from, to, parameter, target)?,
+            K::Literal { form, reader } => self.literal(form, *reader)?,
+            K::Local { slot, meanings } => self.local(*slot, meanings)?,
+            K::Capture { slot, meanings } => self.capture(*slot, meanings)?,
+            K::Definition { index, meanings } => {
+                self.definition(*index, meanings)?
+            }
+            K::Declared(index) => Self::declared(*index),
+            K::Derived { kind, ty } => self.derived(*kind, ty)?,
+            K::Construct {
+                meaning,
+                constructor,
+                fields,
+            } => self.construct(*meaning, *constructor, fields)?,
+            K::Constructor {
+                meaning,
+                constructor,
+                fields,
+            } => self.constructor(*meaning, *constructor, fields)?,
+            K::Ordering { value, accepted } => {
+                self.ordering(*value, accepted)?
+            }
+            K::Field { value, index } => Self::field(*value, *index),
+            K::Tuple(parts) => self.tuple(parts)?,
+            K::Array(parts) => self.array(parts)?,
+            K::Repeat { value, length } => self.repeat(*value, length)?,
+            K::Dispatch { receiver, member } => {
+                self.dispatch(receiver, *member)?
             }
             K::Call {
                 callee,
@@ -351,24 +360,208 @@ impl Copier {
                 supplies,
                 defaults,
                 open,
-            } => K::Call {
-                callee: *callee,
-                slots: self.scalars(slots)?,
-                supplies: self.scalars(supplies)?,
-                defaults: self.scalars(defaults)?,
-                open: self.scalars(open)?,
-            },
+            } => self.call(*callee, slots, supplies, defaults, open)?,
             K::Function {
                 parameters,
                 hidden,
                 captures,
                 arms,
-            } => K::Function {
-                parameters: self.scalars(parameters)?,
-                hidden: self.scalars(hidden)?,
-                captures: self.scalars(captures)?,
-                arms: self.function_arms(arms)?,
-            },
+            } => self.function(parameters, hidden, captures, arms)?,
+            K::If {
+                condition,
+                then_body,
+                else_body,
+            } => Self::if_kind(*condition, *then_body, *else_body),
+            K::Block(parts) => self.block(parts)?,
+            K::Bind { pattern, value } => self.bind(pattern, *value)?,
+            K::With { key, value, body } => Self::with(*key, *value, *body),
+            K::Lift {
+                pattern,
+                value,
+                body,
+                rebuild,
+            } => self.lift(pattern, *value, *body, *rebuild)?,
+            K::Pipe { left, stage } => Self::pipe(*left, *stage),
+            K::Marked {
+                good,
+                left,
+                stage,
+                rebuild,
+            } => Self::marked(*good, *left, *stage, *rebuild),
+            K::Or { mode, left, right } => Self::or(*mode, *left, *right),
+            K::And {
+                mode,
+                rebuild,
+                left,
+                right,
+            } => Self::and(*mode, *rebuild, *left, *right),
+            K::Cast {
+                operation,
+                row,
+                from,
+                to,
+                value,
+            } => self.cast(*operation, *row, from, to, *value)?,
+            K::Pack { tag, value } => self.pack(tag, *value)?,
+            K::Enter { entry, value } => Self::enter(*entry, *value),
+        })
+    }
+
+    fn local(
+        &self,
+        slot: usize,
+        meanings: &[hir::Type],
+    ) -> Result<K, RunBound> {
+        Ok(K::Local {
+            slot,
+            meanings: self.types(meanings)?,
+        })
+    }
+
+    fn capture(
+        &self,
+        slot: usize,
+        meanings: &[hir::Type],
+    ) -> Result<K, RunBound> {
+        Ok(K::Capture {
+            slot,
+            meanings: self.types(meanings)?,
+        })
+    }
+
+    fn definition(
+        &self,
+        index: usize,
+        meanings: &[hir::Type],
+    ) -> Result<K, RunBound> {
+        Ok(K::Definition {
+            index,
+            meanings: self.types(meanings)?,
+        })
+    }
+
+    const fn declared(index: usize) -> K {
+        K::Declared(index)
+    }
+
+    fn derived(
+        &self,
+        kind: hir::Derived,
+        ty: &hir::Type,
+    ) -> Result<K, RunBound> {
+        Ok(K::Derived {
+            kind,
+            ty: self.ty(ty)?,
+        })
+    }
+
+    fn dispatch(
+        &self,
+        receiver: &hir::Receiver,
+        member: usize,
+    ) -> Result<K, RunBound> {
+        Ok(K::Dispatch {
+            receiver: self.receiver(receiver)?,
+            member,
+        })
+    }
+
+    fn literal(
+        &self,
+        form: &hir::Form,
+        reader: Option<usize>,
+    ) -> Result<K, RunBound> {
+        Ok(K::Literal {
+            form: self.form(form)?,
+            reader,
+        })
+    }
+
+    fn construct(
+        &self,
+        meaning: usize,
+        constructor: usize,
+        fields: &[usize],
+    ) -> Result<K, RunBound> {
+        Ok(K::Construct {
+            meaning,
+            constructor,
+            fields: self.scalars(fields)?,
+        })
+    }
+
+    fn constructor(
+        &self,
+        meaning: usize,
+        constructor: usize,
+        fields: &[usize],
+    ) -> Result<K, RunBound> {
+        Ok(K::Constructor {
+            meaning,
+            constructor,
+            fields: self.scalars(fields)?,
+        })
+    }
+
+    fn ordering(
+        &self,
+        value: usize,
+        accepted: &[usize],
+    ) -> Result<K, RunBound> {
+        Ok(K::Ordering {
+            value,
+            accepted: self.scalars(accepted)?,
+        })
+    }
+
+    const fn field(value: usize, index: usize) -> K {
+        K::Field { value, index }
+    }
+
+    fn tuple(&self, parts: &[usize]) -> Result<K, RunBound> {
+        Ok(K::Tuple(self.scalars(parts)?))
+    }
+
+    fn array(&self, parts: &[usize]) -> Result<K, RunBound> {
+        Ok(K::Array(self.scalars(parts)?))
+    }
+
+    fn repeat(&self, value: usize, length: &hir::Type) -> Result<K, RunBound> {
+        Ok(K::Repeat {
+            value,
+            length: self.ty(length)?,
+        })
+    }
+
+    fn call(
+        &self,
+        callee: usize,
+        slots: &[usize],
+        supplies: &[hir::Supply],
+        defaults: &[(usize, usize)],
+        open: &[usize],
+    ) -> Result<K, RunBound> {
+        Ok(K::Call {
+            callee,
+            slots: self.scalars(slots)?,
+            supplies: self.scalars(supplies)?,
+            defaults: self.scalars(defaults)?,
+            open: self.scalars(open)?,
+        })
+    }
+
+    fn function(
+        &self,
+        parameters: &[usize],
+        hidden: &[usize],
+        captures: &[usize],
+        arms: &[hir::Arm],
+    ) -> Result<K, RunBound> {
+        Ok(K::Function {
+            parameters: self.scalars(parameters)?,
+            hidden: self.scalars(hidden)?,
+            captures: self.scalars(captures)?,
+            arms: self.function_arms(arms)?,
         })
     }
 
@@ -395,210 +588,148 @@ impl Copier {
         Ok(core::mem::take(&mut copied.0))
     }
 
-    fn reference_kind(&self, kind: &hir::Kind) -> Result<hir::Kind, RunBound> {
-        use hir::Kind as K;
-        Ok(match kind {
-            K::Local { slot, meanings } => K::Local {
-                slot: *slot,
-                meanings: self.types(meanings)?,
-            },
-            K::Capture { slot, meanings } => K::Capture {
-                slot: *slot,
-                meanings: self.types(meanings)?,
-            },
-            K::Definition { index, meanings } => K::Definition {
-                index: *index,
-                meanings: self.types(meanings)?,
-            },
-            K::Declared(index) => K::Declared(*index),
-            K::Derived { kind, ty } => K::Derived {
-                kind: *kind,
-                ty: self.ty(ty)?,
-            },
-            K::Dispatch { receiver, member } => K::Dispatch {
-                receiver: self.receiver(receiver)?,
-                member: *member,
-            },
-            _ => unreachable!(),
-        })
+    const fn timing(phase: hir::Phase, value: usize) -> K {
+        K::Timing { phase, value }
     }
 
-    fn construction_kind(
+    const fn if_kind(
+        condition: usize,
+        then_body: usize,
+        else_body: usize,
+    ) -> K {
+        K::If {
+            condition,
+            then_body,
+            else_body,
+        }
+    }
+
+    fn block(&self, parts: &[usize]) -> Result<K, RunBound> {
+        Ok(K::Block(self.scalars(parts)?))
+    }
+
+    fn bind(
         &self,
-        kind: &hir::Kind,
-    ) -> Result<hir::Kind, RunBound> {
-        use hir::Kind as K;
-        Ok(match kind {
-            K::Literal { form, reader } => K::Literal {
-                form: self.form(form)?,
-                reader: *reader,
-            },
-            K::Construct {
-                meaning,
-                constructor,
-                fields,
-            } => K::Construct {
-                meaning: *meaning,
-                constructor: *constructor,
-                fields: self.scalars(fields)?,
-            },
-            K::Constructor {
-                meaning,
-                constructor,
-                fields,
-            } => K::Constructor {
-                meaning: *meaning,
-                constructor: *constructor,
-                fields: self.scalars(fields)?,
-            },
-            K::Ordering { value, accepted } => K::Ordering {
-                value: *value,
-                accepted: self.scalars(accepted)?,
-            },
-            K::Field { value, index } => K::Field {
-                value: *value,
-                index: *index,
-            },
-            K::Tuple(parts) => K::Tuple(self.scalars(parts)?),
-            K::Array(parts) => K::Array(self.scalars(parts)?),
-            K::Repeat { value, length } => K::Repeat {
-                value: *value,
-                length: self.ty(length)?,
-            },
-            _ => unreachable!(),
+        pattern: &hir::Pattern,
+        value: usize,
+    ) -> Result<K, RunBound> {
+        Ok(K::Bind {
+            pattern: self.pattern(pattern)?,
+            value,
         })
     }
 
-    fn control_kind(&self, kind: &hir::Kind) -> Result<hir::Kind, RunBound> {
-        use hir::Kind as K;
-        Ok(match kind {
-            K::Timing { phase, value } => K::Timing {
-                phase: *phase,
-                value: *value,
-            },
-            K::If {
-                condition,
-                then_body,
-                else_body,
-            } => K::If {
-                condition: *condition,
-                then_body: *then_body,
-                else_body: *else_body,
-            },
-            K::Block(parts) => K::Block(self.scalars(parts)?),
-            K::Bind { pattern, value } => K::Bind {
-                pattern: self.pattern(pattern)?,
-                value: *value,
-            },
-            K::With { key, value, body } => K::With {
-                key: *key,
-                value: *value,
-                body: *body,
-            },
-            K::Lift {
-                pattern,
-                value,
-                body,
-                rebuild,
-            } => K::Lift {
-                pattern: self.pattern(pattern)?,
-                value: *value,
-                body: *body,
-                rebuild: *rebuild,
-            },
-            K::Pipe { left, stage } => K::Pipe {
-                left: *left,
-                stage: *stage,
-            },
-            K::Marked {
-                good,
-                left,
-                stage,
-                rebuild,
-            } => K::Marked {
-                good: *good,
-                left: *left,
-                stage: *stage,
-                rebuild: *rebuild,
-            },
-            K::Or { mode, left, right } => K::Or {
-                mode: *mode,
-                left: *left,
-                right: *right,
-            },
-            K::And {
-                mode,
-                rebuild,
-                left,
-                right,
-            } => K::And {
-                mode: *mode,
-                rebuild: *rebuild,
-                left: *left,
-                right: *right,
-            },
-            K::Enter { entry, value } => K::Enter {
-                entry: *entry,
-                value: *value,
-            },
-            _ => unreachable!(),
+    const fn with(key: usize, value: usize, body: usize) -> K {
+        K::With { key, value, body }
+    }
+
+    fn lift(
+        &self,
+        pattern: &hir::Pattern,
+        value: usize,
+        body: usize,
+        rebuild: hir::Rebuild,
+    ) -> Result<K, RunBound> {
+        Ok(K::Lift {
+            pattern: self.pattern(pattern)?,
+            value,
+            body,
+            rebuild,
         })
     }
 
-    fn conversion_kind(&self, kind: &hir::Kind) -> Result<hir::Kind, RunBound> {
-        use hir::Kind as K;
-        Ok(match kind {
-            K::Convert {
-                callee,
-                mode,
-                from,
-                to,
-                parameter,
-                target,
-            } => {
-                let mut types = typework::copy_type(from, &self.meter)?;
-                types.0.push(self.ty(to)?);
-                let mut predicates =
-                    typework::copy_predicate(parameter, &self.meter)?;
-                predicates.0.push(self.predicate(target)?);
-                let target = predicates.0.pop().expect("conversion target");
-                let parameter =
-                    predicates.0.pop().expect("conversion parameter");
-                let to = types.0.pop().expect("conversion target type");
-                let from = types.0.pop().expect("conversion source type");
-                K::Convert {
-                    callee: *callee,
-                    mode: *mode,
-                    from,
-                    to,
-                    parameter,
-                    target,
-                }
-            }
-            K::Cast {
-                operation,
-                row,
-                from,
-                to,
-                value,
-            } => {
-                let mut types = typework::copy_type(from, &self.meter)?;
-                types.0.push(self.ty(to)?);
-                let to = types.0.pop().expect("cast target");
-                let from = types.0.pop().expect("cast source");
-                K::Cast {
-                    operation: *operation,
-                    row: *row,
-                    from,
-                    to,
-                    value: *value,
-                }
-            }
-            K::Pack { tag, value } => K::Pack {
-                tag: self.ty(tag)?,
-                value: *value,
-            },
-            _ => unreachable!(),
+    const fn pipe(left: usize, stage: usize) -> K {
+        K::Pipe { left, stage }
+    }
+
+    const fn marked(
+        good: bool,
+        left: usize,
+        stage: usize,
+        rebuild: hir::Rebuild,
+    ) -> K {
+        K::Marked {
+            good,
+            left,
+            stage,
+            rebuild,
+        }
+    }
+
+    const fn or(mode: hir::Mode, left: usize, right: usize) -> K {
+        K::Or { mode, left, right }
+    }
+
+    const fn and(
+        mode: hir::Mode,
+        rebuild: Option<hir::Rebuild>,
+        left: usize,
+        right: usize,
+    ) -> K {
+        K::And {
+            mode,
+            rebuild,
+            left,
+            right,
+        }
+    }
+
+    const fn enter(entry: usize, value: usize) -> K {
+        K::Enter { entry, value }
+    }
+
+    fn convert(
+        &self,
+        callee: Option<usize>,
+        mode: hir::ConversionMode,
+        from: &hir::Type,
+        to: &hir::Type,
+        parameter: &hir::Predicate,
+        target: &hir::Predicate,
+    ) -> Result<K, RunBound> {
+        let mut types = typework::copy_type(from, &self.meter)?;
+        types.0.push(self.ty(to)?);
+        let mut predicates = typework::copy_predicate(parameter, &self.meter)?;
+        predicates.0.push(self.predicate(target)?);
+        let target = predicates.0.pop().expect("conversion target");
+        let parameter = predicates.0.pop().expect("conversion parameter");
+        let to = types.0.pop().expect("conversion target type");
+        let from = types.0.pop().expect("conversion source type");
+        Ok(K::Convert {
+            callee,
+            mode,
+            from,
+            to,
+            parameter,
+            target,
+        })
+    }
+
+    fn cast(
+        &self,
+        operation: Option<usize>,
+        row: hir::CastRow,
+        from: &hir::Type,
+        to: &hir::Type,
+        value: usize,
+    ) -> Result<K, RunBound> {
+        let mut types = typework::copy_type(from, &self.meter)?;
+        types.0.push(self.ty(to)?);
+        let to = types.0.pop().expect("cast target");
+        let from = types.0.pop().expect("cast source");
+        Ok(K::Cast {
+            operation,
+            row,
+            from,
+            to,
+            value,
+        })
+    }
+
+    fn pack(&self, tag: &hir::Type, value: usize) -> Result<K, RunBound> {
+        Ok(K::Pack {
+            tag: self.ty(tag)?,
+            value,
         })
     }
 }
