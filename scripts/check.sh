@@ -12,6 +12,7 @@ failed() {
     exit "$status"
 }
 
+python3 scripts/version.py --check "${version_fixtures[@]}" || failed version
 python3 scripts/generate-source-schemas.py --check || failed transfer-schemas
 fetch || failed build-rules
 bash scripts/check-layout.sh --check

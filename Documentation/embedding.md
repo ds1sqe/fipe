@@ -5,8 +5,8 @@ pure evaluation, then a host call, then a small no_std application Host with mem
 sources, private resource payloads and per-call permission checks. You do not need
 Standard, a terminal REPL, a native provider or an OS integration to embed Core.
 
-This guide targets the unpublished `0.2.3` checkout. The registry
-commands require that exact version to be published first. For runnable checked
+This guide follows the checkout. The registry commands require the exact
+version in the manifest below to be published first. For runnable checked
 examples in this checkout, see the
 [README](../README.md#embed-in-rust).
 
@@ -24,8 +24,8 @@ Host, not something a custom Host must link or inherit. It is not a universal
 sandbox or permission check. Its current unmarked `Rd<Api>` path contract is not
 the marked `Value::Resource` carrier used by the application example below.
 
-Use matching published Core and Standard versions; do not mix Core 0.2.3 with
-Standard 0.2.2 or assume a Standard 0.2.3 package is available. See
+Before combining Core and Standard, check that both packages are available
+at the same version. See
 [layer ownership](architecture.md), the [Standard contract](../adaptor/host/host/README.md)
 and the [support policy](development.md#compatibility-and-support).
 Native/LLVM executables currently reject marked resource programs; the resource
@@ -65,8 +65,8 @@ application files must stand alone. For your own application, rename the package
 and its imports together after this baseline works.
 
 **Do not copy the fixture's Cargo.lock.** That lock was generated for a source-patched
-proof and has no registry source/checksum association for Fipe. After 0.2.3 is
-published, resolve a fresh lock from your external project directory:
+proof and has no registry source/checksum association for Fipe. Once the
+pinned version is available, generate a fresh lock in your external project.
 
 ```sh
 cargo +1.98.1 --config 'resolver.incompatible-rust-versions="fallback"' generate-lockfile
@@ -225,15 +225,14 @@ After publication, check your fresh project's resolution:
 cargo +1.98.1 metadata --locked --format-version 1
 ```
 
-It should contain only your project, registry `fipe 0.2.3` and its 20
+It should contain only your project, the pinned registry `fipe` and its 20
 pipeline crates, without a path/Git override or Standard. Check the lock's
 registry checksum against the published artifact, then run the commands above.
 A source-patched success does not establish this registry association.
 
 The [API reference](api/09-embed.md), [language specification](spec/README.md) and
 [publishing procedure](publishing.md) describe the detailed contracts. This guide
-adds no permission grant, payload schema or native resource transport, and does
-not announce a published `0.2.3` release.
+adds no permission grant, payload schema or native resource transport.
 
 ## Explicit child module sources
 

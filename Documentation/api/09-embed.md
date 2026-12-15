@@ -8,13 +8,13 @@ distinguishes this boundary from an application Host and optional Standard.
 
 The [practical embedding walkthrough](../embedding.md) covers an independent
 project, pure execution, application-owned effects and the optional Standard
-choice. It targets the unpublished `0.2.3` checkout; its
-registry-only walkthrough has not yet been verified. The checked examples in
+choice. Its [qualification checks](../embedding.md#qualification-and-limits)
+use a source override. The checked examples in
 this chapter are unchanged from published `0.2.2`. The legacy examples
 `embed.rs` and `custom_host.rs` use `compile::compile` in `0.2.2` and
 `check::program` in this checkout. Keep source, documentation and exact
-package versions matched. To use `0.2.3` in another repository, use a
-path dependency on this checkout.
+package versions matched. To try this checkout in another repository,
+use a path dependency.
 
 Start with [`examples/embed_checked.rs`](../../examples/embed_checked.rs),
 which checks and admits a pure pipeline with no host members, or
@@ -45,8 +45,8 @@ or bind calls to handlers before effects. Run them with
 `cargo run -p fipe --example custom_host`.
 
 For the standard filesystem/environment host, use path dependencies on
-`adaptor/host/host` and `runner/host`. Both packages use the unpublished
-version `0.2.3`. The [provider](../../adaptor/host/host/README.md)
+`adaptor/host/host` and `runner/host` from the same checkout.
+The [provider](../../adaptor/host/host/README.md)
 supplies `Policy` and builds the host's offers with `Host::offers`. The
 [runner](../../runner/host/README.md) supplies `load_checked` and
 `HostRun::run`, which checks the run against those offers before its first effect

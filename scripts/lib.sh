@@ -22,3 +22,7 @@ rule() {
     printf 'See Documentation/development.md#%s\n' "$1"
     rule_printed=1
 }
+
+# Independent workspaces built from copies of their manifest templates.
+version_fixtures=(tests/fixtures/{custom,env,lifecycle,time}-host
+                  adaptor/host/ffi/examples/linked-provider)

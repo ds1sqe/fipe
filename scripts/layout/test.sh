@@ -406,4 +406,48 @@ echo '{"reason":"compiler-message","message":{"level":"error","rendered":"error:
     { echo "FAIL compiler error: expected its rendered text"; show_failure; }
 pointers clippy
 cases=$((cases + 1))
+
+# Exercise the version check without building or resolving any packages.
+mkdir "$work/versions"
+cd "$scripts/.."
+source scripts/lib.sh
+find . \( -name target -o -name tmp -o -name .git -o -name node_modules -o -samefile "$work" \) -prune -o \
+    -type f \( -name VERSION -o -name 'Cargo.toml*' -o -name Cargo.lock -o -name '*.md' \
+    -o -name package.json -o -name tree-sitter.json \) -print0 |
+    xargs -0 cp --parents -t "$work/versions"
+cd "$work/versions"
+versions() { python3 "$scripts/version.py" "$1" "${version_fixtures[@]}"; }
+versions --check
+cases=$((cases + 1))
+stale() {
+    cp "$1" "$work/original"
+    sed -i "$2" "$1"
+    if versions --check > "$work/out" 2>&1 || ! grep -Fq "$1:" "$work/out"; then
+        echo "FAIL: expected a version mismatch in $1"
+        show_failure
+    fi
+    mv "$work/original" "$1"
+    cases=$((cases + 1))
+}
+stale Cargo.toml '/^version = /s/"/"9/'
+stale Cargo.toml '/^fipe-base = /s/"=/"=9/'
+stale tests/fixtures/time-host/Cargo.toml.in '/^fipe-host-runtime = /s/"=/"=9/'
+stale language-support/tree-sitter/tree-sitter.json 's/"version": "/"version": "9/'
+stale tests/fixtures/env-host/Cargo.lock '/^name = "fipe"$/ { n; s/"/"9/; }'
+stale Documentation/embedding.md 's/"=/"=9/'
+stale README.md '/^fipe = /s/"=/"=9/'
+stale README.md '/^cargo install fipe /s/--version /--version 9/'
+stale README.md '/^cargo install fipe-lsp /s/--version /--version 9/'
+
+old=$(<VERSION)
+printf 'Earlier prose %s, "=%s" and "=%s".\n' "$old" "${old}0" "$old-dev" > "$work/prose"
+cat "$work/prose" >> Documentation/embedding.md
+echo 8.7.6-dev > VERSION
+versions --write
+tail -1 Documentation/embedding.md | cmp "$work/prose" -
+grep -Fq 'version = "=8.7.6-dev"' Documentation/embedding.md
+grep -Fxq 'fipe = "=8.7.6-dev"' README.md
+grep -Fxq 'cargo install fipe --version 8.7.6-dev --locked' README.md
+grep -Fxq 'cargo install fipe-lsp fipe-dap --version 8.7.6-dev --locked' README.md
+cases=$((cases + 1))
 echo "OK: check-layout self-test ($cases cases)"

@@ -52,6 +52,14 @@ hash. Keep a split and its native copy together. Follow the
 [drift check](../backend/codegen-x64-elf/README.md#equivalence-and-drift)
 to review the copy and update the hash in the same commit.
 
+## Version
+
+Edit the single line in `VERSION`, run `scripts/set-version.sh` and commit
+`VERSION` together with the resulting changes. The script refreshes the
+locks offline. `scripts/check.sh` checks the workspace version, exact
+internal requirements, fixture and example templates, tree-sitter metadata,
+locked workspace packages and documentation snippets against `VERSION`.
+
 ## Crate map
 
 The pipeline turns source text into a running program. A stage performs
@@ -340,6 +348,7 @@ Install the [development toolchain](#build-rules) with Cargo, rustfmt
 and Clippy. Bare `cargo` commands here assume that toolchain is active.
 Scripts need Bash with associative arrays, GNU coreutils, findutils and
 sed, plus `flock` for `scripts/dev.sh`.
+The version check uses `tomllib` from Python 3.11 or later.
 Python 3 runs the layout and schema checks, including the
 schema check invoked by an admission test. A C compiler (`cc`) is required
 for tree-sitter and native linking. Native execution tests require
@@ -567,8 +576,7 @@ for every workspace package through final `0.2.x` patches. Older compilers
 may also build Fipe.
 
 In an unpublished `-dev` checkout a deliberate breaking change needs
-no deprecated alias, second public path or changelog entry. This
-exception does not apply to the `0.2.3` release.
+no deprecated alias, second public path or changelog entry.
 
 Final `0.2.x` patches preserve public Rust APIs (including public fields, enums
 and modules), language and host namespace/permission semantics, CLI flags and

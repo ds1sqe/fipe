@@ -2,9 +2,9 @@
 
 `tests/fixtures/lifecycle-host` is an independent application Host using only
 Core and Rust std. It is a reusable concrete single-entry `Owner` and checked
-`Driver`, not a Core lifecycle service. The manifest template pins Core
-`=0.2.3`; copy it to `Cargo.toml` outside the workspace and patch that exact
-version to an extracted Core package. No Standard or scalar FFI is involved.
+`Driver`, not a Core lifecycle service. Copy the manifest template to
+`Cargo.toml` outside the workspace and patch its exact Core dependency to
+the matching extracted package. No Standard or scalar FFI is involved.
 
 `Owner::new` authorizes one exact application-controlled path. Grant read before
 `Driver::start` executes `io.acquire ()`; acquisition obtains the actual pending

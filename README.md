@@ -23,16 +23,14 @@ The core Rust crate and its pipeline crates use only `core` and `alloc`,
 have no third-party dependencies, and forbid unsafe code. A VM, native backend,
 REPL, language server and debug adapter are available as separate packages.
 
-**Status:** `0.2.2` is the latest published release. Pin this version when
-combining Fipe packages; language rules and Rust APIs may change. The earlier
+The registry examples below use the published `0.2.2` release. Pin all Fipe
+packages to the same version. Language rules and Rust APIs may change. The earlier
 `0.1.0` language is different. The [specification](Documentation/spec/README.md)
 describes this implementation, with unresolved rules listed in
 [open decisions](Documentation/spec/11-open.md).
 
-This checkout is version `0.2.3`, which is not yet published. Documentation
-follows its source, including development APIs not yet published. The registry commands below install the published `0.2.2`
-baseline; they do not deliver every later API described here. Use a matching
-checkout when working with those additions.
+Documentation follows this checkout. For APIs added after `0.2.2`, use
+the matching source and documentation.
 
 See the [compatibility and support policy](Documentation/development.md#compatibility-and-support)
 for Rust 1.98.1, selected platform targets, qualification gaps and final `0.2.x`

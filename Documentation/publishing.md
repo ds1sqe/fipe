@@ -1,9 +1,8 @@
 # Publishing Fipe packages
 
 Fipe's Rust packages are one workspace and are distributed independently on
-crates.io. The last published workspace release is `0.2.2`. It included 15
+crates.io. Release `0.2.2` included 15
 packages, with `fipe-io` and `fipe-host-runtime` published for the first time.
-The current workspace version is `0.2.3`. It is unpublished.
 The earlier core prerelease `0.2.0-dev.1` remains available.
 
 Release `0.2.1` shipped a `Drop` implementation for `fipe::value::Guard`.
@@ -12,6 +11,9 @@ update can fail with E0509. The public fields and value/wire representation
 remain unchanged. See the [embedding migration guidance](api/09-embed.md#opaque-resource-references).
 
 ## Check the release
+
+Set the release version in `VERSION`, run `scripts/set-version.sh` and
+commit [the version change](development.md#version).
 
 Run the [workspace checks](development.md), both embedding examples, and:
 
@@ -133,7 +135,7 @@ macOS architectures still need actual VM/tooling runtime qualification.
 ## Earlier consumer prerelease proposal
 
 The following `0.2.0-dev.3` proposal records the earlier bounded delivery
-scope. See the package list above for the scope of `0.2.3`.
+scope. See [Publish](#publish) for the current package list.
 
 A bounded `0.2.0-dev.3` delivery can make current embedding and source continuation
 available for consumer testing before final `0.2.0` acceptance. Its minimum archive
@@ -200,11 +202,10 @@ workspace packaging and cross-platform release claims remain separately gated.
 
 ### Standalone version-maintenance inventory
 
-A workspace prerelease bump must also review the standalone provider proof lock,
-linked-provider example lock and both `.in` manifests under `adaptor/host/ffi`, plus the
-custom-host fixture's exact Fipe pin and lock under `tests/fixtures/custom-host`.
-Update only matching local package versions and exact pins, preserve external
-checksums, and validate each copied/standalone graph with `--locked`. Root workspace
+`scripts/set-version.sh` also updates the provider proof and linked-provider
+example under `adaptor/host/ffi` and the custom, env, lifecycle and time host
+fixtures under `tests/fixtures`. Check that external checksums stay unchanged
+and validate each copied or standalone graph with `--locked`. Root workspace
 lock success does not establish those independent locks are current. Keep examples
 explicit about source patches versus registry availability; an ABI number or a
 historical published-version command is not automatically part of this bump.

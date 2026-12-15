@@ -127,9 +127,8 @@ The example ships manifest templates for materialization outside the adapter
 package and uses the matching shipped header. Its Cargo-generated lock, serial
 C/Rust test, both runs and actual package asset contents passed source qualification
 on Rust 1.98.1/x86_64 GNU Linux. Fresh external archive dependency execution remains
-a separate gate. Current
-exact `0.2.3` dependencies use explicit task-only source/archive patches for
-prepublication checks, without assuming registry availability. The linked image
+a separate gate. Prepublication checks patch the exact dependencies to
+local sources or extracted archives so they can run offline. The linked image
 and immutable static metadata outlive each descriptor/Provider borrow; no unloading
 operation is supplied.
 
