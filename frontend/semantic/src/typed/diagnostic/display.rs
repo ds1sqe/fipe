@@ -186,121 +186,20 @@ fn conversion(
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Mismatch { .. }
-            | Self::TypeDepth
-            | Self::Occurs
-            | Self::Ambiguous { .. }
-            | Self::GenericValue { .. } => self.fmt_types(f),
-            Self::NothingPayload
-            | Self::OutcomeText { .. }
-            | Self::UnknownFamily
-            | Self::OpenSpot
-            | Self::NeedsMaybeOrResult
-            | Self::NeedsOutcome
-            | Self::FamilyClash { .. }
-            | Self::NoPayload { .. }
-            | Self::MissingPayload { .. } => self.fmt_outcome(f),
-            Self::ClaimBlock { .. }
-            | Self::MissingClaim { .. }
-            | Self::MissingMember { .. }
-            | Self::NoField { .. }
-            | Self::MissingField { .. }
-            | Self::PrivateMember { .. }
-            | Self::PrivateField { .. }
-            | Self::NoConstructor { .. } => self.fmt_members(f),
-            Self::CallReading { .. }
-            | Self::NotAFunction
-            | Self::ExtraArgument
-            | Self::LiteralApplied
-            | Self::PositionalBool
-            | Self::UnknownSpot { .. }
-            | Self::FlagOperand { .. }
-            | Self::DuplicateSupply { .. }
-            | Self::Spots { .. }
-            | Self::DeclarationValue { .. }
-            | Self::Default { .. }
-            | Self::NonBoolChaining
-            | Self::FilledSpot => self.fmt_call(f),
-            Self::Conversion { .. }
-            | Self::ConflictingConversion
-            | Self::NoCommonMeaning { .. }
-            | Self::OutOfRange
-            | Self::NotExact { .. }
-            | Self::NoBracketForm { .. } => self.fmt_literals(f),
-            Self::ResourceInFile { module } => write!(f, "resource declarations in file `{module}` require host registration"),
-            Self::NotRecord => f.write_str("not a record type or constructor"),
-            Self::IfWithoutElse => f.write_str(
-                "an `if` without `else` is `()`, so its body may have no \
-                 value: add an `else`",
-            ),
-            Self::NotYetChecked { form } => {
-                write!(f, "not yet checked: {form}")
-            }
-            Self::Discarded => f.write_str("a line before the last must be ()"),
-            Self::Limit { message } => f.write_str(message),
-            Self::ImportCycle => f.write_str("import cycle"),
-        }
-    }
-}
-
-impl Reason {
-    /// Format type mismatches, inference failures and unresolved generic types.
-    fn fmt_types(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Mismatch {
-                expected,
-                actual: Type::Array { .. },
-                ..
-            } if matches!(expected, Type::Named { name, .. }
-                if name.origin == resolve::Origin::Prelude
-                    && name.name == "Vec") =>
-            {
-                write!(
-                    f,
-                    "a bound array cannot enter {expected}; use to<{expected}>"
-                )
-            }
+            // Type mismatches, inference failures and unresolved generic
+            // types.
             Self::Mismatch {
                 expected, actual, ..
-            } if array_lengths_differ(expected, actual) => write!(
-                f,
-                "expected {}, found {}; an array's length is part of its \
-                 type, so a collection that grows is a Vec, seeded with \
-                 to<Vec<T>> []",
-                expected.beside(actual),
-                actual.beside(expected)
-            ),
-            Self::Mismatch {
-                expected, actual, ..
-            } => write!(
-                f,
-                "expected {}, found {}",
-                expected.beside(actual),
-                actual.beside(expected)
-            ),
+            } => mismatch(f, expected, actual),
             Self::TypeDepth => {
                 f.write_str("inferred type nesting limit exceeded")
             }
             Self::Occurs => f.write_str("a type that would contain itself"),
-            Self::Ambiguous { class } => {
-                write!(f, "ambiguous: `{class}` on an unknown type")
-            }
-            Self::GenericValue { name } => write!(
-                f,
-                "`{name}` leaves generic a type its value tests: annotate \
-                 `{name}` with that type fixed"
-            ),
-            _ => unreachable!(),
-        }
-    }
-
-    /// Format outcome families, operators and payload patterns.
-    fn fmt_outcome(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
+            Self::Ambiguous { class } => ambiguous(f, class),
+            Self::GenericValue { name } => generic_value(f, name),
+            // Outcome families, operators and payload patterns.
             Self::NothingPayload => f.write_str("Nothing has no payload"),
-            Self::OutcomeText { family } => {
-                write!(f, "{family} cannot enter a text place; use || or |:")
-            }
+            Self::OutcomeText { family } => outcome_text(f, family),
             Self::UnknownFamily => {
                 f.write_str("no outcome family is known here")
             }
@@ -313,65 +212,27 @@ impl Reason {
             Self::NeedsOutcome => f.write_str(
                 "`|:` and `|!` need Maybe, Result or Either on their left",
             ),
-            Self::FamilyClash { left, right } => {
-                write!(f, "`||` mixes two outcome families: {left} and {right}")
-            }
+            Self::FamilyClash { left, right } => family_clash(f, left, right),
             Self::NoPayload { name } => write!(f, "`{name}` takes no payload"),
             Self::MissingPayload { good, ty } => write!(
                 f,
                 "`[{}]` needs a payload of {ty}",
                 if *good { ':' } else { '!' }
             ),
-            _ => unreachable!(),
-        }
-    }
-
-    /// Format claims, member and field access, and constructor availability.
-    fn fmt_members(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
+            // Claims, member and field access, and constructor
+            // availability.
             Self::ClaimBlock { claim, problem } => {
-                write!(f, "claim {claim} {problem}")
+                claim_block(f, claim, problem)
             }
-            Self::MissingClaim { ty, claim } => {
-                write!(f, "{ty} does not have a ready claim for {claim}")
-            }
-            Self::MissingMember { ty, name } => {
-                write!(f, "missing member {ty}.{name}")
-            }
-            Self::NoField { ty, .. } => {
-                write!(f, "no such field or member on {ty}")
-            }
-            Self::MissingField { name } => {
-                write!(f, "missing field `{name}`")
-            }
-            Self::PrivateMember { member } => {
-                write!(f, "member `{member}` is private")
-            }
-            Self::PrivateField { field } => {
-                write!(f, "field `{field}` is private")
-            }
-            Self::NoConstructor { field } => write!(
-                f,
-                "no constructor outside the module: private field \
-                 `{field}` has no default"
-            ),
-            _ => unreachable!(),
-        }
-    }
-
-    /// Format call readings, arguments, spot defaults and pipe supplies.
-    fn fmt_call(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use core::fmt::Display;
-        match self {
-            Self::CallReading { style } => match style {
-                crate::ast::CallStyle::Space => f.write_str(
-                    "written as one tuple argument; the argument-list \
-                     reading binds",
-                ),
-                crate::ast::CallStyle::Parenthesized => f.write_str(
-                    "written as an argument list; the tuple reading binds",
-                ),
-            },
+            Self::MissingClaim { ty, claim } => missing_claim(f, ty, claim),
+            Self::MissingMember { ty, name } => missing_member(f, ty, name),
+            Self::NoField { ty, .. } => no_field(f, ty),
+            Self::MissingField { name } => missing_field(f, name),
+            Self::PrivateMember { member } => private_member(f, member),
+            Self::PrivateField { field } => private_field(f, field),
+            Self::NoConstructor { field } => no_constructor(f, field),
+            // Call readings, arguments, spot defaults and pipe supplies.
+            Self::CallReading { style } => call_reading(f, *style),
             Self::NotAFunction => f.write_str("not a function"),
             Self::ExtraArgument => f.write_str("one argument too many"),
             Self::LiteralApplied => f.write_str("a literal takes no operands"),
@@ -380,27 +241,13 @@ impl Reason {
                  in, `value | f`, or write the spot's flag",
             ),
             Self::UnknownSpot { name } => write!(f, "no spot named `{name}`"),
-            Self::FlagOperand { name } => {
-                write!(f, "flag `{name}` needs an operand: `-{name} value`")
-            }
-            Self::DuplicateSupply { name } => {
-                write!(f, "duplicate supply: spot `{name}` is already filled")
-            }
+            Self::FlagOperand { name } => flag_operand(f, name),
+            Self::DuplicateSupply { name } => duplicate_supply(f, name),
             Self::Spots { problem } => problem.fmt(f),
-            Self::DeclarationValue { name, .. } => {
-                write!(f, "declared value `{name}` does not type check")
+            Self::DeclarationValue { name, .. } => declaration_value(f, name),
+            Self::Default { name, cause } => {
+                spot_default(f, name, cause.as_deref())
             }
-            Self::Default { name, cause } => match cause {
-                Some(cause) => write!(
-                    f,
-                    "default for spot `{name}` does not meet its type: {cause}"
-                ),
-                None => write!(
-                    f,
-                    "default for spot `{name}` does not meet its type: a \
-                     name does not resolve"
-                ),
-            },
             Self::NonBoolChaining => {
                 f.write_str("a chained flag needs only Bool spots and no value")
             }
@@ -409,13 +256,7 @@ impl Reason {
                  filled, so the piped value has no place; give the \
                  function a spot for it",
             ),
-            _ => unreachable!(),
-        }
-    }
-
-    /// Format conversions and the meanings and ranges of literals.
-    fn fmt_literals(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
+            // Conversions and the meanings and ranges of literals.
             Self::Conversion {
                 source,
                 target,
@@ -424,28 +265,228 @@ impl Reason {
             Self::ConflictingConversion => f.write_str(
                 "a conversion for this source meaning is already declared",
             ),
-            Self::NoCommonMeaning { forms } => write!(
-                f,
-                "no meaning reads all literal forms: {}",
-                forms.join(", ")
-            ),
+            Self::NoCommonMeaning { forms } => no_common_meaning(f, forms),
             Self::OutOfRange => {
                 f.write_str("integer out of range for its type")
             }
-            Self::NotExact { ty } if integer_meaning(ty) => f.write_str(
-                "not an integer: a literal at an integer place must be exact",
+            Self::NotExact { ty } => not_exact(f, ty),
+            Self::NoBracketForm { ty } => no_bracket_form(f, ty),
+            // Resource files, records, bodies, unchecked forms, limits
+            // and cycles.
+            Self::ResourceInFile { module } => write!(f, "resource declarations in file `{module}` require host registration"),
+            Self::NotRecord => f.write_str("not a record type or constructor"),
+            Self::IfWithoutElse => f.write_str(
+                "an `if` without `else` is `()`, so its body may have no \
+                 value: add an `else`",
             ),
-            Self::NotExact { ty } => {
-                write!(f, "not exact: {ty} cannot hold this literal exactly")
-            }
-            Self::NoBracketForm { ty } => write!(
-                f,
-                "`[:…]` and `[!…]` need a Maybe or Result place; {ty} has \
-                 no bracket form"
-            ),
-            _ => unreachable!(),
+            Self::NotYetChecked { form } => not_yet_checked(f, *form),
+            Self::Discarded => f.write_str("a line before the last must be ()"),
+            Self::Limit { message } => f.write_str(message),
+            Self::ImportCycle => f.write_str("import cycle"),
         }
     }
+}
+
+// Type mismatches, inference failures and unresolved generic types.
+
+/// A mismatch: a bound array against a `Vec`, two types that differ by
+/// an array length alone, or any other pair.
+fn mismatch(
+    f: &mut fmt::Formatter<'_>,
+    expected: &Type,
+    actual: &Type,
+) -> fmt::Result {
+    if matches!(actual, Type::Array { .. })
+        && matches!(expected, Type::Named { name, .. }
+            if name.origin == resolve::Origin::Prelude
+                && name.name == "Vec")
+    {
+        write!(
+            f,
+            "a bound array cannot enter {expected}; use to<{expected}>"
+        )
+    } else if array_lengths_differ(expected, actual) {
+        write!(
+            f,
+            "expected {}, found {}; an array's length is part of its \
+             type, so a collection that grows is a Vec, seeded with \
+             to<Vec<T>> []",
+            expected.beside(actual),
+            actual.beside(expected)
+        )
+    } else {
+        write!(
+            f,
+            "expected {}, found {}",
+            expected.beside(actual),
+            actual.beside(expected)
+        )
+    }
+}
+
+fn ambiguous(f: &mut fmt::Formatter<'_>, class: &str) -> fmt::Result {
+    write!(f, "ambiguous: `{class}` on an unknown type")
+}
+
+fn generic_value(f: &mut fmt::Formatter<'_>, name: &str) -> fmt::Result {
+    write!(
+        f,
+        "`{name}` leaves generic a type its value tests: annotate \
+         `{name}` with that type fixed"
+    )
+}
+
+// Outcome families, operators and payload patterns.
+
+fn outcome_text(f: &mut fmt::Formatter<'_>, family: &Type) -> fmt::Result {
+    write!(f, "{family} cannot enter a text place; use || or |:")
+}
+
+fn family_clash(
+    f: &mut fmt::Formatter<'_>,
+    left: &Type,
+    right: &Type,
+) -> fmt::Result {
+    write!(f, "`||` mixes two outcome families: {left} and {right}")
+}
+
+// Claims, member and field access, and constructor availability.
+
+fn claim_block(
+    f: &mut fmt::Formatter<'_>,
+    claim: &Type,
+    problem: &str,
+) -> fmt::Result {
+    write!(f, "claim {claim} {problem}")
+}
+
+fn missing_claim(
+    f: &mut fmt::Formatter<'_>,
+    ty: &Type,
+    claim: &Type,
+) -> fmt::Result {
+    write!(f, "{ty} does not have a ready claim for {claim}")
+}
+
+fn missing_member(
+    f: &mut fmt::Formatter<'_>,
+    ty: &Type,
+    name: &str,
+) -> fmt::Result {
+    write!(f, "missing member {ty}.{name}")
+}
+
+fn no_field(f: &mut fmt::Formatter<'_>, ty: &Type) -> fmt::Result {
+    write!(f, "no such field or member on {ty}")
+}
+
+fn missing_field(f: &mut fmt::Formatter<'_>, name: &str) -> fmt::Result {
+    write!(f, "missing field `{name}`")
+}
+
+fn private_member(f: &mut fmt::Formatter<'_>, member: &str) -> fmt::Result {
+    write!(f, "member `{member}` is private")
+}
+
+fn private_field(f: &mut fmt::Formatter<'_>, field: &str) -> fmt::Result {
+    write!(f, "field `{field}` is private")
+}
+
+fn no_constructor(f: &mut fmt::Formatter<'_>, field: &str) -> fmt::Result {
+    write!(
+        f,
+        "no constructor outside the module: private field \
+         `{field}` has no default"
+    )
+}
+
+// Call readings, arguments, spot defaults and pipe supplies.
+
+fn call_reading(
+    f: &mut fmt::Formatter<'_>,
+    style: crate::ast::CallStyle,
+) -> fmt::Result {
+    match style {
+        crate::ast::CallStyle::Space => f.write_str(
+            "written as one tuple argument; the argument-list \
+             reading binds",
+        ),
+        crate::ast::CallStyle::Parenthesized => {
+            f.write_str("written as an argument list; the tuple reading binds")
+        }
+    }
+}
+
+fn flag_operand(f: &mut fmt::Formatter<'_>, name: &str) -> fmt::Result {
+    write!(f, "flag `{name}` needs an operand: `-{name} value`")
+}
+
+fn duplicate_supply(f: &mut fmt::Formatter<'_>, name: &str) -> fmt::Result {
+    write!(f, "duplicate supply: spot `{name}` is already filled")
+}
+
+fn declaration_value(f: &mut fmt::Formatter<'_>, name: &str) -> fmt::Result {
+    write!(f, "declared value `{name}` does not type check")
+}
+
+/// A spot's default that does not meet its type, with the first error
+/// of its own typing when there is one.
+fn spot_default(
+    f: &mut fmt::Formatter<'_>,
+    name: &str,
+    cause: Option<&Reason>,
+) -> fmt::Result {
+    match cause {
+        Some(cause) => write!(
+            f,
+            "default for spot `{name}` does not meet its type: {cause}"
+        ),
+        None => write!(
+            f,
+            "default for spot `{name}` does not meet its type: a \
+             name does not resolve"
+        ),
+    }
+}
+
+// Conversions and the meanings and ranges of literals.
+
+fn no_common_meaning(
+    f: &mut fmt::Formatter<'_>,
+    forms: &[String],
+) -> fmt::Result {
+    write!(
+        f,
+        "no meaning reads all literal forms: {}",
+        forms.join(", ")
+    )
+}
+
+fn not_exact(f: &mut fmt::Formatter<'_>, ty: &Type) -> fmt::Result {
+    if integer_meaning(ty) {
+        f.write_str(
+            "not an integer: a literal at an integer place must be exact",
+        )
+    } else {
+        write!(f, "not exact: {ty} cannot hold this literal exactly")
+    }
+}
+
+fn no_bracket_form(f: &mut fmt::Formatter<'_>, ty: &Type) -> fmt::Result {
+    write!(
+        f,
+        "`[:…]` and `[!…]` need a Maybe or Result place; {ty} has \
+         no bracket form"
+    )
+}
+
+// Resource files, records, bodies, unchecked forms, limits and cycles.
+
+fn not_yet_checked(
+    f: &mut fmt::Formatter<'_>,
+    form: crate::resolve::Unchecked,
+) -> fmt::Result {
+    write!(f, "not yet checked: {form}")
 }
 
 /// Whether two types differ by an array length alone, read in step:

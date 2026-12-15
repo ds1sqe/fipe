@@ -1,4 +1,6 @@
-//! Accounting before the existing bounded, iterative source-type copier.
+//! Metered transfer of a source type (accounting before the bounded,
+//! iterative copier), of a substitution and of a literal.
+//! `copy_origin` copies an `Origin` under a `RunMeter`.
 use crate::{
     meter::{
         copy_text,
