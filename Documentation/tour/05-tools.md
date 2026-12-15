@@ -6,6 +6,7 @@ fipe check FILE...
 fipe repl [--strict] [--budget N] [--compile-budget N] [--allow-write DIR]...
 fipe build FILE -o EXE [--runtime LIB]
 fipe help
+fipe help error [ID|CODE]
 ```
 
 `check` checks files without running them, exit 0 when all check.
@@ -14,6 +15,10 @@ host before the first effect ([runtime admission](../runtime-admission.md)),
 so a script it cannot prove exits 2 without touching anything.
 `--budget N` bounds the run in the VM's units, so a recursion that
 never ends Faults instead of hanging.
+
+If `check` reports `error[TYP004] type.mismatch`, run `fipe help error TYP004`
+or `fipe help error type.mismatch` to see why the types must agree and how
+to fix the mismatch. Run `fipe help error` to list the diagnostic families.
 
 ## The REPL
 

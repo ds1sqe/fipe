@@ -120,11 +120,17 @@ fn command_discovery_reports_version_help_and_usage_without_running() {
         &["help"],
         &["help", "ignored"],
         &["--help", "ignored"],
+        &["help", "error", "TYP004", "extra"],
+        &["--help", "error", "TYP004"],
+        &["-h", "error"],
     ] {
         let output = fipe(&dir, args, b"");
         assert_eq!(output.status.code(), Some(0));
         assert!(output.stderr.is_empty());
         assert!(output.stdout.starts_with(b"usage: fipe run FILE"));
+        assert!(shown(&output)
+            .0
+            .contains("       fipe help error [ID|CODE]\n"));
     }
     for args in [
         &["--version", "extra"][..],
@@ -135,5 +141,71 @@ fn command_discovery_reports_version_help_and_usage_without_running() {
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
         assert!(!output.stderr.is_empty());
+    }
+}
+
+#[test]
+fn help_explains_each_error_by_id_and_code() {
+    let dir = scratch("help-error");
+    for family in fipe::error::families() {
+        for entry in *family {
+            let lookup = |key| fipe(&dir, &["help", "error", key], b"");
+            let by_id = lookup(entry.id);
+            let by_code = lookup(entry.code);
+            for output in [&by_id, &by_code] {
+                assert!(output.status.success(), "{output:?}");
+                assert!(output.stderr.is_empty(), "{output:?}");
+            }
+            assert_eq!(by_id.stdout, by_code.stdout, "{}", entry.id);
+            let text = String::from_utf8(by_id.stdout).unwrap();
+            assert!(text.lines().all(|line| line.len() <= 80), "{text}");
+            let header = format!("{}\nKind: {}\n", entry.label(), entry.kind);
+            let body = text.strip_prefix(&header).unwrap();
+            let (summary, rest) = body.split_once("\n\nWhy\n").unwrap();
+            let (why, fix) = rest.split_once("\n\nFix\n").unwrap();
+            assert_eq!(summary.replace('\n', " "), entry.summary);
+            assert_eq!(why.replace('\n', " "), entry.why);
+            assert_eq!(fix.trim_end().replace('\n', " "), entry.fix);
+        }
+    }
+}
+
+#[test]
+fn help_error_lists_families_and_counts() {
+    let dir = scratch("help-families");
+    let (text, stderr, code) = shown(&fipe(&dir, &["help", "error"], b""));
+    assert_eq!(code, 0);
+    assert!(stderr.is_empty());
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some("Prefix  Segment  Entries"));
+    for row in [
+        "LEX lex 4",
+        "SYN syntax 15",
+        "DOC doc 5",
+        "WRN warning 1",
+        "CHK check 9",
+        "RES resolve 23",
+        "TYP type 48",
+    ] {
+        let fields = lines.next().unwrap().split_whitespace();
+        assert!(fields.eq(row.split_whitespace()), "{text}");
+    }
+    assert!(lines.next().unwrap().contains("fipe help error ID"));
+    assert_eq!(lines.next(), None);
+}
+
+#[test]
+fn help_error_requires_an_exact_id_or_code() {
+    let dir = scratch("help-unknown");
+    for key in ["TYP000", "typ004", "Type.mismatch", "type.missing"] {
+        let output = fipe(&dir, &["help", "error", key], b"");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            shown(&output).1,
+            format!(
+                "unknown error key '{key}'\nRun 'fipe help error' to list the families.\n"
+            )
+        );
     }
 }

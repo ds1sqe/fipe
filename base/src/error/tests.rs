@@ -1,6 +1,25 @@
-use super::{families, find};
+use super::{families, find, Kind};
 use alloc::{collections::BTreeSet, format, string::String};
 use core::fmt::Write;
+
+#[test]
+fn kinds_have_stable_lowercase_names() {
+    for (kind, name) in [
+        (Kind::Usage, "usage"),
+        (Kind::Io, "io"),
+        (Kind::Syntax, "syntax"),
+        (Kind::Name, "name"),
+        (Kind::Type, "type"),
+        (Kind::Check, "check"),
+        (Kind::Limit, "limit"),
+        (Kind::Refused, "refused"),
+        (Kind::Fault, "fault"),
+        (Kind::Corrupt, "corrupt"),
+        (Kind::Defect, "defect"),
+    ] {
+        assert_eq!(format!("{kind}"), name);
+    }
+}
 
 #[test]
 fn call_style_label_is_a_warning() {

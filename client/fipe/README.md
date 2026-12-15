@@ -12,6 +12,7 @@ fipe repl [--strict] [--budget N] [--compile-budget N] [--allow-write DIR]...
 fipe repl --host-profile standard|none [--no-args] [--strict] [--budget N] [--compile-budget N]
 fipe build FILE -o EXE [--runtime LIB] [--llvm]
 fipe help
+fipe help error [ID|CODE]
 ```
 
 `run` loads the script and the file modules it `use`s beside it, checks
@@ -103,11 +104,29 @@ fipe -h
 ```
 
 `--version` prints `fipe <package-version>` and exits successfully.
-Help prints usage and exits successfully. These commands take no protocol input
-and run before a session starts. Version accepts no extra operands.
-Invalid usage exits 2. The existing `help`, `--help` and `-h` branches retain
-their acceptance of trailing arguments. Nested command options do not become
-global discovery options.
+Version accepts no extra operands. Invalid usage exits 2.
+`help`, `--help` and `-h` print usage and exit 0. They ignore trailing
+arguments except for the `help error` forms below. These commands take no
+protocol input and run before a session starts. Nested command options do
+not become global discovery options.
+
+## Explain a diagnostic
+
+When a diagnostic includes `error[TYP004] type.mismatch`, look up either
+the ID in brackets or the dotted code that follows it.
+
+```sh
+fipe help error TYP004
+fipe help error type.mismatch
+```
+
+Both commands print the same label, kind and summary, followed by **Why**
+and **Fix** paragraphs. The plain text fits 80 columns. Use `fipe help error`
+without a key to list the families by ID prefix, code segment and entry
+count. Both lookup and listing exit 0 on success. Matching is case-sensitive.
+An unknown key prints a message and listing instructions to stderr and exits 2.
+
+## Format source files
 
 `fipe fmt FILE...` formats syntax without running or resolving a script;
 `fipe fmt --check FILE...` reports differences without writing. Use `--` before

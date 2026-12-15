@@ -53,6 +53,8 @@ fipe repl
 ```
 
 `check` reports diagnostics without running the script. `run` prints `12`.
+For an explanation and a suggested fix, pass a diagnostic ID to
+`fipe help error`, for example `fipe help error TYP004`.
 In the REPL, submit an entry with a blank line; `:help` lists commands and
 `:help map` shows a function's documentation and type.
 

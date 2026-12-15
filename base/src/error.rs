@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 //! The error catalogue associates stable ids and codes with explanations.
 //!
 //! ```
@@ -75,6 +76,30 @@ pub enum Kind {
     Fault,
     Corrupt,
     Defect,
+}
+
+/// The stable lowercase name used by tools.
+///
+/// ```
+/// use fipe_base::error::Kind;
+/// assert_eq!(Kind::Type.to_string(), "type");
+/// ```
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Usage => "usage",
+            Self::Io => "io",
+            Self::Syntax => "syntax",
+            Self::Name => "name",
+            Self::Type => "type",
+            Self::Check => "check",
+            Self::Limit => "limit",
+            Self::Refused => "refused",
+            Self::Fault => "fault",
+            Self::Corrupt => "corrupt",
+            Self::Defect => "defect",
+        })
+    }
 }
 
 macro_rules! catalogue {

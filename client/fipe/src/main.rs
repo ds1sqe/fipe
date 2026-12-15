@@ -34,6 +34,7 @@
 //!   check the source graph under that profile's library; it does not
 //!   change who answers a documentation test's Host calls (`--host`).
 //! - `fipe help` (`--help`, `-h`) prints this usage.
+//! - `fipe help error [ID|CODE]` lists families or explains one diagnostic.
 //! - `fipe build FILE -o EXE [--runtime LIB] [--llvm]` builds a native
 //!   executable that answers through the std host, its object from the
 //!   x86-64 backend or, with `--llvm`, from LLVM IR compiled by clang;
@@ -50,6 +51,7 @@
 mod doc;
 mod doctest;
 mod format;
+mod help;
 
 use fipe_admit::admit::Executable;
 use fipe_codegen_x64_elf::{elf, link, lower};
@@ -87,6 +89,7 @@ usage: fipe run FILE [--budget N] [--allow-write DIR]... [-- ARG...]
        fipe build FILE -o EXE [--runtime LIB] [--llvm] \
 [--host-profile legacy|standard|none]
        fipe help
+       fipe help error [ID|CODE]
        fipe --version
 ";
 
@@ -211,7 +214,8 @@ fn main() -> ExitCode {
         Some("check") => check(&raw[1..]),
         Some("repl") => repl(&raw[1..]),
         Some("build") => build(&raw[1..]),
-        Some("help" | "--help" | "-h") => {
+        Some("help") => help::run(&raw[1..]),
+        Some("--help" | "-h") => {
             print!("{USAGE}");
             Ok(0)
         }

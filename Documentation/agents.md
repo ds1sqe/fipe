@@ -26,12 +26,15 @@ printf 'one two three\n' | fipe run count.fipe --budget 10000
 ```
 
 The result is `3`. `check` runs no effects. It reports each check error as
-`file:line:column: error[ID] code: reason`. Exit codes differ by command.
+`file:line:column: error[ID] code: reason`. Look up the ID or code with
+`fipe help error ID` or `fipe help error CODE` for the rule and a suggested fix.
+Exit codes differ by command.
 
 | Command | 0 | 1 | 2 |
 | --- | --- | --- | --- |
 | `check` | All files check | Check error | Unreadable input or invalid usage |
 | `run` | Successful result | `Err` or Fault | Check error, refused input, loading or usage error |
+| `help error` | Entry or family list | — | Unknown ID or code |
 
 Read stdout as program output and stderr as diagnostics. A VM budget bounds
 execution work, not wall-clock time or memory. The standard host can read
