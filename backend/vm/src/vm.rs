@@ -599,7 +599,7 @@ impl Machine {
             let fault = Self::fault(
                 program,
                 program.bodies[program.main].node,
-                Reason::Host(
+                Reason::Defect(
                     "a retained entry requires the stepping driver".into(),
                 ),
             );

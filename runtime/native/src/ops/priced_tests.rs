@@ -83,7 +83,7 @@ fn resource_arms(out: &mut Value) -> u32 {
     );
     assert_eq!(
         fault(),
-        Some(Reason::Host("invalid dispatch reference".into()))
+        Some(Reason::Defect("invalid dispatch reference".into()))
     );
     // The reply expectation: only a resource of its type fits.
     drop(tables);

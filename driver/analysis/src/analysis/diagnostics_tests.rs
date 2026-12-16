@@ -422,7 +422,12 @@ fn compile_catalog_covers_current_variants() {
             "check.refuted",
         ),
         (crate::value::Reason::Cast, "check.cast"),
-        (crate::value::Reason::Unreachable, "check.unreachable"),
+        (
+            crate::value::Reason::Defect(
+                "an excluded block was reached".into(),
+            ),
+            "check.unreachable",
+        ),
         (
             crate::value::Reason::Host(String::from("host detail")),
             "check.host",

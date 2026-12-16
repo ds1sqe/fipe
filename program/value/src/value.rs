@@ -315,10 +315,18 @@ pub enum Reason {
         value: String,
     },
     Cast,
-    /// A block coverage excluded was reached: a crate defect.
-    Unreachable,
+    /// The engine found a state it did not expect. A host reply can
+    /// also lead here when the engine checks only part of the value.
+    ///
+    /// ```
+    /// use fipe_value::value::Reason;
+    /// let reason = Reason::Defect("an excluded block was reached".into());
+    /// assert_eq!(reason.to_string(), "an excluded block was reached");
+    /// ```
+    Defect(String),
+    /// A failed host operation or an invalid host input or reply.
     Host(String),
-    /// The language's `fault`.
+    /// The language's `fault` or a built-in operation without a result.
     Message(String),
 }
 
@@ -335,9 +343,10 @@ impl fmt::Display for Reason {
                 write!(f, "entry {entry} refutes {value}")
             }
             Self::Cast => f.write_str("the cast failed"),
-            Self::Unreachable => f.write_str("an excluded block was reached"),
             Self::Host(message) => write!(f, "host: {message}"),
-            Self::Message(message) => f.write_str(message),
+            Self::Defect(message) | Self::Message(message) => {
+                f.write_str(message)
+            }
         }
     }
 }

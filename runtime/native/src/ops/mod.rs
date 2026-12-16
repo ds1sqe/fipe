@@ -191,7 +191,11 @@ impl State {
     /// case, or an `Unreachable` terminator.
     pub fn unreachable(&mut self, site: Site) -> Faulted {
         let node = self.node(site);
-        self.fault = Some(fault(&self.program, node, Reason::Unreachable));
+        self.fault = Some(fault(
+            &self.program,
+            node,
+            Reason::Defect("an excluded block was reached".into()),
+        ));
         Faulted
     }
 }

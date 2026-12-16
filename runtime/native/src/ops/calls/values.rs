@@ -199,7 +199,7 @@ fn peel_protocol_result(
                 projected.0[0] = other;
                 return Err(fail(
                     node,
-                    Reason::Host("the method callable is not known".into()),
+                    Reason::Defect("the method callable is not known".into()),
                 ));
             }
         }
@@ -385,7 +385,7 @@ fn append_deferred_guards(
             let mut guard =
                 predicates::copy_guard(ctx, &owner.guards[index], node)?;
             guard.spot = spot.checked_add(filled).ok_or_else(|| {
-                fail(node, Reason::Host("guard spot overflow".into()))
+                fail(node, Reason::Defect("guard spot overflow".into()))
             })?;
             closure.guards.push(guard);
         }

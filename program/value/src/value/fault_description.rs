@@ -22,7 +22,14 @@ impl Reason {
                     format!("refuted entry against {}: {value}", entry.label)
                 }
             }
-            other => other.to_string(),
+            Self::Budget
+            | Self::DivideByZero
+            | Self::NotFinite
+            | Self::NotExact { .. }
+            | Self::Cast
+            | Self::Defect(_)
+            | Self::Host(_)
+            | Self::Message(_) => self.to_string(),
         }
     }
 }

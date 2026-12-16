@@ -105,7 +105,7 @@ pub(super) fn member_invoke(
     let scalar = scalar
         .map(|identity| {
             identity.ok_or_else(|| {
-                Reason::Message("missing supplied member result meaning".into())
+                Reason::Defect("missing supplied member result meaning".into())
             })
         })
         .transpose()?;
@@ -219,7 +219,7 @@ pub(in crate::vm) fn supplied_target(
             if route == SuppliedRoute::Declared =>
         {
             let result = result.ok_or_else(|| {
-                Reason::Message("missing actual supplied member result".into())
+                Reason::Defect("missing actual supplied member result".into())
             })?;
             let mut copied = typework::materialize(
                 result,

@@ -190,3 +190,41 @@ fn repeated_file_modules_are_refused_on_every_unit_route() {
         "repeated file module helper",
     );
 }
+
+#[test]
+fn done_frame_preserves_every_fault_reason_and_its_tag() {
+    for (tag, reason) in [
+        Reason::Budget,
+        Reason::DivideByZero,
+        Reason::NotFinite,
+        Reason::NotExact {
+            value: "2.5".into(),
+            target: "Integer".into(),
+        },
+        Reason::Failed {
+            entry: 3,
+            value: "0".into(),
+        },
+        Reason::Cast,
+        Reason::Defect("missing predicate witness".into()),
+        Reason::Host("no entry".into()),
+        Reason::Message("stop".into()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let frame = Frame::Done {
+            result: Err(Fault {
+                span: Span { start: 7, end: 10 },
+                namespace: 2,
+                reason,
+            }),
+            lines: vec![(1, Value::Int(12))],
+            charged: 42,
+        };
+        let bytes = frame.encode().unwrap();
+        // The frame and result tags, span and namespace precede the reason.
+        assert_eq!(bytes[40..48], (tag as u64).to_le_bytes());
+        assert_eq!(Frame::decode(&bytes).unwrap(), frame);
+    }
+}

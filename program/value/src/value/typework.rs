@@ -313,7 +313,7 @@ fn fixed_session<'a>(
         )?;
         if seen.contains(index) {
             work.transfer_alloc::<u8>(32)?;
-            return Err(Reason::Host("nonconcrete resource identity".into()));
+            return Err(Reason::Defect("nonconcrete resource identity".into()));
         }
         work.transfer_vec::<usize>(1)?;
         seen.push(*index);

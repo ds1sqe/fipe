@@ -527,7 +527,7 @@ fn bodies_table() -> *const Body {
     abort()
 }
 
-/// The block's switch had no case for its value: Faults `Unreachable`.
+/// Report `Defect` for a missing switch case or an `Unreachable` terminator.
 #[no_mangle]
 extern "C" fn rt_unreachable(body: u64, block: u64) -> u32 {
     start::with(|state| {

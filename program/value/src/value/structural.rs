@@ -354,7 +354,9 @@ fn record_label<'a>(
         &meaning
             .constructors
             .get(record.constructor)
-            .ok_or_else(|| Reason::Host("invalid display constructor".into()))?
+            .ok_or_else(|| {
+                Reason::Defect("invalid display constructor".into())
+            })?
             .label
     };
     Ok(label)
@@ -418,8 +420,8 @@ pub fn default_leaf(
 /// `()`, a tuple or array of defaults, a record of its fields' defaults.
 ///
 /// # Errors
-/// `Message` for a type with no default the checker could have derived,
-/// which is a crate defect in disguise.
+/// `Message` for a type with no intrinsic default or an array whose
+/// length has not been resolved to a number.
 pub fn default(
     ty: &hir::Type,
     tables: &hir::Tables,

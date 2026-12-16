@@ -122,7 +122,7 @@ pub fn parameter_type(
     let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid =
-            || Reason::Host("invalid projected parameter place".into());
+            || Reason::Defect("invalid projected parameter place".into());
         let body = program.bodies.get(body_index).ok_or_else(invalid)?;
         if local == 0 || local > body.arity {
             return Ok(None);

@@ -171,7 +171,7 @@ impl Machine {
             };
             let mut values = crate::value::resource::Values(
                 Rc::try_unwrap(values).map_err(|_| {
-                    Reason::Host("shared admitted binding tuple".into())
+                    Reason::Defect("shared admitted binding tuple".into())
                 })?,
             );
             NativeFrame::reserve(&self.resource_work().independent())?;

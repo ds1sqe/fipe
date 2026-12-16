@@ -155,7 +155,7 @@ fn witness_spot(
 
 /// The reason a [`dispatched_adapter_context`] check refuses the call.
 fn invalid_context() -> crate::value::Reason {
-    crate::value::Reason::Host("invalid dispatched receiver context".into())
+    crate::value::Reason::Defect("invalid dispatched receiver context".into())
 }
 
 /// One Dispatch call [`dispatched_adapter_context`] validates: its member,
@@ -531,7 +531,7 @@ pub fn walked_row(
     };
     let work = typework::Work::bounded(Rc::clone(meter));
     let selected = (|| {
-        let invalid = || Reason::Host("invalid walked comparison".into());
+        let invalid = || Reason::Defect("invalid walked comparison".into());
         let tables = program.tables.borrow();
         let index = match member {
             WalkedMember::Cmp => super::natives::cmp_member(&tables, &work)?,

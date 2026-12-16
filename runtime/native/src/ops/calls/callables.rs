@@ -185,7 +185,7 @@ fn fixed_callable_session<'a>(
         if seen.contains(index) {
             return Err(fail(
                 node,
-                Reason::Host("nonconcrete resource identity".into()),
+                Reason::Defect("nonconcrete resource identity".into()),
             ));
         }
         seen.push(*index);

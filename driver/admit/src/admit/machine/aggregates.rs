@@ -286,7 +286,7 @@ pub fn aggregate_schema<'a>(
 
 /// The refusal of an aggregate whose source schema does not hold.
 fn invalid_schema() -> crate::value::Reason {
-    crate::value::Reason::Host("invalid aggregate source schema".into())
+    crate::value::Reason::Defect("invalid aggregate source schema".into())
 }
 
 /// A tuple's schema: each field of the actual tuple type, which has one
@@ -395,8 +395,9 @@ pub(super) fn record_field_types(
     count: usize,
     work: &typework::Work,
 ) -> Result<Forest, crate::value::Reason> {
-    let invalid =
-        || crate::value::Reason::Host("invalid selected record fields".into());
+    let invalid = || {
+        crate::value::Reason::Defect("invalid selected record fields".into())
+    };
     let meaning = tables.meanings.get(meaning).ok_or_else(invalid)?;
     let variant = meaning.constructors.get(constructor).ok_or_else(invalid)?;
     if meaning.resource || variant.fields.len() != count {
@@ -435,7 +436,7 @@ pub fn constructed_fields(
         ..Locator::default()
     };
     let invalid = || {
-        crate::value::Reason::Host("invalid constructed field source".into())
+        crate::value::Reason::Defect("invalid constructed field source".into())
     };
     let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
@@ -579,7 +580,7 @@ pub fn outcome_copy_schema(
     let result = (|| {
         let tables = program.tables.borrow();
         let reason =
-            || crate::value::Reason::Host("invalid outcome copy".into());
+            || crate::value::Reason::Defect("invalid outcome copy".into());
         let shape = shapes
             .get(site.0)
             .and_then(Option::as_ref)
@@ -663,7 +664,7 @@ pub(super) fn unchanged_record_fields(
     work: &typework::Work,
 ) -> Result<Forest, crate::value::Reason> {
     let invalid =
-        || crate::value::Reason::Host("invalid native record output".into());
+        || crate::value::Reason::Defect("invalid native record output".into());
     let Type::Meaning { index, arguments } = result else {
         return Err(invalid());
     };
@@ -708,14 +709,14 @@ pub(super) fn sequence_element<'a>(
                         .map_err(|_| work.overflow())?,
                 )?;
                 if number.to_u64() != Some(length) {
-                    return Err(crate::value::Reason::Host(
+                    return Err(crate::value::Reason::Defect(
                         "invalid mapped array extent".into(),
                     ));
                 }
                 Ok(Some(element))
             }
             Type::Parameter(_) | Type::Session(_) | Type::Sum(_) => Ok(None),
-            _ => Err(crate::value::Reason::Host(
+            _ => Err(crate::value::Reason::Defect(
                 "invalid mapped array length".into(),
             )),
         },
@@ -725,7 +726,7 @@ pub(super) fn sequence_element<'a>(
         {
             Ok(Some(&arguments[0]))
         }
-        _ => Err(crate::value::Reason::Host(
+        _ => Err(crate::value::Reason::Defect(
             "invalid mapped sequence schema".into(),
         )),
     }

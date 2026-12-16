@@ -1,7 +1,10 @@
 //! Frozen expectation capture copied from `backend/vm/src/vm/resource/capture.rs`.
-use super::{capture_bindings, children, copy, host, units, Frozen, Template};
-use crate::ops::{calls, dispatch::Types, pay, Ctx, Faulted};
+use super::{
+    capture_bindings, children, copy, defect, units, Frozen, Template,
+};
+use crate::ops::{calls, dispatch::Types, fail, pay, Ctx, Faulted};
 use fipe_hir::hir::{self, Type};
+use fipe_value::value::Reason;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,7 +102,7 @@ fn capture_templates(
             continue;
         }
         let Some(meaning) = tables.meanings.get(index) else {
-            return Err(host(node, "invalid resource type"));
+            return Err(defect(node, "invalid resource type"));
         };
         pay(units(meaning.parameters.len()), node)?;
         let mut template = Template {
@@ -196,7 +199,10 @@ impl Frozen {
     ) -> Result<(), Faulted> {
         let summary = self.summary(&self.root.0[0], &[], node)?;
         if !summary.unresolved.is_empty() {
-            return Err(host(node, "nonconcrete resource identity"));
+            return Err(fail(
+                node,
+                Reason::Host("nonconcrete resource identity".into()),
+            ));
         }
         for index in self.required_stamps(node)? {
             pay(1, node)?;
@@ -399,7 +405,7 @@ impl Frozen {
         calls::type_mode(
             (&empty, &mut |index| {
                 if !self.templates.get(&index).is_some_and(|t| t.stamped) {
-                    return Err(host(node, "nonconcrete resource identity"));
+                    return Err(defect(node, "nonconcrete resource identity"));
                 }
                 for (local, known) in stamps.iter().enumerate() {
                     pay(1, node)?;

@@ -134,7 +134,7 @@ impl Machine {
                 &guard.witnesses,
             )?;
             let Some(Frame::Native(frame)) = self.frames.last_mut() else {
-                return Err(crate::value::Reason::Host(
+                return Err(crate::value::Reason::Defect(
                     "missing argument sequence".into(),
                 ));
             };
@@ -272,9 +272,10 @@ impl Machine {
                 .bodies
                 .get(closure.body)
                 .ok_or_else(|| Reason::Host("missing binding body".into()))?;
-            let position = relative
-                .checked_add(closure.filled.len())
-                .ok_or_else(|| Reason::Host("binding spot overflow".into()))?;
+            let position =
+                relative.checked_add(closure.filled.len()).ok_or_else(
+                    || Reason::Defect("binding spot overflow".into()),
+                )?;
             // Beyond this raw body, application belongs to its result.
             // Its result callable is not available at this binding boundary.
             if position >= body.arity {
@@ -285,7 +286,7 @@ impl Machine {
             }
             if let Some(binding) = &body.binding {
                 let raw = *binding.open.get(position).ok_or_else(|| {
-                    Reason::Host("missing open binding spot".into())
+                    Reason::Defect("missing open binding spot".into())
                 })?;
                 let child = closure
                     .captures

@@ -346,7 +346,7 @@ impl<'a> Body<'a> {
         ));
     }
 
-    /// Fault `Unreachable` at the block's terminator.
+    /// Report `Defect` at the block's terminator.
     fn unreachable(&mut self, block: usize) {
         let n = self.fresh();
         self.line(&format!(

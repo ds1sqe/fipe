@@ -36,7 +36,7 @@ fn compile_demand_uses_checked_native_cache_with_unused_extras() {
     assert!(valid.executable().is_some());
     let old = valid.accepted().unwrap().clone();
     let missing = report(&mut checked, "Compile (mystery 2)").unwrap();
-    assert!(!missing.diagnostics().is_empty());
+    assert_eq!(missing.diagnostics()[0].entry().id, "CHK008");
     assert!(missing.executable().is_none());
     assert!(checked.withdraw(&old).unwrap().is_some());
 }

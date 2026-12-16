@@ -187,11 +187,13 @@ pub fn visit_closure_parts<'a>(
             let body = program
                 .bodies
                 .get(closure.body)
-                .ok_or_else(|| Reason::Host("invalid closure body".into()))?;
+                .ok_or_else(|| Reason::Defect("invalid closure body".into()))?;
             let shape = shapes
                 .get(closure.body)
                 .and_then(Option::as_ref)
-                .ok_or_else(|| Reason::Host("missing closure shape".into()))?;
+                .ok_or_else(|| {
+                    Reason::Defect("missing closure shape".into())
+                })?;
             project_context(
                 ty,
                 body,
@@ -246,7 +248,7 @@ pub fn closure_callable(
         for _ in &closure.filled {
             work.proof(1)?;
             let Type::Function { result, .. } = callable else {
-                return Err(crate::value::Reason::Host(
+                return Err(crate::value::Reason::Defect(
                     "invalid remaining callable".into(),
                 ));
             };

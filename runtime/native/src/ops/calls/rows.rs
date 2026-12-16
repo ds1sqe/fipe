@@ -285,7 +285,7 @@ pub(in crate::ops) fn supplied_target(
             let result = result.ok_or_else(|| {
                 fail(
                     node,
-                    Reason::Message(
+                    Reason::Defect(
                         "missing actual supplied member result".into(),
                     ),
                 )

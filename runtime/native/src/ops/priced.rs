@@ -53,8 +53,8 @@ fn units(count: usize) -> u64 {
     u64::try_from(count).unwrap_or(u64::MAX)
 }
 
-fn host(node: usize, message: &str) -> Faulted {
-    fail(node, Reason::Host(message.into()))
+fn defect(node: usize, message: &str) -> Faulted {
+    fail(node, Reason::Defect(message.into()))
 }
 
 fn resource_value(node: usize) -> Faulted {
@@ -229,7 +229,7 @@ pub(super) fn capture_bindings(
         pay(1, node)?;
         if let Type::Meaning { index, .. } = ty {
             if tables.meanings.get(*index).is_none() {
-                return Err(host(node, "invalid packed type"));
+                return Err(defect(node, "invalid packed type"));
             }
             pay(units(bindings.len()), node)?;
             if !bindings.contains(index) {
@@ -312,7 +312,7 @@ fn validate_current(
                 drop(packed_type(packed, true, tables, node)?);
                 if let Value::Packed(inner) = packed.value() {
                     if !packed_link(packed, inner, node)? {
-                        return Err(host(node, "packed layers do not agree"));
+                        return Err(defect(node, "packed layers do not agree"));
                     }
                 }
                 pending.push(packed.value());
@@ -375,7 +375,7 @@ pub(super) fn field(
     if fit(packed.value(), &source.0[0], &tables, &ctx.prelude, node)? {
         Ok(())
     } else {
-        Err(host(node, "packed source has no valid receiver"))
+        Err(defect(node, "packed source has no valid receiver"))
     }
 }
 

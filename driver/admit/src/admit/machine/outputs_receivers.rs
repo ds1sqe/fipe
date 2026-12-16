@@ -22,7 +22,7 @@ pub fn mapped_output_fields(
     let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid = || {
-            crate::value::Reason::Host("invalid mapped output layout".into())
+            crate::value::Reason::Defect("invalid mapped output layout".into())
         };
         let (mut input_fields, mut output_fields) =
             if let Some((meaning, constructor)) = record {
@@ -132,7 +132,9 @@ pub fn filtered_output_element(
     let work = typework::Work::bounded(Rc::clone(meter));
     let checked = (|| {
         let invalid = || {
-            crate::value::Reason::Host("invalid filtered output schema".into())
+            crate::value::Reason::Defect(
+                "invalid filtered output schema".into(),
+            )
         };
         // Filter's predicate answers Bool; Sort's key feeds only its comparisons.
         if !matches!(callback, Callback::Filter | Callback::Sort) {
@@ -199,7 +201,7 @@ pub fn native_record_output_leaf(
     let work = typework::Work::bounded(Rc::clone(meter));
     let checked = (|| {
         let invalid = || {
-            crate::value::Reason::Host(
+            crate::value::Reason::Defect(
                 "invalid native leaf record output".into(),
             )
         };
@@ -255,8 +257,9 @@ pub fn native_record_output_value(
     use crate::admit::{Locator, RunError};
     let work = typework::Work::bounded(Rc::clone(meter));
     let projected = (|| {
-        let invalid =
-            || crate::value::Reason::Host("invalid native record value".into());
+        let invalid = || {
+            crate::value::Reason::Defect("invalid native record value".into())
+        };
         work.proof(1)?;
         let crate::value::Value::Record(record) = value else {
             return Err(invalid());
@@ -324,7 +327,7 @@ pub fn native_record_output_fields<'a>(
     let work = typework::Work::bounded(Rc::clone(meter));
     let projected = (|| {
         let invalid = || {
-            crate::value::Reason::Host("invalid native record output".into())
+            crate::value::Reason::Defect("invalid native record output".into())
         };
         let Some(crate::mir::Statement::Assign(_, value)) = program
             .bodies
@@ -377,7 +380,7 @@ pub fn constructed_receiver(
     let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid =
-            || Reason::Host("invalid constructed receiver source".into());
+            || Reason::Defect("invalid constructed receiver source".into());
         let creator = program.bodies.get(site.0).ok_or_else(invalid)?;
         let shape = shapes
             .get(site.0)
@@ -697,7 +700,7 @@ pub fn supplied_context(
     let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
         let invalid =
-            || Reason::Host("invalid supplied callable context".into());
+            || Reason::Defect("invalid supplied callable context".into());
         let body = program.bodies.get(body_index).ok_or_else(invalid)?;
         let shape = shapes
             .get(body_index)

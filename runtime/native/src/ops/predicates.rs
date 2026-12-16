@@ -56,7 +56,7 @@ fn holds(
             let Some(body) = ctx.program.tests[*index] else {
                 return Err(fail(
                     node,
-                    Reason::Message(format!("limit test {index} has no body")),
+                    Reason::Defect(format!("limit test {index} has no body")),
                 ));
             };
             pay(u64::try_from(meanings.len()).unwrap_or(u64::MAX), node)?;
@@ -344,7 +344,7 @@ fn capture_parameter<'a>(
         .position(|id| *id == parameter)
         .and_then(meaning_at)
         .ok_or_else(|| {
-            fail(node, Reason::Host("missing predicate witness".into()))
+            fail(node, Reason::Defect("missing predicate witness".into()))
         })?;
     pay(1, node)?;
     let mut copied =

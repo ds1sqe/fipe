@@ -96,7 +96,7 @@ pub fn member_call(
             identity.ok_or_else(|| {
                 fail(
                     node,
-                    Reason::Message(
+                    Reason::Defect(
                         "missing supplied member result meaning".into(),
                     ),
                 )
@@ -696,7 +696,7 @@ fn meaning_default(
     let meaning = tables
         .meanings
         .get(index)
-        .ok_or_else(|| at(Reason::Message("invalid witness meaning".into())))?;
+        .ok_or_else(|| at(Reason::Defect("invalid witness meaning".into())))?;
     if known || meaning.constructors.len() != 1 {
         let value = structural::default(ty, &tables, prelude).map_err(at)?;
         built.push(value);

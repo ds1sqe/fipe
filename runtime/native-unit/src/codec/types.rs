@@ -149,7 +149,7 @@ pub(super) fn fault_into(out: &mut Vec<u8>, fault: &Fault) {
             number(out, *entry as u64);
         }
         Reason::Cast => number(out, 5),
-        Reason::Unreachable => number(out, 6),
+        Reason::Defect(message) => text(out, 6, message),
         Reason::Host(message) => text(out, 7, message),
         Reason::Message(message) => text(out, 8, message),
     }
@@ -236,7 +236,7 @@ impl Reader<'_> {
                 }
             }
             5 => Reason::Cast,
-            6 => Reason::Unreachable,
+            6 => Reason::Defect(self.text()?),
             7 => Reason::Host(self.text()?),
             8 => Reason::Message(self.text()?),
             tag => return Err(Error::Tag(tag)),

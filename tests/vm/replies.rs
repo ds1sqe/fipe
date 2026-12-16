@@ -399,3 +399,68 @@ fn recursive_supplied_constructor_dependency_survives_withdrawal() {
         assert!(second.unit.is_some());
     }
 }
+
+#[test]
+fn a_returned_function_can_belong_to_another_program() {
+    let foreign = program("f: Integer -> Integer = n => n + 1\nf");
+    let Outcome::Done(Ok(function)) = Machine::new(None).run(&foreign) else {
+        panic!("the first program returns a function")
+    };
+    let mut declarations = Declarations::new();
+    declarations
+        .module("csv", "pub load: () -> ((Integer -> Integer) * ())")
+        .unwrap();
+    let module = parse(lex("use csv\n(h,u) = csv.load ()\nh 7")).unwrap();
+    let unit =
+        check::check(&module, &declarations, &[], check::Options::default())
+            .unwrap();
+    let program = check::program(&unit);
+    let mut machine = Machine::new(None);
+    assert!(matches!(machine.run(&program), Outcome::Request(_)));
+    let reply = Value::Tuple(Rc::new(vec![function, Value::Unit]));
+    let Outcome::Done(Err(fault)) =
+        machine.reply(&program, Reply::Value(Ok(reply)))
+    else {
+        panic!("the destination has no body for this function")
+    };
+    assert_eq!(fault.reason, Reason::Host("missing binding body".into()));
+}
+
+#[test]
+fn a_returned_function_can_name_a_local_body_with_another_result_type() {
+    let mut declarations = Declarations::new();
+    declarations
+        .module("csv", "pub load: () -> ((Integer -> Bool) * ())")
+        .unwrap();
+    let module = parse(lex(
+        "use csv\nlocal: Integer -> Integer = n => n\nlocal 3\n(h,u) = csv.load ()\nif h 7 { 1 } else { 2 }",
+    ))
+    .unwrap();
+    let unit =
+        check::check(&module, &declarations, &[], check::Options::default())
+            .unwrap();
+    let destination = check::program(&unit);
+    for source in [
+        "f: Integer -> Bool = x => True\nf",
+        "f: Integer -> Bool = x => False\nf",
+    ] {
+        let Outcome::Done(Ok(function)) =
+            Machine::new(None).run(&program(source))
+        else {
+            panic!("the first program returns a function")
+        };
+        // Both functions name the integer identity in the receiving program.
+        let mut machine = Machine::new(None);
+        assert!(matches!(machine.run(&destination), Outcome::Request(_)));
+        let reply = Value::Tuple(Rc::new(vec![function, Value::Unit]));
+        let Outcome::Done(Err(fault)) =
+            machine.reply(&destination, Reply::Value(Ok(reply)))
+        else {
+            panic!("the integer 7 has no case in the Bool switch")
+        };
+        assert_eq!(
+            fault.reason,
+            Reason::Defect("an excluded block was reached".into())
+        );
+    }
+}

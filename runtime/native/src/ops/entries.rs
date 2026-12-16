@@ -240,11 +240,11 @@ pub(super) fn admitted_binding(
             return Ok(Value::Tuple(Rc::new(vec![callee, argument])));
         };
         let body = ctx.program.bodies.get(closure.body).ok_or_else(|| {
-            fail(node, Reason::Host("missing binding body".into()))
+            fail(node, Reason::Defect("missing binding body".into()))
         })?;
         let position =
             relative.checked_add(closure.filled.len()).ok_or_else(|| {
-                fail(node, Reason::Host("binding spot overflow".into()))
+                fail(node, Reason::Defect("binding spot overflow".into()))
             })?;
         // Beyond this raw body, application belongs to its result.
         // Its result callable is not available at this binding boundary.
@@ -253,7 +253,7 @@ pub(super) fn admitted_binding(
         }
         if let Some(binding) = &body.binding {
             let raw = *binding.open.get(position).ok_or_else(|| {
-                fail(node, Reason::Host("missing open binding spot".into()))
+                fail(node, Reason::Defect("missing open binding spot".into()))
             })?;
             let child = closure
                 .captures
@@ -261,7 +261,7 @@ pub(super) fn admitted_binding(
                 .ok_or_else(|| {
                     fail(
                         node,
-                        Reason::Host("missing open binding callee".into()),
+                        Reason::Defect("missing open binding callee".into()),
                     )
                 })?
                 .clone();

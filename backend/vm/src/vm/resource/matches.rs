@@ -142,7 +142,7 @@ pub(in crate::vm) fn select(
     let rows = tables
         .dispatch
         .get(member)
-        .ok_or_else(|| Reason::Host("invalid dispatch reference".into()))?;
+        .ok_or_else(|| Reason::Defect("invalid dispatch reference".into()))?;
     for (index, row) in rows.rows.iter().enumerate() {
         work.nodes(1)?;
         work.pay(1)?;

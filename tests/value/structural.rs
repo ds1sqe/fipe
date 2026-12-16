@@ -3,7 +3,7 @@ use alloc::rc::Rc;
 use core::cmp::Ordering;
 use fipe::{
     hir,
-    value::{structural, Prelude, Record, Value},
+    value::{structural, Prelude, Reason, Record, Value},
 };
 
 fn record(meaning: usize, constructor: usize, fields: Vec<Value>) -> Value {
@@ -172,7 +172,18 @@ fn defaults_follow_the_type() {
         default(&three),
         Value::seq(vec![Value::Int(0), Value::Int(0), Value::Int(0)])
     );
-    assert!(structural::default(&named("Ordering"), &tables, &prelude).is_err());
+    for ty in [
+        named("Ordering"),
+        hir::Type::Function {
+            parameter: Box::new(hir::Type::Unit),
+            result: Box::new(hir::Type::Unit),
+        },
+    ] {
+        assert!(matches!(
+            structural::default(&ty, &tables, &prelude),
+            Err(Reason::Message(_))
+        ));
+    }
 }
 
 #[test]
@@ -278,4 +289,56 @@ fn packed_data_constructor_visits_shared_payload_allocations_once() {
         unreachable!()
     };
     assert!(Rc::ptr_eq(actual, original));
+}
+
+#[test]
+fn packed_types_from_another_unit_can_be_missing_in_the_new_tables() {
+    use fipe::value::Packed;
+    let unit = unit();
+    let source = hir::Type::Meaning {
+        index: meaning(&unit.tables(), "Point"),
+        arguments: vec![],
+    };
+    let packed =
+        Packed::from_data(source.clone(), hir::Type::Unit, &Value::Unit)
+            .unwrap();
+    let empty = hir::Tables::default();
+    assert!(matches!(
+        packed.current_type(false, &empty, None).0,
+        Err(Reason::Host(_))
+    ));
+    assert!(matches!(
+        Packed::pack_current(
+            source,
+            hir::Type::Unit,
+            Value::Unit,
+            &empty,
+            None
+        )
+        .0,
+        Err(Reason::Host(_))
+    ));
+}
+
+#[test]
+fn a_generic_array_template_has_no_concrete_default() {
+    use fipe::{check, decl::Declarations, lex::lex, parse::parse};
+    let module = parse(lex(
+        "type Ring<n> { slots: [Integer; n] }\nr: Ring<2> = Ring [1, 2]",
+    ))
+    .unwrap();
+    let unit = check::check(
+        &module,
+        &Declarations::new(),
+        &[],
+        check::Options::default(),
+    )
+    .unwrap();
+    let tables = unit.tables();
+    let ring = &tables.meanings[meaning(&tables, "Ring")];
+    let slots = &ring.constructors[0].fields[0].ty;
+    assert_eq!(
+        structural::default(slots, &tables, &Prelude::new(&tables)),
+        Err(Reason::Message("an array length is a number".into()))
+    );
 }

@@ -1,6 +1,6 @@
 //! Operand preflight, charged unpacking, comparison operands and the resource pair copied from `backend/vm/src/vm/dispatch.rs`.
 use super::{
-    current, data_only, equal_current, host, packed_link, packed_type,
+    current, data_only, defect, equal_current, packed_link, packed_type,
     receiver::{fit, retained_receiver},
     substitute, validate_current,
 };
@@ -47,7 +47,7 @@ pub(super) fn unpack(
     let Some((opened, retained)) =
         open_for(&args[spot], &receiver.0[0], field, tables, prelude, node)?
     else {
-        return Err(host(
+        return Err(defect(
             node,
             "packed receiver does not fit its selected row",
         ));
@@ -185,7 +185,7 @@ fn retained_operands(
             let Some((opened, true)) =
                 open_for(other, receiver, false, tables, prelude, node)?
             else {
-                return Err(host(
+                return Err(defect(
                     node,
                     "packed comparison operand does not fit its wrapper",
                 ));
@@ -194,7 +194,7 @@ fn retained_operands(
         } else if !retained_receiver(
             other, receiver, false, tables, prelude, node,
         )? {
-            return Err(host(
+            return Err(defect(
                 node,
                 "comparison operand does not fit its wrapper",
             ));
@@ -217,7 +217,7 @@ fn comparison_sources(
         if let Value::Packed(other) = other {
             let source = packed_type(other, false, tables, node)?;
             if !fit(other.value(), &source.0[0], tables, prelude, node)? {
-                return Err(host(
+                return Err(defect(
                     node,
                     "packed comparison source has no valid receiver",
                 ));

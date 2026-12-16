@@ -138,7 +138,7 @@ impl Arguments {
         guards: GuardJobs,
     ) -> Result<Self, Reason> {
         let private = Rc::get_mut(&mut closure)
-            .ok_or_else(|| Reason::Host("shared private partial".into()))?;
+            .ok_or_else(|| Reason::Defect("shared private partial".into()))?;
         let values = core::mem::take(&mut private.filled);
         Ok(Self {
             values,
@@ -164,13 +164,13 @@ impl Arguments {
         }
         if let Some((spot, function)) = self.waiting.take() {
             if returned.0.is_empty() {
-                return Step::Fault(Reason::Host(
+                return Step::Fault(Reason::Defect(
                     "missing argument completion".into(),
                 ));
             }
             if function {
                 let Some(current) = self.values.get_mut(spot) else {
-                    return Step::Fault(Reason::Host(
+                    return Step::Fault(Reason::Defect(
                         "missing guarded argument".into(),
                     ));
                 };
@@ -179,12 +179,12 @@ impl Arguments {
                     returned.take(0),
                 ));
             } else if !matches!(returned.0[0], Value::Unit) {
-                return Step::Fault(Reason::Host(
+                return Step::Fault(Reason::Defect(
                     "invalid predicate completion".into(),
                 ));
             }
         } else if !returned.0.is_empty() {
-            return Step::Fault(Reason::Host(
+            return Step::Fault(Reason::Defect(
                 "unexpected argument completion".into(),
             ));
         }
@@ -192,7 +192,7 @@ impl Arguments {
             let spot = job.spot;
             let guard = job.guard();
             let Some(value) = self.values.get(spot) else {
-                return Step::Fault(Reason::Host(
+                return Step::Fault(Reason::Defect(
                     "missing guarded argument".into(),
                 ));
             };
@@ -211,7 +211,7 @@ impl Arguments {
             ))),
             Some(ArgumentsFinish::Partial(mut closure)) => {
                 let Some(private) = Rc::get_mut(&mut closure) else {
-                    return Step::Fault(Reason::Host(
+                    return Step::Fault(Reason::Defect(
                         "shared private partial".into(),
                     ));
                 };
@@ -219,7 +219,7 @@ impl Arguments {
                 Step::Done(Value::Function(closure))
             }
             None => {
-                Step::Fault(Reason::Host("finished argument sequence".into()))
+                Step::Fault(Reason::Defect("finished argument sequence".into()))
             }
         }
     }
@@ -232,13 +232,13 @@ impl Pending {
     ) -> Result<(), Reason> {
         let Self::Arguments(arguments) = self else {
             crate::value::resource::Values::drain(value);
-            return Err(Reason::Host("missing argument sequence".into()));
+            return Err(Reason::Defect("missing argument sequence".into()));
         };
         if !matches!(arguments.waiting, Some((_, true)))
             || arguments.completed.is_some()
         {
             crate::value::resource::Values::drain(value);
-            return Err(Reason::Host(
+            return Err(Reason::Defect(
                 "unexpected function argument completion".into(),
             ));
         }
@@ -532,7 +532,7 @@ fn apply_step(
             let mut rest = crate::value::resource::Values(rest);
             let shape = if ctx.has_checked_context() {
                 let Some(shape) = ctx.shape else {
-                    return Step::Fault(Reason::Host(
+                    return Step::Fault(Reason::Defect(
                         "missing overapplication shape".into(),
                     ));
                 };

@@ -476,7 +476,7 @@ impl Frozen {
                     .get(&index)
                     .and_then(|template| template.stamp.as_ref())
                     .ok_or_else(|| {
-                        Reason::Host("nonconcrete resource identity".into())
+                        Reason::Defect("nonconcrete resource identity".into())
                     })?;
                 for (local, known) in stamps.iter().enumerate() {
                     work.pay(1)?;

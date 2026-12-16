@@ -71,7 +71,7 @@ pub fn call_context(
     };
     let work = typework::Work::bounded(Rc::clone(meter));
     let result = (|| {
-        let invalid = || Reason::Host("invalid call context".into());
+        let invalid = || Reason::Defect("invalid call context".into());
         let body = program.bodies.get(site.0).ok_or_else(invalid)?;
         let metadata = shapes
             .get(site.0)

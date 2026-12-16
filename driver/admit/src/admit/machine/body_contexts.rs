@@ -164,7 +164,7 @@ pub fn emitted_body_context(
 }
 
 fn invalid_context() -> SpecializationError {
-    SpecializationError::from(crate::value::Reason::Host(
+    SpecializationError::from(crate::value::Reason::Defect(
         "invalid emitted body context".into(),
     ))
 }

@@ -245,14 +245,16 @@ impl super::Machine {
         let body = program
             .bodies
             .get(body_index)
-            .ok_or_else(|| Reason::Host("invalid checked body".into()))?;
+            .ok_or_else(|| Reason::Defect("invalid checked body".into()))?;
         let shape = self
             .admission_shapes
             .get(body_index)
             .and_then(Option::as_ref)
-            .ok_or_else(|| Reason::Host("missing checked body shape".into()))?;
+            .ok_or_else(|| {
+                Reason::Defect("missing checked body shape".into())
+            })?;
         if shape.source_node != body.node {
-            return Err(Reason::Host("mismatched checked body shape".into()));
+            return Err(Reason::Defect("mismatched checked body shape".into()));
         }
         let prefix = body.hidden.len();
         let total = work.sum(prefix, shape.parameters.len())?;
@@ -280,7 +282,7 @@ impl super::Machine {
                 meanings.0.append(&mut projected.0);
             }
         } else if meanings.0.len() != total {
-            return Err(Reason::Host(
+            return Err(Reason::Defect(
                 "invalid checked closure witnesses".into(),
             ));
         }
@@ -333,7 +335,9 @@ pub fn apply_instantiation(
     let prefix = body.hidden.len();
     let bindings = &explicit.bindings;
     if bindings.parameters.len() != bindings.arguments.0.len() {
-        return Err(Reason::Host("invalid checked instantiation count".into()));
+        return Err(Reason::Defect(
+            "invalid checked instantiation count".into(),
+        ));
     }
     work.edges(bindings.parameters.len())?;
     work.proof(
@@ -348,7 +352,7 @@ pub fn apply_instantiation(
             actual.iter().find(|(known, _)| known == parameter)
         {
             if !typework::equal_current(known, ty, work)? {
-                return Err(Reason::Host(
+                return Err(Reason::Defect(
                     "inconsistent checked source binder".into(),
                 ));
             }
@@ -415,13 +419,14 @@ pub fn specialize_meanings(
         .callable
         .0
         .first()
-        .ok_or_else(|| Reason::Host("missing checked callable".into()))?;
+        .ok_or_else(|| Reason::Defect("missing checked callable".into()))?;
     for _ in 0..filled {
         work.proof(1)?;
         let Type::Function { result, .. } = callable else {
-            return Err(
-                Reason::Host("invalid checked filled callable".into()).into()
-            );
+            return Err(Reason::Defect(
+                "invalid checked filled callable".into(),
+            )
+            .into());
         };
         callable = result;
     }
@@ -447,7 +452,7 @@ pub fn specialize_meanings(
     }
     let mut projected = Forest::default();
     let parts = meanings.0.get(from..).ok_or_else(|| {
-        Reason::Host("invalid witness specialization range".into())
+        Reason::Defect("invalid witness specialization range".into())
     })?;
     work.edges(parts.len())?;
     for ty in parts {

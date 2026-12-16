@@ -462,7 +462,9 @@ pub fn default_output_type(
     let work = typework::Work::bounded(Rc::clone(meter));
     let actual = (|| {
         let invalid = || {
-            crate::value::Reason::Host("invalid derived default source".into())
+            crate::value::Reason::Defect(
+                "invalid derived default source".into(),
+            )
         };
         let body = program.bodies.get(site.0).ok_or_else(invalid)?;
         let metadata = shapes

@@ -374,7 +374,7 @@ fn key_type(
     let Some(crate::hir::Type::Function { result, .. }) =
         ctx.shape.and_then(|shape| shape.parameters().first())
     else {
-        return Err(crate::value::Reason::Host(
+        return Err(crate::value::Reason::Defect(
             "missing sort key result shape".into(),
         ));
     };
@@ -405,7 +405,7 @@ fn item_type(
         _ => None,
     }
     .ok_or_else(|| {
-        crate::value::Reason::Host("missing count element shape".into())
+        crate::value::Reason::Defect("missing count element shape".into())
     })?;
     typework::materialize(
         original,

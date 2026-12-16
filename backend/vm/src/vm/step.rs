@@ -316,7 +316,7 @@ impl Machine {
                     return Err(Self::fault(
                         program,
                         node,
-                        Reason::Unreachable,
+                        Reason::Defect("an excluded block was reached".into()),
                     ));
                 };
                 let frame = self.top();
@@ -353,9 +353,11 @@ impl Machine {
                 frame.release();
                 self.deliver(program, value, back)
             }
-            Terminator::Unreachable => {
-                Err(Self::fault(program, node, Reason::Unreachable))
-            }
+            Terminator::Unreachable => Err(Self::fault(
+                program,
+                node,
+                Reason::Defect("an excluded block was reached".into()),
+            )),
         }
     }
 

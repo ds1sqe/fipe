@@ -87,7 +87,7 @@ impl Ctx<'_> {
                         shape.parameters().get(callback.parameter())
                     })
                     .ok_or_else(|| {
-                        Reason::Host("missing native callback shape".into())
+                        Reason::Defect("missing native callback shape".into())
                     })?;
                 super::shape::InvocationShape::from_callable(
                     callable,
@@ -121,7 +121,7 @@ impl Ctx<'_> {
             .shape
             .and_then(|shape| shape.parameters().get(index))
             .ok_or_else(|| {
-                Reason::Host("missing native argument shape".into())
+                Reason::Defect("missing native argument shape".into())
             })?;
         typework::materialize(
             ty,
@@ -367,7 +367,7 @@ impl Natives {
         }
         if self.checked {
             let declaration = tables.declarations.get(op).ok_or_else(|| {
-                Reason::Host("invalid checked intrinsic reference".into())
+                Reason::Defect("invalid checked intrinsic reference".into())
             })?;
             if Some(declaration.namespace) == tables.prelude_namespace {
                 return Err(Reason::Host(
@@ -385,8 +385,9 @@ impl Natives {
         if !self.checked {
             return Ok(self.of(op));
         }
-        self.routed(op, tables)?
-            .ok_or_else(|| Reason::Host("expected a checked intrinsic".into()))
+        self.routed(op, tables)?.ok_or_else(|| {
+            Reason::Defect("expected a checked intrinsic".into())
+        })
     }
 
     /// Run a native: its value at once, or the frame it starts as.

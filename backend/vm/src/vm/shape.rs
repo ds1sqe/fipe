@@ -48,7 +48,7 @@ impl InvocationShape {
         for _ in 0..arity {
             work.pay(1)?;
             let Type::Function { parameter, result } = callable else {
-                return Err(Reason::Host(
+                return Err(Reason::Defect(
                     "invalid supplied member arity".into(),
                 ));
             };
@@ -99,7 +99,7 @@ impl super::Machine {
                 .get(frame.body)
                 .and_then(Option::as_ref)
                 .ok_or_else(|| {
-                    crate::value::Reason::Host(
+                    crate::value::Reason::Defect(
                         "missing invocation creation shape".into(),
                     )
                 })?;
@@ -164,7 +164,7 @@ impl InvocationShape {
         work.allocation(1, work.sum(arity, 1)?, arity)?;
         for _ in 0..arity {
             let Type::Function { parameter, result } = callable else {
-                return Err(crate::value::Reason::Host(
+                return Err(crate::value::Reason::Defect(
                     "invalid checked callback arity".into(),
                 ));
             };
@@ -196,7 +196,7 @@ impl InvocationShape {
         work: &typework::Work,
     ) -> Result<Self, crate::value::Reason> {
         if applied > self.arity {
-            return Err(crate::value::Reason::Host(
+            return Err(crate::value::Reason::Defect(
                 "invalid checked applied arity".into(),
             ));
         }
@@ -239,12 +239,12 @@ impl InvocationShape {
             .get(location.0)
             .and_then(|dispatch| dispatch.rows.get(location.1))
             .ok_or_else(|| {
-                crate::value::Reason::Host(
+                crate::value::Reason::Defect(
                     "invalid selected row locator".into(),
                 )
             })?;
         if !core::ptr::eq(actual, row) {
-            return Err(crate::value::Reason::Host(
+            return Err(crate::value::Reason::Defect(
                 "mismatched selected row locator".into(),
             ));
         }
@@ -259,7 +259,7 @@ impl InvocationShape {
         for _ in 0..arity {
             work.proof(1)?;
             let Type::Function { result, .. } = selected else {
-                return Err(crate::value::Reason::Host(
+                return Err(crate::value::Reason::Defect(
                     "invalid selected callable arity".into(),
                 ));
             };
@@ -328,7 +328,7 @@ fn field_prototype(
     for _ in 0..spot {
         work.proof(1)?;
         let Type::Function { parameter, result } = rest else {
-            return Err(crate::value::Reason::Host(
+            return Err(crate::value::Reason::Defect(
                 "invalid field receiver spot".into(),
             ));
         };
@@ -356,7 +356,7 @@ impl InvocationShape {
         work: &typework::Work,
     ) -> Result<Self, crate::value::Reason> {
         if index >= self.arity {
-            return Err(crate::value::Reason::Host(
+            return Err(crate::value::Reason::Defect(
                 "invalid checked receiver position".into(),
             ));
         }
@@ -392,7 +392,7 @@ impl super::Machine {
             return Ok(None);
         }
         let Some(super::Frame::Body(frame)) = self.frames.last() else {
-            return Err(crate::value::Reason::Host(
+            return Err(crate::value::Reason::Defect(
                 "missing checked closure creator".into(),
             ));
         };
@@ -401,7 +401,7 @@ impl super::Machine {
             .get(frame.body)
             .and_then(Option::as_ref)
             .ok_or_else(|| {
-                crate::value::Reason::Host(
+                crate::value::Reason::Defect(
                     "missing checked closure shape".into(),
                 )
             })?;
@@ -475,7 +475,8 @@ pub fn invocation_context(
     work: &typework::Work,
     project: &mut impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
 ) -> Result<InvocationShape, crate::value::Reason> {
-    let invalid = || crate::value::Reason::Host("invalid call context".into());
+    let invalid =
+        || crate::value::Reason::Defect("invalid call context".into());
     let body = program.bodies.get(site.0).ok_or_else(invalid)?;
     let crate::mir::Terminator::Call {
         args,
@@ -493,7 +494,7 @@ pub fn invocation_context(
         .iter()
         .find(|call| call.block == site.1)
         .ok_or_else(|| {
-            crate::value::Reason::Host(
+            crate::value::Reason::Defect(
                 "missing invocation formal shapes".into(),
             )
         })?;
@@ -540,7 +541,8 @@ fn lowered_witnesses(
     work: &typework::Work,
     project: &mut impl FnMut(&Type) -> Result<Forest, crate::value::Reason>,
 ) -> Result<(), crate::value::Reason> {
-    let invalid = || crate::value::Reason::Host("invalid call context".into());
+    let invalid =
+        || crate::value::Reason::Defect("invalid call context".into());
     let Some(requirements) = program.host_contracts.as_deref() else {
         return Ok(());
     };
@@ -550,7 +552,7 @@ fn lowered_witnesses(
     if let Some((selected, bindings, adapter)) = selected {
         let meanings =
             requirements.lowered_meanings(selected).ok_or_else(|| {
-                crate::value::Reason::Host(
+                crate::value::Reason::Defect(
                     "invalid invocation source use".into(),
                 )
             })?;
@@ -657,7 +659,7 @@ pub fn normalize_projected(
             Type::Meaning { index, arguments } => {
                 work.proof(1)?;
                 let meaning = tables.meanings.get(*index).ok_or_else(|| {
-                    Reason::Host("invalid projected meaning".into())
+                    Reason::Defect("invalid projected meaning".into())
                 })?;
                 if meaning.parameter_kinds.len() != arguments.len()
                     || meaning.parameters.len() != arguments.len()
@@ -751,7 +753,7 @@ fn normalize_number(
             NumericTerm::Parameter(id) => Type::Parameter(id),
             NumericTerm::Session(id) => Type::Session(id),
             NumericTerm::Sum(_) => {
-                return Err(Reason::Host(
+                return Err(Reason::Defect(
                     "invalid canonical numeric expression".into(),
                 ))
             }
@@ -781,7 +783,7 @@ pub fn project_context(
         || meanings.len()
             != work.sum(body.hidden.len(), shape.parameters.len())?
     {
-        return Err(Reason::Host("invalid checked witness layout".into()));
+        return Err(Reason::Defect("invalid checked witness layout".into()));
     }
     let prefix = typework::materialize(
         ty,
@@ -816,7 +818,7 @@ fn instantiation_parameters<'a>(
     let node = tables
         .nodes
         .get(record.node)
-        .ok_or_else(|| Reason::Host("invalid instantiation node".into()))?;
+        .ok_or_else(|| Reason::Defect("invalid instantiation node".into()))?;
     let parameters = match (record.target, &node.kind) {
         (
             hir::InstantiationTarget::Definition(index),
@@ -826,7 +828,7 @@ fn instantiation_parameters<'a>(
                 .definitions
                 .get(index)
                 .ok_or_else(|| {
-                    Reason::Host("invalid instantiation definition".into())
+                    Reason::Defect("invalid instantiation definition".into())
                 })?
                 .parameters
         }
@@ -839,12 +841,12 @@ fn instantiation_parameters<'a>(
                 .slots
                 .get(slot)
                 .ok_or_else(|| {
-                    Reason::Host("invalid instantiation slot".into())
+                    Reason::Defect("invalid instantiation slot".into())
                 })?
                 .parameters
         }
         _ => {
-            return Err(Reason::Host(
+            return Err(Reason::Defect(
                 "mismatched source instantiation target".into(),
             ))
         }
@@ -853,7 +855,7 @@ fn instantiation_parameters<'a>(
     if parameters.as_slice() != record.bindings.parameters.as_slice()
         || parameters.len() != record.bindings.arguments.0.len()
     {
-        return Err(Reason::Host(
+        return Err(Reason::Defect(
             "invalid source binder correspondence".into(),
         ));
     }
@@ -863,10 +865,12 @@ fn instantiation_parameters<'a>(
             .get(dispatch)
             .and_then(|dispatch| dispatch.rows.get(row))
             .map(|row| &row.target)
-            .ok_or_else(|| Reason::Host("invalid instantiation row".into()))?;
+            .ok_or_else(|| {
+                Reason::Defect("invalid instantiation row".into())
+            })?;
         if !matches!((record.target,target),(hir::InstantiationTarget::Definition(index),hir::Implementation::Definition {index:actual,..}) if index==*actual)
         {
-            return Err(Reason::Host(
+            return Err(Reason::Defect(
                 "mismatched instantiation row target".into(),
             ));
         }
@@ -916,12 +920,12 @@ pub(super) fn project_frame(
     let body = program
         .bodies
         .get(frame.body)
-        .ok_or_else(|| Reason::Host("invalid checked body".into()))?;
+        .ok_or_else(|| Reason::Defect("invalid checked body".into()))?;
     let shape = machine
         .admission_shapes
         .get(frame.body)
         .and_then(Option::as_ref)
-        .ok_or_else(|| Reason::Host("missing checked body shape".into()))?;
+        .ok_or_else(|| Reason::Defect("missing checked body shape".into()))?;
     project_context(
         ty,
         body,

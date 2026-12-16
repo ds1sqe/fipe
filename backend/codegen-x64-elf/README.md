@@ -195,8 +195,8 @@ not hold one. A witness never crosses.
 A **Fault** is number span start, number span end (byte offsets in its
 namespace's source), number namespace, then a reason tag: 0 budget, 1
 division by zero, 2 not finite, 3 not exact (text value, text target),
-4 a failed limit (text value, number entry), 5 cast, 6 unreachable, 7
-host (text message), 8 message (text).
+4 a failed limit (text value, number entry), 5 cast, 6 defect (text detail),
+7 host (text message), 8 message (text).
 
 **Reply**, host to program on fd 4: number 0 then the value, which
 must have the call's declared result type (otherwise a `Host` Fault),
@@ -283,7 +283,7 @@ ok, i = num(b, i)
 if ok == 0: result, i = value(b, i)
 else:  # a Fault: span, namespace, reason, the reason's payload
     (start, end, ns, reason), i = struct.unpack_from('<4Q', b, i), i + 32
-    if reason in (3, 4, 7, 8): _, i = text(b, i)
+    if reason in (3, 4, 6, 7, 8): _, i = text(b, i)
     if reason == 3: _, i = text(b, i)
     if reason == 4: _, i = num(b, i)
     result = f'fault {reason} at bytes {start}..{end} of namespace {ns}'

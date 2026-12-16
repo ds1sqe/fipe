@@ -1,6 +1,6 @@
 //! Selection copied from `backend/vm/src/vm/resource/matches.rs` and `backend/vm/src/vm/dispatch.rs`.
 use super::{
-    children, copy, current, equal_current, host, limbs, packed_link,
+    children, copy, current, defect, equal_current, limbs, packed_link,
     packed_type,
     receiver::{fit, retained_receiver},
     substitute, units,
@@ -129,7 +129,7 @@ fn select(
     let rows = tables
         .dispatch
         .get(member)
-        .ok_or_else(|| host(node, "invalid dispatch reference"))?;
+        .ok_or_else(|| defect(node, "invalid dispatch reference"))?;
     let mut found: Option<Selected> = None;
     for (index, row) in rows.rows.iter().enumerate() {
         pay(1, node)?;
@@ -188,7 +188,7 @@ pub(in crate::ops) fn select_for(
         } else if matches!(ty, Type::Meaning { index, .. }
             if tables.meanings.get(*index).is_some_and(|m| m.resource))
         {
-            return Err(host(node, "nonconcrete resource receiver"));
+            return Err(defect(node, "nonconcrete resource receiver"));
         }
     }
     let head = value.and_then(|v| dispatch::tag(v, prelude)).or(match ty {
@@ -244,10 +244,10 @@ fn packed_select(
             return Ok(None);
         };
         if !packed_link(packed, inner, node)? {
-            return Err(host(node, "packed layers do not agree"));
+            return Err(defect(node, "packed layers do not agree"));
         }
         if !fit(packed.value(), &source.0[0], tables, prelude, node)? {
-            return Err(host(node, "packed source has no valid receiver"));
+            return Err(defect(node, "packed source has no valid receiver"));
         }
         value = packed.value();
         explicit = None;

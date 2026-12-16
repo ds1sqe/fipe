@@ -64,7 +64,7 @@ impl Machine {
                     Self::fault(
                         program,
                         node,
-                        crate::value::Reason::Host(
+                        crate::value::Reason::Defect(
                             "invalid guarded arguments".into(),
                         ),
                     )

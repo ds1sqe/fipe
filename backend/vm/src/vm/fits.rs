@@ -287,7 +287,7 @@ impl Fit<'_> {
                 let projected = packed_policy(value, parts, packed)?;
                 let source = if let Some(projected) = &projected {
                     if projected.source.0.len() != 1 {
-                        return Err(crate::value::Reason::Host(
+                        return Err(crate::value::Reason::Defect(
                             "invalid packed proof source".into(),
                         ));
                     }

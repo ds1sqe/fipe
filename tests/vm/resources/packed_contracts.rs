@@ -440,3 +440,40 @@ fn resource_packed_opened_eq_checks_other_source_before_unequal_shortcut() {
         }
     }
 }
+
+#[test]
+fn descriptive_reply_can_have_inconsistent_packed_layers() {
+    use fipe::value::{Packed, Reason};
+    let program = program(
+        "pub give: Eq",
+        "use csv\ny: Eq = 42\nx: Eq = csv.give\nx == y",
+    );
+    let nominal = |name: &str| hir::Type::Meaning {
+        index: program
+            .tables
+            .borrow()
+            .meanings
+            .iter()
+            .position(|m| m.label == name)
+            .unwrap(),
+        arguments: vec![],
+    };
+    let pack = |payload: &Value| {
+        Value::Packed(Rc::new(
+            Packed::from_data(nominal("Integer"), nominal("Eq"), payload)
+                .unwrap(),
+        ))
+    };
+    let mut machine = Machine::new(None);
+    assert!(matches!(machine.run(&program), Outcome::Request(_)));
+    let reply = pack(&pack(&Value::Int(7)));
+    let Outcome::Done(Err(fault)) =
+        machine.reply(&program, Reply::Value(Ok(reply)))
+    else {
+        panic!("the inner target differs from the outer source")
+    };
+    assert_eq!(
+        fault.reason,
+        Reason::Host("packed layers do not agree".into())
+    );
+}

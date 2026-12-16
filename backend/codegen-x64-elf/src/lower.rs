@@ -472,7 +472,7 @@ impl<'a> Lowering<'a> {
         self.checked("rt_assign");
     }
 
-    /// Fault `Unreachable` at the block's terminator.
+    /// Report `Defect` at the block's terminator.
     fn unreachable(&mut self, block: usize) {
         self.site(&[Reg::Rdi, Reg::Rsi], block, None);
         self.call("rt_unreachable");

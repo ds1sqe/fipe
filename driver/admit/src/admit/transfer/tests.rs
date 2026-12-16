@@ -152,9 +152,9 @@ fn retained_entry_drivers_handle_immediate_failure() {
     assert!(matches!(
         crate::admit::machine::run_installed(&mut machine.machine),
         crate::embed::Outcome::Done(Err(crate::vm::Fault {
-            reason: crate::value::Reason::Host(_),
+            reason: crate::value::Reason::Defect(message),
             ..
-        }))
+        })) if message == "a retained entry requires the stepping driver"
     ));
     assert!(matches!(
         machine.run_root(&root, None, RunLimits::default()).unwrap(),

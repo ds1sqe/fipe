@@ -18,7 +18,7 @@ pub fn adapter_prefix(
 ) -> Result<crate::hir::owned::Forest, Reason> {
     use crate::hir::owned::Forest;
     let tables = program.tables.borrow();
-    let invalid = || Reason::Host("invalid selected receiver adapter".into());
+    let invalid = || Reason::Defect("invalid selected receiver adapter".into());
     let body = program.bodies.get(adapter.body).ok_or_else(invalid)?;
     let context = program
         .receiver_contexts

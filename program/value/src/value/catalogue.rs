@@ -19,7 +19,7 @@ impl Reason {
             Self::NotExact { .. } => &chk::NOT_EXACT,
             Self::Failed { .. } => &chk::REFUTED,
             Self::Cast => &chk::CAST,
-            Self::Unreachable => &chk::UNREACHABLE,
+            Self::Defect(_) => &chk::UNREACHABLE,
             Self::Host(_) => &chk::HOST,
             Self::Message(_) => &chk::MESSAGE,
         }

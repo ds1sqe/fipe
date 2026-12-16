@@ -145,7 +145,7 @@ pub fn select_for(
         };
         // The gate validates references before selection, including tag fallback.
         if tables.dispatch.get(member).is_none() {
-            return Err(Reason::Host("invalid dispatch reference".into()));
+            return Err(Reason::Defect("invalid dispatch reference".into()));
         }
         return crate::mir::dispatch::select_by_head_with_work(
             tables,

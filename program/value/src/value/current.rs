@@ -250,7 +250,7 @@ pub fn packed_type(
                 .find(|(i, _)| *i == index)
                 .map(|(_, stamp)| stamp)
                 .ok_or_else(|| {
-                    Reason::Host("missing packed identity".into())
+                    Reason::Defect("missing packed identity".into())
                 })?;
             tables.resource_cache.index(stamp).ok_or_else(|| {
                 Reason::Host(
@@ -316,9 +316,9 @@ impl crate::value::Packed {
     /// an inner pack to link to `source`. Spends at most `left` units
     /// (unbounded when `None`); returns the units spent, the VM's price.
     ///
-    /// The reason is a `Host` one for a resource of a retired or different
-    /// context, or for layers that do not agree; `Budget` when `left` runs
-    /// out.
+    /// `Host` reports a foreign resource, an unknown type or an inner
+    /// pack whose target differs from the requested source. Exhausting
+    /// `left` gives `Budget`.
     ///
     /// # Panics
     /// Never: the pack holds the two roots it was given.
