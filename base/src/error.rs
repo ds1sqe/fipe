@@ -189,6 +189,15 @@ pub mod res;
 /// ```
 pub mod typ;
 
+/// Host declaration diagnostics.
+///
+/// ```
+/// use fipe_base::error::dcl;
+/// assert_eq!(dcl::ALL[0], &dcl::MODULE_NAME);
+/// assert!(dcl::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod dcl;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -205,6 +214,7 @@ pub const fn families() -> &'static [&'static [&'static Entry]] {
         chk::ALL,
         res::ALL,
         typ::ALL,
+        dcl::ALL,
     ]
 }
 

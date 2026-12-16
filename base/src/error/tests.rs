@@ -41,6 +41,7 @@ fn catalogue_matches_family_rules_and_golden_files() {
         ("CHK", "check", include_str!("chk.ids")),
         ("RES", "resolve", include_str!("res.ids")),
         ("TYP", "type", include_str!("typ.ids")),
+        ("DCL", "decl", include_str!("dcl.ids")),
     ];
     assert_eq!(families().len(), expected.len());
 
@@ -74,8 +75,12 @@ fn explanations_are_present_and_summaries_fit_one_line() {
         for entry in *family {
             for text in [entry.summary, entry.why, entry.fix] {
                 assert!(!text.trim().is_empty(), "{}", entry.id);
+                assert!(
+                    text.bytes().all(|b| (b' '..=b'~').contains(&b)),
+                    "{}",
+                    entry.id
+                );
             }
-            assert!(entry.summary.bytes().all(|b| (b' '..=b'~').contains(&b)));
         }
     }
 }

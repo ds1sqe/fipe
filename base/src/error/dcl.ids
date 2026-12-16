@@ -1,0 +1,10 @@
+DCL001 decl.module-name
+DCL002 decl.module-conflict
+DCL003 decl.spots
+DCL004 decl.claim-block
+DCL005 decl.unknown-doc-spot
+DCL006 decl.not-declaration
+DCL007 decl.resource-form
+DCL008 decl.duplicate
+DCL009 decl.constructor-collision
+DCL010 decl.not-yet-checked
