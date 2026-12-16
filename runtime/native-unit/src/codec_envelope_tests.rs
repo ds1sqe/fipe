@@ -208,3 +208,102 @@ fn a_file_sharing_a_prepared_key_is_refused_at_its_own_source() {
         Some("main: error[ADM003] admission.invalid-source: cannot prepare the source")
     );
 }
+
+fn library_input(name: &str, text: &str) -> Envelope {
+    Envelope {
+        profile: SourceProfile::None,
+        declarations: vec![],
+        prepared: vec![(name.into(), text.into(), vec![])],
+        roots: vec![name.into()],
+        bindings: vec![],
+        main: "91".into(),
+        files: vec![(name.into(), "pub n = 1".into())],
+        fingerprint: 0,
+    }
+}
+
+fn library_message(envelope: &Envelope, expected: &str) {
+    let bytes = envelope.encode();
+    let stored = embedded(&bytes, envelope.profile, Recorded::default());
+    for message in [
+        envelope.compile_checked().err(),
+        envelope.standalone().err(),
+        rebuild(&bytes).err(),
+        rebuild(&stored).err(),
+    ] {
+        assert_eq!(message.as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn library_refusals_keep_the_missing_name_and_binding_details() {
+    let mut envelope = library_input("math", "");
+    envelope.roots = vec!["absent".into()];
+    library_message(
+        &envelope,
+        "the library: error[LIB003] library.missing: missing library source 'absent'",
+    );
+    envelope.bindings.push((
+        "math".into(),
+        "point".into(),
+        "shapes.point".into(),
+    ));
+    library_message(
+        &envelope,
+        "the library: error[LIB012] library.binding.missing-target: \
+         missing binding target (owner 'math', local 'point', target 'shapes.point')",
+    );
+}
+
+#[test]
+fn repeated_prepared_sources_have_a_name_before_encoding() {
+    let mut envelope = library_input("math", "");
+    envelope.prepared.push(envelope.prepared[0].clone());
+    let expected = "the library: error[LIB002] library.duplicate: repeated library source 'math'";
+    assert_eq!(envelope.compile_checked().err().as_deref(), Some(expected));
+    assert_eq!(
+        envelope
+            .checked(None, Some(&Recorded::default()))
+            .err()
+            .as_deref(),
+        Some(expected)
+    );
+}
+
+#[test]
+fn preparation_uses_the_library_text_even_when_a_file_has_the_same_name() {
+    library_message(
+        &library_input("math", "\n\npub n = \"missing\npub y = \"\\q\""),
+        "the library: math:3:9: error[LEX001] lex.unterminated-quote: unterminated quote\n\
+         math:4:9: error[LEX002] lex.bad-escape: invalid escape",
+    );
+    library_message(
+        &library_input("math", "\n\npub x = a\npub y = missing\npub z = 7\nz"),
+        "the library: math:3:9: error[RES003] resolve.unknown-name: unknown name\n\
+         math:4:9: error[RES003] resolve.unknown-name: unknown name\n\
+         math:6:1: error[RES021] resolve.no-main: a used module has no main",
+    );
+    library_message(
+        &library_input("map", "\n\n\npub answer = 1"),
+        "the library: generated import for map (use map):1:5: \
+         error[RES012] resolve.unknown-module: unknown module",
+    );
+}
+
+#[test]
+fn preparation_uses_the_declaration_text_for_a_host_fault() {
+    let mut envelope = library_input(
+        "math",
+        "use helper\npub n: Integer = Compile (helper.boom 1)",
+    );
+    envelope.declarations.push((
+        "helper".into(),
+        "\n\n\npub boom: Integer -> Integer = n => fault \"oops\"".into(),
+    ));
+    envelope.files.push(("helper".into(), "pub n = 1".into()));
+    library_message(
+        &envelope,
+        "the library: helper:4:37: error[CHK009] check.message: \
+         the value demanded at compile time Faults: oops",
+    );
+}

@@ -1,0 +1,13 @@
+LIB001 library.invalid-name
+LIB002 library.duplicate
+LIB003 library.missing
+LIB004 library.cycle
+LIB005 library.collision
+LIB006 library.module-limit
+LIB007 library.source-byte-limit
+LIB008 library.dependencies
+LIB009 library.binding.invalid-name
+LIB010 library.binding.duplicate
+LIB011 library.binding.missing-owner
+LIB012 library.binding.missing-target
+LIB013 library.binding.collision

@@ -208,6 +208,7 @@ fn help_error_lists_families_and_counts() {
         "DCL decl 10",
         "ADM admission 36",
         "RUN run 19",
+        "LIB library 13",
     ] {
         let fields = lines.next().unwrap().split_whitespace();
         assert!(fields.eq(row.split_whitespace()), "{text}");

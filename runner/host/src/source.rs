@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use fipe_admit::admit::{check_cached, Limits, Store};
 use fipe_ast::ast;
 use fipe_host::SourceProfile;
@@ -100,6 +102,25 @@ pub trait PrepareProfile: crate::sealed::SourceProfile {
     ) -> CheckedDeclarations;
 }
 
+const fn profile_name(profile: SourceProfile) -> &'static str {
+    match profile {
+        SourceProfile::Legacy => "Legacy",
+        SourceProfile::Standard => "Standard",
+        SourceProfile::None => "None",
+    }
+}
+
+fn library_error(
+    profile: SourceProfile,
+    sources: &[Source<'_>],
+    error: &library::Error,
+) -> String {
+    let mut host = profile.declaration_sources().to_vec();
+    host.push(("prelude", fipe_semantic::decl::prelude_source()));
+    let message = error.diagnostic(sources, &host);
+    format!("the {} library: {message}", profile_name(profile))
+}
+
 impl PrepareProfile for SourceProfile {
     fn prepared(self) -> Option<Prepared> {
         let (at, sources, bindings) = match self {
@@ -124,7 +145,7 @@ impl PrepareProfile for SourceProfile {
                         bindings,
                     )
                     .unwrap_or_else(|error| {
-                        panic!("the {self:?} library: {error:?}")
+                        panic!("{}", library_error(self, sources, &error))
                     })
                 })
                 .clone()
@@ -138,7 +159,16 @@ impl PrepareProfile for SourceProfile {
                 .map(|(name, text)| {
                     let module =
                         parse::parse(lex::lex(text)).unwrap_or_else(|errors| {
-                            panic!("the {self:?} library's {name}: {errors:?}")
+                            let source = Source {
+                                name,
+                                text,
+                                dependencies: &[],
+                            };
+                            let error = library::Error::Syntax {
+                                name: name.into(),
+                                errors,
+                            };
+                            panic!("{}", library_error(self, &[source], &error))
                         });
                     (name.to_owned(), module)
                 })
@@ -158,7 +188,15 @@ impl PrepareProfile for SourceProfile {
                 |store| check_cached(&declarations, &[], limits, store),
             )
             .unwrap_or_else(|error| {
-                panic!("the {self:?} interface: {}", error.diagnostic())
+                panic!(
+                    "the {} interface: {}",
+                    profile_name(self),
+                    error.diagnostic()
+                )
             })
     }
 }
+
+#[cfg(test)]
+#[path = "source_tests.rs"]
+mod tests;

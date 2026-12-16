@@ -10,7 +10,7 @@ use fipe_admit::admit::{self, Executable, Limits, PrepareError, Store};
 use fipe_check::check::{self, Standalone};
 use fipe_host_runner::PrepareProfile;
 use fipe_library::library;
-use fipe_semantic::decl::Declarations;
+use fipe_semantic::decl::{self, Declarations};
 
 /// The first eight bytes of an encoded [`Envelope`]. A [`Unit`] starts
 /// with its fingerprint instead; one that equals these bytes fails to
@@ -234,7 +234,15 @@ impl Envelope {
             limits,
             &self.bindings(),
         )
-        .map_err(|error| format!("the library: {error:?}"))
+        .map_err(|error| {
+            let host: Vec<_> = self
+                .declarations
+                .iter()
+                .map(|(name, text)| (name.as_str(), text.as_str()))
+                .chain([("prelude", decl::prelude_source())])
+                .collect();
+            format!("the library: {}", error.diagnostic(&sources, &host))
+        })
     }
 
     fn declarations(&self) -> Result<Declarations, String> {

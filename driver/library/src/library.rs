@@ -1,6 +1,7 @@
 //! The shipped standard sources, the default `std` profile, and bounded, in-memory
 //! source module preparation without initialization or I/O.
 
+mod catalogue;
 mod context;
 use crate::resolve::sources;
 pub use crate::resolve::sources::{Binding, Prepared};
@@ -384,15 +385,20 @@ fn check_dependencies(
     Ok(())
 }
 
+fn facade_import(name: &str) -> (Option<&str>, String) {
+    match name.rsplit_once('.') {
+        Some((parent, leaf)) => (Some(parent), format!("use self.{leaf}")),
+        None => (None, format!("use {name}")),
+    }
+}
+
 fn check_facades(prepared: &Prepared) -> Result<(), Error> {
     for (name, _) in prepared.modules() {
-        let (home, import) = match name.rsplit_once('.') {
-            Some((parent, leaf)) => (Some(parent), format!("use self.{leaf}")),
-            None => (None, format!("use {name}")),
-        };
-        let wrapper = parse(lex(&import)).map_err(|errors| Error::Syntax {
+        let (home, import) = facade_import(name);
+        // Like the checker's Origin::This, these spans are in the import.
+        let wrapper = parse(lex(&import)).map_err(|errors| Error::Check {
             name: name.clone(),
-            errors,
+            errors: errors.into_iter().map(check::Error::Syntax).collect(),
         })?;
         // A raw facade can lead to a bound owner; keep its immutable input.
         let checked = check::check_prepared_at(

@@ -216,6 +216,15 @@ pub mod adm;
 /// ```
 pub mod run;
 
+/// Library source preparation diagnostics.
+///
+/// ```
+/// use fipe_base::error::lib;
+/// assert_eq!(lib::ALL[0], &lib::INVALID_NAME);
+/// assert!(lib::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod lib;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -235,6 +244,7 @@ pub const fn families() -> &'static [&'static [&'static Entry]] {
         dcl::ALL,
         adm::ALL,
         run::ALL,
+        lib::ALL,
     ]
 }
 
