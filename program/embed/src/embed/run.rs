@@ -1,3 +1,5 @@
+mod catalogue;
+
 use super::{Reply, Request};
 use crate::{
     hir, mir,

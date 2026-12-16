@@ -207,6 +207,15 @@ pub mod dcl;
 /// ```
 pub mod adm;
 
+/// Run faults, host input and resource lookup diagnostics.
+///
+/// ```
+/// use fipe_base::error::run;
+/// assert_eq!(run::ALL[0], &run::BUDGET);
+/// assert!(run::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod run;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -225,6 +234,7 @@ pub const fn families() -> &'static [&'static [&'static Entry]] {
         typ::ALL,
         dcl::ALL,
         adm::ALL,
+        run::ALL,
     ]
 }
 

@@ -1,5 +1,7 @@
 //! Opaque Host references. These types prove checked language identity only;
 //! liveness, grants, payloads and closing remain the Host's responsibility.
+mod catalogue;
+
 use crate::{
     hir::{self, owned::Forest, Type},
     value::Value,

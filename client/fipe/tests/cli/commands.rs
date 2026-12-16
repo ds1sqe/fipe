@@ -188,6 +188,7 @@ fn help_error_lists_families_and_counts() {
         "TYP type 48",
         "DCL decl 10",
         "ADM admission 36",
+        "RUN run 19",
     ] {
         let fields = lines.next().unwrap().split_whitespace();
         assert!(fields.eq(row.split_whitespace()), "{text}");

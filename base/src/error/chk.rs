@@ -47,12 +47,16 @@ catalogue! {
          zero is a suitable fallback, replace to<U8> x with try<U8> x || 0.";
 
     UNREACHABLE: "CHK007", "check.unreachable", Defect,
-        "Compile-time evaluation reached an excluded block.",
-        "The evaluator reached a branch the compiler classified as \
-         unreachable. This indicates a defect in the implementation.",
-        "Keep the source, imported files and compiler version and report the \
-         smallest reproducing example. Check the reported branch and its \
-         patterns when reducing the example.";
+        "Compile-time evaluation reached an unexpected state.",
+        "For example, the evaluator may reach a block the compiler \
+         excluded. This can indicate a defect in Fipe. A host can also \
+         supply a value whose contents differ from its declared type \
+         in a part the engine does not check.",
+        "If you embed Fipe, compare what the handler returned with its \
+         declared type, including function results. For host runs, \
+         fipe::admit::CheckedMachine checks more before the first effect. \
+         Otherwise, or if the value agrees, report the smallest example, \
+         its imports, the diagnostic and the Fipe version.";
 
     HOST: "CHK008", "check.host", Check,
         "Compile-time evaluation encountered a host fault.",
