@@ -878,8 +878,9 @@ span. A locator copies no source text or values. The Standard host cannot prove
 which file owns a locator's span, so `fipe_host_runner::HostRun::run` and `fipe run` omit admission
 sites and show the entry path as run context:
 `the run is not admitted for FILE: <why>`. This also applies to refusals
-inside used modules and the prelude. Guarded input and output refusals
-retain the trusted runner's wording.
+inside used modules and the prelude. Several open spots give an admission
+refusal with `error[ADM010] admission.input-arity`. Reader and output
+refusals keep the located `Host` Fault at the last line.
 
 
 `PrepareError` is the source side's refusal:

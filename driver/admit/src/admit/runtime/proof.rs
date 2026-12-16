@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 //! Proving join coverage, retained roots and the Host and native calls reachable from a run.
 
 use super::{
@@ -143,7 +145,26 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             | RunError::InvalidInputReference { at } => {
                 RunError::ValueProof { at }
             }
-            other => other,
+            RunError::MissingProducer
+            | RunError::StaleContext { .. }
+            | RunError::InvalidContract { .. }
+            | RunError::InvalidReference { .. }
+            | RunError::InputArity { .. }
+            | RunError::ValueProof { .. }
+            | RunError::MissingMember { .. }
+            | RunError::IncompatibleInterface { .. }
+            | RunError::MissingIntrinsic { .. }
+            | RunError::IncompatibleIntrinsic { .. }
+            | RunError::UnsupportedTransport { .. }
+            | RunError::Incomplete { .. }
+            | RunError::InvalidProfile { .. }
+            | RunError::DuplicateEntry { .. }
+            | RunError::InvalidCall
+            | RunError::AlreadyDispatched
+            | RunError::InvalidReply
+            | RunError::InvalidWithdrawal
+            | RunError::RunPaused
+            | RunError::LimitExceeded { .. } => error,
         })
     }
 
@@ -388,7 +409,9 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 super::Error::IncompatibleInterface { .. } => {
                     RunError::IncompatibleInterface { required, at }
                 }
-                _ => invalid(),
+                super::Error::InvalidContract { .. }
+                | super::Error::InvalidMember { .. }
+                | super::Error::LimitExceeded { .. } => invalid(),
             }
         })?;
         let offer = offers
@@ -594,7 +617,12 @@ fn call_target<'a>(
             };
             (declaration, prepared.target_catalog())
         }
-        _ => return Ok(None),
+        crate::mir::Callee::Body(_)
+        | crate::mir::Callee::Native(_)
+        | crate::mir::Callee::Host(_)
+        | crate::mir::Callee::Derived { .. }
+        | crate::mir::Callee::Dispatch { .. }
+        | crate::mir::Callee::Value(_) => return Ok(None),
     };
     Ok(Some((declaration, catalog)))
 }
@@ -769,7 +797,10 @@ fn same_origin(
         match origin {
             crate::resolve::Origin::Host(name)
             | crate::resolve::Origin::File(name) => name.len(),
-            _ => 0,
+            crate::resolve::Origin::This
+            | crate::resolve::Origin::Prelude
+            | crate::resolve::Origin::Commands
+            | crate::resolve::Origin::Line(_) => 0,
         }
     }
     let length = bytes(left)

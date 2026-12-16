@@ -96,7 +96,11 @@ impl fmt::Display for LoadError {
                 Ok(())
             }
             Self::Prepare(error) => {
-                write!(f, "the script cannot be prepared: {error:?}")
+                write!(
+                    f,
+                    "the script cannot be prepared: {}",
+                    error.diagnostic()
+                )
             }
         }
     }

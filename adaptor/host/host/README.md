@@ -130,12 +130,22 @@ Standard input is host input when the script's last line is a function
 of one open spot of type `String` (the input as UTF-8 text) or
 `Vec<U8>` (its bytes; any spot that lowers to a vector of integers, as
 `U8`'s limit is an entry, not a type). A last line that is not a function takes no
-input. Any other open spot, or several, is refused before any effect,
-as is input that is not UTF-8 for a `String` spot; the refusal is
-written as a `Host` Fault at the last line. A lambda's parameter has
-no annotation of its own: when the input's use leaves its type open,
-annotate a binding and make it the last line, as `count: String ->
-Natural = text => text | lines | len` then `count`.
+input. With several open spots, `fipe run` refuses the script before
+reading input and exits 2. For example, a script named `arity.fipe`
+ending in `a b => a` prints the following line on stderr.
+
+```text
+the run is not admitted for arity.fipe: error[ADM010] admission.input-arity: this function has 2 open spots but input fills exactly one
+```
+
+For a single spot of another type, or input the reader cannot read or
+decode, the host reports a `Host` Fault at the last line and exits 2
+before any effect.
+
+A lambda's parameter has no annotation of its own. When the input's
+use leaves its type open, annotate a binding and make it the last line,
+as in `count: String -> Natural = text => text | lines | len` then
+`count`.
 
 ## Exit codes
 
@@ -184,12 +194,12 @@ runs every script through it.
   whole run before reading the input once (only for a `String` or
   `Vec<U8>` spot), and only then resets the sink. A refusal exits 2 with
   no effect and nothing else written; pending sink output is preserved
-  without being flushed. An input or output refusal writes
-  `fault in main at <last line>: host: <reason>`, as the trusted path
-  does. A run the gate cannot prove names the entry path as run context:
+  without being flushed. A reader or output refusal writes
+  `fault in main at <line>:<column>: host: <reason>` at the last line.
+  An admission refusal names the entry path, as in this example.
 
   ```text
-  the run is not admitted for script.fipe: admission cannot follow every host call this code may make
+  the run is not admitted for script.fipe: error[ADM019] admission.incomplete: admission cannot follow every call this code may make
   ```
 
   Locators cannot prove which source owns a span, so admission refusals
@@ -199,8 +209,9 @@ runs every script through it.
 - Nothing falls back to the trusted path. `load` + `HostRun::run_trusted`
   remains the explicit legacy trusted path: no admission, effects as the
   run goes, for trusted scripts only. `fipe repl` and both live and replay
-  DAP launches also use the checked path. `fipe test` and native executables
-  still use the legacy path.
+  DAP launches also use the checked path. A native executable with
+  the standard host checks admission at startup with `begin_external`.
+  The native host pipe and `fipe test` run without admission.
 
 ## Development
 

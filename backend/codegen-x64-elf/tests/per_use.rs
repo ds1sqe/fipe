@@ -60,8 +60,9 @@ const INCOMPLETE: [&str; 2] = ["sequences", "sums"];
 /// names the executable as `fipe run` names its entry.
 fn not_admitted(executable: &Path) -> Vec<u8> {
     format!(
-        "the run is not admitted for {}: admission cannot follow every \
-         host call this code may make\n",
+        "the run is not admitted for {}: error[ADM019] \
+         admission.incomplete: admission cannot follow every call \
+         this code may make\n",
         executable.display()
     )
     .into_bytes()

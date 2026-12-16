@@ -157,6 +157,8 @@ impl PrepareProfile for SourceProfile {
                 || CheckedDeclarations::check(&declarations, &[], limits),
                 |store| check_cached(&declarations, &[], limits, store),
             )
-            .unwrap_or_else(|error| panic!("the {self:?} interface: {error:?}"))
+            .unwrap_or_else(|error| {
+                panic!("the {self:?} interface: {}", error.diagnostic())
+            })
     }
 }

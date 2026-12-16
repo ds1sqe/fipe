@@ -95,13 +95,32 @@ fn run_refuses_an_unproved_script_before_any_effect() {
         ran,
         (
             String::new(),
-            "the run is not admitted for unproved.fipe: admission cannot \
-             follow every host call this code may make\n"
+            "the run is not admitted for unproved.fipe: error[ADM019] \
+             admission.incomplete: admission cannot follow every call \
+             this code may make\n"
                 .into(),
             2
         )
     );
     assert!(!dir.join("touched").exists());
+}
+
+#[test]
+fn multiple_input_spots_refuse_the_run_before_execution() {
+    let dir = scratch("input-arity");
+    fs::write(dir.join("arity.fipe"), "a b => a\n").unwrap();
+    let ran = shown(&fipe(&dir, &["run", "arity.fipe"], b"input"));
+    assert_eq!(
+        ran,
+        (
+            String::new(),
+            "the run is not admitted for arity.fipe: error[ADM010] \
+             admission.input-arity: this function has 2 open spots but \
+             input fills exactly one\n"
+                .into(),
+            2
+        )
+    );
 }
 
 #[test]

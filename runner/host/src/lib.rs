@@ -16,7 +16,7 @@ pub use load::{
     load, load_checked, load_checked_cached, load_checked_in, CheckedScript,
     Diagnostic, File, Graph, LoadError, Script,
 };
-pub use run::{admission_words, exit_code, refusal, HostRun, Refusal, Refused};
+pub use run::{exit_code, refusal, HostRun, Refusal, Refused};
 pub use source::PrepareProfile;
 
 #[cfg(test)]

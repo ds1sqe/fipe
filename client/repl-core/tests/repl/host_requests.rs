@@ -4,7 +4,9 @@ use super::*;
 
 #[test]
 #[should_panic(
-    expected = "cannot create the REPL: the host's profile is refused: InvalidCall"
+    expected = "cannot create the REPL: the host's profile is refused: \
+         error[ADM022] admission.invalid-call: the machine cannot accept \
+         this operation in its current state"
 )]
 fn a_constructor_profile_error_names_the_host_profile() {
     let _ = Repl::with_host((), |_| Err(RunError::InvalidCall));
@@ -361,7 +363,13 @@ fn a_run_the_profile_cannot_serve_is_refused_before_any_effect() {
     written(test_host_sources(&mut repl, "host", &sources).unwrap());
     let outs = repl.feed(b"y = pong 1\n\n");
     let text = written(outs);
-    assert!(text.starts_with("not run: MissingMember"), "{text}");
+    assert!(
+        text.starts_with(
+            "not run: error[ADM014] admission.missing-member: the host does not implement \
+             required member 122"
+        ),
+        "{text}"
+    );
     assert_eq!(repl.host_mut().calls, 0);
     assert!(written(test_feed(&mut repl, b"y\n\n")).contains("withdrawn"));
 }

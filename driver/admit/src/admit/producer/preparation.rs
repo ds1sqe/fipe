@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 //! One preparation attempt checks declarations and Prelude selectors, installs compile-time intrinsics and prepares a catalog and compiled roots.
 
 use super::catalog::{Catalog, Generations};
@@ -364,7 +366,11 @@ impl CompileContext {
                 super::Error::MissingMember { .. }
                 | super::Error::IncompatibleInterface { .. },
             ) => Ok(false),
-            Err(error) => Err(prepare_error(error, &self.meter)),
+            Err(
+                error @ (super::Error::InvalidContract { .. }
+                | super::Error::InvalidMember { .. }
+                | super::Error::LimitExceeded { .. }),
+            ) => Err(prepare_error(error, &self.meter)),
         }
     }
 }

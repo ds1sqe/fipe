@@ -13,9 +13,9 @@ use crate::{
     host::Host,
     ops::{self, State},
 };
-use fipe_admit::admit::{self, AcquireError, RunError, RunLimits};
+use fipe_admit::admit::{self, AcquireError, RunLimits};
 use fipe_hir::hir;
-use fipe_host_runner::{admission_words, exit_code, read_input, refusal};
+use fipe_host_runner::{exit_code, read_input, refusal};
 use fipe_mir::mir::Program;
 use fipe_native::codec::{self, Frame};
 use fipe_value::value::Value;
@@ -207,17 +207,13 @@ fn admitted(
         Err(AcquireError::Reader(reason)) => {
             return Err(refused(program, sources, &reason));
         }
-        Err(AcquireError::Refused(RunError::InputArity { spots })) => {
-            let reason = vm::InputError { spots }.to_string();
-            return Err(refused(program, sources, &reason));
-        }
         Err(AcquireError::Refused(error)) => {
             // `fipe run` names its entry path; the executable is the entry.
             let entry = std::env::args_os().next().unwrap_or_default();
             eprintln!(
                 "the run is not admitted for {}: {}",
                 std::path::Path::new(&entry).display(),
-                admission_words(&error)
+                error.diagnostic()
             );
             return Err(2);
         }

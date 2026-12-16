@@ -2,12 +2,12 @@ use crate::{
     cache::Cache, input, read_input, CheckedScript, PrepareProfile, Script,
 };
 use fipe_admit::admit::{
-    AcquireError, CheckedMachine, RunBound, RunError, RunLimits, RunView,
+    AcquireError, CheckedMachine, RunError, RunLimits, RunView,
 };
 use fipe_check::check;
 use fipe_embed::embed::{
     self,
-    run::{self, Fault, Observation},
+    run::{Fault, Observation},
     Outcome, Reply,
 };
 use fipe_hir::hir;
@@ -69,7 +69,7 @@ pub trait HostRun: crate::sealed::Host + Sized {
     /// preserved without being flushed. A gate refusal gives the entry
     /// path as run context: `the run is not admitted for <path>: <why>`.
     /// Locators do not prove source ownership, so no source site is shown;
-    /// input and output refusals keep the words of
+    /// reader and output refusals keep the words of
     /// [`HostRun::run_trusted`]. Nothing falls back to the trusted path.
     ///
     /// An admitted run gives its observation and the exit code: 0 a
@@ -505,7 +505,10 @@ impl RunInternals for Host {
                         .expect("an admitted run installs its code");
                     let fault = main_fault(
                         &view,
-                        format!("the run cannot continue: {error:?}"),
+                        format!(
+                            "the run cannot continue: {}",
+                            error.diagnostic()
+                        ),
                     );
                     return (Err(fault), trace);
                 }
@@ -532,10 +535,6 @@ impl RunInternals for Host {
             Refusal::Output(reason) | Refusal::Input(reason) => {
                 fault(reason.clone())
             }
-            // The legacy run's own words for an input spot it cannot take.
-            Refusal::Admission(RunError::InputArity { spots }) => {
-                fault(run::InputError { spots: *spots }.to_string())
-            }
             Refusal::Admission(error) => not_admitted(script, error),
         };
         let pending = std::mem::take(&mut self.sink);
@@ -553,7 +552,7 @@ pub fn not_admitted(script: &CheckedScript, error: &RunError) -> String {
     format!(
         "the run is not admitted for {}: {}\n",
         script.path.display(),
-        admission_words(error)
+        error.diagnostic()
     )
 }
 
@@ -567,58 +566,9 @@ pub fn bound<P>(
 ) -> P {
     bind(checked_declarations)
         .or_else(|_| bind(cold()))
-        .unwrap_or_else(|error| panic!("the std profile: {error:?}"))
-}
-
-/// What a gate refusal means to a script's author, as [`HostRun::run`]
-/// words it.
-#[must_use]
-pub fn admission_words(error: &RunError) -> String {
-    match error {
-        RunError::Incomplete { .. } => {
-            "admission cannot follow every host call this code may make".into()
-        }
-        RunError::MissingMember { .. } => {
-            "the std host does not implement this member".into()
-        }
-        RunError::IncompatibleInterface { .. } => {
-            "the std host's handler does not fit this member's declaration"
-                .into()
-        }
-        RunError::UnsupportedTransport { .. } => {
-            "the std host cannot carry this member's values".into()
-        }
-        RunError::MissingIntrinsic { .. }
-        | RunError::IncompatibleIntrinsic { .. } => {
-            "this runtime lacks an intrinsic the code uses".into()
-        }
-        RunError::ValueProof { .. } => {
-            "admission cannot prove an internal value's type or provenance"
-                .into()
-        }
-        RunError::InputMismatch { .. }
-        | RunError::InvalidInputReference { .. } => {
-            "the input does not fit the script's input spot".into()
-        }
-        RunError::LimitExceeded { bound, .. } => {
-            let bound = match bound {
-                RunBound::Nodes => "nodes",
-                RunBound::Edges => "edges",
-                RunBound::Members => "members",
-                RunBound::Work => "work",
-            };
-            format!("the run exceeds the admission limit on {bound}")
-        }
-        RunError::InputArity { spots } => {
-            run::InputError { spots: *spots }.to_string()
-        }
-        // Identify a defect in the std offers or admission by its error variant.
-        error => {
-            let debug = format!("{error:?}");
-            let name = debug.split([' ', '{']).next().unwrap_or_default();
-            format!("an internal admission error ({name})")
-        }
-    }
+        .unwrap_or_else(|error| {
+            panic!("the std profile: {}", error.diagnostic())
+        })
 }
 
 /// A `Host` Fault at the installed main line, as [`refusal`] makes one.

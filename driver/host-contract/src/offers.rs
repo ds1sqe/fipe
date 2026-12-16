@@ -1,7 +1,9 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 //! Offers associate source selectors with the handlers used at dispatch.
 use super::{OfferLimits, RunError};
 use crate::infer::catalog::{CheckedDeclaration, CheckedDeclarations};
-use crate::meter::RunMeter;
+use crate::meter::{interface::Error, RunMeter};
 use crate::{
     hir,
     token::Span,
@@ -220,7 +222,14 @@ impl<'handler, H, R> Offers<'handler, H, R> {
                 Rc::clone(&meter),
             ) {
                 Ok(found) if found == selector => {}
-                _ => {
+                Ok(_)
+                | Err(
+                    Error::MissingMember { .. }
+                    | Error::IncompatibleInterface { .. }
+                    | Error::InvalidContract { .. }
+                    | Error::InvalidMember { .. }
+                    | Error::LimitExceeded { .. },
+                ) => {
                     return Err(meter
                         .exhausted()
                         .map_or_else(invalid, Into::into))

@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 //! The published catalog owns checked tables, tracks creation generations, proves intrinsic
 //! declarations, copies and validates generations, and rebuilds itself for transfer.
 
@@ -275,7 +277,9 @@ impl Catalog {
                 super::Error::IncompatibleInterface { .. } => {
                     RunError::IncompatibleIntrinsic { declaration, at }
                 }
-                _ => invalid(),
+                super::Error::InvalidContract { .. }
+                | super::Error::InvalidMember { .. }
+                | super::Error::LimitExceeded { .. } => invalid(),
             }
         })?;
         meter.work(

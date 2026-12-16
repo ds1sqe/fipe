@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 //! Replacing offers and withdrawing installed code.
 
 use super::{CheckedMachine, Offers, RunError, RunMeter};
@@ -85,13 +87,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 prepared.prelude(),
                 &meter,
             )
-            .map_err(|error| match error {
-                RunError::InputMismatch { .. }
-                | RunError::InvalidInputReference { .. } => {
-                    RunError::InvalidReply
-                }
-                other => other,
-            })?;
+            .map_err(super::drive::reply_error)?;
             roots.callables.extend(found.callables);
         }
         // The installed table of intrinsic natives stays in place.
@@ -105,13 +101,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 installed.facts.as_ref(),
                 &meter,
             )
-            .map_err(|error| match error {
-                RunError::InputMismatch { .. }
-                | RunError::InvalidInputReference { .. } => {
-                    RunError::InvalidReply
-                }
-                other => other,
-            })?;
+            .map_err(super::drive::reply_error)?;
         self.spent(&meter);
         let installed = self.installed.as_mut().ok_or(RunError::InvalidCall)?;
         // Later calls use the new offers. An owed call keeps the original

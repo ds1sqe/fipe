@@ -13,12 +13,14 @@ fn a_refusal_without_a_span_gives_only_run_context() {
         .join("../../Documentation/examples/hello.fipe");
     let script = load_checked(&path).unwrap();
     assert_eq!(
-            not_admitted(&script, &RunError::InvalidCall),
-            format!(
-                "the run is not admitted for {}: an internal admission error (InvalidCall)\n",
-                path.display()
-            )
-        );
+        not_admitted(&script, &RunError::InvalidCall),
+        format!(
+            "the run is not admitted for {}: error[ADM022] \
+             admission.invalid-call: the machine cannot accept this \
+             operation in its current state\n",
+            path.display()
+        )
+    );
 }
 
 #[test]
@@ -36,12 +38,14 @@ fn an_internal_value_refusal_keeps_its_program_proof_wording() {
     assert_eq!(exit, 2);
     let words = String::from_utf8(refused.error).unwrap();
     assert_eq!(
-            words,
-            format!(
-                "the run is not admitted for {}: admission cannot prove an internal value's type or provenance\n",
-                script.path.display()
-            )
-        );
+        words,
+        format!(
+            "the run is not admitted for {}: error[ADM013] \
+             admission.value-proof: admission cannot prove an internal \
+             value's type or provenance\n",
+            script.path.display()
+        )
+    );
 }
 
 #[test]

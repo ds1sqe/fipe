@@ -104,24 +104,23 @@ fn a_value_proof_without_input_names_no_input_or_source_site() {
         at: Locator::default(),
     };
     assert_eq!(
-            not_admitted(Path::new("program.fipe"), &error),
-            "the run is not admitted for program.fipe: admission cannot validate an internal value's type or provenance"
-        );
+        not_admitted(Path::new("program.fipe"), &error),
+        "the run is not admitted for program.fipe: error[ADM013] \
+         admission.value-proof: admission cannot prove an internal \
+         value's type or provenance"
+    );
 }
 
 #[test]
 fn launch_input_refusals_still_describe_the_input_spot() {
-    for error in [
-        RunError::InputMismatch {
-            at: Locator::default(),
-        },
-        RunError::InvalidInputReference {
-            at: Locator::default(),
-        },
-    ] {
-        assert_eq!(
-            admission_words(&error),
-            "the input does not fit the program's input spot"
-        );
-    }
+    let at = Locator::default();
+    assert_eq!(
+        RunError::InputMismatch { at }.to_string(),
+        "the input value's type does not fit the open spot"
+    );
+    assert_eq!(
+        RunError::InvalidInputReference { at }.to_string(),
+        "admission cannot verify the input's code, captured values or \
+         resource references"
+    );
 }

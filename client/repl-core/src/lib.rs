@@ -625,18 +625,24 @@ fn checked<H>(
                 )
             },
         )
-        .map_err(|error| format!("the declarations are refused: {error:?}"))?;
+        .map_err(|error| {
+            format!("the declarations are refused: {}", error.diagnostic())
+        })?;
     let checked_declarations =
         CheckedDeclarations::check(declarations, &[], limits).map_err(
-            |error| format!("the declarations are refused: {error:?}"),
+            |error| {
+                format!("the declarations are refused: {}", error.diagnostic())
+            },
         )?;
     let offers = hosted
         .map(|offers| offers(checked_declarations.clone()).map(Rc::new))
         .transpose()
-        .map_err(|error| format!("the host's profile is refused: {error:?}"))?;
+        .map_err(|error| {
+            format!("the host's profile is refused: {}", error.diagnostic())
+        })?;
     let refusing =
         Rc::new(refusing(checked_declarations).map_err(|error| {
-            format!("the declarations are refused: {error:?}")
+            format!("the declarations are refused: {}", error.diagnostic())
         })?);
     let machine = CheckedMachine::new(Rc::clone(&refusing), budget);
     Ok(Parts {

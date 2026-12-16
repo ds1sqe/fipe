@@ -397,8 +397,10 @@ fn row_native_sorted(strings: bool, _healthy: bool) {
     )
     .err();
     assert!(
-        refused.as_deref().is_some_and(|error| error
-            .starts_with("main: InvalidDeclarations(InvalidContract")),
+        refused.as_deref().is_some_and(|error| error.starts_with(
+            "main: error[ADM028] admission.invalid-declaration: invalid \
+             declaration contract reported at module index "
+        )),
         "{refused:?}"
     );
 }

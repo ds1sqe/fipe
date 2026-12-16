@@ -320,18 +320,7 @@ impl<'a> Trace<'a> {
                     &prelude,
                     meter,
                 )
-                .map_err(|error| {
-                    if matches!(error, RunError::InputMismatch { .. }) {
-                        RunError::InvalidInputReference {
-                            at: Locator {
-                                body: Some(closure.body),
-                                ..Locator::default()
-                            },
-                        }
-                    } else {
-                        error
-                    }
-                })?;
+                .map_err(|error| closure_error(error, closure.body))?;
                 admitted.closure_parts(
                     program,
                     self.shapes,
@@ -475,5 +464,39 @@ impl<'a> Trace<'a> {
         let index = self.views.len();
         self.views.push(view);
         Ok(index)
+    }
+}
+
+/// A mismatch here concerns the function selected for this call.
+#[deny(clippy::wildcard_enum_match_arm)]
+fn closure_error(error: RunError, body: usize) -> RunError {
+    match error {
+        RunError::InputMismatch { .. } => RunError::InvalidInputReference {
+            at: Locator {
+                body: Some(body),
+                ..Locator::default()
+            },
+        },
+        RunError::MissingProducer
+        | RunError::StaleContext { .. }
+        | RunError::InvalidContract { .. }
+        | RunError::InvalidReference { .. }
+        | RunError::InputArity { .. }
+        | RunError::InvalidInputReference { .. }
+        | RunError::ValueProof { .. }
+        | RunError::MissingMember { .. }
+        | RunError::IncompatibleInterface { .. }
+        | RunError::MissingIntrinsic { .. }
+        | RunError::IncompatibleIntrinsic { .. }
+        | RunError::UnsupportedTransport { .. }
+        | RunError::Incomplete { .. }
+        | RunError::InvalidProfile { .. }
+        | RunError::DuplicateEntry { .. }
+        | RunError::InvalidCall
+        | RunError::AlreadyDispatched
+        | RunError::InvalidReply
+        | RunError::InvalidWithdrawal
+        | RunError::RunPaused
+        | RunError::LimitExceeded { .. } => error,
     }
 }

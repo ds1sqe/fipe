@@ -90,8 +90,9 @@ fn a_run_the_gate_refuses_fails_its_launch_why_before_any_effect() {
     assert_eq!(
         response["message"],
         format!(
-            "the run is not admitted for {}: admission cannot follow \
-             every host call this code may make",
+            "the run is not admitted for {}: error[ADM019] \
+             admission.incomplete: admission cannot follow every call \
+             this code may make",
             program.display()
         )
     );
@@ -130,7 +131,9 @@ pub n: Integer -> Integer = k => (len (show (B 1))) + k
     assert_eq!(
         response["message"],
         format!(
-            "the run is not admitted for {}: admission cannot follow every host call this code may make",
+            "the run is not admitted for {}: error[ADM019] \
+             admission.incomplete: admission cannot follow every call \
+             this code may make",
             program.display()
         )
     );
@@ -172,7 +175,9 @@ pub n: Integer -> Integer = k => (len (show (B 1))) + k
     assert_eq!(
         response["message"],
         format!(
-            "the run is not admitted for {}: admission cannot follow every host call this code may make",
+            "the run is not admitted for {}: error[ADM019] \
+             admission.incomplete: admission cannot follow every call \
+             this code may make",
             program.display()
         )
     );
@@ -197,7 +202,9 @@ fn a_live_run_binds_only_what_the_std_host_implements() {
     assert_eq!(
         response["message"],
         format!(
-            "the run is not admitted for {}: the host does not implement this member",
+            "the run is not admitted for {}: error[ADM014] \
+             admission.missing-member: the host does not implement \
+             required member 121",
             program.display()
         )
     );
@@ -227,8 +234,9 @@ fn a_live_run_binds_only_what_the_std_host_implements() {
     assert_eq!(
         response["message"],
         format!(
-            "the run is not admitted for {}: the host's handler does not \
-             fit this member's declaration",
+            "the run is not admitted for {}: error[ADM015] \
+             admission.incompatible-interface: no single host declaration \
+             of required member 121 fits",
             program.display()
         )
     );

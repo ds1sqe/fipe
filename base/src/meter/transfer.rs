@@ -3,6 +3,7 @@
 use super::{Locator, RunError, RunLimits, RunMeter};
 use crate::error::{adm, Entry, Kind};
 use alloc::{rc::Rc, string::String, vec::Vec};
+use core::fmt;
 
 /// Independent logical transfer quotas. These confer no execution authority
 /// and do not bound allocator overhead, RSS, CPU time or latency.
@@ -116,6 +117,20 @@ pub enum TransferError {
 }
 
 impl TransferError {
+    /// The catalogue label and detail, without a tool or source prefix.
+    ///
+    /// ```
+    /// use fipe_base::meter::{RunError, transfer::TransferError};
+    /// let cause = RunError::RunPaused;
+    /// let expected = cause.diagnostic().to_string();
+    /// let error = TransferError::Run(cause);
+    /// assert_eq!(error.diagnostic().to_string(), expected);
+    /// ```
+    #[must_use]
+    pub fn diagnostic(&self) -> impl fmt::Display + '_ {
+        super::error::labelled(self.entry(), self)
+    }
+
     /// The catalogue entry for this error.
     ///
     /// ```
@@ -144,6 +159,30 @@ impl TransferError {
     #[must_use]
     pub const fn kind(&self) -> Kind {
         self.entry().kind
+    }
+}
+
+impl fmt::Display for TransferError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Run(error) => error.fmt(f),
+            Self::InvalidPacket { .. } => f.write_str(
+                "the data does not form a valid snapshot for transfer",
+            ),
+            Self::Affinity { .. } => {
+                f.write_str("a resource cannot leave its owning machine")
+            }
+            Self::LimitExceeded { bound, .. } => {
+                let name = match bound {
+                    TransferBound::Bytes => "packet bytes",
+                    TransferBound::Payload => "decoded payload bytes",
+                    TransferBound::Allocations => "allocation bytes",
+                    TransferBound::Depth => "path depth",
+                    TransferBound::Roots => "retained roots",
+                };
+                write!(f, "the transfer exceeds its limit on {name}")
+            }
+        }
     }
 }
 

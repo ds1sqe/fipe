@@ -114,7 +114,9 @@ impl Host {
         let host = host.streaming(io::stdout(), io::stderr());
         let table =
             fipe_host::Host::offers(profile.checked_declarations(store))
-                .map_err(|error| format!("the std profile: {error:?}"))?;
+                .map_err(|error| {
+                    format!("the std profile: {}", error.diagnostic())
+                })?;
         let machine = CheckedMachine::new(Rc::new(table), None);
         Ok(Self::Std(Box::new(host), Box::new(machine)))
     }
@@ -163,7 +165,8 @@ impl Host {
                     Ok(reply) => reply,
                     Err(error) => {
                         return Ok(Err(format!(
-                            "the run cannot continue: {error:?}"
+                            "the run cannot continue: {}",
+                            error.diagnostic()
                         )))
                     }
                 };

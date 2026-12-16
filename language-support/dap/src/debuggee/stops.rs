@@ -117,7 +117,7 @@ impl Debuggee {
         output(
             out,
             "stderr",
-            &format!("the run cannot continue: {error:?}\n"),
+            &format!("the run cannot continue: {}\n", error.diagnostic()),
         );
         self.end(out);
     }

@@ -211,8 +211,9 @@ fn an_unproved_run_is_refused_before_any_effect_or_read() {
     assert_eq!(
         String::from_utf8(err.0.take()).unwrap(),
         format!(
-            "the run is not admitted for {}: admission cannot follow \
-             every host call this code may make\n",
+            "the run is not admitted for {}: error[ADM019] \
+             admission.incomplete: admission cannot follow every call \
+             this code may make\n",
             path.display()
         )
     );
@@ -237,7 +238,9 @@ fn module_refusals_give_run_context_without_a_source_site() {
         assert_eq!(reads.get(), 0);
         assert!(!temp.path("touched").exists());
         assert_eq!(String::from_utf8(refused.error).unwrap(), format!(
-            "the run is not admitted for {}: admission cannot follow every host call this code may make\n",
+            "the run is not admitted for {}: error[ADM019] \
+             admission.incomplete: admission cannot follow every call \
+             this code may make\n",
             path.display()
         ));
     }

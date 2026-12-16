@@ -1,4 +1,5 @@
 use super::*;
+use fipe_admit::admit::RunError;
 use fipe_embed::embed::Request;
 use fipe_host::SourceProfile;
 use fipe_mir::mir::{Callee, Terminator};
@@ -106,7 +107,9 @@ fn a_forged_call_reaches_no_handler() {
     ];
     let refused = |reply: &Result<Result<Value, String>, _>| {
         matches!(reply, Ok(Err(reason))
-                if reason == "the run cannot continue: InvalidCall")
+                if reason == "the run cannot continue: error[ADM022] \
+                     admission.invalid-call: the machine cannot accept \
+                     this operation in its current state")
     };
     for (declaration, node) in forged {
         let reply =

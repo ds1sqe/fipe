@@ -161,7 +161,7 @@ impl<H> Repl<H> {
 /// A line, query or reply the session refused at its producer limits
 /// or state, with nothing accepted.
 pub fn refused(error: &PrepareError, out: &mut Outs) {
-    out.write(format!("not checked: {error:?}\n").as_bytes());
+    out.write(format!("not checked: {}\n", error.diagnostic()).as_bytes());
 }
 
 /// `line:col: reason`, the source line and a caret under the span.

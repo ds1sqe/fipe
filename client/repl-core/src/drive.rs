@@ -421,7 +421,7 @@ impl<H> Repl<H> {
             return;
         };
         if let Err(error) = self.machine.begin(code, RunLimits::default()) {
-            out.write(format!("not run: {error:?}\n").as_bytes());
+            out.write(format!("not run: {}\n", error.diagnostic()).as_bytes());
             self.withdraw(&report, false);
             return;
         }
@@ -472,8 +472,11 @@ impl<H> Repl<H> {
                 Err(error) => {
                     self.machine.abandon();
                     out.write(
-                        format!("the run cannot continue: {error:?}\n")
-                            .as_bytes(),
+                        format!(
+                            "the run cannot continue: {}\n",
+                            error.diagnostic()
+                        )
+                        .as_bytes(),
                     );
                     self.terminal(execution, Terminal::Abandoned, out);
                     return;

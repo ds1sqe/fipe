@@ -59,7 +59,7 @@ expression, is grouped: `show (len text)`, `(len parts) > 1`.
 | --- | --- |
 | 0 | the run ended with a value that is not an `Err` |
 | 1 | the run ended with `Err e`, or Faulted |
-| 2 | the script does not check, or its input is refused |
+| 2 | the script does not check, admission refuses it, or its input is refused |
 
 A script that does not check runs nothing. Each check error includes
 its location, catalogue ID, code and reason, as in

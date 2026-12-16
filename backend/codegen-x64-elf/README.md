@@ -69,8 +69,8 @@ arguments after the program's name are `cli.args`, stdin is host input
 when the last line takes it, each main line goes to stdout or stderr by
 the sink policy as the run goes, a Fault to stderr as `fault in
 <namespace> at <line>:<column>: <reason>`, and the exit code is the
-host's: 0 a value, 1 an `Err` value or a Fault, 2 a refused input. A
-declaration the std host does not know Faults the call.
+host's. A value gives 0, an `Err` value or a Fault gives 1, and an input or
+admission refusal gives 2. A missing host member gives `error[ADM014] admission.missing-member` before any call.
 
 Stack: the program runs on a thread of its own, and native recursion
 uses that machine stack, not the budget's frames. A recursion deeper

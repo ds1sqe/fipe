@@ -3,6 +3,7 @@
 use crate::error::{adm, Entry, Kind};
 use crate::token::Span;
 use alloc::rc::Rc;
+use core::fmt;
 
 /// Inclusive logical limits, independent of allocator and wall-clock behavior.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +44,22 @@ pub enum Error {
 }
 
 impl Error {
+    /// The catalogue label and detail, without a tool or source prefix.
+    ///
+    /// ```
+    /// use fipe_base::meter::interface::Error;
+    /// let error = Error::InvalidContract { module: 4, site: Default::default() };
+    /// assert_eq!(
+    ///     error.diagnostic().to_string(),
+    ///     "error[ADM028] admission.invalid-declaration: invalid declaration \
+    ///      contract reported at module index 4"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn diagnostic(&self) -> impl fmt::Display + '_ {
+        super::error::labelled(self.entry(), self)
+    }
+
     /// The catalogue entry for this error.
     ///
     /// ```
@@ -74,6 +91,44 @@ impl Error {
     #[must_use]
     pub const fn kind(&self) -> Kind {
         self.entry().kind
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidContract { module, site } => {
+                write!(f, "invalid declaration contract reported at module index {module}")?;
+                if site.start < site.end {
+                    write!(f, ", bytes {}..{}", site.start, site.end)?;
+                }
+                Ok(())
+            }
+            Self::MissingMember { required } => write!(
+                f,
+                "the target declarations do not include required member \
+                 {required}"
+            ),
+            Self::IncompatibleInterface { required } => write!(
+                f,
+                "required member {required} has no unique compatible \
+                 declaration in the target"
+            ),
+            Self::InvalidMember { required } => write!(
+                f,
+                "member index {required} is outside the required \
+                 declarations"
+            ),
+            Self::LimitExceeded { bound } => {
+                let name = match bound {
+                    Bound::Modules => "modules",
+                    Bound::Members => "members",
+                    Bound::Nodes => "nodes or edges",
+                    Bound::Work => "work",
+                };
+                write!(f, "checking declarations exceeds the limit on {name}")
+            }
+        }
     }
 }
 

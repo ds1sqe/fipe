@@ -80,8 +80,9 @@ fn the_cli_builds_an_object_and_an_executable_of_a_file() {
     assert_eq!(
         String::from_utf8_lossy(&run.stderr),
         format!(
-            "the run is not admitted for {}: the std host does not \
-             implement this member\n",
+            "the run is not admitted for {}: error[ADM014] \
+             admission.missing-member: the host does not implement \
+             required member 134\n",
             executable.display()
         )
     );

@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 //! Driving a begun run: stepping to its stops, dispatching the owed Host
 //! call, checking and committing its reply, running on to the next request,
 //! and abandoning it.
@@ -13,6 +15,34 @@ use crate::{
     vm::Stop,
 };
 use alloc::{rc::Rc, vec::Vec};
+
+/// A value supplied as a reply must fit the call's result.
+pub(super) const fn reply_error(error: RunError) -> RunError {
+    match error {
+        RunError::InputMismatch { .. }
+        | RunError::InvalidInputReference { .. } => RunError::InvalidReply,
+        RunError::MissingProducer
+        | RunError::StaleContext { .. }
+        | RunError::InvalidContract { .. }
+        | RunError::InvalidReference { .. }
+        | RunError::InputArity { .. }
+        | RunError::ValueProof { .. }
+        | RunError::MissingMember { .. }
+        | RunError::IncompatibleInterface { .. }
+        | RunError::MissingIntrinsic { .. }
+        | RunError::IncompatibleIntrinsic { .. }
+        | RunError::UnsupportedTransport { .. }
+        | RunError::Incomplete { .. }
+        | RunError::InvalidProfile { .. }
+        | RunError::DuplicateEntry { .. }
+        | RunError::InvalidCall
+        | RunError::AlreadyDispatched
+        | RunError::InvalidReply
+        | RunError::InvalidWithdrawal
+        | RunError::RunPaused
+        | RunError::LimitExceeded { .. } => error,
+    }
+}
 
 impl<'handler, H, R> CheckedMachine<'handler, H, R> {
     /// Step the begun run to its next stop from its current state. An owed
@@ -285,11 +315,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
             prepared.prelude(),
             meter,
         )
-        .map_err(|error| match error {
-            RunError::InputMismatch { .. }
-            | RunError::InvalidInputReference { .. } => RunError::InvalidReply,
-            other => other,
-        })?;
+        .map_err(reply_error)?;
         // New reply code runs after the owed call retires. It therefore
         // uses the current offers even if the call used earlier ones.
         let (hosts, natives, deferred) = self
@@ -301,13 +327,7 @@ impl<'handler, H, R> CheckedMachine<'handler, H, R> {
                 installed.facts.as_ref(),
                 meter,
             )
-            .map_err(|error| match error {
-                RunError::InputMismatch { .. }
-                | RunError::InvalidInputReference { .. } => {
-                    RunError::InvalidReply
-                }
-                other => other,
-            })?;
+            .map_err(reply_error)?;
         let mut plan = ReplyPlan {
             hosts: Vec::new(),
             deferred: Vec::new(),

@@ -499,7 +499,8 @@ impl CheckSources<'_> {
         &self,
         report: Result<admit::CheckedReport, admit::PrepareError>,
     ) -> Result<Executable, String> {
-        let report = report.map_err(|error| format!("main: {error:?}"))?;
+        let report =
+            report.map_err(|error| format!("main: {}", error.diagnostic()))?;
         if !report.diagnostics().is_empty() {
             return Err(self.diagnostics(report.diagnostics()));
         }

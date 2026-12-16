@@ -203,9 +203,8 @@ fn a_file_sharing_a_prepared_key_is_refused_at_its_own_source() {
         envelope.standalone().err().as_deref(),
         Some("std.path:1:1: error[RES009] resolve.duplicate: already defined")
     );
-    assert!(envelope
-        .compile_checked()
-        .err()
-        .unwrap()
-        .starts_with("main: InvalidSource"));
+    assert_eq!(
+        envelope.compile_checked().err().as_deref(),
+        Some("main: error[ADM003] admission.invalid-source: cannot prepare the source")
+    );
 }

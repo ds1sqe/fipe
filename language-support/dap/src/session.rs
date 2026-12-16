@@ -12,7 +12,7 @@ use crate::{
 };
 use fipe_admit::admit::{
     AcquireError, CheckedDeclarations, CheckedReport, Executable, Limits,
-    PrepareError, ProducerLimits, RunBound, RunError,
+    PrepareError, ProducerLimits, RunError,
 };
 use fipe_ast::ast;
 use fipe_base::token::Source;
@@ -22,7 +22,6 @@ use fipe_host_runner::{Graph, PrepareProfile};
 use fipe_lex::lex::lex;
 use fipe_parse::parse::parse_partial;
 use fipe_semantic::{decl::Declarations, resolve, resolve::Origin};
-use fipe_vm::vm;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -440,7 +439,11 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
         check_in(&path, profile)?
     };
     let report = report.map_err(|error| {
-        format!("{} is refused by the checker: {error:?}", path.display())
+        format!(
+            "{} is refused by the checker: {}",
+            path.display(),
+            error.diagnostic()
+        )
     })?;
     let errors = report.diagnostics();
     if let Some(first) = errors.first() {
@@ -587,8 +590,11 @@ fn push_declarations(files: &mut Files, sources: &[(&str, &str)]) {
 fn checked_declarations(
     declarations: &Declarations,
 ) -> Result<CheckedDeclarations, String> {
-    CheckedDeclarations::check(declarations, &[], Limits::default())
-        .map_err(|error| format!("launch: the host declarations: {error:?}"))
+    CheckedDeclarations::check(declarations, &[], Limits::default()).map_err(
+        |error| {
+            format!("launch: the host declarations: {}", error.diagnostic())
+        },
+    )
 }
 
 /// The std host live and the host input `input` holds. Legacy runs
@@ -674,56 +680,8 @@ fn not_admitted(path: &Path, error: &RunError) -> String {
     format!(
         "the run is not admitted for {}: {}",
         path.display(),
-        admission_words(error)
+        error.diagnostic()
     )
-}
-
-/// What a gate refusal means to a program's author.
-fn admission_words(error: &RunError) -> String {
-    match error {
-        RunError::Incomplete { .. } => {
-            "admission cannot follow every host call this code may make".into()
-        }
-        RunError::MissingMember { .. } => {
-            "the host does not implement this member".into()
-        }
-        RunError::IncompatibleInterface { .. } => {
-            "the host's handler does not fit this member's declaration".into()
-        }
-        RunError::UnsupportedTransport { .. } => {
-            "the host cannot carry this member's values".into()
-        }
-        RunError::MissingIntrinsic { .. }
-        | RunError::IncompatibleIntrinsic { .. } => {
-            "this runtime lacks an intrinsic the code uses".into()
-        }
-        RunError::InputMismatch { .. }
-        | RunError::InvalidInputReference { .. } => {
-            "the input does not fit the program's input spot".into()
-        }
-        RunError::ValueProof { .. } => {
-            "admission cannot validate an internal value's type or provenance"
-                .into()
-        }
-        RunError::LimitExceeded { bound, .. } => {
-            let bound = match bound {
-                RunBound::Nodes => "nodes",
-                RunBound::Edges => "edges",
-                RunBound::Members => "members",
-                RunBound::Work => "work",
-            };
-            format!("the run exceeds the admission limit on {bound}")
-        }
-        RunError::InputArity { spots } => {
-            vm::InputError { spots: *spots }.to_string()
-        }
-        // Identify a defect in the offers or admission by its error variant.
-        error => {
-            let debug = format!("{error:?}");
-            let name = debug.split([' ', '{']).next().unwrap_or_default();
-            format!("an internal admission error ({name})")
-        }
-    }
 }
 
 /// A check error in words: where it is and the pipeline crates' own words
