@@ -220,6 +220,42 @@ mod e2a {
     }
 
     #[test]
+    fn argument_errors_label_the_first_bound_and_keep_the_index() {
+        use fipe_base::error::hst;
+        for (args, entry, detail) in [
+            (
+                vec!["\0".into(); MAX_ARGS + 1],
+                &hst::ARGUMENT_COUNT,
+                "more than 4096 arguments",
+            ),
+            (
+                vec!["x".into(), "\0".repeat(MAX_ARG_BYTES + 1)],
+                &hst::ARGUMENT_LENGTH,
+                "argument 1 exceeds 65536 bytes",
+            ),
+            (
+                vec!["é".repeat(MAX_ARG_BYTES / 2); 17],
+                &hst::ARGUMENT_TOTAL,
+                "the arguments exceed 1048576 bytes",
+            ),
+            (
+                vec!["x".into(), "y\0".into()],
+                &hst::ARGUMENT_NUL,
+                "argument 1 contains NUL",
+            ),
+        ] {
+            let error = Environment::new().with_args(args).unwrap_err();
+            assert_eq!(error.entry(), entry);
+            assert_eq!(error.kind(), entry.kind);
+            assert_eq!(error.to_string(), detail);
+            assert_eq!(
+                error.diagnostic().to_string(),
+                format!("{}: {detail}", entry.label())
+            );
+        }
+    }
+
+    #[test]
     fn args_are_refused_past_each_bound() {
         let refused = |args: Vec<String>| {
             Environment::new().with_args(args).map(|_| ()).unwrap_err()

@@ -24,7 +24,7 @@ fn check_exits_by_the_worst_file() {
     assert_eq!(code, 2);
     assert!(
         stderr.starts_with(
-            "bad.fipe:1:1: error[RES003] resolve.unknown-name: unknown name\nnone.fipe: cannot read: "
+            "bad.fipe:1:1: error[RES003] resolve.unknown-name: unknown name\nnone.fipe: error[HST001] host.read: cannot read: "
         ),
         "{stderr}"
     );
@@ -210,6 +210,7 @@ fn help_error_lists_families_and_counts() {
         "RUN run 19",
         "LIB library 13",
         "ART artifact 11",
+        "HST host 18",
     ] {
         let fields = lines.next().unwrap().split_whitespace();
         assert!(fields.eq(row.split_whitespace()), "{text}");

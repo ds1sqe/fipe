@@ -6,13 +6,14 @@ mod common;
 
 use common::{Shared, Temp};
 use fipe_admit::admit::{
-    CheckedDeclarations, CheckedMachine, Executable, Limits, ProducerLimits,
-    RunError, RunLimits,
+    CheckedDeclarations, CheckedMachine, Executable, InputDescriptor, Limits,
+    ProducerLimits, RunError, RunLimits,
 };
 use fipe_check::check;
 use fipe_host::{Host, Policy};
 use fipe_host_runner::{
-    cache::Cache, load, load_checked, HostRun, Refusal, Refused,
+    cache::Cache, load, load_checked, read_for_run, read_input, HostRun,
+    Refusal, Refused,
 };
 use fipe_value::value::{self, Reason};
 use fipe_vm::vm::Fault;
@@ -159,15 +160,137 @@ fn input_is_read_once_and_only_after_the_gate() {
 }
 
 #[test]
+fn both_readers_use_the_same_bytes_and_details() {
+    use fipe_base::error::{hst, Kind};
+    use value::Value;
+
+    for (descriptor, data, value, count) in [
+        (
+            InputDescriptor::Text,
+            &b"abc"[..],
+            Ok(Value::text("abc")),
+            2,
+        ),
+        (
+            InputDescriptor::Bytes,
+            &b"\xff"[..],
+            Ok(Value::bytes(b"\xff")),
+            2,
+        ),
+        (
+            InputDescriptor::Text,
+            &b"\xff"[..],
+            Err(Refusal::InputUtf8),
+            2,
+        ),
+        (
+            InputDescriptor::Other,
+            &b"abc"[..],
+            Err(Refusal::InputSpot),
+            0,
+        ),
+    ] {
+        let (mut input, reads) = Spy::new(data);
+        assert_eq!(read_for_run(descriptor, &mut input), value);
+        assert_eq!(reads.get(), count);
+        let (mut input, reads) = Spy::new(data);
+        assert_eq!(
+            read_input(descriptor, &mut input),
+            value.map_err(|r| r.to_string())
+        );
+        assert_eq!(reads.get(), count);
+    }
+    let reads = Rc::new(Cell::new(0));
+    let mut input = Broken(Rc::clone(&reads));
+    let reason = read_for_run(InputDescriptor::Bytes, &mut input).unwrap_err();
+    assert_eq!(reason.entry(), &hst::INPUT_READ);
+    assert_eq!(reason.kind(), Kind::Io);
+    assert_eq!(reads.get(), 1);
+    assert_eq!(
+        read_input(InputDescriptor::Bytes, &mut input),
+        Err(reason.to_string())
+    );
+    assert_eq!(reads.get(), 2);
+}
+
+#[test]
+fn reader_and_output_errors_keep_their_entries_before_a_run() {
+    use fipe_base::error::{adm, hst};
+    let admission = RunError::InputArity { spots: 2 };
+    for (reason, entry) in [
+        (
+            Refusal::Output("cannot write output: busy".into()),
+            &hst::OUTPUT,
+        ),
+        (Refusal::Admission(admission), &adm::INPUT_ARITY),
+        (Refusal::InputSpot, &hst::INPUT_SPOT),
+        (
+            Refusal::InputRead("the input is not UTF-8 text".into()),
+            &hst::INPUT_READ,
+        ),
+        (Refusal::InputUtf8, &hst::INPUT_UTF8),
+    ] {
+        assert_eq!(reason.entry(), entry);
+        assert_eq!(reason.kind(), entry.kind);
+    }
+}
+
+#[test]
+fn a_read_error_after_one_byte_preserves_the_reason_and_prints_one_line() {
+    struct Input(usize);
+    impl Read for Input {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.0 += 1;
+            if self.0 == 1 {
+                buffer[0] = 0xff;
+                return Ok(1);
+            }
+            Err(io::Error::other("first\nsecond\tthird"))
+        }
+    }
+    let temp = Temp::new();
+    let path = temp.file(
+        "input.fipe",
+        "put ./after \"no\"\nsize: String -> Integer = s => len s\nsize\n",
+    );
+    let detail = "cannot read the input: first\nsecond\tthird";
+    let expected = b"fault in main at 3:1: error[HST007] host.input-read: host: cannot read the input: first\\nsecond\\tthird\n";
+    let mut input = Input(0);
+    let mut host = temp.host();
+    host.sink.success.extend(b"pending");
+    let (result, status) =
+        host.run(&load_checked(&path).unwrap(), &mut input, None);
+    let refused = result.unwrap_err();
+    assert_eq!((status, input.0), (2, 2));
+    assert_eq!(
+        refused.refusal,
+        Refusal::InputRead("first\nsecond\tthird".into())
+    );
+    assert_eq!(refused.error, expected);
+    assert_eq!(host.sink.success, b"pending");
+    let mut input = Input(0);
+    let (result, status) =
+        temp.host()
+            .run_trusted(&load(&path).unwrap(), &mut input, None);
+    assert_eq!((status, input.0), (2, 2));
+    assert_eq!(result.error, expected);
+    assert!(result.trace.is_empty());
+    assert_eq!(host_fault(&result.result), detail);
+    assert_eq!(
+        read_input(InputDescriptor::Text, &mut Input(0)).unwrap_err(),
+        detail
+    );
+    assert!(!temp.path("after").exists());
+}
+
+#[test]
 fn input_refusals_equal_the_legacy_ones_and_make_no_effect() {
     let script =
         "put ./touched \"x\"\ncount: String -> Integer = s => len s\ncount\n";
     let (legacy, checked, reads, touched) = both(script, b"\xff");
     let refused = checked.unwrap_err();
-    assert_eq!(
-        refused.refusal,
-        Refusal::Input(String::from("the input is not UTF-8 text"))
-    );
+    assert_eq!(refused.refusal, Refusal::InputUtf8);
+    assert_eq!(refused.refusal.to_string(), "the input is not UTF-8 text");
     assert_eq!((refused.error, 2), (legacy.1, legacy.2));
     assert_eq!(reads, 2);
     assert!(!touched);
@@ -175,7 +298,7 @@ fn input_refusals_equal_the_legacy_ones_and_make_no_effect() {
     let (legacy, checked, reads, _) =
         both("twice: Integer -> Integer = n => n * 2\ntwice\n", b"4");
     let refused = checked.unwrap_err();
-    assert!(matches!(refused.refusal, Refusal::Input(_)));
+    assert_eq!(refused.refusal, Refusal::InputSpot);
     assert_eq!((refused.error, 2), (legacy.1, legacy.2));
     assert_eq!(reads, 0);
 }
@@ -378,15 +501,17 @@ fn an_unreadable_input_is_refused_without_effect() {
     let (refusal, checked) = run(true);
     assert_eq!(
         refusal,
-        Some(Refusal::Input(String::from(
-            "cannot read the input: injected read failure"
-        )))
+        Some(Refusal::InputRead(String::from("injected read failure")))
+    );
+    assert_eq!(
+        refusal.unwrap().to_string(),
+        "cannot read the input: injected read failure"
     );
     let (_, trusted) = run(false);
     assert_eq!(checked, trusted);
     assert_eq!(
         checked,
-        b"fault in main at 3:1: error[RUN008] run.host: host: cannot read the input: injected read failure\n"
+        b"fault in main at 3:1: error[HST007] host.input-read: host: cannot read the input: injected read failure\n"
     );
 }
 
@@ -537,7 +662,10 @@ fn a_poisoned_stream_refuses_before_input_until_replaced() {
     let (ran, exit) = host.run(&script, &mut spy, None);
     assert_eq!(exit, 2);
     assert_eq!(reads.get(), 0);
-    assert!(matches!(ran.unwrap_err().refusal, Refusal::Output(_)));
+    let refused = ran.unwrap_err();
+    assert!(matches!(refused.refusal, Refusal::Output(_)));
+    assert_eq!(refused.refusal.entry().id, "HST005");
+    assert!(refused.error.is_empty());
     assert!(!temp.path("after").exists());
     let out = Shared::default();
     let mut host = host.streaming(out.clone(), Shared::default());

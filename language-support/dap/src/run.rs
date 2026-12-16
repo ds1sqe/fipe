@@ -6,6 +6,7 @@
 //! dispatched to the handler selected at admission. The adapter
 //! reads the run only through the machine's observation API (frames,
 //! globals, lines, charges and [`RunView`]).
+#![deny(clippy::wildcard_enum_match_arm)]
 use crate::replay::Replay;
 use fipe_admit::admit::{
     AcquireError, CallId, CheckedDeclarations, CheckedMachine, Executable,
@@ -14,7 +15,7 @@ use fipe_admit::admit::{
 };
 use fipe_embed::embed::Reply;
 use fipe_hir::hir;
-use fipe_host_runner::HostRun;
+use fipe_host_runner::{HostRun, Refusal};
 use fipe_value::value::Value;
 use fipe_vm::vm::{Frame, Stop};
 use std::{rc::Rc, time::Duration};
@@ -236,6 +237,20 @@ impl<H: Answers> Run for Hosted<H> {
 /// A `String` or `Vec<U8>` spot takes `input`, read only after the pure
 /// gate passed; without `input` the run begins without host input.
 ///
+/// ```
+/// use fipe_dap::run::{begin, Host};
+/// use fipe_admit::admit::{AcquireError, Executable};
+/// use fipe_host::{Host as StdHost, Policy};
+/// use fipe_host_runner::Refusal;
+/// let code = Executable::check_script("n => n + 1", "owner", vec![],
+///     &fipe_host::declarations(), Default::default(), Default::default(),
+///     Default::default()).unwrap().into_executable().unwrap();
+/// let host = Host::Live(Box::new(StdHost::new(Policy::none())),
+///     fipe_host::checked_declarations());
+/// let error = begin(&code, host, Some("1".into()), None).err();
+/// assert_eq!(error, Some(AcquireError::Reader(Refusal::InputSpot)));
+/// ```
+///
 /// # Errors
 /// The gate's refusal, or the input the spot cannot take, before any
 /// effect.
@@ -244,7 +259,7 @@ pub fn begin(
     host: Host,
     input: Option<String>,
     budget: Option<u64>,
-) -> Result<Box<dyn Run>, AcquireError<String>> {
+) -> Result<Box<dyn Run>, AcquireError<Refusal>> {
     match host {
         Host::Replay(replay, checked_declarations) => {
             let offers = replay_offers(checked_declarations)?;
@@ -271,7 +286,7 @@ fn hosted<H: Answers>(
     host: H,
     input: Option<String>,
     budget: Option<u64>,
-) -> Result<Box<dyn Run>, AcquireError<String>> {
+) -> Result<Box<dyn Run>, AcquireError<Refusal>> {
     let mut machine = CheckedMachine::new(Rc::new(offers), budget);
     let limits = RunLimits::default();
     match input {
@@ -280,9 +295,8 @@ fn hosted<H: Answers>(
             machine.begin_with_input_from(code, limits, |spot| match spot {
                 InputDescriptor::Text => Ok(Value::text(&input)),
                 InputDescriptor::Bytes => Ok(Value::bytes(input.as_bytes())),
-                _ => Err(String::from(
-                    "host input enters only a String or Vec<U8> spot",
-                )),
+                // InputDescriptor::Other and future forms cannot use this text.
+                InputDescriptor::Other | _ => Err(Refusal::InputSpot),
             })?;
         }
     }

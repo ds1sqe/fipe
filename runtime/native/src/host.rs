@@ -11,7 +11,10 @@
 //! arguments after the program's name are `cli.args`; under Standard
 //! they are granted to `env.args`. The output goes to the standard
 //! streams.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use fipe_admit::admit::{CheckedMachine, ExternalCall, RunLimits, Store};
+use fipe_base::error::hst;
 use fipe_embed::embed::{Reply, Request};
 use fipe_hir::hir::{self, Tables};
 use fipe_host::{EnvGrants, Environment, Policy, SourceProfile, TimeGroups};
@@ -246,13 +249,17 @@ fn standard() -> Result<Environment, String> {
         .map(|arg| {
             arg.into_string().map_err(|arg| {
                 let shown = arg.as_encoded_bytes().escape_ascii();
-                format!("argument {shown} is not UTF-8")
+                format!(
+                    "{}: argument {shown} is not UTF-8",
+                    hst::ARGUMENT_UTF8.label()
+                )
             })
         })
         .collect::<Result<_, _>>()?;
-    let mut environment = Environment::new()
-        .with_args(args)
-        .map_err(|error| format!("the program's arguments: {error}"))?;
+    let mut environment =
+        Environment::new().with_args(args).map_err(|error| {
+            format!("the program's arguments: {}", error.diagnostic())
+        })?;
     environment.grants = EnvGrants {
         args: true,
         ..EnvGrants::default()

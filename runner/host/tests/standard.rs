@@ -116,6 +116,10 @@ fn an_adjacent_std_file_is_refused_at_its_import() {
         let diagnostic = &diagnostics[0];
         assert_eq!(diagnostic.path, path);
         assert_eq!((diagnostic.line, diagnostic.column), (2, 5));
+        assert_eq!(diagnostic.entry.id, "HST003");
+        assert!(diagnostic
+            .message
+            .starts_with("error[HST003] host.shadowed: "));
         assert!(diagnostic.message.contains("std.fipe"), "{diagnostic}");
     }
     // A file the script does not import is never read.

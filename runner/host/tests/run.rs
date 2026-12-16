@@ -295,7 +295,7 @@ fn standard_input_enters_a_string_or_bytes_spot() {
     assert_eq!(ran.exit, 2);
     assert!(
         ran.error.contains(
-            "error[RUN008] run.host: host: the input is not UTF-8 text"
+            "error[HST008] host.input-utf8: host: the input is not UTF-8 text"
         ),
         "{}",
         ran.error
@@ -305,7 +305,7 @@ fn standard_input_enters_a_string_or_bytes_spot() {
     let ran = run_with(&temp.0, script, &[], &[], b"4");
     assert_eq!(ran.exit, 2);
     assert!(
-        ran.error.contains("error[RUN008] run.host: host: host input enters only a String or Vec<U8> spot"),
+        ran.error.contains("error[HST006] host.input-spot: host: host input enters only a String or Vec<U8> spot"),
         "{}",
         ran.error
     );
@@ -723,7 +723,7 @@ fn file_prelude_is_neither_builtin_input_nor_builtin_fault_source() {
     assert_eq!(ran.exit, 2);
     assert!(
         ran.error
-            .contains("error[RUN008] run.host: host: host input enters only a String or Vec<U8> spot"),
+            .contains("error[HST006] host.input-spot: host: host input enters only a String or Vec<U8> spot"),
         "{}",
         ran.error
     );
@@ -732,6 +732,102 @@ fn file_prelude_is_neither_builtin_input_nor_builtin_fault_source() {
     assert_eq!(
         ran.error,
         "fault in prelude at 2:19: error[RUN009] run.message: user source\n"
+    );
+}
+
+#[test]
+fn load_errors_distinguish_missing_owners_from_file_reads() {
+    use fipe_base::error::{hst, Kind};
+    let temp = Temp::new();
+    let path = temp.path("script.fipe");
+    let read = Graph::read(&path).unwrap_err();
+    assert_eq!(read.entry(), Some(&hst::READ));
+    assert_eq!(read.kind(), Some(Kind::Io));
+    assert!(read.to_string().starts_with(&format!(
+        "{}: error[HST001] host.read: cannot read: ",
+        path.display()
+    )));
+    temp.file("script.fipe", "42\n");
+    let graph = Graph::read(&path).unwrap();
+    let missing = graph
+        .with_imports(Some("book"), graph.entry().1)
+        .unwrap_err();
+    assert_eq!(missing.entry(), Some(&hst::MISSING_OWNER));
+    assert_eq!(missing.kind(), Some(Kind::Name));
+    assert!(
+        matches!(&missing, LoadError::MissingOwner { path: entry, stem }
+        if *entry == path && stem == "book")
+    );
+    assert_eq!(missing.to_string(), format!(
+        "{}: error[HST002] host.missing-owner: missing original graph owner book", path.display()
+    ));
+}
+
+#[test]
+fn only_printed_host_paths_and_owner_names_escape_newlines() {
+    let temp = Temp::new();
+    let path = temp.path("one two\nthree.fipe");
+    let error = Graph::read(&path).unwrap_err();
+    assert!(
+        matches!(&error, LoadError::Read { path: original, .. } if *original == path)
+    );
+    let message = error.to_string();
+    assert!(message.contains("one two\\nthree.fipe: error[HST001] host.read: "));
+    assert_eq!(message.lines().count(), 1);
+    let existing = temp.file("one two.fipe", "42\n");
+    let graph = Graph::read(&existing).unwrap();
+    let owner = "a\nb";
+    let error = graph
+        .with_imports(Some(owner), graph.entry().1)
+        .unwrap_err();
+    assert!(
+        matches!(&error, LoadError::MissingOwner { stem, .. } if stem == owner)
+    );
+    assert!(error.to_string().ends_with(
+        "one two.fipe: error[HST002] host.missing-owner: missing original graph owner a\\nb"));
+}
+
+#[test]
+fn check_lists_keep_each_reason_and_prepare_keeps_its_own() {
+    use fipe_admit::admit::PrepareError;
+    use fipe_base::error::{adm, res, syn};
+    let temp = Temp::new();
+    let syntax = temp.file("syntax.fipe", "x = )\n");
+    let names = temp.file("names.fipe", "absent\n");
+    let Err(LoadError::Check(mut errors)) = load(&syntax) else {
+        panic!("expected a syntax error");
+    };
+    let Err(LoadError::Check(second)) = load(&names) else {
+        panic!("expected a name error");
+    };
+    errors.extend(second);
+    assert_eq!(errors.len(), 2);
+    assert_eq!(errors[0].entry, &syn::EXPECTED);
+    assert_eq!(errors[1].entry, &res::UNKNOWN_NAME);
+    let list = LoadError::Check(errors);
+    assert_eq!(list.entry(), Some(&syn::EXPECTED));
+    assert_eq!(list.kind(), Some(syn::EXPECTED.kind));
+    assert_eq!(
+        list.to_string(),
+        format!(
+            "{}:1:5: error[SYN002] syntax.expected: expected an expression\n\
+         {}:1:1: error[RES003] resolve.unknown-name: unknown name",
+            syntax.display(),
+            names.display()
+        )
+    );
+    let empty = LoadError::Check(Vec::new());
+    assert_eq!((empty.entry(), empty.kind()), (None, None));
+    assert!(empty.to_string().is_empty());
+    let prepare = LoadError::Prepare(PrepareError::InvalidState);
+    assert_eq!(prepare.entry(), Some(&adm::INVALID_STATE));
+    assert_eq!(prepare.kind(), Some(adm::INVALID_STATE.kind));
+    assert_eq!(
+        prepare.to_string(),
+        format!(
+            "the script cannot be prepared: {}",
+            PrepareError::InvalidState.diagnostic()
+        )
     );
 }
 

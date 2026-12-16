@@ -96,19 +96,19 @@ fn standard_run_answers_only_the_script_arguments() {
         (
             [&os(&standard)[..], &os(&["none.fipe", "--"]), &[invalid]]
                 .concat(),
-            "fipe: argument \\xff is not UTF-8\n",
+            "fipe: error[HST018] host.argument-utf8: argument \\xff is not UTF-8\n",
         ),
         (
             [&os(&standard)[..], &[invalid]].concat(),
-            "fipe: argument \\xff is not UTF-8\n",
+            "fipe: error[HST018] host.argument-utf8: argument \\xff is not UTF-8\n",
         ),
         (
             os(&[&standard[..], &["none.fipe", "--", long.as_str()]].concat()),
-            "fipe: the script's arguments: argument 0 exceeds 65536 bytes\n",
+            "fipe: the script's arguments: error[HST015] host.argument-length: argument 0 exceeds 65536 bytes\n",
         ),
         (
             os(&[&standard[..], &["none.fipe", "--"], &many].concat()),
-            "fipe: the script's arguments: more than 4096 arguments\n",
+            "fipe: the script's arguments: error[HST014] host.argument-count: more than 4096 arguments\n",
         ),
     ];
     for (args, expected) in refusals {

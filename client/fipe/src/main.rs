@@ -54,6 +54,7 @@ mod format;
 mod help;
 
 use fipe_admit::admit::Executable;
+use fipe_base::error::hst;
 use fipe_codegen_x64_elf::{elf, link, lower};
 use fipe_host::{EnvGrants, Environment, Host, Policy, SourceProfile};
 use fipe_host_runner::{
@@ -319,7 +320,10 @@ fn utf8(args: &[OsString]) -> Result<(), (u8, String)> {
         .find(|arg| arg.to_str().is_none())
         .map_or(Ok(()), |arg| {
             let shown = arg.as_encoded_bytes().escape_ascii();
-            Err(usage(format!("fipe: argument {shown} is not UTF-8")))
+            Err(usage(format!(
+                "fipe: {}: argument {shown} is not UTF-8",
+                hst::ARGUMENT_UTF8.label()
+            )))
         })
 }
 
@@ -374,7 +378,10 @@ fn guarded(
         .collect();
     let mut environment =
         Environment::new().with_args(script_args).map_err(|error| {
-            usage(format!("fipe: the script's arguments: {error}"))
+            usage(format!(
+                "fipe: the script's arguments: {}",
+                error.diagnostic()
+            ))
         })?;
     environment.grants = EnvGrants {
         args: true,
@@ -456,6 +463,7 @@ fn run(args: &[OsString]) -> Ran {
     Ok(ran.1)
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
 fn check(args: &[OsString]) -> Ran {
     let options = parse(args, &["--host-profile"]).map_err(usage)?;
     if options.files.is_empty() {
@@ -471,7 +479,9 @@ fn check(args: &[OsString]) -> Ran {
         // admits as `run` would, and runs nothing.
         let loaded = match profile {
             SourceProfile::Legacy => load(Path::new(file)).map(drop),
-            _ => load_checked_in(Path::new(file), profile).map(drop),
+            SourceProfile::Standard | SourceProfile::None => {
+                load_checked_in(Path::new(file), profile).map(drop)
+            }
         };
         match loaded {
             Ok(()) => {}
@@ -479,7 +489,11 @@ fn check(args: &[OsString]) -> Ran {
                 eprintln!("{error}");
                 code = code.max(1);
             }
-            Err(error) => {
+            Err(
+                error @ (LoadError::Read { .. }
+                | LoadError::MissingOwner { .. }
+                | LoadError::Prepare(_)),
+            ) => {
                 eprintln!("{error}");
                 code = 2;
             }

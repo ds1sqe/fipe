@@ -20,6 +20,7 @@ use crate::{
 use breakpoints::Breakpoint;
 use fipe_admit::admit::{AcquireError, Executable, RunView};
 use fipe_host_runner::exit_code;
+use fipe_host_runner::Refusal;
 use fipe_value::value::{structural::show, Value};
 use fipe_vm::vm::{Fault, Stop};
 use serde_json::{json, Value as Json};
@@ -150,6 +151,20 @@ impl Debuggee {
     /// when it takes text or bytes. Nothing runs before
     /// [`Debuggee::start`].
     ///
+    /// ```
+    /// use fipe_dap::{debuggee::Debuggee, lines::Files, run::Host};
+    /// use fipe_admit::admit::{AcquireError, Executable};
+    /// use fipe_host::{Host as StdHost, Policy};
+    /// use fipe_host_runner::Refusal;
+    /// let code = Executable::check_script("n => n + 1", "owner", vec![],
+    ///     &fipe_host::declarations(), Default::default(), Default::default(),
+    ///     Default::default()).unwrap().into_executable().unwrap();
+    /// let host = Host::Live(Box::new(StdHost::new(Policy::none())),
+    ///     fipe_host::checked_declarations());
+    /// let error = Debuggee::new(&code, Files::default(), host, Some("1".into()), None).unwrap_err();
+    /// assert_eq!(error, AcquireError::Reader(Refusal::InputSpot));
+    /// ```
+    ///
     /// # Errors
     /// Core's refusal of the run, or input its spot cannot take, before
     /// any effect.
@@ -159,7 +174,7 @@ impl Debuggee {
         host: Host,
         input: Option<String>,
         budget: Option<u64>,
-    ) -> Result<Self, AcquireError<String>> {
+    ) -> Result<Self, AcquireError<Refusal>> {
         let live = matches!(host, Host::Live(..));
         let run = run::begin(code, host, input, budget)?;
         let pipes = {

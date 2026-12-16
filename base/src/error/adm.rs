@@ -247,9 +247,12 @@ catalogue! {
         "The declarations do not form a valid checked contract.",
         "Declarations must resolve in context and match their source \
          metadata. File stems must be nonempty and unique. Ordinary files \
-         cannot declare resources and must obey parameter and field rules.",
-        "Give each file a distinct, nonempty stem. Check the reported \
-         module and span for unknown types, missing imports, invalid \
+         cannot declare resources and must obey parameter and field rules. \
+         A reported module index is local to the group and load order \
+         used by this check. It does not identify a file across tools.",
+        "Give each file a distinct, nonempty stem. Check the declarations \
+         in the order supplied to this check. Use the byte range when \
+         present to look for unknown types, missing imports, invalid \
          signatures or conflicting parameter names. Keep resource \
          declarations in the host.";
 

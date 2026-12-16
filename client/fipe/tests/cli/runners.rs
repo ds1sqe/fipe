@@ -18,6 +18,12 @@ fn run_and_the_built_executable_give_equal_bytes_and_exit_codes() {
             b"",
         ),
         ("err.fipe", "Err \"bad\"\n", &[], b""),
+        (
+            "text.fipe",
+            "put ./effect.txt \"x\"\nsize: String -> Integer = s => len s\nsize\n",
+            &[],
+            b"\xff",
+        ),
         ("fault.fipe", "(1).div 0\n", &[], b""),
         ("input.fipe", "s => s | lines | len\n", &[], b"a\nb\n"),
         (
@@ -38,12 +44,13 @@ fn run_and_the_built_executable_give_equal_bytes_and_exit_codes() {
     let expected = [
         ("hello\n2\n", "", 0),
         ("", "bad\n", 1),
+        ("", "fault in main at 3:1: error[HST008] host.input-utf8: host: the input is not UTF-8 text\n", 2),
         ("", "fault in main at 1:1: error[RUN002] run.divide-by-zero: division by zero\n", 1),
         ("2\n", "", 0),
         ("a b\n", "", 0),
         (
             "",
-            "fault in main at 2:1: error[RUN008] run.host: host: host input enters only a String \
+            "fault in main at 2:1: error[HST006] host.input-spot: host: host input enters only a String \
              or Vec<U8> spot\n",
             2,
         ),

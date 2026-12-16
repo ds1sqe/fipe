@@ -1,5 +1,8 @@
 use super::*;
-use fipe_base::token::Span;
+use fipe_base::{error::hst, token::Span};
+use fipe_check::check;
+use fipe_lex::lex::lex;
+use fipe_parse::parse::parse;
 use fipe_value::value::Reason;
 
 #[test]
@@ -27,4 +30,42 @@ fn the_std_host_source_can_be_omitted_beside_a_file_of_the_same_name() {
         [("commands".into(), "\n".repeat(start)), sources[0].clone()];
     let at = format!("fault in commands at {}:1:", start + 1);
     assert!(located(&fault, &tables, &supplied).starts_with(&at));
+}
+
+#[test]
+fn a_refusal_uses_the_checked_name_for_lookup_and_shows_it_on_one_line() {
+    let stem = "one two\nthree\tfour\rfive";
+    let name = format!("{stem}.child");
+    let main = "use self.child\nchild.next\n";
+    let file = "\n\npub next: Integer -> Integer = n => n + 1\n";
+    let checked = check::check_at(
+        &parse(lex(main)).unwrap(),
+        &crate::declarations(),
+        &[(name.clone(), parse(lex(file)).unwrap())],
+        check::Options::default(),
+        Some(stem),
+    )
+    .unwrap();
+    let program = check::program(&checked);
+    let tables = program.tables.borrow();
+    let child = tables.modules.iter().find(|m| m.label == name).unwrap();
+    let sources = [("main".into(), main.into()), (name, file.into())];
+    let detail = "cannot read the input: first\nsecond\tthird\rlast";
+    let fault = Fault {
+        namespace: child.namespace,
+        span: Span { start: 6, end: 10 },
+        reason: Reason::Host(detail.into()),
+    };
+    let site = "fault in one two\\nthree\\tfour\\rfive.child at 3:5";
+    assert_eq!(
+        located_refusal(&fault, &tables, &sources, &hst::INPUT_READ),
+        format!(
+            "{site}: error[HST007] host.input-read: host: \
+             cannot read the input: first\\nsecond\\tthird\\rlast"
+        )
+    );
+    assert_eq!(
+        located(&fault, &tables, &sources),
+        format!("{site}: error[RUN008] run.host: host: {detail}")
+    );
 }

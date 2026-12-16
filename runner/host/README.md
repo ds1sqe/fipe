@@ -10,3 +10,14 @@ Import `fipe_host_runner::PrepareProfile` to prepare a library, parse its
 modules or check its declarations on a `fipe_host::SourceProfile`. The
 `Graph` and `File` types retain source text for tools. The `cache` module
 stores checked entries under a private directory.
+
+`LoadError::entry` returns the first reason in load order. A check
+list retains each `Diagnostic::entry` alongside its labelled `message`.
+For host input, `read_for_run` returns a typed `Refusal`. The `input` and
+`read_input` functions still give the reason as plain text.
+
+`Refusal::InputSpot` leaves the stream unread. `Refusal::InputRead`
+retains the stream's message, even after a partial read.
+`Refusal::InputUtf8` follows a complete read for a text spot.
+An admission refusal keeps its own catalogue entry. The command
+`fipe help error HST007` explains a read error.

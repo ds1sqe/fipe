@@ -234,6 +234,15 @@ pub mod lib;
 /// ```
 pub mod art;
 
+/// Host source, input, output, cache and argument diagnostics.
+///
+/// ```
+/// use fipe_base::error::hst;
+/// assert_eq!(hst::ALL[0], &hst::READ);
+/// assert!(hst::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod hst;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -255,6 +264,7 @@ pub const fn families() -> &'static [&'static [&'static Entry]] {
         run::ALL,
         lib::ALL,
         art::ALL,
+        hst::ALL,
     ]
 }
 

@@ -1,6 +1,6 @@
-use crate::{
-    cache::Cache, input, read_input, CheckedScript, PrepareProfile, Script,
-};
+#![deny(clippy::wildcard_enum_match_arm)]
+
+use crate::{cache::Cache, input, CheckedScript, PrepareProfile, Script};
 use fipe_admit::admit::{
     AcquireError, CheckedMachine, RunError, RunLimits, RunView,
 };
@@ -15,10 +15,18 @@ use fipe_hir::hir;
 use fipe_host::{Host, Sink};
 use fipe_host_contract::{offers::CallId, CheckedDeclarations};
 use fipe_mir::mir::Program;
+use fipe_semantic::decl;
 use fipe_value::value::{Prelude, Reason, Value};
-use std::{io::Read, rc::Rc};
+use std::{fmt, io::Read, rc::Rc};
 
 /// Why a checked run was refused before any effect or output.
+///
+/// ```
+/// use fipe_host_runner::Refusal;
+/// let error = Refusal::InputRead("stream closed".into());
+/// assert_eq!(error.to_string(), "cannot read the input: stream closed");
+/// assert_eq!(Refusal::InputUtf8.to_string(), "the input is not UTF-8 text");
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// The output streams failed before; nothing was proved or read.
@@ -26,9 +34,59 @@ pub enum Refusal {
     /// The admission gate refused a program proof or its input: before input was read,
     /// or after, when the read value does not fit.
     Admission(RunError),
-    /// The input: a spot that takes neither text nor bytes (unread),
-    /// a stream that cannot be read, or text that is not UTF-8.
-    Input(String),
+    /// A spot that takes neither text nor bytes. No input was read.
+    InputSpot,
+    /// A read stopped with this message from the input stream.
+    InputRead(String),
+    /// The bytes read for a text spot were not UTF-8.
+    InputUtf8,
+}
+
+impl Refusal {
+    /// The entry for this refusal, including an admission error's own entry.
+    ///
+    /// ```
+    /// use fipe_host_runner::Refusal;
+    /// assert_eq!(Refusal::InputSpot.entry().id, "HST006");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static error::Entry {
+        match self {
+            Self::Output(_) => &error::hst::OUTPUT,
+            Self::Admission(error) => error.entry(),
+            Self::InputSpot => &error::hst::INPUT_SPOT,
+            Self::InputRead(_) => &error::hst::INPUT_READ,
+            Self::InputUtf8 => &error::hst::INPUT_UTF8,
+        }
+    }
+
+    /// The kind of the underlying reason.
+    ///
+    /// ```
+    /// use fipe_base::error::Kind;
+    /// use fipe_host_runner::Refusal;
+    /// assert_eq!(Refusal::InputUtf8.kind(), Kind::Refused);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> error::Kind {
+        self.entry().kind
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Output(reason) => f.write_str(reason),
+            Self::Admission(error) => error.fmt(f),
+            Self::InputSpot => {
+                f.write_str("host input enters only a String or Vec<U8> spot")
+            }
+            Self::InputRead(error) => {
+                write!(f, "cannot read the input: {error}")
+            }
+            Self::InputUtf8 => f.write_str("the input is not UTF-8 text"),
+        }
+    }
 }
 
 /// A checked run refused before any effect, with exit 2.
@@ -238,15 +296,15 @@ impl HostRun for Host {
         let started = machine.run_with_input_from(
             &script.executable,
             limits,
-            |descriptor| read_input(descriptor, input),
+            |descriptor| input::read_for_run(descriptor, input),
         );
         let outcome = match started {
             Ok(outcome) => outcome,
             Err(AcquireError::Refused(error)) => {
                 return self.refuse_checked(script, Refusal::Admission(error));
             }
-            Err(AcquireError::Reader(reason)) => {
-                return self.refuse_checked(script, Refusal::Input(reason));
+            Err(AcquireError::Reader(refusal)) => {
+                return self.refuse_checked(script, refusal);
             }
         };
         self.sink = Sink::new();
@@ -294,7 +352,7 @@ impl HostRun for Host {
                     return self.refuse(
                         program,
                         &script.sources,
-                        &error::run::HOST,
+                        &error::hst::OUTPUT,
                         &format!("cannot write output: {error}"),
                     );
                 }
@@ -543,14 +601,15 @@ impl RunInternals for Host {
         script: &CheckedScript,
         refusal: Refusal,
     ) -> (Result<Observation, Refused>, u8) {
-        let fault = |reason: String| {
-            let reason = Reason::Host(reason);
-            refusal_line(script.last_line, reason.entry(), &reason)
-        };
         let message = match &refusal {
-            Refusal::Output(reason) | Refusal::Input(reason) => {
-                fault(reason.clone())
-            }
+            Refusal::Output(_)
+            | Refusal::InputSpot
+            | Refusal::InputRead(_)
+            | Refusal::InputUtf8 => refusal_line(
+                script.last_line,
+                refusal.entry(),
+                Reason::Host(refusal.to_string()),
+            ),
             Refusal::Admission(error) => not_admitted(script, error),
         };
         let pending = std::mem::take(&mut self.sink);
@@ -595,8 +654,9 @@ fn refusal_line(
     reason: impl std::fmt::Display,
 ) -> String {
     format!(
-        "fault in main at {line}:{column}: {}: {reason}\n",
-        entry.label()
+        "fault in main at {line}:{column}: {}: {}\n",
+        entry.label(),
+        decl::visible(&reason.to_string())
     )
 }
 

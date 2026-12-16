@@ -55,6 +55,51 @@ fn locate_follows_fipe_then_xdg_then_home() {
 }
 
 #[test]
+fn cache_errors_label_each_directory_and_entry_check() {
+    let temp = Temp::new("entries");
+    let cache = Cache::at(&temp.0).unwrap();
+    let key = name("script", 'a');
+    let check = |name: &str, entry: &Entry| {
+        let error = cache.read(name).unwrap_err();
+        assert_eq!(error.entry(), entry);
+        assert_eq!(error.kind(), entry.kind);
+        let message = error.to_string();
+        assert!(
+            message.contains(&format!(": {}: ", entry.label())),
+            "{message}"
+        );
+        assert_eq!(message.matches("error[").count(), 1);
+        assert!(cache.get(name).is_none());
+    };
+    check("x", &hst::CACHE_NAME);
+    let named = cache.read("one two\nthree").unwrap_err();
+    assert_eq!(named.to_string(), "one two\\nthree: error[HST011] host.cache.name: not a cache entry name");
+    assert!(
+        matches!(named, CacheError::Name(name) if name == "one two\nthree")
+    );
+    check(&key, &hst::CACHE_IO);
+    cache.put(&key, b"stored");
+    let path = cache.root().join(LAYOUT).join(&key);
+    let stored = fs::read(&path).unwrap();
+    let header = MAGIC.len() + key.len() + 1;
+    for (size, entry) in [
+        (header - 1, &hst::CACHE_HEADER),
+        (header, &hst::CACHE_CHECKSUM),
+        (header + 7, &hst::CACHE_CHECKSUM),
+        (stored.len() - 1, &hst::CACHE_CHECKSUM),
+    ] {
+        fs::write(&path, &stored[..size]).unwrap();
+        check(&key, entry);
+    }
+    fs::write(&path, &stored).unwrap();
+    let build = path.parent().unwrap();
+    fs::set_permissions(build, fs::Permissions::from_mode(0o720)).unwrap();
+    check(&key, &hst::CACHE_DIRECTORY);
+    fs::set_permissions(build, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(cache.read(&key).unwrap(), b"stored");
+}
+
+#[test]
 fn an_entry_round_trips_and_is_replaced() {
     let temp = Temp::new("round");
     let cache = Cache::at(&temp.0.join("store")).unwrap();

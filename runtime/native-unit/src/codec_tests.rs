@@ -109,7 +109,7 @@ fn resource_value_boundary_memo_counts_stored_edges_without_owned_copies() {
 #[test]
 fn a_second_main_is_refused_even_in_a_decoded_unit() {
     let host = vec![("main".into(), "pub n = 8".into())];
-    let expected = "host file main.fipe conflicts with the program entry";
+    let expected = "error[HST004] host.main: host file main.fipe conflicts with the program entry";
     assert_eq!(
         Unit::new_checked("91", host.clone(), vec![])
             .err()

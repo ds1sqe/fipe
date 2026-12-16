@@ -1,6 +1,6 @@
 //! The sink policy: main lines, writes to `out` and Faults as bytes on
 //! the success and error output.
-use fipe_base::token::Source;
+use fipe_base::{error::Entry, token::Source};
 use fipe_embed::embed::run::Fault;
 use fipe_hir::hir::Tables;
 use fipe_semantic::decl;
@@ -145,6 +145,42 @@ pub fn located(
     tables: &Tables,
     sources: &[(String, String)],
 ) -> String {
+    located_message(fault, tables, sources, &fault.reason.labelled(tables))
+}
+
+/// Locate a host refusal before the run as [`located`] locates a fault.
+/// The host supplies the reader's own entry and the original host fault.
+///
+/// ```
+/// use fipe_base::error::hst;
+/// use fipe_embed::embed::run::Fault;
+/// use fipe_hir::hir::Tables;
+/// use fipe_value::value::Reason;
+/// let tables = Tables { namespaces: vec!["main".into()], ..Tables::default() };
+/// let sources = [("main".into(), "size".into())];
+/// let fault = Fault { namespace: 0, span: Default::default(),
+///                     reason: Reason::Host("cannot read the input: busy".into()) };
+/// assert_eq!(fipe_host::located_refusal(&fault, &tables, &sources, &hst::INPUT_READ),
+///     "fault in main at 1:1: error[HST007] host.input-read: host: cannot read the input: busy");
+/// ```
+#[must_use]
+pub fn located_refusal(
+    fault: &Fault,
+    tables: &Tables,
+    sources: &[(String, String)],
+    entry: &Entry,
+) -> String {
+    let detail = fault.reason.to_string();
+    let message = format!("{}: {}", entry.label(), decl::visible(&detail));
+    located_message(fault, tables, sources, &message)
+}
+
+fn located_message(
+    fault: &Fault,
+    tables: &Tables,
+    sources: &[(String, String)],
+    message: &str,
+) -> String {
     let namespace = &tables.namespaces[fault.namespace];
     let text = if Some(fault.namespace) == tables.prelude_namespace {
         decl::prelude_source()
@@ -177,10 +213,8 @@ pub fn located(
         }
     };
     let (line, column) = Source::new(text).line_col(fault.span.start);
-    format!(
-        "fault in {namespace} at {line}:{column}: {}",
-        fault.reason.labelled(tables)
-    )
+    let namespace = decl::visible(namespace);
+    format!("fault in {namespace} at {line}:{column}: {message}")
 }
 
 /// The message of a host module's `Error` record.

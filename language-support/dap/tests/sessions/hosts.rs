@@ -141,7 +141,7 @@ fn profile_launch_arguments_are_refused_before_any_effect() {
         (
             json!({ "program": program, "hostProfile": "standard",
                     "args": ["a\u{0}b"] }),
-            "launch: the script's arguments: argument 0 contains NUL",
+            "launch: the script's arguments: error[HST017] host.argument-nul: argument 0 contains NUL",
         ),
         (
             json!({ "program": program, "hostProfile": "standard",
@@ -309,6 +309,29 @@ fn host_errors_count_all_declarations_and_name_the_first_error() {
 }
 
 #[test]
+fn a_host_declaration_index_follows_the_sorted_modules() {
+    let dir = scratch("host-order");
+    let program = dir.join("entry.fipe");
+    let host = dir.join("modules");
+    std::fs::write(&program, "42\n").unwrap();
+    std::fs::create_dir(&host).unwrap();
+    for name in ["commands", "fs", "sys", "cli", "text", "config"] {
+        let source = if name == "fs" {
+            "pub foo: Absent\n"
+        } else {
+            ""
+        };
+        std::fs::write(host.join(format!("{name}.fipe")), source).unwrap();
+    }
+    let (response, events) =
+        refused_launch(json!({"program": program, "host": host}));
+    assert_eq!(response["message"], format!(
+        "{} is refused by the checker: error[ADM028] admission.invalid-declaration: \
+         invalid declaration contract reported at module index 4, bytes 9..15", program.display()));
+    assert!(events.is_empty());
+}
+
+#[test]
 fn a_host_module_named_main_is_refused_before_launch() {
     let dir = scratch("host-main");
     let program = dir.join("owner.fipe");
@@ -325,7 +348,7 @@ fn a_host_module_named_main_is_refused_before_launch() {
     assert_eq!(response["success"], false);
     assert_eq!(
         response["message"],
-        "launch: host file main.fipe conflicts with the program entry"
+        "launch: error[HST004] host.main: host file main.fipe conflicts with the program entry"
     );
     assert!(events.is_empty(), "{events:?}");
 }

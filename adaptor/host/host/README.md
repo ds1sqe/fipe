@@ -198,7 +198,7 @@ runs every script through it.
   without being flushed. A reader or output refusal points to the
   last line. For example, when line 2 takes text and the input contains
   a byte that cannot appear in UTF-8, the runner writes
-  `fault in main at 2:1: error[RUN008] run.host: host: the input is not UTF-8 text`.
+  `fault in main at 2:1: error[HST008] host.input-utf8: host: the input is not UTF-8 text`.
   An admission refusal names the entry path, as in this example.
 
   ```text

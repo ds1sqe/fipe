@@ -68,7 +68,8 @@ fragment for a refusal that may come from a used module or the prelude.
 - `host` selects a directory of host declarations for Legacy launches.
   `commands.fipe` supplies the command namespace. Other `*.fipe` files
   supply host modules named by their stems. A host module named `main`
-  causes launch to fail with `host file main.fipe conflicts with the program entry`.
+  causes launch to fail with
+  `error[HST004] host.main: host file main.fipe conflicts with the program entry`.
   A file module named `main` remains valid. Without `host`, the adapter uses
   the std host's declarations (`adaptor/host/host/decl`).
 - `trace`: a trace fixture of the crate's conformance host

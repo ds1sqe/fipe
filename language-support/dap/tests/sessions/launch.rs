@@ -61,12 +61,9 @@ fn a_launch_without_a_trace_runs_live_on_the_std_host() {
         .find(|m| m["command"] == "launch")
         .expect("a launch response");
     assert_eq!(response["success"], false);
-    assert!(
-        response["message"]
-            .as_str()
-            .unwrap()
-            .contains("host input enters only a String or Vec<U8> spot"),
-        "{response}"
+    assert_eq!(
+        response["message"],
+        "launch: error[HST006] host.input-spot: host input enters only a String or Vec<U8> spot"
     );
 }
 

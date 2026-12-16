@@ -1,5 +1,7 @@
 //! Loading host declarations and replaying accepted lines after replacement.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::{
     checked,
     diagnostics::located,
@@ -14,6 +16,7 @@ use alloc::{
     vec::Vec,
 };
 use fipe_admit::admit::{CheckedReport, PrepareError};
+use fipe_base::error::hst;
 use fipe_embed::embed::{Outcome, Reply, Request};
 use fipe_semantic::decl::{self, Declarations};
 
@@ -46,7 +49,7 @@ impl<H> Repl<H> {
     /// let mut repl = Repl::new();
     /// let reply = repl.host_sources("host", &[("main", "pub n = 7")]).unwrap();
     /// let Out::Write(text) = &reply[0] else { panic!() };
-    /// assert!(text.starts_with(b"host: host file main.fipe conflicts with the program entry"));
+    /// assert!(text.starts_with(b"host: error[HST004] host.main: host file main.fipe conflicts with the program entry"));
     /// ```
     ///
     /// # Errors
@@ -117,7 +120,11 @@ impl<H> Repl<H> {
     ) {
         if texts.iter().any(|(name, _)| *name == "main") {
             return out.write(
-                format!("{dir}: host file main.fipe conflicts with the program entry\n").as_bytes()
+                format!(
+                    "{}: {}: host file main.fipe conflicts with the program entry\n",
+                    decl::visible(dir),
+                    hst::HOST_MAIN.label()
+                ).as_bytes()
             );
         }
         let mut declarations = Declarations::new();

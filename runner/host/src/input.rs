@@ -1,3 +1,6 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
+use crate::Refusal;
 use fipe_admit::admit::InputDescriptor;
 use fipe_base::error;
 use fipe_embed::embed::run;
@@ -45,17 +48,17 @@ pub fn for_run(
     };
     read_spot(program, &spot, input)
         .map(Some)
-        .map_err(|reason| (&error::run::HOST, reason))
+        .map_err(|reason| (reason.entry(), reason.to_string()))
 }
 
 fn read_spot(
     program: &Program,
     spot: &hir::Type,
     input: &mut dyn Read,
-) -> Result<Value, String> {
+) -> Result<Value, Refusal> {
     let tables = program.tables.borrow();
-    let text = match prelude_label(&tables, spot) {
-        Some("String") => true,
+    let descriptor = match prelude_label(&tables, spot) {
+        Some("String") => InputDescriptor::Text,
         // `U8` lowers to `Integer` with its limit as an entry, so a
         // `Vec<U8>` spot is a vector of integers here.
         Some("Vec")
@@ -64,19 +67,22 @@ fn read_spot(
                     prelude_label(&tables, element)
                 }) == Some("Integer")) =>
         {
-            false
+            InputDescriptor::Bytes
         }
-        _ => {
-            return Err(String::from(
-                "host input enters only a String or Vec<U8> spot",
-            ))
-        }
+        _ => InputDescriptor::Other,
     };
-    decode(input, text)
+    read_for_run(descriptor, input)
 }
 
 /// The host input for the spot admission describes, read once from
 /// `input`: text or bytes. [`crate::HostRun::run`] reads its input this way.
+///
+/// ```
+/// use fipe_admit::admit::InputDescriptor;
+/// use fipe_host_runner::read_input;
+/// let error = read_input(InputDescriptor::Text, &mut &b"\xff"[..]).unwrap_err();
+/// assert_eq!(error, "the input is not UTF-8 text");
+/// ```
 ///
 /// # Errors
 /// The refusal's reason: any other spot, input that cannot be read, or
@@ -85,25 +91,44 @@ pub fn read_input(
     descriptor: InputDescriptor,
     input: &mut dyn Read,
 ) -> Result<Value, String> {
+    read_for_run(descriptor, input).map_err(|reason| reason.to_string())
+}
+
+/// Read the input as [`read_input`] does, keeping the reason for a tool
+/// that prints the refusal.
+///
+/// ```
+/// use fipe_admit::admit::InputDescriptor;
+/// use fipe_host_runner::{read_for_run, Refusal};
+/// let mut input = &b"abc"[..];
+/// assert_eq!(read_for_run(InputDescriptor::Other, &mut input), Err(Refusal::InputSpot));
+/// assert_eq!(input, b"abc");
+/// ```
+///
+/// # Errors
+/// A spot of another type, a read error or text outside UTF-8.
+pub fn read_for_run(
+    descriptor: InputDescriptor,
+    input: &mut dyn Read,
+) -> Result<Value, Refusal> {
     match descriptor {
         InputDescriptor::Text => decode(input, true),
         InputDescriptor::Bytes => decode(input, false),
-        _ => Err(String::from(
-            "host input enters only a String or Vec<U8> spot",
-        )),
+        // InputDescriptor::Other and future input forms stay unread.
+        InputDescriptor::Other | _ => Err(Refusal::InputSpot),
     }
 }
 
 /// The whole input read once, as text or as bytes.
-fn decode(input: &mut dyn Read, text: bool) -> Result<Value, String> {
+fn decode(input: &mut dyn Read, text: bool) -> Result<Value, Refusal> {
     let mut bytes = Vec::new();
     input
         .read_to_end(&mut bytes)
-        .map_err(|error| format!("cannot read the input: {error}"))?;
+        .map_err(|error| Refusal::InputRead(error.to_string()))?;
     if text {
         String::from_utf8(bytes)
             .map(|text| Value::text(&text))
-            .map_err(|_| String::from("the input is not UTF-8 text"))
+            .map_err(|_| Refusal::InputUtf8)
     } else {
         Ok(Value::bytes(&bytes))
     }

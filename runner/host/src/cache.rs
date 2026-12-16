@@ -4,7 +4,10 @@
 //! name of the shape `<build16>/<kind>-<key64>` and each file carrying
 //! the name and a checksum of its payload, so a torn, flipped or moved
 //! entry is refused. Nothing here knows what an entry means.
+#![deny(clippy::wildcard_enum_match_arm)]
 use fipe_admit::admit;
+use fipe_base::error::{hst, Entry, Kind};
+use fipe_semantic::decl::visible;
 use std::{
     env, error, fmt,
     fs::{self, DirBuilder, File, OpenOptions},
@@ -26,6 +29,12 @@ const DAY: Duration = Duration::from_hours(24);
 const MAX_AGE: Duration = Duration::from_hours(30 * 24);
 
 /// A refused cache directory or entry.
+///
+/// ```
+/// use fipe_host_runner::cache::CacheError;
+/// let error = CacheError::Name("item".into());
+/// assert_eq!(error.to_string(), "item: error[HST011] host.cache.name: not a cache entry name");
+/// ```
 #[derive(Debug)]
 pub enum CacheError {
     /// A file system operation failed.
@@ -41,21 +50,75 @@ pub enum CacheError {
     Corrupt(PathBuf),
 }
 
+impl CacheError {
+    /// The entry for this directory or file error.
+    ///
+    /// ```
+    /// use fipe_host_runner::cache::CacheError;
+    /// let error = CacheError::Foreign("item".into());
+    /// assert_eq!(error.entry().id, "HST012");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static Entry {
+        match self {
+            Self::Io { .. } => &hst::CACHE_IO,
+            Self::Unsafe { .. } => &hst::CACHE_DIRECTORY,
+            Self::Name(_) => &hst::CACHE_NAME,
+            Self::Foreign(_) => &hst::CACHE_HEADER,
+            Self::Corrupt(_) => &hst::CACHE_CHECKSUM,
+        }
+    }
+
+    /// The kind of this cache error.
+    ///
+    /// ```
+    /// use fipe_base::error::Kind;
+    /// use fipe_host_runner::cache::CacheError;
+    /// let error = CacheError::Name("item".into());
+    /// assert_eq!(error.kind(), Kind::Usage);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.entry().kind
+    }
+}
+
 impl fmt::Display for CacheError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let label = self.entry().label();
         match self {
             Self::Io { path, error } => {
-                write!(f, "{}: {error}", path.display())
+                write!(
+                    f,
+                    "{}: {label}: {}",
+                    visible(&path.to_string_lossy()),
+                    visible(&error.to_string())
+                )
             }
             Self::Unsafe { path, reason } => {
-                write!(f, "{}: the cache directory {reason}", path.display())
+                write!(
+                    f,
+                    "{}: {label}: the cache directory {}",
+                    visible(&path.to_string_lossy()),
+                    visible(reason)
+                )
             }
-            Self::Name(name) => write!(f, "{name}: not a cache entry name"),
+            Self::Name(name) => {
+                write!(f, "{}: {label}: not a cache entry name", visible(name))
+            }
             Self::Foreign(path) => {
-                write!(f, "{}: not this cache's entry", path.display())
+                write!(
+                    f,
+                    "{}: {label}: not this cache's entry",
+                    visible(&path.to_string_lossy())
+                )
             }
             Self::Corrupt(path) => {
-                write!(f, "{}: the cache entry is corrupt", path.display())
+                write!(
+                    f,
+                    "{}: {label}: the cache entry is corrupt",
+                    visible(&path.to_string_lossy())
+                )
             }
         }
     }

@@ -102,7 +102,7 @@ pub trait PrepareProfile: crate::sealed::SourceProfile {
     ) -> CheckedDeclarations;
 }
 
-const fn profile_name(profile: SourceProfile) -> &'static str {
+pub const fn profile_name(profile: SourceProfile) -> &'static str {
     match profile {
         SourceProfile::Legacy => "Legacy",
         SourceProfile::Standard => "Standard",

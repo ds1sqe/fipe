@@ -19,7 +19,7 @@ pub use environment::{
 };
 pub use fipe_host_runtime::time::TimeGroups;
 pub use policy::Policy;
-pub use sink::{located, Sink};
+pub use sink::{located, located_refusal, Sink};
 
 use fipe_base::meter::interface::Limits;
 use fipe_embed::embed::Reply;

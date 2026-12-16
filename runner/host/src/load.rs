@@ -2,13 +2,13 @@
 //! std host's declarations and compiled.
 #![deny(clippy::wildcard_enum_match_arm)]
 
-use crate::PrepareProfile;
+use crate::{source::profile_name, PrepareProfile};
 use fipe_admit::admit::{
     Executable, Limits, PrepareError, ProducerLimits, Store,
 };
 use fipe_ast::ast::{Entry, Module};
 use fipe_base::{
-    error,
+    error::{self, hst, Kind},
     token::{Source, Span},
 };
 use fipe_check::check::{self, Standalone};
@@ -47,44 +47,125 @@ pub struct CheckedScript {
 }
 
 /// A diagnostic located in the file it is about.
+///
+/// ```
+/// use fipe_host_runner::Diagnostic;
+/// use fipe_base::error::res;
+/// let diagnostic = Diagnostic {
+///     path: "count.fipe".into(), line: 1, column: 3,
+///     entry: &res::UNKNOWN_NAME,
+///     message: format!("{}: unknown name", res::UNKNOWN_NAME.label()),
+/// };
+/// assert_eq!(diagnostic.entry.id, "RES003");
+/// assert_eq!(diagnostic.to_string(), format!("count.fipe:1:3: {}", diagnostic.message));
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     pub path: PathBuf,
     pub line: usize,
     pub column: usize,
+    /// The reason chosen by the loader or checker.
+    pub entry: &'static error::Entry,
+    /// The label and detail without the file position.
     pub message: String,
 }
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let path = self.path.to_string_lossy();
+        let path = if self.entry == &hst::SHADOWED {
+            decl::visible(&path)
+        } else {
+            path
+        };
         write!(
             f,
             "{}:{}:{}: {}",
-            self.path.display(),
-            self.line,
-            self.column,
-            self.message
+            path, self.line, self.column, self.message
         )
     }
 }
 
 /// Why a script cannot run.
+///
+/// ```
+/// use fipe_host_runner::LoadError;
+/// let error = LoadError::MissingOwner { path: "entry.fipe".into(), stem: "book".into() };
+/// assert_eq!(error.to_string(),
+///     "entry.fipe: error[HST002] host.missing-owner: missing original graph owner book");
+/// ```
 #[derive(Debug)]
 pub enum LoadError {
     /// A file that cannot be read.
     Read { path: PathBuf, error: io::Error },
+    /// A fragment names an owner missing from the original graph.
+    MissingOwner { path: PathBuf, stem: String },
     /// The script or a module it uses does not check.
     Check(Vec<Diagnostic>),
-    /// The guarded producer refused the script ([`load_checked`] only):
+    /// The producer refused a checked load with
     /// invalid host declarations or an exceeded producer limit.
     Prepare(PrepareError),
+}
+
+impl LoadError {
+    /// The first reason in load order. An empty list has no reason.
+    ///
+    /// ```
+    /// use fipe_host_runner::LoadError;
+    /// let error = LoadError::Read { path: "entry.fipe".into(), error: std::io::Error::other("busy") };
+    /// assert_eq!(error.entry().unwrap().id, "HST001");
+    /// assert_eq!(LoadError::Check(vec![]).entry(), None);
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> Option<&'static error::Entry> {
+        match self {
+            Self::Read { .. } => Some(&hst::READ),
+            Self::MissingOwner { .. } => Some(&hst::MISSING_OWNER),
+            Self::Check(diagnostics) => match diagnostics.as_slice().first() {
+                Some(diagnostic) => Some(diagnostic.entry),
+                None => None,
+            },
+            Self::Prepare(error) => Some(error.entry()),
+        }
+    }
+
+    /// The kind of the first reason, if present.
+    ///
+    /// ```
+    /// use fipe_base::error::Kind;
+    /// use fipe_host_runner::LoadError;
+    /// let error = LoadError::MissingOwner { path: "entry.fipe".into(), stem: "book".into() };
+    /// assert_eq!(error.kind(), Some(Kind::Name));
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Option<Kind> {
+        match self.entry() {
+            Some(entry) => Some(entry.kind),
+            None => None,
+        }
+    }
 }
 
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Read { path, error } => {
-                write!(f, "{}: cannot read: {error}", path.display())
+                write!(
+                    f,
+                    "{}: {}: cannot read: {}",
+                    decl::visible(&path.to_string_lossy()),
+                    hst::READ.label(),
+                    decl::visible(&error.to_string())
+                )
+            }
+            Self::MissingOwner { path, stem } => {
+                write!(
+                    f,
+                    "{}: {}: missing original graph owner {}",
+                    decl::visible(&path.to_string_lossy()),
+                    hst::MISSING_OWNER.label(),
+                    decl::visible(stem)
+                )
             }
             Self::Check(diagnostics) => {
                 for (at, diagnostic) in diagnostics.iter().enumerate() {
@@ -409,12 +490,9 @@ impl Graph {
             Some(stem) => self
                 .files()
                 .find(|(file, _)| file.stem == stem)
-                .ok_or_else(|| LoadError::Read {
+                .ok_or_else(|| LoadError::MissingOwner {
                     path: self.entry.path.clone(),
-                    error: io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("missing original graph owner {stem}"),
-                    ),
+                    stem: stem.to_owned(),
                 })?,
         };
         // The owner's imports of the profile's library resolve too.
@@ -435,7 +513,8 @@ impl Graph {
                             &file.path,
                             &file.text,
                             error.span,
-                            labelled(error.reason.entry(), &error.reason),
+                            error.reason.entry(),
+                            &error.reason,
                         )
                     })
                     .collect(),
@@ -463,8 +542,8 @@ impl Graph {
                 {
                     continue;
                 }
-                // For every prepared source name, refuse an adjacent
-                // file of the same name without reading it.
+                // For a prepared import root, refuse an existing
+                // adjacent path without reading it.
                 if prepared
                     .as_ref()
                     .is_some_and(|p| p.sources().any(|(name, _)| name == root))
@@ -521,10 +600,11 @@ impl Graph {
             owner,
             text,
             span,
-            format!(
-                "the {:?} profile supplies `{root}`; the adjacent {root}.fipe \
+            &hst::SHADOWED,
+            &format_args!(
+                "the {} profile supplies `{root}`; the adjacent {root}.fipe \
                  would shadow it, so rename it",
-                self.profile
+                profile_name(self.profile)
             ),
         )])
     }
@@ -560,7 +640,8 @@ fn parsed(path: &Path, text: &str) -> Result<Module, LoadError> {
                         path,
                         text,
                         error.span,
-                        labelled(error.reason.entry(), &error.reason),
+                        error.reason.entry(),
+                        &error.reason,
                     )
                 })
                 .collect(),
@@ -568,16 +649,30 @@ fn parsed(path: &Path, text: &str) -> Result<Module, LoadError> {
     })
 }
 
-fn labelled(entry: &error::Entry, detail: &dyn fmt::Display) -> String {
-    format!("{}: {detail}", entry.label())
+fn located(
+    path: &Path,
+    text: &str,
+    span: Span,
+    entry: &'static error::Entry,
+    detail: &dyn fmt::Display,
+) -> Diagnostic {
+    let message = format!("{}: {detail}", entry.label());
+    located_message(path, text, span, entry, message)
 }
 
-fn located(path: &Path, text: &str, span: Span, message: String) -> Diagnostic {
+fn located_message(
+    path: &Path,
+    text: &str,
+    span: Span,
+    entry: &'static error::Entry,
+    message: String,
+) -> Diagnostic {
     let (line, column) = Source::new(text).line_col(span.start);
     Diagnostic {
         path: path.to_path_buf(),
         line,
         column,
+        entry,
         message,
     }
 }
@@ -594,7 +689,10 @@ fn diagnostic(
     use resolve::Origin;
 
     let (origin, span, message) = error.diagnostic();
-    let host = |name: &str, message: String| {
+    let located = |path: &Path, text: &str, message| {
+        located_message(path, text, span, error.entry(), message)
+    };
+    let host = |name: &str, message| {
         // As for a Fault in an unknown namespace, use offset zero
         // when the host has no source for this name.
         let source = profile
@@ -602,18 +700,17 @@ fn diagnostic(
             .iter()
             .find(|(key, _)| *key == name)
             .map_or("", |(_, source)| source);
-        located(Path::new(&format!("{name}.fipe")), source, span, message)
+        located(Path::new(&format!("{name}.fipe")), source, message)
     };
     let stem = match &origin {
         Origin::This | Origin::Line(_) => {
-            return located(path, text, span, message);
+            return located(path, text, message);
         }
         Origin::File(stem) => stem,
         Origin::Prelude => {
             return located(
                 Path::new("prelude.fipe"),
                 decl::prelude_source(),
-                span,
                 message,
             );
         }
@@ -621,7 +718,7 @@ fn diagnostic(
         Origin::Host(name) => return host(name, message),
     };
     if let Some(file) = files.iter().find(|file| file.stem == *stem) {
-        return located(&file.path, &file.text, span, message);
+        return located(&file.path, &file.text, message);
     }
     if let Some(prepared) = profile.prepared() {
         if let Some((name, source)) =
@@ -630,10 +727,9 @@ fn diagnostic(
             return located(
                 Path::new(&format!("{name}.fipe")),
                 source,
-                span,
                 message,
             );
         }
     }
-    located(path, text, span, message)
+    located(path, text, message)
 }

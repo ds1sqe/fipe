@@ -296,13 +296,20 @@ fn read_setup_failures_keep_exit_two_and_continue_independent_tests() {
     let f = Fixture::new();
     fs::create_dir(f.0.join("unreadable.fipe")).unwrap();
     f.file("entry.fipe", &(doc("use unreadable\nTrue") + &doc("True")));
-    assert_run(
+    let fragment = assert_run(
         &f,
         &["test", "entry.fipe"],
         2,
         "1 passed; 1 failed; 2 tests",
     );
-    assert_run(&f, &["test", "absent.fipe"], 2, "cannot read");
+    assert!(out(&fragment)
+        .contains("unreadable.fipe: error[HST001] host.read: cannot read: "));
+    assert_run(
+        &f,
+        &["test", "absent.fipe"],
+        2,
+        "absent.fipe: error[HST001] host.read: cannot read: ",
+    );
 }
 
 #[test]

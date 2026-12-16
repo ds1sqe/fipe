@@ -15,7 +15,7 @@ use crate::{
 };
 use fipe_admit::admit::{self, AcquireError, RunLimits};
 use fipe_hir::hir;
-use fipe_host_runner::{exit_code, read_input, refusal};
+use fipe_host_runner::{exit_code, read_for_run, refusal, Refusal};
 use fipe_mir::mir::Program;
 use fipe_native::codec::{self, Frame};
 use fipe_value::value::Value;
@@ -192,6 +192,7 @@ pub fn test_started(unit: &[u8], run: fn(&mut Value) -> u32) -> i32 {
 /// Admit the run on the std host's machine, reading its input inside
 /// the gate: the admitted program, the input and the pricing; or the
 /// exit code of a refusal, written before any effect.
+#[deny(clippy::wildcard_enum_match_arm)]
 fn admitted(
     machine: &mut crate::host::Machine,
     code: &admit::Executable,
@@ -200,7 +201,7 @@ fn admitted(
 ) -> Result<(Program, Option<Value>, bool), i32> {
     let read =
         machine.begin_external(code, RunLimits::default(), |descriptor| {
-            read_input(descriptor, &mut std::io::stdin().lock())
+            read_for_run(descriptor, &mut std::io::stdin().lock())
         });
     let input = match read {
         Ok(input) => input,
@@ -234,11 +235,14 @@ fn admitted(
 fn refused(
     program: &Program,
     sources: &[(String, String)],
-    reason: &str,
+    reason: &Refusal,
 ) -> i32 {
-    let fault = refusal(program, reason);
+    let fault = refusal(program, &reason.to_string());
     let tables = program.tables.borrow();
-    eprintln!("{}", fipe_host::located(&fault, &tables, sources));
+    eprintln!(
+        "{}",
+        fipe_host::located_refusal(&fault, &tables, sources, reason.entry())
+    );
     2
 }
 

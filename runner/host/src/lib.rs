@@ -11,7 +11,7 @@ mod run;
 mod sealed;
 mod source;
 
-pub use input::{input, read_input};
+pub use input::{input, read_for_run, read_input};
 pub use load::{
     load, load_checked, load_checked_cached, load_checked_in, CheckedScript,
     Diagnostic, File, Graph, LoadError, Script,

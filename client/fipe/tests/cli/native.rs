@@ -196,6 +196,7 @@ fn library_profile_builds_run_natively_and_legacy_is_unchanged() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn native_standard_supplies_only_its_arguments() {
+    use std::os::unix::ffi::OsStrExt;
     let dir = scratch("native-standard-env");
     fs::write(
         dir.join("p.fipe"),
@@ -230,6 +231,28 @@ fn native_standard_supplies_only_its_arguments() {
         let fipe = Path::new(env!("CARGO_BIN_EXE_fipe"));
         let cli = shown(&run_exe(&dir, fipe, &run, b"", &env));
         assert_eq!(cli, native, "{args:?}");
+    }
+    let long = "x".repeat(65_537);
+    for (argument, detail) in [
+        (
+            OsStr::new(&long),
+            "the program's arguments: error[HST015] host.argument-length: \
+             argument 0 exceeds 65536 bytes",
+        ),
+        (
+            OsStr::from_bytes(b"\xff"),
+            r"error[HST018] host.argument-utf8: argument \xff is not UTF-8",
+        ),
+    ] {
+        let output = Command::new(&exe)
+            .current_dir(&dir)
+            .arg(argument)
+            .output()
+            .unwrap();
+        assert_eq!(
+            shown(&output),
+            (String::new(), format!("fipe: {detail}\n"), 2)
+        );
     }
 }
 

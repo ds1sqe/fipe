@@ -3,6 +3,8 @@
 //!
 //! States: waiting for `launch`, launched, then the program's own
 //! phase (running, stopped, faulted, ended) until `disconnect`.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use crate::{
     debuggee::{Debuggee, Phase, THREAD},
     lines::Files,
@@ -15,7 +17,7 @@ use fipe_admit::admit::{
     PrepareError, ProducerLimits, RunError,
 };
 use fipe_ast::ast;
-use fipe_base::token::Source;
+use fipe_base::{error::hst, token::Source};
 use fipe_check::check;
 use fipe_host::{Environment, SourceProfile, TimeGroups};
 use fipe_host_runner::{Graph, PrepareProfile};
@@ -411,7 +413,11 @@ fn number(value: &Value) -> usize {
 fn launch(arguments: &Value) -> Result<Debuggee, String> {
     let budget = match &arguments["budget"] {
         Value::Null => None,
-        budget => Some(budget.as_u64().ok_or_else(|| {
+        budget @ (Value::Bool(_)
+        | Value::Number(_)
+        | Value::String(_)
+        | Value::Array(_)
+        | Value::Object(_)) => Some(budget.as_u64().ok_or_else(|| {
             format!(
                 "launch: the budget is a natural number of units, not {budget}"
             )
@@ -422,7 +428,11 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
         Value::String(name) if name == "legacy" => SourceProfile::Legacy,
         Value::String(name) if name == "standard" => SourceProfile::Standard,
         Value::String(name) if name == "none" => SourceProfile::None,
-        other => {
+        other @ (Value::Bool(_)
+        | Value::Number(_)
+        | Value::String(_)
+        | Value::Array(_)
+        | Value::Object(_)) => {
             return Err(format!(
                 "launch: hostProfile is legacy, standard or none, not {other}"
             ))
@@ -482,7 +492,9 @@ fn launch(arguments: &Value) -> Result<Debuggee, String> {
     Debuggee::new(&code, files, host, input, budget).map_err(
         |error| match error {
             AcquireError::Refused(error) => not_admitted(&path, &error),
-            AcquireError::Reader(reason) => format!("launch: {reason}"),
+            AcquireError::Reader(reason) => {
+                format!("launch: {}: {reason}", reason.entry().label())
+            }
         },
     )
 }
@@ -621,7 +633,12 @@ fn live(
                     })
                 })
                 .collect(),
-            other => Err(format!("launch: {key} is a list, not {other}")),
+            other @ (Value::Bool(_)
+            | Value::Number(_)
+            | Value::String(_)
+            | Value::Object(_)) => {
+                Err(format!("launch: {key} is a list, not {other}"))
+            }
         }
     };
     let allow: Vec<PathBuf> = strings("allowWrite")?
@@ -647,10 +664,14 @@ fn live(
             return refused("allowWrite is not accepted");
         }
         SourceProfile::Standard => {
-            let mut environment =
-                Environment::new().with_args(strings("args")?).map_err(
-                    |error| format!("launch: the script's arguments: {error}"),
-                )?;
+            let mut environment = Environment::new()
+                .with_args(strings("args")?)
+                .map_err(|error| {
+                    format!(
+                        "launch: the script's arguments: {}",
+                        error.diagnostic()
+                    )
+                })?;
             environment.grants.args = true;
             fipe_host::Host::new(fipe_host::Policy::none())
                 .with_environment(environment)
@@ -666,7 +687,12 @@ fn live(
     let input = match &arguments["input"] {
         Value::Null => None,
         Value::String(text) => Some(text.clone()),
-        other => return Err(format!("launch: input is text, not {other}")),
+        other @ (Value::Bool(_)
+        | Value::Number(_)
+        | Value::Array(_)
+        | Value::Object(_)) => {
+            return Err(format!("launch: input is text, not {other}"))
+        }
     };
     Ok((host, input))
 }
@@ -741,7 +767,10 @@ fn load_host(
                 .unwrap_or_default()
                 .to_string();
             if stem == "main" {
-                return Err("launch: host file main.fipe conflicts with the program entry".into());
+                return Err(format!(
+                    "launch: {}: host file main.fipe conflicts with the program entry",
+                    hst::HOST_MAIN.label()
+                ));
             }
             let text = read(&path)?;
             modules.push((stem, path, text));

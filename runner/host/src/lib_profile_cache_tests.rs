@@ -24,6 +24,30 @@ fn a_refusal_without_a_span_gives_only_run_context() {
 }
 
 #[test]
+fn an_output_refusal_names_the_last_line_and_keeps_pending_output() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../Documentation/examples");
+    let script = load_checked(&dir.join("hello.fipe")).unwrap();
+    let mut host = Host::new(Policy::none());
+    host.sink.success.extend(b"pending");
+    let reason = Refusal::Output("cannot write output: first\nsecond".into());
+    let (result, status) = host.refuse_checked(&script, reason.clone());
+    let refused = result.unwrap_err();
+    let (line, column) = script.last_line;
+    assert_eq!(status, 2);
+    assert_eq!(refused.refusal, reason);
+    assert_eq!(
+        refused.error,
+        format!(
+        "fault in main at {line}:{column}: error[HST005] host.output: host: \
+         cannot write output: first\\nsecond\n"
+    )
+        .as_bytes()
+    );
+    assert_eq!(host.sink.success, b"pending");
+}
+
+#[test]
 fn an_internal_value_refusal_keeps_its_program_proof_wording() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../Documentation/examples");

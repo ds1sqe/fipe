@@ -270,6 +270,40 @@ fn a_compile_fault_is_located_in_its_module_or_host_source() {
 }
 
 #[test]
+fn a_host_declaration_index_follows_the_sorted_modules() {
+    let dir = common::scratch("host-order");
+    let host = dir.join("modules");
+    fs::create_dir(&host).unwrap();
+    fs::write(dir.join("entry.fipe"), "42\n").unwrap();
+    for name in ["commands", "fs", "sys", "cli", "text", "config"] {
+        let source = if name == "fs" {
+            "pub foo: Absent\n"
+        } else {
+            ""
+        };
+        fs::write(host.join(format!("{name}.fipe")), source).unwrap();
+    }
+    let result = Command::new(env!("CARGO_BIN_EXE_fipe-native"))
+        .current_dir(&dir)
+        .args([
+            "build",
+            "entry.fipe",
+            "--host",
+            "modules",
+            "--object",
+            "-o",
+            "entry.o",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&result.stderr),
+        "fipe-native: main: error[ADM028] admission.invalid-declaration: \
+         invalid declaration contract reported at module index 4, bytes 9..15\n");
+    assert!(!dir.join("entry.o").exists());
+}
+
+#[test]
 fn a_host_named_main_cannot_replace_the_entry_or_overwrite_the_output() {
     let dir = common::scratch("host-main");
     let host = dir.join("host");
@@ -291,7 +325,7 @@ fn a_host_named_main_cannot_replace_the_entry_or_overwrite_the_output() {
     assert_eq!(result.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&result.stderr),
-        "fipe-native: host file main.fipe conflicts with the program entry\n"
+        "fipe-native: error[HST004] host.main: host file main.fipe conflicts with the program entry\n"
     );
     assert_eq!(std::fs::read(&output).unwrap(), b"preserved");
 }

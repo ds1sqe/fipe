@@ -9,6 +9,8 @@
 //! Admission of these scripts takes seconds each even optimized, so the
 //! smoke is ignored by default: `cargo test --release -p fipe-host-runner
 //! --test parity -- --ignored`.
+#![deny(clippy::wildcard_enum_match_arm)]
+
 mod common;
 
 use common::{copy, date_stale, files, host, input};
@@ -94,8 +96,13 @@ fn refusal_gate(refusal: &Refusal) -> String {
         Refusal::Admission(RunError::Incomplete { .. }) => {
             String::from("gate c: Incomplete")
         }
-        Refusal::Admission(error) => format!("admission: {error:?}"),
-        other => format!("{other:?}"),
+        Refusal::Admission(error) => {
+            format!("admission: {}", error.entry().code)
+        }
+        Refusal::Output(_)
+        | Refusal::InputSpot
+        | Refusal::InputRead(_)
+        | Refusal::InputUtf8 => refusal.entry().code.to_owned(),
     }
 }
 
@@ -125,7 +132,11 @@ fn checked(
                     .replace(&format!("{}/", dir.display()), ""),
             }
         }
-        Err(error) => {
+        Err(
+            error @ (LoadError::Read { .. }
+            | LoadError::MissingOwner { .. }
+            | LoadError::Prepare(_)),
+        ) => {
             return Checked::Refused {
                 gate: String::from("load"),
                 error: error.to_string(),
@@ -325,7 +336,7 @@ fn script_fuel(
                         Ok(Value::text(std::str::from_utf8(&bytes).unwrap()))
                     }
                     InputDescriptor::Bytes => Ok(Value::bytes(&bytes)),
-                    _ => Err(()),
+                    InputDescriptor::Other | _ => Err(()),
                 }
             })
             .unwrap();

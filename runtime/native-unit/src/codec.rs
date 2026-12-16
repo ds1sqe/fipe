@@ -22,7 +22,10 @@ pub use embedded::{
 pub use envelope::{Envelope, ENVELOPE_MAGIC};
 use fipe_admit::admit::{self, Executable, Limits, Store};
 use fipe_ast::ast;
-use fipe_base::token::{Source, Span};
+use fipe_base::{
+    error::hst,
+    token::{Source, Span},
+};
 use fipe_check::check::{self, NativeRoute, Standalone};
 use fipe_embed::embed::Request;
 pub use fipe_host::SourceProfile;
@@ -398,14 +401,16 @@ impl Unit {
         .map_err(|errors| sources.diagnostics(&errors))
     }
 
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn check_names(
         host: &[(String, String)],
         files: &[(String, String)],
     ) -> Result<(), String> {
         if host.iter().any(|(name, _)| name == "main") {
-            return Err(
-                "host file main.fipe conflicts with the program entry".into()
-            );
+            return Err(format!(
+                "{}: host file main.fipe conflicts with the program entry",
+                hst::HOST_MAIN.label()
+            ));
         }
         distinct_sources(host, files)
     }

@@ -94,6 +94,7 @@ fn options(args: &[OsString]) -> Result<Options, String> {
     })
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn run(args: &[OsString]) -> u8 {
     let options = match options(args) {
         Ok(options) => options,
@@ -106,10 +107,11 @@ pub fn run(args: &[OsString]) -> u8 {
         Ok(graph) => graph,
         Err(error) => {
             eprintln!("{error}");
-            return if matches!(error, LoadError::Check(_)) {
-                1
-            } else {
-                2
+            return match error {
+                LoadError::Check(_) => 1,
+                LoadError::Read { .. }
+                | LoadError::MissingOwner { .. }
+                | LoadError::Prepare(_) => 2,
             };
         }
     };
@@ -177,13 +179,13 @@ impl From<&str> for Failure {
         message.to_string().into()
     }
 }
+#[deny(clippy::wildcard_enum_match_arm)]
 impl From<LoadError> for Failure {
     fn from(error: LoadError) -> Self {
         Self {
-            code: if matches!(error, LoadError::Read { .. }) {
-                2
-            } else {
-                1
+            code: match error {
+                LoadError::Read { .. } | LoadError::MissingOwner { .. } => 2,
+                LoadError::Check(_) | LoadError::Prepare(_) => 1,
             },
             message: error.to_string(),
         }

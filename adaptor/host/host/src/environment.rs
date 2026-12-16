@@ -1,7 +1,9 @@
 //! The std host's `environment` rows: the script's arguments, variables
 //! and working context as the embedder supplies and grants them. The rows are bound
 //! only by [`crate::Host::offers`]; [`crate::Host::answer`] has none.
+#![deny(clippy::wildcard_enum_match_arm)]
 use crate::answer::constructor;
+use fipe_base::error::{hst, Entry, Kind};
 use fipe_hir::hir::Tables;
 use fipe_value::value::{Prelude, Value};
 use std::{
@@ -70,6 +72,49 @@ pub enum ArgsError {
     Total,
     /// The argument at this index contains NUL.
     Nul(usize),
+}
+
+impl ArgsError {
+    /// The entry for this argument check.
+    ///
+    /// ```
+    /// use fipe_host::ArgsError;
+    /// assert_eq!(ArgsError::Count.entry().id, "HST014");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static Entry {
+        match self {
+            Self::Count => &hst::ARGUMENT_COUNT,
+            Self::Length(_) => &hst::ARGUMENT_LENGTH,
+            Self::Total => &hst::ARGUMENT_TOTAL,
+            Self::Nul(_) => &hst::ARGUMENT_NUL,
+        }
+    }
+
+    /// The kind of this argument error.
+    ///
+    /// ```
+    /// use fipe_base::error::Kind;
+    /// use fipe_host::ArgsError;
+    /// assert_eq!(ArgsError::Total.kind(), Kind::Limit);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.entry().kind
+    }
+
+    /// The label and detail for a tool to print.
+    ///
+    /// ```
+    /// use fipe_host::Environment;
+    /// let error = Environment::new().with_args(vec!["a\0b".into()]).unwrap_err();
+    /// assert_eq!(error.diagnostic().to_string(),
+    ///     "error[HST017] host.argument-nul: argument 0 contains NUL");
+    /// ```
+    #[must_use]
+    pub fn diagnostic(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(move |f| write!(f, "{}: {self}", self.entry().label()))
+    }
 }
 
 impl fmt::Display for ArgsError {
