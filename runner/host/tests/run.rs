@@ -115,7 +115,7 @@ fn a_file_is_found_read_and_grepped() {
     assert_eq!(ran.success, "3\nbuy milk\nbuy bread\n\nnone\nnotes.md\n");
     let ran = run(&temp.0, "cat ./absent");
     assert_eq!(ran.exit, 1);
-    assert_eq!(ran.error, "fault in main at 1:5: host: no entry ./absent\n");
+    assert_eq!(ran.error, "fault in main at 1:5: error[RUN008] run.host: host: no entry ./absent\n");
 }
 
 #[test]
@@ -149,7 +149,8 @@ fn a_link_leaving_the_write_roots_is_refused() {
     let ran = run(&work, "put ./dir/new \"x\"");
     assert_eq!(ran.exit, 1);
     assert!(
-        ran.error.starts_with("fault in main at 1:1:"),
+        ran.error
+            .starts_with("fault in main at 1:1: error[RUN008] run.host: host:"),
         "{}",
         ran.error
     );
@@ -293,7 +294,9 @@ fn standard_input_enters_a_string_or_bytes_spot() {
     let ran = run_with(&temp.0, script, &[], &[], b"\xff");
     assert_eq!(ran.exit, 2);
     assert!(
-        ran.error.contains("the input is not UTF-8 text"),
+        ran.error.contains(
+            "error[RUN008] run.host: host: the input is not UTF-8 text"
+        ),
         "{}",
         ran.error
     );
@@ -301,7 +304,11 @@ fn standard_input_enters_a_string_or_bytes_spot() {
     let script = "twice: Integer -> Integer = n => n * 2\ntwice\n";
     let ran = run_with(&temp.0, script, &[], &[], b"4");
     assert_eq!(ran.exit, 2);
-    assert!(ran.error.contains("String or Vec<U8>"), "{}", ran.error);
+    assert!(
+        ran.error.contains("error[RUN008] run.host: host: host input enters only a String or Vec<U8> spot"),
+        "{}",
+        ran.error
+    );
 }
 
 #[test]
@@ -313,7 +320,10 @@ fn the_exit_code_follows_the_runs_end() {
     assert_eq!((ran.error.as_str(), ran.exit), ("bad\n", 1));
     let ran = run(&temp.0, "a = 1\nfault \"stop\"\n");
     assert_eq!(ran.exit, 1);
-    assert_eq!(ran.error, "fault in main at 2:1: stop\n");
+    assert_eq!(
+        ran.error,
+        "fault in main at 2:1: error[RUN009] run.message: stop\n"
+    );
 }
 
 #[test]
@@ -713,13 +723,16 @@ fn file_prelude_is_neither_builtin_input_nor_builtin_fault_source() {
     assert_eq!(ran.exit, 2);
     assert!(
         ran.error
-            .contains("host input enters only a String or Vec<U8> spot"),
+            .contains("error[RUN008] run.host: host: host input enters only a String or Vec<U8> spot"),
         "{}",
         ran.error
     );
     let ran = run(&temp.0, "use prelude as p\np.crash ()");
     assert_eq!(ran.exit, 1);
-    assert_eq!(ran.error, "fault in prelude at 2:19: user source\n");
+    assert_eq!(
+        ran.error,
+        "fault in prelude at 2:19: error[RUN009] run.message: user source\n"
+    );
 }
 
 #[test]
@@ -767,4 +780,28 @@ fn grouped_tuple_and_record_shadows_never_read_decoy_files() {
         let overlay = graph.with_imports(None, &fragment).unwrap();
         assert!(overlay.modules().is_empty(), "{pattern}");
     }
+}
+
+#[test]
+fn two_open_spots_name_the_input_count() {
+    let temp = Temp::new();
+    let script = load(&temp.file("script.fipe", "a b => a\n")).unwrap();
+    let (ran, exit) = common::host(&temp.0, &[]).run_trusted(
+        &script,
+        &mut std::io::empty(),
+        None,
+    );
+    assert_eq!(exit, 2);
+    let detail = "host input enters a last line that is a function of one \
+                  open spot; this one has 2";
+    assert_eq!(
+        ran.result.unwrap_err().reason,
+        value::Reason::Host(detail.into())
+    );
+    assert_eq!(
+        String::from_utf8(ran.error).unwrap(),
+        format!(
+            "fault in main at 1:1: error[RUN010] run.input-arity: {detail}\n"
+        )
+    );
 }

@@ -1,5 +1,7 @@
 //! The words a reader reads for a Fault.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use super::Reason;
 use crate::hir;
 use alloc::{
@@ -8,6 +10,19 @@ use alloc::{
 };
 
 impl Reason {
+    /// The catalogue label and detail for a fault during execution.
+    ///
+    /// ```
+    /// use fipe_value::value::Reason;
+    /// let reason = Reason::Message("host: no entry".into());
+    /// assert_eq!(reason.labelled(&Default::default()),
+    ///     "error[RUN009] run.message: host: no entry");
+    /// ```
+    #[must_use]
+    pub fn labelled(&self, tables: &hir::Tables) -> String {
+        format!("{}: {}", self.entry().label(), self.describe(tables))
+    }
+
     /// The reason in words, with what only the run's tables know: a
     /// refuted entry names its limit, and a refuted divisor test reads
     /// as a division by zero. Other reasons read as their `Display`.

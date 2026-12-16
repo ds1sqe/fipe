@@ -120,7 +120,10 @@ fn faults_yield_typed_terminals_and_withdraw_only_after_acknowledgement() {
         .candidates
         .contains(&"failed".to_owned()));
     let text = written(repl.resume(&end).unwrap());
-    assert!(text.contains("division by zero"), "{text}");
+    assert!(
+        text.contains("error[RUN005] run.refuted: division by zero"),
+        "{text}"
+    );
     assert!(!repl
         .complete("fail")
         .candidates
@@ -138,7 +141,8 @@ fn denied_and_unhosted_calls_report_fault_end_before_diagnostics() {
             .unwrap();
     let (_, result, end) = end_gate(&outs);
     assert!(matches!(result, fipe_repl_core::RunEnd::Fault(_)));
-    assert!(written(repl.resume(&end).unwrap()).contains("denied"));
+    assert!(written(repl.resume(&end).unwrap())
+        .contains("error[RUN008] run.host: host: denied"));
     let mut repl = Repl::new();
     written(
         test_host_sources(
@@ -152,7 +156,7 @@ fn denied_and_unhosted_calls_report_fault_end_before_diagnostics() {
     let (_, result, end) = end_gate(&repl.resume(&start).unwrap());
     assert!(matches!(result, fipe_repl_core::RunEnd::Fault(_)));
     assert!(written(repl.resume(&end).unwrap())
-        .contains("no host for commands.ping"));
+        .contains("error[RUN008] run.host: host: no host for commands.ping"));
 }
 
 #[test]

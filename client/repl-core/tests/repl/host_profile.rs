@@ -91,7 +91,10 @@ fn a_withdrawn_line_keeps_the_library() {
         b"use std.path\nuse std.env\n\
           env.args () | { Ok xs => 1 / (len xs), Err _ => 0 }\n\n",
     );
-    assert!(text.contains("fault at"), "{text}");
+    assert!(
+        text.contains("fault at 3:30: error[RUN005] run.refuted: division by zero: divisor is 0"),
+        "{text}"
+    );
     let text = run(&mut repl, b"path.parse \"a\"\n\n");
     assert!(text.contains("unknown name"), "{text}");
     let text = run(&mut repl, b"use std.env\n\nenv.args ()\n\n");

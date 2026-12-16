@@ -195,7 +195,11 @@ fn faults_report_actual_dependency_and_owning_test_separately() {
         "{}",
         out(&output)
     );
-    assert!(out(&output).contains("runtime:"), "{}", out(&output));
+    assert!(
+        out(&output).contains("runtime: error[RUN005] run.refuted: division by zero: divisor is 0"),
+        "{}",
+        out(&output)
+    );
 }
 #[test]
 fn std_has_fresh_case_cwd_default_refuses_and_original_main_is_not_setup() {
@@ -207,7 +211,12 @@ fn std_has_fresh_case_cwd_default_refuses_and_original_main_is_not_setup() {
             + &doc(example)
             + "put ./entry-main \"must not execute\"\n"),
     );
-    assert_run(&f, &["test", "entry.fipe"], 1, "Host request refused");
+    assert_run(
+        &f,
+        &["test", "entry.fipe"],
+        1,
+        "error[RUN008] run.host: host: Host request refused",
+    );
     assert_run(
         &f,
         &["test", "entry.fipe", "--host", "standard"],
@@ -216,7 +225,12 @@ fn std_has_fresh_case_cwd_default_refuses_and_original_main_is_not_setup() {
     );
     assert!(!f.0.join("marker").exists());
     assert!(!f.0.join("entry-main").exists());
-    assert_run(&f, &["test", "entry.fipe", "--budget", "0"], 1, "runtime:");
+    assert_run(
+        &f,
+        &["test", "entry.fipe", "--budget", "0"],
+        1,
+        "runtime: error[RUN001] run.budget: the budget is exhausted",
+    );
     for args in [
         vec!["test", "entry.fipe", "--budget", "-1"],
         vec!["test", "entry.fipe", "--compile-budget", "bad"],
@@ -448,7 +462,7 @@ fn host_profiles_check_fragments_over_the_library_independently_of_host() {
         &f,
         &["test", "--host-profile", "standard", "e.fipe"],
         1,
-        "Host request refused (--host none)",
+        "error[RUN008] run.host: host: Host request refused (--host none)",
     );
     assert_run(
         &f,

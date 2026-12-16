@@ -67,13 +67,13 @@ fn a_fault_names_its_line_and_column() {
     let mut repl = Repl::new();
     assert_eq!(
         written(test_feed(&mut repl, b"1 / ([0] | head)\n\n")),
-        "fault at 1:5: division by zero: divisor is 0\n\
+        "fault at 1:5: error[RUN005] run.refuted: division by zero: divisor is 0\n\
          1 / ([0] | head)\n    ^^^^^^^^^^^^\nfipe> "
     );
     let text = written(test_feed(&mut repl, b"f = n => 10 / n\n\nf 0\n\n"));
     assert!(
         // The faulted first line was withdrawn, so `f` stands on line 1.
-        text.contains("fault at line 1, 1:15: division by zero: divisor is 0"),
+        text.contains("fault at line 1, 1:15: error[RUN005] run.refuted: division by zero: divisor is 0"),
         "{text}"
     );
 }
@@ -87,7 +87,9 @@ fn the_budget_reaches_the_machine() {
     repl.budget(4);
     let text = written(test_feed(&mut repl, b"1 + 2\n\n"));
     assert!(
-        text.starts_with("fault at 1:1: the budget is exhausted"),
+        text.starts_with(
+            "fault at 1:1: error[RUN001] run.budget: the budget is exhausted"
+        ),
         "{text}"
     );
 }

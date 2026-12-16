@@ -119,7 +119,8 @@ language spells it, a host module's `Error` as its message; `Ok v` and
 to the error output. `put out` and
 `append out` write their bytes to the success output, in order with the
 lines. A Fault writes `fault in <namespace> at <line>:<column>:
-<reason>` and a line feed to the error output, `main` naming the script.
+error[<ID>] <code>: <reason>` and a line feed to the error output.
+The name `main` denotes the script.
 A script that does not check writes each check error as
 `<file>:<line>:<column>: error[<ID>] <code>: <reason>` to the error
 output and does not run.
@@ -194,8 +195,10 @@ runs every script through it.
   whole run before reading the input once (only for a `String` or
   `Vec<U8>` spot), and only then resets the sink. A refusal exits 2 with
   no effect and nothing else written; pending sink output is preserved
-  without being flushed. A reader or output refusal writes
-  `fault in main at <line>:<column>: host: <reason>` at the last line.
+  without being flushed. A reader or output refusal points to the
+  last line. For example, when line 2 takes text and the input contains
+  a byte that cannot appear in UTF-8, the runner writes
+  `fault in main at 2:1: error[RUN008] run.host: host: the input is not UTF-8 text`.
   An admission refusal names the entry path, as in this example.
 
   ```text

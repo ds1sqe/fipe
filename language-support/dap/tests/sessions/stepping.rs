@@ -22,7 +22,9 @@ fn a_fault_stops_with_reason_exception_at_its_location() {
     let description = stopped["body"]["description"].as_str().unwrap();
     assert!(
         description.starts_with("fault in main at ")
-            && description.contains("no recorded call"),
+            && description.contains(
+                "error[RUN008] run.host: host: replay: no recorded call"
+            ),
         "{description}"
     );
 }

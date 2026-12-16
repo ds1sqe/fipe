@@ -106,10 +106,13 @@ pub fn write(
 }
 
 /// A Fault located in the source its namespace names: `fault in
-/// <namespace> at <line>:<column>: <reason>`.
+/// <namespace> at <line>:<column>: error[<ID>] <code>: <reason>`.
 pub fn located(fault: &Fault, tables: &Tables, sources: &Sources) -> String {
     let namespace = &tables.namespaces[fault.namespace];
     let (line, column) =
         Source::new(sources.text(namespace)).line_col(fault.span.start);
-    format!("fault in {namespace} at {line}:{column}: {}", fault.reason)
+    format!(
+        "fault in {namespace} at {line}:{column}: {}",
+        fault.reason.labelled(tables)
+    )
 }

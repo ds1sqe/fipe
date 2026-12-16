@@ -192,7 +192,7 @@ fn a_run_cannot_write_into_the_cache() {
             (
                 String::new(),
                 format!(
-                    "fault in main at 1:7: host: {target} is outside the \
+                    "fault in main at 1:7: error[RUN008] run.host: host: {target} is outside the \
                      write roots\n"
                 ),
                 1

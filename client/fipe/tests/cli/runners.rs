@@ -38,12 +38,12 @@ fn run_and_the_built_executable_give_equal_bytes_and_exit_codes() {
     let expected = [
         ("hello\n2\n", "", 0),
         ("", "bad\n", 1),
-        ("", "fault in main at 1:1: division by zero\n", 1),
+        ("", "fault in main at 1:1: error[RUN002] run.divide-by-zero: division by zero\n", 1),
         ("2\n", "", 0),
         ("a b\n", "", 0),
         (
             "",
-            "fault in main at 2:1: host: host input enters only a String \
+            "fault in main at 2:1: error[RUN008] run.host: host: host input enters only a String \
              or Vec<U8> spot\n",
             2,
         ),
@@ -102,7 +102,7 @@ fn writes_outside_the_roots_are_refused_in_each_runner_unless_allowed() {
     let refused = (
         String::new(),
         String::from(
-            "fault in main at 1:7: host: ../other/esc.txt is outside the \
+            "fault in main at 1:7: error[RUN008] run.host: host: ../other/esc.txt is outside the \
              write roots\n",
         ),
         1,

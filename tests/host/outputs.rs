@@ -55,7 +55,7 @@ fn a_fault_is_written_located_to_the_error_output() {
     assert_eq!(observation.success, b"");
     assert_eq!(
         String::from_utf8_lossy(&observation.error),
-        "fault in main at 2:1: the result is not finite\n"
+        "fault in main at 2:1: error[RUN003] run.not-finite: the result is not finite\n"
     );
 }
 

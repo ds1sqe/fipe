@@ -128,7 +128,10 @@ fn exit_codes_and_output_equal_the_legacy_run() {
     let ran = same("a = 1\nfault \"stop\"\n", b"");
     assert_eq!(
         (ran.1.as_slice(), ran.2),
-        (&b"fault in main at 2:1: stop\n"[..], 1)
+        (
+            &b"fault in main at 2:1: error[RUN009] run.message: stop\n"[..],
+            1
+        )
     );
     let ran = same(
         "[1, 2, 3] | map (n => n * 2) | fold 0 (a b => a + b)\n",
@@ -383,7 +386,7 @@ fn an_unreadable_input_is_refused_without_effect() {
     assert_eq!(checked, trusted);
     assert_eq!(
         checked,
-        b"fault in main at 3:1: host: cannot read the input: injected read failure\n"
+        b"fault in main at 3:1: error[RUN008] run.host: host: cannot read the input: injected read failure\n"
     );
 }
 

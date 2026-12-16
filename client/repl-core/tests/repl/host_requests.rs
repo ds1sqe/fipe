@@ -71,7 +71,10 @@ fn a_hosted_session_hands_each_call_to_the_driver_and_goes_on() {
         })
         .unwrap(),
     );
-    assert!(text.contains("host: refused"), "{text}");
+    assert!(
+        text.contains("error[RUN008] run.host: host: refused"),
+        "{text}"
+    );
     assert!(written(test_feed(&mut repl, b"y\n\n")).contains("unknown name"));
     // Nothing waits otherwise, and a file answer is not a call's.
     assert_eq!(

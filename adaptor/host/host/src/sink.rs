@@ -101,8 +101,8 @@ impl Sink {
 
     /// Write a Fault to the error output, located in the source its
     /// namespace names: `fault in <namespace> at <line>:<column>:
-    /// <reason>`. `sources` maps a namespace to its text; the host's
-    /// declarations and the prelude are known already.
+    /// error[<ID>] <code>: <reason>`. See [`located`] for the order
+    /// of the sources.
     pub fn fault(
         &mut self,
         fault: &Fault,
@@ -137,7 +137,7 @@ impl Sink {
 /// let fault = Fault { namespace: 1, span: Span { start: 1, end: 10 },
 ///                     reason: Reason::DivideByZero };
 /// assert_eq!(fipe_host::located(&fault, &tables, &sources),
-///            "fault in main at 2:1: division by zero");
+///            "fault in main at 2:1: error[RUN002] run.divide-by-zero: division by zero");
 /// ```
 #[must_use]
 pub fn located(
@@ -179,7 +179,7 @@ pub fn located(
     let (line, column) = Source::new(text).line_col(fault.span.start);
     format!(
         "fault in {namespace} at {line}:{column}: {}",
-        fault.reason.describe(tables)
+        fault.reason.labelled(tables)
     )
 }
 

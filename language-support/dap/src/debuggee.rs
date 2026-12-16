@@ -403,7 +403,7 @@ impl Debuggee {
     /// run.start(false);
     /// run.advance(100, &mut Default::default());
     /// let Phase::Faulted(fault) = &run.phase else { panic!() };
-    /// assert_eq!(run.located(fault), "fault in main at 1:1: division by zero");
+    /// assert_eq!(run.located(fault), "fault in main at 1:1: error[RUN002] run.divide-by-zero: division by zero");
     /// assert_eq!(run.stack()[0]["source"]["path"], "owner.fipe");
     /// ```
     #[must_use]
@@ -414,7 +414,7 @@ impl Debuggee {
         let (line, column, _) = self.files.fault_site(tables, fault);
         format!(
             "fault in {name} at {line}:{column}: {}",
-            fault.reason.describe(tables)
+            fault.reason.labelled(tables)
         )
     }
 }

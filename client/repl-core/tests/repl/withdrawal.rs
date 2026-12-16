@@ -56,7 +56,7 @@ fn a_line_whose_run_faults_is_withdrawn() {
         &mut repl,
         b"stop = n => fault \"stop\"\n\nx: Integer = stop 1\n\n",
     ));
-    assert!(text.contains("stop"), "{text}");
+    assert!(text.contains("error[RUN009] run.message: stop"), "{text}");
     assert_eq!(
         written(test_feed(&mut repl, b"x + 1\n\n")),
         "1:1: error[RES003] resolve.unknown-name: unknown name: the line that bound `x` was withdrawn; give it again\nx + 1\n^\nfipe> "
@@ -124,7 +124,7 @@ fn withdrawal_after_a_fault_and_after_an_abandon_keeps_the_prefix() {
         test_answer(&mut repl, &call, |_| Reply::Value(Err("no".into())))
             .unwrap(),
     );
-    assert!(text.contains("host: no"), "{text}");
+    assert!(text.contains("error[RUN008] run.host: host: no"), "{text}");
     let call = call_request(&test_feed(&mut repl, b"b = ping a\n\n"));
     let outs = repl.interrupt();
     written(drain(&mut repl, outs));
@@ -164,7 +164,7 @@ fn a_withdrawn_run_s_module_is_initialised_again() {
         })
         .unwrap(),
     );
-    assert!(text.contains("host: no"), "{text}");
+    assert!(text.contains("error[RUN008] run.host: host: no"), "{text}");
     let call = load(&mut repl, "pub a = 2\n");
     let outs = repl.interrupt();
     written(drain(&mut repl, outs));

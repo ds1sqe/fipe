@@ -4,6 +4,7 @@ use crate::{
 use fipe_admit::admit::{
     AcquireError, CheckedMachine, RunError, RunLimits, RunView,
 };
+use fipe_base::{error, token::Source};
 use fipe_check::check;
 use fipe_embed::embed::{
     self,
@@ -293,22 +294,29 @@ impl HostRun for Host {
                     return self.refuse(
                         program,
                         &script.sources,
+                        &error::run::HOST,
                         &format!("cannot write output: {error}"),
                     );
                 }
-                let outcome = match self::input(program, input) {
+                let outcome = match input::for_run(program, input) {
                     Ok(input) => match machine.start(input) {
                         Ok(outcome) => outcome,
                         Err(error) => {
                             return self.refuse(
                                 program,
                                 &script.sources,
+                                error.entry(),
                                 &error.to_string(),
                             )
                         }
                     },
-                    Err(reason) => {
-                        return self.refuse(program, &script.sources, &reason)
+                    Err((entry, reason)) => {
+                        return self.refuse(
+                            program,
+                            &script.sources,
+                            entry,
+                            &reason,
+                        )
                     }
                 };
                 let (mut result, trace) = self.drive(machine, program, outcome);
@@ -375,6 +383,7 @@ pub trait RunInternals: Sized {
         &mut self,
         program: &Program,
         sources: &[(String, String)],
+        entry: &error::Entry,
         reason: &str,
     ) -> (Observation, u8);
 
@@ -439,10 +448,20 @@ impl RunInternals for Host {
         &mut self,
         program: &Program,
         sources: &[(String, String)],
+        entry: &error::Entry,
         reason: &str,
     ) -> (Observation, u8) {
         let fault = refusal(program, reason);
-        self.sink.fault(&fault, &program.tables.borrow(), sources);
+        let text = sources.first().map_or("", |(_, text)| text.as_str());
+        let at = Source::new(text).line_col(fault.span.start);
+        // The observation keeps its Host fault, but the count of open
+        // spots is the input error's own diagnostic.
+        let line = if *entry == error::run::INPUT_ARITY {
+            refusal_line(at, entry, reason)
+        } else {
+            refusal_line(at, entry, &fault.reason)
+        };
+        self.sink.error.extend(line.as_bytes());
         // Flush retains a secondary stream failure; the refusal stays primary.
         let _secondary_output_error = self.flush().err();
         let observation = Observation {
@@ -524,12 +543,9 @@ impl RunInternals for Host {
         script: &CheckedScript,
         refusal: Refusal,
     ) -> (Result<Observation, Refused>, u8) {
-        let (line, column) = script.last_line;
         let fault = |reason: String| {
-            format!(
-                "fault in main at {line}:{column}: {}\n",
-                Reason::Host(reason)
-            )
+            let reason = Reason::Host(reason);
+            refusal_line(script.last_line, reason.entry(), &reason)
         };
         let message = match &refusal {
             Refusal::Output(reason) | Refusal::Input(reason) => {
@@ -569,6 +585,19 @@ pub fn bound<P>(
         .unwrap_or_else(|error| {
             panic!("the std profile: {}", error.diagnostic())
         })
+}
+
+/// A checked refusal has no run tables for `Reason::labelled`. The host
+/// reason and the input count both have their full detail in `Display`.
+fn refusal_line(
+    (line, column): (usize, usize),
+    entry: &error::Entry,
+    reason: impl std::fmt::Display,
+) -> String {
+    format!(
+        "fault in main at {line}:{column}: {}: {reason}\n",
+        entry.label()
+    )
 }
 
 /// A `Host` Fault at the installed main line, as [`refusal`] makes one.

@@ -102,7 +102,7 @@ fn file_fault(name: &str) {
     assert_eq!(code, 0);
     assert_eq!(stderr, "");
     let expected = format!(
-        "fault at {name}.fipe:6:37: bad\n{row}\n{:36}^^^^^^^^^^^\n",
+        "fault at {name}.fipe:6:37: error[RUN009] run.message: bad\n{row}\n{:36}^^^^^^^^^^^\n",
         ""
     );
     assert!(stdout.contains(&expected), "{stdout}");

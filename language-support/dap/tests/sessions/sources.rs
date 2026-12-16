@@ -100,7 +100,7 @@ fn file_fault(name: &str) {
         let stopped = sent.iter().find(|m| m["event"] == "stopped").unwrap();
         assert_eq!(
             stopped["body"]["description"],
-            format!("fault in {name} at 6:37: bad"),
+            format!("fault in {name} at 6:37: error[RUN009] run.message: bad"),
             "{profile}"
         );
         let stack = sent.iter().find(|m| m["command"] == "stackTrace").unwrap();

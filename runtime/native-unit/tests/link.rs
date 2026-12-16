@@ -313,7 +313,7 @@ fn a_child_and_a_host_module_share_a_name() {
         "use self.child\nchild.boom 1",
         "owner.child",
         true,
-        "fault in owner.child at 6:37: bad\n",
+        "fault in owner.child at 6:37: error[RUN009] run.message: bad\n",
     );
 }
 
@@ -323,7 +323,7 @@ fn a_file_and_the_host_commands_share_a_name() {
         "use commands\ncommands.boom 1",
         "commands",
         true,
-        "fault in commands at 6:37: bad\n",
+        "fault in commands at 6:37: error[RUN009] run.message: bad\n",
     );
 }
 
@@ -333,7 +333,7 @@ fn a_file_named_commands_without_host_declarations() {
         "use commands\ncommands.boom 1",
         "commands",
         false,
-        "fault in commands at 6:37: bad\n",
+        "fault in commands at 6:37: error[RUN009] run.message: bad\n",
     );
 }
 
@@ -343,12 +343,12 @@ fn a_file_named_main_and_the_entry_have_their_own_positions() {
         "use main\nmain.boom 3",
         "main",
         false,
-        "fault in main at 6:37: bad\n",
+        "fault in main at 6:37: error[RUN009] run.message: bad\n",
     );
     fault_position(
         "use main\nfault \"bad\"",
         "main",
         false,
-        "fault in main at 2:1: bad\n",
+        "fault in main at 2:1: error[RUN009] run.message: bad\n",
     );
 }

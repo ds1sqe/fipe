@@ -521,7 +521,7 @@ impl Case<'_> {
                         origin,
                         fault.span,
                         boundary,
-                        &format!("runtime: {}", fault.reason),
+                        &format!("runtime: {}", fault.reason.labelled(tables)),
                     )
                     .into())
             }

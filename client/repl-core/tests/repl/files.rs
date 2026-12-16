@@ -108,7 +108,10 @@ fn a_fault_in_a_loaded_module_is_located_in_that_file() {
         .unwrap(),
     );
     let text = written(test_feed(&mut repl, b"geo.boom 1.0\n\n"));
-    assert!(text.contains("fault at geo.fipe:2:"), "{text}");
+    assert!(
+        text.contains("fault at geo.fipe:2:19: error[RUN003] run.not-finite: "),
+        "{text}"
+    );
     assert!(text.contains("pub boom = n => n / 0.0\n"), "{text}");
     assert!(!text.contains("line 1"), "{text}");
 }

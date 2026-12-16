@@ -50,7 +50,7 @@ fn a_launch_without_a_trace_runs_live_on_the_std_host() {
         stopped["body"]["description"]
             .as_str()
             .unwrap()
-            .ends_with("host: ../escape.txt is outside the write roots"),
+            .ends_with("error[RUN008] run.host: host: ../escape.txt is outside the write roots"),
         "{stopped}"
     );
     assert!(!dir.join("../escape.txt").exists());
@@ -258,7 +258,10 @@ fn a_budget_too_small_stops_as_an_exception() {
         .expect("a stopped event");
     assert_eq!(stopped["body"]["reason"], "exception");
     assert!(
-        stopped["body"]["text"].as_str().unwrap().contains("budget"),
+        stopped["body"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("the budget is exhausted"),
         "{stopped}"
     );
 }

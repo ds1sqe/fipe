@@ -138,7 +138,8 @@ fn a_granted_run_measures_its_sleep_as_the_vm_route_does() {
     assert_eq!(checked(&path, ALL, Some(fuel)).1, 0);
     let (out, exit, ..) = checked(&path, ALL, Some(fuel - 1));
     assert!(
-        out.contains("the budget is exhausted") && exit == 1,
+        out.contains("error[RUN001] run.budget: the budget is exhausted")
+            && exit == 1,
         "{out}"
     );
     // With no Instant in its values, a checked run charges the VM's fuel.
@@ -150,7 +151,8 @@ fn a_granted_run_measures_its_sleep_as_the_vm_route_does() {
     assert_eq!(checked(&path, ALL, Some(fuel)).1, 0);
     let (out, exit, ..) = checked(&path, ALL, Some(fuel - 1));
     assert!(
-        out.contains("the budget is exhausted") && exit == 1,
+        out.contains("error[RUN001] run.budget: the budget is exhausted")
+            && exit == 1,
         "{out}"
     );
 }

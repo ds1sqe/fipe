@@ -13,8 +13,8 @@ A file is UTF-8, one item per line, LF-terminated, in this order:
 1. The result, one line:
    - `value <v>`: the run's value in the language's spelling
      (`fipe::value::structural::show`);
-   - or `fault in <namespace> at <line>:<column>: <reason>`: the Fault,
-     located in the source its namespace names (`main` for the example,
+   - or `fault in <namespace> at <line>:<column>: error[<ID>] <code>: <reason>`
+     for a fault located in the source its namespace names (`main` for the example,
      a file module's stem, a host declaration file's stem, `prelude`),
      line and column counted from one, the reason in the crate's words.
 2. One line per host call, in the order of the run:

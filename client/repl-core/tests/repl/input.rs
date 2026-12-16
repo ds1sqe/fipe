@@ -30,7 +30,7 @@ fn a_vertical_pipeline_is_one_entry() {
     // its run Faults, so the line is withdrawn.
     assert_eq!(
         text,
-        "fault at 1:7: host: no host for commands.read\nls -l /var/log\n      \
+        "fault at 1:7: error[RUN008] run.host: host: no host for commands.read\nls -l /var/log\n      \
          ^^^^^^^^\nno accepted line\nfipe> "
     );
     let text = written(test_feed(&mut repl,

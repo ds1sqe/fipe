@@ -64,7 +64,7 @@ expression, is grouped: `show (len text)`, `(len parts) > 1`.
 A script that does not check runs nothing. Each check error includes
 its location, catalogue ID, code and reason, as in
 `type.fipe:1:14: error[TYP004] type.mismatch: expected Integer, found Bool`.
-A Fault such as division by zero is written as
-`fault in main at line:column: reason`. Both go to
-the standard error. [Outcomes](03-outcomes.md) shows how a script
+A script containing `(1).div 0` faults at run time and prints
+`fault in main at 1:1: error[RUN002] run.divide-by-zero: division by zero`.
+Both messages go to standard error. [Outcomes](03-outcomes.md) shows how a script
 reports an `Err` of its own.

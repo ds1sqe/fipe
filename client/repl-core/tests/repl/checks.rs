@@ -173,7 +173,7 @@ fn a_refuted_entry_names_its_limit_and_value_at_its_place() {
         b"big = _ => 300\n\nx: U8 = big ()\n\n",
     ));
     assert!(
-        text.contains("fault at 1:9: refuted entry against U8: 300"),
+        text.contains("fault at 1:9: error[RUN005] run.refuted: refuted entry against U8: 300"),
         "{text}"
     );
 }

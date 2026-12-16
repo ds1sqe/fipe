@@ -19,7 +19,7 @@ pub fn value(value: &Value, tables: &hir::Tables) -> String {
 /// A Fault's reason in words; a refuted entry names its limit and the
 /// value, as the checker's refutation does, the caret giving the place.
 pub fn fault(reason: &Reason, tables: &hir::Tables) -> String {
-    reason.describe(tables)
+    reason.labelled(tables)
 }
 
 /// The text a reason's own spans index: the session's accepted lines,

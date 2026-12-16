@@ -75,7 +75,7 @@ fn interrupt_and_close_preserve_actual_success_and_fault_terminals() {
         assert_eq!(repl.close(), Err(DriveError::Busy));
         let text = written(repl.resume(&end).unwrap());
         assert!(text.contains(if source.starts_with("1 /") {
-            "division by zero"
+            "error[RUN005] run.refuted: division by zero"
         } else {
             "1\n"
         }));
