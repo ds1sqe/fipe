@@ -232,3 +232,183 @@ fn native_standard_supplies_only_its_arguments() {
         assert_eq!(cli, native, "{args:?}");
     }
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn two_builds_share_a_stem_without_writing_the_source_or_its_neighbour() {
+    let dir = scratch("native neighbours");
+    fs::write(dir.join("main.ll"), "42\n").unwrap();
+    fs::write(dir.join("main.o"), b"keep object").unwrap();
+    let build = |output: &str, more: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_fipe"))
+            .current_dir(&dir)
+            .args(["build", "main.ll", "-o", output, "--runtime"])
+            .arg(runtime())
+            .args(more)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let x64 = build("main.first", &[]);
+    let llvm = build("main.second", &["--llvm"]);
+    for (name, command) in [("main.first", x64), ("main.second", llvm)] {
+        let result = command.wait_with_output().unwrap();
+        assert_eq!(shown(&result), (String::new(), String::new(), 0));
+        let ran = run_exe(&dir, &dir.join(name), &[], b"", &[]);
+        assert_eq!(shown(&ran), ("42\n".into(), String::new(), 0));
+    }
+    assert_eq!(fs::read(dir.join("main.ll")).unwrap(), b"42\n");
+    assert_eq!(fs::read(dir.join("main.o")).unwrap(), b"keep object");
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 4);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_compile_or_link_error_leaves_the_neighbouring_files_in_place() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("native refusals");
+    fs::write(dir.join("main.o"), "42\n").unwrap();
+    fs::write(dir.join("main.ll"), b"keep IR").unwrap();
+    let compiler = dir.join("compiler");
+    fs::write(
+        &compiler,
+        "#!/bin/sh\nfor output in \"$@\"; do :; done\nprintf partial > \"$output\"\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o700)).unwrap();
+    let fipe = Path::new(env!("CARGO_BIN_EXE_fipe"));
+    for (more, env, reason) in [
+        (&[][..], &[][..], "missing.a"),
+        (&["--llvm"], &[], "missing.a"),
+        (&[], &[("PATH", "absent")], "cannot run cc"),
+        (
+            &["--llvm"],
+            &[("FIPE_CLANG", "./absent")],
+            "cannot run clang",
+        ),
+        (&["--llvm"], &[("FIPE_CLANG", "./compiler")], "clang failed"),
+    ] {
+        let mut args =
+            vec!["build", "main.o", "-o", "main", "--runtime", "missing.a"];
+        args.extend(more);
+        let result = run_exe(&dir, fipe, &args, b"", env);
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(reason),
+            "{result:?}"
+        );
+        assert_eq!(fs::read(dir.join("main.o")).unwrap(), b"42\n");
+        assert_eq!(fs::read(dir.join("main.ll")).unwrap(), b"keep IR");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn build_keeps_output_and_runtime_paths_as_given() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+    let root = scratch("build names");
+    let dir = root.join(OsStr::from_bytes(b"build \xff"));
+    let other = root.join("build \u{fffd}");
+    fs::create_dir(&dir).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::write(root.join("main.fipe"), "42\n").unwrap();
+    fs::write(dir.join("main.ll"), b"keep IR").unwrap();
+    fs::write(other.join("main.o"), b"keep object").unwrap();
+    fs::write(other.join("runtime.a"), b"keep archive").unwrap();
+    symlink(runtime(), dir.join("runtime.a")).unwrap();
+    let output = dir.join("main.o");
+    let build = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_fipe"))
+            .current_dir(&root)
+            .args(["build", "main.fipe", "-o"])
+            .arg(&output)
+            .arg("--runtime")
+            .arg(dir.join("runtime.a"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let guarded = build(&["--host-profile", "standard"]);
+    assert_eq!(guarded.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&guarded.stderr).contains("not UTF-8"));
+    assert!(!output.exists());
+    for more in [&[][..], &["--llvm"]] {
+        let result = build(more);
+        assert_eq!(shown(&result), (String::new(), String::new(), 0));
+        let ran = run_exe(&dir, &output, &[], b"", &[]);
+        assert_eq!(shown(&ran), ("42\n".into(), String::new(), 0));
+        assert_eq!(fs::read(dir.join("main.ll")).unwrap(), b"keep IR");
+        assert_eq!(fs::read(other.join("main.o")).unwrap(), b"keep object");
+        assert_eq!(fs::read(other.join("runtime.a")).unwrap(), b"keep archive");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+        assert_eq!(fs::read_dir(&other).unwrap().count(), 2);
+        fs::remove_file(&output).unwrap();
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_read_only_output_mask_still_allows_linking_dot_names() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("native output modes");
+    fs::write(dir.join("answer.fipe"), "42\n").unwrap();
+    fs::write(dir.join("..o"), b"keep").unwrap();
+    fs::write(dir.join("...ll"), b"keep IR").unwrap();
+    for (name, flags) in [
+        ("..answer", &[][..]),
+        ("..answer", &["--llvm"]),
+        ("...answer", &["--llvm"]),
+    ] {
+        let built = Command::new("sh")
+            .current_dir(&dir)
+            .args(["-c", "umask 0222; exec \"$@\"", "build"])
+            .arg(env!("CARGO_BIN_EXE_fipe"))
+            .args(["build", "answer.fipe", "-o", name, "--runtime"])
+            .arg(runtime())
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(shown(&built), (String::new(), String::new(), 0));
+        let output = dir.join(name);
+        let mode = output.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o555);
+        let ran = run_exe(&dir, &output, &[], b"", &[]);
+        assert_eq!(shown(&ran), ("42\n".into(), String::new(), 0));
+        assert_eq!(fs::read(dir.join("..o")).unwrap(), b"keep");
+        assert_eq!(fs::read(dir.join("...ll")).unwrap(), b"keep IR");
+        fs::remove_file(output).unwrap();
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_builds_when_only_the_ir_needs_a_shorter_directory() {
+    let root = scratch("long LLVM paths");
+    let mut dir = root.clone();
+    while dir.as_os_str().len() + 240 < 4055 {
+        dir.push("a".repeat(200));
+    }
+    // The object fits under one new directory. A second directory
+    // and a longer IR name can take the path past the Linux limit.
+    dir.push("b".repeat(4055 - dir.as_os_str().len() - 1));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("main.fipe"), "42\n").unwrap();
+    let name = "answer to a query";
+    let output = dir.join(name);
+    for path in [name, output.to_str().unwrap()] {
+        let built = native_build_command(
+            &dir,
+            &["main.fipe", "--llvm", "-o", path],
+            Some(runtime()),
+        );
+        assert_eq!(shown(&built), (String::new(), String::new(), 0));
+        let ran = run_exe(&dir, &output, &[], b"", &[]);
+        assert_eq!(shown(&ran), ("42\n".into(), String::new(), 0));
+        fs::remove_file(&output).unwrap();
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    }
+    fs::remove_dir_all(root).unwrap();
+}

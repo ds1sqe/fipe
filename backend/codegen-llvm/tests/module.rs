@@ -7,7 +7,7 @@ use fipe_mir::mir;
 use fipe_native::codec::NativeInput;
 use fipe_parse::parse::parse;
 use fipe_semantic::decl::Declarations;
-use std::path::Path;
+use std::{fs, path::Path};
 
 fn program(source: &str) -> mir::Program {
     let module = parse(lex(source)).unwrap();
@@ -54,6 +54,33 @@ fn clang_compiles_the_module_to_an_object() {
 }
 
 #[test]
+fn compile_keeps_the_neighbouring_ir_and_accepts_an_object_named_like_ll() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("LLVM output {}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let ir = "define i32 @answer() { ret i32 42 }\n";
+    let object = dir.join("like.o");
+    let neighbour = dir.join("like.ll");
+    fs::write(&neighbour, b"keep this IR").unwrap();
+    let refused = fipe_codegen_llvm::compile("other text", &object);
+    assert!(matches!(refused, Err(fipe_codegen_llvm::Error::Failed(_))));
+    assert_eq!(fs::read(&neighbour).unwrap(), b"keep this IR");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+
+    fipe_codegen_llvm::compile(ir, &object).unwrap();
+    let bytes = fs::read(&object).unwrap();
+    assert!(bytes.starts_with(b"\x7fELF"));
+    fipe_codegen_llvm::compile(ir, &object).unwrap();
+    assert_eq!(fs::read(&object).unwrap(), bytes);
+    assert_eq!(fs::read(&neighbour).unwrap(), b"keep this IR");
+    fipe_codegen_llvm::compile(ir, &neighbour).unwrap();
+    assert_eq!(fs::read(&neighbour).unwrap(), bytes);
+    assert_eq!(fs::read(&object).unwrap(), bytes);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn resource_program_module_refuses_private_unused_declarations() {
     let mut declarations = Declarations::new();
     declarations
@@ -77,4 +104,38 @@ fn resource_program_module_refuses_private_unused_declarations() {
             .unwrap_err(),
         "native execution does not support resource declarations"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn compile_keeps_the_requested_name_and_records_the_ir_file_name() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("LLVM names {}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let ir = "define i32 @answer() { ret i32 42 }\n";
+    let long = "n".repeat(252);
+    for (name, recorded) in [
+        ("..answer".to_owned(), "..ll".to_owned()),
+        ("...answer".into(), "...ll".into()),
+        (long.clone(), format!("{long}.ll")),
+        ("n".repeat(253), "x.ll".into()),
+        ("n".repeat(255), "x.ll".into()),
+    ] {
+        let object = dir.join(name);
+        let neighbour = dir.join(&recorded);
+        fs::write(&neighbour, b"keep").unwrap();
+        fipe_codegen_llvm::compile(ir, &object).unwrap();
+        let bytes = fs::read(&object).unwrap();
+        assert!(bytes.starts_with(b"\x7fELF"));
+        assert!(bytes
+            .split(|&byte| byte == 0)
+            .any(|s| s == recorded.as_bytes()));
+        fipe_codegen_llvm::compile(ir, &object).unwrap();
+        assert_eq!(fs::read(&object).unwrap(), bytes);
+        assert_eq!(fs::read(&neighbour).unwrap(), b"keep");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_file(object).unwrap();
+        fs::remove_file(neighbour).unwrap();
+    }
+    fs::remove_dir(dir).unwrap();
 }

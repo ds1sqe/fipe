@@ -40,8 +40,16 @@ cargo run -p fipe-native --release --locked --offline -- \
 - `--runtime LIB` names the runtime archive instead of
   `FIPE_NATIVE_RUNTIME`.
 
-The link is `cc exe.o libfipe_native_runtime.a -lgcc_s -lutil -lrt -lpthread
--lm -ldl -lc -o exe`. The executable carries the program's sources and
+The link is `cc DIR/exe.o libfipe_native_runtime.a -lgcc_s -lutil -lrt -lpthread
+-lm -ldl -lc -o exe`. Both `fipe-native build` and `fipe build` create
+`DIR` under the executable's parent and remove their temporary object
+and directory after linking. A separate `exe.o` stays in place.
+If the directory or object path is too long, the build tries the system
+temporary directory (`TMPDIR`), then a shorter path to the parent through
+`/proc` on Linux. Only an object name too long on its own becomes `x.o`.
+The executable keeps its chosen name.
+
+The executable carries the program's sources and
 checks them again with `fipe-admit` at startup; it refuses to run (exit 2)
 when they no longer compile to the program it was built from. It also
 carries the compilation cache entries of the build's check and of the

@@ -529,22 +529,35 @@ fn clang() -> String {
 }
 
 /// Compile a module's IR to the position-independent object `object`
-/// with `clang -O2`; the IR is written beside it as `.ll` and removed.
+/// with `clang -O2`.
+///
+/// The IR goes in its own directory, so a neighbouring `.ll` stays
+/// in place. [`fipe_codegen_core::temporary`] uses the object's parent
+/// when the path fits and keeps the IR file name when the name fits.
 ///
 /// # Errors
 ///
 /// When the IR cannot be written or `clang` cannot run or fails.
+///
+/// ```
+/// let output = std::env::temp_dir().join("answer");
+/// let object = fipe_codegen_core::temporary(&output, "o")?;
+/// let ir = "define i32 @answer() { ret i32 42 }\n";
+/// fipe_codegen_llvm::compile(ir, object.as_ref())?;
+/// assert!(object.as_ref().is_file());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn compile(ir: &str, object: &Path) -> Result<(), Error> {
-    let source = object.with_extension("ll");
-    std::fs::write(&source, ir).map_err(Error::Write)?;
+    let source =
+        fipe_codegen_core::temporary(object, "ll").map_err(Error::Write)?;
+    std::fs::write(source.as_ref(), ir).map_err(Error::Write)?;
     let result = Command::new(clang())
         .args(["-c", "-O2", "-fPIC", "-x", "ir"])
-        .arg(&source)
+        .arg(source.as_ref())
         .arg("-o")
         .arg(object)
-        .output();
-    let _ = std::fs::remove_file(&source);
-    let result = result.map_err(Error::Spawn)?;
+        .output()
+        .map_err(Error::Spawn)?;
     if result.status.success() {
         Ok(())
     } else {

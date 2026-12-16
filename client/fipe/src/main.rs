@@ -115,8 +115,8 @@ struct Options {
 }
 
 /// The options among `allowed`, files as the rest. Everything before
-/// `--` is read lossily, as it always was; a guarded profile refuses
-/// text that is not UTF-8 itself ([`utf8`]).
+/// `--` except the build output and runtime is read lossily. A guarded
+/// profile refuses text that is not UTF-8 itself ([`utf8`]).
 fn parse(args: &[OsString], allowed: &[&str]) -> Result<Options, String> {
     let mut options = Options::default();
     let mut args = args.iter();
@@ -129,11 +129,12 @@ fn parse(args: &[OsString], allowed: &[&str]) -> Result<Options, String> {
             options.files.push(arg.into_owned());
             continue;
         }
-        let mut value = || {
+        let mut raw = || {
             args.next()
-                .map(|value| value.to_string_lossy().into_owned())
                 .ok_or_else(|| format!("{arg} takes a value\n{USAGE}"))
         };
+        let mut value =
+            || raw().map(|value| value.to_string_lossy().into_owned());
         let number = |value: String| {
             value
                 .parse()
@@ -170,8 +171,8 @@ fn parse(args: &[OsString], allowed: &[&str]) -> Result<Options, String> {
             }
             "--strict" => options.strict = true,
             "--llvm" => options.llvm = true,
-            "-o" => options.output = Some(PathBuf::from(value()?)),
-            "--runtime" => options.runtime = Some(PathBuf::from(value()?)),
+            "-o" => options.output = Some(PathBuf::from(raw()?)),
+            "--runtime" => options.runtime = Some(PathBuf::from(raw()?)),
             "--" => {
                 options.args = args.cloned().collect();
                 break;
@@ -589,27 +590,30 @@ fn build(args: &[OsString]) -> Ran {
                 "no runtime: pass --runtime or set FIPE_NATIVE_RUNTIME",
             ))
         })?;
-    let path = output.with_extension("o");
-    if options.llvm {
+    let write_error =
+        |error: io::Error| failed(format!("{}: {error}", output.display()));
+    let path = if options.llvm {
         let ir = input
             .with_native_transport(|program| {
                 fipe_codegen_llvm::module(program, &bytes)
             })
             .map_err(failed)?;
-        fipe_codegen_llvm::compile(&ir, &path)
+        let path = link::temporary(output, "o").map_err(write_error)?;
+        fipe_codegen_llvm::compile(&ir, path.as_ref())
             .map_err(|error| failed(error.to_string()))?;
+        path
     } else {
         let object = input
             .with_native_transport(|program| lower::object(program, &bytes))
             .map_err(failed)?;
         let bytes =
             elf::write(&object).map_err(|error| failed(error.to_string()))?;
-        std::fs::write(&path, &bytes)
-            .map_err(|error| failed(format!("{}: {error}", path.display())))?;
-    }
-    let linked = link::link(&path, &runtime, output);
-    let _ = std::fs::remove_file(&path);
-    linked.map_err(|error| failed(error.to_string()))?;
+        let path = link::temporary(output, "o").map_err(write_error)?;
+        fs::write(path.as_ref(), &bytes).map_err(write_error)?;
+        path
+    };
+    link::link(path.as_ref(), &runtime, output)
+        .map_err(|error| failed(error.to_string()))?;
     Ok(0)
 }
 

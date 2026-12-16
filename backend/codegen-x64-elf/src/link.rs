@@ -1,5 +1,15 @@
 //! Linking an object against the runtime with `cc`, which finds the C
 //! start files and libc that bare `ld` would need named.
+//!
+//! ```
+//! use fipe_codegen_x64_elf::link;
+//! let exe = std::env::temp_dir().join("hello");
+//! let object = link::temporary(&exe, "o")?;
+//! assert_eq!(object.as_ref().file_name().unwrap(), "hello.o");
+//! assert_ne!(object.as_ref(), exe.with_extension("o"));
+//! # Ok::<(), std::io::Error>(())
+//! ```
+pub use fipe_codegen_core::temporary;
 use std::{fmt, io, path::Path, process::Command};
 
 /// The system libraries the runtime's standard library needs: rustc's

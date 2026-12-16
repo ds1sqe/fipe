@@ -5,6 +5,14 @@ object or executable. See the [build instructions](../../backend/codegen-x64-elf
 for the runtime archive and command options. The library exposes the
 native unit and host IPC formats through `fipe_native::codec`.
 
+For an executable, the build puts the temporary object in a new
+directory under the output's parent. If the directory or file path
+would be too long, the build tries `TMPDIR`, then a shorter path to
+the parent through `/proc` on Linux.
+Only an object name too long on its own becomes `x.o`. The executable
+keeps its chosen name. With `--object` the command writes directly
+to the path given by `-o`, replacing an existing file.
+
 Keep all Fipe crates on the same prerelease version: the byte formats and
 Rust APIs are experimental.
 

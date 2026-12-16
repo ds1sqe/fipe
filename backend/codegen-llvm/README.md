@@ -28,9 +28,15 @@ under the same runtime:
   `@fipe_bodies` holds each body's address, `@fipe_unit` the unit's
   length and bytes, which the runtime compiles again at startup.
 
-`module(program, unit)` gives the IR; `compile(ir, object)` writes it
-beside the object as `.ll`, runs `clang -c -O2 -fPIC -x ir` and removes
-it. The compiler is `FIPE_CLANG`, else `clang-23`.
+`module(program, unit)` gives the IR. `compile(ir, object)` writes it
+to a new directory, runs `clang -c -O2 -fPIC -x ir` and removes the
+IR and directory. The directory goes under the object's parent. If
+the directory or file path is too long, the build tries `TMPDIR`,
+then a shorter path to the parent through `/proc` on Linux.
+For `sum.o` the IR file keeps the name `sum.ll` that clang records in
+the object. A neighbouring `sum.ll` stays in place. Only an IR name
+too long on its own becomes `x.ll`. The compiler is `FIPE_CLANG`, else
+`clang-23`.
 
 ## Stack
 

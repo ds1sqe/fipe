@@ -12,6 +12,7 @@ use fipe_codegen_x64_elf::{elf, host_declarations, link, lower};
 use fipe_native::codec::{NativeInput, Unit};
 use std::{
     collections::BTreeMap,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -29,8 +30,8 @@ struct Build {
     object: bool,
 }
 
-fn parse(mut args: impl Iterator<Item = String>) -> Result<Build, String> {
-    if args.next().as_deref() != Some("build") {
+fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Build, String> {
+    if args.next().as_deref() != Some(OsStr::new("build")) {
         return Err(USAGE.into());
     }
     let (mut source, mut output, mut host, mut runtime) =
@@ -39,13 +40,15 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Build, String> {
     let mut modules = Vec::new();
     while let Some(arg) = args.next() {
         let mut value = || args.next().map(PathBuf::from).ok_or(USAGE);
-        match arg.as_str() {
-            "-o" => output = Some(value()?),
-            "--host" => host = Some(value()?),
-            "--module" => modules.push(value()?),
-            "--runtime" => runtime = Some(value()?),
-            "--object" => object = true,
-            _ if source.is_none() && !arg.starts_with('-') => {
+        match arg.to_str() {
+            Some("-o") => output = Some(value()?),
+            Some("--host") => host = Some(value()?),
+            Some("--module") => modules.push(value()?),
+            Some("--runtime") => runtime = Some(value()?),
+            Some("--object") => object = true,
+            _ if source.is_none()
+                && !arg.as_encoded_bytes().starts_with(b"-") =>
+            {
                 source = Some(PathBuf::from(arg));
             }
             _ => return Err(USAGE.into()),
@@ -97,25 +100,22 @@ fn build(build: &Build) -> Result<(), String> {
     let object = input
         .with_native_transport(|program| lower::object(program, &carried))?;
     let bytes = elf::write(&object).map_err(|error| error.to_string())?;
-    let write = |path: &Path| {
-        std::fs::write(path, &bytes)
-            .map_err(|error| format!("{}: {error}", path.display()))
-    };
+    let write_error =
+        |error: std::io::Error| format!("{}: {error}", build.output.display());
     if build.object {
-        return write(&build.output);
+        return std::fs::write(&build.output, &bytes).map_err(write_error);
     }
     let runtime = build.runtime.as_deref().ok_or_else(|| {
         String::from("no runtime: pass --runtime or set FIPE_NATIVE_RUNTIME")
     })?;
-    let path = build.output.with_extension("o");
-    write(&path)?;
-    let linked = link::link(&path, runtime, &build.output);
-    let _ = std::fs::remove_file(&path);
-    linked.map_err(|error| error.to_string())
+    let path = link::temporary(&build.output, "o").map_err(write_error)?;
+    std::fs::write(path.as_ref(), &bytes).map_err(write_error)?;
+    link::link(path.as_ref(), runtime, &build.output)
+        .map_err(|error| error.to_string())
 }
 
 fn main() -> ExitCode {
-    match parse(std::env::args().skip(1)).and_then(|asked| build(&asked)) {
+    match parse(std::env::args_os().skip(1)).and_then(|asked| build(&asked)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("fipe-native: {error}");

@@ -77,6 +77,15 @@ LLVM IR compiled by `clang-23`, linked against the same runtime. Exit 0
 when built, 1 when it cannot be built or linked, 2 when the script does
 not check.
 
+The parent of `EXE` must exist. Each build creates its own temporary
+directory there for the object. The LLVM compiler uses another directory
+for its IR. If a directory or file path would be too long, the build
+tries the system temporary directory (`TMPDIR`) for that step, then a
+shorter path to the parent through `/proc` on Linux. Only a file name
+too long on its own becomes `x.o` or `x.ll`. The executable
+keeps its chosen name. Building `hello` leaves existing `hello.o` and
+`hello.ll` files in place, even if compilation or linking fails.
+
 `build` and `check` do not use admission. Every script `run` admits
 gives equal stdout, stderr and exit code under `run` and as an
 executable from either backend; `tests/cli.rs` holds that for exit 0,

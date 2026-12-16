@@ -80,7 +80,7 @@ For normal dependencies, lower layers come first. Add
 | `program/` | `hir`, `value` (runtime values), `mir` and `embed` (data exchanged with an embedder) define the program form. The `program` facade re-exports all four. |
 | `frontend/` | `ast` defines syntax. `lex` and `parse` read text. `format` prints source. `semantic` resolves names and types. `lowering` produces HIR. `capture` collects host requirements. |
 | `compile/` | `compile` builds MIR. |
-| `backend/` | `vm` executes MIR. `codegen-core` defines operand layout for `codegen-x64-elf`, `codegen-llvm` and the native runtime. |
+| `backend/` | `vm` executes MIR. `codegen-core` defines operand layout for `codegen-x64-elf`, `codegen-llvm` and the native runtime. It also manages temporary files for both generators. |
 | `driver/` | `check` combines stages. `host-contract` defines offers of host services. `library` loads modules and ships the standard library. `session` keeps state across inputs. `analysis` answers editor queries. `admit` checks programs against offers. |
 | `adaptor/host/` | `io`, `host-runtime`, `host` and `ffi` provide I/O, runtime services, the standard host and C providers. |
 | `runner/host/` | `host-runner` loads and runs scripts on the standard host. |
