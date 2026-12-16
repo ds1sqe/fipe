@@ -210,7 +210,8 @@ fn help_error_lists_families_and_counts() {
         "RUN run 19",
         "LIB library 13",
         "ART artifact 11",
-        "HST host 18",
+        "HST host 24",
+        "ANA analysis 4",
     ] {
         let fields = lines.next().unwrap().split_whitespace();
         assert!(fields.eq(row.split_whitespace()), "{text}");

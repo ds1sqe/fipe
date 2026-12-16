@@ -6,7 +6,7 @@ use crate::{
 };
 use alloc::{string::String, vec::Vec};
 use core::fmt;
-use fipe_base::error::Entry;
+use fipe_base::error::{ana, Entry, Kind};
 
 /// An index in the caller's source-text slice; not a path or wire identity.
 pub type SourceId = usize;
@@ -90,6 +90,51 @@ pub enum InputError {
     SourceCountLimit,
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
+impl InputError {
+    /// The source or limit check that refused this snapshot.
+    ///
+    /// ```
+    /// use fipe_analysis::analysis::InputError;
+    /// assert_eq!(InputError::InvalidSourceMap.entry().code, "analysis.input");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static Entry {
+        match self {
+            Self::InvalidSourceMap => &ana::INPUT,
+            Self::SourceLimit { .. } => &ana::SOURCE_LIMIT,
+            Self::TotalLimit => &ana::TOTAL_LIMIT,
+            Self::SourceCountLimit => &ana::SOURCE_COUNT_LIMIT,
+        }
+    }
+
+    /// The catalogue kind of this input error.
+    ///
+    /// ```
+    /// use fipe_analysis::analysis::InputError;
+    /// use fipe_base::error::Kind;
+    /// assert_eq!(InputError::TotalLimit.kind(), Kind::Limit);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.entry().kind
+    }
+
+    /// The catalogue label followed by the detail from `Display`.
+    ///
+    /// ```
+    /// use fipe_analysis::analysis::InputError;
+    /// let error = InputError::SourceCountLimit;
+    /// assert_eq!(error.diagnostic().to_string(),
+    ///     "error[ANA004] analysis.source-count-limit: too many analysis sources");
+    /// ```
+    #[must_use]
+    pub fn diagnostic(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(move |f| write!(f, "{}: {self}", self.entry().label()))
+    }
+}
+
+#[deny(clippy::wildcard_enum_match_arm)]
 impl fmt::Display for InputError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -116,6 +161,20 @@ pub struct Snapshot {
     pub resolved: resolve::Resolved,
     pub typed: typed::Typed,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Limits {
+    fn add_source(
+        &self,
+        source: SourceId,
+        total: usize,
+        bytes: usize,
+    ) -> Result<usize, InputError> {
+        if self.max_source_bytes.is_some_and(|limit| bytes > limit) {
+            return Err(InputError::SourceLimit { source });
+        }
+        total.checked_add(bytes).ok_or(InputError::TotalLimit)
+    }
 }
 
 impl Sources<'_> {
@@ -162,15 +221,7 @@ impl Sources<'_> {
         }
         let mut total = 0usize;
         for (source, text) in self.texts.iter().enumerate() {
-            if limits
-                .max_source_bytes
-                .is_some_and(|limit| text.len() > limit)
-            {
-                return Err(InputError::SourceLimit { source });
-            }
-            total = total
-                .checked_add(text.len())
-                .ok_or(InputError::TotalLimit)?;
+            total = limits.add_source(source, total, text.len())?;
         }
         if limits.max_total_bytes.is_some_and(|limit| total > limit) {
             return Err(InputError::TotalLimit);
@@ -278,3 +329,6 @@ pub fn analyze(
         diagnostics,
     })
 }
+
+#[cfg(test)]
+mod tests;

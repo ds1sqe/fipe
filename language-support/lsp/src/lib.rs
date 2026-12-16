@@ -26,7 +26,11 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use lsp_types::{Diagnostic, PublishDiagnosticsParams, Uri};
+use fipe_base::error::Entry;
+use lsp_types::{
+    Diagnostic, DiagnosticSeverity, NumberOrString, PublishDiagnosticsParams,
+    Uri,
+};
 use serde_json::{json, Value};
 
 use analysis::{Analysis, Source};
@@ -77,33 +81,8 @@ impl SelectedInterface {
     }
 }
 
-enum ReloadError {
-    Selection(InterfaceError),
-    Input { input: Interface, message: String },
-}
-
-impl ReloadError {
-    const fn input(&self) -> &Interface {
-        match self {
-            Self::Selection(error) => &error.input,
-            Self::Input { input, .. } => input,
-        }
-    }
-
-    fn message(&self) -> String {
-        match self {
-            Self::Selection(error) => error.to_string(),
-            Self::Input { input, message } => format!(
-                "interface {} ({}): {message}",
-                input.module,
-                input.path.display()
-            ),
-        }
-    }
-}
-
 struct ReloadFailure {
-    error: ReloadError,
+    error: InterfaceError,
     uri: String,
 }
 
@@ -279,6 +258,18 @@ const fn origin(target: &Target) -> Option<&Origin> {
         | Target::Constructor { origin, .. }
         | Target::Type { origin, .. } => Some(origin),
         _ => None,
+    }
+}
+
+/// Every publication takes its code and id from one catalogue entry.
+fn diagnostic(entry: &Entry, message: String) -> Diagnostic {
+    Diagnostic {
+        severity: Some(DiagnosticSeverity::ERROR),
+        source: Some(String::from("fipe")),
+        code: Some(NumberOrString::String(entry.code.into())),
+        data: Some(json!({ "id": entry.id })),
+        message,
+        ..Diagnostic::default()
     }
 }
 

@@ -2,6 +2,7 @@ use fipe::{
     analysis::{self, InputError, Limits, Options, Severity, Sources},
     check,
     decl::Declarations,
+    error::{self, Kind},
     lex::lex,
     parse::parse_partial,
     resolve::Origin,
@@ -185,6 +186,123 @@ fn analysis_admission_errors_are_not_clean_snapshots() {
         analysis::analyze(&module, &declarations, &[], bad, Options::default(),),
         Err(InputError::InvalidSourceMap)
     ));
+}
+
+#[test]
+fn input_diagnostics_follow_the_order_of_source_checks() {
+    let module = parse_partial(lex("1"));
+    let declarations = Declarations::new();
+    let sources = Sources {
+        texts: &["1", "é"],
+        current: 2,
+        origins: &[],
+        current_file: None,
+    };
+    for (count, one, total, id, code, detail) in [
+        (
+            1,
+            1,
+            1,
+            "ANA004",
+            "analysis.source-count-limit",
+            "too many analysis sources",
+        ),
+        (
+            2,
+            1,
+            0,
+            "ANA002",
+            "analysis.source-limit",
+            "analysis source 1 exceeds its byte limit",
+        ),
+        (
+            2,
+            2,
+            1,
+            "ANA003",
+            "analysis.total-limit",
+            "analysis sources exceed the total byte limit",
+        ),
+        (
+            2,
+            2,
+            3,
+            "ANA001",
+            "analysis.input",
+            "invalid analysis source map",
+        ),
+    ] {
+        let options = Options {
+            limits: Limits {
+                max_sources: Some(count),
+                max_source_bytes: Some(one),
+                max_total_bytes: Some(total),
+            },
+            ..Options::default()
+        };
+        let error =
+            analysis::analyze(&module, &declarations, &[], sources, options)
+                .err()
+                .unwrap();
+        assert_eq!(error.entry(), error::find(id).unwrap());
+        assert_eq!(error.entry(), error::find(code).unwrap());
+        let kind = if id == "ANA001" {
+            Kind::Usage
+        } else {
+            Kind::Limit
+        };
+        assert_eq!(error.kind(), kind);
+        assert_eq!(error.to_string(), detail);
+        assert_eq!(
+            error.diagnostic().to_string(),
+            format!("error[{id}] {code}: {detail}")
+        );
+    }
+}
+
+#[test]
+fn the_current_file_may_share_a_text_or_have_an_equal_copy() {
+    let main = "1";
+    let module = parse_partial(lex(main));
+    let files = [(String::from("main"), module.clone())];
+    let file = Origin::File(String::from("main"));
+    let mapped = [(file, 1)];
+    for origins in [&[][..], &mapped[..]] {
+        let sources = Sources {
+            texts: &[main, main],
+            current: 0,
+            origins,
+            current_file: Some("main"),
+        };
+        assert!(analysis::analyze(
+            &module,
+            &Declarations::new(),
+            &files,
+            sources,
+            Options::default(),
+        )
+        .is_ok());
+    }
+}
+
+#[test]
+fn an_analysis_span_must_end_on_a_character_boundary() {
+    let error = analysis::analyze(
+        &parse_partial(lex("1")),
+        &Declarations::new(),
+        &[],
+        Sources {
+            texts: &["é"],
+            current: 0,
+            origins: &[],
+            current_file: None,
+        },
+        Options::default(),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error, InputError::InvalidSourceMap);
+    assert_eq!(error.entry().id, "ANA001");
 }
 
 #[test]

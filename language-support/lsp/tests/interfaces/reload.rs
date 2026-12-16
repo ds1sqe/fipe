@@ -1,6 +1,41 @@
 //! Reloads after watched and unsaved edits, deletion and alias changes.
 
 use super::*;
+use fipe_base::error::{dcl, hst, syn, Entry};
+
+fn reload_entry(
+    replies: &[Value],
+    id: u64,
+    path: &Path,
+    client: &Path,
+    entry: &Entry,
+) {
+    let source = &diagnostics_before(replies, id, path)[0];
+    let notice = diagnostics_before(replies, id, client)
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    for diagnostic in [source, notice] {
+        assert_eq!(diagnostic["code"], entry.code);
+        assert_eq!(diagnostic["data"], json!({"id":entry.id}));
+        assert_eq!(diagnostic["severity"], 1);
+        assert_eq!(diagnostic["source"], "fipe");
+        let message = diagnostic["message"].as_str().unwrap();
+        assert!(
+            message.contains(&format!("{}: ", entry.label())),
+            "{message}"
+        );
+        assert_eq!(message.matches("error[").count(), 1, "{message}");
+        assert!(!message.chars().any(char::is_control));
+    }
+    assert_eq!(
+        notice["range"],
+        json!({
+            "start":{"line":0,"character":0},"end":{"line":0,"character":0}
+        })
+    );
+}
 
 #[test]
 fn watched_batches_commit_together_and_navigation_never_uses_unseen_disk_text()
@@ -164,6 +199,7 @@ fn unsaved_interfaces_override_disk_and_recover_after_invalid_edits_and_deletion
             .contains("Integer"));
         no_location(&replies, 5);
         stale(&replies, 5, &client);
+        reload_entry(&replies, 5, &path, &client, &syn::EXPECTED);
         let errors = diagnostics_before(&replies, 5, &path);
         assert!(!errors.as_array().unwrap().is_empty());
         let line = invalid.lines().last().unwrap();
@@ -183,6 +219,7 @@ fn unsaved_interfaces_override_disk_and_recover_after_invalid_edits_and_deletion
         );
         no_location(&replies, 7);
         stale(&replies, 7, &client);
+        reload_entry(&replies, 7, &path, &client, &hst::INTERFACE_READ);
         assert_eq!(diagnostics_before(&replies, 8, &client), &json!([]));
         assert!(response(&replies, 8)["result"].to_string().contains("F64"));
         assert_eq!(
@@ -238,6 +275,7 @@ fn invalid_bytes_deleted_paths_and_unselected_events_never_discover_or_fall_back
     for id in [1, 2, 3] {
         no_location(&replies, id);
         stale(&replies, id, &client);
+        reload_entry(&replies, id, &path, &client, &hst::INTERFACE_READ);
     }
     assert_eq!(
         diagnostics_before(&replies, 1, &path)[0]["range"],
@@ -260,7 +298,7 @@ fn original_canonical_aliases_share_selection_and_retargeting_is_explicit() {
     let dir = directory("aliases");
     let target = dir.join("target-a.fipi");
     let alternate = dir.join("target-b.fipi");
-    let path = dir.join("selected.fipi");
+    let path = dir.join("selected \n text.fipi");
     fs::write(&target, "pub item: Integer").unwrap();
     fs::write(&alternate, "pub item: F64").unwrap();
     std::os::unix::fs::symlink(&target, &path).unwrap();
@@ -294,9 +332,11 @@ fn original_canonical_aliases_share_selection_and_retargeting_is_explicit() {
     );
     no_location(&replies, 1);
     stale(&replies, 1, &client);
+    reload_entry(&replies, 1, &path, &client, &hst::INTERFACE_BUFFERS);
     let error = diagnostics_before(&replies, 1, &path)[0]["message"]
         .as_str()
         .unwrap();
+    assert!(error.contains("selected \\n text.fipi"));
     assert!(
         error.contains(&uri(&path)) && error.contains(&uri(&target)),
         "{error}"
@@ -309,6 +349,7 @@ fn original_canonical_aliases_share_selection_and_retargeting_is_explicit() {
     assert_eq!(response(&replies, 4)["result"][0]["uri"], uri(&path));
     no_location(&replies, 5);
     stale(&replies, 5, &client);
+    reload_entry(&replies, 5, &path, &client, &hst::INTERFACE_TARGET);
     assert!(diagnostics_before(&replies, 5, &path)[0]["message"]
         .as_str()
         .unwrap()
@@ -380,4 +421,61 @@ fn duplicate_declaration_reports_the_entry_on_reload() {
     assert_eq!(error["data"]["id"], "DCL008");
     assert_eq!(error["range"]["start"], json!({"line":1,"character":0}));
     assert_eq!(error["message"], format!("interface api ({}): error[DCL008] decl.duplicate: already declared: first declared at 1:1", path.display()));
+}
+
+#[test]
+fn selected_declarations_keep_order_and_the_client_counts_the_rest() {
+    let dir = directory("ordered");
+    let path = dir.join("api.fipi");
+    let client = dir.join("client.fipe");
+    fs::write(&path, "pub item: Integer").unwrap();
+    let replies = run(&[
+        initialize(0, &json!({"interfaces":[{"module":"api","path":path}]})),
+        open(&client, "use api\napi.item"),
+        at(1, "textDocument/definition", &client, 1, 5),
+        open(&path, "x = 1\nx = 2\n1\nx = 3"),
+        at(2, "textDocument/definition", &client, 1, 5),
+        changed(&path, "x = 1\n1\nx = 2"),
+        at(3, "textDocument/definition", &client, 1, 5),
+        changed(&path, "pub item: Integer"),
+        at(4, "textDocument/definition", &client, 1, 5),
+    ]);
+    let duplicate = &dcl::DUPLICATE;
+    let line = &dcl::NOT_DECLARATION;
+    for (id, expected) in [
+        (2, &[duplicate, line, duplicate][..]),
+        (3, &[line, duplicate][..]),
+    ] {
+        no_location(&replies, id);
+        reload_entry(&replies, id, &path, &client, expected[0]);
+        let errors =
+            diagnostics_before(&replies, id, &path).as_array().unwrap();
+        assert_eq!(errors.len(), expected.len());
+        for (index, entry) in expected.iter().enumerate() {
+            let error = &errors[index];
+            assert_eq!(error["code"], entry.code);
+            assert_eq!(error["data"], json!({"id": entry.id}));
+            assert_eq!(
+                error["range"],
+                json!({
+                    "start":{"line":index+1,"character":0},
+                    "end":{"line":index+1,"character":1}
+                })
+            );
+        }
+        let notices = diagnostics_before(&replies, id, &client)
+            .as_array()
+            .unwrap();
+        assert_eq!(notices.len(), 1);
+        let message = notices[0]["message"].as_str().unwrap();
+        assert!(message.contains("2:1: error["));
+        assert!(
+            message.ends_with(&format!("(and {} more)", expected.len() - 1))
+        );
+    }
+    assert_eq!(diagnostics_before(&replies, 4, &client), &json!([]));
+    assert_eq!(diagnostics_before(&replies, 4, &path), &json!([]));
+    let before = &response(&replies, 1)["result"];
+    assert_eq!(before[0]["uri"], uri(&path));
+    assert_eq!(&response(&replies, 4)["result"], before);
 }

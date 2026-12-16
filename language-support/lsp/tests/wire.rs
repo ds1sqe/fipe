@@ -643,27 +643,42 @@ fn header_documentation_links_keep_utf16_crlf_positions_and_warning_severity() {
 
 #[test]
 fn input_error_follows_import_read_error_without_catalogue_data() {
+    let name = if cfg!(unix) {
+        "input \t files"
+    } else {
+        "input files"
+    };
     let dir = std::env::temp_dir()
-        .join(format!("fipe-lsp-input-{}", std::process::id()));
+        .join(format!("fipe-lsp-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // The unreadable import has the current stem but a different source text.
-    std::fs::write(dir.join("broken.fipe"), [0xff]).unwrap();
+    let file = dir.join("broken.fipe");
+    std::fs::write(&file, [0xff]).unwrap();
+    let error = std::fs::read_to_string(&file).unwrap_err();
+    let shown = file.display().to_string().replace('\t', "\\t");
     let document = uri(&dir.join("broken.txt"));
     let replies = exchange(&[], &[open(&document, "use broken")]);
     std::fs::remove_dir_all(&dir).unwrap();
 
     let diagnostics = published(&replies)[0].as_array().unwrap();
     assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
-    assert_eq!(diagnostics[0]["code"], "host.configuration");
-    assert!(diagnostics[0].get("data").is_none());
+    // These two local codes originally had no catalogue data.
     assert_eq!(
-        diagnostics[0]["range"],
-        json!({"start":{"line":0,"character":4},"end":{"line":0,"character":10}})
+        diagnostics[0],
+        json!({
+            "code": "host.configuration",
+            "data": {"id": "HST019"},
+            "message": format!("{shown}: cannot read: {error}"),
+            "range": {"start":{"line":0,"character":4},"end":{"line":0,"character":10}},
+            "severity": 1,
+            "source": "fipe",
+        })
     );
     assert_eq!(
         diagnostics[1],
         json!({
             "code": "analysis.input",
+            "data": {"id": "ANA001"},
             "message": "invalid analysis source map",
             "range": {"start":{"line":0,"character":0},"end":{"line":0,"character":0}},
             "severity": 1,
@@ -679,4 +694,45 @@ fn type_mismatch_publishes_the_dotted_code_and_catalogue_id() {
     let diagnostic = &published(&replies)[0][0];
     assert_eq!(diagnostic["code"], "type.mismatch");
     assert_eq!(diagnostic["data"], json!({"id": "TYP004"}));
+}
+
+#[test]
+fn imported_diagnostic_uses_each_documents_encoding_for_related_text() {
+    let folder = if cfg!(unix) {
+        "source \n files"
+    } else {
+        "source files"
+    };
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
+    std::fs::create_dir_all(dir.join("child")).unwrap();
+    let source = dir.join("child/sub.fipe");
+    std::fs::write(&source, "pub n: Integer = \"é🚀\"").unwrap();
+    let document = uri(&dir.join("child.fipe"));
+    let import = json!({"start":{"line":0,"character":4},"end":{"line":0,"character":12}});
+    let detail = "the literal Faults reading Integer: the cast failed";
+    let shown = source.display().to_string().replace('\n', "\\n");
+    for (encoding, end) in [("utf-8", 25), ("utf-16", 22)] {
+        let replies = exchange(&[encoding], &[open(&document, "use self.sub")]);
+        assert_eq!(
+            published(&replies)[0],
+            &json!([{
+                "code": "check.cast",
+                "data": {"id": "CHK006"},
+                "message": format!("in {shown}, line 1: {detail}"),
+                "range": import,
+                "severity": 1,
+                "source": "fipe",
+                "relatedInformation": [{
+                    "location": {
+                        "uri": uri(&source),
+                        "range": {"start":{"line":0,"character":17},"end":{"line":0,"character":end}}
+                    },
+                    "message": detail
+                }, {
+                    "location": {"uri": document, "range": import},
+                    "message": "imported here"
+                }]
+            }])
+        );
+    }
 }

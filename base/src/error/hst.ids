@@ -16,3 +16,9 @@ HST015 host.argument-length
 HST016 host.argument-total
 HST017 host.argument-nul
 HST018 host.argument-utf8
+HST019 host.configuration
+HST020 host.interface-path
+HST021 host.interface-duplicate
+HST022 host.interface-read
+HST023 host.interface-buffers
+HST024 host.interface-target

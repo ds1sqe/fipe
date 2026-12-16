@@ -261,3 +261,20 @@ fn nested_file_wire_group_keeps_every_actual_related_error_once() {
         1
     );
 }
+
+#[test]
+fn host_messages_share_the_configuration_entry() {
+    let mut server = server();
+    let uri = "file:///configuration.fipe";
+    server.documents.insert(uri.into(), String::from("1"));
+    server.host.errors = vec![String::from("one"), String::from("two")];
+    let published = server.diagnose(uri).unwrap();
+    let errors = published["params"]["diagnostics"].as_array().unwrap();
+    assert_eq!(errors.len(), 2);
+    for (error, detail) in errors.iter().zip(["one", "two"]) {
+        assert_eq!(error["code"], "host.configuration");
+        assert_eq!(error["data"], json!({"id":"HST019"}));
+        assert_eq!(error["message"], format!("host declarations: {detail}"));
+        assert_eq!(error["severity"], 1);
+    }
+}

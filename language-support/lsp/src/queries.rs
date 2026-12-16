@@ -11,8 +11,9 @@ use lsp_types::{
 use serde_json::{json, Value};
 
 use super::{
-    actions, analysis, decl, format, origin, position, prelude_file, publish,
-    resolve, shared, uri, Analysis, Answer, Origin, Server, Source,
+    actions, analysis, decl, diagnostic, format, origin, position,
+    prelude_file, publish, resolve, shared, uri, Analysis, Answer, Origin,
+    Server, Source,
 };
 use crate::actions::{code, hints, rename, signature, symbols};
 use crate::analysis::{Located, Primary};
@@ -26,17 +27,18 @@ impl Server {
             .iter()
             .map(|rendered| self.analysis_diagnostic(&analysis, uri, rendered))
             .collect();
-        if let Some(failure) = &self.reload_error {
-            diagnostics.push(Diagnostic {
-                severity: Some(DiagnosticSeverity::ERROR),
-                source: Some(String::from("fipe")),
-                message: format!("interface reload failed; using last accepted interface metadata: {}", failure.error.message()),
-                ..Diagnostic::default()
-            });
+        if let Some((entry, detail)) = self
+            .reload_error
+            .as_ref()
+            .and_then(|failure| failure.error.notice())
+        {
+            let message = format!("interface reload failed; using last accepted interface metadata: {detail}");
+            diagnostics.push(diagnostic(entry, message));
         }
         publish(uri, diagnostics)
     }
 
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub(super) fn analysis_diagnostic(
         &self,
         analysis: &Analysis,
@@ -49,13 +51,12 @@ impl Server {
             location.source == 0
                 && (location.span.start, location.span.end) == span
         };
-        let (common, code) = match rendered.primary {
+        let (common, entry) = match rendered.primary {
             Primary::Shared(index) => {
                 let diagnostic = &analysis.common[index];
-                (Some(diagnostic), diagnostic.entry.code)
+                (Some(diagnostic), diagnostic.entry)
             }
-            Primary::AnalysisInput => (None, "analysis.input"),
-            Primary::HostConfiguration => (None, "host.configuration"),
+            Primary::Local(entry) => (None, entry),
         };
         let severity = common.map_or(DiagnosticSeverity::ERROR, |diagnostic| {
             match diagnostic.severity {
@@ -101,12 +102,8 @@ impl Server {
         Diagnostic {
             range: position::range(&analysis.text, span, self.encoding),
             severity: Some(severity),
-            code: Some(lsp_types::NumberOrString::String(code.to_owned())),
-            data: common.map(|diagnostic| json!({ "id": diagnostic.entry.id })),
             related_information: (!related.is_empty()).then_some(related),
-            source: Some(String::from("fipe")),
-            message: rendered.message.clone(),
-            ..Diagnostic::default()
+            ..diagnostic(entry, rendered.message.clone())
         }
     }
 

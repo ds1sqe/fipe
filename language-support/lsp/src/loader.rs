@@ -2,10 +2,13 @@
 //! from one directory, and the file modules a document's `use` lines
 //! name, each `<stem>.fipe` beside the document.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
 use fipe_ast::ast::Module;
+use fipe_base::error::{hst, Entry, Kind};
 use fipe_lex::lex::lex;
 use fipe_parse::parse::parse_partial;
 use fipe_semantic::{decl, resolve};
@@ -28,6 +31,20 @@ pub struct Interface {
     pub path: PathBuf,
 }
 
+impl Interface {
+    pub(crate) fn context(&self) -> String {
+        format!(
+            "interface {} ({})",
+            decl::visible(&self.module),
+            visible_path(&self.path)
+        )
+    }
+}
+
+pub(crate) fn visible_path(path: &Path) -> String {
+    decl::visible(&path.to_string_lossy()).into_owned()
+}
+
 /// A selected interface failed without changing the admitted host.
 #[derive(Debug)]
 pub struct InterfaceError {
@@ -35,9 +52,19 @@ pub struct InterfaceError {
     pub reason: InterfaceProblem,
 }
 
+/// Why the editor could not select or reload an interface.
+/// Only the server checks for differing buffers and a changed target.
+///
+/// ```
+/// use fipe_lsp::loader::{Host, Interface, InterfaceProblem};
+/// let input = Interface { module: "api".into(), path: "local.fipi".into() };
+/// let error = Host::default().with_interfaces(&[input]).unwrap_err();
+/// assert!(matches!(error.reason, InterfaceProblem::Path));
+/// ```
 #[derive(Debug)]
 pub enum InterfaceProblem {
-    Invalid(&'static str),
+    /// A relative path or a path without the .fipi extension.
+    Path,
     Duplicate {
         first: PathBuf,
     },
@@ -46,6 +73,92 @@ pub enum InterfaceProblem {
         text: String,
         errors: Vec<decl::Error>,
     },
+    /// Two open documents for this selection have different texts on reload.
+    Buffers {
+        first: String,
+        second: String,
+    },
+    /// On reload the selected path resolves to a different path.
+    TargetChanged,
+}
+
+impl InterfaceError {
+    /// The first cause, or none for an empty declaration list.
+    ///
+    /// ```
+    /// use fipe_lsp::loader::{Interface, InterfaceError, InterfaceProblem};
+    /// let error = InterfaceError {
+    ///     input: Interface {
+    ///         module: "api".into(),
+    ///         path: std::env::temp_dir().join("selected.fipi"),
+    ///     },
+    ///     reason: InterfaceProblem::Buffers {
+    ///         first: "file:///selected.fipi".into(),
+    ///         second: "file:///source.fipi".into(),
+    ///     },
+    /// };
+    /// assert_eq!(error.entry().unwrap().code, "host.interface-buffers");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> Option<&'static Entry> {
+        match &self.reason {
+            InterfaceProblem::Path => Some(&hst::INTERFACE_PATH),
+            InterfaceProblem::Duplicate { .. } => {
+                Some(&hst::INTERFACE_DUPLICATE)
+            }
+            InterfaceProblem::Read(_) => Some(&hst::INTERFACE_READ),
+            InterfaceProblem::Declarations { errors, .. } => {
+                match errors.as_slice().first() {
+                    Some(error) => Some(error.reason.entry()),
+                    None => None,
+                }
+            }
+            InterfaceProblem::Buffers { .. } => Some(&hst::INTERFACE_BUFFERS),
+            InterfaceProblem::TargetChanged => Some(&hst::INTERFACE_TARGET),
+        }
+    }
+
+    /// The kind of the first cause, if present.
+    ///
+    /// ```
+    /// use fipe_base::error::Kind;
+    /// use fipe_lsp::loader::{Interface, InterfaceError, InterfaceProblem};
+    /// let error = InterfaceError {
+    ///     input: Interface {
+    ///         module: "api".into(),
+    ///         path: std::env::temp_dir().join("selected.fipi"),
+    ///     },
+    ///     reason: InterfaceProblem::TargetChanged,
+    /// };
+    /// assert_eq!(error.kind(), Some(Kind::Refused));
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Option<Kind> {
+        match self.entry() {
+            Some(entry) => Some(entry.kind),
+            None => None,
+        }
+    }
+
+    /// Ordinary documents get one notice for the whole selection.
+    pub(crate) fn notice(&self) -> Option<(&'static Entry, String)> {
+        let entry = self.entry()?;
+        if let InterfaceProblem::Declarations { text, errors } = &self.reason {
+            let (first, rest) = errors.split_first()?;
+            if !rest.is_empty() {
+                let detail = declaration_message(first, text, None);
+                let count = rest.len();
+                return Some((
+                    entry,
+                    format!(
+                        "{}: {detail} (and {count} more)",
+                        self.input.context()
+                    ),
+                ));
+            }
+        }
+        Some((entry, self.to_string()))
+    }
 }
 
 fn declaration_message(
@@ -54,7 +167,7 @@ fn declaration_message(
     path: Option<&Path>,
 ) -> String {
     let (site, message) = error.diagnostic(text);
-    let path = path.map(|p| decl::visible(&p.to_string_lossy()).into_owned());
+    let path = path.map(visible_path);
     let Some(span) = site else {
         return match path {
             Some(path) => format!("{path}: {message}"),
@@ -74,22 +187,45 @@ fn declaration_message(
     )
 }
 
+/// The selected source and its labelled problem or declaration list.
+///
+/// ```
+/// use fipe_lsp::loader::{Host, Interface};
+/// let input = Interface { module: "api".into(), path: "local.fipi".into() };
+/// let error = Host::default().with_interfaces(&[input]).unwrap_err();
+/// assert_eq!(error.to_string(),
+///     "interface api (local.fipi): error[HST020] host.interface-path: expected an absolute .fipi filesystem path");
+/// ```
 impl fmt::Display for InterfaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "interface {} ({}): ",
-            decl::visible(&self.input.module),
-            decl::visible(&self.input.path.to_string_lossy())
-        )?;
+        write!(f, "{}: ", self.input.context())?;
+        let Some(entry) = self.entry() else {
+            return Ok(());
+        };
+        if !matches!(self.reason, InterfaceProblem::Declarations { .. }) {
+            write!(f, "{}: ", entry.label())?;
+        }
         match &self.reason {
-            InterfaceProblem::Invalid(reason) => f.write_str(reason),
+            InterfaceProblem::Path => {
+                f.write_str("expected an absolute .fipi filesystem path")
+            }
             InterfaceProblem::Duplicate { first } => write!(
                 f,
                 "duplicate module; first selected from {}",
-                first.display()
+                visible_path(first)
             ),
-            InterfaceProblem::Read(error) => write!(f, "cannot read: {error}"),
+            InterfaceProblem::Read(error) => {
+                write!(f, "cannot read: {}", decl::visible(&error.to_string()))
+            }
+            InterfaceProblem::Buffers { first, second } => write!(
+                f,
+                "ambiguous interface buffers {} and {}",
+                decl::visible(first),
+                decl::visible(second)
+            ),
+            InterfaceProblem::TargetChanged => f.write_str(
+                "selected target changed; start a new server to select it",
+            ),
             InterfaceProblem::Declarations { text, errors } => {
                 for (index, error) in errors.iter().enumerate() {
                     if index != 0 {
@@ -107,7 +243,11 @@ impl std::error::Error for InterfaceError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match &self.reason {
             InterfaceProblem::Read(error) => Some(error),
-            _ => None,
+            InterfaceProblem::Path
+            | InterfaceProblem::Duplicate { .. }
+            | InterfaceProblem::Declarations { .. }
+            | InterfaceProblem::Buffers { .. }
+            | InterfaceProblem::TargetChanged => None,
         }
     }
 }
@@ -142,9 +282,7 @@ impl Host {
             if !input.path.is_absolute()
                 || input.path.extension().is_none_or(|ext| ext != "fipi")
             {
-                return Err(fail(InterfaceProblem::Invalid(
-                    "expected an absolute .fipi filesystem path",
-                )));
+                return Err(fail(InterfaceProblem::Path));
             }
             decl::Declarations::new()
                 .module(&input.module, "")
@@ -216,8 +354,10 @@ pub fn host(dir: Option<&Path>) -> Host {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
-            host.errors
-                .push(format!("{}: cannot enumerate: {error}", dir.display()));
+            host.errors.push(format!(
+                "{}: cannot enumerate: {error}",
+                visible_path(dir)
+            ));
             return host;
         }
     };
@@ -228,7 +368,7 @@ pub fn host(dir: Option<&Path>) -> Host {
             Err(error) => {
                 host.errors.push(format!(
                     "{}: cannot read directory entry: {error}",
-                    dir.display()
+                    visible_path(dir)
                 ));
                 continue;
             }
@@ -240,8 +380,10 @@ pub fn host(dir: Option<&Path>) -> Host {
         if let Some(name) = path.file_stem().and_then(|name| name.to_str()) {
             names.push(name.to_owned());
         } else {
-            host.errors
-                .push(format!("{}: invalid module filename", path.display()));
+            host.errors.push(format!(
+                "{}: invalid module filename",
+                visible_path(&path)
+            ));
         }
     }
     names.sort();
@@ -252,8 +394,10 @@ pub fn host(dir: Option<&Path>) -> Host {
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(error) => {
-                host.errors
-                    .push(format!("{}: cannot read: {error}", path.display()));
+                host.errors.push(format!(
+                    "{}: cannot read: {error}",
+                    visible_path(&path)
+                ));
                 continue;
             }
         };

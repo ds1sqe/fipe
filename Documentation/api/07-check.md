@@ -333,10 +333,13 @@ inference-work bound, cancellation facility or latency guarantee. The caller
 must check untrusted byte limits before lexing if it also needs to bound its
 own parsing allocations. There is no diagnostic truncation.
 
-`InputError` implements Display and `core::error::Error`. A rejected catalog or
-limit is not successful checking with empty diagnostics: display the current
-revision's failure explicitly. Retain old snapshots only under their original
-revision and discard stale results rather than drawing them as current.
+`InputError` implements `Display` and `core::error::Error`. Use `entry()` for
+the catalogue entry, `kind()` for its kind and `diagnostic()` to print the
+label and detail. A source map error has code `analysis.input`. The three
+limits use `analysis.source-limit`, `analysis.total-limit` and
+`analysis.source-count-limit`. The total must fit in `usize` even without
+a configured limit. Report an input error for the current revision and
+keep any older snapshot under its original revision.
 Session analysis, navigation/completion and owned runtime fault traces remain
 separate APIs/work; this snapshot exposes no Unsupported placeholders for them.
 

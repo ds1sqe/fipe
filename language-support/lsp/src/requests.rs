@@ -1,22 +1,55 @@
 //! Request dispatch, initialization and updates to documents and the host.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use lsp_types::{
-    CodeActionParams, CompletionParams, Diagnostic, DiagnosticSeverity,
-    DocumentFormattingParams, DocumentSymbolParams, GotoDefinitionParams,
-    HoverParams, InlayHintParams, ReferenceParams, RenameParams,
-    SignatureHelpParams, Uri, WorkspaceSymbolParams,
+    CodeActionParams, CompletionParams, Diagnostic, DocumentFormattingParams,
+    DocumentSymbolParams, GotoDefinitionParams, HoverParams, InlayHintParams,
+    ReferenceParams, RenameParams, SignatureHelpParams, Uri,
+    WorkspaceSymbolParams,
 };
 use serde_json::{json, Value};
 
 use super::{
-    decl, format, initialize_interfaces, invalid, loader, position, publish,
-    uri, Answer, Encoding, Host, Interface, InterfaceError, Phase, ReloadError,
+    decl, diagnostic, format, initialize_interfaces, invalid, loader, position,
+    publish, uri, Answer, Encoding, Host, Interface, InterfaceError, Phase,
     ReloadFailure, SelectedInterface, Server,
 };
 use crate::loader::InterfaceProblem;
+
+/// Keep the location and entry of every declaration in the selected file.
+fn interface_diagnostics(
+    error: &InterfaceError,
+    encoding: Encoding,
+) -> Vec<Diagnostic> {
+    let InterfaceProblem::Declarations { text, errors } = &error.reason else {
+        return error
+            .entry()
+            .into_iter()
+            .map(|entry| diagnostic(entry, error.to_string()))
+            .collect();
+    };
+    let context = error.input.context();
+    errors
+        .iter()
+        .map(|declaration| {
+            let (site, message) = declaration.diagnostic(text);
+            let range = site.map_or_else(Default::default, |span| {
+                position::range(text, (span.start, span.end), encoding)
+            });
+            Diagnostic {
+                range,
+                ..diagnostic(
+                    declaration.reason.entry(),
+                    format!("{context}: {message}"),
+                )
+            }
+        })
+        .collect()
+}
 
 impl Server {
     pub(super) fn request(&mut self, method: &str, params: Value) -> Answer {
@@ -223,7 +256,7 @@ impl Server {
     pub(super) fn interface_buffer<'a>(
         &'a self,
         selected: &SelectedInterface,
-    ) -> Result<Option<(&'a str, &'a str)>, ReloadError> {
+    ) -> Result<Option<(&'a str, &'a str)>, InterfaceError> {
         let mut chosen: Option<(&str, &str, bool)> = None;
         for (uri, text) in &self.documents {
             let Some(path) =
@@ -237,11 +270,12 @@ impl Server {
             let original = uri::same_path(&path, &selected.input.path);
             if let Some((prior_uri, prior_text, prior_original)) = chosen {
                 if prior_text != text {
-                    return Err(ReloadError::Input {
+                    return Err(InterfaceError {
                         input: selected.input.clone(),
-                        message: format!(
-                            "ambiguous interface buffers {prior_uri} and {uri}"
-                        ),
+                        reason: InterfaceProblem::Buffers {
+                            first: prior_uri.to_owned(),
+                            second: uri.clone(),
+                        },
                     });
                 }
                 if prior_original || !original {
@@ -253,15 +287,15 @@ impl Server {
         Ok(chosen.map(|(uri, text, _)| (uri, text)))
     }
 
-    fn interface_candidate(&self) -> Result<Host, ReloadError> {
+    fn interface_candidate(&self) -> Result<Host, InterfaceError> {
         let mut buffers = BTreeMap::new();
         for selected in &self.interfaces {
             if std::fs::canonicalize(&selected.input.path)
                 .is_ok_and(|path| path != selected.canonical)
             {
-                return Err(ReloadError::Input {
+                return Err(InterfaceError {
                     input: selected.input.clone(),
-                    message: String::from("selected target changed; start a new server to select it"),
+                    reason: InterfaceProblem::TargetChanged,
                 });
             }
             if let Some((_, text)) = self.interface_buffer(selected)? {
@@ -275,7 +309,6 @@ impl Server {
             .collect();
         self.interface_base
             .with_interfaces_open(&inputs, &|path| buffers.get(path).cloned())
-            .map_err(ReloadError::Selection)
     }
 
     fn interface_error_uri(&self, input: &Interface) -> String {
@@ -306,7 +339,7 @@ impl Server {
         match self.interface_candidate() {
             Ok(candidate) => self.host = candidate,
             Err(error) => {
-                let uri = self.interface_error_uri(error.input());
+                let uri = self.interface_error_uri(&error.input);
                 self.reload_error = Some(ReloadFailure { error, uri });
             }
         }
@@ -319,45 +352,8 @@ impl Server {
             }
         }
         if let Some(failure) = &self.reload_error {
-            let diagnostics = match &failure.error {
-                ReloadError::Selection(InterfaceError {
-                    input,
-                    reason: InterfaceProblem::Declarations { text, errors },
-                }) => errors
-                    .iter()
-                    .map(|error| {
-                        let (site, message) = error.diagnostic(text);
-                        let entry = error.reason.entry();
-                        Diagnostic {
-                            range: site.map_or_else(Default::default, |span| {
-                                position::range(
-                                    text,
-                                    (span.start, span.end),
-                                    self.encoding,
-                                )
-                            }),
-                            code: Some(lsp_types::NumberOrString::String(
-                                entry.code.into(),
-                            )),
-                            data: Some(json!({ "id": entry.id })),
-                            severity: Some(DiagnosticSeverity::ERROR),
-                            source: Some(String::from("fipe")),
-                            message: format!(
-                                "interface {} ({}): {message}",
-                                decl::visible(&input.module),
-                                decl::visible(&input.path.to_string_lossy())
-                            ),
-                            ..Diagnostic::default()
-                        }
-                    })
-                    .collect(),
-                _ => vec![Diagnostic {
-                    severity: Some(DiagnosticSeverity::ERROR),
-                    source: Some(String::from("fipe")),
-                    message: failure.error.message(),
-                    ..Diagnostic::default()
-                }],
-            };
+            let diagnostics =
+                interface_diagnostics(&failure.error, self.encoding);
             published.extend(publish(&failure.uri, diagnostics));
         }
         published

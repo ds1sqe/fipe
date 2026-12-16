@@ -209,6 +209,8 @@ fn invalid_selection_stays_waiting_until_corrected_without_fallback() {
             .contains("2:14: error[SYN002] syntax.expected: expected a type"),
         "{error}"
     );
+    assert_eq!(error.entry(), Some(&fipe_base::error::syn::EXPECTED));
+    assert_eq!(error.kind(), Some(fipe_base::error::Kind::Syntax));
     let InterfaceProblem::Declarations { text, errors } = error.reason else {
         panic!("declaration error")
     };
@@ -259,4 +261,71 @@ fn legacy_state_survives_failed_host_override_and_client_default_errors_stay_loc
         .unwrap()["params"];
     assert_eq!(diagnostics["uri"], uri(&client));
     assert_eq!(diagnostics["diagnostics"][0]["range"]["start"]["line"], 1);
+}
+
+#[test]
+fn interface_entries_preserve_the_selected_paths_and_read_cause() {
+    use fipe_base::error::{hst, Kind};
+    use std::error::Error;
+
+    let dir = directory("entry");
+    let host = Host::default();
+    for path in [PathBuf::from("relative.fipi"), dir.join("api.fipe")] {
+        let error = host.with_interfaces(&[input("api", &path)]).unwrap_err();
+        assert_eq!(error.entry(), Some(&hst::INTERFACE_PATH));
+        assert_eq!(error.kind(), Some(Kind::Usage));
+        assert_eq!(error.to_string(), format!(
+            "interface api ({}): error[HST020] host.interface-path: expected an absolute .fipi filesystem path",
+            path.display()
+        ));
+    }
+    let first = dir.join("first \n name.fipi");
+    let second = dir.join("second \t name.fipi");
+    let duplicate = host
+        .with_interfaces(&[input("api", &first), input("api", &second)])
+        .unwrap_err();
+    assert_eq!(duplicate.entry(), Some(&hst::INTERFACE_DUPLICATE));
+    assert_eq!(duplicate.kind(), Some(Kind::Name));
+    assert_eq!(duplicate.input.path, second);
+    let message = duplicate.to_string();
+    assert!(message
+        .contains("error[HST021] host.interface-duplicate: duplicate module"));
+    assert!(message.contains("first \\n name.fipi"));
+    assert!(message.contains("second \\t name.fipi"));
+    assert!(!message.chars().any(char::is_control));
+
+    let absent = dir.join("absent.fipi");
+    let read = host.with_interfaces(&[input("api", &absent)]).unwrap_err();
+    assert_eq!(read.entry(), Some(&hst::INTERFACE_READ));
+    assert_eq!(read.kind(), Some(Kind::Io));
+    let cause = read.source().unwrap().downcast_ref::<io::Error>().unwrap();
+    assert_eq!(cause.kind(), io::ErrorKind::NotFound);
+    assert_eq!(read.to_string(), format!(
+        "interface api ({}): error[HST022] host.interface-read: cannot read: {cause}",
+        absent.display()
+    ));
+}
+
+#[test]
+fn interface_read_detail_stays_on_one_line_and_keeps_its_source() {
+    use std::error::Error;
+
+    let selected = input("name\t\r\n", Path::new("한 \t\r\n é.fipi"));
+    let detail = "first line\nsecond line\tend\r";
+    let error = loader::InterfaceError {
+        input: selected.clone(),
+        reason: InterfaceProblem::Read(io::Error::other(detail)),
+    };
+    let message = error.to_string();
+    assert_eq!(
+        message,
+        concat!(
+            r"interface name\t\r\n (한 \t\r\n é.fipi): ",
+            "error[HST022] host.interface-read: ",
+            r"cannot read: first line\nsecond line\tend\r"
+        )
+    );
+    assert_eq!(error.input, selected);
+    let cause = error.source().unwrap().downcast_ref::<io::Error>().unwrap();
+    assert_eq!(cause.to_string(), detail);
 }

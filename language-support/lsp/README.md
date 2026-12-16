@@ -194,6 +194,19 @@ editor interface support.
 
 Positions are UTF-8 when the client offers it, UTF-16 otherwise.
 
+Each published diagnostic has a dotted `code` and a matching catalogue
+id in `data.id`. For example, `analysis.input` (`ANA001`) reports a
+source map problem. The server uses the default analysis limits.
+`host.configuration` (`HST019`) covers host loading and imported file
+read errors. Look up either key with `fipe help error`.
+
+Selected interface errors name the path, repeated module, read problem,
+different open texts or changed target. Declaration errors keep their own
+codes, locations and messages. On a refused reload, the selected source
+gets each diagnostic in order. Each ordinary open document gets one
+notice with the first cause and the count of any additional errors.
+A successful reload clears the notices.
+
 What the actions do not do:
 
 - Formatting refuses lexical or syntax errors and any result whose tokens

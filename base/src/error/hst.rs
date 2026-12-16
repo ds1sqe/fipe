@@ -140,4 +140,56 @@ catalogue! {
         "Check the escaped bytes in the reported argument. Use a UTF-8 \
          file name or option and encode script arguments as UTF-8. \
          Pass binary input through a Vec<U8> spot.";
+
+    CONFIGURATION: "HST019", "host.configuration", Refused,
+        "The editor could not load host declarations or an imported file.",
+        "If you select a host directory, the editor must be able to \
+         read it and load its .fipe files as UTF-8 declarations that \
+         check together. A selected import must also be readable as \
+         UTF-8, even when another file could supply the same name.",
+        "Check the path and detail in the message. For a host, check \
+         the directory, module names and reported declarations. For \
+         an import, check the selected file and save it as UTF-8.";
+
+    INTERFACE_PATH: "HST020", "host.interface-path", Usage,
+        "The selected interface needs an absolute .fipi path.",
+        "Each interface path must be an absolute filesystem path with \
+         the extension .fipi. The editor does not expand a relative \
+         path or convert a file URI in this setting.",
+        "Set path to the full native path of the declaration file, \
+         including its file name and .fipi extension.";
+
+    INTERFACE_DUPLICATE: "HST021", "host.interface-duplicate", Name,
+        "The same host module was selected twice.",
+        "Each selected module must have a distinct name across host \
+         files and selected interfaces. Repeating the same module and \
+         path also counts as a second selection.",
+        "Compare both paths in the message. Keep one source for the \
+         module. If you need both, give them separate module names \
+         and update the imports.";
+
+    INTERFACE_READ: "HST022", "host.interface-read", Io,
+        "The selected interface could not be read as text.",
+        "The editor needs the complete UTF-8 declaration text at the \
+         selected path when no open text supplies it.",
+        "Check the path and system message. Restore a readable UTF-8 \
+         file there, then retry initialization or notify the server \
+         of the file change.";
+
+    INTERFACE_BUFFERS: "HST023", "host.interface-buffers", Refused,
+        "Open documents disagree on the text of one selected interface.",
+        "The original path and the path it resolved to at initialization \
+         identify the same selection. All open documents matching either \
+         path must have identical text.",
+        "Compare the two documents in the message. Keep the intended \
+         edits and make their texts identical, or close one document \
+         after saving any edits you need.";
+
+    INTERFACE_TARGET: "HST024", "host.interface-target", Refused,
+        "The selected interface path now resolves to another path.",
+        "The editor keeps the path it resolved at initialization. A \
+         change to a link in the selected path can make it name a \
+         different file on reload.",
+        "Restore the original target and notify the server of the \
+         change, or start a new server to select the new target.";
 }

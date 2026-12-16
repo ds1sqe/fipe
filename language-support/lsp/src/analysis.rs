@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 
 use fipe_analysis::analysis;
 use fipe_ast::ast::{self, Module, Node};
-use fipe_base::token;
+use fipe_base::{
+    error::{hst, Entry},
+    token,
+};
 use fipe_lex::lex::lex;
 use fipe_parse::parse::parse_partial;
 use fipe_semantic::{
@@ -38,12 +41,11 @@ pub enum Source {
 /// A located span.
 pub type Located = (Source, (usize, usize));
 
-/// Only shared diagnostics have a catalogue entry.
+/// Shared findings also supply severity and related locations.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Primary {
     Shared(usize),
-    AnalysisInput,
-    HostConfiguration,
+    Local(&'static Entry),
 }
 
 /// One wire presentation, including any additional shared diagnostics.
@@ -136,6 +138,7 @@ impl Analysis {
         analysis
     }
 
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn check(
         &mut self,
         host: &Host,
@@ -150,7 +153,7 @@ impl Analysis {
             self.rendered.push(RenderedDiagnostic {
                 span: (0, 0),
                 message,
-                primary: Primary::HostConfiguration,
+                primary: Primary::Local(&hst::CONFIGURATION),
                 additional: Vec::new(),
             });
         }
@@ -161,7 +164,7 @@ impl Analysis {
             self.rendered.push(RenderedDiagnostic {
                 span: (0, 0),
                 message,
-                primary: Primary::AnalysisInput,
+                primary: Primary::Local(error.entry()),
                 additional: Vec::new(),
             });
             return diagnostics;
@@ -235,6 +238,7 @@ impl Analysis {
     }
 
     /// Read failures belong to the selected import, without trying another file.
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn read_diagnostics(
         &mut self,
         stem: Option<&str>,
@@ -254,13 +258,15 @@ impl Analysis {
                             .then_some((span.start, span.end))
                     })
                     .unwrap_or((0, 0));
-                let message =
-                    format!("{}: cannot read: {error}", file.path.display());
+                let message = format!(
+                    "{}: cannot read: {error}",
+                    loader::visible_path(&file.path)
+                );
                 diagnostics.push((span, message.clone()));
                 self.rendered.push(RenderedDiagnostic {
                     span,
                     message,
-                    primary: Primary::HostConfiguration,
+                    primary: Primary::Local(&hst::CONFIGURATION),
                     additional: Vec::new(),
                 });
             }
@@ -291,7 +297,7 @@ impl Analysis {
             message: format!(
                 "in {}, line {line}: {}",
                 if file.stem.contains('.') {
-                    file.path.display().to_string()
+                    loader::visible_path(&file.path)
                 } else {
                     format!("{}.fipe", file.stem)
                 },

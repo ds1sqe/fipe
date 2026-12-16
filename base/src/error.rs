@@ -243,6 +243,15 @@ pub mod art;
 /// ```
 pub mod hst;
 
+/// Analysis source and input limit diagnostics.
+///
+/// ```
+/// use fipe_base::error::ana;
+/// assert_eq!(ana::ALL[0], &ana::INPUT);
+/// assert!(ana::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod ana;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -265,6 +274,7 @@ pub const fn families() -> &'static [&'static [&'static Entry]] {
         lib::ALL,
         art::ALL,
         hst::ALL,
+        ana::ALL,
     ]
 }
 
