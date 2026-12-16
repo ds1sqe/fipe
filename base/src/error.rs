@@ -225,6 +225,15 @@ pub mod run;
 /// ```
 pub mod lib;
 
+/// Binary interface artifact diagnostics.
+///
+/// ```
+/// use fipe_base::error::art;
+/// assert_eq!(art::ALL[0], &art::WRONG_KIND);
+/// assert!(art::ALL.is_sorted_by_key(|entry| entry.id));
+/// ```
+pub mod art;
+
 /// All families, each in id order.
 ///
 /// ```
@@ -245,6 +254,7 @@ pub const fn families() -> &'static [&'static [&'static Entry]] {
         adm::ALL,
         run::ALL,
         lib::ALL,
+        art::ALL,
     ]
 }
 

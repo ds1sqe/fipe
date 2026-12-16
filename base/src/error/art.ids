@@ -1,0 +1,11 @@
+ART001 artifact.wrong-kind
+ART002 artifact.version
+ART003 artifact.encoding
+ART004 artifact.flags
+ART005 artifact.length
+ART006 artifact.utf8
+ART007 artifact.order
+ART008 artifact.reference
+ART009 artifact.span
+ART010 artifact.tail-mismatch
+ART011 artifact.limit

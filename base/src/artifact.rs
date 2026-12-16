@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 //! `.fipei` interface artifacts: a package's public declarations as inert
 //! text, framed for tools that inspect an interface without its sources.
 //!
@@ -31,6 +33,7 @@
 //! Export = T path; u32 member
 //! ```
 use crate::codec::sha256::Sha256;
+use crate::error::{art, Entry, Kind};
 use alloc::vec::Vec;
 use core::{fmt, mem::size_of, ops::Range};
 
@@ -140,6 +143,58 @@ impl fmt::Display for ArtifactError {
     }
 }
 impl core::error::Error for ArtifactError {}
+
+impl ArtifactError {
+    /// The catalogue label and the same detail as `Display`.
+    ///
+    /// ```
+    /// use fipe_base::artifact::{ArtifactLimits, InterfaceArtifact};
+    /// let error = InterfaceArtifact::parse(b"FIPEI\0\r\n", ArtifactLimits::default())
+    ///     .unwrap_err();
+    /// assert_eq!(
+    ///     error.diagnostic().to_string(),
+    ///     "error[ART005] artifact.length: interface artifact length at byte 8"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn diagnostic(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(move |f| write!(f, "{}: {self}", self.entry().label()))
+    }
+
+    /// The catalogue entry for this reader error.
+    ///
+    /// ```
+    /// use fipe_base::artifact::ArtifactError;
+    /// assert_eq!(ArtifactError::Version.entry().code, "artifact.version");
+    /// ```
+    #[must_use]
+    pub const fn entry(&self) -> &'static Entry {
+        match self {
+            Self::WrongKind => &art::WRONG_KIND,
+            Self::Version => &art::VERSION,
+            Self::Encoding => &art::ENCODING,
+            Self::Flags => &art::FLAGS,
+            Self::Length { .. } => &art::LENGTH,
+            Self::Utf8 { .. } => &art::UTF8,
+            Self::Order { .. } => &art::ORDER,
+            Self::Reference { .. } => &art::REFERENCE,
+            Self::Span { .. } => &art::SPAN,
+            Self::Integrity => &art::TAIL_MISMATCH,
+            Self::Limit { .. } => &art::LIMIT,
+        }
+    }
+
+    /// The diagnostic kind of this reader error.
+    ///
+    /// ```
+    /// use fipe_base::{artifact::ArtifactError, error::Kind};
+    /// assert_eq!(ArtifactError::Limit { at: 32 }.kind(), Kind::Limit);
+    /// ```
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.entry().kind
+    }
+}
 
 /// A validated `.fipei` artifact that borrows its bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -652,3 +707,7 @@ fn within(
         Err(ArtifactError::Span { at: offset(at) })
     }
 }
+
+#[cfg(test)]
+#[path = "artifact_tests.rs"]
+mod tests;

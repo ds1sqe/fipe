@@ -409,6 +409,27 @@ fn header_refusals() {
 }
 
 #[test]
+fn header_diagnostics_keep_the_detail_and_only_report_known_offsets() {
+    let mut bytes = hex(EMPTY);
+    for at in [12, 28] {
+        bytes[at] = 1;
+        let error = parse(&bytes).unwrap_err();
+        assert_eq!(error.to_string(), "nonzero interface artifact flags");
+        assert_eq!(
+            error.diagnostic().to_string(),
+            "error[ART004] artifact.flags: nonzero interface artifact flags"
+        );
+        bytes[at] = 0;
+    }
+    let error = parse(&bytes[..30]).unwrap_err();
+    assert_eq!(error.to_string(), "interface artifact length at byte 28");
+    assert_eq!(
+        error.diagnostic().to_string(),
+        "error[ART005] artifact.length: interface artifact length at byte 28"
+    );
+}
+
+#[test]
 fn every_truncation_is_a_length_refusal() {
     for bytes in [hex(EMPTY), hex(DOCUMENTARY), nonempty().bytes()] {
         for end in 0..bytes.len() {
@@ -728,28 +749,31 @@ fn each_ceiling_holds_at_exact_and_refuses_one_less() {
         + 2 * size_of::<Member<'_>>()
         + 2 * size_of::<Export<'_>>()
         + 2 * 4;
-    let ceilings: [(Field, usize); 9] = [
-        (|limits| &mut limits.bytes, bytes.len()),
-        (|limits| &mut limits.sources, 2),
-        (|limits| &mut limits.members, 2),
-        (|limits| &mut limits.exports, 2),
-        (|limits| &mut limits.name, longest(&mut names.clone())),
-        (|limits| &mut limits.declaration, declaration),
-        (|limits| &mut limits.declarations, declarations),
-        (|limits| &mut limits.dependencies, 2),
-        (|limits| &mut limits.allocations, allocations),
+    // Each limit, its exact value and the byte reported one below it.
+    // The export table is reserved just after its count.
+    let ceilings: [(Field, usize, u64); 9] = [
+        (|limits| &mut limits.bytes, bytes.len(), 410),
+        (|limits| &mut limits.sources, 2, 47),
+        (|limits| &mut limits.members, 2, 212),
+        (|limits| &mut limits.exports, 2, 336),
+        (|limits| &mut limits.name, longest(&mut names.clone()), 344),
+        (|limits| &mut limits.declaration, declaration, 171),
+        (|limits| &mut limits.declarations, declarations, 171),
+        (|limits| &mut limits.dependencies, 2, 328),
+        (|limits| &mut limits.allocations, allocations, 340),
     ];
     assert_eq!(longest(&mut names.clone()), 9);
     assert!(declarations > declaration);
-    for (index, (field, exact)) in ceilings.into_iter().enumerate() {
+    for (index, (field, exact, offset)) in ceilings.into_iter().enumerate() {
         let at = |value| {
             let mut limits = ArtifactLimits::default();
             *field(&mut limits) = value;
             InterfaceArtifact::parse(&bytes, limits)
         };
         assert!(at(exact).is_ok(), "ceiling {index}");
-        assert!(
-            matches!(at(exact - 1), Err(ArtifactError::Limit { .. })),
+        assert_eq!(
+            at(exact - 1).unwrap_err(),
+            ArtifactError::Limit { at: offset },
             "ceiling {index}"
         );
     }

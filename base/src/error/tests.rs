@@ -45,6 +45,7 @@ fn catalogue_matches_family_rules_and_golden_files() {
         ("ADM", "admission", include_str!("adm.ids")),
         ("RUN", "run", include_str!("run.ids")),
         ("LIB", "library", include_str!("lib.ids")),
+        ("ART", "artifact", include_str!("art.ids")),
     ];
     assert_eq!(families().len(), expected.len());
 
